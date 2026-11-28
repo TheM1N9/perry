@@ -608,7 +608,7 @@ export class Query implements AsyncIterable<Doc> {
     const found = [...this.run(2)];
     if (found.length > 1) {
       // Two computers can each make the same keyed row while apart; both then take the same one, the first in index order.
-      if (this.store.sync?.enabled) return found[0];
+      if (this.store.sync?.enabled || this.store.sync?.synced) return found[0];
       throw new Error(`unique() found more than one document in "${this.table}".`);
     }
     return found[0] ?? null;

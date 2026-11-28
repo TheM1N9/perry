@@ -10,7 +10,7 @@ import { ArgumentError } from "../validate";
 import type { SyncControl, SyncHandle } from "../../convex/lib/sync";
 import { reachableAddresses } from "../../convex/lib/devices";
 import { RequestLimitError, requestBytes } from "../request-limits";
-import { joinHome, LOCAL_TABLES, localPathsOf, mapLocalPaths, MIRROR_LIMIT, mirroredRelative, STORAGE, type WireRow } from "./core";
+import { joinHome, LOCAL_TABLES, localPathsOf, mapLocalPaths, MIRROR_LIMIT, MIRRORED_FOLDERS, mirroredRelative, STORAGE, type WireRow } from "./core";
 import { keyFrom, newSecret, open, openBytes, seal, sealBytes, SealError } from "./crypto";
 
 /**
@@ -49,24 +49,43 @@ const CONTROL_LIMIT = 32 * 1024 * 1024;
 const MAX_PUTS = 4;
 /** How long a computer removed from sync can still be told so, with proof. */
 const REMOVED_KEEP_MS = 180 * 86_400_000;
+/** Files' content hashes, by path, size and time, so a file named again is not read again. */
+const HASHES_KEPT = 2000;
+/** A join's folders moved into its backup and not yet known to have committed (`recoverJoin`). */
+const JOIN_RECORD = join(HOME, "sync", "join-moved.json");
 
 type Peer = {
   device: string; name: string; secret: string; urls: string[]; url: string | null; home: string;
   dials: boolean; cursor: number; acked: number; heardAt: number; exchangedAt: number;
 };
-type FileRef = { kind: "storage"; id: string; sha256?: string } | { kind: "home"; rel: string };
+/** A file in Perry's own folders carries its content's hash, so a file changed at the same path is sent again. */
+type FileRef = { kind: "storage"; id: string; sha256?: string } | { kind: "home"; rel: string; sha256?: string };
 type Wanted = FileRef | { kind: "row"; table: string; id: string };
 /** Part of a file, from `offset`; `ahead`, only if it is small enough to copy ahead of the change naming it. */
 type FileRequest = { ref: Wanted; offset: number; ahead: boolean };
 /** `urls`: where the sender can be reached, so a computer it connects to can fetch files from it too. */
 type Hello = { device: string; name: string; platform: string; home: string; schema: string; protocol: number; at: number; urls?: string[] };
-type ExchangeRequest = Hello & { since: number; push: WireRow[]; pushUpTo: number; wait: boolean };
-type ExchangeReply = { at: number; received: number; schema: string; home: string; name: string; rows: WireRow[]; upTo: number; more: boolean; applied: number; error?: "version" | "clock" };
+/** `hashes`: the content hash of each file in Perry's folders the rows name, by its path inside them. */
+type Hashes = Record<string, string>;
+type ExchangeRequest = Hello & { since: number; push: WireRow[]; pushUpTo: number; wait: boolean; hashes?: Hashes };
+type ExchangeReply = { at: number; received: number; schema: string; home: string; name: string; rows: WireRow[]; upTo: number; more: boolean; applied: number; hashes?: Hashes; error?: "version" | "clock" };
 
 export class Removed extends Error { override name = "Removed"; }
 class Unreachable extends Error { override name = "Unreachable"; }
 
-const refKey = (ref: FileRef) => (ref.kind === "storage" ? `s:${ref.id}` : `h:${ref.rel}`);
+const refKey = (ref: FileRef) => (ref.kind === "storage" ? `s:${ref.id}` : `h:${ref.rel}${ref.sha256 ? `:${ref.sha256}` : ""}`);
+
+/** Folders moved into a join's backup, put back; each only while it is still there, so twice is harmless. */
+function putBackMoves(moves: Array<[string, string]>) {
+  for (const [from, to] of [...moves].reverse()) {
+    if (!existsSync(to)) continue;
+    try {
+      // The empty folder made in its place goes; anything written there meanwhile is kept beside the backup.
+      if (existsSync(from)) { try { rmdirSync(from); } catch { renameSync(from, `${to}-during-join`); } }
+      renameSync(to, from);
+    } catch (error) { console.error(`[perry] sync: could not put ${from} back from ${to}: ${String(error)}`); }
+  }
+}
 
 function sizeOf(path: string): number | null {
   try { return statSync(path).size; } catch { return null; }
@@ -107,6 +126,7 @@ export class SyncEngine implements SyncControl {
   private nudgeTimer: ReturnType<typeof setTimeout> | null = null;
   private putting = 0;
   private readonly fetching = new Map<string, Promise<string | null>>();
+  private readonly hashes = new Map<string, { size: number; mtime: number; hash: string }>();
 
   constructor(private readonly runtime: Runtime) {
     this.device = runtime.sync.device;
@@ -140,6 +160,7 @@ export class SyncEngine implements SyncControl {
     this.runtime.roles = { primary: () => this.isPrimary(), silentPeers: (grace) => this.silentPeers(grace) };
     this.runtime.events.on("change", this.onChange);
     this.cleanStaging();
+    this.recoverJoin();
     // Removed by another computer before it last stopped: it stays removed (failure-cases.md, 40).
     if (this.runtime.sync.enabled && !await this.prepareHere(false)) await this.removedHere("Another of your computers removed this one from sync.");
     await this.evaluateRole();
@@ -238,6 +259,8 @@ export class SyncEngine implements SyncControl {
       // This computer removed by another, which only got here through a third: it stops syncing.
       if (state.devices.find((row) => row.device === this.device)?.removedAt) { await this.removedHere("Another of your computers removed this one from sync."); return; }
       for (const peer of [...this.peers.values()]) if (state.devices.find((row) => row.device === peer.device)?.removedAt) await this.dropPeer(peer.device);
+      // A removed computer's calls: it runs them on its own now (failure-cases.md, 24).
+      for (const row of state.devices) if (row.removedAt && row.device !== this.device) await this.runtime.dropCallsOf(row.device);
     } catch (error) {
       console.error(`[perry] sync: could not read who is main: ${String(error)}`);
       return;
@@ -362,7 +385,7 @@ export class SyncEngine implements SyncControl {
       }
       if (op === "file-need") {
         const { refs } = open<{ refs: FileRef[] }>(key, body, `file-need|${from}|${this.device}`);
-        const missing = refs.filter((ref) => !this.hasFile(ref, peer.home));
+        const missing = refs.filter((ref) => !this.current(ref));
         return this.sealed(key, { missing: missing.map(refKey) }, `file-need-reply|${this.device}|${from}`);
       }
       if (op === "leave") {
@@ -470,7 +493,7 @@ export class SyncEngine implements SyncControl {
       await this.report(peer, "clock", `${peer.name}'s clock is ${Math.round(Math.abs(skew) / 1000)} seconds ${skew > 0 ? "ahead of" : "behind"} this computer's. Turn on automatic time on both.`, false, skew);
       return this.sealed(key, { ...base, at: Date.now(), error: "clock" }, replyAad);
     }
-    if (message.push.length) await this.applyFrom(peer, message.push, message.home, null);
+    if (message.push.length) await this.applyFrom(peer, message.push, message.home, null, message.hashes);
     peer.exchangedAt = Date.now();
     await this.persist(peer);
     let out = await this.runtime.changesFor(message.since, peer.device);
@@ -480,7 +503,7 @@ export class SyncEngine implements SyncControl {
       out = await this.runtime.changesFor(message.since, peer.device);
     }
     await this.report(peer, "ok");
-    return this.sealed(key, { ...base, at: Date.now(), rows: out.rows, upTo: out.upTo, more: out.more, applied: message.pushUpTo } satisfies ExchangeReply, replyAad);
+    return this.sealed(key, { ...base, at: Date.now(), rows: out.rows, upTo: out.upTo, more: out.more, applied: message.pushUpTo, hashes: this.hashesOf(out.rows) } satisfies ExchangeReply, replyAad);
   }
 
   private waitForChange(signal: AbortSignal, ms: number): Promise<void> {
@@ -534,7 +557,7 @@ export class SyncEngine implements SyncControl {
       const previousKey = process.env.PERRY_CREDENTIAL_KEY;
       const credentialKey = reply.credentialKey;
       const peer: Peer = { device: reply.device, name: reply.name, secret: reply.link, urls: [used, ...payload.a.filter((url) => url !== used)], url: used, home: reply.home, dials: true, cursor: 0, acked: 0, heardAt: Date.now(), exchangedAt: 0 };
-      const putBack = this.moveAside(backup);
+      const putBack = this.moveAside(backup, reply.device);
       try {
         await this.runtime.resetForJoin(() => {
           process.env.PERRY_CREDENTIAL_KEY = credentialKey;
@@ -551,6 +574,7 @@ export class SyncEngine implements SyncControl {
         throw error;
       }
       commitCredentialKey(HOME);
+      rmSync(JOIN_RECORD, { force: true });
       await this.runtime.exclusive(() => { this.loadPeers(); this.noticeText = null; });
       // This computer's runner and its own row: its old ones were in the data just replaced (failure-cases.md, 18).
       await (globalThis as { __perryReconnectRunner?: () => Promise<void> }).__perryReconnectRunner?.();
@@ -577,27 +601,35 @@ export class SyncEngine implements SyncControl {
    * This computer's stored files and older backups (encrypted with its key, so the next start's backup check
    * passes), moved into the backup just before its data is replaced. Returns how to put them back if that fails.
    */
-  private moveAside(dir: string): () => void {
-    const moved: Array<[string, string]> = [];
-    const putBack = () => {
-      for (const [from, to] of moved.reverse()) {
-        try {
-          // The empty folder made in its place goes; anything written there meanwhile is kept beside the backup.
-          if (existsSync(from)) { try { rmdirSync(from); } catch { renameSync(from, `${to}-during-join`); } }
-          renameSync(to, from);
-        } catch (error) { console.error(`[perry] sync: could not put ${from} back from ${to}: ${String(error)}`); }
-      }
-    };
+  private moveAside(dir: string, peer: string): () => void {
+    // Perry's own folders too: the group's files take their place, and a file of this computer's at the same
+    // path never stands in for the group's.
+    const moves = ["backups", "storage", ...MIRRORED_FOLDERS].map((name) => [join(HOME, name), join(dir, name)] as [string, string]).filter(([from]) => existsSync(from));
+    // Written before the first move: a stop before the join commits puts them back at the next start (`recoverJoin`).
+    mkdirSync(dirname(JOIN_RECORD), { recursive: true });
+    writeFileSync(JOIN_RECORD, JSON.stringify({ peer, moves }));
+    const putBack = () => { putBackMoves(moves); rmSync(JOIN_RECORD, { force: true }); };
     try {
-      for (const name of ["backups", "storage"]) {
-        const from = join(HOME, name);
-        if (!existsSync(from)) continue;
-        renameSync(from, join(dir, name));
-        moved.push([from, join(dir, name)]);
-      }
-      mkdirSync(join(HOME, "storage"), { recursive: true });
+      for (const [from, to] of moves) renameSync(from, to);
+      for (const name of ["storage", ...MIRRORED_FOLDERS]) mkdirSync(join(HOME, name), { recursive: true });
     } catch (error) { putBack(); throw error; }
     return putBack;
+  }
+
+  /**
+   * A join stopped (crash, power) after it moved this computer's folders aside: committed (its peer is saved
+   * with the new data), the record goes; otherwise the folders go back where its data expects them.
+   */
+  private recoverJoin() {
+    if (!existsSync(JOIN_RECORD)) return;
+    try {
+      const record = JSON.parse(readFileSync(JOIN_RECORD, "utf8")) as { peer: string; moves: Array<[string, string]> };
+      if (!(this.runtime.sync.enabled && this.peers.has(record.peer))) {
+        putBackMoves(record.moves);
+        console.log("[perry] sync: a join that did not finish was undone; this computer's files are back in place");
+      }
+      rmSync(JOIN_RECORD, { force: true });
+    } catch (error) { console.error(`[perry] sync: could not finish undoing an interrupted join: ${String(error)}`); }
   }
 
   // --- Leaving and removing ------------------------------------------------------------
@@ -687,10 +719,11 @@ export class SyncEngine implements SyncControl {
       try {
         const push = await this.runtime.changesFor(peer.acked, peer.device, 300);
         // Not cut short by a change made here: a large file would start over at every edit and never get there.
-        await this.sendFiles(peer, push.rows, loop.stop.signal);
+        const hashes = this.hashesOf(push.rows);
+        await this.sendFiles(peer, push.rows, hashes, loop.stop.signal);
         const wait = push.rows.length === 0 && !push.more;
         const t0 = Date.now();
-        const reply = await this.post<ExchangeReply>(peer, "exchange", { ...this.hello(), since: peer.cursor, push: push.rows, pushUpTo: push.upTo, wait } satisfies ExchangeRequest, attempt.signal, wait ? LONG_POLL_MS + 15_000 : 120_000);
+        const reply = await this.post<ExchangeReply>(peer, "exchange", { ...this.hello(), since: peer.cursor, push: push.rows, pushUpTo: push.upTo, wait, hashes } satisfies ExchangeRequest, attempt.signal, wait ? LONG_POLL_MS + 15_000 : 120_000);
         const t1 = Date.now();
         const skew = Math.round(((reply.received - t0) + (reply.at - t1)) / 2);
         peer.heardAt = t1;
@@ -707,7 +740,7 @@ export class SyncEngine implements SyncControl {
         peer.acked = Math.max(peer.acked, reply.applied);
         peer.home = reply.home;
         peer.name = reply.name;
-        if (reply.rows.length) await this.applyFrom(peer, reply.rows, reply.home, attempt.signal);
+        if (reply.rows.length) await this.applyFrom(peer, reply.rows, reply.home, attempt.signal, reply.hashes);
         peer.cursor = reply.upTo;
         peer.exchangedAt = Date.now();
         await this.persist(peer);
@@ -766,33 +799,66 @@ export class SyncEngine implements SyncControl {
   // --- Applying changes, with their files -----------------------------------------------
 
   /** Changes from `peer`, its paths rewritten to this computer's and their files here first (failure-cases.md, 35). */
-  private async applyFrom(peer: Peer, rows: WireRow[], home: string, signal: AbortSignal | null) {
+  private async applyFrom(peer: Peer, rows: WireRow[], home: string, signal: AbortSignal | null, hashes?: Hashes) {
     const refs: FileRef[] = [];
-    for (const row of rows) refs.push(...this.refsOf(row, home));
+    for (const row of rows) refs.push(...this.refsOf(row, home, hashes));
     if (signal) {
       // This computer asks for the files the changes name.
       // A file the other computer does not have, or one too big to copy ahead, is left out (fetched when opened);
       // any other failure stops the batch, so it is tried again and no row arrives without its file (failure-cases.md, 35).
       for (const ref of refs) {
-        if (this.hasFile(ref, home) || existsSync(this.staged(ref))) continue;
+        if (this.current(ref) || existsSync(this.staged(ref))) continue;
         await this.download(peer, ref, this.staged(ref), signal, true);
       }
     }
     const rewrite = (path: string) => { const rel = mirroredRelative(home, path); return rel ? joinHome(HOME, rel) : path; };
     const local = rows.map((row) => (row.doc ? { ...row, doc: mapLocalPaths(row.doc, rewrite) as Record<string, unknown> } : row));
-    const result = await this.runtime.applySync(local, peer.device, () => this.place(refs));
+    const result = await this.runtime.applySync(local, peer.device, () => this.place(refs), () => this.peers.get(peer.device) === peer && this.runtime.sync.enabled);
     if (result.released.length) await this.release(result.released);
   }
 
-  private refsOf(row: WireRow, home: string): FileRef[] {
+  private refsOf(row: WireRow, home: string, hashes?: Hashes): FileRef[] {
     if (!row.alive || !row.doc) return [];
     if (row.tbl === STORAGE) return [{ kind: "storage", id: row.id, sha256: typeof row.doc.sha256 === "string" ? row.doc.sha256 : undefined }];
     const refs: FileRef[] = [];
     for (const path of localPathsOf(row.doc)) {
       const rel = mirroredRelative(home, path);
-      if (rel) refs.push({ kind: "home", rel });
+      const sha256 = rel ? hashes?.[rel] : undefined;
+      if (rel) refs.push(typeof sha256 === "string" ? { kind: "home", rel, sha256 } : { kind: "home", rel });
     }
     return refs;
+  }
+
+  /** The content hashes of the files in Perry's folders that these rows name, as this computer has them. */
+  private hashesOf(rows: WireRow[]): Hashes {
+    const out: Hashes = {};
+    for (const ref of rows.flatMap((row) => this.refsOf(row, HOME))) {
+      if (ref.kind !== "home" || ref.rel in out) continue;
+      const hash = this.contentHash(this.finalPath(ref));
+      if (hash) out[ref.rel] = hash;
+    }
+    return out;
+  }
+
+  /** A file's sha256 (base64), kept by its size and time; null when it is not here, or too big to copy ahead. */
+  private contentHash(path: string): string | null {
+    let size: number, mtime: number;
+    try { const stat = statSync(path); size = stat.size; mtime = stat.mtimeMs; } catch { return null; }
+    if (size > MIRROR_LIMIT) return null;
+    const known = this.hashes.get(path);
+    if (known && known.size === size && known.mtime === mtime) return known.hash;
+    let hash: string;
+    try { hash = createHash("sha256").update(readFileSync(path)).digest("base64"); } catch { return null; }
+    this.hashes.delete(path);
+    this.hashes.set(path, { size, mtime, hash });
+    if (this.hashes.size > HASHES_KEPT) this.hashes.delete(this.hashes.keys().next().value!);
+    return hash;
+  }
+
+  /** This computer has the file, and, when the change says which content, that content. */
+  private current(ref: FileRef): boolean {
+    if (!this.hasFile(ref)) return false;
+    return ref.kind !== "home" || !ref.sha256 || this.contentHash(this.finalPath(ref)) === ref.sha256;
   }
 
   private finalPath(ref: FileRef) {
@@ -818,9 +884,11 @@ export class SyncEngine implements SyncControl {
       const staged = this.staged(ref);
       if (!existsSync(staged)) continue;
       const target = this.finalPath(ref);
-      if (existsSync(target)) { unlinkSync(staged); continue; }
+      // Already there: kept, unless it is a file in Perry's folders whose content changed on the other computer.
+      if (existsSync(target) && this.current(ref)) { unlinkSync(staged); continue; }
       mkdirSync(dirname(target), { recursive: true });
       renameSync(staged, target);
+      this.hashes.delete(target);
     }
   }
 
@@ -891,7 +959,7 @@ export class SyncEngine implements SyncControl {
         hash.update(bytes);
         offset += bytes.length;
       } while (offset < size);
-      if (ref.kind === "storage" && ref.sha256 && hash.digest("base64") !== ref.sha256) throw new Unreachable(`A file from ${peer.name} did not match its checksum; it is fetched again.`);
+      if ((ref.kind === "storage" || ref.kind === "home") && ref.sha256 && hash.digest("base64") !== ref.sha256) throw new Unreachable(`A file from ${peer.name} did not match its checksum; it is fetched again.`);
       complete = true;
     } finally {
       closeSync(fd);
@@ -902,8 +970,8 @@ export class SyncEngine implements SyncControl {
   }
 
   /** Before sending changes: the files they name that the other computer does not have yet, sent first. */
-  private async sendFiles(peer: Peer, rows: WireRow[], signal: AbortSignal) {
-    const refs = rows.flatMap((row) => this.refsOf(row, HOME)).filter((ref) => this.hasFile(ref));
+  private async sendFiles(peer: Peer, rows: WireRow[], hashes: Hashes, signal: AbortSignal) {
+    const refs = rows.flatMap((row) => this.refsOf(row, HOME, hashes)).filter((ref) => this.hasFile(ref));
     if (!refs.length) return;
     const unique = [...new Map(refs.map((ref) => [refKey(ref), ref])).values()];
     const { missing } = await this.post<{ missing: string[] }>(peer, "file-need", { refs: unique }, signal);

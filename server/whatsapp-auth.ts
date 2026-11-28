@@ -7,6 +7,19 @@ import type { Runtime } from "./runtime";
 const PREFIX = "whatsapp:auth:";
 export const clearWhatsAppAuth = (runtime: Runtime) => runtime.kv.deletePrefix(PREFIX);
 
+/**
+ * This computer's WhatsApp session let go, only if another computer holds the link now: checked and deleted in
+ * one turn of the connection, so a link that came back here meanwhile keeps its session. Whether it was.
+ */
+export function releaseWhatsAppAuth(runtime: Runtime, device: string): Promise<boolean> {
+  return runtime.exclusive(() => {
+    const holder = runtime.store.all("whatsappLink")[0]?.device;
+    if (typeof holder !== "string" || !holder || holder === device) return false;
+    runtime.sql.prepare("DELETE FROM _kv WHERE substr(key, 1, ?) = ?").run(PREFIX.length, PREFIX);
+    return true;
+  });
+}
+
 export async function whatsappAuth(runtime: Runtime, authDir: string): Promise<{ state: AuthenticationState; saveCreds: () => Promise<void> }> {
   const { BufferJSON, initAuthCreds, proto } = await import("baileys");
   const seal = (key: string, value: unknown) => encryptCredential("whatsappAuth", JSON.stringify({ key, value }, BufferJSON.replacer));

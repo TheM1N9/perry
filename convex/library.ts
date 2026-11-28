@@ -338,12 +338,14 @@ export const syncItems = internalQuery({
 
 /** Let go of library rows whose files sync found missing. */
 export const dropMissing = internalMutation({
-  args: { ids: v.array(v.id("library")) },
+  args: { missing: v.array(v.object({ id: v.id("library"), localPath: v.optional(v.string()), storageId: v.optional(v.id("_storage")) })) },
   returns: v.number(),
   handler: async (ctx, args) => {
     let dropped = 0;
-    for (const id of args.ids) {
-      if (!await ctx.db.get(id)) continue;
+    for (const { id, localPath, storageId } of args.missing) {
+      const row = await ctx.db.get(id);
+      // Changed since it was found missing (another computer pointed it at another file): left as it is.
+      if (!row || row.localPath !== localPath || row.storageId !== storageId) continue;
       // A scoped artifact remains inspectable and recoverable when its host/file is unavailable.
       if (await ctx.db.query("workspaceFiles").withIndex("by_library", (q) => q.eq("libraryId", id)).first()) continue;
       await ctx.db.delete(id);
@@ -381,13 +383,13 @@ export const sync = internalAction({
     const files = walk(PATHS.files);
     let added = 0;
     for (let at = 0; at < files.length; at += 250) added += await ctx.runMutation(internal.library.addFound, { files: files.slice(at, at + 250) });
-    const missing: Id<"library">[] = [];
+    const missing: Array<{ id: Id<"library">; localPath?: string; storageId?: Id<"_storage"> }> = [];
     for (const item of await ctx.runQuery(internal.library.syncItems, {})) {
       const here = item.storageId ? Boolean(await ctx.storage.getMetadata(item.storageId)) : item.localPath ? sizeHere(item.localPath) !== null : false;
       // Synced, only a file that came from this computer is let go for being missing here (failure-cases.md, 37).
-      if (!here && item.mine) missing.push(item.id);
+      if (!here && item.mine) missing.push({ id: item.id, ...(item.localPath ? { localPath: item.localPath } : {}), ...(item.storageId ? { storageId: item.storageId } : {}) });
     }
-    const dropped: number = await ctx.runMutation(internal.library.dropMissing, { ids: missing });
+    const dropped: number = await ctx.runMutation(internal.library.dropMissing, { missing });
     return { added, dropped };
   },
 });

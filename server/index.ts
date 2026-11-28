@@ -13,7 +13,7 @@ import { modules } from "./modules";
 import { Runtime } from "./runtime";
 import { finishCredentialKeySwap, initializeCredentialEncryption } from "./credential-encryption";
 import { SyncEngine } from "./sync/engine";
-import { clearWhatsAppAuth } from "./whatsapp-auth";
+import { releaseWhatsAppAuth } from "./whatsapp-auth";
 import { pollTelegram } from "./telegram";
 import { runTriggers } from "./triggers";
 import { runWake } from "./wake";
@@ -253,12 +253,22 @@ async function upkeep(runtime: Runtime) {
   await givePeoplePages(runtime);
   await moveJournalsIntoJourneys(runtime);
   // The Library (issue #216): every chat file from before it; nothing once done.
-  await runtime.runMutation("library:backfill", {}, { internal: true })
-    .catch((error) => console.error(`[perry] could not bring the Library up to date: ${String(error)}`));
+  // Its failure does not hold up the steps after it, and upkeep is tried again for it.
+  const library = await runtime.runMutation("library:backfill", {}, { internal: true }).then(() => null, (error: unknown) => error);
   // Held handoffs of chats that run on no computer yet; each computer resumes its own chats' as it starts.
-  await runtime.runMutation("tasks:resumeHandoffs", { on: "main" }, { internal: true });
+  if (!mainHandoffsResumed) { await runtime.runMutation("tasks:resumeHandoffs", { on: "main" }, { internal: true }); mainHandoffsResumed = true; }
   // In the background, so years of Brain never hold up the dashboard: its index brought up to date, then the lines
   // without a vector from the model in use (new ones, or all of them after the model changed) embedded.
+  if (!brainIndexing) startBrainIndex(runtime);
+  if (library) throw new Error(`could not bring the Library up to date: ${String(library)}`);
+}
+
+/** Each once a process, whatever upkeep tries again. */
+let brainIndexing = false;
+let mainHandoffsResumed = false;
+
+function startBrainIndex(runtime: Runtime) {
+  brainIndexing = true;
   void updateBrainIndex(runtime)
     .then(async (embedding) => {
       if (!embedding) return;
@@ -304,14 +314,15 @@ function superviseDuties(runtime: Runtime, engine: SyncEngine) {
         catch (error) { upkeepAfter = Date.now() + 5 * 60_000; console.error(`[perry] upkeep failed; trying again in five minutes: ${String(error)}`); }
       }
       const link = runtime.sync.enabled ? (await runtime.runQuery("whatsapp:link", {}, { internal: true })).value as { device?: string; status?: string } | null : null;
-      const here = !runtime.sync.enabled || link?.device === engine.device || (!link?.device && primary);
+      // Main read again: it may have changed while upkeep and the link query ran.
+      const here = !runtime.sync.enabled || link?.device === engine.device || (!link?.device && runtime.roles.primary());
       // Shut down while the link was read: nothing would stop a worker started now.
       if (closed) return;
       if (here && !whatsapp) whatsapp = runWhatsApp(runtime);
       else if (!here && whatsapp) { const stop = whatsapp; whatsapp = null; await stop(); console.log("[perry] WhatsApp: left to the computer holding it"); }
       // Held here once connected here; a session from a link another computer now holds is let go (failure-cases.md, 29).
       if (here && runtime.sync.enabled && link?.status === "connected" && link.device !== engine.device) await runtime.runMutation("sync:holdWhatsApp", { device: engine.device }, { internal: true });
-      if (!here && link?.device && link.device !== engine.device && await runtime.kv.get("whatsapp:auth:creds") !== null) await clearWhatsAppAuth(runtime);
+      if (!here && link?.device && link.device !== engine.device && await runtime.kv.get("whatsapp:auth:creds") !== null) await releaseWhatsAppAuth(runtime, engine.device);
     } catch (error) {
       console.error(`[perry] could not decide what runs on this computer: ${String(error)}`);
     } finally { busy = false; }

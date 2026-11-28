@@ -22,7 +22,8 @@ homes and exercises each case marked **[replayed]**.
    both while apart.** Such tables get one fixed id, so the two inserts are the same
    document and merge field by field, never two rows that `.first()` picks between. **[replayed]**
 6. **The same natural key inserted on both while apart** (a pin, a view). `unique()`
-   no longer throws; both computers pick the same row (oldest by index order).
+   no longer throws; both computers pick the same row (oldest by index order, then
+   id), and it stays so after the computer leaves sync.
 7. **Changes arrive twice, out of order, or after an interrupted request.**
    Applying is idempotent and order-free; cursors only advance after a commit.
    **[replayed: catching up from the cursor after a restart]**
@@ -43,8 +44,9 @@ homes and exercises each case marked **[replayed]**.
 12. **The joining computer already had its own Perry.** Its data is copied to
     `~/.perry/sync-backups/before-sync-<time>/` (database, files, credential key,
     older backups) before it takes the other's data. The dashboard says so first.
-    Its files and older backups move there only as its data is replaced, and move
-    back if that fails; the connection to the other computer is saved in the same
+    Its files, Perry's own folders (uploads, files, steps) and older backups move
+    there only as its data is replaced, and move back if that fails, or at the next
+    start if it stopped before the join committed (a record on disk says what moved); the connection to the other computer is saved in the same
     transaction as the new data, so a stop between them never leaves it emptied and
     connected to nothing.
 13. **Credentials encrypted with a different key on each install.** The joining
@@ -147,16 +149,19 @@ homes and exercises each case marked **[replayed]**.
 35. **A file uploaded or made on one computer is opened on the other.** Stored
     files and files in Perry's uploads, files and steps folders are copied before
     the document that names them is applied, so a row never arrives before its
-    file. Paths inside Perry's folder are rewritten to this computer's. **[replayed]**
+    file. Paths inside Perry's folder are rewritten to this computer's. Each such
+    file travels with its content hash, so one changed at the same path is sent
+    again. **[replayed]**
 36. **A file elsewhere on the other computer** (its Desktop). Never read from the
     same path here (it could be a different file), even after this computer stops
-    syncing; fetched from that computer when it is reachable, otherwise shown as on
+    syncing, and after it starts a new group; fetched from that computer when it is reachable, otherwise shown as on
     that computer. The computer that showed the code fetches from the one that
     joined at the addresses that one sends with each exchange. **[replayed: the
     laptop fetching the desk's]**
 37. **The Library drops files it cannot find.** Only files that came from this
     computer are dropped for being missing, so one computer never deletes the
-    other's files from the Library. **[replayed]**
+    other's files from the Library. A row another computer changed since it was
+    found missing is kept. **[replayed]**
 38. **A file deleted from the Library on one computer** is removed from the other's
     copy too, so the files-folder index never brings it back.
 39. **Files too big to copy** (over 128 MB) stay where they are and are fetched on
@@ -171,7 +176,9 @@ homes and exercises each case marked **[replayed]**.
     other. The refusal is sealed with the secret the two shared, so another server at
     that address cannot make a computer stop syncing; and a computer removed while
     it was off stays removed when it starts again (only joining again brings it
-    back). **[replayed: removed while on]**
+    back). The remaining computers let go of its pending calls (it runs them on its
+    own), and changes that were on their way when a computer left never land.
+    **[replayed: removed while on]**
 
 ## Verification hygiene
 

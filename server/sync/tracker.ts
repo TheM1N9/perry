@@ -19,6 +19,8 @@ import { Clock, LOCAL_TABLES, maxClock, newDeviceId, type Meta } from "./core";
  */
 export class Tracker {
   enabled = false;
+  /** Ever synced: rows two computers made with the same key may be here, and stay readable after leaving. */
+  synced = false;
   readonly device: string;
   readonly clock: Clock;
   private seq = 0;
@@ -34,6 +36,7 @@ export class Tracker {
     this.device = device;
     this.clock = new Clock(device);
     this.enabled = this.state("enabled") === "1";
+    this.synced = this.enabled || this.state("synced") === "1";
     this.reload();
   }
 
@@ -104,9 +107,26 @@ export class Tracker {
    * that computer's (lib/sync.ts, fileHere). Inside the caller's transaction.
    */
   keepForeign() {
+    this.sql.exec("DELETE FROM _sync_foreign");
     this.sql.prepare(`INSERT OR IGNORE INTO _sync_foreign (id) SELECT id FROM _sync_meta WHERE alive = 1 AND tbl IN ('library', 'chatAttachments')
       AND substr(coalesce(json_extract(clocks, '$.localPath'), lifeAt), 14) <> ?`).run(this.device);
     this.sql.exec("DELETE FROM _sync_foreign WHERE id NOT IN (SELECT id FROM _ids)");
+  }
+
+  /**
+   * Turning sync on again: those paths keep a writer that is no computer here, so they stay another computer's
+   * (fileHere) until a write here sets them. Inside the caller's transaction, after the backfill.
+   */
+  adoptForeign() {
+    const ids = this.sql.prepare("SELECT id FROM _sync_foreign").all() as Array<{ id: string }>;
+    for (const { id } of ids) {
+      const meta = this.meta(id);
+      if (!meta?.clocks.localPath) continue;
+      // Newer than the backfill's reset, so it survives the merge everywhere; its writer is no computer.
+      const clock = `${this.clock.now().slice(0, 13)}${"0".repeat(16)}`;
+      this.write(id, meta.tbl, { ...meta, clocks: { ...meta.clocks, localPath: clock } }, null);
+    }
+    this.sql.exec("DELETE FROM _sync_foreign");
   }
 
   foreign(id: string): boolean {

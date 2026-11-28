@@ -757,8 +757,11 @@ export class Runtime {
    * changes name into place, so a row is never here before its file. Returns the
    * tables written and the file paths the changes stopped naming.
    */
-  applySync(rows: WireRow[], via: string, place?: () => void): Promise<{ tables: string[]; released: string[] }> {
+  applySync(rows: WireRow[], via: string, place?: () => void, still?: () => boolean): Promise<{ tables: string[]; released: string[] }> {
     return this.exclusive(() => {
+      // `still`: the sender is still in this computer's group, checked in the turn that writes, so a change that was
+      // on its way when this computer left (or joined another group) never lands (failure-cases.md, 40).
+      if (still && !still()) throw new Error("This computer no longer syncs with the one that sent these changes.");
       place?.();
       const tx: Tx = { reads: new Set(), writes: new Set(), scheduled: false };
       const released: string[] = [];
@@ -808,6 +811,19 @@ export class Runtime {
     return true;
   }
 
+  /**
+   * A computer removed from the group: its pending calls are let go here. It keeps its own copy and runs
+   * them there, alone, so here they would only run twice or wait forever (failure-cases.md, 24, 40).
+   */
+  dropCallsOf(device: string): Promise<number> {
+    return this.exclusive(() => {
+      const ids = this.sql.prepare("SELECT id FROM _scheduled WHERE device = ? AND state = 'pending'").all(device) as Array<{ id: string }>;
+      if (!ids.length) return 0;
+      this.inTransaction(() => { for (const { id } of ids) this.removeScheduled(id); });
+      return ids.length;
+    });
+  }
+
   /** Turn sync on here: every document, stored file and scheduled call gets its sync state, as of now. */
   enableSync(): Promise<void> {
     return this.exclusive(() => {
@@ -815,6 +831,7 @@ export class Runtime {
       this.inTransaction(() => this.enableInTx());
       // Only once it is saved: a failed attempt leaves sync off, and the next one starts over.
       this.sync.enabled = true;
+      this.sync.synced = true;
     });
   }
 
@@ -830,6 +847,7 @@ export class Runtime {
       this.store.insert(table, fields, { _id: fixed, _creationTime });
     }
     this.sync.setState("enabled", "1");
+    this.sync.setState("synced", "1");
     // Calls queued before this version have no computer: they are this one's, so no other computer also runs them.
     this.sql.prepare("UPDATE _scheduled SET device = ? WHERE device IS NULL").run(this.sync.device);
     this.store.backfillSync(LOCAL_TABLES);
@@ -842,6 +860,8 @@ export class Runtime {
         this.sync.write(id, tbl, { alive: true, lifeAt: now, resetAt: now, clocks: Object.fromEntries(Object.keys(doc).map((field) => [field, now])) }, null);
       }
     }
+    // Files another computer wrote while this one last synced stay that computer's (lib/sync.ts, fileHere).
+    this.sync.adoptForeign();
   }
 
   /**
@@ -869,8 +889,10 @@ export class Runtime {
         // This computer's WhatsApp session and Telegram position belonged to its own data.
         this.sql.prepare("DELETE FROM _kv WHERE substr(key, 1, 14) = 'whatsapp:auth:' OR substr(key, 1, 16) = 'telegram.offset.'").run();
         this.sync.setState("enabled", "1");
+        this.sync.setState("synced", "1");
       });
       this.sync.enabled = true;
+      this.sync.synced = true;
       this.sync.reload();
       this.events.emit("change", Object.keys(this.store.tables));
     });
