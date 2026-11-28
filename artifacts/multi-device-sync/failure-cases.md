@@ -1,0 +1,153 @@
+# Multi-device sync failure inventory
+
+Written before implementing two-way sync. Every case names what must hold and how
+the design holds it. The replay (run.ts) runs two real Perry servers with separate
+homes and exercises each case marked **[replayed]**.
+
+## Data
+
+1. **Same field edited on both computers at once.** Both converge to the later
+   write; a tie is broken the same way on both (the clock includes the device id).
+   Per-field clocks, so edits to different fields of one document both survive. **[replayed]**
+2. **Edited while offline on both, then reconnected.** Every edit made while apart
+   reaches the other, nothing is lost, both end identical. **[replayed]**
+3. **Deleted on one, edited on the other.** The deletion wins everywhere; a late
+   patch never brings a deleted document back. **[replayed]**
+4. **Replaced (whole document) on one, patched on the other.** Fields the replace
+   dropped stay dropped unless the patch came after it. **[replayed]**
+5. **A one-row table (installation, persona settings, WhatsApp link…) created on
+   both while apart.** Such tables get one fixed id, so the two inserts are the same
+   document and merge field by field, never two rows that `.first()` picks between. **[replayed]**
+6. **The same natural key inserted on both while apart** (a pin, a view). `unique()`
+   no longer throws; both computers pick the same row (oldest by index order).
+7. **Changes arrive twice, out of order, or after an interrupted request.**
+   Applying is idempotent and order-free; cursors only advance after a commit. **[replayed]**
+8. **A change is echoed back to the computer it came from.** It is not sent back
+   (`via`), and if it were, it would change nothing.
+9. **Search and vector indexes.** Applied documents update word search (triggers)
+   and carry their vectors, so Brain search works on both without re-embedding. **[replayed]**
+10. **Live views.** A change applied from the other computer re-runs the dashboard's
+    and the runner's queries exactly like a local one. **[replayed]**
+11. **Tables that belong to one computer** (its update state, pet setup, the pet's
+    "open this page", pairing codes, scheduler failures, WhatsApp's socket
+    inbox and protocol state) never sync, so one computer's state never leaks onto
+    the other.
+
+## Joining
+
+12. **The joining computer already had its own Perry.** Its data is copied to
+    `~/.perry/backups/before-sync-<time>/` (database, files, credential key,
+    older backups) before it takes the other's data. The dashboard says so first.
+13. **Credentials encrypted with a different key on each install.** The joining
+    computer takes the group's credential key during pairing (encrypted with the
+    pairing secret), so synced secrets decrypt on both. Its own older backups,
+    encrypted with its previous key, move into the pre-sync backup with that key,
+    so startup's backup check never fails.
+14. **Wrong, expired, reused or guessed pairing code.** Refused; ten misses close
+    the code; it works once, for ten minutes.
+15. **Pairing over plain HTTP on a LAN.** Nothing readable crosses the wire: every
+    sync request and file is AES-256-GCM encrypted with the pair's secret (the
+    pairing exchange with the one-time code's 256-bit secret). A tampered or
+    replayed request fails authentication or changes nothing.
+16. **The host has several addresses (Tailscale, Wi-Fi, Ethernet) or one changes.**
+    The code carries all of them; the joiner keeps the first that answers and
+    tries the others when it stops answering. The address can be changed in Settings.
+17. **Perry only listens on this computer (PERRY_HOST=127.0.0.1).** Pairing says
+    so instead of showing a code nothing can reach.
+18. **This computer's runner after the join.** Its runner row was in the replaced
+    data, so it is connected again with a new token at once (runner.json), and
+    the runner reconnects without a restart.
+
+## Versions and clocks
+
+19. **One computer updated Perry, the other not yet.** Sync pauses with "Update
+    Perry on X" when the schemas differ; both keep working alone and catch up
+    from their cursors after the update. Nothing is skipped. **[replayed: a request
+    with another schema gets nothing and is refused; a tampered one does not open]**
+20. **A table the receiver does not know.** The batch is refused whole and the
+    cursor stays, so nothing is dropped while versions differ.
+21. **Clocks disagree.** More than 30 seconds apart pauses sync with which
+    computer's clock is off (online status and reminders rely on time); clocks
+    are hybrid logical clocks, persisted, so a clock moved backwards never makes a
+    new write lose to an older one.
+22. **Data migrations after an update** run only on the computer acting as main,
+    so two computers never both create the migrated pages; the other receives them.
+
+## Work that must happen once
+
+23. **Crons (jobs, reminders, held messages, tasks, monitors, meetings, archive,
+    embeddings, turn recovery) run on both.** They run only on the computer acting
+    as main. Updates and the files-folder index stay per computer. **[replayed]**
+24. **Scheduled functions** (snoozes, approval expiry, usage-reset waits) **made on
+    a computer that is then switched off.** Scheduled calls sync. A short one
+    (a minute or less) runs where it was made, next to its data; a longer one runs
+    on the computer acting as main; one whose computer has been unreachable for
+    two minutes past its time is taken over by the main. Claims sync, mutations
+    leave the queue in the transaction that runs them. **[replayed]**
+25. **Main computer switched off.** With takeover on (default), the other takes
+    over main duties after two minutes without hearing from it, and hands them back
+    as soon as it hears from it again. **[replayed]**
+26. **Handover overlap.** A computer that becomes main first completes an exchange
+    with every computer it can reach (or waits 10 s), so it sees their claims
+    before running anything.
+27. **Both computers on, but unable to reach each other** (laptop off the home
+    network without Tailscale). Two computers cannot tell this from "switched off",
+    so with takeover on each does main duties until they reconnect, and a reminder
+    or job can run on both. Settings says this, and takeover can be turned off so
+    only the main computer ever runs them.
+28. **Telegram polled by two computers** (Telegram answers 409). Only the acting
+    main polls. Receipts sync, so updates Telegram delivers again after a handover
+    are not handled twice.
+29. **WhatsApp connected from two computers.** WhatsApp stays on the computer that
+    holds its link; its session keys never sync. The other shows its status, and
+    replies written there are sent by that computer (the outbox syncs). Linking is
+    done by the main computer.
+30. **Event triggers, folder watches and wake timers** run only on the acting main.
+
+## Computers and turns
+
+31. **A chat runs on the other computer.** Its turn syncs there, that computer's
+    runner picks it up, and its streamed reply, steps and stop requests flow back
+    live. **[replayed]**
+32. **A new chat started on one computer picks the other's runner.** New chats
+    prefer the runner of the computer you are using.
+33. **The other computer's runner looks offline or online wrongly.** Its check-ins
+    sync; clock skew is bounded (21).
+34. **Desktop pets.** "The pet on this computer" was one shared row; each synced
+    computer's own pet now has its own pet device, so a screen look or meeting asked
+    of one pet is never taken by the other.
+
+35a. **Perry asked mid-chat to do something on the other computer** ("do this on my
+    PC"). `use_computer` moves the chat there and queues the request as its next turn;
+    that computer's runner and engine do it, and the reply lands in the same chat. The
+    computer it moved from does not do the work. A project whose folder is on one
+    computer keeps its chats there (`queue_task` with `computer` covers a one-off).
+    An offline computer, or one with no engine signed in, is refused with why. **[replayed]**
+
+## Files
+
+35. **A file uploaded or made on one computer is opened on the other.** Stored
+    files and files in Perry's uploads, files and steps folders are copied before
+    the document that names them is applied, so a row never arrives before its
+    file. Paths inside Perry's folder are rewritten to this computer's. **[replayed]**
+36. **A file elsewhere on the other computer** (its Desktop). Never read from the
+    same path here (it could be a different file); fetched from that computer
+    when it is reachable, otherwise shown as on that computer.
+37. **The Library drops files it cannot find.** Only files that came from this
+    computer are dropped for being missing, so one computer never deletes the
+    other's files from the Library. **[replayed]**
+38. **A file deleted from the Library on one computer** is removed from the other's
+    copy too, so the files-folder index never brings it back.
+39. **Files too big to copy** (over 128 MB) stay where they are and are fetched on
+    demand.
+
+## Removing
+
+40. **A computer is removed.** Its requests are refused from then on and it shows
+    that it was removed; it keeps its own copy. Leaving from that computer tells the
+    other.
+
+## Verification hygiene
+
+41. The replay never uses the owner's Perry home, never starts an engine or a
+    provider call, and deletes its homes, servers and ports on success or failure.

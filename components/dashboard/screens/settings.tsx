@@ -40,6 +40,7 @@ import { Shortcuts } from "../shortcuts";
 import { Updates } from "../updates";
 import { Activity } from "./activity";
 import { ApprovalRules, Computers, RecentRequests } from "./computer";
+import { SyncDevices } from "../sync-devices";
 import { YourAssistant } from "./memory";
 import { Usage, UsageMoved } from "./usage";
 import { SaveStatus, useAutosave } from "../autosave";
@@ -57,7 +58,7 @@ const SECTIONS: Record<SettingsSection, () => ReactNode> = {
   general: () => <><YourAssistant /><Appearance /><Privacy /><BrainArchive /><Updates /></>,
   engines: () => <><UsageMoved /><DefaultEngine /><Engines /></>,
   usage: () => <Usage />,
-  computers: () => <Computers />,
+  computers: () => <><SyncDevices /><Computers /></>,
   access: () => <><NewChatAccess /><ApprovalRules /><RecentRequests /></>,
   notifications: () => <><Manners /><AwayChannel /></>,
   telegram: () => <Telegram />,

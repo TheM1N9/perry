@@ -5,6 +5,7 @@ import type { Id } from "./_generated/dataModel";
 import { assertDashboardKey } from "./lib/auth";
 import { index, isLocalAttachment } from "./library";
 import { authenticate } from "./runner";
+import { fileHere } from "./lib/sync";
 import { join } from "node:path";
 import { HOME } from "../runner/home";
 
@@ -112,13 +113,15 @@ export const canStoreLocally = query({
 /** Where a chat attachment lives, for the authenticated media server. */
 export const localAttachment = query({
   args: { key: v.string(), id: v.string() },
-  returns: v.union(v.null(), v.object({ localPath: v.string(), fileName: v.string(), contentType: v.string() })),
+  returns: v.union(v.null(), v.object({ localPath: v.string(), fileName: v.string(), contentType: v.string(), remote: v.optional(v.boolean()) })),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const id = ctx.db.normalizeId("chatAttachments", args.id);
     const row = id ? await ctx.db.get(id) : null;
     if (row?.storageId && !row.removedAt && await ctx.storage.getMetadata(row.storageId)) return { localPath: join(HOME, "storage", row.storageId), fileName: row.fileName, contentType: row.contentType };
-    return row?.localPath && !row.removedAt && await isLocalAttachment(ctx, row) ? { localPath: row.localPath, fileName: row.fileName, contentType: row.contentType } : null;
+    if (row?.localPath && !row.removedAt && await isLocalAttachment(ctx, row)) return { localPath: row.localPath, fileName: row.fileName, contentType: row.contentType };
+    // Synced: a file another computer wrote, outside Perry's folders; the media server asks that computer for it.
+    return row?.localPath && !row.removedAt && !fileHere(row._id, row.localPath) ? { localPath: "", fileName: row.fileName, contentType: row.contentType, remote: true } : null;
   },
 });
 

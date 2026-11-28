@@ -3,6 +3,8 @@ import { randomBytes } from "node:crypto";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { protectCredential } from "../convex/lib/credential-encryption";
 import { migrateCredentialDatabase } from "./credential-encryption";
+import { merge, senderHasAll, SINGLETON_TABLES, singletonId, type Meta, type WireRow } from "./sync/core";
+import type { Tracker } from "./sync/tracker";
 
 /**
  * Perry's documents, in SQLite on this machine.
@@ -138,6 +140,8 @@ const phrase = (term: string) => `"${term.replace(/"/g, '""')}"`;
 export class Store {
   private lastCreation = 0;
   private vectors = new Map<string, VectorIndex>();
+  /** Two-way sync's record of each write (server/sync/tracker.ts); set by the runtime. */
+  sync: Tracker | null = null;
 
   constructor(readonly sql: DatabaseSync, readonly tables: Record<string, TableDef>) {
     // Before any reads, imports or snapshots; also scrubs old freelist/WAL pages.
@@ -310,7 +314,9 @@ export class Store {
 
   insert(table: string, value: Record<string, unknown>, keep?: { _id: string; _creationTime: number }, writes?: Set<string>): string {
     this.table(table);
-    const id = keep?._id ?? newId();
+    // A one-row table's row has one id on every computer, so the same row made on two is one document (sync/core.ts).
+    const fixed = !keep && this.sync?.tracks(table) && SINGLETON_TABLES.has(table) ? singletonId(table) : null;
+    const id = keep?._id ?? (fixed && !this.tableOf(fixed) ? fixed : newId());
     const { _id: _ignoredId, _creationTime: _ignoredTime, ...given } = value;
     const fields = this.takeVectors(table, id, protectCredential(table, given), false);
     this.sql.prepare("INSERT INTO _ids (id, tbl) VALUES (?, ?)").run(id, table);
@@ -318,6 +324,7 @@ export class Store {
       .run(id, keep?._creationTime ?? this.creationTime(), JSON.stringify(fields));
     this.touched(table, id);
     if (table === "notes") noteWriteTags(writes, fields);
+    this.sync?.record("insert", table, id, Object.keys(given).filter((field) => given[field] !== undefined));
     return id;
   }
 
@@ -331,6 +338,14 @@ export class Store {
     this.sql.prepare(`UPDATE ${docTable(table)} SET doc = ? WHERE _id = ?`).run(JSON.stringify(kept), id);
     this.touched(table, id);
     if (table === "notes") noteWriteTags(writes, current, kept);
+    if (this.sync?.tracks(table)) {
+      const vectorFields = new Set((this.tables[table]?.vectorIndexes ?? []).map((def) => def.vectorField));
+      const all = [...Object.keys(kept), ...this.vectorFieldsOf(table, id).keys()];
+      const { _id: _a, _creationTime: _b, ...given } = value;
+      if (replacing) this.sync.record("replace", table, id, all, all);
+      // Only what the patch changed: an unchanged field keeps the clock of the write that set it.
+      else this.sync.record("patch", table, id, Object.keys(given).filter((field) => vectorFields.has(field) || !same(current[field], given[field])), all);
+    }
     return table;
   }
 
@@ -350,7 +365,102 @@ export class Store {
     this.sql.prepare("DELETE FROM _ids WHERE id = ?").run(id);
     if (table === "notes") noteWriteTags(writes, current);
     this.touched(table, id);
+    this.sync?.record("delete", table, id, []);
     return table;
+  }
+
+  // --- Sync (server/sync) --------------------------------------------------------
+
+  /** A document's vectors, by field, as stored (normalized). */
+  vectorFieldsOf(table: string, id: string): Map<string, number[]> {
+    const found = new Map<string, number[]>();
+    for (const def of this.tables[table]?.vectorIndexes ?? []) {
+      const row = this.sql.prepare(`SELECT vec FROM ${vectorTable(table, def.name)} WHERE id = ?`).get(id) as { vec: Uint8Array } | undefined;
+      if (row) found.set(def.vectorField, [...floatsOf(row.vec)]);
+    }
+    return found;
+  }
+
+  /** A document as another computer is sent it: its fields, vectors included, and its creation time. */
+  wireDoc(table: string, id: string): { ct: number; doc: Record<string, unknown> } | null {
+    if (!this.tables[table]) return null;
+    const row = this.sql.prepare(`SELECT _creationTime, doc FROM ${docTable(table)} WHERE _id = ?`).get(id) as { _creationTime: number; doc: string } | undefined;
+    if (!row) return null;
+    const doc = JSON.parse(row.doc) as Record<string, unknown>;
+    for (const [field, vector] of this.vectorFieldsOf(table, id)) doc[field] = vector;
+    return { ct: row._creationTime, doc };
+  }
+
+  /**
+   * Another computer's version of a document, merged with this one's
+   * (sync/core.ts, merge) inside the caller's transaction: the result, its word
+   * search and vectors, and the merged sync state. Null when nothing changed here.
+   */
+  applyRemote(row: WireRow, via: string, writes: Set<string>): { before: Record<string, unknown> | null; after: Record<string, unknown> | null } | null {
+    const sync = this.sync!;
+    const def = this.tables[row.tbl];
+    if (!def) throw new UnknownTable(row.tbl);
+    const owner = this.tableOf(row.id);
+    if (owner && owner !== row.tbl) { console.error(`[perry] sync: ${row.id} is in ${owner} here and ${row.tbl} there; left as it is`); return null; }
+    const existing = owner ? this.row(row.tbl, row.id) : null;
+    let before: Record<string, unknown> | null = null;
+    if (existing) { const { _id, _creationTime, ...fields } = existing; before = fields; }
+    let local: Meta | null = sync.meta(row.id);
+    // A document with no sync state counts as written long ago: any change from elsewhere wins over it.
+    if (!local && before) local = { alive: true, lifeAt: "0", resetAt: "0", clocks: Object.fromEntries(Object.keys(before).map((field) => [field, "0"])) };
+    const merged = merge(local, before, row);
+    if (!merged.changed) return null;
+    for (const clock of [merged.lifeAt, merged.resetAt, ...Object.values(merged.clocks)]) sync.clock.observe(clock);
+    const vectorDefs = def.vectorIndexes ?? [];
+    const vectorFields = new Set(vectorDefs.map((index) => index.vectorField));
+    let after: Record<string, unknown> | null = null;
+    if (merged.alive && merged.doc) {
+      after = Object.fromEntries(Object.entries(merged.doc).filter(([field]) => !vectorFields.has(field)));
+      if (existing) this.sql.prepare(`UPDATE ${docTable(row.tbl)} SET doc = ? WHERE _id = ?`).run(JSON.stringify(after), row.id);
+      else {
+        this.sql.prepare("INSERT INTO _ids (id, tbl) VALUES (?, ?)").run(row.id, row.tbl);
+        this.sql.prepare(`INSERT INTO ${docTable(row.tbl)} (_id, _creationTime, doc) VALUES (?, ?, ?)`).run(row.id, row.ct ?? this.creationTime(), JSON.stringify(after));
+      }
+      for (const index of vectorDefs) {
+        const field = index.vectorField;
+        if (merged.fromRemote.has(field)) this.vectorIndex(row.tbl, index.name).put(row.id, Array.isArray(row.doc?.[field]) ? row.doc![field] as number[] : null);
+        else if (local?.clocks[field] && !merged.clocks[field]) this.vectorIndex(row.tbl, index.name).put(row.id, null);
+      }
+      this.touched(row.tbl, row.id);
+    } else if (existing) {
+      this.sql.prepare(`DELETE FROM ${docTable(row.tbl)} WHERE _id = ?`).run(row.id);
+      this.sql.prepare("DELETE FROM _ids WHERE id = ?").run(row.id);
+      this.touched(row.tbl, row.id);
+    }
+    sync.write(row.id, row.tbl, merged, senderHasAll(merged, row) ? via : null);
+    writes.add(row.tbl);
+    if (row.tbl === "notes") noteWriteTags(writes, before, after);
+    return { before, after };
+  }
+
+  /** Sync state for every document already here, as of now: what turning sync on starts from. */
+  backfillSync(local: ReadonlySet<string>) {
+    const sync = this.sync!;
+    const now = sync.clock.now();
+    for (const table of Object.keys(this.tables)) {
+      if (local.has(table)) continue;
+      for (const row of this.sql.prepare(`SELECT _id, doc FROM ${docTable(table)} ORDER BY _creationTime`).all() as Array<{ _id: string; doc: string }>) {
+        if (sync.meta(row._id)) continue;
+        const fields = [...Object.keys(JSON.parse(row.doc)), ...this.vectorFieldsOf(table, row._id).keys()];
+        sync.write(row._id, table, { alive: true, lifeAt: now, resetAt: now, clocks: Object.fromEntries(fields.map((field) => [field, now])) }, null);
+      }
+    }
+  }
+
+  /** Every synced document gone, before taking another computer's (joining). Inside the caller's transaction. */
+  clearSynced(local: ReadonlySet<string>) {
+    for (const table of Object.keys(this.tables)) {
+      if (local.has(table)) continue;
+      this.sql.prepare("DELETE FROM _ids WHERE tbl = ?").run(table);
+      this.sql.exec(`DELETE FROM ${docTable(table)}`);
+      for (const def of this.tables[table].vectorIndexes ?? []) this.sql.exec(`DELETE FROM ${vectorTable(table, def.name)}`);
+    }
+    for (const index of this.vectors.values()) index.reset();
   }
 
   query(table: string, reads?: Set<string>): Query {
@@ -495,7 +605,11 @@ export class Query implements AsyncIterable<Doc> {
   }
   async unique(): Promise<Doc | null> {
     const found = [...this.run(2)];
-    if (found.length > 1) throw new Error(`unique() found more than one document in "${this.table}".`);
+    if (found.length > 1) {
+      // Two computers can each make the same keyed row while apart; both then take the same one, the first in index order.
+      if (this.store.sync?.enabled) return found[0];
+      throw new Error(`unique() found more than one document in "${this.table}".`);
+    }
     return found[0] ?? null;
   }
   async *[Symbol.asyncIterator]() { yield* this.run(); }
@@ -583,6 +697,12 @@ export class VectorIndex {
         .run(id, new Uint8Array(floats.buffer));
     }
     this.dirty.add(id);
+  }
+
+  /** Everything is read again before the next search: its table was replaced. */
+  reset() {
+    this.loaded = false;
+    this.dirty.clear();
   }
 
   /** A document changed: its filter fields are read again before the next search. */
@@ -735,6 +855,12 @@ export class VectorIndex {
     }
     return scored.sort((a, b) => b._score - a._score).slice(0, limit);
   }
+}
+
+/** A change named a table this version of Perry does not have: the whole batch is refused (failure-cases.md, 20). */
+export class UnknownTable extends Error {
+  override name = "UnknownTable";
+  constructor(readonly table: string) { super(`This version of Perry has no table named ${table}. Update Perry on this computer to keep syncing.`); }
 }
 
 /** How many vectors, closest by their bits, are read in full and ranked by cosine. PERRY_VECTOR_RESCORE changes it. */

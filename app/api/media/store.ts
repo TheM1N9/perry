@@ -1,3 +1,4 @@
+import { syncEngine } from "@/server/index";
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { Readable } from "node:stream";
@@ -41,7 +42,9 @@ export async function query<T>(path: string, args: Record<string, unknown>): Pro
  */
 export async function serveFile(request: NextRequest, file: { path: string; fileName: string; contentType: string }, options: { preview?: boolean } = {}): Promise<Response> {
   const { path } = file;
-  const size = await stat(/*turbopackIgnore: true*/ path).then((info) => (info.isFile() ? info.size : null), () => null);
+  let size = await stat(/*turbopackIgnore: true*/ path).then((info) => (info.isFile() ? info.size : null), () => null);
+  // Synced, a file in Perry's folders not copied here yet (too big to copy ahead) comes from the computer that has it.
+  if (size === null && await syncEngine()?.fetchMissing({ path })) size = await stat(/*turbopackIgnore: true*/ path).then((info) => (info.isFile() ? info.size : null), () => null);
   if (size === null) return new Response("This file is no longer where it was saved on this computer.", { status: 404 });
 
   const download = request.nextUrl.searchParams.has("download");

@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { syncEngine } from "@/server/index";
 import { dashboardKey, query, serveFile } from "../store";
 
 /**
@@ -11,14 +12,17 @@ async function serve(request: NextRequest, { params }: { params: Promise<{ id: s
   const key = dashboardKey(request);
   if (!key) return new Response("Unlock the dashboard first.", { status: 401 });
 
-  let attachment: { localPath: string; fileName: string; contentType: string } | null;
+  let attachment: { localPath: string; fileName: string; contentType: string; remote?: boolean } | null;
   try {
     attachment = await query("media:localAttachment", { key, id });
   } catch {
     return new Response("Wrong dashboard key.", { status: 403 });
   }
   if (!attachment) return new Response("Not found", { status: 404 });
-  return await serveFile(request, { path: attachment.localPath, fileName: attachment.fileName, contentType: attachment.contentType }, { preview: request.nextUrl.searchParams.has("preview") });
+  // A file on another synced computer, outside Perry's folders: fetched from it while it is reachable.
+  const path = attachment.remote ? await syncEngine()?.fetchMissing({ table: "chatAttachments", id }) : attachment.localPath;
+  if (!path) return new Response("This file is on another of your computers, which is not reachable right now.", { status: 404 });
+  return await serveFile(request, { path, fileName: attachment.fileName, contentType: attachment.contentType }, { preview: request.nextUrl.searchParams.has("preview") });
 }
 
 export const GET = serve;

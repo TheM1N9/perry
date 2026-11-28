@@ -1,4 +1,5 @@
 import { deliverTurnInOrder } from "./lib/turn-delivery";
+import { thisDevice } from "./lib/sync";
 import { queueProgress } from "./whatsapp";
 import { createHash, randomBytes } from "node:crypto";
 import { ArgumentError } from "../server/validate";
@@ -130,9 +131,11 @@ export async function pickRunner(ctx: MutationCtx, conversation: Doc<"conversati
   const online = (item: Doc<"runners">) => isOnline(item) && engineUsable(item, engine) && (!conversation.contactId || engineLockable(item, engine));
   if (pinned && online(pinned)) { if (project) await ctx.db.patch(project._id, { runnerId: pinned._id }); return pinned._id; }
   const sameComputer = (item: Doc<"runners">) => !!pinned?.hostname && item.hostname === pinned.hostname && item.platform === pinned.platform;
+  // Synced, a new chat starts on the computer it was started from (failure-cases.md, 32).
+  const here = thisDevice();
   const runner = (await ctx.db.query("runners").order("desc").take(20))
     .filter((item) => online(item) && (!conversation.codexRunnerId || sameComputer(item)))
-    .sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))[0];
+    .sort((a, b) => Number(Boolean(here) && b.device === here) - Number(Boolean(here) && a.device === here) || (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))[0];
   if (!runner) return null;
   await ctx.db.patch(conversation._id, { codexRunnerId: runner._id });
   if (project) await ctx.db.patch(project._id, { runnerId: runner._id });

@@ -173,7 +173,7 @@ export async function settleTrackedTasks(ctx: MutationCtx, turnId: Id<"codexTurn
 /** Queue a task. It starts when nothing else is running. */
 export const queue = internalMutation({
   /** pick: Perry's own tier, model or thinking level for it (queue_task); unset, the tier's rule picks (lib/routing.ts). */
-  args: { title: v.string(), prompt: v.string(), goalId: v.optional(v.id("goals")), origin: v.optional(v.id("conversations")), sourceTurnId: v.optional(v.id("codexTurns")), pick: v.optional(vPerryPick), projectId: v.optional(v.id("projects")), dependsOn: v.optional(v.array(v.id("tasks"))) },
+  args: { title: v.string(), prompt: v.string(), goalId: v.optional(v.id("goals")), origin: v.optional(v.id("conversations")), sourceTurnId: v.optional(v.id("codexTurns")), pick: v.optional(vPerryPick), projectId: v.optional(v.id("projects")), dependsOn: v.optional(v.array(v.id("tasks"))), runnerId: v.optional(v.id("runners")) },
   returns: v.id("tasks"),
   handler: async (ctx, args) => {
     const now = Date.now();
@@ -195,6 +195,7 @@ export const queue = internalMutation({
       ...(args.projectId ? { projectId: args.projectId } : await projectFrom(ctx, args.origin)),
       ...(dependsOn.length ? { dependsOn } : {}),
       ...(args.pick && Object.keys(args.pick).length ? { pick: args.pick } : {}),
+      ...(args.runnerId ? { runnerId: args.runnerId } : {}),
       ...(args.goalId ? { goalId: args.goalId } : {}),
       ...(args.origin ? { origin: args.origin } : {}),
       plan: [],
@@ -284,7 +285,13 @@ export const chatFor = internalMutation({
     const title = `🧩 ${task.title}`;
     const install = await ctx.db.query("installation").first();
     const origin = task.origin ? await ctx.db.get(task.origin) : null;
+    // Asked to run on one computer: its chat is that computer's, outside a project whose folder is on another.
+    const project = task.projectId && await ctx.db.get(task.projectId) ? { projectId: task.projectId } : await projectFrom(ctx, task.origin);
+    const projectRow = project.projectId ? await ctx.db.get(project.projectId) : null;
+    // A project keeps its chats on its own computer (codex.ts, pickRunner): the task stays in it only when that is the one asked for.
+    const pinned = Boolean(task.runnerId) && (!projectRow || (projectRow.workspace?.runnerId ?? projectRow.runnerId ?? task.runnerId) === task.runnerId);
     const conversationId = await ctx.db.insert("conversations", {
+      ...(task.runnerId ? { codexRunnerId: task.runnerId } : {}),
       channel: "web",
       externalId: `session:${args.threadId}`,
       threadId: args.threadId,
@@ -294,7 +301,7 @@ export const chatFor = internalMutation({
       access: task.initiative || task.expiredApprovalId ? "supervised" : origin ? origin.access ?? "supervised" : install?.defaultAccess,
       lastMessageAt: Date.now(),
       // Started from a project's chat, it works in the project: its instructions, its chats and its memory.
-      ...(task.projectId && await ctx.db.get(task.projectId) ? { projectId: task.projectId } : await projectFrom(ctx, task.origin)),
+      ...(task.runnerId && !pinned ? {} : project),
     });
     await ctx.db.patch(task._id, { conversationId });
     return { externalId: `session:${args.threadId}`, title };

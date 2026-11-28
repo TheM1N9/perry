@@ -1591,6 +1591,35 @@ const review_decision = createTool({
   },
 });
 
+const list_computers = createTool({
+  description:
+    "List the owner's computers you can work on: each one's name, system, whether it is online, which engines are signed in " +
+    "there, and which one this chat runs on now. Your shell, files, apps and screen are always those of the computer this chat " +
+    "runs on. Use it when the owner names another computer (\"on my PC\", \"on the Mac\"), before use_computer or queue_task with a computer.",
+  inputSchema: z.object({}),
+  execute: async (ctx): Promise<{ computers: import("./computers").ComputerView[] }> => ({
+    computers: await ctx.runQuery(internal.computers.list, ctx.conversationId ? { conversationId: ctx.conversationId } : {}),
+  }),
+});
+
+const use_computer = createTool({
+  description:
+    "Move this chat to another of the owner's computers and carry on there, when the owner asks to do something on it " +
+    "(\"do this on my PC\", \"open it on my Mac\"). Name the computer as the owner did or by its name from list_computers, and " +
+    "write the request in full: the next reply, queued now, runs on that computer with its own files, shell, apps and screen, and " +
+    "this chat stays there until moved again. Do not try the work here first. For a one-off on another computer that should report " +
+    "back while this chat stays put, use queue_task with computer instead.",
+  inputSchema: z.object({
+    computer: z.string().min(1).max(200).describe("The computer: as the owner called it (\"PC\", \"my Mac\") or its name or id from list_computers."),
+    request: z.string().min(1).max(8000).describe("What to do there, complete enough to act on without this turn: the owner's words and what you know that matters."),
+  }),
+  execute: async (ctx, input): Promise<{ moved: boolean; computer?: string; engine?: string; note?: string; error?: string }> => {
+    if (ctx.readOnly) throw new Error(HELD_FOR_OWNER("move this chat to another computer"));
+    if (!ctx.conversationId || ctx.fromJob || ctx.outside) return { moved: false, error: "Only the owner's own request in their chat can move it to another computer." };
+    return await ctx.runMutation(internal.computers.moveChat, { conversationId: ctx.conversationId, ...(ctx.turnId ? { turnId: ctx.turnId } : {}), computer: input.computer, request: input.request });
+  },
+});
+
 const queue_task = createTool({
   description:
     "Take on a piece of work to do by yourself in the background, apart from this chat: research, " +
@@ -1602,6 +1631,7 @@ const queue_task = createTool({
     prompt: z.string().min(10).max(12000).describe("Everything needed to do it without asking: what, where to put the result, what counts as done."),
     goalId: z.string().optional().describe("The goal it serves, from status_report, if any."),
     dependsOn: z.array(z.string()).max(20).optional().describe("Existing task ids that must all finish successfully before this task starts."),
+    computer: z.string().max(200).optional().describe("Run it on this one of the owner's computers (as they called it, or a name from list_computers), with that computer's files, shell and apps; its result comes back here. Unset: where this chat runs."),
     ...picks,
   }),
   execute: async (ctx, input): Promise<{ taskId?: string; note?: string; error?: string }> => {
@@ -1609,7 +1639,10 @@ const queue_task = createTool({
     if (input.goalId && !goal) return { error: "No goal with that id; status_report lists them." };
     const checked = await checkPick(ctx, input);
     if (checked.error) return { error: checked.error };
+    const computer = input.computer ? await ctx.runQuery(internal.computers.forTask, { computer: input.computer }) : null;
+    if (computer?.error) return { error: computer.error };
     const taskId: Id<"tasks"> = await ctx.runMutation(internal.tasks.queue, {
+      ...(computer?.runnerId ? { runnerId: computer.runnerId } : {}),
       title: input.title, prompt: input.prompt, ...(goal ? { goalId: goal._id } : {}), ...(ctx.conversationId ? { origin: ctx.conversationId } : {}),
       sourceTurnId: ctx.turnId,
       ...(checked.pick ? { pick: checked.pick } : {}),
@@ -2020,6 +2053,8 @@ export const ALL_TOOLS = {
   run_action,
   status_report,
   start_task,
+  list_computers,
+  use_computer,
   queue_task,
   take_initiative,
   review_initiative,

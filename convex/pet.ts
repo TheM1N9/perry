@@ -10,6 +10,8 @@ import { action, internalMutation, mutation, query, type ActionCtx, type QueryCt
 import { assertDashboardKey } from "./lib/auth";
 import { hashOf, PET_KEY_PREFIX, reachableAddresses } from "./lib/devices";
 import { presenceOf } from "./todos";
+import { sync } from "./lib/sync";
+import { ArgumentError } from "../server/validate";
 
 /**
  * The desktop pet, turned on and off from the dashboard (Settings → Desktop
@@ -300,6 +302,8 @@ export type PetDeviceView = {
   running: boolean;
   /** Of those running, the one the owner touched last: where the screen is looked at. */
   current: boolean;
+  /** The pet of another synced computer itself (Settings → Computers): it has no key to take away. */
+  synced?: boolean;
 };
 
 export type PetDevicesView = {
@@ -331,10 +335,13 @@ export const devices = query({
     const paired = await ctx.db.query("petDevices").order("desc").collect();
     const pairing = await ctx.db.query("petPairing").first();
     const loopbackOnly = /^(127\.0\.0\.1|localhost|::1)$/.test(process.env.PERRY_HOST ?? "");
+    // Synced, this computer's own pet is a pet device of its own (server/devices.ts), and each other synced
+    // computer's own pet is listed as that computer's, not as one paired with a key.
+    const local = sync()?.localPet() ?? null;
     return {
       devices: [
-        { id: null, name: hostname(), ...seen(null) },
-        ...paired.map((device) => ({ id: device._id, name: device.name, platform: device.platform, pairedAt: device.pairedAt, ...seen(device._id) })),
+        { id: null, name: hostname(), ...seen(local as Id<"petDevices"> | null) },
+        ...paired.filter((device) => device._id !== local).map((device) => ({ id: device._id, name: device.name, platform: device.platform, pairedAt: device.pairedAt, ...(device.host ? { synced: true } : {}), ...seen(device._id) })),
       ],
       pairing: pairing && pairing.expiresAt > now && pairing.misses < PAIRING_MISSES ? { expiresAt: pairing.expiresAt } : null,
       addresses: loopbackOnly ? [] : reachableAddresses(),
@@ -403,7 +410,9 @@ export const removeDevice = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
-    if (!(await ctx.db.get(args.id))) return null;
+    const device = await ctx.db.get(args.id);
+    if (!device) return null;
+    if (device.host) throw new ArgumentError("That is the pet of a computer you sync with. Remove that computer in Settings → Computers instead.");
     await ctx.db.delete(args.id);
     for (const row of await ctx.db.query("petPresence").collect()) if (row.device === args.id) await ctx.db.delete(row._id);
     for (const row of await ctx.db.query("screenLooks").withIndex("by_status", (q) => q.eq("status", "asked")).collect()) {

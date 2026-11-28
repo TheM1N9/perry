@@ -253,3 +253,48 @@ export function migrateCredentialBackups(dir: string): void {
     }
   }
 }
+
+/**
+ * Two-way sync: a computer joining another's sync group takes the group's
+ * credential key (failure-cases.md, 13). The new key is written beside the old
+ * one first (credential-key.next), the database's key check is changed in the
+ * transaction that replaces its data, and only then is the file swapped in. A
+ * crash between those leaves both files; on the next start the one the database's
+ * check opens with is kept.
+ */
+export function rekeyCredentialMarker(sql: DatabaseSync): void {
+  sql.exec("CREATE TABLE IF NOT EXISTS _credential_encryption (id INTEGER PRIMARY KEY CHECK(id = 1), keyCheck TEXT NOT NULL, cleanup INTEGER NOT NULL)");
+  sql.prepare("INSERT INTO _credential_encryption (id, keyCheck, cleanup) VALUES (1, ?, 0) ON CONFLICT(id) DO UPDATE SET keyCheck = excluded.keyCheck").run(encryptCredential("secrets", CHECK));
+}
+
+export function stageCredentialKey(home: string, key: string): void {
+  if (!/^[a-f0-9]{64}$/i.test(key)) throw new Error("The other computer sent a credential key Perry cannot use.");
+  const next = join(home, "credential-key.next");
+  const fd = openSync(next, "w", 0o600);
+  try { writeFileSync(fd, `${key}\n`); fsyncSync(fd); } finally { closeSync(fd); }
+}
+
+export function commitCredentialKey(home: string): void {
+  const next = join(home, "credential-key.next");
+  if (existsSync(next)) renameSync(next, join(home, "credential-key"));
+}
+
+export function finishCredentialKeySwap(sql: DatabaseSync, home: string): void {
+  const next = join(home, "credential-key.next");
+  if (!existsSync(next)) return;
+  noLink(next);
+  const candidate = readFileSync(next, "utf8").trim();
+  const marker = hasTable(sql, "_credential_encryption") ? sql.prepare("SELECT keyCheck FROM _credential_encryption WHERE id = 1").get() as { keyCheck: string } | undefined : undefined;
+  const previous = process.env.PERRY_CREDENTIAL_KEY;
+  let opens = false;
+  try {
+    process.env.PERRY_CREDENTIAL_KEY = candidate;
+    opens = Boolean(marker) && decryptCredential("secrets", marker!.keyCheck) === CHECK;
+  } catch { opens = false; }
+  finally { if (previous === undefined) delete process.env.PERRY_CREDENTIAL_KEY; else process.env.PERRY_CREDENTIAL_KEY = previous; }
+  if (opens) {
+    renameSync(next, join(home, "credential-key"));
+    // The key the database now opens with replaces any configured one for this start.
+    process.env.PERRY_CREDENTIAL_KEY = candidate;
+  } else unlinkSync(next);
+}

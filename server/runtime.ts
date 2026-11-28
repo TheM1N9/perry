@@ -7,6 +7,28 @@ import type { DatabaseSync } from "node:sqlite";
 import { getFunctionName } from "convex/server";
 import { Store, type Doc, type TableDef, type VectorQuery } from "./db";
 import { ArgumentError, validateArgs } from "./validate";
+import { LOCAL_TABLES, localPathsOf, merge, SCHEDULED, senderHasAll, SINGLETON_TABLES, singletonId, STORAGE, type Meta, type WireRow } from "./sync/core";
+import { Tracker } from "./sync/tracker";
+
+/**
+ * Which of a computer's duties are its own, once it syncs with others
+ * (server/sync/engine.ts sets them): the computer acting as main runs the crons
+ * and the scheduled calls that wait long, every computer runs its own short ones.
+ * Unsynced, this computer is main and does everything.
+ */
+export type Roles = {
+  primary(): boolean;
+  /** Computers not heard from for longer than `graceMs`: their overdue short calls are taken over. */
+  silentPeers(graceMs: number): string[];
+};
+/** Crons that look after one computer only: its own updates and its own files folder. */
+const PER_COMPUTER_CRONS = new Set(["updates:tick", "library:sync"]);
+/** A call scheduled this soon runs on the computer that made it, next to the data it was made with. */
+export const SHORT_SCHEDULE_MS = 60_000;
+/** How long past its time a silent computer's short call waits before the main computer takes it over. */
+export const TAKEOVER_GRACE_MS = 120_000;
+const STORAGE_FIELDS = ["contentType", "size", "sha256", "createdAt"] as const;
+const SCHEDULED_FIELDS = ["name", "args", "runAt", "createdAt", "state", "device", "claimedBy"] as const;
 
 /**
  * Runs Perry's backend functions (convex/*.ts) on this machine.
@@ -49,12 +71,19 @@ type Router = { lookup(path: string, method: string): [FunctionDef, string, stri
 
 export class NotFound extends Error { override name = "NotFound"; }
 
+/** The files a document names in its own folders: every `localPath`, at any depth. */
+function pathsIn(doc: Record<string, unknown> | null): string[] {
+  return doc ? localPathsOf(doc) : [];
+}
+
 const isDef = (value: unknown): value is FunctionDef => typeof value === "object" && value !== null && (value as FunctionDef).perryFunction === true;
 const nameOf = (ref: unknown): string => typeof ref === "string" ? ref : getFunctionName(ref as never);
 
 export class Runtime {
   readonly events = new EventEmitter();
   readonly store: Store;
+  readonly sync: Tracker;
+  roles: Roles = { primary: () => true, silentPeers: () => [] };
   private readonly registry = new Map<string, FunctionDef>();
   private queue: Promise<unknown> = Promise.resolve();
   private savepoints = 0;
@@ -80,13 +109,21 @@ export class Runtime {
       };
     }
     this.store = new Store(sql, tables);
+    this.sync = new Tracker(sql);
+    this.store.sync = this.sync;
     sql.exec(`CREATE TABLE IF NOT EXISTS _scheduled (id TEXT PRIMARY KEY, name TEXT NOT NULL, args TEXT NOT NULL, runAt REAL NOT NULL, createdAt REAL NOT NULL)`);
     sql.exec(`CREATE INDEX IF NOT EXISTS _scheduled_by_time ON _scheduled (runAt)`);
-    if (!(sql.prepare("PRAGMA table_info(_scheduled)").all() as Array<{ name: string }>).some(column => column.name === "state")) sql.exec("ALTER TABLE _scheduled ADD COLUMN state TEXT NOT NULL DEFAULT 'pending'");
+    const columns = (sql.prepare("PRAGMA table_info(_scheduled)").all() as Array<{ name: string }>).map((column) => column.name);
+    if (!columns.includes("state")) sql.exec("ALTER TABLE _scheduled ADD COLUMN state TEXT NOT NULL DEFAULT 'pending'");
+    // The computer that scheduled a call, and the one running it (server/sync: scheduled calls sync).
+    if (!columns.includes("device")) sql.exec("ALTER TABLE _scheduled ADD COLUMN device TEXT");
+    if (!columns.includes("claimedBy")) sql.exec("ALTER TABLE _scheduled ADD COLUMN claimedBy TEXT");
     sql.exec("BEGIN IMMEDIATE");
     try {
-      for (const row of sql.prepare("SELECT id, name FROM _scheduled WHERE state = 'running'").all() as Array<{ id: string; name: string }>) {
-        sql.prepare("UPDATE _scheduled SET state = 'uncertain' WHERE id = ?").run(row.id);
+      // Only calls this computer was running: another computer's are its own to account for.
+      const me = this.sync.device;
+      for (const row of sql.prepare("SELECT id, name FROM _scheduled WHERE state = 'running' AND (claimedBy = ? OR (claimedBy IS NULL AND (device IS NULL OR device = ?)))").all(me, me) as Array<{ id: string; name: string }>) {
+        this.setScheduledState(row.id, "uncertain");
         this.store.insert("scheduledFailures", { scheduleId: row.id, functionName: row.name, state: "uncertain", createdAt: Date.now() });
       }
       sql.exec("COMMIT");
@@ -175,7 +212,7 @@ export class Runtime {
       scheduler: {
         runAfter: (delay: number, ref: unknown, args?: unknown) => this.exclusive(() => this.schedule(nameOf(ref), args ?? {}, Date.now() + delay)).then((id) => { this.wake(); return id; }),
         runAt: (at: number | Date, ref: unknown, args?: unknown) => this.exclusive(() => this.schedule(nameOf(ref), args ?? {}, Number(at))).then((id) => { this.wake(); return id; }),
-        cancel: (id: string) => this.exclusive(() => { this.sql.prepare("DELETE FROM _scheduled WHERE id = ?").run(id); }),
+        cancel: (id: string) => this.exclusive(() => { this.removeScheduled(id); }),
       },
       storage: {
         store: (blob: Blob) => this.storeFile(blob),
@@ -197,8 +234,20 @@ export class Runtime {
     return {
       runAfter: async (delay: number, ref: unknown, args?: unknown) => { tx.scheduled = true; return this.schedule(nameOf(ref), args ?? {}, Date.now() + delay); },
       runAt: async (at: number | Date, ref: unknown, args?: unknown) => { tx.scheduled = true; return this.schedule(nameOf(ref), args ?? {}, Number(at)); },
-      cancel: async (id: string) => { this.sql.prepare("DELETE FROM _scheduled WHERE id = ?").run(id); },
+      cancel: async (id: string) => { this.removeScheduled(id); },
     };
+  }
+
+  /** A scheduled call taken off the queue, and the computers it syncs with told. */
+  private removeScheduled(id: string): boolean {
+    const removed = Number(this.sql.prepare("DELETE FROM _scheduled WHERE id = ?").run(id).changes) > 0;
+    if (removed) this.sync.record("delete", SCHEDULED, id, []);
+    return removed;
+  }
+
+  private setScheduledState(id: string, state: "running" | "failed" | "uncertain", claimedBy?: string) {
+    this.sql.prepare("UPDATE _scheduled SET state = ?, claimedBy = coalesce(?, claimedBy) WHERE id = ?").run(state, claimedBy ?? null, id);
+    this.sync.record("patch", SCHEDULED, id, claimedBy ? ["state", "claimedBy"] : ["state"], [...SCHEDULED_FIELDS]);
   }
 
   // --- Running functions ---------------------------------------------------------
@@ -312,8 +361,32 @@ export class Runtime {
   private schedule(name: string, args: unknown, runAt: number): string {
     this.def(name);
     const id = randomBytes(12).toString("hex");
-    this.sql.prepare("INSERT INTO _scheduled (id, name, args, runAt, createdAt) VALUES (?, ?, ?, ?, ?)").run(id, name, JSON.stringify(args ?? {}), runAt, Date.now());
+    this.sql.prepare("INSERT INTO _scheduled (id, name, args, runAt, createdAt, device) VALUES (?, ?, ?, ?, ?, ?)").run(id, name, JSON.stringify(args ?? {}), runAt, Date.now(), this.sync.device);
+    this.sync.record("insert", SCHEDULED, id, ["name", "args", "runAt", "createdAt", "state", "device"]);
     return id;
+  }
+
+  /**
+   * The scheduled calls due that are this computer's to run (failure-cases.md, 24):
+   * its own short ones; when it acts as main, every long one, and the short ones of
+   * a computer silent for a while, once they are well past their time. Unsynced,
+   * every call is its own.
+   */
+  private dueScheduled(): Array<{ id: string; name: string; args: string }> {
+    const now = Date.now();
+    const me = this.sync.device;
+    const primary = this.roles.primary() ? 1 : 0;
+    const silent = JSON.stringify(primary ? this.roles.silentPeers(TAKEOVER_GRACE_MS) : []);
+    return this.sql.prepare(`SELECT id, name, args FROM _scheduled WHERE state = 'pending' AND runAt <= ? AND (
+        ((device IS NULL OR device = ?) AND (runAt - createdAt <= ? OR ? = 1))
+        OR (? = 1 AND device IS NOT NULL AND device <> ? AND (runAt - createdAt > ? OR (device IN (SELECT value FROM json_each(?)) AND runAt <= ?)))
+      ) ORDER BY runAt LIMIT 100`)
+      .all(now, me, SHORT_SCHEDULE_MS, primary, primary, me, SHORT_SCHEDULE_MS, silent, now - TAKEOVER_GRACE_MS) as Array<{ id: string; name: string; args: string }>;
+  }
+
+  /** Wake the scheduler: something it may run arrived from another computer, or this computer's role changed. */
+  nudge() {
+    this.wake();
   }
 
   private wake() {
@@ -334,10 +407,10 @@ export class Runtime {
     return this.exclusive(() => {
       this.sql.exec("BEGIN IMMEDIATE");
       try {
-        this.sql.prepare("UPDATE _scheduled SET state = ? WHERE id = ?").run(state, row.id);
+        this.setScheduledState(row.id, state);
         this.store.insert("scheduledFailures", { scheduleId: row.id, functionName: row.name, state, createdAt: Date.now() });
         for (const old of this.sql.prepare("SELECT _id FROM doc_scheduledFailures ORDER BY _creationTime DESC LIMIT -1 OFFSET 1000").all() as Array<{ _id: string }>) this.store.delete(old._id);
-        this.sql.exec("DELETE FROM _scheduled WHERE state IN ('failed','uncertain') AND id NOT IN (SELECT id FROM _scheduled WHERE state IN ('failed','uncertain') ORDER BY createdAt DESC LIMIT 1000)");
+        for (const old of this.sql.prepare("SELECT id FROM _scheduled WHERE state IN ('failed','uncertain') ORDER BY createdAt DESC LIMIT -1 OFFSET 1000").all() as Array<{ id: string }>) this.removeScheduled(old.id);
         this.sql.exec("COMMIT");
       } catch (error) { this.sql.exec("ROLLBACK"); throw error; }
       this.events.emit("change", ["scheduledFailures"]);
@@ -349,12 +422,12 @@ export class Runtime {
     try {
       // The sweeper must never see tombstones in another mutation's open transaction.
       await this.exclusive(() => this.collectDeletedFiles());
-      const due = await this.exclusive(() => this.sql.prepare("SELECT id, name, args FROM _scheduled WHERE state = 'pending' AND runAt <= ? ORDER BY runAt LIMIT 100").all(Date.now()) as Array<{ id: string; name: string; args: string }>);
+      const due = await this.exclusive(() => this.dueScheduled());
       for (const row of due) {
         if (this.stopped) return;
         const def = this.registry.get(row.name);
         const args = JSON.parse(row.args);
-        const remove = () => Number(this.sql.prepare("DELETE FROM _scheduled WHERE id = ?").run(row.id).changes) > 0;
+        const remove = () => this.removeScheduled(row.id);
         if (!def) {
           console.error(`Scheduled function ${row.name} no longer exists.`);
           await this.failedSchedule(row, "failed");
@@ -373,7 +446,11 @@ export class Runtime {
           continue;
         }
         // A crash after claim has an uncertain outcome; never blindly replay external side effects.
-        if (!await this.exclusive(() => !this.stopped && Number(this.sql.prepare("UPDATE _scheduled SET state = 'running' WHERE id = ? AND state = 'pending'").run(row.id).changes) > 0)) continue;
+        if (!await this.exclusive(() => {
+          if (this.stopped || !this.sql.prepare("SELECT 1 AS found FROM _scheduled WHERE id = ? AND state = 'pending'").get(row.id)) return false;
+          this.setScheduledState(row.id, "running", this.sync.device);
+          return true;
+        })) continue;
         const run = this.call(row.name, args, { internal: true }).then(async () => {
           try { await this.exclusive(remove); }
           catch (error) {
@@ -389,7 +466,8 @@ export class Runtime {
       }
       const next = await this.exclusive(() => (this.sql.prepare("SELECT MIN(runAt) AS next FROM _scheduled WHERE state = 'pending'").get() as { next: number | null }).next);
       if (!this.stopped) {
-        const wait = next === null ? 60_000 : Math.max(0, Math.min(next - Date.now(), 60_000));
+        // Due calls that are another computer's to run are looked at again in a few seconds, not in a tight loop.
+        const wait = next === null ? 60_000 : next <= Date.now() ? 5_000 : Math.min(next - Date.now(), 60_000);
         if (this.timer) clearTimeout(this.timer);
         this.timer = setTimeout(() => void this.tick(), due.length === 100 ? 0 : wait);
       }
@@ -412,8 +490,10 @@ export class Runtime {
       if (type !== "interval") { console.error(`Cron "${label}" has an unsupported schedule and will not run.`); continue; }
       const every = (seconds + minutes * 60 + hours * 3600) * 1000;
       let busy = false;
+      // Synced, only the computer acting as main runs a cron, except those that look after one computer.
+      const perComputer = PER_COMPUTER_CRONS.has(String(cron.name));
       this.cronTimers.push(setInterval(() => {
-        if (busy || this.stopped) return;
+        if (busy || this.stopped || (!perComputer && !this.roles.primary())) return;
         busy = true;
         const run = this.call(cron.name, cron.args[0] ?? {}, { internal: true })
           .catch((error) => console.error(`Cron "${label}" failed: ${error instanceof Error ? error.stack : String(error)}`))
@@ -451,18 +531,24 @@ export class Runtime {
     const bytes = Buffer.from(await blob.arrayBuffer());
     const id = randomBytes(16).toString("hex");
     writeFileSync(this.filePath(id), bytes);
-    await this.exclusive(() => {
+    await this.exclusive(() => this.inTransaction(() => {
       this.sql.prepare("INSERT INTO _storage (id, contentType, size, sha256, createdAt) VALUES (?, ?, ?, ?, ?)")
         .run(id, blob.type || null, bytes.length, createHash("sha256").update(bytes).digest("base64"), Date.now());
-    });
+      this.sync.record("insert", STORAGE, id, blob.type ? [...STORAGE_FIELDS] : ["size", "sha256", "createdAt"]);
+    }));
     return id;
   }
 
   async readFile(id: string): Promise<Blob | null> {
     const meta = await this.exclusive(() => this.metadata(id));
     if (!meta) return null;
+    // Synced, a file too big to copy ahead is fetched from the computer that has it (server/sync/engine.ts).
+    if (!existsSync(this.filePath(id)) && !(await this.missingFile?.(this.filePath(id)))) return null;
     return new Blob([readFileSync(this.filePath(id))], meta.contentType ? { type: meta.contentType } : {});
   }
+
+  /** Set by the sync engine: fetch a file this computer should have from another; its path, or null. */
+  missingFile?: (path: string) => Promise<string | null>;
 
   private metadata(id: string): { storageId: string; _id: string; size: number; sha256: string; contentType?: string; _creationTime: number } | null {
     const row = this.sql.prepare("SELECT id, contentType, size, sha256, createdAt FROM _storage WHERE id = ?").get(id) as { id: string; contentType: string | null; size: number; sha256: string; createdAt: number } | undefined;
@@ -480,6 +566,7 @@ export class Runtime {
     // The tombstone rolls back with the metadata. File bytes change only after commit.
     const removed = this.sql.prepare("DELETE FROM _storage WHERE id = ?").run(id);
     if (!Number(removed.changes)) return;
+    this.sync.record("delete", STORAGE, id, []);
     this.sql.prepare("INSERT INTO _file_deletions (id, createdAt) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET createdAt = excluded.createdAt").run(id, Date.now());
   }
 
@@ -576,10 +663,199 @@ export class Runtime {
   async importFile(id: string, bytes: Buffer, contentType: string | undefined, createdAt: number): Promise<void> {
     await this.exclusive(() => {
       if (!existsSync(this.filePath(id))) writeFileSync(this.filePath(id), bytes);
-      this.sql.prepare("INSERT OR IGNORE INTO _storage (id, contentType, size, sha256, createdAt) VALUES (?, ?, ?, ?, ?)")
-        .run(id, contentType ?? null, bytes.length, createHash("sha256").update(bytes).digest("base64"), createdAt);
-      this.sql.prepare("DELETE FROM _file_deletions WHERE id = ?").run(id);
+      this.inTransaction(() => {
+        const added = this.sql.prepare("INSERT OR IGNORE INTO _storage (id, contentType, size, sha256, createdAt) VALUES (?, ?, ?, ?, ?)")
+          .run(id, contentType ?? null, bytes.length, createHash("sha256").update(bytes).digest("base64"), createdAt);
+        if (Number(added.changes)) this.sync.record("insert", STORAGE, id, contentType ? [...STORAGE_FIELDS] : ["size", "sha256", "createdAt"]);
+        this.sql.prepare("DELETE FROM _file_deletions WHERE id = ?").run(id);
+      });
     });
+  }
+
+  private inTransaction<T>(work: () => T): T {
+    this.sql.exec("BEGIN IMMEDIATE");
+    try { const value = work(); this.sql.exec("COMMIT"); return value; }
+    catch (error) { this.sql.exec("ROLLBACK"); throw error; }
+  }
+
+  // --- Sync (server/sync/engine.ts) --------------------------------------------------
+
+  /** Where a stored file's bytes are on this computer. */
+  storagePath(id: string): string {
+    return this.filePath(id);
+  }
+
+  private pseudoDoc(tbl: string, id: string): Record<string, unknown> | null {
+    if (tbl === STORAGE) {
+      const row = this.sql.prepare("SELECT contentType, size, sha256, createdAt FROM _storage WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+      return row ? Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null)) : null;
+    }
+    const row = this.sql.prepare("SELECT name, args, runAt, createdAt, state, device, claimedBy FROM _scheduled WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+    return row ? Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null)) : null;
+  }
+
+  /**
+   * What changed here after `since`, for another computer, oldest first, without
+   * what came from it: at most `limit` changes and about `maxBytes` of them.
+   * `upTo` is the cursor to ask from next.
+   */
+  changesFor(since: number, except: string, limit = 500, maxBytes = 4 * 1024 * 1024): Promise<{ rows: WireRow[]; upTo: number; more: boolean }> {
+    return this.exclusive(() => {
+      const changes = this.sync.changesSince(since, except, limit);
+      const rows: WireRow[] = [];
+      let bytes = 0;
+      let upTo = since;
+      for (const change of changes) {
+        let row: WireRow = { id: change.id, tbl: change.tbl, alive: change.alive, lifeAt: change.lifeAt, resetAt: change.resetAt, clocks: change.clocks };
+        if (change.alive) {
+          if (change.tbl === STORAGE || change.tbl === SCHEDULED) {
+            const doc = this.pseudoDoc(change.tbl, change.id);
+            row = doc ? { ...row, doc } : row;
+          } else {
+            const found = this.store.wireDoc(change.tbl, change.id);
+            row = found ? { ...row, ct: found.ct, doc: found.doc } : row;
+          }
+          // Sync state without its document (removed outside the store): nothing to send that would be right.
+          if (!row.doc) { upTo = change.seq; continue; }
+        }
+        const size = JSON.stringify(row).length;
+        if (rows.length && bytes + size > maxBytes) return { rows, upTo, more: true };
+        rows.push(row);
+        bytes += size;
+        upTo = change.seq;
+      }
+      // Every change after `since` was looked at: those left out (from the asker) are behind the cursor too.
+      if (changes.length < limit) upTo = Math.max(upTo, this.sync.latest());
+      return { rows, upTo, more: changes.length >= limit };
+    });
+  }
+
+  /**
+   * Changes from another computer, applied in one transaction: documents through
+   * the store's merge, stored files' metadata and scheduled calls by the same rule.
+   * `place` runs first, in the same turn of the connection, to move files the
+   * changes name into place, so a row is never here before its file. Returns the
+   * tables written and the file paths the changes stopped naming.
+   */
+  applySync(rows: WireRow[], via: string, place?: () => void): Promise<{ tables: string[]; released: string[] }> {
+    return this.exclusive(() => {
+      place?.();
+      const tx: Tx = { reads: new Set(), writes: new Set(), scheduled: false };
+      const released: string[] = [];
+      this.inTransaction(() => {
+        for (const row of rows) {
+          if (row.tbl === STORAGE || row.tbl === SCHEDULED) {
+            if (this.applyPseudo(row, via)) { if (row.tbl === SCHEDULED) tx.scheduled = true; }
+            continue;
+          }
+          if (LOCAL_TABLES.has(row.tbl)) continue;
+          const result = this.store.applyRemote(row, via, tx.writes);
+          if (!result) continue;
+          const kept = new Set(pathsIn(result.after));
+          for (const path of pathsIn(result.before)) if (!kept.has(path)) released.push(path);
+        }
+      });
+      this.committed(tx);
+      return { tables: [...tx.writes], released };
+    });
+  }
+
+  private applyPseudo(row: WireRow, via: string): boolean {
+    const local = this.sync.meta(row.id);
+    const before = this.pseudoDoc(row.tbl, row.id);
+    const base: Meta | null = local ?? (before ? { alive: true, lifeAt: "0", resetAt: "0", clocks: Object.fromEntries(Object.keys(before).map((field) => [field, "0"])) } : null);
+    const merged = merge(base, before, row);
+    if (!merged.changed) return false;
+    for (const clock of [merged.lifeAt, merged.resetAt, ...Object.values(merged.clocks)]) this.sync.clock.observe(clock);
+    const doc = merged.doc ?? {};
+    if (row.tbl === STORAGE) {
+      if (merged.alive && typeof doc.size === "number" && typeof doc.sha256 === "string") {
+        this.sql.prepare("INSERT INTO _storage (id, contentType, size, sha256, createdAt) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET contentType = excluded.contentType, size = excluded.size, sha256 = excluded.sha256, createdAt = excluded.createdAt")
+          .run(row.id, typeof doc.contentType === "string" ? doc.contentType : null, doc.size, doc.sha256, Number(doc.createdAt) || Date.now());
+        this.sql.prepare("DELETE FROM _file_deletions WHERE id = ?").run(row.id);
+      } else if (!merged.alive && before) {
+        this.sql.prepare("DELETE FROM _storage WHERE id = ?").run(row.id);
+        this.sql.prepare("INSERT INTO _file_deletions (id, createdAt) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET createdAt = excluded.createdAt").run(row.id, Date.now());
+      }
+    } else if (merged.alive && typeof doc.name === "string" && typeof doc.args === "string") {
+      this.sql.prepare(`INSERT INTO _scheduled (id, name, args, runAt, createdAt, state, device, claimedBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET name = excluded.name, args = excluded.args, runAt = excluded.runAt, createdAt = excluded.createdAt, state = excluded.state, device = excluded.device, claimedBy = excluded.claimedBy`)
+        .run(row.id, doc.name, doc.args, Number(doc.runAt), Number(doc.createdAt), typeof doc.state === "string" ? doc.state : "pending", typeof doc.device === "string" ? doc.device : null, typeof doc.claimedBy === "string" ? doc.claimedBy : null);
+    } else if (!merged.alive) {
+      this.sql.prepare("DELETE FROM _scheduled WHERE id = ?").run(row.id);
+    }
+    this.sync.write(row.id, row.tbl, merged, senderHasAll(merged, row) ? via : null);
+    return true;
+  }
+
+  /** Turn sync on here: every document, stored file and scheduled call gets its sync state, as of now. */
+  enableSync(): Promise<void> {
+    return this.exclusive(() => this.inTransaction(() => {
+      if (this.sync.enabled) return;
+      // One-row tables take their fixed id first, so the same row made on another computer later is this one (failure-cases.md, 5).
+      for (const table of SINGLETON_TABLES) {
+        if (!this.store.tables[table]) continue;
+        const [first] = this.store.all(table);
+        const fixed = singletonId(table);
+        if (!first || first._id === fixed || this.store.tableOf(fixed)) continue;
+        const { _id, _creationTime, ...fields } = first;
+        this.store.delete(_id);
+        this.store.insert(table, fields, { _id: fixed, _creationTime });
+      }
+      this.sync.enabled = true;
+      this.sync.setState("enabled", "1");
+      this.store.backfillSync(LOCAL_TABLES);
+      const now = this.sync.clock.now();
+      for (const tbl of [STORAGE, SCHEDULED]) {
+        const ids = this.sql.prepare(tbl === STORAGE ? "SELECT id FROM _storage" : "SELECT id FROM _scheduled").all() as Array<{ id: string }>;
+        for (const { id } of ids) {
+          if (this.sync.meta(id)) continue;
+          const doc = this.pseudoDoc(tbl, id) ?? {};
+          this.sync.write(id, tbl, { alive: true, lifeAt: now, resetAt: now, clocks: Object.fromEntries(Object.keys(doc).map((field) => [field, now])) }, null);
+        }
+      }
+    }));
+  }
+
+  /**
+   * Before joining another computer's sync group: every synced document, stored
+   * file record and scheduled call removed, with this computer's tables that
+   * belonged to that data (failure-cases.md, 12; the files were backed up first).
+   */
+  resetForJoin(inside?: () => void): Promise<void> {
+    return this.exclusive(() => {
+      this.inTransaction(() => {
+        inside?.();
+        this.store.clearSynced(LOCAL_TABLES);
+        for (const table of ["scheduledFailures", "whatsappInbox", "whatsappProtocol", "petOpen", "petPairing", "syncLinks"]) {
+          if (!this.store.tables[table]) continue;
+          this.sql.prepare("DELETE FROM _ids WHERE tbl = ?").run(table);
+          this.sql.exec(`DELETE FROM "doc_${table}"`);
+        }
+        this.sql.exec("DELETE FROM _sync_meta");
+        this.sql.exec("DELETE FROM _scheduled");
+        this.sql.exec("DELETE FROM _storage");
+        this.sql.exec("DELETE FROM _file_deletions");
+        this.sql.exec("DELETE FROM _uploads");
+        // This computer's WhatsApp session and Telegram position belonged to its own data.
+        this.sql.prepare("DELETE FROM _kv WHERE substr(key, 1, 14) = 'whatsapp:auth:' OR substr(key, 1, 16) = 'telegram.offset.'").run();
+        this.sync.enabled = true;
+        this.sync.setState("enabled", "1");
+      });
+      this.sync.reload();
+      this.events.emit("change", Object.keys(this.store.tables));
+    });
+  }
+
+  /** Turn sync off here (left the group): the data stays as it is and is no longer tracked. */
+  disableSync(): Promise<void> {
+    return this.exclusive(() => this.inTransaction(() => {
+      this.sync.enabled = false;
+      this.sync.setState("enabled", null);
+      this.sql.exec("DELETE FROM _sync_meta");
+      // Calls another computer scheduled are its own to run; alone, this one never would.
+      this.sql.prepare("DELETE FROM _scheduled WHERE device IS NOT NULL AND device <> ?").run(this.sync.device);
+    }));
   }
 }
 

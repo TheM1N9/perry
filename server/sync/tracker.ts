@@ -1,0 +1,111 @@
+import type { DatabaseSync } from "node:sqlite";
+import { Clock, LOCAL_TABLES, maxClock, newDeviceId, type Meta } from "./core";
+
+/**
+ * Each synced document's sync state, kept in the same SQLite transaction as
+ * the write it describes (server/db.ts and server/runtime.ts call `record`), so a
+ * write and its clock commit or roll back together.
+ *
+ *   _sync_meta   one row per document, stored file and scheduled call: its
+ *                clocks, and `seq`, this computer's order of changes, which is
+ *                what another computer asks for ("everything after 1234").
+ *                `via` is the computer the latest change came from, so it is
+ *                not sent back there.
+ *   _sync_state  this computer's id and whether sync is on.
+ *
+ * Off until this computer pairs: an install that never syncs pays nothing.
+ */
+export class Tracker {
+  enabled = false;
+  readonly device: string;
+  readonly clock: Clock;
+  private seq = 0;
+
+  constructor(private readonly sql: DatabaseSync) {
+    sql.exec(`CREATE TABLE IF NOT EXISTS _sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS _sync_meta (id TEXT PRIMARY KEY, tbl TEXT NOT NULL, seq INTEGER NOT NULL, alive INTEGER NOT NULL, lifeAt TEXT NOT NULL, resetAt TEXT NOT NULL, clocks TEXT NOT NULL, via TEXT, at TEXT NOT NULL)`);
+    sql.exec(`CREATE INDEX IF NOT EXISTS _sync_meta_by_seq ON _sync_meta (seq)`);
+    sql.exec(`CREATE INDEX IF NOT EXISTS _sync_meta_by_at ON _sync_meta (at)`);
+    let device = this.state("device");
+    if (!device) { device = newDeviceId(); this.setState("device", device); }
+    this.device = device;
+    this.clock = new Clock(device);
+    this.enabled = this.state("enabled") === "1";
+    this.reload();
+  }
+
+  /** Where the counters stand, read again after the tables were replaced (joining). */
+  reload() {
+    this.seq = (this.sql.prepare("SELECT MAX(seq) AS seq FROM _sync_meta").get() as { seq: number | null }).seq ?? 0;
+    this.clock.observe((this.sql.prepare("SELECT MAX(at) AS at FROM _sync_meta").get() as { at: string | null }).at ?? undefined);
+  }
+
+  state(key: string): string | null {
+    return (this.sql.prepare("SELECT value FROM _sync_state WHERE key = ?").get(key) as { value: string } | undefined)?.value ?? null;
+  }
+
+  setState(key: string, value: string | null) {
+    if (value === null) this.sql.prepare("DELETE FROM _sync_state WHERE key = ?").run(key);
+    else this.sql.prepare("INSERT INTO _sync_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+  }
+
+  tracks(table: string): boolean {
+    return this.enabled && !LOCAL_TABLES.has(table);
+  }
+
+  meta(id: string): (Meta & { tbl: string; seq: number; via: string | null }) | null {
+    const row = this.sql.prepare("SELECT tbl, seq, alive, lifeAt, resetAt, clocks, via FROM _sync_meta WHERE id = ?").get(id) as
+      { tbl: string; seq: number; alive: number; lifeAt: string; resetAt: string; clocks: string; via: string | null } | undefined;
+    return row ? { tbl: row.tbl, seq: row.seq, alive: Boolean(row.alive), lifeAt: row.lifeAt, resetAt: row.resetAt, clocks: JSON.parse(row.clocks), via: row.via } : null;
+  }
+
+  write(id: string, tbl: string, meta: Meta, via: string | null) {
+    const at = maxClock(meta.lifeAt, meta.resetAt, ...Object.values(meta.clocks));
+    this.sql.prepare(`INSERT INTO _sync_meta (id, tbl, seq, alive, lifeAt, resetAt, clocks, via, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET tbl = excluded.tbl, seq = excluded.seq, alive = excluded.alive, lifeAt = excluded.lifeAt, resetAt = excluded.resetAt, clocks = excluded.clocks, via = excluded.via, at = excluded.at`)
+      .run(id, tbl, ++this.seq, meta.alive ? 1 : 0, meta.lifeAt, meta.resetAt, JSON.stringify(meta.clocks), via, at);
+  }
+
+  /**
+   * A write made here. `fields` are the fields it set or removed; `all` the
+   * document's fields after it, used when this document has no sync state yet
+   * (it then counts as written whole, now, so another computer gets all of it).
+   */
+  record(kind: "insert" | "replace" | "patch" | "delete", table: string, id: string, fields: string[], all: string[] = fields) {
+    if (!this.tracks(table)) return;
+    const now = this.clock.now();
+    const current = this.meta(id);
+    let meta: Meta;
+    if (kind === "insert" || (!current && kind !== "delete")) {
+      meta = { alive: true, lifeAt: now, resetAt: now, clocks: Object.fromEntries((kind === "insert" ? fields : all).map((field) => [field, now])) };
+    } else if (kind === "delete") {
+      meta = { alive: false, lifeAt: now, resetAt: current?.resetAt ?? now, clocks: {} };
+    } else if (kind === "replace") {
+      meta = { alive: current!.alive, lifeAt: current!.lifeAt, resetAt: now, clocks: Object.fromEntries(fields.map((field) => [field, now])) };
+    } else {
+      if (!fields.length) return;
+      meta = { ...current!, clocks: { ...current!.clocks, ...Object.fromEntries(fields.map((field) => [field, now])) } };
+    }
+    this.write(id, table, meta, null);
+  }
+
+  /** The device whose write last set this field (or created the document); empty when not synced. */
+  writerOf(id: string, field?: string): string {
+    const meta = this.meta(id);
+    if (!meta) return "";
+    const clock = (field && meta.clocks[field]) || meta.lifeAt;
+    return clock.slice(13);
+  }
+
+  /** Changes after `since`, in order, leaving out those that came from `except`. */
+  changesSince(since: number, except: string, limit: number): Array<{ id: string; tbl: string; seq: number } & Meta> {
+    const rows = this.sql.prepare("SELECT id, tbl, seq, alive, lifeAt, resetAt, clocks FROM _sync_meta WHERE seq > ? AND (via IS NULL OR via <> ?) ORDER BY seq LIMIT ?")
+      .all(since, except, limit) as Array<{ id: string; tbl: string; seq: number; alive: number; lifeAt: string; resetAt: string; clocks: string }>;
+    return rows.map((row) => ({ id: row.id, tbl: row.tbl, seq: row.seq, alive: Boolean(row.alive), lifeAt: row.lifeAt, resetAt: row.resetAt, clocks: JSON.parse(row.clocks) }));
+  }
+
+  /** The newest change number; what a cursor reaches when nothing more is waiting. */
+  latest(): number {
+    return this.seq;
+  }
+}
