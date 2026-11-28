@@ -559,7 +559,8 @@ export class Query implements AsyncIterable<Doc> {
     }
     const fields = this.indexFields ?? [];
     const dir = this.direction === "desc" ? "DESC" : "ASC";
-    const orderBy = [...fields.map((field) => `${field === "_id" ? "_id" : extract(field)} ${dir}`), `_creationTime ${dir}`].join(", ");
+    // `_id` last: rows two computers made with the same keys and time come in one order on both.
+    const orderBy = [...fields.map((field) => `${field === "_id" ? "_id" : extract(field)} ${dir}`), `_creationTime ${dir}`, ...(fields.includes("_id") ? [] : [`_id ${dir}`])].join(", ");
     const pushLimit = !this.search && this.filters.length === 0 && limit !== undefined;
     const sqlText = `SELECT _id, _creationTime, doc FROM ${docTable(this.table)}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY ${orderBy}${pushLimit ? ` LIMIT ${Math.max(0, Math.floor(limit))} OFFSET ${Math.max(0, Math.floor(offset))}` : ""}`;
     const matches = (doc: Doc) => this.filters.every((expr) => Boolean(evaluate(expr, doc)));

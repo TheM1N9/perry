@@ -100,18 +100,29 @@ export type Merged = Meta & {
   changed: boolean;
 };
 
+/**
+ * A document's life is the stretch between one insert or delete and the next,
+ * named by `lifeAt`. Fields merge only within one life: a newer life (a delete,
+ * or the document made again) replaces an older one whole, so an edit made to
+ * a life that has since ended never reaches the next one, in whatever order the
+ * changes arrive (failure-cases.md, 3).
+ */
 export function merge(local: Meta | null, localDoc: Record<string, unknown> | null, remote: Meta & { doc?: Record<string, unknown> }): Merged {
-  const remoteLife = !local || remote.lifeAt > local.lifeAt;
-  const alive = remoteLife ? remote.alive : local.alive;
-  const lifeAt = maxClock(local?.lifeAt, remote.lifeAt);
-  const resetAt = maxClock(local?.resetAt, remote.resetAt);
+  if (local && remote.lifeAt < local.lifeAt) {
+    return { ...local, doc: local.alive ? (localDoc ?? {}) : null, fromRemote: new Set(), dropped: new Set(), changed: false };
+  }
+  const sameLife = local !== null && remote.lifeAt === local.lifeAt;
+  const alive = sameLife ? local.alive && remote.alive : remote.alive;
+  const lifeAt = remote.lifeAt;
+  const resetAt = sameLife ? maxClock(local.resetAt, remote.resetAt) : remote.resetAt;
   const clocks: Record<string, string> = {};
   const doc: Record<string, unknown> = {};
   const fromRemote = new Set<string>();
   const dropped = new Set<string>();
-  const fields = new Set([...Object.keys(local?.clocks ?? {}), ...Object.keys(remote.clocks)]);
+  if (!sameLife && localDoc) for (const field of Object.keys(localDoc)) if (!(remote.alive && remote.doc && field in remote.doc)) dropped.add(field);
+  const fields = new Set([...Object.keys(sameLife ? local.clocks : {}), ...Object.keys(remote.clocks)]);
   for (const field of fields) {
-    const mine = local?.clocks[field];
+    const mine = sameLife ? local?.clocks[field] : undefined;
     const theirs = remote.clocks[field];
     const remoteWins = theirs !== undefined && (mine === undefined || theirs > mine);
     const clock = remoteWins ? theirs! : mine!;
@@ -156,7 +167,9 @@ export function mirroredRelative(home: string, path: string): string | null {
   const rel = full.slice(base.length + 1);
   const parts = rel.split("/");
   if (parts.some((part) => part === ".." || part === "." || part === "")) return null;
-  return (MIRRORED_FOLDERS as readonly string[]).includes(parts[0]) && parts.length > 1 ? rel : null;
+  // Windows folder names ignore case, as the home comparison above does; the folder is named one way on every computer.
+  const folder = (MIRRORED_FOLDERS as readonly string[]).find((name) => fold(parts[0], windows) === name);
+  return folder && parts.length > 1 ? [folder, ...parts.slice(1)].join("/") : null;
 }
 
 export function joinHome(home: string, rel: string): string {

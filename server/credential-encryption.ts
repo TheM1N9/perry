@@ -6,6 +6,12 @@ import { CREDENTIAL_PREFIX, credentialKey, decryptCredential, encryptCredential,
 
 const TABLES = ["vault", "secrets"] as const;
 const CHECK = "Perry credential encryption key check v1";
+/**
+ * Whether a key was set where Perry starts (.env.local or the launcher's environment), read before Perry puts
+ * its own file's key there. Joining a sync group replaces the key file, which such a key would override.
+ */
+const KEY_CONFIGURED = Boolean(process.env.PERRY_CREDENTIAL_KEY);
+export const credentialKeyConfigured = () => KEY_CONFIGURED;
 const hasTable = (sql: DatabaseSync, table: string) => Boolean(sql.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
 
 /** Called before opening the backend to requests. No fallback to a fresh key for protected data. */
@@ -270,7 +276,9 @@ export function rekeyCredentialMarker(sql: DatabaseSync): void {
 export function stageCredentialKey(home: string, key: string): void {
   if (!/^[a-f0-9]{64}$/i.test(key)) throw new Error("The other computer sent a credential key Perry cannot use.");
   const next = join(home, "credential-key.next");
-  const fd = openSync(next, "w", 0o600);
+  // One left by an interrupted join is stale (the start after it settled the swap): removed, never written through.
+  if (existsSync(next)) { noLink(next); unlinkSync(next); }
+  const fd = openSync(next, "wx", 0o600);
   try { writeFileSync(fd, `${key}\n`); fsyncSync(fd); } finally { closeSync(fd); }
 }
 

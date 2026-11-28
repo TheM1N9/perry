@@ -177,13 +177,15 @@ export const roleState = internalQuery({
  * This computer in the group: its row, written by itself; on the computer that
  * starts a group, the settings naming it main; and its own pet as a pet device
  * (failure-cases.md, 34), with this computer's pet rows from before sync moved
- * onto it.
+ * onto it. Null when another computer removed this one: only starting a group or
+ * joining one again (`starts`, `joins`) brings it back, never a restart (40).
  */
 export const prepareDevice = internalMutation({
-  args: { device: v.string(), name: v.string(), platform: v.string(), home: v.string(), schema: v.string(), starts: v.boolean(), runnerToken: v.optional(v.string()) },
-  handler: async (ctx, args): Promise<Id<"petDevices">> => {
+  args: { device: v.string(), name: v.string(), platform: v.string(), home: v.string(), schema: v.string(), starts: v.boolean(), joins: v.optional(v.boolean()), runnerToken: v.optional(v.string()) },
+  handler: async (ctx, args): Promise<Id<"petDevices"> | null> => {
     const now = Date.now();
     const row = await ctx.db.query("syncDevices").withIndex("by_device", (q) => q.eq("device", args.device)).first();
+    if (row?.removedAt && !args.starts && !args.joins) return null;
     const fields = { name: args.name.slice(0, 80), platform: args.platform, home: args.home, schema: args.schema, seenAt: now, removedAt: undefined };
     if (row) await ctx.db.patch(row._id, fields);
     else await ctx.db.insert("syncDevices", { device: args.device, joinedAt: now, ...fields });

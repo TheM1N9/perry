@@ -9,6 +9,8 @@ export type SyncHandle = {
   device(): string;
   /** The computer whose write last set this field of this document (or made it). */
   writerOf(id: string, field?: string): string;
+  /** No longer synced: whether another computer wrote this document's file path while it was. */
+  foreign(id: string): boolean;
   /** Whether a path is inside one of this computer's mirrored Perry folders. */
   mirrored(path: string): boolean;
   /** This computer's own desktop pet, as a pet device, while synced. */
@@ -53,14 +55,16 @@ export function sync(): SyncHandle | null {
  * Whether a document's file at `path` is on this computer (failure-cases.md,
  * 35–37): always, unsynced; inside Perry's own folders, which are copied between
  * computers; elsewhere, only when this computer wrote that path. A path from
- * another computer is never read here: the same path could be another file.
+ * another computer is never read here, even after this one stops syncing: the
+ * same path could be another file.
  */
 export function fileHere(id: string, path: string, field = "localPath"): boolean {
-  const handle = sync();
-  if (!handle) return true;
-  if (handle.mirrored(path)) return true;
-  const writer = handle.writerOf(id, field);
-  return !writer || writer === handle.device();
+  const found = handle();
+  if (!found) return true;
+  if (found.mirrored(path)) return true;
+  if (!found.enabled()) return !found.foreign(id);
+  const writer = found.writerOf(id, field);
+  return !writer || writer === found.device();
 }
 
 /** This computer's id while synced, for rows that say which computer they belong to. */

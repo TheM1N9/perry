@@ -12,6 +12,8 @@ import { Clock, LOCAL_TABLES, maxClock, newDeviceId, type Meta } from "./core";
  *                `via` is the computer the latest change came from, so it is
  *                not sent back there.
  *   _sync_state  this computer's id and whether sync is on.
+ *   _sync_foreign  Library items and chat files whose path another computer wrote,
+ *                kept when sync stops, so such a path is never read here after.
  *
  * Off until this computer pairs: an install that never syncs pays nothing.
  */
@@ -26,6 +28,7 @@ export class Tracker {
     sql.exec(`CREATE TABLE IF NOT EXISTS _sync_meta (id TEXT PRIMARY KEY, tbl TEXT NOT NULL, seq INTEGER NOT NULL, alive INTEGER NOT NULL, lifeAt TEXT NOT NULL, resetAt TEXT NOT NULL, clocks TEXT NOT NULL, via TEXT, at TEXT NOT NULL)`);
     sql.exec(`CREATE INDEX IF NOT EXISTS _sync_meta_by_seq ON _sync_meta (seq)`);
     sql.exec(`CREATE INDEX IF NOT EXISTS _sync_meta_by_at ON _sync_meta (at)`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS _sync_foreign (id TEXT PRIMARY KEY)`);
     let device = this.state("device");
     if (!device) { device = newDeviceId(); this.setState("device", device); }
     this.device = device;
@@ -38,6 +41,12 @@ export class Tracker {
   reload() {
     this.seq = (this.sql.prepare("SELECT MAX(seq) AS seq FROM _sync_meta").get() as { seq: number | null }).seq ?? 0;
     this.clock.observe((this.sql.prepare("SELECT MAX(at) AS at FROM _sync_meta").get() as { at: string | null }).at ?? undefined);
+    this.clock.observe(this.state("clock") ?? undefined);
+  }
+
+  /** The clock as far as it has gone, kept before the sync state is cleared (joining, leaving), so it never goes back. */
+  keepClock() {
+    this.setState("clock", this.clock.now());
   }
 
   state(key: string): string | null {
@@ -59,10 +68,11 @@ export class Tracker {
     return row ? { tbl: row.tbl, seq: row.seq, alive: Boolean(row.alive), lifeAt: row.lifeAt, resetAt: row.resetAt, clocks: JSON.parse(row.clocks), via: row.via } : null;
   }
 
+  /** `at` is the newest clock this document's state has held: it never goes down, even when an older delete wins. */
   write(id: string, tbl: string, meta: Meta, via: string | null) {
     const at = maxClock(meta.lifeAt, meta.resetAt, ...Object.values(meta.clocks));
     this.sql.prepare(`INSERT INTO _sync_meta (id, tbl, seq, alive, lifeAt, resetAt, clocks, via, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET tbl = excluded.tbl, seq = excluded.seq, alive = excluded.alive, lifeAt = excluded.lifeAt, resetAt = excluded.resetAt, clocks = excluded.clocks, via = excluded.via, at = excluded.at`)
+      ON CONFLICT(id) DO UPDATE SET tbl = excluded.tbl, seq = excluded.seq, alive = excluded.alive, lifeAt = excluded.lifeAt, resetAt = excluded.resetAt, clocks = excluded.clocks, via = excluded.via, at = max(at, excluded.at)`)
       .run(id, tbl, ++this.seq, meta.alive ? 1 : 0, meta.lifeAt, meta.resetAt, JSON.stringify(meta.clocks), via, at);
   }
 
@@ -87,6 +97,20 @@ export class Tracker {
       meta = { ...current!, clocks: { ...current!.clocks, ...Object.fromEntries(fields.map((field) => [field, now])) } };
     }
     this.write(id, table, meta, null);
+  }
+
+  /**
+   * Before the sync state is cleared (leaving): which files' paths another computer wrote, so they stay
+   * that computer's (lib/sync.ts, fileHere). Inside the caller's transaction.
+   */
+  keepForeign() {
+    this.sql.prepare(`INSERT OR IGNORE INTO _sync_foreign (id) SELECT id FROM _sync_meta WHERE alive = 1 AND tbl IN ('library', 'chatAttachments')
+      AND substr(coalesce(json_extract(clocks, '$.localPath'), lifeAt), 14) <> ?`).run(this.device);
+    this.sql.exec("DELETE FROM _sync_foreign WHERE id NOT IN (SELECT id FROM _ids)");
+  }
+
+  foreign(id: string): boolean {
+    return Boolean(this.sql.prepare("SELECT 1 AS found FROM _sync_foreign WHERE id = ?").get(id));
   }
 
   /** The device whose write last set this field (or created the document); empty when not synced. */

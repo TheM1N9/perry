@@ -18,6 +18,7 @@ import { ArgumentError } from "../server/validate";
 import { hide, savedValues } from "./vault";
 import { statSync } from "node:fs";
 import { isLocalAttachment } from "./library";
+import { sync, thisDevice } from "./lib/sync";
 
 /**
  * Background tasks (issue #102): work Perry takes on and carries out by
@@ -187,6 +188,8 @@ export const queue = internalMutation({
     }
     const dependsOn = await checkedDependencies(ctx, args.dependsOn ?? []);
     if (args.projectId && !await ctx.db.get(args.projectId)) throw new Error("This project no longer exists.");
+    // Synced, a task asked for in a chat runs on that chat's computer unless another is named (queue_task's computer).
+    const runnerId = args.runnerId ?? (sync() && args.origin ? (await ctx.db.get(args.origin))?.codexRunnerId : undefined);
     const id = await ctx.db.insert("tasks", {
       title: args.title.trim().slice(0, 160),
       prompt: args.prompt.trim(),
@@ -195,7 +198,7 @@ export const queue = internalMutation({
       ...(args.projectId ? { projectId: args.projectId } : await projectFrom(ctx, args.origin)),
       ...(dependsOn.length ? { dependsOn } : {}),
       ...(args.pick && Object.keys(args.pick).length ? { pick: args.pick } : {}),
-      ...(args.runnerId ? { runnerId: args.runnerId } : {}),
+      ...(runnerId ? { runnerId } : {}),
       ...(args.goalId ? { goalId: args.goalId } : {}),
       ...(args.origin ? { origin: args.origin } : {}),
       plan: [],
@@ -670,19 +673,36 @@ export async function settleHandoffs(ctx: MutationCtx, runId: Id<"runs">, answer
 
 /** Resume held deliveries and adopt handoffs created by older versions. No recurring check loop. */
 export const resumeHandoffs = internalMutation({
-  args: { conversationId: v.optional(v.id("conversations")) },
+  // Synced, each computer resumes only its share, so none re-queues another's: `on: "this"` at its start, the
+  // chats that run on it (every chat, unsynced); `on: "main"` on the main computer, the chats that run on none yet.
+  args: { conversationId: v.optional(v.id("conversations")), on: v.optional(v.union(v.literal("this"), v.literal("main"))) },
   handler: async (ctx, args) => {
+    const synced = sync() !== null;
+    const runsOn = new Map<string, string | undefined>();
+    const mine = async (item: Doc<"taskHandoffs">) => {
+      if (!args.on) return true;
+      if (!synced) return args.on === "this";
+      const key = String(item.conversationId);
+      if (!runsOn.has(key)) {
+        const conversation = await ctx.db.get(item.conversationId);
+        const runner = conversation?.codexRunnerId ? await ctx.db.get(conversation.codexRunnerId) : null;
+        runsOn.set(key, runner?.device);
+      }
+      const device = runsOn.get(key);
+      return args.on === "this" ? device === thisDevice() : device === undefined;
+    };
     const waiting = args.conversationId
       ? await ctx.db.query("taskHandoffs").withIndex("by_conversation_state", q => q.eq("conversationId", args.conversationId!).eq("state", "waiting")).collect()
       : await ctx.db.query("taskHandoffs").withIndex("by_state", q => q.eq("state", "waiting")).collect();
     for (const item of waiting) {
+      if (!await mine(item)) continue;
       await ctx.db.patch(item._id, { state: "pending", tries: 0, triedAt: undefined });
     }
     const pending = args.conversationId
       ? await ctx.db.query("taskHandoffs").withIndex("by_conversation_state", q => q.eq("conversationId", args.conversationId!).eq("state", "pending")).collect()
       : await ctx.db.query("taskHandoffs").withIndex("by_state", q => q.eq("state", "pending")).collect();
     for (const item of pending) {
-      if (!item.runId) await ctx.scheduler.runAfter(0, internal.tasks.checkHandoff, { id: item._id });
+      if (!item.runId && await mine(item)) await ctx.scheduler.runAfter(0, internal.tasks.checkHandoff, { id: item._id });
     }
   },
 });

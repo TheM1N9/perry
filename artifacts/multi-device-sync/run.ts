@@ -209,7 +209,10 @@ try {
     await A.call("todos:remove", { key: A.KEY, id: deskTodos.gone });
     await A.call("todos:setRepeat", { key: A.KEY, id: deskTodos.clash, repeat: "0 8 * * *" });
     await A.call("installation:setDefaultAccess", { access: "auto" });
-    await sleep(50);
+    // Only the laptop connects, so with its address for the desk dead they are apart both ways: the desk's edits stay there.
+    await sleep(3_000);
+    assert.notEqual(todo(B, "Desk: two fields")?.repeat, "0 9 * * 1", "apart, the desk's edit did not reach the laptop");
+    assert.ok(todo(B, "Desk: deleted vs edited"), "apart, the desk's deletion did not reach the laptop");
     await B.call("todos:pushBack", { key: B.KEY, id: deskTodos.fields, minutes: 90 });
     await B.call("todos:setDone", { key: B.KEY, id: deskTodos.gone, done: true });
     await B.call("todos:setRepeat", { key: B.KEY, id: deskTodos.clash, repeat: "0 18 * * *" });

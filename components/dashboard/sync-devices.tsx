@@ -1,7 +1,7 @@
 "use client";
 
 import { PlusIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useAction, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -63,8 +63,14 @@ function PairButton({ view, label }: { view: SyncView; label: string }) {
   const [code, setCode] = useState<{ code: string; expiresAt: number } | null>(null);
   const [making, setMaking] = useState(false);
   const now = useNow(1000);
-  // Used: the code is gone from this computer, and the other one is on the list.
-  useEffect(() => { if (code && !view.pairing) setCode(null); }, [code, view.pairing]);
+  // Used: the code is gone from this computer, and the other one is on the list. Only once this code was seen
+  // open here, since the answer to "make a code" can arrive before the status that shows it.
+  const seen = useRef(false);
+  useEffect(() => {
+    if (!code) { seen.current = false; return; }
+    if (view.pairing?.expiresAt === code.expiresAt) seen.current = true;
+    else if (!view.pairing && seen.current) setCode(null);
+  }, [code, view.pairing]);
 
   if (view.loopbackOnly) {
     return (

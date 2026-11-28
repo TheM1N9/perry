@@ -1,5 +1,5 @@
 import { readdirSync, rmSync, statSync } from "node:fs";
-import { fileHere, sync as syncHandle } from "./lib/sync";
+import { fileHere, handle as anySyncHandle, sync as syncHandle } from "./lib/sync";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
@@ -89,6 +89,8 @@ async function producerRunner(ctx: QueryCtx, row: Pick<Doc<"chatAttachments">, "
 }
 /** Whether this computer wrote this item's path (unsynced, always): only then may it be let go here for being missing. */
 function ownFile(id: Id<"library">): boolean {
+  const any = anySyncHandle();
+  if (any && !any.enabled()) return !any.foreign(id);
   const handle = syncHandle();
   if (!handle) return true;
   const writer = handle.writerOf(id, "localPath");

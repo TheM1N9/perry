@@ -83,6 +83,8 @@ export class Runtime {
   readonly events = new EventEmitter();
   readonly store: Store;
   readonly sync: Tracker;
+  /** The data's shape: every table's fields, their validators and its indexes. Two computers sync only while theirs match. */
+  readonly schemaHash: string;
   roles: Roles = { primary: () => true, silentPeers: () => [] };
   private readonly registry = new Map<string, FunctionDef>();
   private queue: Promise<unknown> = Promise.resolve();
@@ -100,14 +102,17 @@ export class Runtime {
     private readonly options: { storageDir: string; crons?: Crons; http?: Router },
   ) {
     const tables: Record<string, TableDef> = {};
+    const shape: Array<[string, unknown]> = [];
     for (const [name, table] of Object.entries(schema.tables)) {
       const exported = table.export();
+      shape.push([name, exported]);
       tables[name] = {
         indexes: exported.indexes.map((index) => ({ name: index.indexDescriptor, fields: index.fields })),
         searchIndexes: exported.searchIndexes.map((index) => ({ name: index.indexDescriptor, searchField: index.searchField, filterFields: index.filterFields })),
         vectorIndexes: (exported.vectorIndexes ?? []).map((index) => ({ name: index.indexDescriptor, vectorField: index.vectorField, dimensions: index.dimensions, filterFields: index.filterFields })),
       };
     }
+    this.schemaHash = createHash("sha256").update(JSON.stringify(shape.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))).digest("hex");
     this.store = new Store(sql, tables);
     this.sync = new Tracker(sql);
     this.store.sync = this.sync;
@@ -210,9 +215,10 @@ export class Runtime {
       runMutation: (ref: unknown, args?: unknown) => this.runMutation(nameOf(ref), args ?? {}, { internal: true }),
       runAction: (ref: unknown, args?: unknown) => this.runAction(nameOf(ref), args ?? {}, { internal: true }),
       scheduler: {
-        runAfter: (delay: number, ref: unknown, args?: unknown) => this.exclusive(() => this.schedule(nameOf(ref), args ?? {}, Date.now() + delay)).then((id) => { this.wake(); return id; }),
-        runAt: (at: number | Date, ref: unknown, args?: unknown) => this.exclusive(() => this.schedule(nameOf(ref), args ?? {}, Number(at))).then((id) => { this.wake(); return id; }),
-        cancel: (id: string) => this.exclusive(() => { this.removeScheduled(id); }),
+        // Each in its own transaction, so a call and its sync record are queued, or cancelled, together.
+        runAfter: (delay: number, ref: unknown, args?: unknown) => this.exclusive(() => this.inTransaction(() => this.schedule(nameOf(ref), args ?? {}, Date.now() + delay))).then((id) => { this.wake(); return id; }),
+        runAt: (at: number | Date, ref: unknown, args?: unknown) => this.exclusive(() => this.inTransaction(() => this.schedule(nameOf(ref), args ?? {}, Number(at)))).then((id) => { this.wake(); return id; }),
+        cancel: (id: string) => this.exclusive(() => this.inTransaction(() => { this.removeScheduled(id); })),
       },
       storage: {
         store: (blob: Blob) => this.storeFile(blob),
@@ -373,15 +379,28 @@ export class Runtime {
    * every call is its own.
    */
   private dueScheduled(): Array<{ id: string; name: string; args: string }> {
+    const due = this.dueRule();
+    return this.sql.prepare(`SELECT id, name, args FROM _scheduled WHERE ${due.where} ORDER BY runAt LIMIT 100`).all(...due.params) as Array<{ id: string; name: string; args: string }>;
+  }
+
+  /** Still this computer's to run, checked again as it is claimed: its role may have changed since the batch was read. */
+  private stillDue(id: string): boolean {
+    const due = this.dueRule();
+    return Boolean(this.sql.prepare(`SELECT 1 AS found FROM _scheduled WHERE id = ? AND ${due.where}`).get(id, ...due.params));
+  }
+
+  private dueRule(): { where: string; params: Array<string | number> } {
     const now = Date.now();
     const me = this.sync.device;
     const primary = this.roles.primary() ? 1 : 0;
     const silent = JSON.stringify(primary ? this.roles.silentPeers(TAKEOVER_GRACE_MS) : []);
-    return this.sql.prepare(`SELECT id, name, args FROM _scheduled WHERE state = 'pending' AND runAt <= ? AND (
+    return {
+      where: `state = 'pending' AND runAt <= ? AND (
         ((device IS NULL OR device = ?) AND (runAt - createdAt <= ? OR ? = 1))
         OR (? = 1 AND device IS NOT NULL AND device <> ? AND (runAt - createdAt > ? OR (device IN (SELECT value FROM json_each(?)) AND runAt <= ?)))
-      ) ORDER BY runAt LIMIT 100`)
-      .all(now, me, SHORT_SCHEDULE_MS, primary, primary, me, SHORT_SCHEDULE_MS, silent, now - TAKEOVER_GRACE_MS) as Array<{ id: string; name: string; args: string }>;
+      )`,
+      params: [now, me, SHORT_SCHEDULE_MS, primary, primary, me, SHORT_SCHEDULE_MS, silent, now - TAKEOVER_GRACE_MS],
+    };
   }
 
   /** Wake the scheduler: something it may run arrived from another computer, or this computer's role changed. */
@@ -436,8 +455,8 @@ export class Runtime {
         if (def.kind === "mutation") {
           // Exactly once: taken off the queue in the transaction that runs it.
           await this.runMutation(row.name, args, { internal: true, before: () => {
-            // Cancellation may have removed a row since this batch was read.
-            if (this.stopped || !remove()) throw cancelled;
+            // Cancellation may have removed a row since this batch was read, or it may be another computer's now.
+            if (this.stopped || !this.stillDue(row.id) || !remove()) throw cancelled;
           } }).catch((error) => {
             if (error === cancelled) return;
             console.error(`Scheduled ${row.name} failed: ${error instanceof Error ? error.stack : String(error)}`);
@@ -447,12 +466,12 @@ export class Runtime {
         }
         // A crash after claim has an uncertain outcome; never blindly replay external side effects.
         if (!await this.exclusive(() => {
-          if (this.stopped || !this.sql.prepare("SELECT 1 AS found FROM _scheduled WHERE id = ? AND state = 'pending'").get(row.id)) return false;
-          this.setScheduledState(row.id, "running", this.sync.device);
+          if (this.stopped || !this.stillDue(row.id)) return false;
+          this.inTransaction(() => this.setScheduledState(row.id, "running", this.sync.device));
           return true;
         })) continue;
         const run = this.call(row.name, args, { internal: true }).then(async () => {
-          try { await this.exclusive(remove); }
+          try { await this.exclusive(() => this.inTransaction(remove)); }
           catch (error) {
             console.error(`Scheduled ${row.name} completed, but its queue record could not be removed: ${String(error)}`);
             await this.failedSchedule(row, "uncertain");
@@ -672,7 +691,8 @@ export class Runtime {
     });
   }
 
-  private inTransaction<T>(work: () => T): T {
+  /** One SQLite transaction, inside the caller's turn of the connection (`exclusive`). */
+  inTransaction<T>(work: () => T): T {
     this.sql.exec("BEGIN IMMEDIATE");
     try { const value = work(); this.sql.exec("COMMIT"); return value; }
     catch (error) { this.sql.exec("ROLLBACK"); throw error; }
@@ -790,31 +810,38 @@ export class Runtime {
 
   /** Turn sync on here: every document, stored file and scheduled call gets its sync state, as of now. */
   enableSync(): Promise<void> {
-    return this.exclusive(() => this.inTransaction(() => {
+    return this.exclusive(() => {
       if (this.sync.enabled) return;
-      // One-row tables take their fixed id first, so the same row made on another computer later is this one (failure-cases.md, 5).
-      for (const table of SINGLETON_TABLES) {
-        if (!this.store.tables[table]) continue;
-        const [first] = this.store.all(table);
-        const fixed = singletonId(table);
-        if (!first || first._id === fixed || this.store.tableOf(fixed)) continue;
-        const { _id, _creationTime, ...fields } = first;
-        this.store.delete(_id);
-        this.store.insert(table, fields, { _id: fixed, _creationTime });
-      }
+      this.inTransaction(() => this.enableInTx());
+      // Only once it is saved: a failed attempt leaves sync off, and the next one starts over.
       this.sync.enabled = true;
-      this.sync.setState("enabled", "1");
-      this.store.backfillSync(LOCAL_TABLES);
-      const now = this.sync.clock.now();
-      for (const tbl of [STORAGE, SCHEDULED]) {
-        const ids = this.sql.prepare(tbl === STORAGE ? "SELECT id FROM _storage" : "SELECT id FROM _scheduled").all() as Array<{ id: string }>;
-        for (const { id } of ids) {
-          if (this.sync.meta(id)) continue;
-          const doc = this.pseudoDoc(tbl, id) ?? {};
-          this.sync.write(id, tbl, { alive: true, lifeAt: now, resetAt: now, clocks: Object.fromEntries(Object.keys(doc).map((field) => [field, now])) }, null);
-        }
+    });
+  }
+
+  private enableInTx() {
+    // One-row tables take their fixed id first, so the same row made on another computer later is this one (failure-cases.md, 5).
+    for (const table of SINGLETON_TABLES) {
+      if (!this.store.tables[table]) continue;
+      const [first] = this.store.all(table);
+      const fixed = singletonId(table);
+      if (!first || first._id === fixed || this.store.tableOf(fixed)) continue;
+      const { _id, _creationTime, ...fields } = first;
+      this.store.delete(_id);
+      this.store.insert(table, fields, { _id: fixed, _creationTime });
+    }
+    this.sync.setState("enabled", "1");
+    // Calls queued before this version have no computer: they are this one's, so no other computer also runs them.
+    this.sql.prepare("UPDATE _scheduled SET device = ? WHERE device IS NULL").run(this.sync.device);
+    this.store.backfillSync(LOCAL_TABLES);
+    const now = this.sync.clock.now();
+    for (const tbl of [STORAGE, SCHEDULED]) {
+      const ids = this.sql.prepare(tbl === STORAGE ? "SELECT id FROM _storage" : "SELECT id FROM _scheduled").all() as Array<{ id: string }>;
+      for (const { id } of ids) {
+        if (this.sync.meta(id)) continue;
+        const doc = this.pseudoDoc(tbl, id) ?? {};
+        this.sync.write(id, tbl, { alive: true, lifeAt: now, resetAt: now, clocks: Object.fromEntries(Object.keys(doc).map((field) => [field, now])) }, null);
       }
-    }));
+    }
   }
 
   /**
@@ -832,16 +859,18 @@ export class Runtime {
           this.sql.prepare("DELETE FROM _ids WHERE tbl = ?").run(table);
           this.sql.exec(`DELETE FROM "doc_${table}"`);
         }
+        this.sync.keepClock();
         this.sql.exec("DELETE FROM _sync_meta");
+        this.sql.exec("DELETE FROM _sync_foreign");
         this.sql.exec("DELETE FROM _scheduled");
         this.sql.exec("DELETE FROM _storage");
         this.sql.exec("DELETE FROM _file_deletions");
         this.sql.exec("DELETE FROM _uploads");
         // This computer's WhatsApp session and Telegram position belonged to its own data.
         this.sql.prepare("DELETE FROM _kv WHERE substr(key, 1, 14) = 'whatsapp:auth:' OR substr(key, 1, 16) = 'telegram.offset.'").run();
-        this.sync.enabled = true;
         this.sync.setState("enabled", "1");
       });
+      this.sync.enabled = true;
       this.sync.reload();
       this.events.emit("change", Object.keys(this.store.tables));
     });
@@ -849,13 +878,19 @@ export class Runtime {
 
   /** Turn sync off here (left the group): the data stays as it is and is no longer tracked. */
   disableSync(): Promise<void> {
-    return this.exclusive(() => this.inTransaction(() => {
+    return this.exclusive(() => {
+      this.inTransaction(() => this.disableInTx());
       this.sync.enabled = false;
-      this.sync.setState("enabled", null);
-      this.sql.exec("DELETE FROM _sync_meta");
-      // Calls another computer scheduled are its own to run; alone, this one never would.
-      this.sql.prepare("DELETE FROM _scheduled WHERE device IS NOT NULL AND device <> ?").run(this.sync.device);
-    }));
+    });
+  }
+
+  private disableInTx() {
+    this.sync.setState("enabled", null);
+    this.sync.keepClock();
+    this.sync.keepForeign();
+    this.sql.exec("DELETE FROM _sync_meta");
+    // Calls another computer scheduled are its own to run; alone, this one never would.
+    this.sql.prepare("DELETE FROM _scheduled WHERE device IS NOT NULL AND device <> ?").run(this.sync.device);
   }
 }
 

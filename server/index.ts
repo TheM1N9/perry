@@ -255,7 +255,8 @@ async function upkeep(runtime: Runtime) {
   // The Library (issue #216): every chat file from before it; nothing once done.
   await runtime.runMutation("library:backfill", {}, { internal: true })
     .catch((error) => console.error(`[perry] could not bring the Library up to date: ${String(error)}`));
-  await runtime.runMutation("tasks:resumeHandoffs", {}, { internal: true });
+  // Held handoffs of chats that run on no computer yet; each computer resumes its own chats' as it starts.
+  await runtime.runMutation("tasks:resumeHandoffs", { on: "main" }, { internal: true });
   // In the background, so years of Brain never hold up the dashboard: its index brought up to date, then the lines
   // without a vector from the model in use (new ones, or all of them after the model changed) embedded.
   void updateBrainIndex(runtime)
@@ -284,6 +285,7 @@ function superviseDuties(runtime: Runtime, engine: SyncEngine) {
     wake: { start: () => runWake(runtime), stop: null },
   };
   let upkept = false;
+  let upkeepAfter = 0;
   let whatsapp: (() => Promise<void>) | null = null;
   let busy = false;
   let closed = false;
@@ -296,9 +298,15 @@ function superviseDuties(runtime: Runtime, engine: SyncEngine) {
         if (primary && !duty.stop) { duty.stop = duty.start(); if (runtime.sync.enabled) console.log(`[perry] ${name}: running on this computer`); }
         else if (!primary && duty.stop) { const stop = duty.stop; duty.stop = null; try { await stop(); } catch {} console.log(`[perry] ${name}: left to the main computer`); }
       }
-      if (primary && !upkept) { upkept = true; await upkeep(runtime).catch((error) => console.error(`[perry] upkeep failed: ${String(error)}`)); }
+      // Done once it has all gone through; a failure is tried again in a few minutes (each step is nothing once done).
+      if (primary && !upkept && Date.now() >= upkeepAfter) {
+        try { await upkeep(runtime); upkept = true; }
+        catch (error) { upkeepAfter = Date.now() + 5 * 60_000; console.error(`[perry] upkeep failed; trying again in five minutes: ${String(error)}`); }
+      }
       const link = runtime.sync.enabled ? (await runtime.runQuery("whatsapp:link", {}, { internal: true })).value as { device?: string; status?: string } | null : null;
       const here = !runtime.sync.enabled || link?.device === engine.device || (!link?.device && primary);
+      // Shut down while the link was read: nothing would stop a worker started now.
+      if (closed) return;
       if (here && !whatsapp) whatsapp = runWhatsApp(runtime);
       else if (!here && whatsapp) { const stop = whatsapp; whatsapp = null; await stop(); console.log("[perry] WhatsApp: left to the computer holding it"); }
       // Held here once connected here; a session from a link another computer now holds is let go (failure-cases.md, 29).
@@ -330,6 +338,27 @@ export async function startBackend() {
   const runtime = backend();
   if (box.__perry!.started) return;
   box.__perry!.started = true;
+  let engine: SyncEngine;
+  try {
+    engine = await startParts(runtime);
+  } catch (error) {
+    // Nothing half-started is left, so a later call starts over.
+    await box.__perry!.sync?.stop();
+    box.__perry!.sync = undefined;
+    for (const name of ["__perrySync", "__perrySyncControl"]) delete (globalThis as Record<string, unknown>)[name];
+    runtime.roles = { primary: () => true, silentPeers: () => [] };
+    runtime.missingFile = undefined;
+    box.__perry!.started = false;
+    throw error;
+  }
+  // The sentence model starts loading at once, so the first search is by meaning too.
+  void import("../convex/lib/embed").then((embedding) => embedding.warmUp());
+  box.__perry!.stopDuties = superviseDuties(runtime, engine);
+  console.log(`[perry] backend ready: ${runtime.functions().length} functions, data in ${HOME}${runtime.sync.enabled ? `, syncing as ${engine.device}` : ""}`);
+}
+
+/** Everything before the duties, in order; the sync engine it started. */
+async function startParts(runtime: Runtime): Promise<SyncEngine> {
   // Also brings an install from before the default engine was asked for forward: Codex, as it was, written down.
   await runtime.runMutation("installation:ensure", {}, { internal: true });
   await engineFromSetup(runtime);
@@ -339,13 +368,13 @@ export async function startBackend() {
   (globalThis as { __perryReconnectRunner?: () => Promise<void> }).__perryReconnectRunner = () => pairThisMachine(runtime);
   const engine = new SyncEngine(runtime);
   runtime.missingFile = (path) => engine.fetchMissing({ path });
-  await engine.start();
+  try { await engine.start(); }
+  catch (error) { await engine.stop(); throw error; }
   box.__perry!.sync = engine;
   // This computer's own files folder, on every computer (library.ts drops only what came from here).
   await runtime.runAction("library:sync", {}, { internal: true }).catch((error) => console.error(`[perry] could not bring the Library up to date: ${String(error)}`));
+  // Held handoffs of the chats that run on this computer, after a restart (all of them, unsynced).
+  await runtime.runMutation("tasks:resumeHandoffs", { on: "this" }, { internal: true });
   runtime.start();
-  // The sentence model starts loading at once, so the first search is by meaning too.
-  void import("../convex/lib/embed").then((embedding) => embedding.warmUp());
-  box.__perry!.stopDuties = superviseDuties(runtime, engine);
-  console.log(`[perry] backend ready: ${runtime.functions().length} functions, data in ${HOME}${runtime.sync.enabled ? `, syncing as ${engine.device}` : ""}`);
+  return engine;
 }

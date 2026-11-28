@@ -12,20 +12,25 @@ homes and exercises each case marked **[replayed]**.
 2. **Edited while offline on both, then reconnected.** Every edit made while apart
    reaches the other, nothing is lost, both end identical. **[replayed]**
 3. **Deleted on one, edited on the other.** The deletion wins everywhere; a late
-   patch never brings a deleted document back. **[replayed]**
+   patch never brings a deleted document back. Fields merge only within one life
+   of a document (from one insert or delete to the next): deleted and made again
+   on one computer while the other edited the old one, the new one wins whole, in
+   whatever order the changes arrive. **[replayed: delete against a later edit]**
 4. **Replaced (whole document) on one, patched on the other.** Fields the replace
-   dropped stay dropped unless the patch came after it. **[replayed]**
+   dropped stay dropped unless the patch came after it.
 5. **A one-row table (installation, persona settings, WhatsApp link…) created on
    both while apart.** Such tables get one fixed id, so the two inserts are the same
    document and merge field by field, never two rows that `.first()` picks between. **[replayed]**
 6. **The same natural key inserted on both while apart** (a pin, a view). `unique()`
    no longer throws; both computers pick the same row (oldest by index order).
 7. **Changes arrive twice, out of order, or after an interrupted request.**
-   Applying is idempotent and order-free; cursors only advance after a commit. **[replayed]**
+   Applying is idempotent and order-free; cursors only advance after a commit.
+   **[replayed: catching up from the cursor after a restart]**
 8. **A change is echoed back to the computer it came from.** It is not sent back
    (`via`), and if it were, it would change nothing.
 9. **Search and vector indexes.** Applied documents update word search (triggers)
-   and carry their vectors, so Brain search works on both without re-embedding. **[replayed]**
+   and carry their vectors, so Brain search works on both without re-embedding.
+   **[replayed: word search]**
 10. **Live views.** A change applied from the other computer re-runs the dashboard's
     and the runner's queries exactly like a local one. **[replayed]**
 11. **Tables that belong to one computer** (its update state, pet setup, the pet's
@@ -36,15 +41,22 @@ homes and exercises each case marked **[replayed]**.
 ## Joining
 
 12. **The joining computer already had its own Perry.** Its data is copied to
-    `~/.perry/backups/before-sync-<time>/` (database, files, credential key,
+    `~/.perry/sync-backups/before-sync-<time>/` (database, files, credential key,
     older backups) before it takes the other's data. The dashboard says so first.
+    Its files and older backups move there only as its data is replaced, and move
+    back if that fails; the connection to the other computer is saved in the same
+    transaction as the new data, so a stop between them never leaves it emptied and
+    connected to nothing.
 13. **Credentials encrypted with a different key on each install.** The joining
     computer takes the group's credential key during pairing (encrypted with the
     pairing secret), so synced secrets decrypt on both. Its own older backups,
     encrypted with its previous key, move into the pre-sync backup with that key,
-    so startup's backup check never fails.
+    so startup's backup check never fails. A key set where Perry starts (.env.local
+    or the launcher's environment) would override the new one at the next start, so
+    joining asks for it to be removed first.
 14. **Wrong, expired, reused or guessed pairing code.** Refused; ten misses close
-    the code; it works once, for ten minutes.
+    the code; it works once, for ten minutes, even when two computers try it at the
+    same moment (it is used up in the turn that saves the computer it let in).
 15. **Pairing over plain HTTP on a LAN.** Nothing readable crosses the wire: every
     sync request and file is AES-256-GCM encrypted with the pair's secret (the
     pairing exchange with the one-time code's 256-bit secret). A tampered or
@@ -55,21 +67,25 @@ homes and exercises each case marked **[replayed]**.
 17. **Perry only listens on this computer (PERRY_HOST=127.0.0.1).** Pairing says
     so instead of showing a code nothing can reach.
 18. **This computer's runner after the join.** Its runner row was in the replaced
-    data, so it is connected again with a new token at once (runner.json), and
-    the runner reconnects without a restart.
+    data, so it is connected again with a new token at once (runner.json). The
+    runner exits when its connection changes and connects again when `perry run`
+    starts it (the replay starts it again). **[replayed]**
 
 ## Versions and clocks
 
 19. **One computer updated Perry, the other not yet.** Sync pauses with "Update
-    Perry on X" when the schemas differ; both keep working alone and catch up
+    Perry on X" when the schemas differ (every table's fields, their validators and
+    its indexes, so a row one build's validators would refuse never reaches it); both keep working alone and catch up
     from their cursors after the update. Nothing is skipped. **[replayed: a request
     with another schema gets nothing and is refused; a tampered one does not open]**
 20. **A table the receiver does not know.** The batch is refused whole and the
     cursor stays, so nothing is dropped while versions differ.
 21. **Clocks disagree.** More than 30 seconds apart pauses sync with which
-    computer's clock is off (online status and reminders rely on time); clocks
+    computer's clock is off (online status and reminders rely on time), checked
+    by the receiving computer before it applies anything sent; clocks
     are hybrid logical clocks, persisted, so a clock moved backwards never makes a
-    new write lose to an older one.
+    new write lose to an older one, nor does an older deletion that wins over a
+    newer edit lower the newest clock kept.
 22. **Data migrations after an update** run only on the computer acting as main,
     so two computers never both create the migrated pages; the other receives them.
 
@@ -83,7 +99,9 @@ homes and exercises each case marked **[replayed]**.
     (a minute or less) runs where it was made, next to its data; a longer one runs
     on the computer acting as main; one whose computer has been unreachable for
     two minutes past its time is taken over by the main. Claims sync, mutations
-    leave the queue in the transaction that runs them. **[replayed]**
+    leave the queue in the transaction that runs them, and whether a call is still
+    this computer's is checked again as it is claimed. A call queued before this
+    version has no computer: turning sync on makes it this computer's. **[replayed]**
 25. **Main computer switched off.** With takeover on (default), the other takes
     over main duties after two minutes without hearing from it, and hands them back
     as soon as it hears from it again. **[replayed]**
@@ -131,21 +149,29 @@ homes and exercises each case marked **[replayed]**.
     the document that names them is applied, so a row never arrives before its
     file. Paths inside Perry's folder are rewritten to this computer's. **[replayed]**
 36. **A file elsewhere on the other computer** (its Desktop). Never read from the
-    same path here (it could be a different file); fetched from that computer
-    when it is reachable, otherwise shown as on that computer.
+    same path here (it could be a different file), even after this computer stops
+    syncing; fetched from that computer when it is reachable, otherwise shown as on
+    that computer. The computer that showed the code fetches from the one that
+    joined at the addresses that one sends with each exchange. **[replayed: the
+    laptop fetching the desk's]**
 37. **The Library drops files it cannot find.** Only files that came from this
     computer are dropped for being missing, so one computer never deletes the
     other's files from the Library. **[replayed]**
 38. **A file deleted from the Library on one computer** is removed from the other's
     copy too, so the files-folder index never brings it back.
 39. **Files too big to copy** (over 128 MB) stay where they are and are fetched on
-    demand.
+    demand, in parts, so no file sits whole in memory. A file that fails its
+    checksum, or one the other computer could not take, holds its change back to be
+    tried again; a change never arrives before its file.
 
 ## Removing
 
 40. **A computer is removed.** Its requests are refused from then on and it shows
     that it was removed; it keeps its own copy. Leaving from that computer tells the
-    other.
+    other. The refusal is sealed with the secret the two shared, so another server at
+    that address cannot make a computer stop syncing; and a computer removed while
+    it was off stays removed when it starts again (only joining again brings it
+    back). **[replayed: removed while on]**
 
 ## Verification hygiene
 

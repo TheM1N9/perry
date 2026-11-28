@@ -1,5 +1,5 @@
 import { syncEngine } from "@/server/index";
-import { busyResponse, requestSlot } from "@/server/request-limits";
+import { busyResponse, RequestLimitError, requestSlot } from "@/server/request-limits";
 
 /**
  * Another of the owner's computers syncing with this one (server/sync/engine.ts):
@@ -14,5 +14,9 @@ export async function POST(request: Request, context: { params: Promise<{ op: st
   const release = requestSlot("sync");
   if (!release) return busyResponse("sync");
   try { return await engine.handle(op, request); }
-  finally { release(); }
+  catch (error) {
+    // A body too big, or one that took too long to arrive.
+    if (error instanceof RequestLimitError) return new Response(error.message, { status: error.status });
+    throw error;
+  } finally { release(); }
 }

@@ -1631,7 +1631,7 @@ const queue_task = createTool({
     prompt: z.string().min(10).max(12000).describe("Everything needed to do it without asking: what, where to put the result, what counts as done."),
     goalId: z.string().optional().describe("The goal it serves, from status_report, if any."),
     dependsOn: z.array(z.string()).max(20).optional().describe("Existing task ids that must all finish successfully before this task starts."),
-    computer: z.string().max(200).optional().describe("Run it on this one of the owner's computers (as they called it, or a name from list_computers), with that computer's files, shell and apps; its result comes back here. Unset: where this chat runs."),
+    computer: z.string().max(200).optional().describe("Run it on this one of the owner's computers (as they called it, or a name from list_computers), with that computer's files, shell and apps; its result comes back here. Unset: the computer this chat runs on."),
     ...picks,
   }),
   execute: async (ctx, input): Promise<{ taskId?: string; note?: string; error?: string }> => {

@@ -83,8 +83,8 @@ New chats start on the computer you start them from.
 
 Settings shows each computer's state:
 
-- **Update Perry**: the computers run different versions. Each keeps working on its
-  own; once both are updated, sync catches up from where it stopped. Nothing is
+- **Update Perry**: the computers run versions of Perry whose data differs in shape
+  (a table, field or index added or changed). Each keeps working on its own; once both are updated, sync catches up from where it stopped. Nothing is
   skipped.
 - **Clocks apart**: their clocks differ by more than 30 seconds. Turn on automatic
   time on both.
@@ -102,7 +102,9 @@ computer** does the same from that computer.
   goes backwards.
 - Computers exchange the documents that changed since each other's cursor
   (`server/sync/engine.ts`). Merging is per field, last writer wins, with a
-  document's deletion winning over any edit (`server/sync/core.ts`). Applying is
+  document's deletion winning over any edit, and fields merge only within one life
+  of a document, so an edit to one since deleted never reaches it if it is made
+  again (`server/sync/core.ts`). Applying is
   idempotent and order-free, so a change that arrives twice, or late, is harmless.
 - One-row tables (the installation's settings, the WhatsApp link) have one fixed id
   on every computer, so the same row made on two computers is one document.

@@ -341,7 +341,7 @@ export const devices = query({
     return {
       devices: [
         { id: null, name: hostname(), ...seen(local as Id<"petDevices"> | null) },
-        ...paired.filter((device) => device._id !== local).map((device) => ({ id: device._id, name: device.name, platform: device.platform, pairedAt: device.pairedAt, ...(device.host ? { synced: true } : {}), ...seen(device._id) })),
+        ...paired.filter((device) => device._id !== local).map((device) => ({ id: device._id, name: device.name, platform: device.platform, pairedAt: device.pairedAt, ...(device.host && sync() ? { synced: true } : {}), ...seen(device._id) })),
       ],
       pairing: pairing && pairing.expiresAt > now && pairing.misses < PAIRING_MISSES ? { expiresAt: pairing.expiresAt } : null,
       addresses: loopbackOnly ? [] : reachableAddresses(),
@@ -412,7 +412,8 @@ export const removeDevice = mutation({
     assertDashboardKey(args.key);
     const device = await ctx.db.get(args.id);
     if (!device) return null;
-    if (device.host) throw new ArgumentError("That is the pet of a computer you sync with. Remove that computer in Settings → Computers instead.");
+    // Once this computer no longer syncs, another computer's pet is an ordinary leftover, removed like any other.
+    if (device.host && sync()) throw new ArgumentError("That is the pet of a computer you sync with. Remove that computer in Settings → Computers instead.");
     await ctx.db.delete(args.id);
     for (const row of await ctx.db.query("petPresence").collect()) if (row.device === args.id) await ctx.db.delete(row._id);
     for (const row of await ctx.db.query("screenLooks").withIndex("by_status", (q) => q.eq("status", "asked")).collect()) {
