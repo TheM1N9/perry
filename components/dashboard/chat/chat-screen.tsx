@@ -180,7 +180,12 @@ export function ChatScreen() {
   const setPinned = useMutation(api.dashboard.setChatPinned);
   const noteFromChat = useMutation(api.notes.fromChat);
   const jotNote = useMutation(api.notes.jot);
-  const modelOptions = useQuery(api.models.options, { key: dashboardKey, ...(selectedId ? { conversationId: selectedId } : newIn ? { projectId: newIn.id } : {}) });
+  const computerOptions = useQuery(api.computers.options, { key: dashboardKey, ...(selectedId ? { conversationId: selectedId } : newIn ? { projectId: newIn.id } : {}) });
+  const selectComputer = useMutation(api.computers.select);
+  const [draftComputer, setDraftComputer] = useState<{ scope: string; id: Id<"runners"> }>();
+  const [changingComputer, setChangingComputer] = useState(false);
+  const draftTarget = !selectedId && computerOptions !== null && draftComputer?.scope === draftScope ? draftComputer.id : undefined;
+  const modelOptions = useQuery(api.models.options, { key: dashboardKey, ...(selectedId ? { conversationId: selectedId } : newIn ? { projectId: newIn.id } : {}), ...(draftTarget ? { runnerId: draftTarget } : {}) });
   const defaultAccess = useQuery(api.dashboard.getDefaultAccess, { key: dashboardKey });
   const lastPicks = useQuery(api.dashboard.getLastPicks, { key: dashboardKey });
   const defaultEngine = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
@@ -440,7 +445,10 @@ export function ChatScreen() {
 
   const models = modelOptions?.models;
   // The chat's engine; a chat not sent yet is on the owner's default, unless a model was picked for it. None while there is neither.
-  const engine: EngineKind | undefined = selectedId ? chat?.engine : draftEngine ?? lastPicks?.engine;
+  const preferredEngine = draftEngine ?? lastPicks?.engine;
+  const targetEngines = computerOptions?.computers.find((item) => item.id === draftTarget)?.engines;
+  const engine: EngineKind | undefined = selectedId ? chat?.engine
+    : preferredEngine && targetEngines?.length && !targetEngines.includes(preferredEngine) ? targetEngines[0] : preferredEngine;
   // Perry never picks an engine for the owner: with none for this chat and no default, it asks (below).
   const noEngine = defaultEngine === null && !engine && !chat?.contact && (!selectedId || chat !== undefined);
   const candidateModel = selectedId ? chat?.model : draftModel ?? lastPicks?.model;
@@ -456,6 +464,22 @@ export function ChatScreen() {
   const limit = chat?.contact || !engine ? null : limitWarning(engine, engineUsage, now);
   const limitMark = limit ? `${engine}:${limit.level}:${limit.title}` : "";
   const fail = (cause: unknown) => setError(errorText(cause));
+  const computers = computerOptions?.computers ?? [];
+  const usableComputers = computers.filter((item) => item.online && item.engines.length);
+  const currentComputer = computerOptions?.current ?? draftTarget;
+  const showComputers = usableComputers.length > 1 || Boolean(currentComputer && usableComputers.length && !usableComputers.some(item => item.id === currentComputer));
+  async function applyComputer(id: string) {
+    if (changingComputer || busy || waiting || submitting.current) return;
+    if (!selectedId && id === "auto") { setDraftComputer(undefined); return; }
+    const target = usableComputers.find((item) => item.id === id);
+    if (!target) return;
+    if (!selectedId) { setDraftComputer({ scope: draftScope, id: target.id }); return; }
+    setChangingComputer(true);
+    setError("");
+    try { await selectComputer({ key: dashboardKey, conversationId: selectedId, runnerId: target.id }); }
+    catch (cause) { fail(cause); }
+    finally { setChangingComputer(false); }
+  }
   /** A note made from this chat: one reply, or with no message the whole chat; said with a way to open it. */
   const saveAsNote = async (messageId?: string) => {
     if (!selectedId) return;
@@ -601,7 +625,7 @@ export function ChatScreen() {
     const message = citedMessage(citations, text);
     if (!citations.length && message.startsWith("/") && files.length === 0 && await runCommand(message)) return;
     // Sent while a reply is running, the message joins that reply (it steers it).
-    if ((!message && files.length === 0) || busy || uploading || submitting.current) return;
+    if ((!message && files.length === 0) || busy || changingComputer || uploading || submitting.current) return;
     const submission = { id: selectedId, scope: draftScope, controller: new AbortController() };
     submitting.current = submission;
     const fresh = !selectedId;
@@ -609,7 +633,7 @@ export function ChatScreen() {
     const sending = files;
     const scope = draftScope;
     const storageKey = `perry.prompt.${paramId ?? (inProject ? `project.${inProject}` : "new")}`;
-    const signature = JSON.stringify([message, mode, sending.map(file => [file.name, file.size, file.lastModified])]);
+    const signature = JSON.stringify([message, mode, sending.map(file => [file.name, file.size, file.lastModified]), draftTarget]);
     const previous = retrySend.current.get(scope);
     const retry = previous?.signature === signature && previous.files.every((file, index) => file.deref() === sending[index]) ? previous.args : null;
     if (retry) id = retry.id;
@@ -657,7 +681,7 @@ export function ChatScreen() {
       const args = retry ?? {
         key: dashboardKey, id, text: message, attachmentIds: uploaded.map((item) => item.id), messageKey, mode,
         requestId,
-        ...(fresh ? { model, engine, effort: pickedEffort ?? "", access: draftAccess } : {}),
+        ...(fresh ? { model, engine, effort: pickedEffort ?? "", access: draftAccess, ...(draftTarget ? { runnerId: draftTarget } : {}) } : {}),
       };
       retrySend.current.set(scope, { signature, args, files: sending.map(file => new WeakRef(file)) });
       if (retrySend.current.size > 8) retrySend.current.delete(retrySend.current.keys().next().value!);
@@ -677,7 +701,10 @@ export function ChatScreen() {
       // A send already crossing the network must acknowledge before Stop can cover it.
       if (submission.controller.signal.reason === "stop") await stopChat({ key: dashboardKey, id }).catch(fail);
       // Full access is chosen for a chat, never carried into the next new one.
-      if (fresh && draftControl.current?.storageKey === storageKey) setDraftAccess(undefined);
+      if (fresh && draftControl.current?.storageKey === storageKey) {
+        setDraftAccess(undefined);
+        setDraftComputer(undefined);
+      }
     } catch (cause) {
       setUploading(null);
       setPending((items) => items.filter((item) => item.requestId !== requestId));
@@ -1068,7 +1095,7 @@ export function ChatScreen() {
             editingQueued={queueEdit ? { onCancel: endQueueEdit } : undefined}
             onStop={selectedId ? stop : undefined}
             waiting={waiting || Boolean(uploading)}
-            busy={busy || Boolean(selectedId && chat === undefined)}
+            busy={busy || changingComputer || Boolean(selectedId && chat === undefined)}
             uploading={uploading}
             files={files}
             onAddFiles={addFiles}
@@ -1079,6 +1106,12 @@ export function ChatScreen() {
             pickers={{
               models, model: engine && model ? modelKey(engine, model) : undefined, onModel: applyModel, modelInfo, effort, onEffort: applyEffort, access, onAccess: applyAccess,
               accessDisabled: selectedId ? chat === undefined : defaultAccess === undefined,
+              computer: showComputers ? {
+                items: [...(!selectedId ? [{ id: "auto", name: "Automatic" }] : []), ...computers.map(item => ({ id: item.id, name: item.name, unavailable: !item.online ? "Offline" : item.engines.length ? undefined : "Engine unavailable" }))],
+                value: currentComputer ?? (!selectedId ? "auto" : undefined),
+                disabled: waiting || busy || changingComputer || Boolean(queueEdit),
+                onChange: (id) => void applyComputer(id),
+              } : undefined,
             }}
             above={<>
               {error && <ComposerNote tone="error" onDismiss={() => setError("")}>{error}</ComposerNote>}

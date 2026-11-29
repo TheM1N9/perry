@@ -1,7 +1,8 @@
 {
   "name": "perry-pet",
+  "productName": "Perry Pet",
   "private": true,
-  "description": "Perry on the desktop: the window the platypus stands in. `perry pet` installs and starts it.",
+  "description": "Perry’s desktop companion for chats, reminders, and meeting notes.",
   "type": "module",
   "main": "main.js",
   "packageManager": "pnpm@10.33.0",

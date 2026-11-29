@@ -82,6 +82,9 @@ export async function asPet(path: string, args: unknown): Promise<unknown> {
     throw new Refused(`A desktop pet on another computer cannot call ${path}.`);
   }
   const passed = args as Record<string, unknown>;
+  if (path === "dashboard:sendChat" && passed.runnerId !== undefined) {
+    throw new Refused("Choose the chat's computer from the dashboard.");
+  }
   // A file is attached from where the pet's picture was saved, in Perry's uploads folder, never from elsewhere on this computer.
   if (path === "dashboard:registerAttachment" && (typeof passed.localPath !== "string" || !resolve(passed.localPath).startsWith(resolve(PATHS.uploads) + sep))) {
     throw new Refused("A desktop pet on another computer attaches only the pictures it sent.");

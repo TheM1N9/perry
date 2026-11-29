@@ -1,10 +1,12 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, internalQuery, type QueryCtx } from "./_generated/server";
-import { engineUsable, isOnline, statusesOf } from "./engines";
+import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { engineUsable, FORGET_SESSION, isOnline, statusesOf } from "./engines";
 import { engineFor } from "./installation";
+import { assertDashboardKey } from "./lib/auth";
 import { ENGINE_LABELS, type EngineKind } from "./lib/engines";
+import { ArgumentError } from "../server/validate";
 
 /**
  * Perry moving between the owner's computers mid-conversation ("do this on my
@@ -33,6 +35,68 @@ async function runners(ctx: QueryCtx) {
 
 const readyEngines = (runner: Doc<"runners">) =>
   statusesOf(runner).filter((status) => status.installed && status.signedIn).map((status) => status.kind as EngineKind);
+const usableEngines = (runner: Doc<"runners">) => readyEngines(runner).filter((engine) => engineUsable(runner, engine));
+const canChoose = (chat: Doc<"conversations">) => !chat.contactId && !chat.providerAgent && !chat.taskId && !chat.jobId;
+const projectComputer = (project: Doc<"projects"> | null) => project?.workspace?.runnerId ?? project?.runnerId;
+
+export const options = query({
+  args: { key: v.string(), conversationId: v.optional(v.id("conversations")), projectId: v.optional(v.id("projects")) },
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const chat = args.conversationId ? await ctx.db.get(args.conversationId) : null;
+    if (args.conversationId && (!chat || !canChoose(chat))) return null;
+    const projectId = chat?.projectId ?? args.projectId;
+    const project = projectId ? await ctx.db.get(projectId) : null;
+    if (projectComputer(project)) return null;
+    return {
+      current: chat?.codexRunnerId,
+      computers: (await runners(ctx)).map((runner) => ({ id: runner._id, name: runner.name, online: isOnline(runner), engines: usableEngines(runner) }))
+        .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name)),
+    };
+  },
+});
+
+/** Set the next turn's computer before preparing it. Sessions belong to the old computer's disk. */
+export async function chooseComputer(ctx: MutationCtx, chat: Doc<"conversations">, id: Id<"runners">, engine?: EngineKind, model?: string) {
+  if (!canChoose(chat)) throw new ArgumentError("This chat's computer is managed by Perry.");
+  const project = chat.projectId ? await ctx.db.get(chat.projectId) : null;
+  const fixed = projectComputer(project);
+  if (fixed && fixed !== id) throw new ArgumentError("This chat uses its project's computer.");
+  const target = await ctx.db.get(id);
+  if (!target || !isOnline(target)) throw new ArgumentError("This computer is offline. Choose another computer or reconnect it.");
+  const engines = usableEngines(target);
+  if (!engines.length) throw new ArgumentError(`No engine is ready on ${target.name}.`);
+  if (chat.codexRunnerId === id && !engine) return null;
+  if ((chat.pendingTurns ?? 0) > 0) throw new ArgumentError("Finish the current replies before changing computers.");
+  for (const status of ["running", "queued", "error"] as const) {
+    const turns = ctx.db.query("codexTurns").withIndex("by_conversation_status", q => q.eq("conversationId", chat._id).eq("status", status));
+    const pending = status === "error" ? await turns.filter(q => q.and(q.eq(q.field("retrying"), true), q.eq(q.field("finalizedAt"), undefined))).first() : await turns.first();
+    if (pending) throw new ArgumentError("Finish the current replies before changing computers.");
+  }
+  const preferred = engine ?? await engineFor(ctx, chat);
+  if (!preferred) throw new ArgumentError("Choose an engine before selecting a computer.");
+  const nextEngine = engines.includes(preferred) ? preferred : engines[0];
+  const nextModel = model ?? (engine === undefined || engine === chat.engine ? chat.model : undefined);
+  const supported = nextEngine === preferred && statusesOf(target).some(status => status.kind === nextEngine && status.models.some(item => item.id === nextModel));
+  if (project && !fixed) await ctx.db.patch(project._id, { runnerId: id });
+  return {
+    codexRunnerId: id, engine: nextEngine, model: supported ? nextModel : undefined,
+    ...(nextEngine !== preferred || nextModel && !supported ? { effort: undefined } : {}),
+    ...(chat.codexRunnerId !== id ? { ...FORGET_SESSION, recallDigest: undefined, projectDigest: undefined, contextFill: undefined, contextWindow: undefined, moved: undefined } : {}),
+  };
+}
+
+export const select = mutation({
+  args: { key: v.string(), conversationId: v.id("conversations"), runnerId: v.id("runners") },
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const chat = await ctx.db.get(args.conversationId);
+    if (!chat) throw new ArgumentError("Chat not found.");
+    const patch = await chooseComputer(ctx, chat, args.runnerId);
+    if (patch) await ctx.db.patch(chat._id, patch);
+    return null;
+  },
+});
 
 export const list = internalQuery({
   args: { conversationId: v.optional(v.id("conversations")) },
