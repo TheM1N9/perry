@@ -6,17 +6,9 @@ Complete, remove, repeat selection and removal Undo update the subscribed board 
 
 Provisional ids are created once per action and cannot be used for completion, removal or repeat controls. Successful native query refresh replaces the provisional row with its real record. If Add starts before the board has loaded, that operation uses the real initial snapshot instead of appending a provisional duplicate later. Failed writes roll back the board; failed additions restore into an empty entry and preserve newer typing. Each failed capture remains visible with its own Retry and Dismiss actions, so repeated failures cannot silently replace one another. Repeat errors are shown instead of swallowed.
 
-## Repeat native verification
+## Native verification
 
-Build the production dashboard first, then run the maintained browser replay against a fresh synthetic installation:
-
-```powershell
-pnpm build
-pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/todo-feedback/run.ts node_modules/.cache/optimistic-todos
-pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/todo-feedback/run.ts node_modules/.cache/optimistic-todos-recovery --overlap-only
-```
-
-The prewritten failure inventory is `artifacts/todo-feedback/failure-cases.md`. The replay uses real production pages, Runtime/SQLite and actual mutations; a browser transport gate delays or rejects only synthetic requests. It verifies immediate rows and completion, held acknowledgments, newer typing, scoped overlapping mutations, rollback, literal/date/repeat parsing, Undo, narrow layouts and the pet's existing callbacks. Each run ends in `result.json`, screenshots and native fixture cleanup. No provider or owner data is used.
+This was verified by a browser replay against a fresh synthetic installation, since removed; see git history. The replay used real production pages, Runtime/SQLite and actual mutations; a browser transport gate delayed or rejected only synthetic requests. It verified immediate rows and completion, held acknowledgments, newer typing, scoped overlapping mutations, rollback, literal/date/repeat parsing, Undo, narrow layouts and the pet's existing callbacks. No provider or owner data was used.
 
 ## Verified results
 

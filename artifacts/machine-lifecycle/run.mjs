@@ -8,6 +8,8 @@ import { DatabaseSync } from 'node:sqlite';
 
 const output = resolve(process.argv[2] ?? 'node_modules/.cache/machine-lifecycle-result');
 mkdirSync(output, { recursive: true });
+// Its parent too: on a fresh checkout nothing has made node_modules/.cache yet.
+mkdirSync(resolve('node_modules/.cache'), { recursive: true });
 const scratch = mkdtempSync(resolve('node_modules/.cache/machine-lifecycle-'));
 const home = join(scratch, 'home'), workdir = join(scratch, 'workspace with spaces');
 mkdirSync(home); mkdirSync(workdir);

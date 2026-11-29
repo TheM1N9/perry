@@ -26,7 +26,7 @@ The draft is still a Markdown string in sessionStorage, kept per chat, project o
 
 ## Verification
 
-`artifacts/notion-composer/run.ts` uses an isolated production instance with a fake engine, so no paid calls are made. It lists every way the composer could fail and checks each one:
+An end-to-end replay, since removed (see git history), used an isolated production instance with a fake engine, so no paid calls were made. It listed every way the composer could fail and checked each one:
 
 - formatting as typed;
 - the exact Markdown sent;
@@ -40,9 +40,4 @@ The draft is still a Markdown string in sessionStorage, kept per chat, project o
 - the message editor;
 - a 375px phone.
 
-```powershell
-pnpm build
-pnpm exec bun artifacts/notion-composer/run.ts artifacts/notion-composer
-```
-
-Results and screenshots are written to `artifacts/notion-composer`. Only Chromium on Windows has been exercised.
+Only Chromium on Windows has been exercised.

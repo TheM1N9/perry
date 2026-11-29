@@ -41,7 +41,7 @@ const HOOK_NAMES = {
 const hookName = (name) => HOOK_NAMES[name] ?? (name.length === 1 ? name.toUpperCase() : name);
 
 /**
- * For the end-to-end check (artifacts/hold-to-talk), which must never press
+ * For the end-to-end check, which must never press
  * the owner's real keys: with PERRY_PET_FAKE_KEYS set, the key hook and Esc
  * are stand-ins the check works from inside this process
  * (globalThis.perryFakeKeys), where it can press the hotkey too. Set to

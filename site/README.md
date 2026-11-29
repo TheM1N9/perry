@@ -38,4 +38,4 @@ Sent with `track()` from `lib/analytics.ts`, which lists them with their propert
 - `pnpm dev` loads Vercel's debug scripts, which print each page view and event to the browser console and send nothing.
 - `pnpm build && pnpm start` loads the real scripts from `/_vercel/insights` and `/_vercel/speed-insights`, which only exist on Vercel. Locally they 404 and the browser console says so once each; the page works and nothing is sent.
 
-`artifacts/site-analytics/run.ts` checks all of this end to end: `bun artifacts/site-analytics/run.ts` from the repo root.
+This was checked end to end by a replay, since removed; see git history.

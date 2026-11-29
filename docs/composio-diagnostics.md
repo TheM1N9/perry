@@ -23,11 +23,7 @@ Reproduce from this checkout:
 
 ```powershell
 pnpm typecheck
-pnpm exec bun build artifacts/composio-diagnostics/run.ts --target=node --packages=external --outfile=artifacts/composio-diagnostics/run.mjs
-pnpm exec node artifacts/composio-diagnostics/run.mjs W:/perry-qa/composio-diagnostics
-pnpm exec bun build artifacts/internet-routing/run.ts --target=node --packages=external --outfile=artifacts/internet-routing/run.mjs
-$env:PERRY_CREDENTIAL_KEY = '11' * 32 # synthetic key for the isolated fixture home only
-pnpm exec node --experimental-transform-types --import ./artifacts/composio-diagnostics/alias-loader.mjs artifacts/internet-routing/run.mjs
+pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/internet-routing/run.ts
 ```
 
-The source fixtures, JSON reports and loader are committed; generated bundles are disposable. No live account success or hosted service readiness is inferred from these checks.
+The action/SDK fixture was removed since; see git history. No live account success or hosted service readiness is inferred from these checks.

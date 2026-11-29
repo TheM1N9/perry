@@ -98,8 +98,8 @@ The schema additions are optional, so existing tasks need no data migration.
 Verification uses production Next.js, the real authenticated backend, SQLite and
 runner protocol with a disposable mock runner. It does not require a live model
 or third-party account. Run `pnpm run typecheck` and `pnpm run build` for source
-checks, and the existing `artifacts/board-view/run.ts` for Board regression checks.
-Temporary fixtures are removed after verification. Disposable server homes and
+checks. The Board regression replay used here has since been removed; see git
+history. Temporary fixtures are removed after verification. Disposable server homes and
 browser profiles were cleaned up; automatic approval review blocked removal of
 the ignored reports and screenshots in `node_modules/.board-workflow-check`.
 

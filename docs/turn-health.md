@@ -20,4 +20,4 @@ Recovery supplements its recent history with queued/running queries for every ru
 
 A refused turn awaiting routing owns its run for ten minutes. Finalization cannot acquire that run while retrying; replacement execution cannot start after the deadline or any delivery evidence. A durable targeted recovery callback releases an abandoned retry atomically before scheduling finalization, including behind more than 300 newer history rows. This keeps retry and delivery recovery mutually exclusive.
 
-Verification source is `artifacts/turn-health/run.ts`; its failure inventory is `artifacts/turn-health/failure-cases.md`. The integrated native Node run passed 22 fake-runner Runtime/SQLite journeys. Reproduction commands, final build checks and disposable browser evidence are in `artifacts/batch-1/README.md`.
+This was verified by an end-to-end replay, since removed (see git history). Its integrated native Node run passed 22 fake-runner Runtime/SQLite journeys.

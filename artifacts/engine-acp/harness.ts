@@ -7,8 +7,7 @@ import { fileURLToPath } from "node:url";
 import { openChat, sleep } from "../browser";
 
 /**
- * What the ACP engines' end-to-end runs share (artifacts/engine-grok,
- * engine-cursor, engine-antigravity): a fresh Perry from the production build
+ * What the ACP engines' end-to-end runs share: a fresh Perry from the production build
  * (`pnpm build` first) on a spare port with a temp PERRY_HOME, the real runner
  * with the engine's CLI pointed at the fake agent (fake-agent.ts) through its
  * PERRY_<ENGINE>_COMMAND, this machine's real Codex beside it on the same

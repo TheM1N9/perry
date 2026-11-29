@@ -85,14 +85,13 @@ pnpm exec tsc --noEmit -p convex
 pnpm typecheck
 bun scripts/smoke.ts
 pnpm build
-bun build artifacts/internet-routing/run.ts --target=node --packages=external --outfile=artifacts/internet-routing/run.mjs
-node artifacts/internet-routing/run.mjs
+node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/internet-routing/run.ts
 # Optional public network probes, without connected accounts:
-PERRY_INTERNET_LIVE=1 node artifacts/internet-routing/run.mjs
+PERRY_INTERNET_LIVE=1 node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/internet-routing/run.ts
 ```
 
-The harness creates a temporary Perry home, local public-site stand-in and provider fixture. It uses the real SDK, SQLite runtime, MCP authorization, browser isolation and source transport, without running an engine or modifying an owner's data. Delete the generated `run.mjs` after running; it is not source.
+The harness creates a temporary Perry home, local public-site stand-in and provider fixture. It uses the real SDK, SQLite runtime, MCP authorization, browser isolation and source transport, without running an engine or modifying an owner's data.
 
-Evidence is in [`result.json`](../artifacts/internet-routing/result.json), [`smoke.txt`](../artifacts/internet-routing/smoke.txt), [`build.txt`](../artifacts/internet-routing/build.txt), and the [settings screenshot](../artifacts/internet-routing/diagnostics.jpg). The build succeeds with existing dynamic-filesystem tracing warnings in browser, pet and wake code.
+Each run writes `result.json` to `PERRY_E2E_OUTPUT`, or beside the script. The build succeeds with existing dynamic-filesystem tracing warnings in browser, pet and wake code.
 
 Public live checks read example.com, GitHub issue comments (an empty successful list), an RSS feed and public HTML search with separate original-read outcomes. The live YouTube probe exposed a caption track but returned no transcript from its caption endpoint; this is recorded as `missing_transcript`, not a successful transcript read. Caption normalization is fixture-verified. Live authenticated connector reads, optional specialized Reddit/X adapters, final model-written summaries and Windows execution remain unverified. Optional specialized adapters and new paid backends are not enabled.

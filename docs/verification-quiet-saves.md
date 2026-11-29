@@ -12,14 +12,4 @@ The production build `1211af7a-ba10-4896-9a67-1b1a440e1adc` passed TypeScript an
 
 A final production build, `69cb3378-26b4-465a-a7bc-039c9c6aa169`, also passed after a display-only adjustment kept the interactive draft Actions menu aligned right when the routine status text is absent. The functional replays above and the quiet chat/to-do browser replays used the preceding build.
 
-The maintained notes, projects, field-autosave, to-do and interactive-answer journeys were updated to verify persisted data and quiet presentation instead of waiting for a Saving/Saved label. Existing tests were preserved. The targeted quiet chat/settings/notes and to-do browser results are documented alongside their respective replay protocols.
-
-Repeat the interactive regression with a production build, installed Playwright and Chrome:
-
-```powershell
-$env:PERRY_PLAYWRIGHT_MODULE = 'C:/path/to/playwright/index.mjs'
-$env:PERRY_CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
-pnpm exec node artifacts/interactive-answers/run.mjs <output-directory>
-Remove-Item Env:PERRY_PLAYWRIGHT_MODULE
-Remove-Item Env:PERRY_CHROME
-```
+The maintained notes, projects, field-autosave, to-do and interactive-answer journeys were updated to verify persisted data and quiet presentation instead of waiting for a Saving/Saved label. Existing tests were preserved. These browser replays, including the interactive-answer regression, were removed since; see git history.

@@ -20,7 +20,7 @@ Release: the local patch is reviewable before any repository publication, merge 
 
 - `pnpm typecheck`: passed.
 - `pnpm exec tsc --noEmit -p convex`: passed.
-- Build the existing harness with `pnpm exec bun build artifacts/internet-routing/run.ts --target=node --packages=external --outfile=artifacts/internet-routing/run.mjs`, then run `node artifacts/internet-routing/run.mjs`: all 17 checks passed, exit 0.
+- The internet-routing harness, `artifacts/internet-routing/run.ts`: all 17 checks passed, exit 0.
 - The baseline reproduced the saved-login and account-continuation refusals before the runtime patch. The final run verified actual synthetic saved-login retrieval and exactly one synthetic account write after an outside read. Read-only autonomous preparation rejected the same write.
 - Untrusted source markers, tool-origin memory, blocked profile-preference promotion, pending/declined browser confirmation, public-browser isolation, cancellation and connector account/schema checks passed.
 - Windows browser shutdown needed asynchronous fixture removal; the final run cleaned up successfully. No installed browser or owner profile was changed.

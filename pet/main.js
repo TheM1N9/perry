@@ -159,7 +159,7 @@ if (process.platform === "linux") app.commandLine.appendSwitch("enable-transpare
 // One pet per Perry: a Perry with its own PERRY_HOME (another checkout, or a test) keeps his lock (one of him at
 // a time) and his page's storage there, so its pet never answers for, or quits, the one in ~/.perry.
 if (process.env.PERRY_HOME) app.setPath("userData", join(HOME, "pet-window"));
-// For looking inside his page with DevTools, as the end-to-end check does (artifacts/desktop-pet).
+// For looking inside his page with DevTools, as the end-to-end check does.
 if (process.env.PERRY_PET_DEVTOOLS_PORT) app.commandLine.appendSwitch("remote-debugging-port", process.env.PERRY_PET_DEVTOOLS_PORT);
 // A recording in place of the microphone, for the same check: it plays once, each time he listens.
 if (process.env.PERRY_PET_FAKE_MIC) {

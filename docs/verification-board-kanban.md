@@ -18,14 +18,7 @@ The references informed hierarchy and navigation; Perry keeps its own components
 
 ## Repeatable verification
 
-`artifacts/board-kanban/failure-cases.md` records failure modes before the isolated browser replay. `artifacts/board-kanban/run.ts` uses real Runtime/SQLite records, native HTTP mutations, a production Next server and a disposable Chrome profile. It creates no provider or integration work and does not use the owner's Perry installation.
-
-```powershell
-pnpm build
-pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/board-kanban/run.ts node_modules/.cache/board-kanban-review
-```
-
-The replay writes a JSON assertion record and synthetic desktop, phone and dark-mode screenshots. Its disposable server, database and Chrome profile are cleaned by the harness. Run outputs are disposable verification artifacts; maintained replay sources remain in the repository, and requested UI images are saved separately.
+This was verified by an isolated browser replay and failure-case list, since removed; see git history. The replay used real Runtime/SQLite records, native HTTP mutations, a production Next server and a disposable Chrome profile. It created no provider or integration work and did not use the owner's Perry installation.
 
 The existing native browser regressions were adapted to select List explicitly and to use the new status filter, without removing their behavioral checks. Their Node runs passed 42 assertions: owner controls (31), scoped search recovery (5), and task presence (6). These cover failed saves and retained drafts, prerequisite cycles, stale edits, cancellation, source links and actual worker presence. All three reported no browser exceptions and removed their disposable Perry homes.
 

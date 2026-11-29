@@ -166,18 +166,9 @@ render failure/retry/text fallback; draft follow-up duplicate and outbound refus
 failed write never reporting success; reset/undo/export; keyboard/mobile/reduced
 motion; feature disabled; conversation deletion and retention cleanup.
 
-Run `pnpm build`, then use an installed Playwright module and Chrome executable
-(test tooling only; neither is added to Perry's dependencies):
-
-```sh
-PERRY_PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs \
-PERRY_CHROME=/path/to/chrome \
-pnpm exec node artifacts/interactive-answers/run.mjs artifacts/interactive-answers/latest
-```
-
-It uses a fresh temporary PERRY_HOME, isolated port, fixture web data, simulated
+This was verified by an end-to-end replay, since removed; see git history. It
+used a fresh temporary PERRY_HOME, isolated port, fixture web data, simulated
 runner reports and real production HTTP/MCP/storage/browser paths. No owner
-credentials or real external accounts are used. Result JSON, screenshots and
-server diagnostics are the repeatable evidence. Live authenticated connector
+credentials or real external accounts were used. Live authenticated connector
 and actual engine-selection behavior require separate owner-account validation;
 fixture verification must never be described as live connector verification.

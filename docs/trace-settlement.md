@@ -38,4 +38,4 @@ finishedAt, but must skip an old retry attempt while a newer queued/running
 attempt shares its run. An old refused turn must not close the next attempt's
 work. Do not limit settlement to a small prefix of spans.
 
-`artifacts/trace-settlement/run.ts` exercises actual backend mutations and SQLite transactions with synthetic data and no engine calls. Its failure inventory is `artifacts/trace-settlement/failure-cases.md`. The integrated native Node run passed 51 checks; reproduction and final evidence are in `artifacts/batch-1/README.md`. This validates backend settlement and the trace adapter without running a real engine process. The combined browser journey verifies terminal trace presentation.
+`artifacts/trace-settlement/run.ts` exercises actual backend mutations and SQLite transactions with synthetic data and no engine calls. Its failure inventory is `artifacts/trace-settlement/failure-cases.md`. The integrated native Node run passed 51 checks. This validates backend settlement and the trace adapter without running a real engine process. The combined browser journey verifies terminal trace presentation.

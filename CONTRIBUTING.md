@@ -97,7 +97,7 @@ pnpm dev
 
 ## Verification evidence
 
-Keep executable checks and their required fixtures in `artifacts/`. Write new screenshots, recordings and large result bundles to a disposable output directory or CI storage; CI uploads expire after 14 days. The older `fewer-boxes` screenshots were removed because no check reads them; its seed, replay and compact result record remain. Recover the original pictures from Git history when comparing the October design. Other historical bundles stay until their fixtures and references have been separated.
+`artifacts/` holds only the replays CI runs (listed in `scripts/ci-replays.ts`) and their fixtures. Write new screenshots, recordings and large result bundles to a disposable output directory or CI storage; CI uploads expire after 14 days. The old one-off replays and UI tests were removed; recover them from Git history if you need them.
 
 The product typecheck excludes historical harnesses. CI checks those separately with `pnpm exec tsc --noEmit -p artifacts`.
 

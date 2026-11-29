@@ -46,22 +46,11 @@ Only confirmation forms with an empty object schema are supported by this repair
 
 The installed Codex protocol was generated locally with `codex app-server generate-ts --experimental`. No connected account was queried or changed. The specific historical GitHub denial event was not recovered, so this proves the repaired approval path rather than a completed live GitHub issue creation.
 
-Repeat the synthetic protocol/backend journeys:
+The synthetic protocol/backend journey and the production UI/API check used for this repair were removed since; see git history. `full-access.ts` here still runs in CI.
 
-```powershell
-pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/tool-approval-routing/e2e.ts W:/perry-qa/tool-approval-routing-20261023/fixed
-```
+The protocol/backend journey used the production Codex adapter, the actual runner dispatcher and wait loop extracted from `runner/index.ts`, production approval handlers and disposable SQLite. Extraction avoided starting an installed runner on import. The app-server transport was fake, and network was blocked. Results: 22 passing workflow checks. The original baseline failed 11 of the first 12 scenarios.
 
-This uses the production Codex adapter, the actual runner dispatcher and wait loop extracted from `runner/index.ts`, production approval handlers and disposable SQLite. Extraction avoids starting an installed runner on import. The app-server transport is fake, and network is blocked. Results: 22 passing workflow checks. The original baseline failed 11 of the first 12 scenarios.
-
-Production UI/API checks (own server, browser profile and synthetic approval records; no runner or engine is started):
-
-```powershell
-pnpm run build
-pnpm exec bun artifacts/tool-approval-routing/app.ts W:/perry-qa/tool-approval-routing-20261023/app
-```
-
-The UI run checks pending display, keyboard approval, mobile controls, decline, removal after answering, absence of Always allow, no browser errors and no model turns.
+The UI run checked pending display, keyboard approval, mobile controls, decline, removal after answering, absence of Always allow, no browser errors and no model turns.
 
 Validation completed: production Turbopack build and TypeScript passed, all 22 protocol/backend cases passed, all 8 production UI/API checks passed. Desktop and mobile screenshots were inspected. The first UI fixture omitted the native Enter character in its CDP keyboard event and timed out; the corrected native event completed all checks against the same frozen build. The earlier Webpack build exceeded its heap budget; validation used the standard build with a local dependency tree. Two existing dynamic filesystem tracing warnings remain in pet.ts and wake.ts.
 

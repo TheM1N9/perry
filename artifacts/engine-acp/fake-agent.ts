@@ -466,7 +466,7 @@ async function turn(client: AgentContext, session: Live, prompt: ContentBlock[],
   }
   const toolsLine = text.split("\n").map((line) => line.trim()).find((line) => line.startsWith("TOOLS "));
   if (toolsLine) {
-    // One turn, several calls: what a turn that reads something and then writes does (artifacts/security-fixes).
+    // One turn, several calls: what a turn that reads something and then writes does.
     const calls = JSON.parse(toolsLine.slice("TOOLS ".length)) as Array<[string, Record<string, unknown>]>;
     const outcomes: string[] = [];
     for (const [name, args] of calls) outcomes.push(`${name}: ${await callTool(session, name, args, true)}`);
@@ -481,13 +481,13 @@ async function turn(client: AgentContext, session: Live, prompt: ContentBlock[],
     return done("end_turn");
   }
   if (text.startsWith("SAY ")) {
-    // A reply given word for word, as a JSON string, so a test can show any Markdown (artifacts/ai-elements).
+    // A reply given word for word, as a JSON string, so a test can show any Markdown.
     const words = (JSON.parse(text.slice("SAY ".length)) as string).split(/(?<=\n)/);
     await stream(words, 40);
     return done(signal.aborted ? "cancelled" : "end_turn");
   }
   if (text.startsWith("EDIT ")) {
-    // One file written as an edit step, then a reply about it, word for word (artifacts/file-links).
+    // One file written as an edit step, then a reply about it, word for word.
     const plan = JSON.parse(text.slice("EDIT ".length)) as { path: string; text: string; reply: string };
     const id = `edit-${Date.now().toString(36)}`;
     writeFileSync(plan.path, plan.text);

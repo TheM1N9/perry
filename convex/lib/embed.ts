@@ -12,8 +12,7 @@ import { HOME } from "../../runner/home";
  * that nothing leaves the computer. Until it is ready, and if it cannot load,
  * memory search is by words alone.
  *
- * Which model was measured, not guessed (issue #220, artifacts/brain-scale/
- * models.ts): on the synthetic three-year Brain's labelled questions, by
+ * Which model was measured, not guessed (issue #220): on the synthetic three-year Brain's labelled questions, by
  * meaning alone, EmbeddingGemma-300m found 90.5% of answers in its top ten,
  * against bge-m3's 73.3%, multilingual-e5-small's 65.5% and the model before
  * it, paraphrase-multilingual-MiniLM-L12-v2's 56%; across Hindi and Telugu

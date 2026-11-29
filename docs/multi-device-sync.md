@@ -6,10 +6,6 @@ a full copy and works on its own; changes go both ways whenever they can reach
 each other, usually in well under a second. Perry can also move a chat from one
 computer to another mid-conversation ("do this on my PC").
 
-Every way this could go wrong, and what holds against it, is listed in
-[artifacts/multi-device-sync/failure-cases.md](../artifacts/multi-device-sync/failure-cases.md);
-[run.ts](../artifacts/multi-device-sync/run.ts) replays them with two real Perry servers.
-
 ## Setting it up
 
 1. On the computer whose Perry you want to keep, open **Settings → Computers →

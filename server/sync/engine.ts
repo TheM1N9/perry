@@ -14,8 +14,7 @@ import { joinHome, LOCAL_TABLES, localPathsOf, mapLocalPaths, MIRROR_LIMIT, MIRR
 import { keyFrom, newSecret, open, openBytes, seal, sealBytes, SealError } from "./crypto";
 
 /**
- * Two-way sync between the owner's computers (docs/multi-device-sync.md;
- * every case it must hold is in artifacts/multi-device-sync/failure-cases.md).
+ * Two-way sync between the owner's computers (docs/multi-device-sync.md).
  *
  * Each computer keeps all of Perry's data and works on its own. A computer that
  * joined another holds a connection to it: one request at a time that sends

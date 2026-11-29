@@ -8,7 +8,7 @@ The implementation now prioritizes the request, the result and anything waiting 
 
 ## Evidence and limits
 
-- Current component source is the evidence for implemented behavior. The historical captures in `artifacts/profile/chat-sidebar.png` and `artifacts/workspace-ui/float-own-files-light.png` help explain layout history; they are not current live screenshots. For example, the older sidebar capture says Tasks, while current source says To-dos and Work.
+- Current component source is the evidence for implemented behavior. Older captures of the chat sidebar and workspace, since removed (see git history), help explain layout history; they are not current live screenshots. For example, the older sidebar capture says Tasks, while current source says To-dos and Work.
 - Public research below supports general usability principles. It does not predict Perry's conversion, retention or where a particular person will look.
 - Mobbin screenshots establish visible patterns in specific products. They do not establish why those products chose them, whether those choices succeeded, or whether Perry's users have used them.
 - No Perry eye-tracking, click heatmap, user interviews or task-completion dataset was available for this review. The [predicted attention map](ui-attention-map.html) forecasts plausible looking behavior over a reconstruction of the updated desktop chat, with synthetic content. Its regions and routes are manual design predictions, not measurements or output from a trained gaze model. They include likely distractions and omissions, rather than only showing where we want people to look.

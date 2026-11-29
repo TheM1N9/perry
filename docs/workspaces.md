@@ -96,8 +96,8 @@ stop reading at the preview limit and abort when closed.
 
 ## Verification
 
-Use `pnpm codegen`, `pnpm typecheck` and `pnpm build`. The existing Board regression
-runner is `pnpm exec bun artifacts/board-view/run.ts <temporary-output-directory>`.
+Use `pnpm codegen`, `pnpm typecheck` and `pnpm build`. The Board regression
+runner used here has since been removed; see git history.
 
 The additional workflow verification uses production Next.js, SQLite, the real
 authenticated runner channel, a real Windows PTY, disposable Git repositories and

@@ -36,14 +36,10 @@ A process crash after the engine accepts a steer but before its acknowledgement 
 
 ## Verification
 
-Failure cases were recorded first in `artifacts/task-steering/failure-cases.md`. Run from the repository root:
+This was verified by an end-to-end replay and failure-case list, since removed; see git history.
 
-```powershell
-pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/task-steering/run.ts
-```
+The scenario created a fresh SQLite runtime with `PERRY_HOME` and a synthetic `DASHBOARD_KEY` set before project imports. It started no scheduler, server, browser or real engine. A fake engine held its original turn open while the real task/codex mutations and shared runner adapter delivered an update. The scenario checked the unchanged active turn and completed step, idempotent receipt, acknowledgement, fallback serialization, owner/guest boundaries, atomic finish guard and persistence.
 
-The scenario creates a fresh SQLite runtime under `.batch-work/batch-1/281/e2e/run-*/`, with `PERRY_HOME` and a synthetic `DASHBOARD_KEY` set before project imports. It starts no scheduler, server, browser or real engine. A fake engine holds its original turn open while the real task/codex mutations and shared runner adapter deliver an update. The scenario checks the unchanged active turn and completed step, idempotent receipt, acknowledgement, fallback serialization, owner/guest boundaries, atomic finish guard and persistence, then writes a compact `result.json` with checks and evidence even on failure.
+The final integrated run passed 51 checks, including failed/lost acknowledgement responses, bounded exhaustion and retained-outcome retry, original-turn error handling, and a production retryOn replacement. It tested production backend and runner-adapter behavior with fake engines; it did not run a real CLI process.
 
-The final integrated run passed 51 checks, including failed/lost acknowledgement responses, bounded exhaustion and retained-outcome retry, original-turn error handling, and a production retryOn replacement. Final raw evidence, typecheck/build results and browser verification are in artifacts/batch-1/. This harness tests production backend and runner-adapter behavior with fake engines; it does not run a real CLI process.
-
-The PR297 access-review extension passed 62 checks. It adds stale Full metadata after an owner downgrade, rejected permission overrides, explicit later owner upgrade/downgrade, default Ask and a production approval request still waiting under Ask. Follow-up evidence is `.batch-work/batch-1/281/e2e/run-1792180556004/result.json`; no new build or browser run was performed for this extension.
+The PR297 access-review extension passed 62 checks. It added stale Full metadata after an owner downgrade, rejected permission overrides, explicit later owner upgrade/downgrade, default Ask and a production approval request still waiting under Ask.

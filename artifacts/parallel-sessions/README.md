@@ -49,11 +49,8 @@ From the repository root, with installed dependencies and Node 25:
 ```powershell
 pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/parallel-sessions/run.ts
 pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/message-lifecycle/run.ts
-pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/task-steering/run.ts
-pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/tool-approval-routing/e2e.ts node_modules/.cache/perry-parallel-approvals
 pnpm exec tsc --noEmit --incremental false -p convex/tsconfig.json
 pnpm typecheck
-pnpm exec powershell -NoProfile -File artifacts/batch-1/run-isolated.ps1 -Mode Build
 ```
 
 The parallel-session harness writes `result.json` on every run. Its 39 checks
@@ -66,8 +63,8 @@ scheduler remains stopped; no real model, installed service or account is used.
 
 The failure inventory preceded the harness. `verification.json` records the
 final checks and source hashes. Native child routing is verified with protocol
-metadata fixtures, not live native subagent execution. The existing real-model
-`artifacts/parallel-turns/run.ts` suite was inspected, but was not rerun.
+metadata fixtures, not live native subagent execution. The real-model
+parallel-turns suite, since removed, was inspected but not rerun.
 
 `post-integration-verification.json` records the source hashes, both typechecks,
 and the 55 lifecycle / 25 parallel-session checks rerun after integrating main.

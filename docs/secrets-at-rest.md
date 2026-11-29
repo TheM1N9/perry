@@ -34,13 +34,9 @@ Downgrading to a version without encryption support would send envelope strings 
 
 ## Verification
 
-Failure inventory was written before isolated verification code in `artifacts/secrets-at-rest/failure-cases.md`. Run the fake-data backend E2E from the repository root:
+Failure inventory was written before isolated verification code in `artifacts/secrets-at-rest/failure-cases.md`. The fake-data backend E2E that checked it was removed since; see git history. Its Node loader, `artifacts/secrets-at-rest/node-loader.mjs`, stays because other replays use it: it only resolves the project's extensionless imports and writes no compiled output.
 
-```powershell
-pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/secrets-at-rest/run.ts
-```
-
-Node 25 supports native TypeScript transformation and SQLite; the loader only resolves the project's extensionless imports and writes no compiled output. Bun 1.3.8 cannot resolve `node:sqlite`, so it cannot run this harness. The test sets synthetic `PERRY_HOME`, `DASHBOARD_KEY`, and fake engine selection before any project imports. It exercises actual Runtime transactions, validators, schema, vault/service handlers, migration, backup restore, restart, redaction and raw-byte scans without a network listener, model calls, or installed Perry access. Its disposable database/key fixtures are removed and only boolean results remain in `.batch-work/batch-1/251/e2e-result.json`. Combined build and application E2E evidence is in artifacts/batch-1/.
+The test set synthetic `PERRY_HOME`, `DASHBOARD_KEY`, and fake engine selection before any project imports. It exercised actual Runtime transactions, validators, schema, vault/service handlers, migration, backup restore, restart, redaction and raw-byte scans without a network listener, model calls, or installed Perry access.
 
 The staging recovery follow-up adds actual Node filesystem write/fsync/unlink fault injection scoped to the exact disposable staging path, plus partial/complete interruption fixtures and preservation cases. Native filesystem exports are restored before subsequent scenarios. All 19 scenarios passed after the follow-up; no production failure toggles were added.
 

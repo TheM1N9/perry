@@ -8,7 +8,6 @@ automatic sends steer a running provider turn and queue during preparation.
 Perry previously recorded dashboard sends in an outbox and decided delivery
 after asynchronous preparation. Stop could miss that work, preparation could
 reverse queue order, and a late follow-up could join a different reply.
-`baseline.json` records the pre-change failure.
 
 Perry now reserves an ordinary durable turn at acceptance. The reservation owns
 its queue position, pending count, run and intended steering target. Preparation
@@ -35,8 +34,6 @@ From the repository root with installed dependencies and Node 25:
 
 ```powershell
 pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/message-lifecycle/run.ts
-pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/task-steering/run.ts
-pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/turn-health/run.ts
 pnpm exec tsc --noEmit --incremental false -p convex/tsconfig.json
 pnpm typecheck
 pnpm smoke
@@ -51,36 +48,13 @@ one full journey runs the real `brain.handleTurn` from acceptance through histor
 Every run writes `result.json`, including failures. The failure inventory was
 written before the harness.
 
-## Repeat the production browser journey
+## Production browser journey
 
-Build using the repository's isolated build wrapper. Start the existing
-disposable production fixture in a separate terminal, then run the browser
-journey:
-
-```powershell
-pnpm exec powershell -NoProfile -File artifacts/batch-1/run-isolated.ps1 -Mode Build
-pnpm exec powershell -NoProfile -File artifacts/batch-1/run-isolated.ps1 -Mode UI
-```
-
-```powershell
-pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/message-lifecycle/ui.ts
-```
-
-Stop only the disposable fixture process afterwards. The wrapper injects a
-stopped Runtime before startup, blocks subprocesses and remote fetches, and
-never starts the installed Perry or a real engine. The browser uses the existing
-`artifacts/browser.ts` Chrome harness and removes its temporary browser profile.
-The final run stopped Chrome, but automatic approval review blocked deleting
-`W:/motionclip-storage-513/temp/perry-e2e-profile-xND6D3` with only the reason
-"blocked by policy"; that temporary folder remains. The test server is stopped.
-T3 preview inspection timed out twice, so this documented repository workflow
-was used for browser verification.
-
-The journey checks Queue/Stop in the dashboard at desktop and 390px widths,
-preservation of an unsent draft, cancellation isolation between chats, an
-aborted media upload with newer typing, and pet rejection/double-send behavior.
-Its controlled upload stalls in the browser until its AbortSignal fires; no
-file or model request leaves the fixture. It writes `ui-result.json` and PNGs.
+A browser journey, since removed (see git history), checked Queue/Stop in the
+dashboard at desktop and 390px widths, preservation of an unsent draft,
+cancellation isolation between chats, an aborted media upload with newer typing,
+and pet rejection/double-send behavior. Its controlled upload stalled in the
+browser until its AbortSignal fired; no file or model request left the fixture.
 
 No real provider session or Telegram/WhatsApp delivery was exercised. This
 change addresses dashboard/pet admission, queueing and cancellation; it does not
