@@ -64,7 +64,8 @@ const server = createServer((req, res) => {
   }
   res.writeHead(200, { 'content-type': 'text/html' });
   res.end(`<!doctype html><html><title>Native cast reconnect</title><body>
-    <button id="button" style="margin:40px" onclick="window.clicked++">Verify live control</button><p id="pulse"></p>
+    <button id="button" style="margin:40px" onclick="window.clicked++">Verify live control</button>
+    <button id="navigate" onmousedown="location.hash='pointer-navigation'">Navigate on press</button><p id="pulse"></p>
     <script>window.clicked=0;window.releases=0;document.addEventListener('mouseup',()=>window.releases++);
     let n=0;const timer=setInterval(()=>document.getElementById('pulse').textContent='Native frame '+n++,100);
     addEventListener('pagehide',()=>clearInterval(timer),{once:true});</script></body></html>`);
@@ -113,10 +114,12 @@ try {
   const viewsBefore = control.viewers, leasesBefore = control.leases;
   sendNormally = connection.ws.send.bind(connection.ws);
   let starts = 0, stops = 0, gateRequested = false;
+  const releaseButtons = [];
   connection.ws.send = data => {
     const packet = JSON.parse(String(data));
     if (packet.method === 'Page.startScreencast') starts++;
     if (packet.method === 'Page.stopScreencast') stops++;
+    if (packet.method === 'Input.dispatchMouseEvent' && packet.params.type === 'mouseReleased') releaseButtons.push(packet.params.button);
     if (gateRequested && packet.method === 'Input.dispatchMouseEvent' && packet.params.type === 'mouseReleased') {
       gateRequested = false;
       const waiting = connection.pending.get(packet.id), resolveNative = waiting.resolve;
@@ -132,6 +135,12 @@ try {
   await until(() => one.frames.length > 0);
   const casts = globalThis.__perryScreencasts, original = casts.get(scope);
   check('first HTTP viewer receives a real native frame', one.frames[0].bytes > 500 && original.watchers.size === 1, one.frames[0]);
+  for (const action of ['resume', 'takeover', 'resume', 'takeover']) {
+    const before = one.frames.length;
+    await controlBrowser(scope, { action, ...(action === 'resume' ? { identity: browser.identity(scope) } : {}) }, false);
+    await until(() => one.frames.length >= before + 8);
+    check(`native frames continue across ${action} at epoch ${control.epoch}`, true, { before, after: one.frames.length });
+  }
   await controlBrowser(scope, { action: 'input', identity: browser.identity(scope), input: { type: 'pointer', phase: 'mousePressed', x: 700, y: 500, button: 'left', buttons: 1, clickCount: 1, modifiers: 0 } }, false);
   gateRequested = true;
   one.abort.abort();
@@ -147,6 +156,12 @@ try {
   await controlBrowser(scope, { action: 'click', identity: browser.identity(scope), ...rect }, false);
   await until(() => two.frames.length > beforeClick);
   check('rejoined viewer remains usable with real owner input and fresh frames', await evaluate('window.clicked') === 1 && two.frames.every(frame => frame.identity.tabId === browser.identity(scope).tabId));
+  const navigationRect = await evaluate('(()=>{const r=document.getElementById("navigate").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()');
+  const releasesBeforeNavigation = await evaluate('window.releases'), revisionBeforeNavigation = browser.identity(scope).revision;
+  await controlBrowser(scope, { action: 'input', identity: browser.identity(scope), input: { type: 'pointer', phase: 'mousePressed', ...navigationRect, button: 'left', buttons: 1, clickCount: 1, modifiers: 0 } }, false);
+  await until(() => browser.identity(scope).revision > revisionBeforeNavigation);
+  await until(async () => !control.ownerPointer && await evaluate('window.releases') === releasesBeforeNavigation + 1);
+  check('navigation during a held pointer releases its original tab', !control.ownerPointer && await evaluate('location.hash') === '#pointer-navigation');
   two.abort.abort();
   await until(() => activeHttpViews === 0);
   let settled = true;
@@ -159,6 +174,33 @@ try {
   const alreadyClosed = streamBrowser(scope, false, 640, gone.signal).getReader();
   check('already-aborted viewer retains nothing', (await alreadyClosed.read()).done && casts.get(scope) === castBeforeAborted && control.viewers === viewsBeforeAborted && connection.listeners.size === listenersBeforeAborted);
   alreadyClosed.releaseLock();
+  await controlBrowser(scope, { action: 'input', identity: browser.identity(scope), input: { type: 'pointer', phase: 'mousePressed', x: 700, y: 500, button: 'left', buttons: 1, clickCount: 1, modifiers: 0 } }, false);
+  await controlBrowser(scope, { action: 'input', identity: browser.identity(scope), input: { type: 'pointer', phase: 'mousePressed', x: 700, y: 500, button: 'right', buttons: 3, clickCount: 1, modifiers: 0 } }, false);
+  const beforeRelease = releaseButtons.length;
+  gateRequested = true;
+  const pendingRelease = browser.withBrowserView(scope, browser.releaseOwnerInput);
+  await until(() => nativeRelease !== undefined);
+  const dispatchedTogether = releaseButtons.slice(beforeRelease).join(',') === 'left,right';
+  await controlBrowser(scope, { action: 'input', identity: browser.identity(scope), input: { type: 'pointer', phase: 'mousePressed', x: 700, y: 500, button: 'right', buttons: 2, clickCount: 1, modifiers: 0 } }, false);
+  nativeRelease(); await pendingRelease;
+  check('all old button releases dispatch before a fresh press can arrive', dispatchedTogether);
+  await browser.withBrowserView(scope, browser.releaseOwnerInput);
+  control.nativeWindow = true;
+  await browser.withBrowserView(scope, () => browser.hostCommand('Emulation.setDeviceMetricsOverride', { width: 1100, height: 730, deviceScaleFactor: 1, mobile: false }));
+  const oldViewportIdentity = browser.identity(scope);
+  await controlBrowser(scope, { action: 'input', identity: oldViewportIdentity, input: { type: 'pointer', phase: 'mousePressed', x: 700, y: 500, button: 'left', buttons: 1, clickCount: 1, modifiers: 0 } }, false);
+  gateRequested = true;
+  const pendingStatus = controlBrowser(scope, { action: 'status' }, false);
+  await until(() => nativeRelease !== undefined);
+  let stalePressRejected = false;
+  try { await controlBrowser(scope, { action: 'input', identity: oldViewportIdentity, input: { type: 'pointer', phase: 'mousePressed', x: 700, y: 500, button: 'left', buttons: 1, clickCount: 1, modifiers: 0 } }, false); }
+  catch (error) { stalePressRejected = /page changed/.test(error.message); }
+  await controlBrowser(scope, { action: 'input', identity: browser.identity(scope), input: { type: 'pointer', phase: 'mousePressed', x: 700, y: 500, button: 'left', buttons: 1, clickCount: 1, modifiers: 0 } }, false);
+  const freshPointer = control.ownerPointer;
+  nativeRelease(); await pendingStatus;
+  check('native viewport invalidates old coordinates before awaiting pointer cleanup', stalePressRejected && control.viewport.width === 1100);
+  check('finishing old viewport cleanup preserves a fresh pointer', control.ownerPointer === freshPointer && freshPointer?.buttons === 1);
+  await browser.withBrowserView(scope, browser.releaseOwnerInput);
   report.evidence.viewerFrames = viewers.map(viewer => ({ frames: viewer.frames.length, states: viewer.states.length, error: viewer.error }));
   check('native CDP has no unsettled commands after teardown', connection.pending.size === 0);
 } catch (error) {

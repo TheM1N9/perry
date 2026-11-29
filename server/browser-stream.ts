@@ -51,7 +51,8 @@ async function updateCast(scope: string, cast: Cast) {
     let watched: ReturnType<typeof browser.hostWatch> = null;
     watched = browser.hostWatch((method, params) => {
       if (method !== "Page.screencastFrame" || !watched) return;
-      void watched.send("Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => {});
+      const capture = watched;
+      void browser.withBrowserView(scope, () => capture.send("Page.screencastFrameAck", { sessionId: params.sessionId })).catch(() => {});
       const identity = browser.identity(scope);
       // A capture belongs to its starting identity, never a later page. Even a
       // delayed event from the same tab must not be relabelled.

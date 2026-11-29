@@ -4,6 +4,15 @@ Written before the standalone regression. The broader inventory in `failure-case
 
 Failure conditions:
 
+- Takeover or Resume changes the control epoch; native frame acknowledgements
+  must continue under a current viewer lease, including after more frames than
+  Chrome permits to remain unacknowledged.
+- Navigation on mouse-down replaces the page surface before mouse-up; the
+  original tab's recorded held pointer must be released without a new press.
+- Native viewport observation waits for a release acknowledgement before
+  invalidating old coordinates, letting a stale press arrive during cleanup.
+- Releasing several held buttons waits between dispatches and later releases
+  a fresh press that started while the first acknowledgement was delayed.
 - The last viewer leaves while an owner pointer button is held, but cleanup never sends a native release.
 - The fixture holds an authentic CDP release acknowledgement, yet cleanup deletes its cast before that awaited acknowledgement settles.
 - A second viewer joins while release is awaiting and receives a different cast, or the joined cast is deleted after the acknowledgement is released.

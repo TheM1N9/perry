@@ -38,7 +38,7 @@ try {
       <h1 style="font-size:24px">Local sign-in fixture</h1>
       <form onsubmit="event.preventDefault();fetch('/submit')">
         <label style="position:absolute;left:24px;top:68px">Phone number
-          <input id="phone" aria-label="Phone number" style="display:block;width:260px;height:32px">
+          <input id="phone" aria-label="Phone number" style="display:block;width:260px;height:32px" oninput="document.body.style.backgroundColor=['rgb(240,40,40)','rgb(40,240,40)','rgb(40,40,240)'][this.value.length%3]">
         </label>
         <div class="cf-turnstile" style="position:absolute;left:24px;top:132px">Verify you are human</div>
         <input type="hidden" name="cf-turnstile-response">
@@ -181,6 +181,23 @@ try {
   };
   await pageClick(100, 102);
   for (const type of ["keyDown", "keyUp"]) await browser.send("Input.dispatchKeyEvent", { type, key: "End", code: "End", windowsVirtualKeyCode: 35 });
+  const previewColor = async () => browser.evaluate(`(async () => {
+    const image=document.querySelector('[role=application] img');
+    if(!image?.complete || !image.naturalWidth) return [];
+    const canvas=document.createElement('canvas');canvas.width=1;canvas.height=1;
+    const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0,1,1,0,0,1,1);
+    return [...ctx.getImageData(0,0,1,1).data].slice(0,3);
+  })()`);
+  for (let index = 0; index < 7; index++) {
+    await browser.send("Input.insertText", { text: String(index) });
+    await until(async () => await readField() === `synthetic-form${Array.from({ length: index + 1 }, (_, digit) => digit).join("")}`, "remote search field receives each edit");
+    const dominant = ("synthetic-form".length + index + 1) % 3;
+    await until(async () => { const color=await previewColor(); return color.length===3 && color.every((value, channel) => Math.abs(value-(channel===dominant?240:40))<12); }, `streamed pixels reflect search edit ${index + 1}`, 4000);
+    check(`live preview updates after takeover edit ${index + 1}`, true);
+  }
+  await screenshot("desktop-live-input-preview.png");
+  for (let index = 0; index < 7; index++) for (const type of ["keyDown", "keyUp"]) await browser.send("Input.dispatchKeyEvent", { type, key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+  await until(async () => await readField() === "synthetic-form", "preview fixture edits are removed");
   await browser.send("Input.insertText", { text: "-retained" });
   await pageClick(140, 188);
   await until(() => completed.length === 1, "owner completes local button");
@@ -190,7 +207,7 @@ try {
   check("desktop field value is retained before Resume", await readField() === "synthetic-form-retained");
   await checkVisible("desktop Resume control is reachable", button("Resume Perry"));
   await click(button("Resume Perry"));
-  await pageUntil(`${panel}.textContent.includes('Perry is browsing')`);
+  await pageUntil(`${panel}.textContent.includes('Perry has control')`);
   state = await browserCall({ action: "status" });
   check("Resume retains the same browser session and tab", state.state === "live" && state.identity.sessionId === generation.sessionId && state.identity.tabId === generation.tabId);
   check("desktop Resume preserves the entered field value", await readField() === "synthetic-form-retained");
@@ -221,7 +238,7 @@ try {
   check("phone field value is retained before Resume", await readField() === "phone-form-retained");
   await checkVisible("phone Resume control is reachable", button("Resume Perry"));
   await click(button("Resume Perry"));
-  await pageUntil(`${panel}.textContent.includes('Perry is browsing')`);
+  await pageUntil(`${panel}.textContent.includes('Perry has control')`);
   state = await browserCall({ action: "status" });
   check("phone Resume retains the same browser session and tab", state.state === "live" && state.identity.sessionId === phoneGeneration.sessionId && state.identity.tabId === phoneGeneration.tabId);
   check("phone Resume preserves the entered field value", await readField() === "phone-form-retained");
@@ -291,7 +308,7 @@ try {
     await pageUntil("document.getElementById('chat-panel-open-browser')");
     await click("document.getElementById('chat-panel-open-browser')");
   }
-  await pageUntil(`${panel}?.textContent.includes('Perry is browsing')`);
+  await pageUntil(`${panel}?.textContent.includes('Perry has control')`);
   const mcp = async args => {
     const response = await fetch(`${base}/api/backend/http/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "x-perry-chat": chat, "x-perry-turn": turn, "x-perry-grant": claimed.mcpGrant }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "browser", arguments: args } }), signal: AbortSignal.timeout(20000) });
     const rpc = await response.json(), text = rpc.result?.content?.find(part => part.type === "text")?.text;

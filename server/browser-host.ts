@@ -33,6 +33,7 @@ async function statusInScope(scope: string, importEnabled: boolean): Promise<Bro
             state.viewport = { width: size.clientWidth, height: size.clientHeight };
             state.revision++;
             result.viewport = state.viewport;
+            await browser.releaseOwnerInput();
           }
         }
         const history = z.object({ currentIndex: z.number(), entries: z.array(z.unknown()) }).parse(await browser.hostCommand("Page.getNavigationHistory"));

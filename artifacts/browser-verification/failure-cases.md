@@ -2,6 +2,19 @@
 
 Written before the maintained replay and production changes. The replay uses Perry's real browser library, native SQLite Runtime, authenticated MCP endpoint and owner control API against a local synthetic site. No real CAPTCHA, account, SMS, owner browser profile or paid model is used.
 
+## Live takeover preview acceptance
+
+- Chrome delivers screencast callbacks in the async context that opened its
+  socket. Takeover or Resume changes the control epoch and must not make frame
+  acknowledgements fail silently or exhaust Chrome's pending-frame buffer.
+- Typed characters reach the remote page while its displayed image remains
+  stale. Verify actual streamed pixels after more than three successive edits,
+  without navigation, resizing, reopening the panel or restarting the cast.
+- Cancelling a viewer while a frame acknowledgement is pending must not send
+  commands to a later tab or leave a capture, focus hold or viewer registered.
+- A pointer held across navigation or a viewport revision must be released on
+  its original tab; stale cleanup must never release a newer user's press.
+
 ## PR #397 review acceptance
 
 - A visibility query returns after an owner action starts, its epoch changes, or

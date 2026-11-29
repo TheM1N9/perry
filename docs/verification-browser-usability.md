@@ -51,6 +51,64 @@ site challenge is used.
 
 ## Results
 
+### Live Google takeover follow-up
+
+Manual use of the installed dashboard reproduced a stale Google preview on
+29 November 2026: typed text reached Google, but its displayed frame remained
+unchanged until a viewport resize. Search results loaded without a CAPTCHA in
+that session. This is evidence for that session only, not a guarantee about
+other sites or Google sessions.
+
+The persistent CDP callback retained the async lease that originally opened
+Chrome. Takeover/Resume invalidated that lease, so frame acknowledgements were
+silently rejected and Chrome exhausted its unacknowledged-frame buffer. Each
+acknowledgement now enters a fresh viewer lease on the captured tab connection.
+
+Navigation can also replace the panel surface before mouse-up. The host now
+releases its recorded pointer when the page revision changes, including native
+viewport observations. Old coordinates are invalidated before awaiting cleanup;
+all old button releases dispatch together, so a delayed acknowledgement cannot
+release a newer press. The status now says “Perry has control” instead of
+claiming active browsing after a reply has already completed.
+
+The production replay now inspects the displayed image's pixels after seven
+successive edits, independently of the remote input value. It failed on edit
+one before the fix and passed afterwards. The native HTTP streaming replay
+also reproduced the handoff freeze, the navigation-held pointer and both
+release-order races before their respective corrections.
+
+Final follow-up acceptance:
+
+- Native HTTP streaming and pointer lifecycle: **17/17**, including four
+  ownership handoffs, navigation on press, delayed native acknowledgements,
+  fresh-pointer preservation and complete teardown.
+- Final production dashboard build `791e98ba-8356-4aa4-8a58-b67ab4eb0b23`:
+  **44/44**, including seven streamed-pixel edits and desktop/phone recovery;
+  no uncaught browser exceptions and disposable home removed.
+- Broader native Runtime/MCP browser regression: **128/128**, disposable home
+  removed. Existing stream integration: **10/10**.
+- Application, Convex and artifact TypeScript checks, code generation and
+  production build passed. Existing suite: **44/44**; smoke: **9/9**.
+  The two previously recorded media-sync filesystem tracing warnings remain.
+
+Repeat the production dashboard command in this document and the native stream replay:
+
+```powershell
+pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/computer-control/stream-reconnect.mjs node_modules/.cache/browser-stream-current
+```
+
+The maintained replays remain in the repository. Disposable profiles, databases
+and browser processes were removed. Automatic approval review rejected deletion
+of the ten follow-up output folders in `node_modules/.cache` as “blocked by
+policy”; no alternative deletion mechanism was attempted. They are
+`preview-refresh-before`, `preview-native-before`, `preview-native-ack-only`,
+`preview-native-after`, `preview-refresh-after`, `preview-browser-regression`,
+`preview-release-order-before`, `preview-native-final`,
+`preview-native-acceptance` and `preview-dashboard-final`. This document retains
+the reproducible acceptance record.
+
+### Original PR #397 verification
+
 - Native Runtime/MCP acceptance after review: **128/128**, disposable home
   removed, no cleanup errors. Report:
   `perry-browser-frames-20261129/pr397-review-final/result.json`.
