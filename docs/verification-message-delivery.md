@@ -60,6 +60,10 @@ device. In-flight rows use stable run IDs rather than changing list indexes.
   submits once, receives the exact reply from the real SDK/fake provider, and
   keeps the selected model. Production build:
   `861c8eb2-3f5c-4beb-b5c4-173aa4271481`.
+- Shared browser dashboard acceptance: **37/37** in both slowed-animation and
+  reduced-motion journeys on build `27648a22-2871-440c-91c4-965daec90470`.
+  Each removed its disposable home. The slowed dialog measured 42.68px during
+  opening and exactly 44px after native animation completion.
 - Production build, application/Convex/artifact TypeScript and code generation
   pass. Existing tests: **44/44**; smoke: **9/9**. Two existing media-sync
   filesystem tracing warnings remain.
@@ -80,6 +84,16 @@ remain unchanged. CI also avoids uploading task-browser artifacts when that
 journey was skipped after an earlier failure.
 Before/after reports and inspected screenshots are preserved outside the
 repository in `perry-pr399-ci-20261129`.
+
+The subsequent Windows run passed model recovery and reached the shared browser
+dashboard journey, where the Connect Chrome touch-target check raced the
+dialog's opening scale. The same native-animation readiness correction as
+PR #398 is included here: wait for Base UI's starting style and native
+animations to finish, then retain the exact 44px requirement. CI slows that
+dialog's animation to 0.1 playback speed to keep the race exercised. The replay
+records opening and settled dimensions and waits before reopened-dialog
+screenshots. Branch-specific reports and screenshots are preserved outside
+the repository in `perry-pr399-dialog-20261129`.
 
 ```powershell
 pnpm build

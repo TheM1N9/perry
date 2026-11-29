@@ -412,7 +412,7 @@ jobs:
         id: browser_verification_ui
         if: runner.os == 'Windows'
         timeout-minutes: 3
-        run: pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/browser-verification/ui.mjs "${{ runner.temp }}/browser-verification-ui"
+        run: pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/browser-verification/ui.mjs "${{ runner.temp }}/browser-verification-ui" --slow-dialog
       - if: always() && runner.os == 'Windows' && steps.browser_verification.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
