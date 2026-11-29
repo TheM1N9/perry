@@ -87,13 +87,13 @@ async function producerRunner(ctx: QueryCtx, row: Pick<Doc<"chatAttachments">, "
   }
   return await localRunnerId(ctx);
 }
-/** Whether this computer wrote this item's path (unsynced, always): only then may it be let go here for being missing. */
-function ownFile(id: Id<"library">): boolean {
+/** Only the computer that set the file's location can drop an item for being missing. */
+function ownFile(id: Id<"library">, field: "localPath" | "storageId"): boolean {
   const any = anySyncHandle();
   if (any && !any.enabled()) return !any.foreign(id);
   const handle = syncHandle();
   if (!handle) return true;
-  const writer = handle.writerOf(id, "localPath");
+  const writer = handle.writerOf(id, field);
   return !writer || writer === handle.device();
 }
 
@@ -332,20 +332,25 @@ export const syncItems = internalQuery({
   args: {},
   handler: async (ctx) => (await ctx.db.query("library").collect()).map((item) => ({
     id: item._id, localPath: item.localPath, storageId: item.storageId,
-    mine: item.storageId ? true : item.localPath ? ownFile(item._id) : true,
+    mine: item.storageId ? ownFile(item._id, "storageId") : item.localPath ? ownFile(item._id, "localPath") : true,
   })),
 });
 
 /** Let go of library rows whose files sync found missing. */
 export const dropMissing = internalMutation({
-  args: { missing: v.array(v.object({ id: v.id("library"), localPath: v.optional(v.string()), storageId: v.optional(v.id("_storage")) })) },
+  // These references can disappear before cleanup runs. Compare them with the current row in the transaction.
+  args: { missing: v.array(v.object({ id: v.string(), localPath: v.optional(v.string()), storageId: v.optional(v.string()) })) },
   returns: v.number(),
   handler: async (ctx, args) => {
     let dropped = 0;
-    for (const { id, localPath, storageId } of args.missing) {
+    for (const { id: candidate, localPath, storageId } of args.missing) {
+      const id = ctx.db.normalizeId("library", candidate);
+      if (!id) continue;
       const row = await ctx.db.get(id);
       // Changed since it was found missing (another computer pointed it at another file): left as it is.
       if (!row || row.localPath !== localPath || row.storageId !== storageId) continue;
+      if (row.storageId && (!ownFile(id, "storageId") || await ctx.storage.getMetadata(row.storageId))) continue;
+      if (!row.storageId && localPath && !ownFile(id, "localPath")) continue;
       // A scoped artifact remains inspectable and recoverable when its host/file is unavailable.
       if (await ctx.db.query("workspaceFiles").withIndex("by_library", (q) => q.eq("libraryId", id)).first()) continue;
       await ctx.db.delete(id);

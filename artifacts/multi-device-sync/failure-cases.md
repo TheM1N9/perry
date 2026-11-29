@@ -26,6 +26,11 @@ homes and exercises each case marked **[replayed]**.
    id), and it stays so after the computer leaves sync.
 7. **Changes arrive twice, out of order, or after an interrupted request.**
    Applying is idempotent and order-free; cursors only advance after a commit.
+   SQLite assigns change sequences inside the write, including when another connection
+   has written since this one started. Startup requeues the current state if it finds
+   duplicate sequences left by older writers.
+   New local writes wake an idle poll. Exchanges already sending changes and
+   staged downloads finish before the next poll.
    **[replayed: catching up from the cursor after a restart]**
 8. **A change is echoed back to the computer it came from.** It is not sent back
    (`via`), and if it were, it would change nothing.
@@ -55,7 +60,9 @@ homes and exercises each case marked **[replayed]**.
     encrypted with its previous key, move into the pre-sync backup with that key,
     so startup's backup check never fails. A key set where Perry starts (.env.local
     or the launcher's environment) would override the new one at the next start, so
-    joining asks for it to be removed first.
+    joining asks for it to be removed first. Older releases of `perry setup`
+    copied the key file's value into .env.local. The join removes that copy before
+    replacing the key, and fresh installs generate the key in Perry's home alone.
 14. **Wrong, expired, reused or guessed pairing code.** Refused; ten misses close
     the code; it works once, for ten minutes, even when two computers try it at the
     same moment (it is used up in the turn that saves the computer it let in).
@@ -64,8 +71,9 @@ homes and exercises each case marked **[replayed]**.
     pairing exchange with the one-time code's 256-bit secret). A tampered or
     replayed request fails authentication or changes nothing.
 16. **The host has several addresses (Tailscale, Wi-Fi, Ethernet) or one changes.**
-    The code carries all of them; the joiner keeps the first that answers and
-    tries the others when it stops answering. The address can be changed in Settings.
+    The code carries all of them. The joiner keeps the first address that can
+    authenticate its reply and tries the others when it stops answering. The
+    address can be changed in Settings.
 17. **Perry only listens on this computer (PERRY_HOST=127.0.0.1).** Pairing says
     so instead of showing a code nothing can reach.
 18. **This computer's runner after the join.** Its runner row was in the replaced
@@ -161,7 +169,9 @@ homes and exercises each case marked **[replayed]**.
 37. **The Library drops files it cannot find.** Only files that came from this
     computer are dropped for being missing, so one computer never deletes the
     other's files from the Library. A row another computer changed since it was
-    found missing is kept. **[replayed]**
+    found missing is kept. Cleanup skips Library rows that disappeared and handles
+    missing storage records one row at a time. Storage metadata that has since
+    arrived protects its Library row. **[replayed]**
 38. **A file deleted from the Library on one computer** is removed from the other's
     copy too, so the files-folder index never brings it back.
 39. **Files too big to copy** (over 128 MB) stay where they are and are fetched on

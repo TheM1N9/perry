@@ -284,8 +284,11 @@ try {
     const job = await B.call<{ id: string }>("jobs:create", { name: "Sync replay job", at: new Date(Date.now() + 86_400_000).toISOString(), prompt: "A job made on the laptop for the replay." });
     const until70 = Date.now() + 65_000;
     await B.call("jobs:wait", { id: job.id, until: until70, why: "replay" });
-    await until("the call on the desk", () => A.sql("SELECT id FROM _scheduled WHERE name = 'jobs:run'").length > 0, 20);
-    const [row] = A.sql<{ id: string; device: string }>("SELECT id, device FROM _scheduled WHERE name = 'jobs:run'");
+    const waitingCall = () => A.sql<{ id: string; device: string }>(
+      "SELECT id, device FROM _scheduled WHERE name = 'jobs:run' AND json_extract(args, '$.id') = ? AND runAt = ?", [job.id, until70],
+    );
+    await until("the call on the desk", () => waitingCall().length > 0, 20);
+    const [row] = waitingCall();
     assert.equal(row.device, laptopDevice);
     await until("ran and left the queue on both", () => A.sql("SELECT id FROM _scheduled WHERE id = ?", [row.id]).length === 0 && B.sql("SELECT id FROM _scheduled WHERE id = ?", [row.id]).length === 0, 100);
     const meta = A.sql<{ lifeAt: string; clocks: string }>("SELECT lifeAt, clocks FROM _sync_meta WHERE id = ?", [row.id])[0];
