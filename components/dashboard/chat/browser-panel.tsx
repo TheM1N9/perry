@@ -165,7 +165,7 @@ export function BrowserPanel({ conversationId, onClose }: { conversationId: stri
   const status = connection !== "Connected" ? { text: connection === "Connecting" ? "Connecting…" : `${connection}…`, tone: "bg-muted-foreground/50" }
     : paused ? { text: "You're in control", tone: "bg-warning" }
     : state?.verification ? { text: state.verification.state === "checking" ? "Checking browser" : "Site verification", tone: "bg-warning" }
-    : state?.state === "live" ? { text: "Perry is browsing", tone: "bg-success motion-safe:animate-pulse" }
+    : state?.state === "live" ? { text: "Perry has control", tone: "bg-success" }
     : { text: "Not open", tone: "bg-muted-foreground/40" };
 
   return <section ref={sectionRef} className="flex h-full min-h-0 flex-col text-sm" aria-label="Live browser" data-browser-state={state?.state ?? "loading"} data-browser-revision={state?.identity?.revision}>

@@ -234,7 +234,15 @@ export function importedSites() {
 export function needsSessionApproval() { return (control().source === "chrome" || importedSites().length > 0) && control().sessionApprovalEpoch !== control().epoch; }
 export function approveSessionUse() { checkLease(); control().sessionApprovalEpoch = control().epoch; }
 
-function pageChanged(state: Control) { state.revision++; }
+function pageChanged(state: Control) {
+  state.revision++;
+  if (state.ownerPointer) {
+    const tab = state.current;
+    void withBrowserView(state.scope, releaseOwnerInput).catch(() => {
+      if (state.current === tab) state.error = "Browser input could not be released. Reopen the browser before continuing.";
+    });
+  }
+}
 function beginAction() {
   checkLease();
   const lease = context.getStore();
@@ -428,9 +436,9 @@ export async function releaseOwnerInput() {
   state.ownerPointer = undefined;
   const tab = pointer && state.connections.get(pointer.tabId);
   if (!pointer || !tab) return;
-  for (const [button, mask] of [["left", 1], ["right", 2], ["middle", 4]] as const) if (pointer.buttons & mask) {
-    await send(tab, "Input.dispatchMouseEvent", { type: "mouseReleased", x: pointer.x, y: pointer.y, button, buttons: 0, clickCount: 0 });
-  }
+  await Promise.all(([["left", 1], ["right", 2], ["middle", 4]] as const)
+    .filter(([, mask]) => pointer.buttons & mask)
+    .map(([button]) => send(tab, "Input.dispatchMouseEvent", { type: "mouseReleased", x: pointer.x, y: pointer.y, button, buttons: 0, clickCount: 0 })));
 }
 export async function hostCommand(method: string, params: object = {}): Promise<unknown> {
   const current = await tab(), state = control();
@@ -618,7 +626,7 @@ export function closeBrowser() {
   for (const open of connections) { if (open.idle) clearTimeout(open.idle); open.focusHolds = 0; }
   state.connections.clear(); state.root = null; state.ownedTargets.clear(); state.source = "perry";
   state.downloads.clear(); state.dialog = null; state.upload = null; state.loading = false;
-  if (owned && current) void withBrowserView(state.scope, async () => {
+  const closing = owned && current ? withBrowserView(state.scope, async () => {
     try {
       const open = await current.catch(() => null);
       if (!open?.child) return;
@@ -629,9 +637,9 @@ export function closeBrowser() {
       for (const open of connections) open.ws.close();
       root?.ws.close(); closingProfiles.delete(profile); retire(state);
     }
-  }).catch(() => {});
-  else void Promise.allSettled(cleanup).then(() => { root?.children?.clear(); root?.ws.close(); });
+  }).catch(() => {}) : Promise.allSettled(cleanup).then(() => { root?.children?.clear(); root?.ws.close(); });
   retire(state);
+  return closing;
 }
 
 async function attachChromeTab(state: Control, targetId: string, port: number): Promise<Tab> {
