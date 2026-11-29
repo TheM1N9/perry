@@ -88,11 +88,11 @@ release command on an open socket, and a real close/reopen cycle.
 
 Final follow-up acceptance:
 
-- Native HTTP streaming and pointer lifecycle: **23/23**, including four
+- Native HTTP streaming and pointer lifecycle: **27/27**, including
   ownership handoffs, navigation on press, delayed native acknowledgements,
   concurrent viewport observations, visible release errors, one-action recovery,
   fresh-pointer preservation and complete teardown.
-- Final production dashboard build `8184e095-c39b-4038-b279-2b18e6f3cb3b`:
+- Final production dashboard build `55212ee0-8d6b-4803-be13-239bd54e82b2`:
   **44/44**, including seven streamed-pixel edits and desktop/phone recovery;
   no uncaught browser exceptions and disposable home removed.
 - Broader native Runtime/MCP browser regression: **128/128**, disposable home
@@ -113,6 +113,14 @@ native animation completion. Before/after evidence is preserved outside the
 repository in `perry-pr398-dialog-20261129`.
 Artifact upload also skips the task-browser journey when an earlier failure
 prevented it from running.
+
+A later review found that a delayed native metrics response can outlive its
+viewer lease during takeover. The status path now uses the existing lease
+assertion before changing viewport or pointer state, and rejects metrics from
+a tab that is no longer current. Returned viewport metadata is refreshed from
+current state. Both takeover and tab-switch races reproduced before their
+corrections; genuine native release errors still require recovery. Native
+reports are preserved in `perry-pr398-lease-20261129` outside the repository.
 
 Repeat the production dashboard command in this document and the native stream replay:
 

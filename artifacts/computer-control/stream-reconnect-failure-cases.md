@@ -16,6 +16,11 @@ Failure conditions:
 - Concurrent status reads capture the same old viewport before their metrics
   responses arrive, then both release input for a single resize. A new press
   after the first observation must survive the second observation.
+- Takeover invalidates a viewer lease while its metrics reply is delayed. The
+  expired observation must neither clear a held pointer nor persist a native
+  release error. The fresh takeover observation must still release real input.
+- The current tab changes while an old tab's metrics reply is delayed. That
+  observation must not replace the new tab's viewport or release its fresh drag.
 - A native release fails while its socket remains open. Status must expose
   a recovery error and must not subsequently report successful control until
   the browser is reopened; optional metadata failures must remain tolerated.

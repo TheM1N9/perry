@@ -29,7 +29,10 @@ async function statusInScope(scope: string, importEnabled: boolean): Promise<Bro
     if (!state.dialog) {
       try {
         if (result.nativeWindow) {
+          const tab = state.current;
           const { cssLayoutViewport: size } = z.object({ cssLayoutViewport: z.object({ clientWidth: z.number(), clientHeight: z.number() }) }).parse(await browser.hostCommand("Page.getLayoutMetrics"));
+          browser.assertBrowserLease();
+          if (state.current !== tab) throw new Error("The browser tab changed.");
           result.viewport = browser.browserViewport();
           if (size.clientWidth > 0 && size.clientHeight > 0 && (size.clientWidth !== result.viewport.width || size.clientHeight !== result.viewport.height)) {
             state.viewport = { width: size.clientWidth, height: size.clientHeight };
@@ -51,6 +54,7 @@ async function statusInScope(scope: string, importEnabled: boolean): Promise<Bro
       }
     }
     if (state.error) throw new Error(state.error);
+    result.viewport = browser.browserViewport();
     result.identity = browser.identity(scope);
     result.state = state.controller === "owner" ? "paused" : "live";
     return result;
