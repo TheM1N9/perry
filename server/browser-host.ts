@@ -8,13 +8,13 @@ export async function browserStatus(scope: string, importEnabled: boolean): Prom
 }
 async function statusInScope(scope: string, importEnabled: boolean): Promise<BrowserState> {
   const state = browser.browserControl(scope);
+  if (!state.current && state.source === "chrome" && state.promise) await state.promise.catch(() => null);
   const result: BrowserState = { importEnabled, source: state.source, nativeWindow: state.nativeWindow ?? process.env.PERRY_BROWSER_HEADED === "1", state: state.error ? "disconnected" : "closed", identity: browser.identity(scope), viewport: browser.browserViewport(), canGoBack: false, canGoForward: false, tabs: [], loading: state.loading, error: state.error, verification: null, dialog: state.dialog, upload: state.upload !== null, private: state.private, downloads: [...state.downloads.values()].slice(-30) };
   if (state.source === "chrome") result.profileName = "Running Chrome";
   else {
     result.profileId = browser.browserProfileId(scope);
     result.profileName = browser.browserProfiles(scope).find(profile => profile.id === result.profileId)?.name;
   }
-  if (!state.current && state.source === "chrome" && state.promise) await state.promise.catch(() => null);
   if (!state.current) return result;
   try {
     result.tabs = (await browser.withBrowserView(scope, browser.hostTargets)).map(({ id, title, url }) => ({ id, title, url }));

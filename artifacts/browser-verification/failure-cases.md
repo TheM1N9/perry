@@ -2,7 +2,36 @@
 
 Written before the maintained replay and production changes. The replay uses Perry's real browser library, native SQLite Runtime, authenticated MCP endpoint and owner control API against a local synthetic site. No real CAPTCHA, account, SMS, owner browser profile or paid model is used.
 
-## Readiness and embedded-page acceptance
+## PR #397 review acceptance
+
+- A visibility query returns after an owner action starts, its epoch changes, or
+  its tab disconnects, and incorrectly switches the active tab.
+- Cancelling the first focus holder rejects a shared enable command needed by
+  another viewer, or one holder's cleanup disables the surviving hold.
+- Status during Chrome attachment records a null identity and brings the new
+  inactive tab to the foreground.
+- A peer Perry-profile transfer detaches an unrelated running-Chrome session.
+- Sibling-frame polling keeps an unrelated completed click waiting until the
+  deadline. Initial frame loading and relevant requests across process swaps
+  must still be observed.
+- Preparation aborts after sending auto-attach, and a subsequently created iframe
+  stays paused after its controller stops.
+- A challenge inside an iframe under an opacity-zero ancestor enters observations
+  or blocks a visible form submission.
+- A renderer swap before select-node resolution finishes is reported as a
+  successful choice although no mutation was sent; a post-input swap must still
+  be recoverable.
+- A native renderer response explicitly rejects a hidden or changed element,
+  but an intervening process swap turns that known guard failure into success.
+- Concurrent adapter shutdown invalidates an old agent lease; a replacement
+  viewer must wait for native auto-attach teardown and a fresh agent look works.
+- A long cookie or password echoed at a label, link, title or text cap leaks a
+  recognizable prefix because extraction clips the value before redaction.
+  Check all output caps and cross-frame combined-text boundaries after scrubbing.
+- A short cookie starts before and overlaps a longer credential, so replacing
+  it hides the longer match's first character but exposes the remaining secret.
+
+## Existing readiness and embedded-page acceptance
 
 - An explicitly connected Chrome session silently changes to Perry's profile
   after the owned-browser idle timeout, or preserving Chrome disables owned

@@ -37,6 +37,14 @@ the live adapter and references without creating duplicate native attachments.
 This models module lifetime; it is not a claim that a real Next.js development
 server was hot-reloaded during the replay. No real owner Chrome profile is used.
 
+Review regressions exercise late native visibility reads, pending attachment
+status, shared-focus cancellation, and peer profile transfers. Credential cases
+cross label/link/title/text limits, combined frame text and overlapping matches.
+Sibling polling must not delay unrelated actions. Cancelled frame setup must
+leave later iframe scripts running; replacement waits for native shutdown, and
+stale leases remain rejected. Choice tests distinguish an undispatched mutation,
+an explicit renderer rejection and successful navigation caused by real input.
+
 A visible iframe with a Cloudflare hostname and no readable parent challenge copy is included. The fixture's CSP prevents loading its external URL. This proves recognition from the known iframe element, not reading or completing a real cross-origin challenge. A deferred widget produces its synthetic token only when the form submits; this confirms that checking alone can initiate legitimate verification. A separate approval-wait case verifies the live page is checked again after approval.
 
 The local verification pages exercise Perry's interpretation and recovery behavior. They do not establish that an external site's bot policy will accept automation. The deliberately CSP-blocked known-vendor iframe has no readable challenge copy and reports checking; separate local cross-origin frames test actual observation and input. Multiple widgets and custom token-field names are outside this replay: a standard nonempty response can mask another pending widget, and custom response fields may not clear the inferred status.

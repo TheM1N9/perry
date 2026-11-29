@@ -51,17 +51,19 @@ site challenge is used.
 
 ## Results
 
-- Native Runtime/MCP acceptance: **99/99**, disposable home removed, no cleanup
-  errors. Report: `perry-browser-frames-20261129/accepted/result.json`.
+- Native Runtime/MCP acceptance after review: **128/128**, disposable home
+  removed, no cleanup errors. Report:
+  `perry-browser-frames-20261129/pr397-review-final/result.json`.
 - Final Chrome import-management guard: **6/6** focused native checks after
   reproducing three failures before the fix. Both rejected actions leave the
   synthetic owner cookie and stale Perry manifest unchanged; Full Access, idle
   ownership and disconnect still pass. Report:
   `perry-browser-frames-20261129/chrome-session-after/result.json`. The maintained
   full replay includes these three additional acceptance cases for future runs.
-- Rebuilt production dashboard: **37/37**, disposable home removed, no uncaught
-  browser exceptions. Build `8fbd7a24-c65e-4d9b-b0c0-94b2b06ea373`; report:
-  `perry-browser-usability-20261129/dashboard-release/result.json`.
+- Rebuilt production dashboard: **37/37**, disposable Perry home removed, no
+  uncaught browser exceptions. Build `d4ca7d8f-3907-472d-be72-419432aa5272`;
+  report: `perry-browser-usability-20261129/pr397-review-dashboard/result.json`.
+  Its separate viewer-profile cleanup exception is recorded below.
 - Separate running-Chrome lifecycle acceptance: **22/22**. See its linked report
   below for the exact isolation and consent limits.
 - CI stream integration: **10/10** after updating its in-memory browser host to
@@ -71,20 +73,51 @@ site challenge is used.
 - `pnpm codegen`, application/Convex/artifact TypeScript checks, `pnpm build`,
   the existing 44-test suite and nine smoke checks passed. No unit tests were
   added. Browser acceptance comes from the native and dashboard journeys above.
-  The final production build, including the import-management guard, is
-  `62e23774-78c3-413b-89ea-c465030272e3`.
+  The final production build includes the review corrections below.
 
 The selected-frame image case was reproduced before correction, then passed for
 both same-origin and cross-process frames, with an unrelated fast nested frame
 that must not prematurely finish the wait. An overlapping short cookie/password
 redaction failure was also reproduced before its single-pass correction.
 
+## Review corrections
+
+Credential extraction includes a numeric lookahead long enough to complete a
+match crossing each raw source boundary. Redaction stays on the host and emits
+only the original source prefix, so earlier replacements cannot pull an unsafe
+tail into view. Overlapping matches merge before normalization and output caps.
+Each frame is scrubbed before combined text is capped. Perry's imported password
+values are covered in both snapshots and approval descriptions; backend document URLs
+and origins remain raw for authorization.
+
+Readiness prunes sibling requests once an action frame is known, preserves
+relevant native request IDs across renderer handoff, and observes child requests
+when loading a new top-level page. Native regressions also cover late visibility
+reads, shared-focus cancellation, pending connection status, and peer profile
+selection/transfer without detaching Chrome.
+
+Frame-controller shutdown disables native auto-attach before removing its
+handler; replacement waits for that shutdown. A stale concurrent agent lease is
+rejected, while a fresh request succeeds. Hidden ancestors exclude their frames.
+Mutation recovery requires actual wire dispatch and never suppresses an explicit
+renderer guard rejection; successful input-triggered navigation still works.
+
+The import replay waits for streamed browser state before checking its Chrome
+choice. The PowerShell replay examples below use distinct valid output paths.
+
+The latest dashboard replay removed its disposable Perry home. Its separate
+viewer profile at `W:/motionclip-storage-513/temp/perry-e2e-profile-AnaYFz` remains:
+no Chrome process references it, but automatic approval review rejected its
+verified-path recursive removal as “blocked by policy.” No alternate deletion
+mechanism was attempted. The linked running-Chrome report records the earlier
+separate synthetic-profile cleanup exception.
+
 ## Repeat
 
 ```powershell
 pnpm build
-pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/browser-verification/run.mjs <disposable-output-directory>
-pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/browser-verification/ui.mjs <disposable-output-directory>
+pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/browser-verification/run.mjs node_modules/.cache/browser-final-current
+pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/browser-verification/ui.mjs node_modules/.cache/browser-dashboard
 ```
 
 The reports contain individual checks and cleanup results. The existing replay,

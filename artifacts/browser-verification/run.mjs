@@ -62,12 +62,26 @@ const service = createServer((request, response) => {
     response.once("close", () => clearTimeout(timer)); return;
   }
   if (path === "/readiness-fast-frame") return response.end("<!doctype html><title>Fast readiness frame</title><p>Fast frame ready</p>");
+  if (path === "/readiness-poll-response") return response.end("poll");
+  if (path === "/readiness-poll-frame") return response.end("<!doctype html><p>Unrelated polling frame</p><script>addEventListener('message',()=>{window.polling??=setInterval(()=>fetch('/readiness-poll-response'),250)})</script>");
+  if (path === "/readiness-action-frame") return response.end("<!doctype html><h1>Child before work</h1><button onclick=\"fetch('/readiness-data').then(()=>document.querySelector('h1').textContent='Relevant child ready')\">Relevant child work</button>");
+  if (path === "/readiness-polling") {
+    response.setHeader("content-security-policy", "default-src 'self' 'unsafe-inline'; frame-src http://127.0.0.1:* http://localhost:*; connect-src 'self'");
+    return response.end(`<!doctype html><h1>Before action</h1><button onclick="document.querySelector('h1').textContent='Main action ready';document.getElementById('poll').contentWindow.postMessage('poll','*')">Main immediate work</button><iframe id=poll title="Sibling polling" style="width:300px;height:160px" src="/readiness-poll-frame"></iframe><iframe title="Relevant child" style="width:600px;height:200px" src="http://localhost:${service.address().port}/readiness-action-frame"></iframe>`);
+  }
   if (path === "/readiness-main-image") return response.end(`<!doctype html><title>Main load fixture</title><h1>Main image pending</h1><iframe src="/readiness-fast-frame" onload="window.fastFrameLoaded=true"></iframe><img width=64 height=64 src="/readiness-slow-image" onload="window.frameFinishedBeforeImage=window.fastFrameLoaded===true;document.querySelector('h1').textContent='Main image ready'">`);
   if (path === "/readiness-debounce") return response.end(`<!doctype html><title>Debounced search fixture</title><h1>Before debounced search</h1><label>Debounced search<input aria-label="Debounced search" oninput="clearTimeout(window.searchTimer);window.searchTimer=setTimeout(async()=>{const r=await fetch('/readiness-data');document.querySelector('h1').textContent=await r.text()},650)"></label>`);
   if (path.startsWith("/frames")) {
     response.setHeader("content-security-policy", "default-src 'self' 'unsafe-inline'; frame-src http://127.0.0.1:* http://localhost:*; connect-src 'self'");
     const query = new URL(request.url, "http://fixture.local").searchParams;
     const name = ["Same", "Cross", "Nested", "Login", "Challenge"].includes(query.get("name")) ? query.get("name") : "Same";
+    if (path === "/frames-review-opacity") return response.end('<!doctype html><h1>Visible ancestor fixture</h1><div style="opacity:0"><iframe src="/frames-review-inner"></iframe></div>');
+    if (path === "/frames-review-inner") return response.end('<!doctype html><h1>Invisible frame text</h1><button>Invisible frame button</button>');
+    if (path === "/frames-review-loaded") return response.end('<!doctype html><h1>Unpaused embedded document</h1><script>parent.postMessage("review-loaded","*")</script>');
+    if (path === "/frames-review-host") return response.end('<!doctype html><h1>Abort host ready</h1>');
+    if (path === "/frames-review-choice") return response.end(`<!doctype html><h1>Choice host</h1><iframe id=choice style="width:650px;height:350px" src="http://${query.has("local") ? "127.0.0.1" : "localhost"}:${service.address().port}/frames-review-select"></iframe>`);
+    if (path === "/frames-review-select") return response.end(`<!doctype html><h1>Choice before navigation</h1><select aria-label="Review choice" onchange="location.href='http://127.0.0.1:${service.address().port}/frames-review-arrived'"><option>First</option><option>Second</option></select><script>addEventListener('message',e=>{if(e.data==='hide-choice'){document.querySelector('select').style.opacity='0';parent.postMessage('choice-hidden','*')}})</script>`);
+    if (path === "/frames-review-arrived") return response.end('<!doctype html><h1>Review renderer replacement</h1>');
     if (path === "/frames-arrived") return response.end(`<!doctype html><title>Arrived frame</title><h1>Frame navigation arrived</h1><a href="http://localhost:${service.address().port}/frames-child?name=Cross">Return cross frame</a>`);
     if (path === "/frames-image-slow") { response.setHeader("content-type", "image/gif"); const timer = setTimeout(() => response.end(Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64")), 1600); response.once("close", () => clearTimeout(timer)); return; }
     if (path === "/frames-image-document") return response.end('<!doctype html><title>Iframe image load</title><h1>Embedded image pending</h1><iframe title="Fast child" src="/readiness-fast-frame"></iframe><img src="/frames-image-slow" onload="document.querySelector(\'h1\').textContent=\'Embedded image ready\'">');
@@ -180,7 +194,48 @@ try {
   const desktop = runtime.nativeBrowserAvailable();
   if (!baseline) {
     process.env.PERRY_BROWSER_HEADED = "0";
+    const redactionChat = await fresh("review-redaction-boundaries");
+    await open(redactionChat, "/article");
+    const boundarySecret = "sensitive-marker-" + "x".repeat(300);
+    await browser.withBrowserView(redactionChat, () => browser.hostCommand("Network.setCookie", { name: "synthetic_boundary", value: boundarySecret, url: site }));
+    await evaluate(redactionChat, `(() => {
+      const secret = ${JSON.stringify(boundarySecret)};
+      document.title = 't'.repeat(190) + secret;
+      document.body.replaceChildren();
+      const paragraph = document.createElement('p'); paragraph.textContent = 'p'.repeat(11960) + secret; document.body.append(paragraph);
+      const form = document.createElement('form'), button = document.createElement('button');
+      button.textContent = secret; button.setAttribute('aria-label', secret); form.append(button); document.body.append(form);
+      const link = document.createElement('a'); link.href = location.origin + '/?token=' + secret; link.textContent = 'Boundary link'; document.body.append(link);
+    })()`);
+    const boundary = await mcp(redactionChat, { action: "look" });
+    const boundaryControl = boundary.elements.find(element => element.kind === "button");
+    const marker = boundarySecret.slice(0, 8);
+    check("credential prefixes are redacted before label and link limits", !boundary.elements.some(element => element.label.includes(marker) || element.href?.includes(marker)) && boundary.elements.every(element => element.label.length <= 80 && (!element.href || element.href.length <= 200)));
+    check("credential prefixes are redacted before title and text limits", !boundary.title.includes(marker) && !boundary.text.includes(marker) && boundary.title.length <= 200 && boundary.text.length <= 12000);
+    const boundaryDescription = await browser.withAgentBrowser(redactionChat, boundary.identity, () => browser.describe(boundaryControl.ref));
+    check("approval descriptions redact credentials before their label limits", !boundaryDescription.label.includes(marker) && !boundaryDescription.submitLabel?.includes(marker) && boundaryDescription.label.length <= 80);
+    await evaluate(redactionChat, `document.querySelector('p').textContent=${JSON.stringify(boundarySecret.repeat(10) + "p".repeat(12050 - boundarySecret.length * 10) + boundarySecret)}`);
+    const shrinking = await mcp(redactionChat, { action: "look" });
+    check("earlier redactions never pull an incomplete credential tail across the raw source boundary", !shrinking.text.includes(marker) && shrinking.text.length <= 12000);
+    await evaluate(redactionChat, `(() => {
+      document.body.replaceChildren();
+      const paragraph = document.createElement('p'); paragraph.textContent = 'p'.repeat(11880); document.body.append(paragraph);
+      const frame = document.createElement('iframe'); frame.style.cssText='width:500px;height:200px';
+      frame.onload=()=>window.reviewRedactionFrameLoaded=true; frame.srcdoc='<h1>'+${JSON.stringify(boundarySecret)}+'</h1>'; document.body.append(frame);
+    })()`);
+    await until(() => evaluate(redactionChat, "window.reviewRedactionFrameLoaded===true"));
+    const combined = await mcp(redactionChat, { action: "look" });
+    check("frame text is redacted before the combined text boundary", !combined.text.includes(marker) && combined.text.includes("[browser credential]") && combined.text.length <= 12000);
+    await browser.withBrowserView(redactionChat, () => browser.hostCommand("Network.setCookie", { name: "synthetic_overlap", value: "Z" + boundarySecret[0], url: site }));
+    await evaluate(redactionChat, `document.body.textContent=${JSON.stringify("Z" + boundarySecret)}`);
+    const overlapping = await mcp(redactionChat, { action: "look" });
+    check("overlapping credential spans never reveal the longer credential's tail", !overlapping.text.includes(boundarySecret.slice(1, 30)) && overlapping.text.includes("[browser credential]"));
+    await browser.withBrowserView(redactionChat, () => browser.hostCommand("Network.deleteCookies", { name: "synthetic_overlap", url: site }));
+    await browser.withBrowserView(redactionChat, () => browser.hostCommand("Network.deleteCookies", { name: "synthetic_boundary", url: site }));
+    await close(redactionChat);
     const seed = await fresh("synthetic-owner-chrome");
+    await browser.useBrowserProfile(seed, "private", false);
+    browser.browserControl(seed).controller = "agent";
     await open(seed, "/article");
     const seedTab = browser.browserControl(seed).current;
     const nativeVersion = await (await fetch(`http://127.0.0.1:${seedTab.port}/json/version`)).json();
@@ -210,6 +265,85 @@ try {
       const native = browser.browserControl(connected);
       check("Full access uses the explicitly connected Chrome session without repeated approval", !observed.error && observed.source === "chrome" && native.source === "chrome" && observed.text.includes("Understanding browser checks") && !rt.store.all("approvals").some(item => item.conversationId === connected && item.status === "pending"));
       check("explicit running Chrome retains its selected source instead of scheduling owned-browser idle shutdown", native.current.idle === null);
+      const connectedRoot = native.root, anchor = native.current;
+      const profilePeer = await fresh("synthetic-profile-peer");
+      check("running Chrome does not mark a dormant Perry profile as in use", browser.browserProfiles(profilePeer).find(profile => profile.id === "personal")?.inUse === false);
+      let profilePeerError;
+      try { await browser.useBrowserProfile(profilePeer, "personal", false); } catch (error) { profilePeerError = String(error.message); }
+      check("selecting a Perry profile does not consider an unrelated running Chrome connection its owner", !profilePeerError && native.root === connectedRoot && native.current === anchor);
+
+      await owner(connected, { action: "takeover" });
+      const releaseAnchor = await browser.withBrowserView(connected, () => browser.retainBrowserFocus());
+      await owner(connected, { action: "newTab", identity: identity(connected) });
+      const other = native.current;
+      await owner(connected, { action: "status" });
+      const previousSend = connectedRoot.ws.send;
+      let visibilityRequest;
+      connectedRoot.ws.send = function(payload) {
+        const command = JSON.parse(String(payload));
+        if (command.method === "Runtime.evaluate" && command.params.expression === 'document.visibilityState === "visible"' && command.sessionId === anchor.sessionId) visibilityRequest = command.id;
+        return previousSend.call(this, payload);
+      };
+      try {
+        const visibilityRace = async (label, alter, restore) => {
+          visibilityRequest = undefined;
+          native.current = other;
+          for (const listener of anchor.listeners) listener("Runtime.bindingCalled", { name: "__perryVisibleTab" });
+          if (!visibilityRequest) throw Error("Native visibility read did not start");
+          const expectedEpoch = alter();
+          await until(() => !connectedRoot.pending.has(visibilityRequest));
+          await sleep(20);
+          check(label, native.current === other && native.epoch === expectedEpoch);
+          restore(); native.current = other;
+        };
+        await visibilityRace("native visibility cannot replace an owner action that began during its read", () => { native.ownerBusy = true; return native.epoch; }, () => { native.ownerBusy = false; });
+        await visibilityRace("native visibility rejects a lease changed during its read", () => ++native.epoch, () => {});
+        await visibilityRace("native visibility cannot resurrect a tab removed during its read", () => { native.connections.delete(anchor.targetId); return native.epoch; }, () => { native.connections.set(anchor.targetId, anchor); });
+      } finally { connectedRoot.ws.send = previousSend; native.ownerBusy = false; native.connections.set(anchor.targetId, anchor); native.current = other; }
+
+      let finishPending;
+      const pendingTab = new Promise(resolve => { finishPending = resolve; });
+      native.current = null; native.promise = pendingTab;
+      const pendingEpoch = native.epoch;
+      let activationCommands = 0;
+      connectedRoot.ws.send = function(payload) { const command = JSON.parse(String(payload)); if (command.method === "Page.bringToFront") activationCommands++; return previousSend.call(this, payload); };
+      try {
+        const waitingStatus = owner(connected, { action: "status" });
+        native.current = other; native.promise = Promise.resolve(other); finishPending(other);
+        const resolvedStatus = await waitingStatus;
+        check("status observes a resolved native attachment without activating its tab", resolvedStatus.identity?.tabId === other.targetId && native.epoch === pendingEpoch && activationCommands === 0);
+      } finally { connectedRoot.ws.send = previousSend; native.current = other; native.promise = Promise.resolve(other); }
+      await releaseAnchor();
+      await owner(connected, { action: "closeTab", identity: identity(connected) });
+      await until(() => native.current === anchor);
+      await owner(connected, { action: "resume", identity: identity(connected) });
+      const focusController = new AbortController();
+      let heldEnable;
+      connectedRoot.ws.send = function(payload) {
+        const command = JSON.parse(String(payload));
+        if (!heldEnable && command.method === "Emulation.setFocusEmulationEnabled" && command.params.enabled === true && command.sessionId === anchor.sessionId) { heldEnable = { payload, id: command.id }; return; }
+        return previousSend.call(this, payload);
+      };
+      let survivingFocus;
+      try {
+        const cancelling = browser.withAgentBrowser(connected, identity(connected), async () => true, focusController.signal).then(() => ({ ok: true }), error => ({ error: String(error) }));
+        await until(() => Boolean(heldEnable));
+        const viewer = browser.withBrowserView(connected, () => browser.retainBrowserFocus()).then(release => ({ release }), error => ({ error: String(error) }));
+        await until(() => anchor.focusHolds === 2);
+        focusController.abort(new Error("Synthetic first focus holder cancelled"));
+        await until(() => anchor.focusHolds < 2);
+        if (connectedRoot.pending.has(heldEnable.id)) previousSend.call(connectedRoot.ws, heldEnable.payload);
+        const [cancelled, survivor] = await Promise.all([cancelling, viewer]);
+        survivingFocus = survivor.release;
+        check("cancelling one focus waiter preserves a second waiter's shared native enable", Boolean(cancelled.error) && !survivor.error && anchor.focusHolds === 1 && native.root === connectedRoot);
+      } finally { connectedRoot.ws.send = previousSend; await survivingFocus?.(); }
+      await browser.useBrowserProfile(connected, "private", false);
+      check("choosing a different profile in the same chat still releases its Chrome connection", native.source === "perry" && native.current === null);
+      await browser.useBrowserProfile(connected, "personal", false);
+      await owner(connected, { action: "connectChrome" });
+      const transferring = browser.browserControl(connected), transferRoot = transferring.root;
+      await browser.useBrowserProfile(profilePeer, "personal", true);
+      check("transferring a Perry profile leaves unrelated running Chrome connected", transferring.source === "chrome" && transferring.root === transferRoot && transferring.current !== null);
       await close(connected);
       const original = await mcp(seed, { action: "look" });
       check("disconnecting explicit Chrome leaves the synthetic owner browser usable", !original.error && original.text.includes("Understanding browser checks"));
@@ -232,6 +366,13 @@ try {
     const debouncePage = await open(readiness, "/readiness-debounce");
     const debounced = await mcp(readiness, { action: "type", identity: debouncePage.identity, ref: debouncePage.elements.find(element => element.label === "Debounced search").ref, text: "synthetic search" });
     check("a search debounced for 650ms observes its eventual request result", !debounced.error && debounced.text?.includes("Asynchronous page ready"));
+    const polling = await open(readiness, "/readiness-polling");
+    const mainStart = Date.now();
+    const mainAction = await mcp(readiness, { action: "click", identity: polling.identity, ref: polling.elements.find(element => element.label === "Main immediate work").ref });
+    check("sibling iframe polling does not delay a completed main-frame action", !mainAction.error && mainAction.text?.includes("Main action ready") && Date.now() - mainStart < 4000);
+    const childStart = Date.now();
+    const childAction = await mcp(readiness, { action: "click", identity: mainAction.identity, ref: mainAction.elements.find(element => element.label === "Relevant child work").ref });
+    check("a relevant child request completes without waiting for its polling sibling", !childAction.error && childAction.text?.includes("Relevant child ready") && Date.now() - childStart < 6000);
     const streamPage = await open(readiness, "/readiness-stream-page"), streamStart = Date.now();
     const streaming = await mcp(readiness, { action: "click", identity: streamPage.identity, ref: streamPage.elements.find(element => element.label === "Connect stream").ref });
     check("a streaming response does not hold readiness until the request timeout", !streaming.error && streaming.text?.includes("Stream connected") && Date.now() - streamStart < 4000);
@@ -383,6 +524,139 @@ try {
       const imageReady = await mcp(frameChat, { action: "click", identity: imagePage.identity, ref: imageLink.ref });
       check(`a selected ${name} frame navigation waits for its image onload despite a fast child`, !imageReady.error && imageReady.text?.includes("Embedded image ready") && !imageReady.text.includes("Embedded image pending"));
     }
+    const opacityReview = await open(frameChat, "/frames-review-opacity");
+    check("an iframe below an opacity-zero ancestor is excluded", !opacityReview.text.includes("Invisible frame text") && !opacityReview.elements.some(element => element.label === "Invisible frame button"));
+    const abortReviewChat = await fresh("frames-review-aborted-prepare");
+    await browser.useBrowserProfile(abortReviewChat, "private", false);
+    browser.browserControl(abortReviewChat).controller = "agent";
+    await browser.withBrowserView(abortReviewChat, () => browser.hostTargets()); rememberChild(abortReviewChat);
+    await browser.withBrowserView(abortReviewChat, () => browser.hostCommand("Page.navigate", { url: site + "/frames-review-host" }));
+    await until(async () => await evaluate(abortReviewChat, "document.body?.textContent.includes('Abort host ready')"));
+    const abortReviewTab = browser.browserControl(abortReviewChat).current, abortReview = new AbortController();
+    const abortReviewSend = abortReviewTab.ws.send.bind(abortReviewTab.ws);
+    let abortedAutoAttach = false;
+    abortReviewTab.ws.send = data => {
+      abortReviewSend(data);
+      const command = JSON.parse(data);
+      if (!abortedAutoAttach && command.method === "Target.setAutoAttach" && command.params.autoAttach) {
+        abortedAutoAttach = true; abortReview.abort(Error("Synthetic stop after auto-attach dispatch"));
+      }
+    };
+    try { await mcp(abortReviewChat, { action: "look" }, abortReview.signal).catch(() => {}); }
+    finally { abortReviewTab.ws.send = abortReviewSend; }
+    await evaluate(abortReviewChat, `window.reviewLoaded=false;window.addEventListener('message',e=>{if(e.data==='review-loaded')window.reviewLoaded=true});const f=document.createElement('iframe');f.src='http://localhost:${service.address().port}/frames-review-loaded';document.body.append(f)`);
+    let frameAfterAbortLoaded = false;
+    try { await until(async () => await evaluate(abortReviewChat, "window.reviewLoaded===true"), 3500); frameAfterAbortLoaded = true; } catch {}
+    check("aborted frame preparation leaves future embedded scripts unpaused without another agent action", abortedAutoAttach && frameAfterAbortLoaded);
+    const replacementReview = await mcp(abortReviewChat, { action: "look" });
+    check("a replacement adapter works after aborted preparation", !replacementReview.error && replacementReview.text?.includes("Unpaused embedded document"));
+    const staleAdapter = globalThis.__perryBrowserFrameControllers.get(abortReviewTab);
+    let heldStopCommand, heldStopOnce = false;
+    abortReviewTab.ws.send = data => {
+      const command = JSON.parse(data);
+      if (!heldStopOnce && !command.sessionId && command.method === "Target.setAutoAttach" && !command.params.autoAttach) {
+        heldStopOnce = true; heldStopCommand = data; return;
+      }
+      abortReviewSend(data);
+    };
+    const releaseHeldStop = () => { if (heldStopCommand !== undefined) { const data = heldStopCommand; heldStopCommand = undefined; abortReviewSend(data); } };
+    const staleStopped = browser.withBrowserView(abortReviewChat, () => staleAdapter.stop());
+    const staleLooking = mcp(abortReviewChat, { action: "look" });
+    let staleReplacement;
+    try {
+      await until(() => browser.browserControl(abortReviewChat).busy, 750);
+      if (heldStopCommand === undefined) throw Error("Native auto-attach stop was not held before the agent lease");
+      releaseHeldStop(); staleReplacement = await staleLooking; await staleStopped;
+    } finally {
+      abortReviewTab.ws.send = abortReviewSend; releaseHeldStop();
+      await Promise.allSettled([staleStopped, staleLooking]);
+    }
+    check("a stale concurrent agent look is rejected when shutdown invalidates its lease", heldStopOnce && /Browser control changed/.test(staleReplacement.error ?? ""));
+    await browser.withBrowserView(abortReviewChat, () => browser.snapshot());
+    const stoppingAdapter = globalThis.__perryBrowserFrameControllers.get(abortReviewTab), attachOrder = [];
+    abortReviewTab.ws.send = data => {
+      const command = JSON.parse(data);
+      if (!command.sessionId && command.method === "Target.setAutoAttach") attachOrder.push(command.params.autoAttach);
+      abortReviewSend(data);
+    };
+    let concurrentReplacement;
+    try {
+      const stopped = browser.withBrowserView(abortReviewChat, () => stoppingAdapter.stop());
+      concurrentReplacement = await browser.withBrowserView(abortReviewChat, () => browser.snapshot()); await stopped;
+    } finally { abortReviewTab.ws.send = abortReviewSend; }
+    report.adapterReplacement = { attachOrder, error: concurrentReplacement.error, text: concurrentReplacement.text, replaced: globalThis.__perryBrowserFrameControllers.get(abortReviewTab) !== stoppingAdapter };
+    check("a concurrent adapter replacement waits for old native auto-attach shutdown", !concurrentReplacement.error && concurrentReplacement.text?.includes("Unpaused embedded document") && attachOrder.length === 2 && attachOrder[0] === false && attachOrder[1] === true && globalThis.__perryBrowserFrameControllers.get(abortReviewTab) !== stoppingAdapter);
+    const freshReplacement = await mcp(abortReviewChat, { action: "look" });
+    check("a fresh agent look succeeds after concurrent viewer replacement", !freshReplacement.error && freshReplacement.text?.includes("Unpaused embedded document"));
+    await close(abortReviewChat);
+    const chooseReviewChat = await fresh("frames-review-undispatched-choice");
+    await browser.useBrowserProfile(chooseReviewChat, "private", false);
+    browser.browserControl(chooseReviewChat).controller = "agent";
+    const chooseReviewPage = await open(chooseReviewChat, "/frames-review-choice");
+    const chooseReviewTab = browser.browserControl(chooseReviewChat).current, chooseTransport = chooseReviewTab.parent ?? chooseReviewTab;
+    const choiceRef = chooseReviewPage.elements.find(element => element.label === "Review choice").ref;
+    const choiceTarget = globalThis.__perryBrowserFrameControllers.get(chooseReviewTab).refs.get(choiceRef);
+    const choiceSession = choiceTarget.frame.session.sessionId, choiceSend = chooseTransport.ws.send.bind(chooseTransport.ws);
+    let choiceResolveDelayed = false, choiceMutationCommands = 0, choiceSwap;
+    chooseTransport.ws.send = data => {
+      const command = JSON.parse(data);
+      if (command.sessionId === choiceSession && command.method === "Runtime.callFunctionOn") choiceMutationCommands++;
+      if (!choiceResolveDelayed && command.sessionId === choiceSession && command.method === "DOM.resolveNode" && command.params.backendNodeId === choiceTarget.backendNodeId) {
+        choiceResolveDelayed = true;
+        const pending = chooseTransport.pending.get(command.id), deliver = pending.resolve;
+        pending.resolve = value => {
+          choiceSwap = (async () => {
+            await evaluate(chooseReviewChat, `document.getElementById('choice').src='${site}/frames-review-arrived'`);
+            await until(() => !chooseTransport.children?.has(choiceSession));
+            deliver(value);
+          })();
+          choiceSwap.catch(error => pending.reject(error));
+        };
+      }
+      choiceSend(data);
+    };
+    let undispatchedChoice;
+    try { undispatchedChoice = await mcp(chooseReviewChat, { action: "choose", identity: chooseReviewPage.identity, ref: choiceRef, option: "Second" }); await choiceSwap; }
+    finally { chooseTransport.ws.send = choiceSend; }
+    report.undispatchedChoice = { resolveDelayed: choiceResolveDelayed, mutationCommands: choiceMutationCommands, error: undispatchedChoice.error };
+    check("a renderer swap before choice dispatch is reported as an error", choiceResolveDelayed && choiceMutationCommands === 0 && Boolean(undispatchedChoice.error));
+    const normalChoicePage = await open(chooseReviewChat, "/frames-review-choice");
+    const normalChoice = await mcp(chooseReviewChat, { action: "choose", identity: normalChoicePage.identity, ref: normalChoicePage.elements.find(element => element.label === "Review choice").ref, option: "Second" });
+    check("an issued choice can navigate its frame into another renderer", !normalChoice.error && normalChoice.text?.includes("Review renderer replacement"));
+    const guardChoicePage = await open(chooseReviewChat, "/frames-review-choice?local");
+    const guardChoiceRef = guardChoicePage.elements.find(element => element.label === "Review choice").ref;
+    const guardTarget = globalThis.__perryBrowserFrameControllers.get(chooseReviewTab).refs.get(guardChoiceRef);
+    await evaluate(chooseReviewChat, "window.reviewChoiceHidden=false;addEventListener('message',e=>{if(e.data==='choice-hidden')window.reviewChoiceHidden=true});document.getElementById('choice').contentWindow.postMessage('hide-choice','*')");
+    await until(async () => await evaluate(chooseReviewChat, "window.reviewChoiceHidden"));
+    let guardObjectId, nativeGuardException = false, guardSwap;
+    chooseTransport.ws.send = data => {
+      const command = JSON.parse(data);
+      if ((command.sessionId ?? null) === (guardTarget.frame.session.sessionId ?? null)) {
+        if (command.method === "DOM.resolveNode" && command.params.backendNodeId === guardTarget.backendNodeId) {
+          const pending = chooseTransport.pending.get(command.id), deliver = pending.resolve;
+          pending.resolve = value => { guardObjectId = value.object.objectId; deliver(value); };
+        }
+        if (guardObjectId && command.method === "Runtime.callFunctionOn" && command.params.objectId === guardObjectId) {
+          const pending = chooseTransport.pending.get(command.id), deliver = pending.resolve;
+          pending.resolve = value => {
+            nativeGuardException = Boolean(value.exceptionDetails);
+            guardSwap = (async () => {
+              await evaluate(chooseReviewChat, `document.getElementById('choice').src='http://localhost:${service.address().port}/frames-review-arrived'`);
+              await until(() => globalThis.__perryBrowserFrameControllers.get(chooseReviewTab).swaps.has(guardTarget.frame.id));
+              deliver(value);
+            })();
+            guardSwap.catch(error => pending.reject(error));
+          };
+        }
+      }
+      choiceSend(data);
+    };
+    let guardedChoice;
+    try { guardedChoice = await mcp(chooseReviewChat, { action: "choose", identity: guardChoicePage.identity, ref: guardChoiceRef, option: "Second" }); await guardSwap; }
+    finally { chooseTransport.ws.send = choiceSend; }
+    report.nativeChoiceGuard = { nativeException: nativeGuardException, error: guardedChoice.error };
+    check("a known renderer guard exception cannot become success after a concurrent frame swap", nativeGuardException && Boolean(guardedChoice.error));
+    await close(chooseReviewChat);
     const beforeReimport = await open(frameChat, "/frames"), liveTabBeforeReimport = browser.browserControl(frameChat).current;
     const transportBeforeReimport = liveTabBeforeReimport.parent ?? liveTabBeforeReimport;
     const routesBeforeReimport = transportBeforeReimport.children?.size ?? 0;

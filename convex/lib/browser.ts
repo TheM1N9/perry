@@ -96,7 +96,7 @@ const profileNames = () => {
 export function browserProfiles(scope: string) {
   const names = { personal: "Personal", ...profileNames() };
   const promoted = Object.values(profileLocations()).includes(createHash("sha256").update(scope).digest("hex"));
-  return [...(promoted ? [] : [{ id: "private", name: "This chat only", inUse: false }]), ...Object.entries(names).filter(([id]) => /^(personal|[a-f0-9-]{36})$/.test(id)).map(([id, name]) => ({ id, name, inUse: [...states.__perryBrowsers!.values()].some(state => state.scope !== scope && browserProfileId(state.scope) === id && Boolean(state.promise || state.current)) }))];
+  return [...(promoted ? [] : [{ id: "private", name: "This chat only", inUse: false }]), ...Object.entries(names).filter(([id]) => /^(personal|[a-f0-9-]{36})$/.test(id)).map(([id, name]) => ({ id, name, inUse: [...states.__perryBrowsers!.values()].some(state => state.source === "perry" && state.scope !== scope && browserProfileId(state.scope) === id && Boolean(state.promise || state.current)) }))];
 }
 export function createBrowserProfile(name: string) {
   const names = profileNames();
@@ -131,7 +131,7 @@ export async function useBrowserProfile(scope: string, id: string, transfer: boo
   if ([source, destination].some(path => profileTransfers.has(path) || closingProfiles.has(path))) throw new Error("A browser profile is still closing or moving. Try again shortly.");
   profileTransfers.add(source); profileTransfers.add(destination);
   try {
-    const affected = [...states.__perryBrowsers!.values()].filter(state => (state.scope === scope || profileDirectory(state.scope) === destination) && Boolean(state.promise || state.current));
+    const affected = [...states.__perryBrowsers!.values()].filter(state => (state.scope === scope || (state.source === "perry" && profileDirectory(state.scope) === destination)) && Boolean(state.promise || state.current));
     if (affected.some(state => state.busy || state.ownerBusy)) throw new Error("Another browser action is still running. Wait for it to finish.");
     if (!transfer && affected.some(state => state.scope !== scope)) throw new Error("This profile is open in another chat. Use it here to transfer its browser.");
     for (const state of affected) {
@@ -384,7 +384,8 @@ async function prepareTab(tab: Tab, state: Control) {
       void withBrowserView(state.scope, async () => {
         if (state.connections.get(tab.targetId) !== tab || state.ownerBusy) return;
         const visible = await evaluate<boolean>(tab, 'document.visibilityState === "visible"');
-        if (!visible || state.current === tab) return;
+        checkLease();
+        if (!visible || state.current === tab || state.ownerBusy || state.connections.get(tab.targetId) !== tab) return;
         if (state.current?.idle) clearTimeout(state.current.idle);
         state.current = tab;
         state.controller = "owner"; state.private = true; state.epoch++; state.revision++;
@@ -453,9 +454,9 @@ export function hostWatch(listener: (method: string, params: any) => void): { ta
   return { tabId: current.targetId, send: (method, params = {}) => send(current, method, params), stop: () => { current.listeners.delete(listener); } };
 }
 
-function setBrowserFocus(scope: string, open: Tab, enabled: boolean, signal?: AbortSignal) {
+function setBrowserFocus(scope: string, open: Tab, enabled: boolean) {
   const pending = (open.focusPending ?? Promise.resolve()).catch(() => {}).then(() => withBrowserView(scope, async () => {
-    await send(open, "Emulation.setFocusEmulationEnabled", { enabled }, AbortSignal.any([AbortSignal.timeout(1_000), ...(signal ? [signal] : [])]));
+    await send(open, "Emulation.setFocusEmulationEnabled", { enabled }, AbortSignal.timeout(1_000));
   }));
   open.focusPending = pending;
   void pending.finally(() => { if (open.focusPending === pending) open.focusPending = undefined; }).catch(() => {});
@@ -477,11 +478,18 @@ export async function retainBrowserFocus(): Promise<() => Promise<void>> {
       saveBrowserControl(scope);
     }
   };
+  let abort: () => void = () => {};
   try {
-    if (open.focusHolds === 1) await setBrowserFocus(scope, open, true, signal);
-    else await open.focusPending;
+    signal?.throwIfAborted();
+    const enabled = open.focusHolds === 1 ? setBrowserFocus(scope, open, true) : open.focusPending;
+    if (signal) await Promise.race([enabled, new Promise<never>((_, reject) => {
+      abort = () => reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+    })]);
+    else await enabled;
     signal?.throwIfAborted();
   } catch (error) { await release(); throw error; }
+  finally { signal?.removeEventListener("abort", abort); }
   let released = false;
   return async () => { if (!released) { released = true; await release(); } };
 }
@@ -555,7 +563,7 @@ async function connect(url: string, chrome = false): Promise<Session> {
   return session;
 }
 
-function send(tab: Session, method: string, params: object = {}, signal = context.getStore()?.signal): Promise<any> {
+function send(tab: Session, method: string, params: object = {}, signal = context.getStore()?.signal, onSent?: () => void): Promise<any> {
   if (method === "Storage.getCookies" && control().source === "chrome") method = "Network.getCookies";
   return new Promise((resolve, reject) => {
     try { checkLease(); signal?.throwIfAborted(); } catch (error) { reject(error); return; }
@@ -572,7 +580,7 @@ function send(tab: Session, method: string, params: object = {}, signal = contex
     const timer = setTimeout(() => finish(new Error("Browser command timed out. Refresh the view.")), 30_000);
     transport.pending.set(id, { resolve: value => finish(undefined, value), reject: error => finish(error) });
     signal?.addEventListener("abort", abort, { once: true });
-    try { transport.ws.send(JSON.stringify({ id, method, params, ...(tab.sessionId ? { sessionId: tab.sessionId } : {}) })); }
+    try { transport.ws.send(JSON.stringify({ id, method, params, ...(tab.sessionId ? { sessionId: tab.sessionId } : {}) })); onSent?.(); }
     catch (error) { finish(error); }
   });
 }
@@ -753,8 +761,9 @@ async function settle<T>(open: Tab, action: () => Promise<T>, maxMs = 15_000): P
   const tree = z.object({ frameTree: z.object({ frame: z.object({ id: z.string() }) }) }).parse(await send(open, "Page.getFrameTree"));
   const mainFrameId = tree.frameTree.frame.id;
   let loading = false, actionLoading = false, acted = false, lifecycle = 0;
-  let navigated = false, actionFinishedAt = 0;
+  let navigated = false, navigationScope = false, actionFinishedAt = 0;
   let actionFrame: { sessionId?: string | null; frameId?: string; ancestors?: string[] } | undefined;
+  const relevant = (frameId?: string) => !actionFrame || navigationScope || frameId === mainFrameId || frameId === actionFrame.frameId || Boolean(frameId && actionFrame.ancestors?.includes(frameId));
   const requests = new Map<string, { sessionId?: string | null; frameId?: string }>();
   const unobservedFrames = new Set<string>();
   let quiet: ReturnType<typeof setTimeout> | undefined;
@@ -768,7 +777,7 @@ async function settle<T>(open: Tab, action: () => Promise<T>, maxMs = 15_000): P
   const listener = (method: string, params: { frameId?: string; targetId?: string; sessionId?: string | null; ancestors?: string[]; reason?: string; type?: string; requestId?: string; response?: { mimeType?: string } }) => {
     switch (method) {
       case "Page.frameStartedLoading":
-        if (params.frameId === mainFrameId) { loading = true; lifecycle++; }
+        if (params.frameId === mainFrameId) { loading = true; navigationScope = true; lifecycle++; }
         else if (params.frameId === actionFrame?.frameId) actionLoading = true;
         else return;
         navigated = true; break;
@@ -781,7 +790,10 @@ async function settle<T>(open: Tab, action: () => Promise<T>, maxMs = 15_000): P
       case "Target.detachedFromTarget":
         if (params.targetId === open.targetId || (open.sessionId && params.sessionId === open.sessionId)) fail(new Error("The browser tab closed. Open a tab before continuing."));
         return;
-      case "Perry.frameAction": actionFrame = params; return;
+      case "Perry.frameAction":
+        actionFrame = params;
+        for (const [id, request] of requests) if (!relevant(request.frameId)) requests.delete(id);
+        break;
       case "Perry.frameUnobserved":
         if (!params.frameId) return;
         if (unobservedFrames.size < 256) unobservedFrames.add(params.frameId);
@@ -796,8 +808,8 @@ async function settle<T>(open: Tab, action: () => Promise<T>, maxMs = 15_000): P
         for (const [id, request] of requests) if (params.frameId ? request.frameId === params.frameId : params.sessionId && request.sessionId === params.sessionId) requests.delete(id);
         break;
       case "Network.requestWillBeSent":
-        if (!params.requestId || (params.frameId && unobservedFrames.has(params.frameId)) || !["Document", "Script", "XHR", "Fetch"].includes(params.type ?? "") || (!requests.has(params.requestId) && requests.size >= 256)) return;
-        requests.set(params.requestId, { sessionId: params.sessionId ?? open.sessionId, frameId: params.frameId }); break;
+        if (!params.requestId || (params.frameId && unobservedFrames.has(params.frameId)) || !["Document", "Script", "XHR", "Fetch"].includes(params.type ?? "") || (!requests.has(params.requestId) && (!relevant(params.frameId) || requests.size >= 256))) return;
+        requests.set(params.requestId, { sessionId: params.sessionId ?? open.sessionId, frameId: params.frameId && relevant(params.frameId) ? params.frameId : requests.get(params.requestId)?.frameId }); break;
       case "Network.responseReceived":
         if (params.response?.mimeType !== "text/event-stream" || !params.requestId || !requests.delete(params.requestId)) return;
         break;
@@ -872,7 +884,7 @@ type FrameController = {
   children: Map<string, { session: Session; parent: Session; frameId?: string }>;
   swaps: Set<string>;
   unobserved: Map<string, { url: string; parentId?: string }>; failure?: Error;
-  pending: Set<Promise<void>>; stopped: boolean; stop: () => void;
+  pending: Set<Promise<void>>; stopped: boolean; stop: () => Promise<void>;
 };
 const frameState = globalThis as typeof globalThis & {
   __perryBrowserFrameControllers?: WeakMap<Tab, FrameController>;
@@ -883,14 +895,17 @@ const frameSignals = frameState.__perryBrowserFrameSignals ??= new WeakMap<Sessi
 const FRAME_LIMIT = 32;
 const FRAME_METADATA_LIMIT = 64;
 
-function frameCommand(session: Session, method: string, params: object = {}): Promise<any> {
+function frameCommand(session: Session, method: string, params: object = {}, onSent?: () => void): Promise<any> {
   const lifetime = frameSignals.get(session)?.signal, signal = context.getStore()?.signal;
-  return send(session, method, params, lifetime && signal ? AbortSignal.any([lifetime, signal]) : lifetime ?? signal);
+  return send(session, method, params, lifetime && signal ? AbortSignal.any([lifetime, signal]) : lifetime ?? signal, onSent);
 }
 
 async function frameController(current: Tab): Promise<FrameController> {
   const existing = frameControllers.get(current);
-  if (existing) { await existing.ready; return existing; }
+  if (existing) {
+    if (existing.stopped) { await existing.stop(); return frameController(current); }
+    await existing.ready; return existing;
+  }
   const state = control(), transport = current.parent ?? current;
   const watches = new Map<Session, (method: string, params: any) => void>();
   const paused = new Set<Session>();
@@ -902,7 +917,7 @@ async function frameController(current: Tab): Promise<FrameController> {
     await resume(session);
     await withBrowserView(state.scope, () => send(transport, "Target.detachFromTarget", { sessionId: id }, AbortSignal.timeout(1000))).catch(() => {});
   };
-  const controller: FrameController = { ready: Promise.resolve(), refs: new Map(), secrets: new Set(), children: new Map(), swaps: new Set(), unobserved: new Map(), pending: new Set(), stopped: false, stop: () => {} };
+  const controller: FrameController = { ready: Promise.resolve(), refs: new Map(), secrets: new Set(), children: new Map(), swaps: new Set(), unobserved: new Map(), pending: new Set(), stopped: false, stop: async () => {} };
   frameControllers.set(current, controller);
   const unobserved = (frameId: string, url: string, parentId?: string) => {
     if (controller.unobserved.size >= 256) controller.unobserved.delete(controller.unobserved.keys().next().value!);
@@ -992,27 +1007,34 @@ async function frameController(current: Tab): Promise<FrameController> {
     } finally { await resume(session); }
   };
   const rootListener = (method: string, params: any) => { if (method === "Target.detachedFromTarget" && params.sessionId === current.sessionId) controller.stop(); };
+  let stopping: Promise<void> | undefined;
   controller.stop = () => {
-    if (controller.stopped) return;
+    if (stopping) return stopping;
     controller.stopped = true; controller.refs.clear(); controller.secrets.clear(); controller.swaps.clear(); controller.unobserved.clear(); controller.failure = undefined;
-    for (const [id, child] of controller.children) void detach(id, child.session);
-    for (const session of paused) void resume(session);
-    for (const [session, listener] of watches) {
-      session.listeners.delete(listener);
-      frameSignals.get(session)?.abort(new Error("The browser page disconnected."));
-      frameSignals.delete(session);
-    }
-    watches.clear();
-    for (const [id, child] of controller.children) if (transport.children?.get(id) === child.session) transport.children.delete(id);
-    controller.children.clear(); controller.pending.clear();
-    transport.listeners.delete(rootListener);
-    current.ws.removeEventListener("close", controller.stop);
-    frameControllers.delete(current);
+    for (const session of watches.keys()) frameSignals.get(session)?.abort(new Error("The browser page disconnected."));
+    stopping = (async () => {
+      // Keep the attachment listener until Chrome acknowledges disabling the
+      // paused-child policy. A replacement adapter waits for this shutdown.
+      await withBrowserView(state.scope, () => send(current, "Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }, AbortSignal.timeout(1000))).catch(() => {});
+      await Promise.all([...controller.children].map(([id, child]) => detach(id, child.session)));
+      await Promise.all([...paused].map(resume));
+      while (controller.pending.size) await Promise.all([...controller.pending]);
+      for (const [session, listener] of watches) {
+        session.listeners.delete(listener); frameSignals.delete(session);
+      }
+      watches.clear();
+      for (const [id, child] of controller.children) if (transport.children?.get(id) === child.session) transport.children.delete(id);
+      controller.children.clear(); controller.pending.clear();
+      transport.listeners.delete(rootListener);
+      current.ws.removeEventListener("close", controller.stop);
+      if (frameControllers.get(current) === controller) frameControllers.delete(current);
+    })();
+    return stopping;
   };
   watch(current);
   if (current.parent) transport.listeners.add(rootListener);
   current.ws.addEventListener("close", controller.stop, { once: true });
-  controller.ready = prepare(current).catch(error => { controller.stop(); throw error; });
+  controller.ready = prepare(current).catch(async error => { await controller.stop(); throw error; });
   await controller.ready;
   return controller;
 }
@@ -1047,7 +1069,7 @@ async function frames(current: Tab): Promise<{ frames: Frame[]; omitted: number 
       const resolved = await frameCommand(parent.session, "DOM.resolveNode", { backendNodeId: owner.backendNodeId, executionContextId: parent.contextId });
       const objectId = String(resolved.object.objectId);
       try {
-        const visible = await frameCommand(parent.session, "Runtime.callFunctionOn", { objectId, functionDeclaration: "function() { const r=this.getBoundingClientRect(),s=getComputedStyle(this); return this.isConnected && r.width>0 && r.height>0 && s.display!=='none' && s.visibility!=='hidden' && Number(s.opacity)!==0; }", returnByValue: true });
+        const visible = await frameCommand(parent.session, "Runtime.callFunctionOn", { objectId, functionDeclaration: "function() { const r=this.getBoundingClientRect(); return this.isConnected && r.width>0 && r.height>0 && this.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}); }", returnByValue: true });
         if (!visible.result.value) continue;
       } finally { await releaseFrameObjects(parent.session, { objectId }); }
     }
@@ -1070,10 +1092,24 @@ async function releaseFrameObjects(session: Session, params: { objectId: string 
   await withBrowserView(control().scope, () => send(session, "objectId" in params ? "Runtime.releaseObject" : "Runtime.releaseObjectGroup", params, AbortSignal.timeout(1000))).catch(() => {});
 }
 
-function browserRedactor(values: string[]): (value: string) => string {
-  const secrets = [...new Set(values)].filter(Boolean).sort((left, right) => right.length - left.length);
-  const pattern = secrets.length ? new RegExp(secrets.map(value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g") : null;
-  return value => pattern ? value.replace(pattern, "[browser credential]") : value;
+function browserRedactor(values: string[]) {
+  const secrets = [...new Set(values.flatMap(value => [value, value.trim().replace(/\s+/g, " ")]))].filter(Boolean).sort((left, right) => right.length - left.length);
+  const pattern = secrets.length ? new RegExp(`(?=(${secrets.map(value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")}))`, "g") : null;
+  // Look ahead far enough to match a credential crossing the source boundary.
+  // Earlier replacements must not pull that extra raw tail into the output.
+  const lookahead = secrets.reduce((maximum, value) => Math.max(maximum, value.length - 1), 0);
+  const scrub = (value: string, sourceLimit = value.length) => {
+    let output = "", from = 0;
+    if (pattern) for (const match of value.matchAll(pattern)) {
+      if (match.index >= sourceLimit) break;
+      const end = match.index + match[1].length;
+      if (match.index < from) { from = Math.max(from, end); continue; }
+      output += value.slice(from, match.index) + "[browser credential]";
+      from = end;
+    }
+    return output + value.slice(from, Math.max(from, sourceLimit));
+  };
+  return { scrub, lookahead };
 }
 
 async function browserCookieValues(current: Tab, observed: Frame[]): Promise<string[]> {
@@ -1087,7 +1123,9 @@ async function browserCookieValues(current: Tab, observed: Frame[]): Promise<str
   return (await Promise.all([...urls].map(async ([session, addresses]) => parse(await frameCommand(session, "Network.getCookies", { urls: [...addresses] }))))).flat();
 }
 
-async function frameElement<T>(current: Tab, ref: number, body: string, args: unknown[] = []): Promise<T> {
+class ElementActionError extends Error {}
+
+async function frameElement<T>(current: Tab, ref: number, body: string, args: unknown[] = [], onSent?: () => void): Promise<T> {
   const controller = await frameController(current), target = controller.refs.get(ref);
   if (!target) throw new Error(`There is no element ${ref} on this page any more; look again for current numbers.`);
   const resolved = await frameCommand(target.frame.session, "DOM.resolveNode", { backendNodeId: target.backendNodeId, executionContextId: target.frame.contextId });
@@ -1098,8 +1136,8 @@ async function frameElement<T>(current: Tab, ref: number, body: string, args: un
       objectId,
       functionDeclaration: `function(expected, ...args) { const el = this; if (!el.isConnected || el.ownerDocument.location.href !== expected || !el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) throw new Error('The element document changed'); ${body} }`,
       arguments: [{ value: target.url }, ...args.map(value => ({ value }))], returnByValue: true, awaitPromise: true,
-    });
-    if (result.exceptionDetails) throw new Error("The element or its embedded page changed. Look again before acting.");
+    }, onSent);
+    if (result.exceptionDetails) throw new ElementActionError("The element or its embedded page changed. Look again before acting.");
     checkLease();
     return result.result.value as T;
   } finally { await releaseFrameObjects(target.frame.session, { objectId }); }
@@ -1130,18 +1168,17 @@ export async function verification(ref?: number): Promise<BrowserVerification | 
   return result;
 }
 
-const SNAPSHOT = `(() => {
+const snapshotScript = (lookahead: number) => `(() => {
   ${BROWSER_ROOTS}
   const found = queryAll('a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [role=option], [contenteditable=true]').filter(visible).slice(0, ${ELEMENTS_CAP});
   const elements = found.map((el, index) => {
     const tag = el.tagName.toLowerCase();
     const type = (el.getAttribute("type") || "").toLowerCase();
-    const label = (el.getAttribute("aria-label") || (el.labels && el.labels[0] && el.labels[0].innerText) || (type === "password" ? "" : el.value) || el.innerText || el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("name") || el.getAttribute("alt") || "").trim().replace(/\\s+/g, " ").slice(0, 80);
+    const label = (el.getAttribute("aria-label") || (el.labels && el.labels[0] && el.labels[0].innerText) || (type === "password" ? "" : el.value) || el.innerText || el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("name") || el.getAttribute("alt") || "").slice(0, ${80 + lookahead});
     const kind = tag === "a" ? "link" : tag === "input" ? (["submit", "button", "reset"].includes(type) ? "button" : type === "checkbox" || type === "radio" ? type : (type || "text") + " box") : tag === "textarea" ? "text box" : tag === "select" ? "choice" : el.getAttribute("role") || tag;
-    return { ref: index + 1, kind, label, ...(tag === "a" ? { href: el.href.slice(0, 200) } : {}) };
+    return { ref: index + 1, kind, label, ...(tag === "a" ? { href: el.href.slice(0, ${200 + lookahead}) } : {}) };
   });
-  const text = pageText.replace(/\\n{3,}/g, "\\n\\n");
-  return { snapshot: { url: location.href, title: document.title, text: text.slice(0, ${TEXT_CAP}), elements, verification: ${VERIFICATION} }, nodes: found };
+  return { snapshot: { url: location.href, title: document.title.slice(0, ${200 + lookahead}), text: pageText.slice(0, ${TEXT_CAP + lookahead}), elements, verification: ${VERIFICATION} }, nodes: found };
 })()`;
 
 export async function snapshot(): Promise<Snapshot> {
@@ -1150,20 +1187,24 @@ export async function snapshot(): Promise<Snapshot> {
   const controller = await frameController(current);
   controller.refs.clear();
   const { frames: observed, omitted } = await frames(current), revision = state.revision;
+  const cookies = await browserCookieValues(current, observed);
+  const passwords = state.source === "perry" ? await (await import("../../server/browser-import-native")).ownPasswordValues(profileDirectory(state.scope)) : [];
+  const { scrub, lookahead } = browserRedactor([...cookies, ...passwords, ...controller.secrets]);
   const references = new Map<number, FrameRef>(), elements: Element[] = [], text: string[] = [];
   let result: Snapshot | undefined;
   for (const frame of observed) {
     if (!readableFrame(frame)) continue;
     const objectGroup = "perry-snapshot";
     try {
-      const remote = await frameEvaluate<{ objectId: string }>(frame, SNAPSHOT, false, objectGroup);
+      const remote = await frameEvaluate<{ objectId: string }>(frame, snapshotScript(lookahead), false, objectGroup);
       const properties = await frameCommand(frame.session, "Runtime.getProperties", { objectId: remote.objectId, ownProperties: true });
       const dataId = properties.result.find((property: any) => property.name === "snapshot")?.value?.objectId;
       const nodesId = properties.result.find((property: any) => property.name === "nodes")?.value?.objectId;
       const data = await frameCommand(frame.session, "Runtime.callFunctionOn", { objectId: dataId, functionDeclaration: "function() { return this; }", returnByValue: true });
       const part = data.result.value as Snapshot;
       result ??= { ...part, elements: [], frames: observed.map(item => ({ id: item.id, url: item.url, available: readableFrame(item) })) };
-      text.push(frame.parentId ? `[Frame ${frame.id}]\n${part.text}` : part.text);
+      const safeText = scrub(part.text, TEXT_CAP).replace(/\n{3,}/g, "\n\n").slice(0, TEXT_CAP);
+      text.push(frame.parentId ? `[Frame ${frame.id}]\n${safeText}` : safeText);
       if (part.verification && (!result.verification || part.verification.state === "failed" || result.verification.state === "checking")) result.verification = part.verification;
       const nodes = await frameCommand(frame.session, "Runtime.getProperties", { objectId: nodesId, ownProperties: true });
       const entries = nodes.result.filter((property: any) => Number.isInteger(Number(property.name)) && Number(property.name) >= 0 && part.elements[Number(property.name)]).slice(0, ELEMENTS_CAP - elements.length);
@@ -1180,10 +1221,6 @@ export async function snapshot(): Promise<Snapshot> {
   }
   if (!result) throw new Error("The browser has no readable page. Refresh the view.");
   result.text = text.join("\n\n").slice(0, TEXT_CAP); result.elements = elements;
-  // A hostile page can echo cookies into text. Redact all cookie values before a model/trace sees them.
-  const cookies = await browserCookieValues(current, observed);
-  const passwords = control().source === "perry" ? await (await import("../../server/browser-import-native")).ownPasswordValues(profileDirectory(control().scope)) : [];
-  const scrub = browserRedactor([...cookies, ...passwords, ...controller.secrets]);
   checkLease();
   if (state.current !== current || state.revision !== revision) throw new Error("The browser page changed. Look again before acting.");
   // Numbered refs belong to this observation, including when the URL did not change.
@@ -1192,13 +1229,14 @@ export async function snapshot(): Promise<Snapshot> {
   if (lease) lease.revision = state.revision;
   controller.refs = references;
   controller.swaps.clear();
+  const publicUrl = scrub(result.url, 4096);
   return {
-    source: state.source, identity: identity() ?? undefined, url: scrub(result.url).slice(0, 4096), ...(scrub(result.url).length > 4096 ? { urlTruncated: true } : {}), title: scrub(result.title).slice(0, 200),
+    source: state.source, identity: identity() ?? undefined, url: publicUrl.slice(0, 4096), ...(result.url.length > 4096 || publicUrl.length > 4096 ? { urlTruncated: true } : {}), title: scrub(result.title, 200).slice(0, 200),
     ...(result.verification ? { verification: result.verification } : {}),
-    frames: result.frames?.map(frame => ({ ...frame, url: scrub(frame.url).slice(0, Math.floor(4096 / observed.length)), ...(scrub(frame.url).length > Math.floor(4096 / observed.length) ? { urlTruncated: true } : {}) })),
+    frames: result.frames?.map(frame => { const limit = Math.floor(4096 / observed.length), url = scrub(frame.url, limit); return { ...frame, url: url.slice(0, limit), ...(frame.url.length > limit || url.length > limit ? { urlTruncated: true } : {}) }; }),
     ...(omitted ? { omittedFrames: omitted } : {}),
-    elements: result.elements.map(element => ({ ...element, label: scrub(element.label).slice(0, 80), ...(element.href ? { href: scrub(element.href).slice(0, 200) } : {}) })),
-    text: scrub(result.text).slice(0, TEXT_CAP),
+    elements: result.elements.map(element => ({ ...element, label: scrub(element.label, 80).trim().replace(/\s+/g, " ").slice(0, 80), ...(element.href ? { href: scrub(element.href, 200).slice(0, 200) } : {}) })),
+    text: result.text.slice(0, TEXT_CAP),
   };
 }
 
@@ -1218,24 +1256,25 @@ type Description = { kind: string; label: string; url: string; origin: string; f
 
 export async function describe(ref: number): Promise<Description> {
   const current = await tab(), controller = await frameController(current);
+  const cookies = await browserCookieValues(current, [...new Set([...controller.refs.values()].map(reference => reference.frame))]);
+  const passwords = control().source === "perry" ? await (await import("../../server/browser-import-native")).ownPasswordValues(profileDirectory(control().scope)) : [];
+  const { scrub, lookahead } = browserRedactor([...cookies, ...passwords, ...controller.secrets]);
   const found = await frameElement<Omit<Description, "frameId">>(current, ref, `
     const form = el.form || el.closest("form");
     const button = form && form.querySelector('button[type=submit], input[type=submit], button:not([type])');
     const type = (el.getAttribute("type") || "").toLowerCase();
     return {
       kind: el.tagName.toLowerCase(), url: el.ownerDocument.location.href, origin: el.ownerDocument.location.origin,
-      label: (el.getAttribute("aria-label") || el.labels?.[0]?.innerText || el.innerText || (type === "password" ? "" : el.value) || el.getAttribute("title") || el.getAttribute("name") || "").trim().replace(/\\s+/g, " ").slice(0, 120),
-      submitLabel: button ? (button.innerText || button.value || button.getAttribute("aria-label") || "").trim().slice(0, 80) : undefined,
+      label: (el.getAttribute("aria-label") || el.labels?.[0]?.innerText || el.innerText || (type === "password" ? "" : el.value) || el.getAttribute("title") || el.getAttribute("name") || "").slice(0, ${80 + lookahead}),
+      submitLabel: button ? (button.innerText || button.value || button.getAttribute("aria-label") || "").slice(0, ${80 + lookahead}) : undefined,
       search: type === "search" || Boolean(el.closest("[role=search]")) || /^(q|query|search|s)$/i.test(el.getAttribute("name") || ""),
       password: type === "password",
       submits: Boolean(form && ((el.tagName === "BUTTON" && el.type === "submit") || (el.tagName === "INPUT" && ["submit", "image"].includes(el.type)))),
     };
   `);
-  const cookies = await browserCookieValues(current, [...new Set([...controller.refs.values()].map(reference => reference.frame))]);
-  const scrub = browserRedactor([...cookies, ...controller.secrets]);
   const target = controller.refs.get(ref);
   if (!target) throw new Error("The embedded page changed. Look again before acting.");
-  return { ...found, frameId: target.frame.id, label: scrub(found.label).slice(0, 80), url: scrub(found.url).slice(0, 4096), ...(found.submitLabel ? { submitLabel: scrub(found.submitLabel).slice(0, 80) } : {}) };
+  return { ...found, frameId: target.frame.id, label: scrub(found.label, 80).trim().replace(/\s+/g, " ").slice(0, 80), url: scrub(found.url, 4096).slice(0, 4096), ...(found.submitLabel ? { submitLabel: scrub(found.submitLabel, 80).trim().slice(0, 80) } : {}) };
 }
 
 async function frameAction(current: Tab, ref: number): Promise<FrameRef> {
@@ -1250,13 +1289,14 @@ async function frameAction(current: Tab, ref: number): Promise<FrameRef> {
   return target;
 }
 
-async function frameMutation<T>(current: Tab, target: FrameRef, action: () => Promise<T>): Promise<T | undefined> {
+async function frameMutation<T>(current: Tab, target: FrameRef, action: (issued: () => void) => Promise<T>): Promise<T | undefined> {
   const controller = await frameController(current);
   if (controller.swaps.has(target.frame.id)) throw new Error("The embedded page changed. Look again before acting.");
-  try { return await action(); }
+  let issued = false;
+  try { return await action(() => { issued = true; }); }
   catch (error) {
     checkLease();
-    if (!controller.swaps.has(target.frame.id)) throw error;
+    if (error instanceof ElementActionError || !issued || !controller.swaps.has(target.frame.id)) throw error;
     // A navigation can retire the renderer before the input command replies.
     // Its replacement document is observed after the action waiter completes.
     return undefined;
@@ -1275,9 +1315,9 @@ export async function click(ref: number): Promise<Snapshot> {
     if (!quad) throw new Error("That element is no longer visible. Look again before acting.");
     const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4, y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4;
     await frameElement(current, ref, "return true;");
-    await frameMutation(current, target, async () => {
+    await frameMutation(current, target, async issued => {
       for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
-        await frameCommand(target.frame.session, "Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: type === "mouseMoved" ? 0 : 1 });
+        await frameCommand(target.frame.session, "Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: type === "mouseMoved" ? 0 : 1 }, type === "mouseMoved" ? undefined : issued);
       }
     });
   });
@@ -1307,8 +1347,8 @@ export async function type(ref: number, text: string, submit: boolean): Promise<
     const target = await frameAction(current, ref);
     await focus(current, ref);
     await frameElement(current, ref, "return true;");
-    await frameMutation(current, target, async () => {
-      await frameCommand(target.frame.session, "Input.insertText", { text });
+    await frameMutation(current, target, async issued => {
+      await frameCommand(target.frame.session, "Input.insertText", { text }, issued);
       if (submit) await enter(target.frame.session);
     });
   });
@@ -1320,7 +1360,7 @@ export async function choose(ref: number, option: string): Promise<Snapshot> {
   const current = await tab();
   const picked = await settle(current, async () => {
     const target = await frameAction(current, ref);
-    return await frameMutation(current, target, () => frameElement<string | null>(current, ref, `
+    return await frameMutation(current, target, issued => frameElement<string | null>(current, ref, `
       if (el.tagName !== "SELECT") return null;
       const wanted = args[0].toLowerCase();
       const match = [...el.options].find(o => o.text.trim().toLowerCase() === wanted || o.value.toLowerCase() === wanted) || [...el.options].find(o => o.text.toLowerCase().includes(wanted));
@@ -1329,7 +1369,7 @@ export async function choose(ref: number, option: string): Promise<Snapshot> {
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
       return match.text;
-    `, [option]));
+    `, [option], issued));
   });
   if (picked === null) throw new Error(`Element ${ref} is not a choice with an option "${option}".`);
   return await snapshot();
@@ -1352,7 +1392,7 @@ export async function signIn(login: { username?: string; value: string; url?: st
   controller.secrets.add(login.value);
   await settle(current, async () => {
     const target = await frameAction(current, passwordRef);
-    const fill = async (ref: number, value: string, password = false) => frameElement(current, ref, `
+    const fill = async (ref: number, value: string, password: boolean, issued: () => void) => frameElement(current, ref, `
       if (!(el instanceof HTMLInputElement)) throw new Error('A saved login needs an input');
       if ((el.type === 'password') !== args[1]) throw new Error('The login field changed');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -1360,10 +1400,10 @@ export async function signIn(login: { username?: string; value: string; url?: st
       el.dispatchEvent(new Event('input', {bubbles:true}));
       el.dispatchEvent(new Event('change', {bubbles:true}));
       return true;
-    `, [value, password]);
-    await frameMutation(current, target, async () => {
-      if (usernameRef !== undefined && login.username) await fill(usernameRef, login.username);
-      await fill(passwordRef, login.value, true);
+    `, [value, password], issued);
+    await frameMutation(current, target, async issued => {
+      if (usernameRef !== undefined && login.username) await fill(usernameRef, login.username, false, issued);
+      await fill(passwordRef, login.value, true, issued);
       if (submit) await enter(target.frame.session);
     });
   });
