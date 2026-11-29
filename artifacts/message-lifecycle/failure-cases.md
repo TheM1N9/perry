@@ -22,6 +22,10 @@ Recorded before implementation and the E2E harness.
   Stop during new-chat creation or upload can submit the cancelled message.
 - Navigating to another chat or project displays its predecessor's local stage,
   or an in-flight upload retains blob previews after failure/unmount.
+- A stored correlation/attachment marker reaches the native engine as owner
+  text, breaking exact input or exposing internal bookkeeping. Initial turns,
+  live steering, rejected-steer fallback and reset continuations must strip
+  only the terminal marker while retaining stored keys and attached files.
 
 Verify the real production dashboard and authenticated Runtime mutations using
 an isolated database and a synthetic runner. No paid engine is launched. Record

@@ -434,13 +434,14 @@ jobs:
           Set-Content -LiteralPath (Join-Path $taskBrowserTools 'package.json') -Value '{"private":true,"type":"module"}'
           pnpm --dir $taskBrowserTools add --ignore-scripts --save-exact playwright@1.62.1
       - name: Verify task execution display and owner controls
+        id: task_presence_browser
         if: runner.os == 'Windows'
         run: pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/task-presence/browser.ts "${{ runner.temp }}/task-presence-browser"
         env:
           PERRY_E2E_DIR: ${{ runner.temp }}
           PERRY_E2E_PLAYWRIGHT: ${{ runner.temp }}/task-presence-browser-tools/node_modules/playwright/index.mjs
           PERRY_E2E_BROWSER: C:/Program Files/Google/Chrome/Application/chrome.exe
-      - if: always() && runner.os == 'Windows'
+      - if: always() && runner.os == 'Windows' && steps.task_presence_browser.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           retention-days: 14

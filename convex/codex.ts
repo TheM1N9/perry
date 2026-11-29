@@ -36,6 +36,8 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { isInteractiveInput } from "../lib/interactive";
 import { citedMemories } from "../lib/reply-text";
 
+const ATTACHMENTS_MARKER = /\s*<!-- attachments:[^>]+ -->\s*$/;
+
 // --- For runners from before engines ------------------------------------------
 // A computer connected with `pnpm run connect` may run an older runner than
 // this server. These are the calls it makes, kept working on engines.ts.
@@ -491,7 +493,7 @@ export const pendingSteers = query({
       seen.add(steer.turnId);
       const preparing = await ctx.db.query("codexTurns").withIndex("by_conversation_status", q => q.eq("conversationId", steer.conversationId).eq("status", "queued")).collect();
       if (preparing.some(turn => turn.preparing && turn.steerTarget === steer.turnId && queuePosition(turn) < steer.createdAt)) continue;
-      ready.push({ _id: steer._id, turnId: steer.turnId, prompt: steer.prompt, attachments: steer.attachments });
+      ready.push({ _id: steer._id, turnId: steer.turnId, prompt: steer.prompt.replace(ATTACHMENTS_MARKER, ""), attachments: steer.attachments });
     }
     return ready;
   },
@@ -651,12 +653,13 @@ export const claimTurn = mutation({
     if (!job.hidden && !job.reactionEvent && !job.checkpoint && !job.flush && !job.guest && !job.webReaction) {
       await ctx.runMutation(internal.reactions.reactWeb, { turnId: job._id, emoji: "👀" });
     }
+    const prompt = job.prompt.replace(ATTACHMENTS_MARKER, "");
     return {
       ...job,
+      prompt: job.resetResumes ? `Continue the previous request after the usage reset. Use the recorded progress and do not repeat completed actions.\n\nOriginal owner request:\n${prompt}` : prompt,
       mcpGrant,
       ...(conversation.projectId ? { projectId: conversation.projectId, cwd: project?.workspace?.path } : {}),
       history: job.history ?? (resumeCursor ? undefined : await historyOf(ctx, conversation)),
-      ...(job.resetResumes ? { prompt: `Continue the previous request after the usage reset. Use the recorded progress and do not repeat completed actions.\n\nOriginal owner request:\n${job.prompt}` } : {}),
       engine,
       // Older runners already honor guest lockdown; keep native tools disabled even before they understand preparation.
       // MCP owner/guest context is resolved separately from the persisted turn and conversation.

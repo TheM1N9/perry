@@ -68,10 +68,23 @@ try {
   const keyedB = await send(keyedChat, "Identical keyed text", { requestId: "keyed-b", messageKey: "keyed-b" });
   const keyedMessages = () => call("dashboard:getChatMessages", { key, id: keyedChat, paginationOpts: { cursor: null, numItems: 50 } });
   check("text-only sends retain distinct existing message keys", (await keyedMessages()).page.filter((message: any) => message.text === "Identical keyed text").map((message: any) => message.attachmentKey).sort().join(",") === "keyed-a,keyed-b");
-  const keyedTurnA = await prepare(keyedA); await call("codex:claimTurn", { token, id: keyedTurnA }); await finish(keyedTurnA);
+  const keyedTurnA = await prepare(keyedA);
+  const keyedClaim = await call("codex:claimTurn", { token, id: keyedTurnA });
+  evidence.keyedClaim = keyedClaim.prompt;
+  check("runner receives exact owner text without its correlation marker", keyedClaim.prompt === "Identical keyed text" && String(db.get(keyedTurnA)?.prompt).includes("<!-- attachments: keyed-a -->"));
+  await finish(keyedTurnA);
   check("saving one identical message cannot consume the other preparation", (await keyedMessages()).page.filter((message: any) => message.role === "user" && message.text === "Identical keyed text").length === 2);
   check("saved history preserves a text-only message's correlation key", (await keyedMessages()).page.some((message: any) => !message.pending && message.attachmentKey === "keyed-a"));
-  const keyedTurnB = await prepare(keyedB); await call("codex:claimTurn", { token, id: keyedTurnB }); await finish(keyedTurnB);
+  const keyedTurnB = await prepare(keyedB);
+  await runtime.exclusive(() => db.patch(keyedTurnB, { resetResumes: true }));
+  const resetClaim = await call("codex:claimTurn", { token, id: keyedTurnB });
+  check("reset continuation excludes only the internal prompt marker", resetClaim.prompt.startsWith("Continue the previous request after the usage reset.") && resetClaim.prompt.endsWith("Original owner request:\nIdentical keyed text") && String(db.get(keyedTurnB)?.prompt).includes("<!-- attachments: keyed-b -->"));
+  await finish(keyedTurnB);
+  const literalChat = await chat(), literalText = "Keep <!-- attachments: example --> in the middle\nKeep these owner words";
+  const literalSend = await send(literalChat, literalText, { messageKey: "literal-marker" });
+  const literalTurn = await prepare(literalSend);
+  check("engine input preserves an owner's nonterminal marker example", (await call("codex:claimTurn", { token, id: literalTurn })).prompt === literalText);
+  await finish(literalTurn);
   const integrated = await chat();
   const integratedArgs = await send(integrated, "full scheduled preparation");
   await call("brain:handleTurn", integratedArgs);
@@ -120,6 +133,8 @@ try {
   const steer = db.get(steerId)!;
   check("follow-up targets the original running turn", steer.turnId === active && steer.status === "pending");
   check("steering preserves authenticated media delivery", (steer.attachments as any[])?.[0]?.url === `/api/runner/files/${attachment}`);
+  const deliveredSteer = (await call("codex:pendingSteers", { token })).find((item: any) => item._id === steerId);
+  check("native steering strips only metadata and retains its files", deliveredSteer?.prompt === "steer with image" && deliveredSteer.attachments[0]?.url === `/api/runner/files/${attachment}` && String(steer.prompt).includes("<!-- attachments: media-followup -->"));
   await call("codex:ackSteer", { token, id: steerId, applied: true });
   const queued = await send(steering, "explicitly queued", { mode: "queue" });
   const queuedTurn = await prepare(queued);
@@ -191,7 +206,7 @@ try {
 
   const fallbackChat = await chat();
   const fallbackActive = await start(fallbackChat, "fallback original");
-  const earlySteer = await send(fallbackChat, "earlier refused steer");
+  const earlySteer = await send(fallbackChat, "earlier refused steer", { messageKey: "fallback-key" });
   const earlySteerId = await prepare(earlySteer);
   const laterQueue = await send(fallbackChat, "later queued message", { mode: "queue" });
   const laterQueueId = await prepare(laterQueue);
@@ -200,6 +215,8 @@ try {
   check("refused steer keeps its acceptance order", Number(db.get(fallbackId)?.createdAt) < Number(db.get(laterQueueId)?.createdAt));
   await finish(fallbackActive);
   check("later queue cannot overtake steer fallback", await call("codex:claimTurn", { token, id: laterQueueId }) === null);
+  check("refused-steer fallback strips the engine prompt but keeps its stored key", (await call("codex:claimTurn", { token, id: fallbackId })).prompt === "earlier refused steer" && String(db.get(fallbackId)?.prompt).includes("<!-- attachments: fallback-key -->"));
+  await finish(fallbackId);
 
   const full = await chat();
   const reservations = [];

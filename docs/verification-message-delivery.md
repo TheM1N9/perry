@@ -50,9 +50,16 @@ device. In-flight rows use stable run IDs rather than changing list indexes.
   pass. Held transport/new-chat creation/uploads preserve optimistic words;
   rejection/cancellation restores the draft and files. A concurrent identical
   message cannot consume an uploading bubble. No uncaught browser exceptions.
-- Runtime admission-to-history lifecycle: **58/58**, including distinct
+- Runtime admission-to-history lifecycle: **63/63**, including distinct
   text-only message keys and preserving a second identical preparation when
-  the first message is saved.
+  the first message is saved. Runner handoff, steering, refused-steer fallback
+  and usage-reset continuations exclude the internal marker while retaining
+  stored keys, file references and the owner's nonterminal marker examples.
+- Windows production dashboard model recovery: **8/8** after reproducing the
+  same timeout as CI before the fix. The owner selects a valid replacement,
+  submits once, receives the exact reply from the real SDK/fake provider, and
+  keeps the selected model. Production build:
+  `861c8eb2-3f5c-4beb-b5c4-173aa4271481`.
 - Production build, application/Convex/artifact TypeScript and code generation
   pass. Existing tests: **44/44**; smoke: **9/9**. Two existing media-sync
   filesystem tracing warnings remain.
@@ -62,6 +69,17 @@ no paid model, contacts no messaging account and completes no real site
 challenge. The live owner database, chats, files and browser profiles are not
 used. The maintained UI replay now runs in Windows CI and uploads its result
 and screenshots with the existing chat-lifecycle artifact.
+
+The Windows model-recovery replay exposed an internal correlation marker
+reaching the engine as part of the owner's prompt. The failure reproduced both
+in the production dashboard journey and at the authenticated runner handoff.
+The server now removes that terminal marker from initial and steered engine
+input; the database retains it for message reconciliation and saved files.
+The fake provider's exact-input parser and the original recovery assertions
+remain unchanged. CI also avoids uploading task-browser artifacts when that
+journey was skipped after an earlier failure.
+Before/after reports and inspected screenshots are preserved outside the
+repository in `perry-pr399-ci-20261129`.
 
 ```powershell
 pnpm build
@@ -79,3 +97,13 @@ policy.” No alternative deletion was attempted. The retained paths are
 `node_modules/.cache/perry-message-lifecycle/run-{1795940968763,1795941227110}`.
 The desktop/phone images requested for review were copied to the user's
 artifact folder independently of these disposable outputs.
+
+The CI follow-up also hit that cleanup rejection. Its retained cache outputs
+are `pr399-windows-ci`, `pr399-prompt-{before,after}`,
+`pr399-model-recovery-{before,after}` and `pr399-delivery-final`;
+backend fixture databases remain under
+`perry-message-lifecycle/run-{1795942917203,1795942973404}`. The two closed
+viewer profiles are `W:/motionclip-storage-513/temp/perry-e2e-profile-vZafaZ`
+and `W:/motionclip-storage-513/temp/perry-e2e-profile-jdta9p`. No Chrome process
+referenced either profile before the rejected removal, and no alternate
+deletion mechanism was attempted.
