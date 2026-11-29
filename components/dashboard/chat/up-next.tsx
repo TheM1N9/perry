@@ -5,16 +5,17 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useMutation } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import type { QueuedTurn } from "@/convex/dashboard";
+import type { MessageDelivery, QueuedTurn } from "@/convex/dashboard";
 import { errorText } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AttachmentList, type Attachment } from "./attachments";
+import { MessageDeliveryStatus } from "./message-delivery";
 
 /** A message waiting its turn: the server's (`queued`), or one just sent with Queue that it has not listed yet. */
-export type UpNextItem = { key: string; text: string; attachments: Attachment[]; queued?: QueuedTurn };
+export type UpNextItem = { key: string; text: string; attachments: Attachment[]; queued?: QueuedTurn; delivery?: MessageDelivery };
 
 /** A longer queue shows its first messages and a way to show the rest. */
 const VISIBLE = 3;
@@ -133,6 +134,7 @@ export function UpNext({ items, editing, onEdit, onCancelEdit }: {
                 {item.attachments.length > 0 && <AttachmentList attachments={item.attachments} align="end" compact />}
                 {item.text && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.text}</p>}
               </div>
+              <MessageDeliveryStatus delivery={item.delivery ?? { stage: "queued" }} />
               <div className="flex items-center gap-0.5 pe-1 text-xs text-muted-foreground">
                 {movable ? (
                   <Button type="button" size="icon-xs" variant="ghost" data-grip className="group/grip cursor-grab active:cursor-grabbing"
@@ -154,7 +156,7 @@ export function UpNext({ items, editing, onEdit, onCancelEdit }: {
                     <GripVerticalIcon className="opacity-0 transition-opacity group-hover/queued:opacity-100 group-focus-visible/grip:opacity-100 [@media(hover:none)]:opacity-100" />
                   </Button>
                 ) : null}
-                {!own ? <span className="px-1">Queued</span> : isEditing ? <>
+                {!own ? null : isEditing ? <>
                   <span className="px-1 text-foreground">Editing in the composer</span>
                   <span aria-hidden>·</span>
                   <Button type="button" size="xs" variant="ghost" aria-label="Cancel editing the queued message" onClick={onCancelEdit}>Cancel</Button>

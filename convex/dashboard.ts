@@ -70,12 +70,21 @@ export type ChatMessage = {
   attachments: Array<{ id?: Id<"chatAttachments">; url: string; fileName: string; contentType: string; removed?: true }>;
   /** Sent, and not yet in the history: the history only gets it with its reply. */
   pending?: boolean;
+  delivery?: MessageDelivery;
   queued?: QueuedTurn;
   /** The active reply this message is being prepared for, awaiting, or has joined. */
   steer?: { runId: Id<"runs">; status: "preparing" | "pending" | "applied" };
   /** The memories a reply said it relied on (codex.finishTurn). */
   memories?: Array<{ id: string; text: string }>;
   reactions?: { owner?: string; perry?: string };
+};
+
+/** A delivery projection, not a provider read receipt. Saved history needs no transient label. */
+export type MessageDelivery = {
+  stage: "uploading" | "sending" | "preparing" | "queued" | "starting" | "waiting" | "sent" | "held" | "stopped" | "failed";
+  engine?: EngineKind;
+  following?: true;
+  upload?: { index: number; total: number };
 };
 
 /**
@@ -889,20 +898,28 @@ export const getChatMessages = query({
         && !(conversation.taskId && message.role === "user" && message.text.startsWith("\u{1F9E9}")));
     // The newest page also carries what was sent and is not in the history yet, from the same read, so
     // a message never shows twice or blinks out between the outbox, its turn and the history.
-    const pending = args.paginationOpts.cursor === null ? inFlight(conversation, codexTurns, await steersOf(ctx, codexTurns)) : [];
+    const activeOutput = new Set<string>();
+    if (args.paginationOpts.cursor === null) for (const turn of codexTurns) {
+      if (turn.status === "running" && !turn.codexTurnId && (turn.partial || (await streamState(ctx, turn._id))?.length)) activeOutput.add(turn._id);
+    }
+    const pending = args.paginationOpts.cursor === null ? inFlight(conversation, codexTurns, await steersOf(ctx, codexTurns), activeOutput) : [];
     const saved = history.filter((message) => message.role === "user");
     const shown = pending.flatMap((entry, index): ChatMessage[] => {
-      // Saved a moment before its turn says so: the saved copy stands.
-      const copy = saved.findIndex((message) => message.text === entry.text && message.createdAt >= entry.at);
-      if (copy >= 0) { saved.splice(copy, 1); return []; }
       const marker = entry.prompt.match(ATTACHMENTS_MARKER);
+      // Saved a moment before its turn says so: the saved copy stands.
+      const copy = saved.findIndex((message) => marker?.[1]
+        ? message.attachmentKey === marker[1].trim()
+        : message.text === entry.text && message.createdAt >= entry.at);
+      if (copy >= 0) { saved.splice(copy, 1); return []; }
       return [{
-        id: `pending-${entry.at}-${index}`,
+        id: entry.runId ? `pending-${entry.runId}` : `pending-${entry.at}-${index}`,
         role: "user",
         text: entry.text,
         createdAt: entry.at,
         attachments: marker?.[1] ? attachmentMap.get(marker[1].trim()) ?? [] : [],
+        ...(marker?.[1] ? { attachmentKey: marker[1].trim() } : {}),
         pending: true,
+        delivery: entry.delivery,
         ...(entry.runId ? { runId: entry.runId } : {}),
         ...(entry.steer ? { steer: entry.steer } : {}),
         ...(entry.reaction ? { reactions: { perry: entry.reaction } } : {}),
@@ -913,7 +930,7 @@ export const getChatMessages = query({
   },
 });
 
-type InFlight = { prompt: string; text: string; at: number; reaction?: string; queued?: QueuedTurn; runId?: Id<"runs">; steer?: ChatMessage["steer"] };
+type InFlight = { prompt: string; text: string; at: number; delivery?: MessageDelivery; reaction?: string; queued?: QueuedTurn; runId?: Id<"runs">; steer?: ChatMessage["steer"] };
 
 /** The live turns' steers that joined them, and those still waiting to. */
 async function steersOf(ctx: QueryCtx, turns: Doc<"codexTurns">[]): Promise<Doc<"codexSteers">[]> {
@@ -932,7 +949,7 @@ async function steersOf(ctx: QueryCtx, turns: Doc<"codexTurns">[]): Promise<Doc<
  * until a turn takes them, then the prompt of a turn (or a steer that joined
  * it) until its reply is saved with it.
  */
-function inFlight(conversation: Doc<"conversations">, turns: Doc<"codexTurns">[], steers: Doc<"codexSteers">[]): InFlight[] {
+function inFlight(conversation: Doc<"conversations">, turns: Doc<"codexTurns">[], steers: Doc<"codexSteers">[], activeOutput: ReadonlySet<string>): InFlight[] {
   const entry = (prompt: string, at: number): InFlight => ({ prompt, at, text: questionAnswerText(prompt.replace(ATTACHMENTS_MARKER, "").trimEnd()) });
   const running = turns.find((turn) => turn.status === "running") ?? null;
   const byId = new Map(turns.map((turn) => [turn._id, turn]));
@@ -946,20 +963,24 @@ function inFlight(conversation: Doc<"conversations">, turns: Doc<"codexTurns">[]
     ...(turn.waiting ? { held: true as const } : {}),
   });
   const items: InFlight[] = [
-    ...(conversation.outbox ?? []).filter((item) => item.at > Date.now() - OUTBOX_TTL_MS).map((item) => entry(item.text, item.at)),
+    ...(conversation.outbox ?? []).filter((item) => item.at > Date.now() - OUTBOX_TTL_MS).map((item) => ({ ...entry(item.text, item.at), delivery: { stage: "preparing" as const } })),
     ...turns.filter((turn) => turn.savedAt === undefined && turn.kind !== "compact" && !turn.flush && !turn.checkpoint && !turn.hidden
       // A finished turn is saved a moment later; one left unsaved and unfinalized for long is not coming.
       && (turn.status === "queued" || turn.status === "running" || (turn.finalizedAt === undefined && (turn.waiting || turn.createdAt > Date.now() - OUTBOX_TTL_MS))))
       .map((turn) => {
         const intended = turn.preparing && turn.steerTarget ? byId.get(turn.steerTarget) : undefined;
         const target = intended?.status === "running" ? intended : undefined;
-        return { ...entry(turn.prompt, turn.createdAt), runId: turn.runId,
+        const stage: MessageDelivery["stage"] = turn.waiting ? "held" : turn.stopped ? "stopped" : turn.status === "error" ? "failed"
+          : turn.preparing ? "preparing" : turn.status === "queued" ? "queued"
+          : turn.status === "running" && !turn.codexTurnId && !activeOutput.has(turn._id) ? "starting" : "sent";
+        return { ...entry(turn.prompt, turn.createdAt), runId: turn.runId, delivery: { stage, engine: turn.engine, ...(target ? { following: true as const } : {}) },
           ...(target ? { steer: { runId: target.runId, status: "preparing" as const } } : {}),
           ...(turn.webReaction ? { reaction: turn.webReaction } : {}), ...(turn.status === "queued" ? { queued: queued(turn) } : {}) };
       }),
     ...steers.filter((steer) => !steer.hidden).map((steer) => {
       const target = byId.get(steer.turnId);
       return { ...entry(steer.prompt, steer.createdAt), runId: steer.runId,
+        delivery: { stage: steer.status === "applied" ? "sent" as const : "waiting" as const, engine: steer.engine ?? target?.engine, following: true as const },
         ...(target ? { steer: { runId: target.runId, status: steer.status === "applied" ? "applied" as const : "pending" as const } } : {}) };
     }),
   ];
@@ -1075,7 +1096,7 @@ export const sendChat = mutation({
     if (attachments.some((attachment) => !attachment || attachment.removedAt || attachment.conversationId !== args.id || attachment.messageKey !== messageKey)) {
       throw new Error("One of the attachments is no longer available.");
     }
-    const prompt = attachmentIds.length > 0
+    const prompt = attachmentIds.length > 0 || args.messageKey
       ? `${text}\n\n<!-- attachments: ${messageKey} -->`.trim()
       : text;
     // The first message titles a new chat at once; a runner names it properly soon after.

@@ -74,7 +74,7 @@ type PendingAttachment = Attachment & { id: Id<"chatAttachments"> };
  * A message shown immediately, until the server lists it in preparation or history.
  * `queued`: sent with Queue, so it waits under Up next, not in the conversation.
  */
-type Pending = { id: ChatId; requestId: string; text: string; attachments: Attachment[]; baselineCount: number; duringReply: boolean; queued?: boolean };
+type Pending = { id: ChatId | null; scope: string; requestId: string; correlated?: true; text: string; attachments: Attachment[]; baselineCount: number; duringReply: boolean; queued?: boolean; delivery: NonNullable<ChatMessage["delivery"]> };
 /** A queued message being edited in the composer, and the draft the composer had before, given back after. */
 type QueueEdit = { id: Id<"codexTurns">; conversationId: ChatId; stash: string };
 
@@ -278,6 +278,11 @@ export function ChatScreen() {
       let changed = false;
       const next = items.flatMap((item) => {
         if (item.id !== selectedId) return [item];
+        if (item.correlated) {
+          if (!messages.some(message => message.role === "user" && message.attachmentKey === item.requestId)) return [item];
+          changed = true;
+          return [];
+        }
         const baselineCount = Math.max(item.baselineCount, consumed.get(item.text) ?? 0);
         if ((counts.get(item.text) ?? 0) > baselineCount) {
           consumed.set(item.text, baselineCount + 1);
@@ -307,14 +312,14 @@ export function ChatScreen() {
     setCompaction(null);
   }, [compactionStatus]);
 
-  const shownPending = useMemo(() => pending.filter((item) => item.id === selectedId), [pending, selectedId]);
+  const shownPending = useMemo(() => pending.filter((item) => selectedId ? item.id === selectedId : item.scope === draftScope), [pending, selectedId, draftScope]);
   const waiting = shownPending.length > 0 || Boolean(chat?.isRunning);
   // What waits its turn, in the order it will go, after what is going on now (up-next.tsx); a message that
   // waits behind nothing (it joins the reply running, or starts next) stays with the conversation.
   const upNext = useMemo((): UpNextItem[] => [
-    ...messages.flatMap((message) => message.queued && !message.queued.now ? [{ key: message.queued.id, text: message.text, attachments: message.attachments, queued: message.queued }] : [])
+    ...messages.flatMap((message) => message.queued && !message.queued.now ? [{ key: message.queued.id, text: message.text, attachments: message.attachments, queued: message.queued, delivery: message.delivery }] : [])
       .sort((a, b) => a.queued.position - b.queued.position),
-    ...shownPending.flatMap((item) => item.queued ? [{ key: `sending-${item.requestId}`, text: item.text, attachments: item.attachments }] : []),
+    ...shownPending.flatMap((item) => item.queued ? [{ key: `sending-${item.requestId}`, text: item.text, attachments: item.attachments, delivery: item.delivery }] : []),
   ], [messages, shownPending]);
   const conversation = useMemo(() => messages.filter((message) => !message.queued || message.queued.now), [messages]);
   // A queued message edited in the composer that started meanwhile: the words stay in the composer, unsaved.
@@ -611,22 +616,32 @@ export function ChatScreen() {
     const requestId = retry?.requestId ?? randomUUID();
     let cleared = false;
     const uploaded: PendingAttachment[] = [];
+    const optimisticFiles = sending.map(file => ({ url: URL.createObjectURL(file), fileName: file.name, contentType: file.type || "application/octet-stream" }));
     setBusy(true);
     setDraft(""); draftControl.current?.writeCitations([]); setFiles([]); setError(""); setNotice("");
     cleared = true;
+    setPending(items => [...items, {
+      id, scope, requestId, correlated: true, text: message, attachments: optimisticFiles,
+      baselineCount: fresh ? 0 : messages.filter(item => item.role === "user" && item.text === message).length,
+      duringReply: !fresh && replying, ...(mode === "queue" ? { queued: true } : {}),
+      delivery: !retry && sending.length ? { stage: "uploading", upload: { index: 1, total: sending.length } } : { stage: "sending" },
+    }]);
     try {
-      const messageKey = sending.length ? requestId : undefined;
+      const messageKey = requestId;
       if (!id) {
         if (!newChatRequest.current.has(scope)) newChatRequest.current.set(scope, randomUUID());
         if (newChatRequest.current.size > 8) newChatRequest.current.delete(newChatRequest.current.keys().next().value!);
         id = await createChat({ key: dashboardKey, requestId: newChatRequest.current.get(scope), ...(newIn ? { projectId: newIn.id } : {}) });
         submission.id = id;
       }
+      setPending(items => items.map(item => item.requestId === requestId ? { ...item, id } : item));
+      submission.controller.signal.throwIfAborted();
       for (const [index, file] of (retry ? [] : sending).entries()) {
         setUploading({ index: index + 1, total: sending.length });
+        setPending(items => items.map(item => item.requestId === requestId ? { ...item, delivery: { stage: "uploading", upload: { index: index + 1, total: sending.length } } } : item));
         const contentType = file.type || "application/octet-stream";
         const attachmentId = await registerAttachment({ key: dashboardKey, conversationId: id, messageKey: messageKey!, ...await store(file, `${requestId}-${index}`, submission.controller.signal), fileName: file.name, contentType, size: file.size });
-        uploaded.push({ id: attachmentId, url: URL.createObjectURL(file), fileName: file.name, contentType });
+        uploaded.push({ id: attachmentId, ...optimisticFiles[index], fileName: file.name, contentType });
       }
       setUploading(null);
       submission.controller.signal.throwIfAborted();
@@ -634,12 +649,10 @@ export function ChatScreen() {
         ? (await backendClient.call<NonNullable<typeof chat>>(api.dashboard.getChat, { key: dashboardKey, id }, { signal: submission.controller.signal })).value
         : null;
       submission.controller.signal.throwIfAborted();
-      const entry: Pending = {
-        id, requestId, text: message, attachments: uploaded,
-        baselineCount: fresh ? 0 : messages.filter((item) => item.role === "user" && item.text === message).length,
+      setPending(items => items.map(item => item.requestId !== requestId ? item : { ...item,
         duringReply: !fresh && (current ? current.isRunning && !current.waiting : replying), ...(mode === "queue" ? { queued: true } : {}),
-      };
-      setPending((items) => [...items, entry]);
+        delivery: { stage: "sending" },
+      }));
       // A new chat takes what was picked before it existed; an existing one already has its own.
       const args = retry ?? {
         key: dashboardKey, id, text: message, attachmentIds: uploaded.map((item) => item.id), messageKey, mode,
@@ -658,6 +671,7 @@ export function ChatScreen() {
       }
       retrySend.current.delete(scope);
       newChatRequest.current.delete(scope);
+      if (draftControl.current?.storageKey !== storageKey) setPending(items => items.filter(item => item.requestId !== requestId));
       // Changing the draft's storage key before a failed upload restores it would erase it.
       if (!paramId && window.location.pathname === "/chat" && new URL(window.location.href).searchParams.get("project") === inProject) router.replace(`/chat/${id}`);
       // A send already crossing the network must acknowledge before Stop can cover it.
@@ -667,7 +681,7 @@ export function ChatScreen() {
     } catch (cause) {
       setUploading(null);
       setPending((items) => items.filter((item) => item.requestId !== requestId));
-      for (const attachment of uploaded) URL.revokeObjectURL(attachment.url);
+      for (const attachment of optimisticFiles) URL.revokeObjectURL(attachment.url);
       if (cleared) {
         setFiles(items => [...sending, ...items]);
         if (draftControl.current?.storageKey === storageKey) {
@@ -699,7 +713,7 @@ export function ChatScreen() {
     setBusy(true); setError("");
     // The copy being replaced is removed before the new one is listed, so it is not part of the baseline.
     const entry: Pending = {
-      id: selectedId, requestId: randomUUID(), text: shown, attachments: source?.attachments ?? [], duringReply: false,
+      id: selectedId, scope: draftScope, requestId: randomUUID(), text: shown, attachments: source?.attachments ?? [], duringReply: false, delivery: { stage: "sending" },
       baselineCount: messages.filter((message) => message.role === "user" && message.text === shown).length - (source?.text === shown ? 1 : 0),
     };
     try {
@@ -874,7 +888,11 @@ export function ChatScreen() {
             </Alert>
           )}
 
-          {!selectedId ? (
+          {!selectedId ? shownPending.length > 0 ? (
+            <div className="flex flex-col gap-4 py-6">
+              {shownPending.filter(item => !item.queued).map(item => <PendingRow key={item.requestId} text={item.text} attachments={item.attachments} skills={skillNames} delivery={item.delivery} />)}
+            </div>
+          ) : (
             <div className="flex flex-col items-center gap-2 py-6 text-center">
               <p className="text-sm text-muted-foreground">{greeting(status?.displayName)}</p>
               <h2 className="text-2xl font-semibold tracking-tight text-balance">{project ? `What should we work on in ${project.name}?` : "What would you like to get done?"}</h2>
@@ -910,7 +928,7 @@ export function ChatScreen() {
                   {here.map((approval) => <LiveApproval key={approval.id} approval={approval} />)}
                 </Fragment>;
                 if ("artifact" in entry) return <InteractiveAnswer key={entry.key} artifact={entry.artifact} />;
-                if ("pending" in entry) return <PendingRow key={entry.key} text={entry.pending.text} attachments={entry.pending.attachments} skills={skillNames} />;
+                if ("pending" in entry) return <PendingRow key={entry.key} text={entry.pending.text} attachments={entry.pending.attachments} skills={skillNames} delivery={entry.pending.delivery} />;
                 const { message } = entry;
                 return <Fragment key={entry.key}>
                 <MessageRow
