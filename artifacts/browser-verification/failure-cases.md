@@ -112,5 +112,10 @@ Each run records incremental checks and teardown in result.json.
 - Old identities or stopped turns can still click after recovery; owner takeover is bypassed.
 - Browser failure is confused with a site challenge, hiding an actual disconnect.
 - A failed assertion leaves Chrome, an HTTP server, timers, a synthetic database or a temporary profile running.
+- A dialog's initial scale or active opening transition is mistaken for the
+  settled touch-target size. Wait for Base UI's starting style and native
+  animations to finish, then still require a real 44px target. A permanently
+  undersized control must fail. Record layout and rendered geometry; slow the
+  native dialog animation to make this race reproducible without a fixed sleep.
 
 Each replay writes incremental `result.json` evidence with build-independent native behavior and cleanup status. Maintained sources remain in the repository; disposable homes and owned browser processes are removed.

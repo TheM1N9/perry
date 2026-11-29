@@ -92,7 +92,7 @@ Final follow-up acceptance:
   ownership handoffs, navigation on press, delayed native acknowledgements,
   concurrent viewport observations, visible release errors, one-action recovery,
   fresh-pointer preservation and complete teardown.
-- Final production dashboard build `dc9d56f8-3331-4956-84b1-686dd7b1841b`:
+- Final production dashboard build `8184e095-c39b-4038-b279-2b18e6f3cb3b`:
   **44/44**, including seven streamed-pixel edits and desktop/phone recovery;
   no uncaught browser exceptions and disposable home removed.
 - Broader native Runtime/MCP browser regression: **128/128**, disposable home
@@ -101,10 +101,24 @@ Final follow-up acceptance:
   production build passed. Existing suite: **44/44**; smoke: **9/9**.
   The two previously recorded media-sync filesystem tracing warnings remain.
 
+The later Windows CI failure was reproduced by slowing native dialog playback
+to 0.1: the Connect Chrome button had a 44px layout height, but the still-opening
+dialog's 0.97 scale produced a 42.68px rendered height. The replay now waits for
+Base UI's starting attribute to clear and native animations to finish before
+measuring. The minimum remains 44px; no rounding tolerance or fixed sleep was
+introduced. CI exercises the slowed transition; the default reduced-motion
+journey remains available. Both journeys pass **44/44**. Reports record both
+opening and settled geometry, and reopened-dialog screenshots also wait for
+native animation completion. Before/after evidence is preserved outside the
+repository in `perry-pr398-dialog-20261129`.
+Artifact upload also skips the task-browser journey when an earlier failure
+prevented it from running.
+
 Repeat the production dashboard command in this document and the native stream replay:
 
 ```powershell
 pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/computer-control/stream-reconnect.mjs node_modules/.cache/browser-stream-current
+pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/browser-verification/ui.mjs node_modules/.cache/browser-dialog-current --slow-dialog
 ```
 
 The maintained replays remain in the repository. Disposable Perry homes,
@@ -128,6 +142,17 @@ The same review blocked removal of the seven new cache output directories:
 `preview-status-review-final`, `preview-status-review-recovery`,
 `preview-status-native-regression`, `preview-status-native-final` and
 `preview-status-dashboard-final`. No alternate deletion was attempted.
+
+The dialog follow-up retained its seven cache directories after the same
+approval-review rejection: `pr398-ci-failure`, `pr398-dialog-before`,
+`pr398-dialog-after`, `pr398-dialog-reduced-motion`, `pr398-dialog-slow-final`,
+`pr398-dialog-reduced-final` and `pr398-dialog-acceptance`. Its closed viewer
+profiles under `W:/motionclip-storage-513/temp` are
+`perry-e2e-profile-{fwGjrE,lrNrQ1,DRwdpH}`. One replay passed every UI check but
+Windows denied removal of `perry-browser-verification-ui-pAqj6k`; its report is
+retained as `teardown-failure.json`. No Chrome process referenced those paths
+before the rejected removal. A fresh slowed-animation replay using an isolated
+local temp directory completed with its home removed and exit code zero.
 
 ### Original PR #397 verification
 

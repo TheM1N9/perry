@@ -248,12 +248,24 @@ try {
   await browserCall({ action: "close", identity: state.identity });
   await pageUntil(`${panel}?.textContent.includes('Use running Chrome')`);
   check("Perry's own browser remains the primary choice", await browser.evaluate(`Boolean(${button("Open browser")})&&Boolean(${button("Use running Chrome")})`));
+  if (process.argv.includes("--slow-dialog")) {
+    await browser.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+    await browser.send("Animation.enable");
+    await browser.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
+    report.dialogPlaybackRate = 0.1;
+  }
   await click(button("Use running Chrome"));
   const chromeSetup = "document.querySelector('[data-browser-chrome-setup]')";
+  const chromeSetupReady = () => pageUntil(`${chromeSetup}&&!${chromeSetup}.hasAttribute('data-starting-style')&&${chromeSetup}.getAnimations().every(animation=>animation.playState==='finished')`, "native Chrome setup animation is finished");
   await pageUntil(`${chromeSetup}?.textContent.includes('chrome://inspect/#remote-debugging')`);
   check("Chrome setup explains native downloads and explicit connection", await browser.evaluate(`${chromeSetup}.textContent.includes('Downloads stay in Chrome')&&${chromeSetup}.textContent.includes('allow Chrome')`));
   check("Chrome setup fits the phone layout", await browser.evaluate("document.documentElement.scrollWidth<=innerWidth"));
+  const chromeTouchGeometry = () => browser.evaluate(`(() => {const el=${button("Connect Chrome")};const popup=${chromeSetup};return {layoutHeight:el.offsetHeight,renderedHeight:el.getBoundingClientRect().height,scale:getComputedStyle(popup).scale,starting:popup.hasAttribute('data-starting-style'),animations:popup.getAnimations().map(animation=>animation.playState)};})()`);
+  report.chromeTouchTargetBeforeSettled = await chromeTouchGeometry();
+  await chromeSetupReady();
   await checkVisible("phone Chrome connection control is reachable", button("Connect Chrome"));
+  report.chromeTouchTarget = await chromeTouchGeometry();
+  save();
   check("phone Chrome connection has a touch-sized target", await browser.evaluate(`${button("Connect Chrome")}.getBoundingClientRect().height>=44`));
   for (let index = 0; index < 3; index++) {
     for (const type of ["keyDown", "keyUp"]) await browser.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
@@ -266,6 +278,7 @@ try {
   check("closing Chrome setup restores its initiating control", await browser.evaluate("document.activeElement?.textContent.trim()==='Use running Chrome'"));
   await click(button("Use running Chrome"));
   await pageUntil(`Boolean(${chromeSetup})`);
+  await chromeSetupReady();
   await screenshot("phone-running-chrome-setup.png");
   await click(button("Connect Chrome"));
   await pageUntil(`${chromeSetup}?.textContent.includes('Enable remote debugging')`);
