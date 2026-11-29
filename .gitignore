@@ -16,6 +16,7 @@ pnpm-debug.log*
 .vercel
 *.tsbuildinfo
 artifacts/orphan-tasks/result.json
+artifacts/pr-300/*-result.json
 next-env.d.ts
 
 # The film's renders: film/ keeps the source; the finished video is copied to site/public/film/.
