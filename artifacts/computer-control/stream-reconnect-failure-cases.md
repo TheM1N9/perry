@@ -24,6 +24,11 @@ Failure conditions:
 - A native release fails while its socket remains open. Status must expose
   a recovery error and must not subsequently report successful control until
   the browser is reopened; optional metadata failures must remain tolerated.
+- A release acknowledgement rejects only after its browser is deliberately
+  closed or replaced. Neither its release catch nor generic connection-error
+  fallback may write into the closed/replacement browser's control state.
+  The returned status must describe the current browser; same-browser native
+  failures must remain visible and recoverable.
 - Recovery starts a new Chrome process before the previous profile has finished
   closing, so the owner's Reopen action fails with a profile-closing error.
 - The last viewer leaves while an owner pointer button is held, but cleanup never sends a native release.

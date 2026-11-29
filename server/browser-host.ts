@@ -6,23 +6,28 @@ import { nativeBrowserAvailable } from "./browser-runtime";
 export async function browserStatus(scope: string, importEnabled: boolean): Promise<BrowserState> {
   return browser.withBrowserView(scope, () => statusInScope(scope, importEnabled));
 }
-async function statusInScope(scope: string, importEnabled: boolean): Promise<BrowserState> {
+function controlStatus(scope: string, importEnabled: boolean): BrowserState {
   const state = browser.browserControl(scope);
-  if (!state.current && state.source === "chrome" && state.promise) await state.promise.catch(() => null);
-  const result: BrowserState = { importEnabled, source: state.source, nativeWindow: state.nativeWindow ?? process.env.PERRY_BROWSER_HEADED === "1", state: state.error ? "disconnected" : "closed", identity: browser.identity(scope), viewport: browser.browserViewport(), canGoBack: false, canGoForward: false, tabs: [], loading: state.loading, error: state.error, verification: null, dialog: state.dialog, upload: state.upload !== null, private: state.private, downloads: [...state.downloads.values()].slice(-30) };
+  const result: BrowserState = { importEnabled, source: state.source, nativeWindow: state.nativeWindow ?? process.env.PERRY_BROWSER_HEADED === "1", state: state.error ? "disconnected" : state.current ? state.controller === "owner" ? "paused" : "live" : "closed", identity: state.error ? null : browser.identity(scope), viewport: browser.browserViewport(), canGoBack: false, canGoForward: false, tabs: [], loading: state.error ? false : state.loading, error: state.error, verification: null, dialog: state.dialog, upload: state.upload !== null, private: state.private, downloads: [...state.downloads.values()].slice(-30) };
   if (state.source === "chrome") result.profileName = "Running Chrome";
   else {
     result.profileId = browser.browserProfileId(scope);
     result.profileName = browser.browserProfiles(scope).find(profile => profile.id === result.profileId)?.name;
   }
-  if (!state.current) return result;
-  if (state.error) return { ...result, identity: null, tabs: [], loading: false };
+  return result;
+}
+async function statusInScope(scope: string, importEnabled: boolean): Promise<BrowserState> {
+  const state = browser.browserControl(scope);
+  if (!state.current && state.source === "chrome" && state.promise) await state.promise.catch(() => null);
+  const result = controlStatus(scope, importEnabled);
+  if (!state.current || state.error) return result;
+  const observedTab = state.current;
   try {
     result.tabs = (await browser.withBrowserView(scope, browser.hostTargets)).map(({ id, title, url }) => ({ id, title, url }));
     if (!result.tabs.some((item) => item.id === result.identity?.tabId)) {
       state.epoch++; state.revision++; state.controller = "owner";
       if (result.tabs[0]) await browser.withBrowserView(scope, () => browser.selectHostTab(result.tabs[0].id));
-      else { await browser.withBrowserView(scope, async () => browser.closeBrowser()); return { ...result, identity: null, state: "closed" }; }
+      else { await browser.withBrowserView(scope, async () => browser.closeBrowser()); return controlStatus(scope, importEnabled); }
     }
     // Page metadata can be temporarily unavailable during a renderer swap.
     // A successful target listing still means the browser is connected.
@@ -40,6 +45,7 @@ async function statusInScope(scope: string, importEnabled: boolean): Promise<Bro
             result.viewport = state.viewport;
             try { await browser.releaseOwnerInput(); }
             catch {
+              if (state.current !== tab) return controlStatus(scope, importEnabled);
               state.error = "Browser input could not be released. Reopen the browser before continuing.";
               throw new Error(state.error);
             }
@@ -59,8 +65,9 @@ async function statusInScope(scope: string, importEnabled: boolean): Promise<Bro
     result.state = state.controller === "owner" ? "paused" : "live";
     return result;
   } catch {
+    if (state.current !== observedTab) return controlStatus(scope, importEnabled);
     state.error ??= "Browser connection lost. Reopen the browser; previous tabs may be lost.";
-    return { ...result, state: "disconnected", identity: null, tabs: [], loading: false, error: state.error };
+    return controlStatus(scope, importEnabled);
   }
 }
 export async function controlBrowser(scope: string, request: BrowserRequest, importEnabled: boolean) {

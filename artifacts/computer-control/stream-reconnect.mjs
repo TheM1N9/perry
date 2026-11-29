@@ -41,15 +41,23 @@ if (baseline) {
     return { ...loaded, source: source.replace(guard, 'if (casts.get(scope) === cast) casts.delete(scope);') };
   } });
 }
+let metricsToHold = 0, targetsToHold = 0, failRelease = false, failMetadata = false;
+const heldMetrics = [], heldTargets = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = (input, ...args) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   if (!['127.0.0.1', 'localhost'].includes(url.hostname)) throw Error('External fetch disabled');
-  return realFetch(input, ...args);
+  return realFetch(input, ...args).then(async response => {
+    if (!targetsToHold || url.pathname !== '/json/list') return response;
+    targetsToHold--;
+    const body = await response.arrayBuffer();
+    return new Promise((resolve, reject) => heldTargets.push(error => {
+      if (error) reject(error);
+      else resolve(new Response(body, { status: response.status, headers: response.headers }));
+    }));
+  });
 };
 let browser, controlBrowser, streamBrowser, connection, sendNormally, nativeRelease;
-let metricsToHold = 0, failRelease = false, failMetadata = false;
-const heldMetrics = [];
 let activeHttpViews = 0;
 const scope = 'native-stream-reconnect';
 const viewers = [];
@@ -112,42 +120,47 @@ try {
   await until(async () => await evaluate('document.title') === 'Native cast reconnect');
   report.evidence.browser = await browser.withBrowserView(scope, () => browser.hostCommand('Browser.getVersion'));
   connection = browser.browserControl(scope).current;
-  const listenersBefore = connection.listeners.size, control = browser.browserControl(scope);
+  const listenersBefore = connection.listeners.size;
+  let control = browser.browserControl(scope);
   const viewsBefore = control.viewers, leasesBefore = control.leases;
-  sendNormally = connection.ws.send.bind(connection.ws);
   let starts = 0, stops = 0, gateRequested = false;
   const releaseButtons = [];
-  connection.ws.send = data => {
-    const packet = JSON.parse(String(data));
-    if (failMetadata && packet.method === 'Page.getNavigationHistory') {
-      failMetadata = false;
-      connection.pending.get(packet.id).reject(new Error('Injected renderer metadata failure'));
-      return;
-    }
-    if (metricsToHold && packet.method === 'Page.getLayoutMetrics') {
-      metricsToHold--;
-      const waiting = connection.pending.get(packet.id), resolveNative = waiting.resolve;
-      waiting.resolve = result => heldMetrics.push(() => resolveNative(result));
-    }
-    if (failRelease && packet.method === 'Input.dispatchMouseEvent' && packet.params.type === 'mouseReleased') {
-      failRelease = false;
-      connection.pending.get(packet.id).reject(new Error('Injected native release failure'));
-      return;
-    }
-    if (packet.method === 'Page.startScreencast') starts++;
-    if (packet.method === 'Page.stopScreencast') stops++;
-    if (packet.method === 'Input.dispatchMouseEvent' && packet.params.type === 'mouseReleased') releaseButtons.push(packet.params.button);
-    if (gateRequested && packet.method === 'Input.dispatchMouseEvent' && packet.params.type === 'mouseReleased') {
-      gateRequested = false;
-      const waiting = connection.pending.get(packet.id), resolveNative = waiting.resolve;
-      // Chrome receives the real release. Delay only the authentic response reaching its awaiting cleanup.
-      waiting.resolve = result => {
-        report.evidence.nativeRelease = { packet, result };
-        nativeRelease = () => { nativeRelease = undefined; resolveNative(result); };
-      };
-    }
-    sendNormally(data);
+  const instrumentConnection = () => {
+    const watched = connection, forward = watched.ws.send.bind(watched.ws);
+    sendNormally = forward;
+    watched.ws.send = data => {
+      const packet = JSON.parse(String(data));
+      if (failMetadata && packet.method === 'Page.getNavigationHistory') {
+        failMetadata = false;
+        watched.pending.get(packet.id).reject(new Error('Injected renderer metadata failure'));
+        return;
+      }
+      if (metricsToHold && packet.method === 'Page.getLayoutMetrics') {
+        metricsToHold--;
+        const waiting = watched.pending.get(packet.id), resolveNative = waiting.resolve;
+        waiting.resolve = result => heldMetrics.push(() => resolveNative(result));
+      }
+      if (failRelease && packet.method === 'Input.dispatchMouseEvent' && packet.params.type === 'mouseReleased') {
+        failRelease = false;
+        watched.pending.get(packet.id).reject(new Error('Injected native release failure'));
+        return;
+      }
+      if (packet.method === 'Page.startScreencast') starts++;
+      if (packet.method === 'Page.stopScreencast') stops++;
+      if (packet.method === 'Input.dispatchMouseEvent' && packet.params.type === 'mouseReleased') releaseButtons.push(packet.params.button);
+      if (gateRequested && packet.method === 'Input.dispatchMouseEvent' && packet.params.type === 'mouseReleased') {
+        gateRequested = false;
+        const waiting = watched.pending.get(packet.id), resolveNative = waiting.resolve;
+        // Chrome receives the real release. Delay only the authentic response reaching its awaiting cleanup.
+        waiting.resolve = result => {
+          report.evidence.nativeRelease = { packet, result };
+          nativeRelease = error => { nativeRelease = undefined; if (error) waiting.reject(error); else resolveNative(result); };
+        };
+      }
+      forward(data);
+    };
   };
+  instrumentConnection();
   const one = await openViewer(base);
   await until(() => one.frames.length > 0);
   const casts = globalThis.__perryScreencasts, original = casts.get(scope);
@@ -257,6 +270,56 @@ try {
   check('old tab observation preserves a new tab drag', control.ownerPointer === nextTabPointer && nextTabPointer?.buttons === 1 && !control.error, { originalTabId, currentTabId: browser.identity(scope).tabId, pointerRetained: control.ownerPointer === nextTabPointer });
   check('old tab observation cannot replace the current viewport', control.viewport === nextTabViewport && previousTabStatus.viewport.width === nextTabViewport.width && previousTabStatus.viewport.height === nextTabViewport.height, { actual: control.viewport, returned: previousTabStatus.viewport });
   await controlBrowser(scope, { action: 'tab', identity: browser.identity(scope), tabId: originalTabId }, false);
+  for (const replace of [false, true]) {
+    await browser.withBrowserView(scope, () => browser.hostCommand('Emulation.setDeviceMetricsOverride', { width: replace ? 1160 : 1150, height: 760, deviceScaleFactor: 1, mobile: false }));
+    await controlBrowser(scope, { action: 'input', identity: browser.identity(scope), input: { type: 'pointer', phase: 'mousePressed', x: 700, y: 500, button: 'left', buttons: 1, clickCount: 1, modifiers: 0 } }, false);
+    gateRequested = true;
+    const oldStatus = controlBrowser(scope, { action: 'status' }, false);
+    await until(() => nativeRelease !== undefined);
+    connection.ws.send = sendNormally; sendNormally = undefined;
+    await browser.withBrowserView(scope, browser.closeBrowser);
+    if (replace) {
+      await controlBrowser(scope, { action: 'start', nativeWindow: false }, false);
+      control = browser.browserControl(scope); connection = control.current;
+    }
+    const currentIdentity = browser.identity(scope);
+    nativeRelease(new Error('Delayed release rejected after native browser close'));
+    const obsolete = await oldStatus;
+    const fresh = await controlBrowser(scope, { action: 'status' }, false);
+    check(replace ? 'late release rejection cannot poison a reopened browser' : 'late release rejection after close cannot persist a recovery error', !control.error && !fresh.error && fresh.state === (replace ? 'paused' : 'closed'), { error: control.error, state: fresh.state, identity: fresh.identity });
+    check(replace ? 'replacement status keeps its current identity' : 'closed status stays closed after old release rejection', !obsolete.error && obsolete.state === (replace ? 'paused' : 'closed') && JSON.stringify(obsolete.identity) === JSON.stringify(currentIdentity), { state: obsolete.state, returned: obsolete.identity, current: currentIdentity });
+    if (!replace || control.error) {
+      await controlBrowser(scope, { action: 'start', nativeWindow: false }, false);
+      control = browser.browserControl(scope); connection = control.current;
+    }
+    await controlBrowser(scope, { action: 'navigate', identity: browser.identity(scope), url: base + '/fixture' }, false);
+    await until(async () => await evaluate('document.title') === 'Native cast reconnect');
+    control.nativeWindow = true;
+    instrumentConnection();
+  }
+  for (const replace of [false, true]) {
+    targetsToHold = 1;
+    const oldStatus = controlBrowser(scope, { action: 'status' }, false);
+    await until(() => heldTargets.length === 1);
+    connection.ws.send = sendNormally; sendNormally = undefined;
+    await browser.withBrowserView(scope, browser.closeBrowser);
+    if (replace) {
+      await controlBrowser(scope, { action: 'start', nativeWindow: false }, false);
+      control = browser.browserControl(scope); connection = control.current;
+    }
+    heldTargets.shift()(new Error('Delayed target-list failure after native browser close'));
+    const obsolete = await oldStatus;
+    const fresh = await controlBrowser(scope, { action: 'status' }, false);
+    check(replace ? 'generic stale status failure cannot poison a replacement browser' : 'generic stale status failure cannot turn an intentional close into a disconnect', !control.error && !obsolete.error && !fresh.error && obsolete.state === (replace ? 'paused' : 'closed') && fresh.state === obsolete.state && JSON.stringify(obsolete.identity) === JSON.stringify(fresh.identity), { obsolete, fresh });
+    if (!replace || control.error) {
+      await controlBrowser(scope, { action: 'start', nativeWindow: false }, false);
+      control = browser.browserControl(scope); connection = control.current;
+    }
+    await controlBrowser(scope, { action: 'navigate', identity: browser.identity(scope), url: base + '/fixture' }, false);
+    await until(async () => await evaluate('document.title') === 'Native cast reconnect');
+    control.nativeWindow = true;
+    instrumentConnection();
+  }
   failMetadata = true;
   const missingMetadataStatus = await controlBrowser(scope, { action: 'status' }, false);
   check('optional metadata failure preserves a connected browser', missingMetadataStatus.state === 'paused' && !missingMetadataStatus.error && Boolean(missingMetadataStatus.identity));
@@ -280,6 +343,7 @@ try {
 } finally {
   nativeRelease?.();
   for (const settle of heldMetrics) settle();
+  for (const settle of heldTargets) settle();
   if (connection && sendNormally) connection.ws.send = sendNormally;
   for (const viewer of viewers) viewer.abort.abort();
   await Promise.all(viewers.map(viewer => viewer.reading));

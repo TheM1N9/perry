@@ -88,11 +88,11 @@ release command on an open socket, and a real close/reopen cycle.
 
 Final follow-up acceptance:
 
-- Native HTTP streaming and pointer lifecycle: **27/27**, including
+- Native HTTP streaming and pointer lifecycle: **33/33**, including
   ownership handoffs, navigation on press, delayed native acknowledgements,
   concurrent viewport observations, visible release errors, one-action recovery,
   fresh-pointer preservation and complete teardown.
-- Final production dashboard build `55212ee0-8d6b-4803-be13-239bd54e82b2`:
+- Final production dashboard build `8545456f-2801-45e6-81db-53a36635bc8c`:
   **44/44**, including seven streamed-pixel edits and desktop/phone recovery;
   no uncaught browser exceptions and disposable home removed.
 - Broader native Runtime/MCP browser regression: **128/128**, disposable home
@@ -121,6 +121,15 @@ a tab that is no longer current. Returned viewport metadata is refreshed from
 current state. Both takeover and tab-switch races reproduced before their
 corrections; genuine native release errors still require recovery. Native
 reports are preserved in `perry-pr398-lease-20261129` outside the repository.
+
+Release failures are now recorded only while their captured tab remains
+current. The generic connection-error fallback follows the same rule. A shared
+control-state projection returns the actual closed or replacement state without
+retaining metadata from the obsolete observation. The native replay reproduced
+late release rejections after real close/reopen operations, then verified both
+those cases and delayed native HTTP target-list failures. Same-browser release
+failures remain visible. Reports, teardown and dashboard screenshots are in
+`perry-pr398-release-error-20261129`; all homes from this round were removed.
 
 Repeat the production dashboard command in this document and the native stream replay:
 
