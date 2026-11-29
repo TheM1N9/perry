@@ -166,12 +166,10 @@ homes and exercises each case marked **[replayed]**.
     that computer. The computer that showed the code fetches from the one that
     joined at the addresses that one sends with each exchange. **[replayed: the
     laptop fetching the desk's]**
-37. **The Library drops files it cannot find.** Only files that came from this
-    computer are dropped for being missing, so one computer never deletes the
-    other's files from the Library. A row another computer changed since it was
-    found missing is kept. Cleanup skips Library rows that disappeared and handles
-    missing storage records one row at a time. Storage metadata that has since
-    arrived protects its Library row. **[replayed]**
+37. **The Library drops files it cannot find.** Background cleanup prunes only
+    missing files this computer indexed inside its own Perry files and uploads
+    folders. It keeps external paths, imported references, and storage-backed
+    items. It checks the row and file again before it prunes the entry. **[replayed]**
 38. **A file deleted from the Library on one computer** is removed from the other's
     copy too, so the files-folder index never brings it back.
 39. **Files too big to copy** (over 128 MB) stay where they are and are fetched on
