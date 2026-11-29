@@ -12,6 +12,11 @@ emits after stop; a stalled reader buffers unbounded frames/state; pending frame
 the state they belong to; first frame is missing for a new subscriber; widths change
 without restarting; repeated close throws. Finish with bounded JSON evidence.
 
+Focus-hold boundary: the fake host must implement the current browser API;
+capture starts without retaining focus; concurrent viewers acquire duplicate
+holds; one reader leaving releases the surviving reader's hold; identity restart
+leaks a hold; cancellation or an already-aborted subscription leaves focus held.
+
 File link review: Windows drive links are removed by react-markdown's default URL
 transform before lookup. Verify the real Markdown renderer with registered fake
 Windows paths, file URLs, relative links, unregistered paths and unsafe schemes.

@@ -64,6 +64,10 @@ site challenge is used.
   `perry-browser-usability-20261129/dashboard-release/result.json`.
 - Separate running-Chrome lifecycle acceptance: **22/22**. See its linked report
   below for the exact isolation and consent limits.
+- CI stream integration: **10/10** after updating its in-memory browser host to
+  implement the focus-hold API. Existing stream/backpressure/identity assertions
+  remain, with additional acquisition/release checks. The missing
+  `retainBrowserFocus` export failure was reproduced locally before correction.
 - `pnpm codegen`, application/Convex/artifact TypeScript checks, `pnpm build`,
   the existing 44-test suite and nine smoke checks passed. No unit tests were
   added. Browser acceptance comes from the native and dashboard journeys above.
