@@ -2,6 +2,51 @@
 
 Written before the maintained replay and production changes. The replay uses Perry's real browser library, native SQLite Runtime, authenticated MCP endpoint and owner control API against a local synthetic site. No real CAPTCHA, account, SMS, owner browser profile or paid model is used.
 
+## Readiness and embedded-page acceptance
+
+- An explicitly connected Chrome session silently changes to Perry's profile
+  after the owned-browser idle timeout, or preserving Chrome disables owned
+  browser idle cleanup. Closing the connection must leave its synthetic owner
+  Chrome process and unrelated page usable.
+- A stale Perry import manifest is presented as running Chrome's session list,
+  or Remove imported session deletes a real Chrome cookie while claiming that
+  only Perry's local copy changed. Both import-management actions must reject
+  Chrome mode and preserve the synthetic owner cookie and Perry manifest.
+- The production owner-browser API and HTTP MCP route use separate bundled
+  module instances and cannot share the live iframe adapter or references.
+
+- A page starts a fetch while opening, or a button starts an asynchronous update,
+  and Perry observes the loading placeholder instead of the result.
+- A failed request keeps the action waiting after the page shows its error.
+- A non-navigation action acquires the full navigation timeout.
+- A continuous request, telemetry, or an event stream prevents any result.
+- An iframe load finishes before the main page and prematurely ends its wait.
+- A selected iframe navigation returns its fast HTML before a slow image's
+  onload updates the page, while unrelated iframe load events clear its wait.
+- A fast same-origin iframe stops loading while the main document still awaits
+  an image; the image's load handler and final page state must be observed.
+- A button or search input schedules a request after a 650ms debounce and Perry
+  returns during the gap before that request starts.
+- Cancellation, tab closure or a failed action leaves a network listener or timer.
+- A control inside an iframe or open shadow root is absent from observations.
+- Identical control labels in different frames cause an action in the wrong document.
+- A detached/navigated frame retains an actionable old reference.
+- A frame's origin is confused with its parent when authorizing a saved login;
+  username/password fields are split across different sites or documents.
+- Frame verification is omitted before a submit, or cookie/secret redaction
+  omits credentials from embedded origins.
+- A nested, bordered or CSS-scaled frame receives an incorrectly translated click.
+- A frame login fills a username in its parent or another frame before rejecting
+  the password field; approval waits permit a later frame navigation.
+- A password input's current value becomes an element or approval label.
+- Cross-process frame sessions or native remote object handles survive detach,
+  replacement observations or closing the browser.
+- A second server-module import loses the existing live tab's frame adapter,
+  duplicates target sessions/listeners, or leaves the shared adapter after close.
+
+Fixtures use the authenticated MCP tool and real Chrome with disposable profiles.
+Each run records incremental checks and teardown in result.json.
+
 - An agent conversation launches headless although the local desktop can show a regular browser.
 - Explicit `PERRY_BROWSER_HEADED=0/1` or an explicit panel-only choice is ignored.
 - A public reader silently changes its launch mode or borrows an owner's profile.

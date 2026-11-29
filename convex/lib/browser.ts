@@ -12,14 +12,16 @@ import { setTimeout as delay } from "node:timers/promises";
 
 /**
  * Perry's own browser (issue #105): a Chrome (or Edge, or Chromium) with a
- * profile of its own in Perry's home, never the owner's, driven over the
+ * profile of its own in Perry's home by default, driven over the
  * DevTools protocol the way OpenClaw drives one. Interactive chats use a
  * desktop window where available; public reads and hosts without a desktop
  * stay headless. PERRY_BROWSER_HEADED explicitly selects either mode.
- * Cookies and sign-ins stay in that profile.
+ * Cookies and sign-ins stay in that profile. A local owner can instead
+ * explicitly connect running Chrome through its native debugging bridge.
  *
  * Chat-scoped tabs, kept between calls and turns so a task can go step by step. It
- * starts when first used and closes after IDLE_MS unused. What a page shows
+ * starts when first used; Perry-managed browsers close after IDLE_MS unused.
+ * Explicit Chrome connections remain until disconnected. What a page shows
  * is described with numbered elements (links, buttons, boxes) to act on by
  * number.
  */
@@ -173,7 +175,11 @@ export async function withAgentBrowser<T>(scope: string, expected: BrowserIdenti
   state.busy = true;
   state.leases++;
   const epoch = state.epoch;
-  try { return await context.run({ control: state, controller: "agent", revision: state.revision, epoch, started: false, signal }, run); }
+  let releaseFocus: (() => Promise<void>) | undefined;
+  try { return await context.run({ control: state, controller: "agent", revision: state.revision, epoch, started: false, signal }, async () => {
+    if (state.source === "chrome") releaseFocus = await retainBrowserFocus();
+    return run();
+  }); }
   finally {
     try {
       if (signal?.aborted && state.epoch === epoch && state.controller === "agent" && state.current) {
@@ -192,7 +198,10 @@ export async function withAgentBrowser<T>(scope: string, expected: BrowserIdenti
           }
         });
       }
-    } finally { state.busy = false; state.leases--; retire(state); }
+    } finally {
+      try { await releaseFocus?.(); }
+      finally { state.busy = false; state.leases--; retire(state); }
+    }
   }
 }
 export async function withOwnerBrowser<T>(scope: string, run: () => Promise<T>): Promise<T> {
@@ -240,7 +249,7 @@ const ELEMENTS_CAP = 150;
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void };
 /** A DevTools connection to one tab. */
 type Session = { ws: WebSocket; next: number; pending: Map<number, Pending>; listeners: Set<(method: string, params: any) => void>; parent?: Session; sessionId?: string; children?: Map<string, Session> };
-type Tab = Session & { targetId: string; child: ChildProcess | null; port: number; idle: ReturnType<typeof setTimeout> | null };
+type Tab = Session & { targetId: string; child: ChildProcess | null; port: number; idle: ReturnType<typeof setTimeout> | null; visibilityScript?: string; focusHolds?: number; focusPending?: Promise<void> };
 
 /** Kept on globalThis, so every tool call in this server process drives the same browser. */
 
@@ -368,10 +377,12 @@ async function launch(): Promise<Tab> {
 }
 
 async function prepareTab(tab: Tab, state: Control) {
+  const tree = z.object({ frameTree: z.object({ frame: z.object({ id: z.string() }) }) }).parse(await send(tab, "Page.getFrameTree"));
+  let mainFrameId = tree.frameTree.frame.id;
   tab.listeners.add((method, params) => {
     if (method === "Runtime.bindingCalled" && params.name === "__perryVisibleTab" && state.nativeWindow && state.current !== tab) {
       void withBrowserView(state.scope, async () => {
-        if (state.connections.get(tab.targetId) !== tab) return;
+        if (state.connections.get(tab.targetId) !== tab || state.ownerBusy) return;
         const visible = await evaluate<boolean>(tab, 'document.visibilityState === "visible"');
         if (!visible || state.current === tab) return;
         if (state.current?.idle) clearTimeout(state.current.idle);
@@ -380,10 +391,10 @@ async function prepareTab(tab: Tab, state: Control) {
         saveBrowserControl(state.scope);
       }).catch(() => {});
     }
-    if (method === "Page.frameNavigated" && !params.frame.parentId && state.current === tab) pageChanged(state);
+    if (method === "Page.frameNavigated" && !params.frame.parentId) { mainFrameId = String(params.frame.id); if (state.current === tab) pageChanged(state); }
     if (method === "Page.navigatedWithinDocument" && state.current === tab) pageChanged(state);
-    if (method === "Page.frameStartedLoading" && state.current === tab) state.loading = true;
-    if (method === "Page.frameStoppedLoading" && state.current === tab) state.loading = false;
+    if (method === "Page.frameStartedLoading" && params.frameId === mainFrameId && state.current === tab) state.loading = true;
+    if (((method === "Page.frameStoppedLoading" && params.frameId === mainFrameId) || method === "Page.loadEventFired") && state.current === tab) state.loading = false;
     if (method === "Page.javascriptDialogOpening" && state.current === tab) state.dialog = { type: String(params.type), message: String(params.message).slice(0, 500) };
     if (method === "Page.javascriptDialogClosed") state.dialog = null;
     if (method === "Page.fileChooserOpened") state.upload = Number(params.backendNodeId);
@@ -392,10 +403,12 @@ async function prepareTab(tab: Tab, state: Control) {
   if (!(state.nativeWindow ?? process.env.PERRY_BROWSER_HEADED === "1")) await send(tab, "Emulation.setDeviceMetricsOverride", { ...browserViewport(), deviceScaleFactor: 1, mobile: false });
   await send(tab, "Page.enable");
   await send(tab, "Runtime.enable");
+  await send(tab, "Network.enable");
   if (state.nativeWindow) {
     await send(tab, "Runtime.addBinding", { name: "__perryVisibleTab" });
-    const source = '(() => { const notify = () => { if (document.visibilityState === "visible") window.__perryVisibleTab("visible"); }; document.addEventListener("visibilitychange", notify); notify(); })()';
-    await send(tab, "Page.addScriptToEvaluateOnNewDocument", { source });
+    const source = '(() => { if (window.__perryVisibleTabListener) document.removeEventListener("visibilitychange", window.__perryVisibleTabListener); const notify = () => { if (document.visibilityState === "visible" && typeof window.__perryVisibleTab === "function") window.__perryVisibleTab("visible"); }; window.__perryVisibleTabListener = notify; document.addEventListener("visibilitychange", notify); notify(); })()';
+    const script = z.object({ identifier: z.string() }).parse(await send(tab, "Page.addScriptToEvaluateOnNewDocument", { source }));
+    tab.visibilityScript = script.identifier;
     await send(tab, "Runtime.evaluate", { expression: source });
   }
   await send(tab, "Page.setInterceptFileChooserDialog", { enabled: true });
@@ -439,11 +452,46 @@ export function hostWatch(listener: (method: string, params: any) => void): { ta
   current.listeners.add(listener);
   return { tabId: current.targetId, send: (method, params = {}) => send(current, method, params), stop: () => { current.listeners.delete(listener); } };
 }
+
+function setBrowserFocus(scope: string, open: Tab, enabled: boolean, signal?: AbortSignal) {
+  const pending = (open.focusPending ?? Promise.resolve()).catch(() => {}).then(() => withBrowserView(scope, async () => {
+    await send(open, "Emulation.setFocusEmulationEnabled", { enabled }, AbortSignal.any([AbortSignal.timeout(1_000), ...(signal ? [signal] : [])]));
+  }));
+  open.focusPending = pending;
+  void pending.finally(() => { if (open.focusPending === pending) open.focusPending = undefined; }).catch(() => {});
+  return pending;
+}
+
+/** Agent work and the screencast share one tab's focus without stealing native focus. */
+export async function retainBrowserFocus(): Promise<() => Promise<void>> {
+  const open = await tab(), scope = control().scope, signal = context.getStore()?.signal;
+  open.focusHolds = (open.focusHolds ?? 0) + 1;
+  const release = async () => {
+    if (!open.focusHolds || --open.focusHolds) return;
+    try { await setBrowserFocus(scope, open, false); }
+    catch {
+      const state = control(scope);
+      if (state.connections.get(open.targetId) !== open) return;
+      await withBrowserView(scope, async () => closeBrowser());
+      state.controller = "owner"; state.private = true; state.error = "Chrome focus cleanup failed. Reconnect the browser before continuing.";
+      saveBrowserControl(scope);
+    }
+  };
+  try {
+    if (open.focusHolds === 1) await setBrowserFocus(scope, open, true, signal);
+    else await open.focusPending;
+    signal?.throwIfAborted();
+  } catch (error) { await release(); throw error; }
+  let released = false;
+  return async () => { if (!released) { released = true; await release(); } };
+}
 export async function hostTargets() {
   const current = await tab();
   if (control().source === "chrome") {
     const result = z.object({ targetInfos: z.array(z.object({ targetId: z.string(), type: z.string(), title: z.string(), url: z.string() })) }).parse(await send(control().root!, "Target.getTargets"));
-    return result.targetInfos.filter(target => target.type === "page" && control().ownedTargets.has(target.targetId)).map(target => ({ ...target, id: target.targetId, webSocketDebuggerUrl: undefined }));
+    const state = control(), root = state.root!;
+    for (const id of state.ownedTargets) if (!result.targetInfos.some(target => target.targetId === id)) forgetChromeTarget(state, root, id);
+    return result.targetInfos.filter(target => target.type === "page" && state.ownedTargets.has(target.targetId)).map(target => ({ ...target, id: target.targetId, webSocketDebuggerUrl: undefined }));
   }
   const targets = z.array(z.object({ id: z.string(), type: z.string(), title: z.string(), url: z.string(), webSocketDebuggerUrl: z.string().optional() })).parse(await (await fetch(`http://127.0.0.1:${current.port}/json/list`, { signal: AbortSignal.timeout(3000) })).json()).filter((target) => target.type === "page");
   const state = control();
@@ -540,9 +588,9 @@ async function tab(): Promise<Tab> {
   const current = state.current ?? launched;
   checkLease();
   if (current.idle) { clearTimeout(current.idle); current.idle = null; }
-  if (!state.nativeWindow || state.controller === "agent") current.idle = setTimeout(() => {
+  if (state.source === "perry" && (!state.nativeWindow || state.controller === "agent")) current.idle = setTimeout(() => {
     current.idle = null;
-    if (state.current !== current || (state.nativeWindow && state.controller === "owner")) return;
+    if (state.source !== "perry" || state.current !== current || (state.nativeWindow && state.controller === "owner")) return;
     void withBrowserView(state.scope, async () => closeBrowser());
   }, IDLE_MS);
   return current;
@@ -556,13 +604,10 @@ export function closeBrowser() {
   const owned = state.source === "perry", connections = [...state.connections.values()];
   const profile = profileDirectory(state.scope);
   if (owned && current) closingProfiles.add(profile);
-  const cleanup = state.source === "chrome" ? [...state.connections.values()].flatMap(open => [
-    send(open, "Emulation.clearDeviceMetricsOverride").catch(() => {}),
-    send(open, "Page.setInterceptFileChooserDialog", { enabled: false }).catch(() => {}),
-  ]) : [];
+  const cleanup = state.source === "chrome" ? connections.map(open => disconnectChromeTab(state.scope, root!, open)) : [];
   state.promise = null; state.current = null; state.revision++; state.epoch++;
   state.ownerPointer = undefined;
-  for (const open of connections) if (open.idle) clearTimeout(open.idle);
+  for (const open of connections) { if (open.idle) clearTimeout(open.idle); open.focusHolds = 0; }
   state.connections.clear(); state.root = null; state.ownedTargets.clear(); state.source = "perry";
   state.downloads.clear(); state.dialog = null; state.upload = null; state.loading = false;
   if (owned && current) void withBrowserView(state.scope, async () => {
@@ -577,7 +622,7 @@ export function closeBrowser() {
       root?.ws.close(); closingProfiles.delete(profile); retire(state);
     }
   }).catch(() => {});
-  else void Promise.allSettled(cleanup).then(() => root?.ws.close());
+  else void Promise.allSettled(cleanup).then(() => { root?.children?.clear(); root?.ws.close(); });
   retire(state);
 }
 
@@ -589,6 +634,56 @@ async function attachChromeTab(state: Control, targetId: string, port: number): 
   state.connections.set(targetId, tab);
   await prepareTab(tab, state);
   return tab;
+}
+
+async function disconnectChromeTab(scope: string, root: Session, open: Tab) {
+  const signal = AbortSignal.timeout(2_000);
+  open.focusHolds = 0;
+  await Promise.allSettled([
+    send(open, "Page.stopScreencast", {}, signal),
+    setBrowserFocus(scope, open, false),
+    send(open, "Emulation.clearDeviceMetricsOverride", {}, signal),
+    send(open, "Page.setInterceptFileChooserDialog", { enabled: false }, signal),
+    send(open, "Runtime.evaluate", { expression: 'if (window.__perryVisibleTabListener) document.removeEventListener("visibilitychange", window.__perryVisibleTabListener); delete window.__perryVisibleTabListener; delete window.__perryVisibleTab;' }, signal),
+    send(open, "Runtime.removeBinding", { name: "__perryVisibleTab" }, signal),
+    ...(open.visibilityScript ? [send(open, "Page.removeScriptToEvaluateOnNewDocument", { identifier: open.visibilityScript }, signal)] : []),
+  ]);
+  for (const listener of open.listeners) listener("Target.detachedFromTarget", { sessionId: open.sessionId, targetId: open.targetId });
+  await withBrowserView(scope, () => send(root, "Target.detachFromTarget", { sessionId: open.sessionId }, signal)).catch(() => {});
+  if (open.sessionId) root.children?.delete(open.sessionId);
+  open.listeners.clear();
+}
+
+function forgetChromeTarget(state: Control, root: Session, targetId: string) {
+  if (state.root !== root) return;
+  const open = state.connections.get(targetId);
+  state.ownedTargets.delete(targetId);
+  if (!open) return;
+  if (open.idle) clearTimeout(open.idle);
+  open.focusHolds = 0;
+  for (const listener of open.listeners) listener("Target.detachedFromTarget", { sessionId: open.sessionId, targetId });
+  if (open.sessionId) root.children?.delete(open.sessionId);
+  open.listeners.clear();
+  state.connections.delete(targetId);
+  if (state.current !== open) return;
+  state.current = state.connections.values().next().value ?? null;
+  state.controller = "owner"; state.private = true; state.loading = false; state.epoch++; state.revision++;
+  if (state.current) state.promise = Promise.resolve(state.current);
+  else if (state.ownedTargets.size) {
+    const epoch = state.epoch;
+    const pending = withBrowserView(state.scope, async () => {
+      const targetId = state.ownedTargets.values().next().value!;
+      const next = await attachChromeTab(state, targetId, open.port);
+      if (state.root !== root || state.epoch !== epoch) throw new Error("Browser control changed. Connect Chrome again.");
+      state.current = next;
+      return next;
+    }).catch(() => {
+      if (state.root === root && state.epoch === epoch) void withBrowserView(state.scope, async () => closeBrowser());
+      throw new Error("Chrome tab closed. Connect Chrome again.");
+    });
+    pending.catch(() => {});
+    state.promise = pending;
+  } else void withBrowserView(state.scope, async () => closeBrowser());
 }
 
 /** Chrome 144+ publishes this endpoint only after the owner enables its native bridge. */
@@ -612,18 +707,26 @@ export async function connectChrome(): Promise<void> {
       if (state.epoch !== epoch) throw new Error("Browser control changed. Connect Chrome again.");
       const version = z.object({ product: z.string() }).parse(await send(root, "Browser.getVersion"));
       if (Number(/(?:Chrome|Chromium)\/(\d+)/.exec(version.product)?.[1] ?? 0) < 144) throw new Error("Update Chrome to version 144 or newer.");
-      const target = z.object({ targetId: z.string() }).parse(await send(root, "Target.createTarget", { url: "about:blank" }));
+      const target = z.object({ targetId: z.string() }).parse(await send(root, "Target.createTarget", { url: "about:blank", background: true }));
       created = target.targetId;
       if (state.epoch !== epoch) throw new Error("Browser control changed. Connect Chrome again.");
-      state.root = root; state.source = "chrome"; state.id = randomUUID(); state.ownedTargets.add(created);
+      state.root = root; state.source = "chrome"; state.nativeWindow = true; state.id = randomUUID(); state.ownedTargets.add(created);
       root.listeners.add((method, params) => {
+        if (state.root !== root) return;
         if (method === "Target.targetCreated" && params.targetInfo?.openerId && state.ownedTargets.has(params.targetInfo.openerId)) state.ownedTargets.add(params.targetInfo.targetId);
+        if (method === "Target.targetDestroyed") forgetChromeTarget(state, root, String(params.targetId));
+        if (method === "Target.detachedFromTarget") {
+          const target = [...state.connections.values()].find(open => open.sessionId === params.sessionId);
+          if (target) forgetChromeTarget(state, root, target.targetId);
+        }
       });
       await send(root, "Target.setDiscoverTargets", { discover: true });
       const tab = await attachChromeTab(state, created, port);
       state.current = tab; state.error = null;
       root.ws.addEventListener("close", () => {
         if (state.root !== root) return;
+        for (const open of state.connections.values()) { if (open.idle) clearTimeout(open.idle); open.focusHolds = 0; }
+        root.children?.clear();
         state.promise = null; state.current = null; state.root = null; state.connections.clear(); state.ownedTargets.clear(); state.epoch++; state.revision++; state.controller = "owner"; state.error = "Chrome disconnected. Connect again.";
       });
       return tab;
@@ -643,46 +746,116 @@ async function evaluate<T>(open: Session, expression: string): Promise<T> {
   return result.result.value as T;
 }
 
-/** Wait for a page load that an action may have started, briefly when none comes. */
-async function settle(open: Tab, maxMs = 15_000) {
-  let loading = false;
+/** Observe loads and asynchronous page requests before dispatching the action. */
+async function settle<T>(open: Tab, action: () => Promise<T>, maxMs = 15_000): Promise<T> {
   const signal = context.getStore()?.signal;
+  signal?.throwIfAborted();
+  const tree = z.object({ frameTree: z.object({ frame: z.object({ id: z.string() }) }) }).parse(await send(open, "Page.getFrameTree"));
+  const mainFrameId = tree.frameTree.frame.id;
+  let loading = false, actionLoading = false, acted = false, lifecycle = 0;
+  let navigated = false, actionFinishedAt = 0;
+  let actionFrame: { sessionId?: string | null; frameId?: string; ancestors?: string[] } | undefined;
+  const requests = new Map<string, { sessionId?: string | null; frameId?: string }>();
+  const unobservedFrames = new Set<string>();
   let quiet: ReturnType<typeof setTimeout> | undefined;
   let deadline: ReturnType<typeof setTimeout> | undefined;
-  let listener: (method: string) => void = () => {};
-  let abort: () => void = () => {};
+  let finish: () => void = () => {};
+  let fail: (reason: unknown) => void = () => {};
+  const arm = () => {
+    clearTimeout(quiet);
+    if (acted && !loading && !actionLoading && !requests.size) quiet = setTimeout(finish, navigated ? 500 : Math.max(500, actionFinishedAt + 900 - Date.now()));
+  };
+  const listener = (method: string, params: { frameId?: string; targetId?: string; sessionId?: string | null; ancestors?: string[]; reason?: string; type?: string; requestId?: string; response?: { mimeType?: string } }) => {
+    switch (method) {
+      case "Page.frameStartedLoading":
+        if (params.frameId === mainFrameId) { loading = true; lifecycle++; }
+        else if (params.frameId === actionFrame?.frameId) actionLoading = true;
+        else return;
+        navigated = true; break;
+      case "Page.frameStoppedLoading":
+        if (params.frameId === mainFrameId) { loading = false; lifecycle++; }
+        else if (params.frameId === actionFrame?.frameId) actionLoading = false;
+        else return;
+        break;
+      case "Page.loadEventFired": loading = false; lifecycle++; break;
+      case "Target.detachedFromTarget":
+        if (params.targetId === open.targetId || (open.sessionId && params.sessionId === open.sessionId)) fail(new Error("The browser tab closed. Open a tab before continuing."));
+        return;
+      case "Perry.frameAction": actionFrame = params; return;
+      case "Perry.frameUnobserved":
+        if (!params.frameId) return;
+        if (unobservedFrames.size < 256) unobservedFrames.add(params.frameId);
+        for (const [id, request] of requests) if (request.frameId === params.frameId) requests.delete(id);
+        break;
+      case "Perry.frameObserved":
+        if (params.frameId) unobservedFrames.delete(params.frameId);
+        return;
+      case "Perry.frameDetached":
+        if (params.reason === "swap") return;
+        if (params.frameId ? params.frameId === actionFrame?.frameId || actionFrame?.ancestors?.includes(params.frameId) : params.sessionId && params.sessionId === actionFrame?.sessionId) fail(new Error("The embedded page closed. Look again before continuing."));
+        for (const [id, request] of requests) if (params.frameId ? request.frameId === params.frameId : params.sessionId && request.sessionId === params.sessionId) requests.delete(id);
+        break;
+      case "Network.requestWillBeSent":
+        if (!params.requestId || (params.frameId && unobservedFrames.has(params.frameId)) || !["Document", "Script", "XHR", "Fetch"].includes(params.type ?? "") || (!requests.has(params.requestId) && requests.size >= 256)) return;
+        requests.set(params.requestId, { sessionId: params.sessionId ?? open.sessionId, frameId: params.frameId }); break;
+      case "Network.responseReceived":
+        if (params.response?.mimeType !== "text/event-stream" || !params.requestId || !requests.delete(params.requestId)) return;
+        break;
+      case "Network.loadingFinished": case "Network.loadingFailed":
+        if (!params.requestId || !requests.delete(params.requestId)) return;
+        break;
+      default: return;
+    }
+    arm();
+  };
+  const closed = () => fail(new Error("Perry's browser closed."));
+  const abort = () => fail(signal?.reason);
+  const waiting = new Promise<void>((resolve, reject) => {
+    finish = resolve; fail = reject;
+    open.listeners.add(listener);
+    open.ws.addEventListener("close", closed, { once: true });
+    signal?.addEventListener("abort", abort, { once: true });
+    deadline = setTimeout(resolve, maxMs);
+  });
+  // Action/transport failures can arrive before the waiter is awaited.
+  void waiting.catch(() => {});
   try {
-    await new Promise<void>((resolve, reject) => {
-      signal?.throwIfAborted();
-      abort = () => reject(signal?.reason);
-      listener = (method: string) => {
-        if (method === "Page.frameStartedLoading") loading = true;
-        if (method === "Page.loadEventFired") resolve();
-      };
-      open.listeners.add(listener);
-      signal?.addEventListener("abort", abort, { once: true });
-      quiet = setTimeout(() => { if (!loading) resolve(); }, 900);
-      deadline = setTimeout(resolve, maxMs);
-    });
+    const beforeProbe = lifecycle;
+    const initiallyLoading = await evaluate<boolean>(open, 'document.readyState !== "complete"');
+    if (lifecycle === beforeProbe) loading = initiallyLoading;
+    const result = await action();
+    acted = true;
+    actionFinishedAt = Date.now();
+    arm();
+    await waiting;
+    signal?.throwIfAborted();
+    return result;
   } finally {
     open.listeners.delete(listener);
-    clearTimeout(quiet); clearTimeout(deadline);
+    open.ws.removeEventListener("close", closed);
     signal?.removeEventListener("abort", abort);
+    clearTimeout(quiet); clearTimeout(deadline); requests.clear(); unobservedFrames.clear();
   }
-  // A moment for what the page draws after it loads.
-  await delay(400, undefined, { signal });
 }
 
-export type Element = { ref: number; kind: string; label: string; href?: string };
-export type Snapshot = { url: string; title: string; text: string; elements: Element[]; identity?: BrowserIdentity; verification?: BrowserVerification | null };
+export type Element = { ref: number; kind: string; label: string; href?: string; frameId?: string };
+export type Snapshot = { source?: "perry" | "chrome"; url: string; urlTruncated?: boolean; title: string; text: string; elements: Element[]; frames?: Array<{ id: string; url: string; urlTruncated?: boolean; available: boolean }>; omittedFrames?: number; identity?: BrowserIdentity; verification?: BrowserVerification | null };
+
+const BROWSER_ROOTS = `
+  const visible = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}); };
+  const roots = [document];
+  for (let index = 0; index < roots.length && roots.length < 100; index++) for (const el of roots[index].querySelectorAll('*')) if (el.shadowRoot && roots.length < 100) roots.push(el.shadowRoot);
+  const queryAll = selector => roots.flatMap(root => [...root.querySelectorAll(selector)]);
+  const pageText = [document.body?.innerText || '', ...roots.slice(1).map(root => [...root.children].filter(el => visible(el) && !['STYLE', 'SCRIPT'].includes(el.tagName)).map(el => el.innerText || '').join('\\n'))].join('\\n');
+`;
 
 const VERIFICATION = `(() => {
-  const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };
-  const text = document.body?.innerText.slice(0, 20000) || '';
-  const tokens = [...document.querySelectorAll('input[name="cf-turnstile-response"], textarea[name="g-recaptcha-response"], input[name="h-captcha-response"]')];
-  const visibleCloudflare = [...document.querySelectorAll('iframe')].some(el => { try { return new URL(el.src).hostname === 'challenges.cloudflare.com' && visible(el); } catch { return false; } }) || [...document.querySelectorAll('.cf-turnstile')].some(visible);
+  ${BROWSER_ROOTS}
+  const text = pageText.slice(0, 20000);
+  const tokens = queryAll('input[name="cf-turnstile-response"], textarea[name="g-recaptcha-response"], input[name="h-captcha-response"]');
+  const visibleCloudflare = queryAll('iframe').some(el => { try { return new URL(el.src).hostname === 'challenges.cloudflare.com' && visible(el); } catch { return false; } }) || queryAll('.cf-turnstile').some(visible);
   const cloudflare = visibleCloudflare || tokens.some(el => el.name === 'cf-turnstile-response');
-  const retry = [...document.querySelectorAll('button, [role="button"], a')].some(el => visible(el) && /retry (?:the )?(?:browser|security|verification) check/i.test(el.innerText || el.getAttribute('aria-label') || ''));
+  const retry = queryAll('button, [role="button"], a').some(el => visible(el) && /retry (?:the )?(?:browser|security|verification) check/i.test(el.innerText || el.getAttribute('aria-label') || ''));
   const failed = /(?:couldn.t|could not|can.t|cannot|unable to|failed to) (?:finish )?(?:checking|verify) (?:your|the) browser|browser (?:verification|check) (?:has )?failed/i.test(text);
   if (failed && (retry || cloudflare)) return { state: 'failed', provider: cloudflare ? 'Cloudflare' : 'website', message: "The site's browser verification failed. Keep this page open and use Pause & take over to finish the check, then Resume Perry." };
   if (tokens.some(el => el.value.trim())) return null;
@@ -692,170 +865,508 @@ const VERIFICATION = `(() => {
   return { state: required ? 'required' : 'checking', provider: cloudflare ? 'Cloudflare' : 'website', message: required ? 'The site needs browser verification. Use Pause & take over to complete it, then Resume Perry.' : 'The site is checking this browser. If the check does not finish, use Pause & take over, then Resume Perry.' };
 })()`;
 
-export async function verification(): Promise<BrowserVerification | null> {
-  const current = await tab(), state = control(), revision = state.revision;
-  const result = await evaluate<BrowserVerification | null>(current, VERIFICATION);
+type Frame = { id: string; parentId?: string; url: string; session: Session; contextId: number | null };
+type FrameRef = { frame: Frame & { contextId: number }; backendNodeId: number; url: string };
+type FrameController = {
+  ready: Promise<void>; refs: Map<number, FrameRef>; secrets: Set<string>;
+  children: Map<string, { session: Session; parent: Session; frameId?: string }>;
+  swaps: Set<string>;
+  unobserved: Map<string, { url: string; parentId?: string }>; failure?: Error;
+  pending: Set<Promise<void>>; stopped: boolean; stop: () => void;
+};
+const frameState = globalThis as typeof globalThis & {
+  __perryBrowserFrameControllers?: WeakMap<Tab, FrameController>;
+  __perryBrowserFrameSignals?: WeakMap<Session, AbortController>;
+};
+const frameControllers = frameState.__perryBrowserFrameControllers ??= new WeakMap<Tab, FrameController>();
+const frameSignals = frameState.__perryBrowserFrameSignals ??= new WeakMap<Session, AbortController>();
+const FRAME_LIMIT = 32;
+const FRAME_METADATA_LIMIT = 64;
+
+function frameCommand(session: Session, method: string, params: object = {}): Promise<any> {
+  const lifetime = frameSignals.get(session)?.signal, signal = context.getStore()?.signal;
+  return send(session, method, params, lifetime && signal ? AbortSignal.any([lifetime, signal]) : lifetime ?? signal);
+}
+
+async function frameController(current: Tab): Promise<FrameController> {
+  const existing = frameControllers.get(current);
+  if (existing) { await existing.ready; return existing; }
+  const state = control(), transport = current.parent ?? current;
+  const watches = new Map<Session, (method: string, params: any) => void>();
+  const paused = new Set<Session>();
+  const resume = async (session: Session) => {
+    if (!paused.delete(session)) return;
+    await withBrowserView(state.scope, () => send(session, "Runtime.runIfWaitingForDebugger", {}, AbortSignal.timeout(1000))).catch(() => {});
+  };
+  const detach = async (id: string, session: Session) => {
+    await resume(session);
+    await withBrowserView(state.scope, () => send(transport, "Target.detachFromTarget", { sessionId: id }, AbortSignal.timeout(1000))).catch(() => {});
+  };
+  const controller: FrameController = { ready: Promise.resolve(), refs: new Map(), secrets: new Set(), children: new Map(), swaps: new Set(), unobserved: new Map(), pending: new Set(), stopped: false, stop: () => {} };
+  frameControllers.set(current, controller);
+  const unobserved = (frameId: string, url: string, parentId?: string) => {
+    if (controller.unobserved.size >= 256) controller.unobserved.delete(controller.unobserved.keys().next().value!);
+    controller.unobserved.set(frameId, { url, parentId });
+    for (const listener of current.listeners) listener("Perry.frameUnobserved", { frameId });
+  };
+  const changed = () => { controller.refs.clear(); if (state.current === current) pageChanged(state); };
+  const remove = (id: string, transition = false) => {
+    const child = controller.children.get(id);
+    if (!child) return;
+    void resume(child.session);
+    if (transition && child.frameId && controller.swaps.size < FRAME_LIMIT) controller.swaps.add(child.frameId);
+    if (!transition && (!child.frameId || !controller.swaps.has(child.frameId))) for (const notify of current.listeners) notify("Perry.frameDetached", { sessionId: id, frameId: child.frameId });
+    for (const [nestedId, nested] of controller.children) if (nested.parent === child.session) remove(nestedId, transition);
+    const listener = watches.get(child.session);
+    if (listener) child.session.listeners.delete(listener);
+    frameSignals.get(child.session)?.abort(new Error("The embedded page closed. Look again before acting."));
+    frameSignals.delete(child.session);
+    watches.delete(child.session); controller.children.delete(id);
+    if (transport.children?.get(id) === child.session) transport.children.delete(id);
+    changed();
+  };
+  const watch = (session: Session) => {
+    frameSignals.set(session, new AbortController());
+    const listener = (method: string, params: any) => {
+      if (session !== current && ["Network.requestWillBeSent", "Network.responseReceived", "Network.loadingFinished", "Network.loadingFailed", "Page.frameStartedLoading", "Page.frameStoppedLoading"].includes(method)) {
+        for (const notify of current.listeners) notify(method, { ...params, sessionId: session.sessionId });
+      }
+      if (method === "Page.frameNavigated" || method === "Page.frameDetached" || method === "Page.navigatedWithinDocument" || method === "Runtime.executionContextsCleared") changed();
+      if (method === "Page.frameNavigated" && session === current && !params.frame.parentId) controller.unobserved.clear();
+      if (method === "Page.frameDetached") {
+        if (params.reason === "swap") { if (controller.swaps.size < FRAME_LIMIT) controller.swaps.add(String(params.frameId)); }
+        else {
+          controller.swaps.delete(String(params.frameId));
+          controller.unobserved.delete(String(params.frameId));
+          for (const notify of current.listeners) notify("Perry.frameDetached", { sessionId: session.sessionId ?? null, frameId: String(params.frameId) });
+        }
+      }
+      if (method === "Target.detachedFromTarget") {
+        if (session === transport && params.sessionId === current.sessionId) controller.stop();
+        else if (params.sessionId === current.sessionId) controller.stop();
+        else remove(String(params.sessionId), true);
+      }
+      if (method !== "Target.attachedToTarget" || params.targetInfo?.type !== "iframe") return;
+      const id = String(params.sessionId);
+      const child: Session = { ws: transport.ws, parent: transport, sessionId: id, next: 0, pending: transport.pending, listeners: new Set() };
+      if (params.waitingForDebugger) paused.add(child);
+      if (controller.stopped || controller.children.size >= FRAME_LIMIT) {
+        const skipped = withBrowserView(state.scope, async () => {
+          try {
+            const tree = await send(child, "Page.getFrameTree", {}, AbortSignal.timeout(1000));
+            if (!controller.stopped) unobserved(String(tree.frameTree.frame.id), String(tree.frameTree.frame.url), tree.frameTree.frame.parentId);
+          } catch {
+            if (!controller.stopped) controller.failure = new Error("An embedded page changed before it could be inspected. Look again or use the Browser panel.");
+          } finally { await detach(id, child); }
+        }).finally(() => controller.pending.delete(skipped));
+        controller.pending.add(skipped);
+        return;
+      }
+      controller.children.set(id, { session: child, parent: session });
+      (transport.children ??= new Map()).set(id, child);
+      watch(child);
+      const pending = withBrowserView(state.scope, () => prepare(child)).catch(async () => {
+        const frameId = controller.children.get(id)?.frameId;
+        if (frameId) unobserved(frameId, String(params.targetInfo.url));
+        else if (!controller.stopped) controller.failure = new Error("An embedded page could not be prepared. Look again or use the Browser panel.");
+        await detach(id, child); remove(id);
+      }).finally(() => controller.pending.delete(pending));
+      controller.pending.add(pending);
+    };
+    watches.set(session, listener); session.listeners.add(listener);
+  };
+  const prepare = async (session: Session) => {
+    try {
+      const tracked = session.sessionId ? controller.children.get(session.sessionId) : undefined;
+      if (tracked) {
+        const tree = await frameCommand(session, "Page.getFrameTree");
+        tracked.frameId = String(tree.frameTree.frame.id);
+        controller.unobserved.delete(tracked.frameId);
+        for (const listener of current.listeners) listener("Perry.frameObserved", { frameId: tracked.frameId });
+      }
+      await frameCommand(session, "Network.enable");
+      await frameCommand(session, "Page.enable");
+      await frameCommand(session, "Runtime.enable");
+      await frameCommand(session, "DOM.enable");
+      await frameCommand(session, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "iframe", exclude: false }, { exclude: true }] });
+    } finally { await resume(session); }
+  };
+  const rootListener = (method: string, params: any) => { if (method === "Target.detachedFromTarget" && params.sessionId === current.sessionId) controller.stop(); };
+  controller.stop = () => {
+    if (controller.stopped) return;
+    controller.stopped = true; controller.refs.clear(); controller.secrets.clear(); controller.swaps.clear(); controller.unobserved.clear(); controller.failure = undefined;
+    for (const [id, child] of controller.children) void detach(id, child.session);
+    for (const session of paused) void resume(session);
+    for (const [session, listener] of watches) {
+      session.listeners.delete(listener);
+      frameSignals.get(session)?.abort(new Error("The browser page disconnected."));
+      frameSignals.delete(session);
+    }
+    watches.clear();
+    for (const [id, child] of controller.children) if (transport.children?.get(id) === child.session) transport.children.delete(id);
+    controller.children.clear(); controller.pending.clear();
+    transport.listeners.delete(rootListener);
+    current.ws.removeEventListener("close", controller.stop);
+    frameControllers.delete(current);
+  };
+  watch(current);
+  if (current.parent) transport.listeners.add(rootListener);
+  current.ws.addEventListener("close", controller.stop, { once: true });
+  controller.ready = prepare(current).catch(error => { controller.stop(); throw error; });
+  await controller.ready;
+  return controller;
+}
+
+function readableFrame(frame: Frame): frame is Frame & { contextId: number } { return frame.contextId !== null; }
+
+async function frames(current: Tab): Promise<{ frames: Frame[]; omitted: number }> {
+  const controller = await frameController(current);
+  while (controller.pending.size) await Promise.all([...controller.pending]);
+  if (controller.failure) { const error = controller.failure; controller.failure = undefined; throw error; }
+  const found = new Map<string, { id: string; parentId?: string; url: string; session: Session }>();
+  const visit = (tree: any, session: Session) => {
+    const frame = tree.frame, previous = found.get(String(frame.id));
+    found.set(String(frame.id), { id: String(frame.id), parentId: frame.parentId ?? previous?.parentId, url: String(frame.url), session });
+    for (const child of tree.childFrames ?? []) visit(child, session);
+  };
+  for (const session of [current, ...[...controller.children.values()].map(child => child.session)]) {
+    const tree = await frameCommand(session, "Page.getFrameTree");
+    const tracked = session.sessionId ? controller.children.get(session.sessionId) : undefined;
+    if (tracked) tracked.frameId = String(tree.frameTree.frame.id);
+    visit(tree.frameTree, session);
+  }
+  for (const [id, metadata] of controller.unobserved) if (!found.has(id)) found.set(id, { id, ...metadata, session: current });
+  const result: Frame[] = [];
+  let worlds = 0;
+  for (const frame of [...found.values()].slice(0, FRAME_METADATA_LIMIT)) {
+    if (frame.parentId) {
+      const parent = result.find(item => item.id === frame.parentId);
+      if (!parent) continue;
+      if (!readableFrame(parent)) { result.push({ ...frame, contextId: null }); continue; }
+      const owner = await frameCommand(parent.session, "DOM.getFrameOwner", { frameId: frame.id });
+      const resolved = await frameCommand(parent.session, "DOM.resolveNode", { backendNodeId: owner.backendNodeId, executionContextId: parent.contextId });
+      const objectId = String(resolved.object.objectId);
+      try {
+        const visible = await frameCommand(parent.session, "Runtime.callFunctionOn", { objectId, functionDeclaration: "function() { const r=this.getBoundingClientRect(),s=getComputedStyle(this); return this.isConnected && r.width>0 && r.height>0 && s.display!=='none' && s.visibility!=='hidden' && Number(s.opacity)!==0; }", returnByValue: true });
+        if (!visible.result.value) continue;
+      } finally { await releaseFrameObjects(parent.session, { objectId }); }
+    }
+    if (controller.unobserved.has(frame.id) || worlds >= FRAME_LIMIT) { result.push({ ...frame, contextId: null }); continue; }
+    const world = await frameCommand(frame.session, "Page.createIsolatedWorld", { frameId: frame.id, worldName: "perry-observation" });
+    worlds++;
+    result.push({ ...frame, contextId: Number(world.executionContextId) });
+  }
+  return { frames: result, omitted: Math.max(0, found.size - FRAME_METADATA_LIMIT) };
+}
+
+async function frameEvaluate<T>(frame: Frame, expression: string, byValue = true, objectGroup?: string): Promise<T> {
+  if (!readableFrame(frame)) throw new Error("That embedded page is unavailable. Look again or use the Browser panel.");
+  const result = await frameCommand(frame.session, "Runtime.evaluate", { expression, contextId: frame.contextId, awaitPromise: true, returnByValue: byValue, ...(objectGroup ? { objectGroup } : {}) });
+  if (result.exceptionDetails) throw new Error("The embedded page changed. Look again before acting.");
+  return (byValue ? result.result.value : result.result) as T;
+}
+
+async function releaseFrameObjects(session: Session, params: { objectId: string } | { objectGroup: string }) {
+  await withBrowserView(control().scope, () => send(session, "objectId" in params ? "Runtime.releaseObject" : "Runtime.releaseObjectGroup", params, AbortSignal.timeout(1000))).catch(() => {});
+}
+
+function browserRedactor(values: string[]): (value: string) => string {
+  const secrets = [...new Set(values)].filter(Boolean).sort((left, right) => right.length - left.length);
+  const pattern = secrets.length ? new RegExp(secrets.map(value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g") : null;
+  return value => pattern ? value.replace(pattern, "[browser credential]") : value;
+}
+
+async function browserCookieValues(current: Tab, observed: Frame[]): Promise<string[]> {
+  const parse = (value: unknown) => z.object({ cookies: z.array(z.object({ value: z.string() })) }).parse(value).cookies.map(cookie => cookie.value);
+  if (control().source !== "chrome") return parse(await frameCommand(current, "Storage.getCookies"));
+  const urls = new Map<Session, Set<string>>();
+  for (const frame of observed) if (/^https?:\/\//i.test(frame.url)) {
+    const group = urls.get(frame.session) ?? new Set<string>();
+    group.add(frame.url); urls.set(frame.session, group);
+  }
+  return (await Promise.all([...urls].map(async ([session, addresses]) => parse(await frameCommand(session, "Network.getCookies", { urls: [...addresses] }))))).flat();
+}
+
+async function frameElement<T>(current: Tab, ref: number, body: string, args: unknown[] = []): Promise<T> {
+  const controller = await frameController(current), target = controller.refs.get(ref);
+  if (!target) throw new Error(`There is no element ${ref} on this page any more; look again for current numbers.`);
+  const resolved = await frameCommand(target.frame.session, "DOM.resolveNode", { backendNodeId: target.backendNodeId, executionContextId: target.frame.contextId });
+  const objectId = String(resolved.object.objectId);
+  try {
+    if (controller.refs.get(ref) !== target) throw new Error("The element's page changed. Look again before acting.");
+    const result = await frameCommand(target.frame.session, "Runtime.callFunctionOn", {
+      objectId,
+      functionDeclaration: `function(expected, ...args) { const el = this; if (!el.isConnected || el.ownerDocument.location.href !== expected || !el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) throw new Error('The element document changed'); ${body} }`,
+      arguments: [{ value: target.url }, ...args.map(value => ({ value }))], returnByValue: true, awaitPromise: true,
+    });
+    if (result.exceptionDetails) throw new Error("The element or its embedded page changed. Look again before acting.");
+    checkLease();
+    return result.result.value as T;
+  } finally { await releaseFrameObjects(target.frame.session, { objectId }); }
+}
+
+export async function verification(ref?: number): Promise<BrowserVerification | null> {
+  const current = await tab(), state = control();
+  const { frames: observed } = await frames(current), revision = state.revision;
+  const target = ref === undefined ? undefined : (await frameController(current)).refs.get(ref);
+  if (ref !== undefined && (!target || !observed.some(frame => frame.id === target.frame.id && readableFrame(frame)))) throw new Error("The element's page changed. Look again before acting.");
+  const ancestors = new Set<string>();
+  let frameId = target?.frame.id;
+  while (frameId && !ancestors.has(frameId)) {
+    ancestors.add(frameId);
+    const frame = observed.find(frame => frame.id === frameId);
+    if (!frame || !readableFrame(frame)) throw new Error("A parent embedded page is unavailable. Look again or use the Browser panel before submitting.");
+    frameId = frame.parentId;
+  }
+  let result: BrowserVerification | null = null;
+  for (const frame of observed) {
+    if (!readableFrame(frame)) continue;
+    if (target && !ancestors.has(frame.id)) continue;
+    const check = await frameEvaluate<BrowserVerification | null>(frame, VERIFICATION);
+    if (check && (!result || ({ checking: 0, required: 1, failed: 2 }[check.state] > { checking: 0, required: 1, failed: 2 }[result.state]))) result = check;
+  }
   checkLease();
   if (state.current !== current || state.revision !== revision) throw new Error("The browser page changed. Look again before acting.");
   return result;
 }
 
 const SNAPSHOT = `(() => {
-  const shown = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
-  document.querySelectorAll("[data-perry-ref]").forEach((el) => el.removeAttribute("data-perry-ref"));
-  const found = [...document.querySelectorAll('a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [role=option], [contenteditable=true]')].filter(shown).slice(0, ${ELEMENTS_CAP});
+  ${BROWSER_ROOTS}
+  const found = queryAll('a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [role=option], [contenteditable=true]').filter(visible).slice(0, ${ELEMENTS_CAP});
   const elements = found.map((el, index) => {
-    el.setAttribute("data-perry-ref", String(index + 1));
     const tag = el.tagName.toLowerCase();
     const type = (el.getAttribute("type") || "").toLowerCase();
     const label = (el.getAttribute("aria-label") || (el.labels && el.labels[0] && el.labels[0].innerText) || (type === "password" ? "" : el.value) || el.innerText || el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("name") || el.getAttribute("alt") || "").trim().replace(/\\s+/g, " ").slice(0, 80);
     const kind = tag === "a" ? "link" : tag === "input" ? (["submit", "button", "reset"].includes(type) ? "button" : type === "checkbox" || type === "radio" ? type : (type || "text") + " box") : tag === "textarea" ? "text box" : tag === "select" ? "choice" : el.getAttribute("role") || tag;
     return { ref: index + 1, kind, label, ...(tag === "a" ? { href: el.href.slice(0, 200) } : {}) };
   });
-  const text = document.body ? document.body.innerText.replace(/\\n{3,}/g, "\\n\\n") : "";
-  return { url: location.href, title: document.title, text: text.slice(0, ${TEXT_CAP}), elements, verification: ${VERIFICATION} };
+  const text = pageText.replace(/\\n{3,}/g, "\\n\\n");
+  return { snapshot: { url: location.href, title: document.title, text: text.slice(0, ${TEXT_CAP}), elements, verification: ${VERIFICATION} }, nodes: found };
 })()`;
 
 export async function snapshot(): Promise<Snapshot> {
   const current = await tab();
   const state = control();
-  const revision = state.revision;
-  const result = await evaluate<Snapshot>(current, SNAPSHOT);
+  const controller = await frameController(current);
+  controller.refs.clear();
+  const { frames: observed, omitted } = await frames(current), revision = state.revision;
+  const references = new Map<number, FrameRef>(), elements: Element[] = [], text: string[] = [];
+  let result: Snapshot | undefined;
+  for (const frame of observed) {
+    if (!readableFrame(frame)) continue;
+    const objectGroup = "perry-snapshot";
+    try {
+      const remote = await frameEvaluate<{ objectId: string }>(frame, SNAPSHOT, false, objectGroup);
+      const properties = await frameCommand(frame.session, "Runtime.getProperties", { objectId: remote.objectId, ownProperties: true });
+      const dataId = properties.result.find((property: any) => property.name === "snapshot")?.value?.objectId;
+      const nodesId = properties.result.find((property: any) => property.name === "nodes")?.value?.objectId;
+      const data = await frameCommand(frame.session, "Runtime.callFunctionOn", { objectId: dataId, functionDeclaration: "function() { return this; }", returnByValue: true });
+      const part = data.result.value as Snapshot;
+      result ??= { ...part, elements: [], frames: observed.map(item => ({ id: item.id, url: item.url, available: readableFrame(item) })) };
+      text.push(frame.parentId ? `[Frame ${frame.id}]\n${part.text}` : part.text);
+      if (part.verification && (!result.verification || part.verification.state === "failed" || result.verification.state === "checking")) result.verification = part.verification;
+      const nodes = await frameCommand(frame.session, "Runtime.getProperties", { objectId: nodesId, ownProperties: true });
+      const entries = nodes.result.filter((property: any) => Number.isInteger(Number(property.name)) && Number(property.name) >= 0 && part.elements[Number(property.name)]).slice(0, ELEMENTS_CAP - elements.length);
+      const described = await Promise.allSettled(entries.map((property: any) => frameCommand(frame.session, "DOM.describeNode", { objectId: property.value.objectId })));
+      for (let index = 0; index < entries.length; index++) {
+        const property = entries[index], descriptor = described[index];
+        if (descriptor.status === "rejected") throw descriptor.reason;
+        const node = descriptor.value;
+        const ref = elements.length + 1;
+        references.set(ref, { frame, backendNodeId: Number(node.node.backendNodeId), url: part.url });
+        elements.push({ ...part.elements[Number(property.name)], ref, ...(frame.parentId ? { frameId: frame.id } : {}) });
+      }
+    } finally { await releaseFrameObjects(frame.session, { objectGroup }); }
+  }
+  if (!result) throw new Error("The browser has no readable page. Refresh the view.");
+  result.text = text.join("\n\n").slice(0, TEXT_CAP); result.elements = elements;
   // A hostile page can echo cookies into text. Redact all cookie values before a model/trace sees them.
-  const stored = z.object({ cookies: z.array(z.object({ value: z.string() })) }).parse(await send(current, "Storage.getCookies"));
+  const cookies = await browserCookieValues(current, observed);
   const passwords = control().source === "perry" ? await (await import("../../server/browser-import-native")).ownPasswordValues(profileDirectory(control().scope)) : [];
-  const scrub = (value: string) => [...stored.cookies.map(cookie => cookie.value), ...passwords].reduce((text, secret) => secret ? text.replaceAll(secret, "[browser credential]") : text, value);
+  const scrub = browserRedactor([...cookies, ...passwords, ...controller.secrets]);
   checkLease();
   if (state.current !== current || state.revision !== revision) throw new Error("The browser page changed. Look again before acting.");
   // Numbered refs belong to this observation, including when the URL did not change.
   state.revision++;
   const lease = context.getStore();
   if (lease) lease.revision = state.revision;
-  return { url: scrub(result.url), title: scrub(result.title), text: scrub(result.text), elements: result.elements.map((element) => ({ ...element, label: scrub(element.label), ...(element.href ? { href: scrub(element.href) } : {}) })), ...(result.verification ? { verification: result.verification } : {}), identity: identity() ?? undefined };
+  controller.refs = references;
+  controller.swaps.clear();
+  return {
+    source: state.source, identity: identity() ?? undefined, url: scrub(result.url).slice(0, 4096), ...(scrub(result.url).length > 4096 ? { urlTruncated: true } : {}), title: scrub(result.title).slice(0, 200),
+    ...(result.verification ? { verification: result.verification } : {}),
+    frames: result.frames?.map(frame => ({ ...frame, url: scrub(frame.url).slice(0, Math.floor(4096 / observed.length)), ...(scrub(frame.url).length > Math.floor(4096 / observed.length) ? { urlTruncated: true } : {}) })),
+    ...(omitted ? { omittedFrames: omitted } : {}),
+    elements: result.elements.map(element => ({ ...element, label: scrub(element.label).slice(0, 80), ...(element.href ? { href: scrub(element.href).slice(0, 200) } : {}) })),
+    text: scrub(result.text).slice(0, TEXT_CAP),
+  };
 }
 
 export async function open(url: string): Promise<Snapshot> {
   beginAction();
   if (!/^https?:\/\//i.test(url)) throw new Error("Perry's browser opens http and https addresses only.");
   const current = await tab();
-  const navigation = await send(current, "Page.navigate", { url });
-  if (navigation.errorText) throw new Error(`Navigation failed (${navigation.errorText}).`);
-  await settle(current, 30_000);
+  await frameController(current);
+  await settle(current, async () => {
+    const navigation = await send(current, "Page.navigate", { url });
+    if (navigation.errorText) throw new Error(`Navigation failed (${navigation.errorText}).`);
+  }, 30_000);
   return await snapshot();
 }
 
-/** What an element is, by its number from the last look: its label and kind, the page's address, and the form's button when it is a box. */
-export async function describe(ref: number): Promise<{ kind: string; label: string; url: string; submitLabel?: string; search: boolean; password: boolean; submits: boolean }> {
-  const found = await evaluate<{ kind: string; label: string; url: string; submitLabel?: string; search: boolean; password: boolean; submits: boolean } | null>(await tab(), `(() => {
-    const el = document.querySelector('[data-perry-ref="${ref}"]');
-    if (!el) return null;
+type Description = { kind: string; label: string; url: string; origin: string; frameId: string; submitLabel?: string; search: boolean; password: boolean; submits: boolean };
+
+export async function describe(ref: number): Promise<Description> {
+  const current = await tab(), controller = await frameController(current);
+  const found = await frameElement<Omit<Description, "frameId">>(current, ref, `
     const form = el.form || el.closest("form");
     const button = form && form.querySelector('button[type=submit], input[type=submit], button:not([type])');
     const type = (el.getAttribute("type") || "").toLowerCase();
     return {
-      kind: el.tagName.toLowerCase(), url: location.href,
-      label: (el.getAttribute("aria-label") || el.innerText || el.value || el.getAttribute("title") || el.getAttribute("name") || "").trim().replace(/\\s+/g, " ").slice(0, 120),
+      kind: el.tagName.toLowerCase(), url: el.ownerDocument.location.href, origin: el.ownerDocument.location.origin,
+      label: (el.getAttribute("aria-label") || el.labels?.[0]?.innerText || el.innerText || (type === "password" ? "" : el.value) || el.getAttribute("title") || el.getAttribute("name") || "").trim().replace(/\\s+/g, " ").slice(0, 120),
       submitLabel: button ? (button.innerText || button.value || button.getAttribute("aria-label") || "").trim().slice(0, 80) : undefined,
       search: type === "search" || Boolean(el.closest("[role=search]")) || /^(q|query|search|s)$/i.test(el.getAttribute("name") || ""),
       password: type === "password",
       submits: Boolean(form && ((el.tagName === "BUTTON" && el.type === "submit") || (el.tagName === "INPUT" && ["submit", "image"].includes(el.type)))),
     };
-  })()`);
-  if (!found) throw new Error(`There is no element ${ref} on this page any more; look at the page again for the current numbers.`);
-  const stored = z.object({ cookies: z.array(z.object({ value: z.string() })) }).parse(await send(await tab(), "Storage.getCookies"));
-  const scrub = (text: string) => stored.cookies.reduce((safe, cookie) => cookie.value ? safe.replaceAll(cookie.value, "[browser credential]") : safe, text);
-  return { ...found, label: scrub(found.label), url: scrub(found.url), ...(found.submitLabel ? { submitLabel: scrub(found.submitLabel) } : {}) };
+  `);
+  const cookies = await browserCookieValues(current, [...new Set([...controller.refs.values()].map(reference => reference.frame))]);
+  const scrub = browserRedactor([...cookies, ...controller.secrets]);
+  const target = controller.refs.get(ref);
+  if (!target) throw new Error("The embedded page changed. Look again before acting.");
+  return { ...found, frameId: target.frame.id, label: scrub(found.label).slice(0, 80), url: scrub(found.url).slice(0, 4096), ...(found.submitLabel ? { submitLabel: scrub(found.submitLabel).slice(0, 80) } : {}) };
+}
+
+async function frameAction(current: Tab, ref: number): Promise<FrameRef> {
+  const controller = await frameController(current), target = controller.refs.get(ref);
+  if (!target) throw new Error(`There is no element ${ref} on this page any more; look again for current numbers.`);
+  const { frames: observed } = await frames(current);
+  if (!observed.some(frame => frame.id === target.frame.id && readableFrame(frame)) || controller.refs.get(ref) !== target) throw new Error("The element's page changed. Look again before acting.");
+  const ancestors: string[] = [];
+  let frameId: string | undefined = target.frame.id;
+  while (frameId && !ancestors.includes(frameId)) { ancestors.push(frameId); frameId = observed.find(frame => frame.id === frameId)?.parentId; }
+  for (const listener of current.listeners) listener("Perry.frameAction", { sessionId: target.frame.session.sessionId ?? null, frameId: target.frame.id, ancestors });
+  return target;
+}
+
+async function frameMutation<T>(current: Tab, target: FrameRef, action: () => Promise<T>): Promise<T | undefined> {
+  const controller = await frameController(current);
+  if (controller.swaps.has(target.frame.id)) throw new Error("The embedded page changed. Look again before acting.");
+  try { return await action(); }
+  catch (error) {
+    checkLease();
+    if (!controller.swaps.has(target.frame.id)) throw error;
+    // A navigation can retire the renderer before the input command replies.
+    // Its replacement document is observed after the action waiter completes.
+    return undefined;
+  }
 }
 
 export async function click(ref: number): Promise<Snapshot> {
   beginAction();
   const current = await tab();
-  const point = await evaluate<{ x: number; y: number } | null>(current, `(() => {
-    const el = document.querySelector('[data-perry-ref="${ref}"]');
-    if (!el) return null;
-    el.scrollIntoView({ block: "center", inline: "center" });
-    const r = el.getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-  })()`);
-  if (!point) throw new Error(`There is no element ${ref} on this page any more; look at the page again for the current numbers.`);
-  for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
-    await send(current, "Input.dispatchMouseEvent", { type, x: point.x, y: point.y, button: "left", clickCount: type === "mouseMoved" ? 0 : 1 });
-  }
-  await settle(current);
+  await settle(current, async () => {
+    const target = await frameAction(current, ref);
+    await frameElement(current, ref, 'el.scrollIntoView({block:"center",inline:"center"}); return true;');
+    await frameCommand(target.frame.session, "DOM.scrollIntoViewIfNeeded", { backendNodeId: target.backendNodeId });
+    const { quads } = await frameCommand(target.frame.session, "DOM.getContentQuads", { backendNodeId: target.backendNodeId });
+    const quad = quads?.find((points: number[]) => points.length === 8);
+    if (!quad) throw new Error("That element is no longer visible. Look again before acting.");
+    const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4, y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4;
+    await frameElement(current, ref, "return true;");
+    await frameMutation(current, target, async () => {
+      for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+        await frameCommand(target.frame.session, "Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: type === "mouseMoved" ? 0 : 1 });
+      }
+    });
+  });
   return await snapshot();
 }
 
 async function focus(current: Tab, ref: number) {
-  const ok = await evaluate<boolean>(current, `(() => {
-    const el = document.querySelector('[data-perry-ref="${ref}"]');
-    if (!el) return false;
-    el.scrollIntoView({ block: "center" });
+  await frameElement(current, ref, `
+    el.scrollIntoView({ block: "center", inline: "center" });
     el.focus();
     if (typeof el.select === "function") el.select();
-    else if (el.isContentEditable) document.execCommand("selectAll");
+    else if (el.isContentEditable) el.ownerDocument.execCommand("selectAll");
     return true;
-  })()`);
-  if (!ok) throw new Error(`There is no element ${ref} on this page any more; look at the page again for the current numbers.`);
+  `);
 }
 
-async function enter(current: Tab) {
+async function enter(current: Session) {
   for (const type of ["keyDown", "keyUp"]) {
-    await send(current, "Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, ...(type === "keyDown" ? { text: "\r" } : {}) });
+    await frameCommand(current, "Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, ...(type === "keyDown" ? { text: "\r" } : {}) });
   }
 }
 
-/** Type into a box, replacing what it held; with `submit`, press Enter after. */
 export async function type(ref: number, text: string, submit: boolean): Promise<Snapshot> {
   beginAction();
   const current = await tab();
-  await focus(current, ref);
-  await send(current, "Input.insertText", { text });
-  if (submit) await enter(current);
-  await settle(current);
+  await settle(current, async () => {
+    const target = await frameAction(current, ref);
+    await focus(current, ref);
+    await frameElement(current, ref, "return true;");
+    await frameMutation(current, target, async () => {
+      await frameCommand(target.frame.session, "Input.insertText", { text });
+      if (submit) await enter(target.frame.session);
+    });
+  });
   return await snapshot();
 }
 
-/** Pick an option of a choice (a select) by its text or value. */
 export async function choose(ref: number, option: string): Promise<Snapshot> {
   beginAction();
   const current = await tab();
-  const picked = await evaluate<string | null>(current, `(() => {
-    const el = document.querySelector('[data-perry-ref="${ref}"]');
-    if (!el || el.tagName !== "SELECT") return null;
-    const wanted = ${JSON.stringify(option)}.toLowerCase();
-    const match = [...el.options].find((o) => o.text.trim().toLowerCase() === wanted || o.value.toLowerCase() === wanted) || [...el.options].find((o) => o.text.toLowerCase().includes(wanted));
-    if (!match) return null;
-    el.value = match.value;
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-    return match.text;
-  })()`);
-  if (!picked) throw new Error(`Element ${ref} is not a choice with an option "${option}".`);
-  await settle(current);
+  const picked = await settle(current, async () => {
+    const target = await frameAction(current, ref);
+    return await frameMutation(current, target, () => frameElement<string | null>(current, ref, `
+      if (el.tagName !== "SELECT") return null;
+      const wanted = args[0].toLowerCase();
+      const match = [...el.options].find(o => o.text.trim().toLowerCase() === wanted || o.value.toLowerCase() === wanted) || [...el.options].find(o => o.text.toLowerCase().includes(wanted));
+      if (!match) return null;
+      el.value = match.value;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      return match.text;
+    `, [option]));
+  });
+  if (picked === null) throw new Error(`Element ${ref} is not a choice with an option "${option}".`);
   return await snapshot();
 }
 
 export async function back(): Promise<Snapshot> {
   beginAction();
   const current = await tab();
-  await evaluate(current, "history.back(), true");
-  await settle(current);
+  await settle(current, () => evaluate(current, "history.back(), true"));
   return await snapshot();
 }
 
-/** Enter a saved login's name and password, typed straight into the page: they never pass through the agent. */
-export async function signIn(login: { username?: string; value: string }, usernameRef: number | undefined, passwordRef: number, submit: boolean): Promise<Snapshot> {
+export async function signIn(login: { username?: string; value: string; url?: string }, usernameRef: number | undefined, passwordRef: number, submit: boolean): Promise<Snapshot> {
   beginAction();
   control().private = true; saveBrowserControl();
-  const current = await tab();
-  if (usernameRef !== undefined && login.username) {
-    await focus(current, usernameRef);
-    await send(current, "Input.insertText", { text: login.username });
-  }
-  await focus(current, passwordRef);
-  await send(current, "Input.insertText", { text: login.value });
-  if (submit) await enter(current);
-  await settle(current);
+  const current = await tab(), controller = await frameController(current);
+  const password = await describe(passwordRef), username = usernameRef === undefined ? undefined : await describe(usernameRef);
+  if (!login.url || !onSite(password.origin, login.url) || !password.password || (username && (username.password || username.frameId !== password.frameId || username.origin !== password.origin || username.url !== password.url))) throw new Error("Saved login fields must belong to the same current document on the saved site. Look again before signing in.");
+  if (!controller.secrets.has(login.value) && controller.secrets.size >= 50) throw new Error("Close and reopen this browser before using more saved logins.");
+  controller.secrets.add(login.value);
+  await settle(current, async () => {
+    const target = await frameAction(current, passwordRef);
+    const fill = async (ref: number, value: string, password = false) => frameElement(current, ref, `
+      if (!(el instanceof HTMLInputElement)) throw new Error('A saved login needs an input');
+      if ((el.type === 'password') !== args[1]) throw new Error('The login field changed');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      el.focus(); setter.call(el, args[0]);
+      el.dispatchEvent(new Event('input', {bubbles:true}));
+      el.dispatchEvent(new Event('change', {bubbles:true}));
+      return true;
+    `, [value, password]);
+    await frameMutation(current, target, async () => {
+      if (usernameRef !== undefined && login.username) await fill(usernameRef, login.username);
+      await fill(passwordRef, login.value, true);
+      if (submit) await enter(target.frame.session);
+    });
+  });
   return await snapshot();
 }
 
@@ -890,8 +1401,10 @@ export async function preview(): Promise<string> {
 /** Whether `url` is on the site a saved login is for: the same host, or one under it. */
 export function onSite(url: string, site: string): boolean {
   try {
-    const here = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
-    const there = new URL(/^https?:\/\//i.test(site) ? site : `https://${site}`).hostname.toLowerCase().replace(/^www\./, "");
+    const page = new URL(url), saved = new URL(/^https?:\/\//i.test(site) ? site : `https://${site}`);
+    if (saved.protocol === "https:" && page.protocol !== "https:") return false;
+    const here = page.hostname.toLowerCase().replace(/^www\./, "");
+    const there = saved.hostname.toLowerCase().replace(/^www\./, "");
     return here === there || here.endsWith(`.${there}`);
   } catch {
     return false;

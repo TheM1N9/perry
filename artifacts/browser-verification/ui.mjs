@@ -16,6 +16,7 @@ const key = "synthetic-browser-verification-ui-key";
 process.env.PERRY_HOME = home;
 process.env.DASHBOARD_KEY = key;
 process.env.PERRY_CREDENTIAL_KEY = "97".repeat(32);
+process.env.PERRY_CHROME_USER_DATA_DIR = join(home, "missing-native-chrome-bridge");
 const report = { checks: {}, build: readFileSync(".next/BUILD_ID", "utf8").trim(), realChallengesCompleted: 0, modelTurnsStarted: 0, homeRemoved: false };
 const save = () => writeFileSync(join(output, "result.json"), JSON.stringify(report, null, 2) + "\n");
 const check = (name, passed) => { report.checks[name] = Boolean(passed); save(); assert.equal(Boolean(passed), true, name); };
@@ -30,7 +31,9 @@ try {
     if (url.pathname === "/complete") { completed.push(url.searchParams.get("value")); response.end("ok"); return; }
     if (url.pathname === "/submit") { submitted++; response.end("ok"); return; }
     response.setHeader("content-type", "text/html; charset=utf-8");
-    response.setHeader("content-security-policy", "default-src 'self' 'unsafe-inline'; frame-src 'self'; connect-src 'self'");
+    response.setHeader("content-security-policy", "default-src 'self' 'unsafe-inline'; frame-src 'self' http://localhost:*; connect-src 'self'");
+    if (url.pathname === "/bundle-parent") return response.end(`<!doctype html><title>Production module fixture</title><h1>Production module fixture</h1><iframe title="HTTP MCP frame" style="width:500px;height:280px" src="http://localhost:${siteServer.address().port}/bundle-child"></iframe>`);
+    if (url.pathname === "/bundle-child") return response.end('<!doctype html><h1>HTTP MCP frame ready</h1><label>Bundle field<input aria-label="Bundle field" oninput="document.querySelector(\'h1\').textContent=\'Bundle typed \'+this.value"></label>');
     response.end(`<!doctype html><html><title>Local browser verification</title><body style="font:16px system-ui;margin:24px">
       <h1 style="font-size:24px">Local sign-in fixture</h1>
       <form onsubmit="event.preventDefault();fetch('/submit')">
@@ -81,6 +84,7 @@ try {
     if (!response.ok) throw Error(data.error ?? `Browser API ${response.status}`);
     return data;
   };
+  await browserCall({ action: "selectProfile", profileId: "private", transfer: false });
   let state = await browserCall({ action: "start", nativeWindow: false });
   await browserCall({ action: "navigate", identity: state.identity, url: site });
   await until(async () => { state = await browserCall({ action: "status" }); return state.verification?.state === "failed"; }, "local failed verification");
@@ -222,10 +226,88 @@ try {
   check("phone Resume retains the same browser session and tab", state.state === "live" && state.identity.sessionId === phoneGeneration.sessionId && state.identity.tabId === phoneGeneration.tabId);
   check("phone Resume preserves the entered field value", await readField() === "phone-form-retained");
   check("recovery never submits the sign-in form", submitted === 0);
-  check("dashboard has no uncaught browser exceptions", browser.errors.length === 0);
+  await browserCall({ action: "takeover" });
+  state = await browserCall({ action: "status" });
+  await browserCall({ action: "close", identity: state.identity });
+  await pageUntil(`${panel}?.textContent.includes('Use running Chrome')`);
+  check("Perry's own browser remains the primary choice", await browser.evaluate(`Boolean(${button("Open browser")})&&Boolean(${button("Use running Chrome")})`));
+  await click(button("Use running Chrome"));
+  const chromeSetup = "document.querySelector('[data-browser-chrome-setup]')";
+  await pageUntil(`${chromeSetup}?.textContent.includes('chrome://inspect/#remote-debugging')`);
+  check("Chrome setup explains native downloads and explicit connection", await browser.evaluate(`${chromeSetup}.textContent.includes('Downloads stay in Chrome')&&${chromeSetup}.textContent.includes('allow Chrome')`));
+  check("Chrome setup fits the phone layout", await browser.evaluate("document.documentElement.scrollWidth<=innerWidth"));
+  await checkVisible("phone Chrome connection control is reachable", button("Connect Chrome"));
+  check("phone Chrome connection has a touch-sized target", await browser.evaluate(`${button("Connect Chrome")}.getBoundingClientRect().height>=44`));
+  for (let index = 0; index < 3; index++) {
+    for (const type of ["keyDown", "keyUp"]) await browser.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    await pageUntil(`${chromeSetup}.contains(document.activeElement)`);
+    check(`Chrome setup keeps keyboard focus inside the dialog ${index + 1}`, await browser.evaluate(`${chromeSetup}.contains(document.activeElement)`));
+  }
+  for (const type of ["keyDown", "keyUp"]) await browser.send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await pageUntil(`!${chromeSetup}`);
+  await pageUntil("document.activeElement?.textContent.trim()==='Use running Chrome'");
+  check("closing Chrome setup restores its initiating control", await browser.evaluate("document.activeElement?.textContent.trim()==='Use running Chrome'"));
+  await click(button("Use running Chrome"));
+  await pageUntil(`Boolean(${chromeSetup})`);
+  await screenshot("phone-running-chrome-setup.png");
+  await click(button("Connect Chrome"));
+  await pageUntil(`${chromeSetup}?.textContent.includes('Enable remote debugging')`);
+  check("a missing native bridge leaves a recoverable connection error", await browser.evaluate(`!${button("Connect Chrome")}.disabled&&${chromeSetup}.textContent.includes('Enable remote debugging')`));
+  await screenshot("phone-running-chrome-error.png");
+  await browser.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await pageUntil("innerWidth===1440");
+  if (!await browser.evaluate(`Boolean(${button("Connect Chrome")})`)) await click(button("Use running Chrome"));
+  await checkVisible("desktop Chrome connection control is reachable", button("Connect Chrome"));
+  await screenshot("desktop-running-chrome-setup.png");
   const saved = new DatabaseSync(join(home, "perry.sqlite"));
   try { check("recovery does not start any model turn", saved.prepare("SELECT count(*) AS count FROM doc_codexTurns").get().count === 0); }
   finally { saved.close(); }
+  const admin = async (path, args) => {
+    const response = await fetch(`${base}/api/backend/admin`, { method: "POST", headers: { "content-type": "application/json", "x-perry-key": key, origin: base }, body: JSON.stringify({ path, args }), signal: AbortSignal.timeout(20000) });
+    const data = await response.json();
+    if (!response.ok) throw Error(data.error ?? "Fixture backend call failed");
+    return data.value;
+  };
+  const token = "synthetic-production-browser-runner";
+  await admin("runner:createToken", { name: "Synthetic HTTP browser runner", token });
+  await admin("runner:checkIn", { token });
+  await admin("engines:report", { token, engines: [{ kind: "codex", installed: true, signedIn: true, auth: {}, models: [] }] });
+  chat = await admin("dashboard:createChat", { key });
+  await admin("dashboard:setChatAccess", { key, id: chat, access: "full" });
+  const runId = await admin("runs:start", { conversationId: chat, prompt: "Synthetic HTTP browser boundary" });
+  const turn = await admin("codex:enqueueTurn", { conversationId: chat, runId, engine: "codex", prompt: "Synthetic HTTP browser boundary", instructions: "Native local fixture only; no model process", policy: "queue" });
+  const claimed = await admin("codex:claimTurn", { token, id: turn });
+  if (!claimed?.mcpGrant) throw Error("Synthetic HTTP browser turn was not claimable");
+  await admin("codex:setResume", { token, id: turn, cursor: "synthetic-http-browser-boundary" });
+  report.syntheticMcpTurns = 1;
+  state = await browserCall({ action: "start", nativeWindow: false });
+  await browserCall({ action: "navigate", identity: state.identity, url: `${site}/bundle-parent` });
+  state = await browserCall({ action: "status" });
+  await browserCall({ action: "resume", identity: state.identity });
+  await browser.send("Page.navigate", { url: `${base}/chat/${chat}` });
+  await pageUntil(`location.pathname===${JSON.stringify(`/chat/${chat}`)}&&document.readyState==='complete'&&document.querySelector('[data-chat-panel-toggle]')`);
+  if (!await browser.evaluate("document.querySelector('[data-chat-panel-toggle]').getAttribute('aria-pressed')==='true'")) await click("document.querySelector('[data-chat-panel-toggle]')");
+  if (!await browser.evaluate(`Boolean(${panel})`)) {
+    await pageUntil("document.getElementById('chat-panel-open-browser')");
+    await click("document.getElementById('chat-panel-open-browser')");
+  }
+  await pageUntil(`${panel}?.textContent.includes('Perry is browsing')`);
+  const mcp = async args => {
+    const response = await fetch(`${base}/api/backend/http/mcp`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "x-perry-chat": chat, "x-perry-turn": turn, "x-perry-grant": claimed.mcpGrant }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "browser", arguments: args } }), signal: AbortSignal.timeout(20000) });
+    const rpc = await response.json(), text = rpc.result?.content?.find(part => part.type === "text")?.text;
+    if (!text || rpc.result.isError) throw Error(text ?? "Production HTTP MCP returned no result");
+    const parsed = JSON.parse(text);
+    return parsed.untrusted ? parsed.result : parsed;
+  };
+  const looked = await mcp({ action: "look" });
+  const input = looked.elements.find(element => element.label === "Bundle field");
+  check("production HTTP MCP observes the owner API's cross-process frame", Boolean(input?.frameId) && looked.source === "perry");
+  const typed = await mcp({ action: "type", identity: looked.identity, ref: input.ref, text: "from HTTP MCP" });
+  check("production bundles share native frame references for real input", typed.text.includes("Bundle typed from HTTP MCP"));
+  state = await browserCall({ action: "status" });
+  check("owner API retains the HTTP MCP browser session", state.identity.sessionId === typed.identity.sessionId && state.identity.tabId === typed.identity.tabId);
+  await screenshot("desktop-http-mcp-frame.png");
+  check("dashboard has no uncaught browser exceptions", browser.errors.length === 0);
 } catch (error) {
   report.error = String(error.stack ?? error);
   if (browser) {

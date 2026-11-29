@@ -9,7 +9,7 @@ let installing: Promise<string> | undefined;
 export function nativeBrowserAvailable() {
   return process.platform === "win32" || process.platform === "darwin" || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
 }
-/** Prefer an installed engine. launch() always supplies Perry's separate chat profile. */
+/** Prefer an installed engine. launch() always supplies a Perry-managed profile. */
 export async function browserExecutable() {
   if (process.env.PERRY_BROWSER_PATH) {
     if (!existsSync(process.env.PERRY_BROWSER_PATH)) throw new Error("The browser engine is unavailable. Check PERRY_BROWSER_PATH.");
