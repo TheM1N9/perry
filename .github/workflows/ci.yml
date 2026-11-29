@@ -139,6 +139,11 @@ jobs:
       - run: pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/message-lifecycle/run.ts
         env:
           PERRY_E2E_OUTPUT: ${{ runner.temp }}/chat-lifecycle/message
+      - name: Verify message delivery stages
+        if: runner.os == 'Windows'
+        id: message_delivery
+        timeout-minutes: 3
+        run: pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/message-lifecycle/delivery.mjs "${{ runner.temp }}/chat-lifecycle/delivery"
       - run: pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/parallel-sessions/run.ts
         env:
           PERRY_E2E_OUTPUT: ${{ runner.temp }}/chat-lifecycle/parallel

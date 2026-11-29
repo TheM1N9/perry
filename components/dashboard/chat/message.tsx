@@ -18,8 +18,9 @@ import { Markdown } from "./markdown";
 import { QueueRemoveButton } from "./queue-remove-button";
 import { LiveWork, Spinner, WorkSummary, type Turn } from "./work";
 import { ReactionBadges, ReactionPicker } from "./reactions";
+import { MessageDeliveryStatus } from "./message-delivery";
 
-export type ChatMessage = { attachmentKey?: string; id: string; role: string; text: string; createdAt: number; attachments: Attachment[]; pending?: boolean; queued?: QueuedTurn; steer?: ServerMessage["steer"]; memories?: Array<{ id: string; text: string }>; reactions?: { owner?: string; perry?: string } };
+export type ChatMessage = { attachmentKey?: string; id: string; role: string; text: string; createdAt: number; attachments: Attachment[]; pending?: boolean; delivery?: ServerMessage["delivery"]; queued?: QueuedTurn; steer?: ServerMessage["steer"]; memories?: Array<{ id: string; text: string }>; reactions?: { owner?: string; perry?: string } };
 
 function Action({ label, onClick, disabled, children }: { label: string; onClick: () => void; disabled?: boolean; children: ReactNode }) {
   return (
@@ -85,6 +86,7 @@ export const MessageRow = memo(function MessageRow({ message, work, agents, assi
             {message.memories && message.memories.length > 0 && <FromMemory memories={message.memories} />}
           </div>
         )}
+        {mine && <MessageDeliveryStatus delivery={message.delivery} />}
         {/* Waiting in the queue it is under Up next (up-next.tsx); here only while it waits behind nothing (dashboard.QueuedTurn, now). */}
         {mine && message.queued && <QueueRemoveButton queued={message.queued} />}
         <MessageFooter className="flex-wrap gap-x-2 gap-y-1 px-0 font-normal">
@@ -142,7 +144,7 @@ function FromMemory({ memories }: { memories: Array<{ id: string; text: string }
 }
 
 /** Show the message immediately while admission and preparation run in the background. */
-export function PendingRow({ text, attachments, skills }: { text: string; attachments: Attachment[]; skills?: ReadonlySet<string> }) {
+export function PendingRow({ text, attachments, skills, delivery }: { text: string; attachments: Attachment[]; skills?: ReadonlySet<string>; delivery?: ServerMessage["delivery"] }) {
   return (
     <Message align="end" data-role="user" data-pending>
       <MessageContent className="gap-1">
@@ -152,6 +154,7 @@ export function PendingRow({ text, attachments, skills }: { text: string; attach
             <AttachmentList attachments={attachments} align="end" />
           </BubbleContent>
         </Bubble>
+        <MessageDeliveryStatus delivery={delivery ?? { stage: "sending" }} />
       </MessageContent>
     </Message>
   );

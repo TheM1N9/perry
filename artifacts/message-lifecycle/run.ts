@@ -63,6 +63,15 @@ async function refuses(name: string, path: string, args: object) {
 try {
   await runtime.exclusive(() => db.insert("installation", { defaultEngine: "codex", onboarding: "skipped", createdAt: Date.now(), autoUpdate: false }));
   await runtime.exclusive(() => db.insert("runners", { name: "Fake runner", token, createdAt: Date.now(), lastSeenAt: Date.now(), engines: [{ kind: "codex", installed: true, signedIn: true, auth: {}, models: [], updatedAt: Date.now() }] }));
+  const keyedChat = await chat();
+  const keyedA = await send(keyedChat, "Identical keyed text", { requestId: "keyed-a", messageKey: "keyed-a" });
+  const keyedB = await send(keyedChat, "Identical keyed text", { requestId: "keyed-b", messageKey: "keyed-b" });
+  const keyedMessages = () => call("dashboard:getChatMessages", { key, id: keyedChat, paginationOpts: { cursor: null, numItems: 50 } });
+  check("text-only sends retain distinct existing message keys", (await keyedMessages()).page.filter((message: any) => message.text === "Identical keyed text").map((message: any) => message.attachmentKey).sort().join(",") === "keyed-a,keyed-b");
+  const keyedTurnA = await prepare(keyedA); await call("codex:claimTurn", { token, id: keyedTurnA }); await finish(keyedTurnA);
+  check("saving one identical message cannot consume the other preparation", (await keyedMessages()).page.filter((message: any) => message.role === "user" && message.text === "Identical keyed text").length === 2);
+  check("saved history preserves a text-only message's correlation key", (await keyedMessages()).page.some((message: any) => !message.pending && message.attachmentKey === "keyed-a"));
+  const keyedTurnB = await prepare(keyedB); await call("codex:claimTurn", { token, id: keyedTurnB }); await finish(keyedTurnB);
   const integrated = await chat();
   const integratedArgs = await send(integrated, "full scheduled preparation");
   await call("brain:handleTurn", integratedArgs);
