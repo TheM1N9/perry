@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { useInView } from "motion/react";
-import { useQuery } from "@/client/react";
+import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { Work, WorkStep } from "@/convex/dashboard";
@@ -136,12 +136,14 @@ export function RunSteps({ runIds, live = false, held = false, unresponsive = fa
   const { dashboardKey } = useSession();
   const container = useRef<HTMLDivElement>(null);
   const visible = useInView(container, { margin: "600px 0px" });
-  const fetched = useQuery(api.dashboard.getRunSteps, visible || live ? { key: dashboardKey, runIds, ...(agent ? { agent } : {}) } : "skip");
+  const { value: fetched, unavailable } = useOptionalQuery(api.dashboard.getRunSteps, visible || live ? { key: dashboardKey, runIds, ...(agent ? { agent } : {}) } : "skip");
   const identity = `${runIds.join(":")}${agent ? `@${agent}` : ""}`;
   const cached = useRef<{ identity: string; steps: WorkStep[] } | undefined>(undefined);
   if (fetched !== undefined) cached.current = { identity, steps: fetched };
   const steps = fetched ?? (cached.current?.identity === identity ? cached.current.steps : undefined);
-  if (steps === undefined) return <div ref={container}><Skeleton className="my-2 h-4 w-2/3" role="status" aria-label="Loading activity" /></div>;
+  if (steps === undefined) return <div ref={container}>{unavailable
+    ? <p className="py-2 text-sm text-muted-foreground" role="status">Activity is temporarily unavailable.</p>
+    : <Skeleton className="my-2 h-4 w-2/3" role="status" aria-label="Loading activity" />}</div>;
   const groups: Array<{ id: string; text: string } | { id: string; steps: WorkStep[] } | { id: string; plan: WorkStep }> = [];
   const latestPlan = [...steps].reverse().find((step) => step.kind === "plan")?.id;
   const omitted = omitText?.trim() ? [...steps].reverse().find((step) => step.kind === "commentary" && step.text?.trim() === omitText.trim())?.id : undefined;

@@ -139,7 +139,7 @@ try {
   const sawStream = await evaluate(`new Promise((resolve) => { const start = Date.now(); let seen = false; const tick = () => { seen ||= Boolean(document.querySelector('.chat-streaming')); if (Date.now() - start > 20000) return resolve(seen); setTimeout(tick, 250); }; tick(); })`);
   await until(async () => {
     const chat = await convex.query(api.dashboard.getChat, { key: dashboardKey, id: resetChat as Id<"conversations"> });
-    return !chat.isRunning && (await messagesOf(resetChat)).length === 0;
+    return chat !== null && !chat.isRunning && (await messagesOf(resetChat)).length === 0;
   }, "the chat to be reset", 600_000);
   const flushTurn = turnsOf(resetChat).find((turn) => turn.flush);
   const note = await until(async () => (await memoriesWith(project)).find((memory) => memory.kind === "daily"), "a daily note from the flush", 60_000);
@@ -190,7 +190,7 @@ try {
     .filter((memory) => memory.createdAt >= startedAt && /zorblax|quillfeather|automated test|test cat|test project/i.test(memory.text));
   for (const memory of strays) await convex.mutation(api.dashboard.deleteMemory, { key: dashboardKey, id: memory.id });
   for (const id of chats) {
-    await until(async () => !(await convex.query(api.dashboard.getChat, { key: dashboardKey, id: id as Id<"conversations"> })).isRunning, "the chat to go idle", 120_000).catch(() => {});
+    await until(async () => !(await convex.query(api.dashboard.getChat, { key: dashboardKey, id: id as Id<"conversations"> }))?.isRunning, "the chat to go idle", 120_000).catch(() => {});
     await convex.mutation(api.dashboard.deleteChat, { key: dashboardKey, id: id as Id<"conversations"> }).catch(() => {});
   }
   const left = {

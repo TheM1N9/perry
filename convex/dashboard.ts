@@ -547,29 +547,31 @@ export const searchChats = action({
 });
 
 export const getChat = query({
-  args: { key: vKey, id: v.id("conversations") },
+  args: { key: vKey, id: v.string() },
   handler: async (
     ctx,
     args,
-  ): Promise<{ channel: ChatSummary["channel"]; engine?: EngineKind; moved?: Doc<"conversations">["moved"]; waiting?: { until: number; why: string }; project?: { id: Id<"projects">; name: string }; model?: string; effort?: string; access: Access; title: string; isRunning: boolean; unresponsive?: boolean; lastAliveAt?: number; lastError?: string; lastErrorCode?: TurnErrorCode; lastErrorRunId?: Id<"runs">; contact?: { name: string; group: boolean }; context?: { fill: number; window: number }; taskPlan?: Pick<Doc<"tasks">, "status" | "plan"> }> => {
+  ): Promise<{ channel: ChatSummary["channel"]; engine?: EngineKind; moved?: Doc<"conversations">["moved"]; waiting?: { until: number; why: string }; project?: { id: Id<"projects">; name: string }; model?: string; effort?: string; access: Access; title: string; isRunning: boolean; unresponsive?: boolean; lastAliveAt?: number; lastError?: string; lastErrorCode?: TurnErrorCode; lastErrorRunId?: Id<"runs">; contact?: { name: string; group: boolean }; context?: { fill: number; window: number }; taskPlan?: Pick<Doc<"tasks">, "status" | "plan"> } | null> => {
     assertDashboardKey(args.key);
-    const conversation = ownerChat(await ctx.db.get(args.id));
+    const id = ctx.db.normalizeId("conversations", args.id);
+    const conversation = id ? await ctx.db.get(id) : null;
+    if (!conversation) return null;
     // Perry's chat with someone else (contacts.ts): the owner reads it, and does not write in it.
     const contact = conversation.contactId ? await ctx.db.get(conversation.contactId) : null;
     const isRunning = conversation.providerAgent ? conversation.providerAgent.status === "running" : await isBusy(ctx, conversation);
     const latestRun = await ctx.db.query("runs")
-      .withIndex("by_conversation", (q) => q.eq("conversationId", args.id))
+      .withIndex("by_conversation", (q) => q.eq("conversationId", conversation._id))
       .order("desc")
       .first();
     const running = isRunning
       ? await ctx.db.query("codexTurns")
-        .withIndex("by_conversation_status", (q) => q.eq("conversationId", args.id).eq("status", "running"))
+        .withIndex("by_conversation_status", (q) => q.eq("conversationId", conversation._id).eq("status", "running"))
         .first()
       : null;
     const runner = running?.runnerId ? await ctx.db.get(running.runnerId) : null;
     const health = running ? turnHealth(running, runner, Date.now()) : null;
     const waiting = running ? undefined : (await Promise.all((["error", "queued"] as const).map(status => ctx.db.query("codexTurns")
-      .withIndex("by_conversation_status", q => q.eq("conversationId", args.id).eq("status", status)).collect()))).flat()
+      .withIndex("by_conversation_status", q => q.eq("conversationId", conversation._id).eq("status", status)).collect()))).flat()
       .filter(turn => turn.finalizedAt === undefined && (turn.status === "queued" || turn.status === "error" && turn.retrying))
       .sort(byQueuePosition)[0]?.waiting;
     const project = conversation.projectId ? await ctx.db.get(conversation.projectId) : null;
@@ -593,7 +595,7 @@ export const getChat = query({
       lastError: latestRun?.status === "error" && latestRun.error ? hide(latestRun.error, await savedValues(ctx)) : undefined,
       lastErrorCode: latestRun?.status === "error" ? turnErrorCode(latestRun) : undefined,
       lastErrorRunId: latestRun?.status === "error" ? latestRun._id : undefined,
-      ...(contact ? { contact: { name: contact.name, group: contact.kind === "group" } } : {}),
+      ...(conversation.contactId ? { contact: { name: contact?.name ?? titleOf(conversation), group: contact?.kind === "group" } } : {}),
       // How full its engine's context is, as its last turn said (codex.ts, recordTrace): unset until one has.
       ...(conversation.contextWindow && conversation.contextFill !== undefined ? { context: { fill: conversation.contextFill, window: conversation.contextWindow } } : {}),
     };
@@ -806,10 +808,12 @@ export const getChatFiles = query({
 });
 
 export const getChatMessages = query({
-  args: { key: vKey, id: v.id("conversations"), paginationOpts: paginationOptsValidator },
+  args: { key: vKey, id: v.string(), paginationOpts: paginationOptsValidator },
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
-    const conversation = ownerChat(await ctx.db.get(args.id));
+    const id = ctx.db.normalizeId("conversations", args.id);
+    const conversation = id ? await ctx.db.get(id) : null;
+    if (!conversation) return { page: [] as ChatMessage[], isDone: true, continueCursor: "" };
     if (conversation.providerAgent) {
       const agent = conversation.providerAgent;
       const page: ChatMessage[] = args.paginationOpts.cursor !== null ? [] : [
@@ -823,7 +827,7 @@ export const getChatMessages = query({
       paginationOpts: args.paginationOpts,
     });
     const attachments = await ctx.db.query("chatAttachments")
-      .withIndex("by_conversation", (q) => q.eq("conversationId", args.id))
+      .withIndex("by_conversation", (q) => q.eq("conversationId", conversation._id))
       .collect();
     const attachmentMap = new Map<string, ChatMessage["attachments"]>();
     attachments.sort((a, b) => (a.position ?? a.createdAt) - (b.position ?? b.createdAt));
@@ -847,7 +851,7 @@ export const getChatMessages = query({
     // Earlier Codex turns could finish before their media was uploaded. When
     // recovered later, their saved assistant message has no attachment marker.
     const codexTurns = await ctx.db.query("codexTurns")
-      .withIndex("by_conversation_status", (q) => q.eq("conversationId", args.id))
+      .withIndex("by_conversation_status", (q) => q.eq("conversationId", conversation._id))
       .collect();
     // The memories replies relied on, looked up once for the page.
     const cited = new Map<string, { id: string; text: string }>();
@@ -863,7 +867,7 @@ export const getChatMessages = query({
     const values = await savedValues(ctx);
     for (const runId of new Set(page.page.flatMap((doc) => doc.runId ? [doc.runId] : []))) {
       const run = await ctx.db.get(runId);
-      if (run?.conversationId === args.id && run.status === "error") failureRuns.set(runId, { errorCode: turnErrorCode(run), ...(run.error ? { error: hide(run.error, values) } : {}) });
+      if (run?.conversationId === conversation._id && run.status === "error") failureRuns.set(runId, { errorCode: turnErrorCode(run), ...(run.error ? { error: hide(run.error, values) } : {}) });
     }
     const history = page.page.map((doc): ChatMessage => {
         const raw = typeof doc.text === "string" ? doc.text : "";
@@ -1604,10 +1608,12 @@ export type RunView = {
 };
 
 export const listRuns = query({
-  args: { key: vKey, conversationId: v.optional(v.id("conversations")) },
+  args: { key: vKey, conversationId: v.optional(v.string()) },
   handler: async (ctx, args): Promise<RunView[]> => {
     assertDashboardKey(args.key);
-    return await ctx.runQuery(internal.runs.recent, { limit: 100, conversationId: args.conversationId });
+    const conversationId = args.conversationId === undefined ? undefined : ctx.db.normalizeId("conversations", args.conversationId);
+    if (conversationId === null) return [];
+    return await ctx.runQuery(internal.runs.recent, { limit: 100, conversationId });
   },
 });
 

@@ -17,6 +17,10 @@ Failure inventory, written before the journey:
 - Leaving the page during read backoff leaves a timer or starts another request; authentication, missing-function and configuration errors are incorrectly retried.
 - A failed mutation is replayed by read-recovery logic, creating duplicate owner data. One-off unlock queries must recover from a transient server error without retrying a wrong key.
 - Navigation cancels a response after its headers arrive; collecting its body waits forever and prevents the report and teardown. Inspect upstream response bodies before delivering them to the browser, bound upstream requests, and fail explicitly if inspection fails.
+- A chat that is missing locally or removed during a live refresh shows the error boundary or starts chat-specific queries before its metadata arrives.
+- An escaped route ID throws during a second decode instead of showing the destination's empty state.
+- A read-only contact chat asks for owner-only data, or an unrelated chat detail failure replaces a healthy transcript and composer.
+- An old tab receiving an incompatible request error after a server build changes offers to retry the same obsolete request.
 
 The chat-history recovery scenario opens only a newly created synthetic chat.
 Its normal read receipt and the browser timezone are the only accepted browser

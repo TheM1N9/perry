@@ -65,13 +65,14 @@ export function NoteScreen() {
   const { dashboardKey } = useSession();
   const router = useRouter();
   const params = useParams<{ id: string }>()!;
-  const id = decodeURIComponent(params.id);
+  const id = params.id;
   const note = useQuery(api.notes.get, { key: dashboardKey, id });
   useEffect(() => { if (note?.liveChatId) router.replace(`/live/${note.id}`); }, [note?.liveChatId, note?.id, router]);
   useEffect(() => { if (note) document.title = `${note.title} · Perry`; }, [note?.title]);
   // Opened: its lines count as used, so Brain does not archive them (archive.ts).
   const opened = useMutation(api.archive.opened);
-  useEffect(() => { void opened({ key: dashboardKey, id }).catch(() => {}); }, [dashboardKey, id, opened]);
+  const noteId = note?.id;
+  useEffect(() => { if (noteId) void opened({ key: dashboardKey, id: noteId }).catch(() => {}); }, [dashboardKey, noteId, opened]);
 
   if (note === undefined || note?.liveChatId) return <Page title="Page"><ListSkeleton rows={4} /></Page>;
   if (note === null) {

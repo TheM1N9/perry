@@ -2,7 +2,7 @@
 
 import { ExternalLinkIcon, FileIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { useQuery } from "@/client/react";
+import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { StepView } from "@/convex/dashboard";
 import { useSession } from "@/lib/session";
@@ -17,7 +17,8 @@ import { Skeleton } from "@/components/ui/skeleton";
  */
 export function StepDetail({ id }: { id: string }) {
   const { dashboardKey } = useSession();
-  const step = useQuery(api.dashboard.getStep, { key: dashboardKey, id });
+  const { value: step, unavailable } = useOptionalQuery(api.dashboard.getStep, { key: dashboardKey, id });
+  if (unavailable && step === undefined) return <p role="status" className="text-xs text-muted-foreground">Step details are temporarily unavailable.</p>;
   if (step === undefined) return <Skeleton className="h-3.5 w-2/3" role="status" aria-label="Loading" />;
   if (step === null) return null;
   return <div className="min-w-0 space-y-1.5 text-xs" data-step-card={step.kind}><Card step={step} /></div>;

@@ -14,7 +14,7 @@ const app = await perry({ name: "page-recovery", outDir: output, engine: "codex"
 const { BASE, KEY, check, notes } = app;
 const title = "Recovery fixture note", content = "Confirmed data survives recovery.";
 let connected: any, page: any, browser: Awaited<ReturnType<typeof app.openBrowser>> | undefined;
-let fault: { path: string; status: number; error: string; remaining?: number; retryAfter?: string } | undefined;
+let fault: { path: string; status: number; error: string; remaining?: number; retryAfter?: string; version?: string } | undefined;
 let beforeFaultResponse: (() => Promise<void>) | undefined;
 const requests: Array<{ path: string; fault?: number }> = [];
 const writes: Array<{ path: string; tables: string[] }> = [];
@@ -45,6 +45,11 @@ try {
   await app.call("dashboard:skipOnboarding", { key: KEY });
   const noteId = await app.call("notes:create", { key: KEY, title, content });
   const chatId = await app.call<string>("dashboard:createChat", { key: KEY });
+  const deletedChat = await app.call<string>("dashboard:createChat", { key: KEY });
+  await app.call("contacts:learn", { items: [{ channel: "whatsapp", externalId: "fixture-contact", kind: "person", name: "Recovery fixture contact" }] });
+  const [guest] = await app.call<Array<{ id: string }>>("contacts:search", { query: "Recovery fixture contact" });
+  const guestThread = await app.call<string>("agentStore:createThread", { userId: "fixture-contact" });
+  const guestChat = await app.call<string>("conversations:create", { channel: "whatsapp", externalId: "fixture-contact", threadId: guestThread, contactId: guest.id });
   notes.build = readFileSync(join(REPO, ".next/BUILD_ID"), "utf8").trim();
   if (serve) {
     writeFileSync(join(output, "fixture.json"), JSON.stringify({ base: BASE, key: KEY }));
@@ -68,7 +73,11 @@ try {
       if (injected?.remaining !== undefined) injected.remaining--;
       if (injected) {
         await beforeFaultResponse?.();
-        return route.fulfill({ status: injected.status, contentType: "application/json", headers: injected.retryAfter ? { "retry-after": injected.retryAfter } : {}, body: JSON.stringify({ error: injected.error }) });
+        const headers = {
+          ...(injected.retryAfter ? { "retry-after": injected.retryAfter } : {}),
+          ...(injected.version ? { "x-perry-dashboard-version": injected.version } : {}),
+        };
+        return route.fulfill({ status: injected.status, contentType: "application/json", headers, body: JSON.stringify({ error: injected.error }) });
       }
       const pending = (async () => {
         const response = await route.fetch({ timeout: 5_000, maxRetries: 0, maxRedirects: 0 });
@@ -109,6 +118,62 @@ try {
       assert.equal(await boundary().count(), 0);
       assert.equal(count("dashboard:getChatMessages") - beforeChat, 2);
       check("transientChatHistoryReadRestoresComposerWithoutBoundary", true);
+
+      fault = undefined;
+      await page.goto(`${BASE}/chat/${deletedChat}`);
+      await page.locator("#composer").waitFor();
+      await app.call("dashboard:deleteChat", { key: KEY, id: deletedChat });
+      const missing = (title: string) => page.getByText(title, { exact: true });
+      await missing("This chat isn't here").waitFor();
+      assert.equal(await page.locator("#composer").count(), 0);
+      assert.equal(await boundary().count(), 0);
+      await page.reload();
+      await missing("This chat isn't here").waitFor();
+      assert.equal(await boundary().count(), 0);
+      const absent = await fetch(`${BASE}/api/backend/call`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path: "dashboard:getChat", args: { key: KEY, id: deletedChat } }),
+      });
+      assert.equal(absent.status, 200);
+      const absentChat = await absent.json();
+      assert.equal(absentChat.value, null);
+      assert.ok(absentChat.reads.includes("conversations"), "a missing chat stays subscribed to later sync changes");
+      check("deletedChatShowsEmptyStateLiveAndAfterReload", true);
+
+      for (const [route, title] of [
+        ["chat", "This chat isn't here"], ["projects", "This project isn't here"],
+        ["brain", "This page isn't here"], ["library", "This file isn't here"],
+      ]) {
+        await page.goto(`${BASE}/${route}/%25`);
+        await missing(title).waitFor();
+        assert.equal(await boundary().count(), 0);
+      }
+      check("encodedPercentShowsTheEmptyStateOnEachDetailRoute", true);
+
+      const beforeGuest = count("models:options") + count("interactive:list");
+      await page.goto(`${BASE}/chat/${guestChat}`);
+      await page.getByRole("note").filter({ hasText: "Read only" }).waitFor();
+      assert.equal(count("models:options") + count("interactive:list"), beforeGuest);
+      assert.equal(await boundary().count(), 0);
+      check("contactChatSkipsOwnerFeatures", true);
+
+      const beforeDetails = count("models:options");
+      fault = { path: "models:options", status: 500, error: "Synthetic model list failure" };
+      await page.goto(`${BASE}/chat/${chatId}`);
+      await page.getByText("Some chat details are temporarily unavailable.", { exact: true }).waitFor();
+      assert.equal(count("models:options") - beforeDetails, 3);
+      assert.ok(await page.locator("#composer").isVisible());
+      assert.equal(await boundary().count(), 0);
+      check("failedChatDetailsLeaveTheComposerAndHistoryOpen", true);
+
+      fault = { path: "notes:list", status: 404, error: "No public query named notes:list", version: "newer-dashboard-fixture" };
+      await gotoBrain();
+      await page.getByRole("heading", { name: "Reload Perry", exact: true }).waitFor();
+      assert.equal(await page.getByRole("button", { name: "Try again", exact: true }).count(), 0);
+      fault = undefined;
+      await page.getByRole("button", { name: "Reload", exact: true }).click();
+      await noteLink().waitFor();
+      check("changedDashboardBuildOffersReloadAndRecovers", true);
 
       fault = { path: "notes:list", status: 500, error: "Synthetic failure before navigation", retryAfter: "2.137" };
       const beforeLeave = count("notes:list");
@@ -221,7 +286,8 @@ try {
       assert.deepEqual(responseReadFailures, [], "upstream response bodies must be inspected");
       notes.responseWrites = writes;
       assert.ok(writes.every(write => write.path === "jobs:setTimezone" || write.path === "dashboard:markChatSeen"), JSON.stringify(writes));
-      assert.ok(!requests.some(request => /^(?:notes:(?!list|create)|dashboard:(?:sendChat|createChat))/.test(request.path)), JSON.stringify(requests));
+      const unexpectedWrites = requests.filter(request => /^(?:notes:(?!(?:list|get|create)$)|dashboard:(?:sendChat|createChat))/.test(request.path));
+      assert.deepEqual(unexpectedWrites, []);
       const finalNotes = await app.call<Array<{ id: string; title: string; preview: string }>>("notes:list", { key: KEY });
       const fixtureNotes = finalNotes.filter(note => note.title === title);
       assert.equal(fixtureNotes.length, 1); assert.equal(fixtureNotes[0].id, noteId);

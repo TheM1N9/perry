@@ -1,4 +1,5 @@
 import { readsChanged } from "../lib/notes-read-dependencies";
+import { dashboardVersion, dashboardVersionDiffers } from "../lib/dashboard-version";
 import { CHAT_PAGE_SIZE, isChatHistory, isChatPayload, retainedChatBytes, RECENT_CHAT_BYTES, RECENT_CHAT_LIMIT, RECENT_CHAT_TTL } from "./recent-chat";
 import { getFunctionName, type FunctionArgs, type FunctionReference, type FunctionReturnType } from "convex/server";
 
@@ -20,6 +21,8 @@ export class BackendError extends Error {
     super(message);
   }
 }
+
+export class DashboardVersionError extends BackendError {}
 
 const retryableReadError = (error: unknown): error is BackendError => error instanceof BackendError
   && [500, 502, 503, 504].includes(error.status) && !/dashboard key|DASHBOARD_KEY/i.test(error.message);
@@ -129,6 +132,10 @@ export class BackendClient {
         return { error: `The server answered ${response.status}.` };
       }) as { value?: T; reads?: string[]; writes?: string[]; error?: string };
       if (!response.ok || body.error) {
+        if (typeof window !== "undefined" && (response.status === 400 || response.status === 404)
+          && dashboardVersionDiffers(dashboardVersion(), response.headers.get("x-perry-dashboard-version"))) {
+          throw new DashboardVersionError("Perry has been updated. Reload this tab to use the current dashboard.", response.status);
+        }
         const retryAfter = response.headers.get("retry-after");
         const retryMs = retryAfter ? /^\d+(?:\.\d+)?$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now() : NaN;
         const error = new BackendError(body.error ?? `The server answered ${response.status}.`, response.status,

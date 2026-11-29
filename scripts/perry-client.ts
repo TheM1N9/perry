@@ -72,7 +72,8 @@ export class Perry {
       }) : () => {};
       // The mutation has resolved, so this subscription already sees the turn as running.
       try {
-        await this.until(api.dashboard.getChat, { key, id: chatId }, (chat) => !chat.isRunning, options.signal);
+        const finishedChat = await this.until(api.dashboard.getChat, { key, id: chatId }, (chat) => !chat?.isRunning, options.signal);
+        if (!finishedChat) throw new Error("Chat not found.");
       } finally {
         unsubscribe();
       }
@@ -114,7 +115,8 @@ export class Perry {
     if (!chat) return;
     if (chat.isRunning) {
       await this.stop(chatId);
-      await this.until(api.dashboard.getChat, { key: this.key, id: chatId }, (current) => !current.isRunning, AbortSignal.timeout(90_000));
+      const stoppedChat = await this.until(api.dashboard.getChat, { key: this.key, id: chatId }, (current) => !current?.isRunning, AbortSignal.timeout(90_000));
+      if (!stoppedChat) return;
     }
     await this.convex.mutation(api.dashboard.deleteChat, { key: this.key, id: chatId });
   }

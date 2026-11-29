@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { useAction, useConnection, useMutation, usePaginatedQuery, useQuery, useConvex } from "@/client/react";
+import { useAction, useConnection, useMutation, useOptionalQuery, usePaginatedQuery, useQuery, useConvex } from "@/client/react";
 import { WriteOutcomeUnknownError } from "@/client/backend";
 import { useFileDrafts } from "./use-file-drafts";
 import { api } from "@/convex/_generated/api";
@@ -117,7 +117,7 @@ export function ChatScreen() {
   const { dashboardKey } = useSession();
   const router = useRouter();
   const params = useParams<{ id?: string }>()!;
-  const paramId = (params.id ? decodeURIComponent(params.id) : null) as ChatId | null;
+  const paramId = (params.id ?? null) as ChatId | null;
   const search = useSearchParams()!;
   const draftScope = paramId ?? `new:${search.get("project") ?? ""}`;
   const selectedId = paramId;
@@ -138,9 +138,12 @@ export function ChatScreen() {
   const assistant = status?.assistantName ?? "Perry";
   const chats = useQuery(api.dashboard.listChats, { key: dashboardKey });
   const summary = chats?.find((item) => item.id === selectedId);
-  const agents = useQuery(api.dashboard.getChatAgents, selectedId ? { key: dashboardKey, id: selectedId } : "skip") ?? [];
   const parent = chats?.find((item) => item.id === summary?.parentConversationId);
   const chat = useQuery(api.dashboard.getChat, selectedId ? { key: dashboardKey, id: selectedId } : "skip");
+  const chatArgs = selectedId && chat ? { key: dashboardKey, id: selectedId } : "skip";
+  const agentQuery = useOptionalQuery(api.dashboard.getChatAgents, chatArgs);
+  const agents = agentQuery.value ?? [];
+  const ownerChatReady = Boolean(chat && !chat.contact);
   const { results: newest, status: messageStatus, loadMore } = usePaginatedQuery(
     api.dashboard.getChatMessages,
     selectedId ? { key: dashboardKey, id: selectedId } : "skip",
@@ -151,10 +154,15 @@ export function ChatScreen() {
   // them by the clock and would otherwise sit above the very reply it waited for.
   const messages = useMemo(() => [...stableMessages].sort((a, b) => Number(Boolean(a.pending)) - Number(Boolean(b.pending)) || a.createdAt - b.createdAt), [stableMessages]);
   const approvals = useQuery(api.approvals.pending, { key: dashboardKey });
-  const planLimits = useQuery(api.usage.limits, { key: dashboardKey, ...(selectedId ? { conversationId: selectedId } : newIn ? { projectId: newIn.id } : {}) });
+  const limitQuery = useOptionalQuery(api.usage.limits, selectedId && !ownerChatReady ? "skip" : {
+    key: dashboardKey, ...(selectedId ? { conversationId: selectedId } : newIn ? { projectId: newIn.id } : {}),
+  });
+  const planLimits = limitQuery.value;
   // The chat's runs without their steps: a fold reads its steps when it is open, the reply running its newest one.
-  const workQuery = useQuery(api.dashboard.getChatRuns, selectedId ? { key: dashboardKey, id: selectedId } : "skip");
-  const artifacts = useQuery(api.interactive.list, selectedId && chat !== null ? { key: dashboardKey, conversationId: selectedId } : "skip");
+  const runQuery = useOptionalQuery(api.dashboard.getChatRuns, chatArgs);
+  const answerQuery = useOptionalQuery(api.interactive.list, selectedId && ownerChatReady ? { key: dashboardKey, conversationId: selectedId } : "skip");
+  const workQuery = runQuery.value;
+  const artifacts = answerQuery.value;
   const deadlineRevision = useChatDeadline([
     ...(approvals ?? []).filter((item) => item.chat?.id === selectedId).map((item) => item.expiresAt),
     ...(workQuery ?? []).filter((run) => run.status === "ok" && run.finishedAt !== undefined).map((run) => run.finishedAt! + LANDING_MS),
@@ -180,12 +188,17 @@ export function ChatScreen() {
   const setPinned = useMutation(api.dashboard.setChatPinned);
   const noteFromChat = useMutation(api.notes.fromChat);
   const jotNote = useMutation(api.notes.jot);
-  const computerOptions = useQuery(api.computers.options, { key: dashboardKey, ...(selectedId ? { conversationId: selectedId } : newIn ? { projectId: newIn.id } : {}) });
+  const computerQuery = useOptionalQuery(api.computers.options, selectedId && !ownerChatReady ? "skip" : {
+    key: dashboardKey, ...(selectedId ? { conversationId: selectedId } : newIn ? { projectId: newIn.id } : {}),
+  });
+  const computerOptions = computerQuery.value;
   const selectComputer = useMutation(api.computers.select);
   const [draftComputer, setDraftComputer] = useState<{ scope: string; id: Id<"runners"> }>();
   const [changingComputer, setChangingComputer] = useState(false);
   const draftTarget = !selectedId && computerOptions !== null && draftComputer?.scope === draftScope ? draftComputer.id : undefined;
-  const modelOptions = useQuery(api.models.options, { key: dashboardKey, ...(selectedId ? { conversationId: selectedId } : newIn ? { projectId: newIn.id } : {}), ...(draftTarget ? { runnerId: draftTarget } : {}) });
+  const modelQuery = useOptionalQuery(api.models.options, selectedId && !ownerChatReady ? "skip" : {
+    key: dashboardKey, ...(selectedId ? { conversationId: selectedId } : newIn ? { projectId: newIn.id } : {}), ...(draftTarget ? { runnerId: draftTarget } : {}),
+  });
   const defaultAccess = useQuery(api.dashboard.getDefaultAccess, { key: dashboardKey });
   const lastPicks = useQuery(api.dashboard.getLastPicks, { key: dashboardKey });
   const defaultEngine = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
@@ -344,7 +357,8 @@ export function ChatScreen() {
   }, [selectedId]);
   // Every step Perry takes: listed as they come while a reply is on its way, and kept with the reply after.
   const work = workQuery;
-  const chatFiles = useQuery(api.dashboard.getChatFiles, selectedId ? { key: dashboardKey, id: selectedId } : "skip");
+  const fileQuery = useOptionalQuery(api.dashboard.getChatFiles, chatArgs);
+  const chatFiles = fileQuery.value;
   const { workOf, liveWork, failedWork, compaction: compacting, lastReply } = useMemo(() => {
     const now = Date.now();
     const runs = work ?? [];
@@ -443,7 +457,7 @@ export function ChatScreen() {
     } else if (messageStatus === "CanLoadMore") loadMore(50);
   }, [selectedId, sourceMessage, sourceRun, messages.length, messageStatus, loadMore, releaseScroll, readerRevision]);
 
-  const models = modelOptions?.models;
+  const models = modelQuery.value?.models;
   // The chat's engine; a chat not sent yet is on the owner's default, unless a model was picked for it. None while there is neither.
   const preferredEngine = draftEngine ?? lastPicks?.engine;
   const targetEngines = computerOptions?.computers.find((item) => item.id === draftTarget)?.engines;
@@ -840,12 +854,20 @@ export function ChatScreen() {
     }
     return { last, prompt };
   }, [messages]);
-  const loading = Boolean(selectedId) && messageStatus === "LoadingFirstPage";
-  const missing = Boolean(selectedId) && chat === null;
+  const loading = Boolean(selectedId) && (chat === undefined || messageStatus === "LoadingFirstPage");
+  const detailsUnavailable = agentQuery.unavailable || limitQuery.unavailable || runQuery.unavailable || answerQuery.unavailable
+    || computerQuery.unavailable || modelQuery.unavailable || fileQuery.unavailable;
   const title = summary?.title ?? (selectedId ? chat?.title ?? "" : "New chat");
   // A Telegram or WhatsApp chat: written in here too, but what is on the phone cannot be taken back.
   const app = chat && chat.channel !== "web" ? APPS[chat.channel] : null;
   const project = selectedId ? chat?.project : newIn ? { id: newIn.id, name: newIn.name } : undefined;
+
+  if (selectedId && chat === null) return <>
+    <TopBar />
+    <EmptyState mascot title="This chat isn't here" action={<Button size="sm" nativeButton={false} render={<Link href="/chat" />}>New chat</Button>}>
+      It may have been deleted or may still be syncing to this computer.
+    </EmptyState>
+  </>;
 
   return (
     <div className="relative flex h-dvh min-h-0 overflow-hidden">
@@ -863,7 +885,7 @@ export function ChatScreen() {
         }} />}
 
       <TopBar actions={<>
-        {!chat?.contact && <ChatPanelToggle panel={panel} />}
+        {(!selectedId || ownerChatReady) && <ChatPanelToggle panel={panel} />}
         {selectedId && summary ? (
         <ChatMenu
           pinned={summary.pinned}
@@ -900,6 +922,7 @@ export function ChatScreen() {
       <div className={cn("flex min-h-0 flex-1 flex-col", !selectedId && "justify-center-safe overflow-y-auto")}>
       <div ref={scroller} onScroll={onScroll} className={cn("relative min-h-0", selectedId ? "flex-1 overflow-y-auto" : "shrink-0")} id="content" tabIndex={-1}>
         <div className={cn("mx-auto flex w-full max-w-3xl flex-col px-4 sm:px-6", selectedId && "min-h-full")}>
+          {detailsUnavailable && <p className="mt-4 text-sm text-muted-foreground" role="status">Some chat details are temporarily unavailable.</p>}
           {selectedId && here.length > 0 && <Alert variant="quiet" className="mt-4" role="status">
             <AlertTitle>{here.length} {here.length === 1 ? "action needs" : "actions need"} your review</AlertTitle>
             <AlertDescription>Check the requested changes before allowing them.</AlertDescription>
@@ -933,11 +956,6 @@ export function ChatScreen() {
                   <Skeleton className="ml-auto h-10 w-1/2 rounded-3xl" />
                   <div className="space-y-2"><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-11/12" /><Skeleton className="h-4 w-2/3" /></div>
                 </div>
-              )}
-              {missing && (
-                <EmptyState mascot title="This chat isn't here" action={<Button size="sm" nativeButton={false} render={<Link href="/chat" />}>New chat</Button>}>
-                  It may have been deleted.
-                </EmptyState>
               )}
               {messageStatus === "CanLoadMore" && (
                 <div className="flex justify-center">
@@ -1003,7 +1021,7 @@ export function ChatScreen() {
       </div>
 
       <div className="relative shrink-0 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-6">
-        {selectedId && <NativeQuestions conversationId={selectedId} />}
+        {selectedId && ownerChatReady && <NativeQuestions conversationId={selectedId} />}
         {!atBottom && selectedId && (
           <div className="pointer-events-none absolute inset-x-0 -top-12 flex justify-center">
             <Button variant="outline" size="sm" className="pointer-events-auto rounded-full bg-background shadow-md" onClick={jumpToLatest}>
@@ -1157,7 +1175,7 @@ export function ChatScreen() {
       </div>
 
     </div>
-      {!chat?.contact && <ChatPanel panel={panel} conversationId={selectedId} project={project}
+      {(!selectedId || ownerChatReady) && <ChatPanel panel={panel} conversationId={selectedId} project={project}
         details={{ engine, model, effort, access, status: summary?.status, project, context: chat?.context, usage: engineUsage }} />}
       {summary && <RenameDialog chat={renaming ? summary : null} onClose={() => setRenaming(false)} />}
       {summary && <DeleteDialog chat={removing ? summary : null} onClose={() => setRemoving(false)} />}

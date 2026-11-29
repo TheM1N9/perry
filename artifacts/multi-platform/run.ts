@@ -114,6 +114,7 @@ async function turn(chat: Id<"conversations">, text: string, answer?: "approve" 
         asked.push({ kind: request.kind, title: request.title, runner: request.runner, answered: approved ? "approved" : "declined" });
       }
       const state = await convex.query(api.dashboard.getChat, { key: key!, id: chat });
+      if (!state) throw new Error("The chat disappeared while waiting for a reply.");
       if (state.isRunning) return null;
       const replies = (await messages(chat)).filter((m) => m.role === "assistant");
       if (replies.length > before) return { reply: replies.at(-1)!, asked, error: null as string | null };

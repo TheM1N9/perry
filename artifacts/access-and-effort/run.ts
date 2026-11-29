@@ -163,6 +163,7 @@ try {
   chats.push(made);
   const madeChat = await convex.query(api.dashboard.getChat, { key: dashboardKey, id: made });
   await convex.mutation(api.dashboard.setDefaultAccess, { key: dashboardKey, access: "supervised" });
+  if (!madeChat) throw new Error("The newly created chat could not be loaded.");
   const defaults = { draftComposer, newChatAccess: madeChat.access };
 
   // 2. Thinking levels, picked before the chat exists and after.
@@ -184,8 +185,10 @@ try {
   const afterHigh = await composer();
   const second = await sendAndWait("This is an automated test. Reply with the single word ping.", 1);
   const thinkChat = await convex.query(api.dashboard.getChat, { key: dashboardKey, id: first.id });
+  if (!thinkChat) throw new Error("The thinking-level chat could not be loaded.");
   const setDefault = await command("/think default");
   const clearedChat = await convex.query(api.dashboard.getChat, { key: dashboardKey, id: first.id });
+  if (!clearedChat) throw new Error("The thinking-level chat disappeared after reset.");
   const listedAfter = await command("/think");
   await screenshot("thinking-levels.png");
   const thinkTurns = turnsOf(first.id);
@@ -220,6 +223,7 @@ try {
   const fullTurn = await sendAndWait(writeRequest(fullTarget), 0);
   await screenshot("full-access.png");
   const fullChat = await convex.query(api.dashboard.getChat, { key: dashboardKey, id: fullTurn.id });
+  if (!fullChat) throw new Error("The full-access chat could not be loaded.");
   const fullWritten = existsSync(fullTarget) ? readFileSync(fullTarget, "utf8").trim() : null;
   const approvalsAfterFull = table("approvals").filter((row) => row.conversationId === fullTurn.id);
 
