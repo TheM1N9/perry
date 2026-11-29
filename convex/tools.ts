@@ -1217,13 +1217,14 @@ type Shown<T> = T & { preview?: string };
 
 const browser = createTool({
   description:
-    "Perry's own browser: a real Chrome with a profile of its own (never the owner's), using a desktop window when available. " +
+    "Perry's browser uses its own persistent profile by default, or a running Chrome session explicitly connected by the owner. " +
+    "The result's source identifies the mode; connected Chrome downloads stay in Chrome, outside Perry's Files. " +
     "Use it, not web search or computer use, where read_page is not enough: pages that need JavaScript, signing in, " +
     "clicking a link, filling forms. Actions: " +
     "open (url), look (the page again), click (ref), type (ref, text, submit to press Enter), choose (ref, option, for a " +
     "dropdown), back, sign_in (secretId from list_secrets, passwordRef, usernameRef; the saved login is typed into the " +
     "page for you, only on its own site, and you never see it), screenshot (saves a picture; show it with share_file), " +
-    "close. Pass identity from the latest look for every action except look and the first open. The owner can pause and take over; never try to bypass it. Each returns the page: its address, title, text and numbered elements to act on by ref. Steps that buy, pay, " +
+    "close. Pass identity from the latest look for every action except look and the first open. The owner can pause and take over; never try to bypass it. Each returns the page: its address, title, text and numbered elements to act on by ref. Frame elements include frameId; frames lists their addresses and availability. Use the returned refs directly across frames; an unavailable frame needs owner takeover. Steps that buy, pay, " +
     "send, post, book or delete follow this chat's access: Full carries out the authorized work directly; Ask and Auto wait for the owner's yes on their screen and phone. " +
     "A verification result is a website check, not a browser disconnect or permission approval. Do not keep retrying the same blocked sign-in or Send code action. " +
     "For checking, wait for the site's check and look again once; if it is still checking, use the same handoff as required or failed instead of looping. " +
@@ -1260,8 +1261,8 @@ const browser = createTool({
       }
     };
     const page = async (step: Promise<web.Snapshot>) => { const found = await step; return await shown(found, found); };
-    const blockedSubmission = async () => {
-      const check = await web.verification();
+    const blockedSubmission = async (ref?: number) => {
+      const check = await web.verification(ref);
       if (!check || check.state === "checking") return null;
       const found = await web.snapshot();
       return await shown({ ...found, blockedAction: true }, found);
@@ -1320,9 +1321,9 @@ const browser = createTool({
         case "click": {
           const ref = needRef();
           const element = await web.describe(ref);
-          if (element.submits) { const blocked = await blockedSubmission(); if (blocked) return blocked; }
+          if (element.submits) { const blocked = await blockedSubmission(ref); if (blocked) return blocked; }
           if (!(await allowed(`Click “${element.label}”`, `on ${element.url}`))) return declined;
-          if ((await web.describe(ref)).submits) { const blocked = await blockedSubmission(); if (blocked) return blocked; }
+          if ((await web.describe(ref)).submits) { const blocked = await blockedSubmission(ref); if (blocked) return blocked; }
           return await page(web.click(ref));
         }
         case "type": {
@@ -1330,9 +1331,9 @@ const browser = createTool({
           if (input.text === undefined) return { error: "type needs text." };
           const element = await web.describe(ref);
           if (element.password) return { error: "That is a password box: use sign_in with a saved login, so the password never passes through you." };
-          if (input.submit) { const blocked = await blockedSubmission(); if (blocked) return blocked; }
+          if (input.submit) { const blocked = await blockedSubmission(ref); if (blocked) return blocked; }
           if (!(await allowed(`Type into ${element.label}${input.submit ? " and submit" : ""}`, `${input.text}\nOn ${element.url}`))) return declined;
-          if (input.submit) { const blocked = await blockedSubmission(); if (blocked) return blocked; }
+          if (input.submit) { const blocked = await blockedSubmission(ref); if (blocked) return blocked; }
           return await page(web.type(ref, input.text, input.submit === true));
         }
         case "choose": {
@@ -1342,14 +1343,14 @@ const browser = createTool({
         }
         case "sign_in": {
           if (!input.secretId || input.passwordRef === undefined) return { error: "sign_in needs secretId and passwordRef (and usernameRef for the name box)." };
-          if (input.submit !== false) { const blocked = await blockedSubmission(); if (blocked) return blocked; }
+          if (input.submit !== false) { const blocked = await blockedSubmission(input.passwordRef); if (blocked) return blocked; }
           const login: (VaultEntry & { value: string }) | null = await ctx.runMutation(internal.vault.reveal, { id: input.secretId });
           if (!login) return { error: "No saved login with that id; list_secrets shows them." };
           if (!login.url) return { error: `The saved login “${login.label}” has no site address, so Perry cannot tell whether this is its site. The owner can add one in Settings → Logins & secrets.` };
-          const here = (await web.describe(input.passwordRef)).url;
-          if (!web.onSite(here, login.url)) return { error: `This page (${new URL(here).hostname}) is not the site the login “${login.label}” is for (${login.url}). It was not entered.` };
-          if (!(await allowed(`Use saved login “${login.label}”`, `Sign in on ${new URL(here).hostname}`))) return declined;
-          if (input.submit !== false) { const blocked = await blockedSubmission(); if (blocked) return blocked; }
+          const passwordField = await web.describe(input.passwordRef);
+          if (!web.onSite(passwordField.origin, login.url)) return { error: `The login “${login.label}” is saved for ${login.url} and cannot be entered on ${passwordField.url.slice(0, 4096)}. It was not entered.` };
+          if (!(await allowed(`Use saved login “${login.label}”`, `Sign in on ${passwordField.url.slice(0, 4096)}`))) return declined;
+          if (input.submit !== false) { const blocked = await blockedSubmission(input.passwordRef); if (blocked) return blocked; }
           return await web.signIn(login, input.usernameRef, input.passwordRef, input.submit !== false);
         }
       }

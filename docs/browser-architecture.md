@@ -1,8 +1,12 @@
 # Browser host and native window
 
 Perry uses Chromium through the Chrome DevTools Protocol (CDP). The dashboard
-streams that same tab; it does not load the website in an iframe. Each chat has
-its own persistent profile under `PERRY_HOME/browser/chats/<chat hash>`.
+streams that same tab; it does not load the website in an iframe. New chats
+default to the persistent Personal profile under
+`PERRY_HOME/browser/profiles/personal`. Named profiles and private chat profiles
+are also available. Legacy chat profiles remain private under
+`PERRY_HOME/browser/chats/<chat hash>`; simultaneous chats cannot open the same
+profile directory.
 
 ## What the T3 inspection established
 
@@ -28,13 +32,14 @@ claim to copy its internals.
 `server/browser-runtime.ts` prefers `PERRY_BROWSER_PATH`, then an installed
 Chrome, Edge or Chromium. Chrome for Testing remains the fallback download when
 no installed engine is found. Only the executable is reused; launch always
-supplies Perry's chat profile, never the owner's personal browser profile.
+supplies a Perry-managed profile, never the owner's personal browser directory.
 
 Opening the browser from a local owner dashboard defaults to a native desktop
 window on Windows, macOS, or Linux with a display. **Open in panel only** opts
 into the background browser. Remote dashboard requests default to the background
-browser and cannot explicitly request a desktop window. Agent-created browsers
-continue to start in the background unless configured otherwise.
+browser and cannot explicitly request a desktop window. Agent-created interactive
+browsers also default to a desktop window when one is available. Public reading
+uses a separate headless browser.
 
 `PERRY_BROWSER_HEADED=0` disables the local native default;
 `PERRY_BROWSER_HEADED=1` retains the existing headed-host override. These are
@@ -46,13 +51,43 @@ that actual port to `--remote-debugging-port`. Native mode uses Chromium's real
 user agent and browser environment. It does not inject user-agent or WebDriver
 property overrides.
 
-Native windows retain their natural viewport size and remain open until closed.
+Native windows retain their natural viewport size. Perry-owned agent browsers
+close after ten idle minutes; a window taken over by the owner stays open.
 The dashboard follows native tab selection and pauses automation when the owner
 selects another native tab. Use **Pause & take over** before interacting with
 the current native page while Perry is running. Closing the panel never resumes
 automation. Closed tab connections are removed rather than retained indefinitely.
 
 ## Dashboard transport and input
+
+### Optional running Chrome connection
+
+Local owners can choose **Use running Chrome** in Browser connections. Chrome
+144 or newer must expose its native remote-debugging bridge; Chrome controls its
+own connection consent. Perry creates an inactive tab, starts paused/private,
+and exposes only that chat's created tabs and their popups. It does not import
+the profile or attach to unrelated tabs. Native target discovery receives browser
+tab metadata, which is filtered to the chat's owned targets before returning it.
+The local-only authorization gate
+rejects remote connection requests.
+
+This mode uses Chrome's existing signed-in sessions. Downloads stay in Chrome's
+normal Downloads destination and are not advertised as registered in Perry's
+Files. Disconnect removes Perry's attached sessions, capture, focus overrides and
+visibility hooks while leaving Chrome and its tabs open. Full Access retains
+the existing automatic Perry browser-session approval behavior.
+
+An explicit Chrome connection remains selected between turns until disconnect,
+native browser closure or the last owned tab closing. The owned-browser idle
+timer does not switch it to another profile. A server restart drops this native
+connection; reconnecting creates a fresh paused session.
+
+Agent input and dashboard capture share bounded per-tab focus holds, so ending
+one does not disable the other. They use native focus emulation without moving
+the owner's foreground window. The last release removes the override; failure
+disconnects the client before another action can reuse it.
+
+### Capture and owner input
 
 - One CDP screencast per chat is shared by its viewers. Frames remain ephemeral
   and owner-only, with identity checks and bounded backpressure. Capture focus
@@ -72,6 +107,10 @@ automation. Closed tab connections are removed rather than retained indefinitely
   of waiting for the CDP timeout.
 
 ## Verification and limits
+
+The 29 November readiness, frame, running-Chrome and rebuilt dashboard acceptance
+is recorded in [verification-browser-usability.md](verification-browser-usability.md).
+The earlier viewer/input acceptance below remains separate evidence.
 
 A disposable E2E fixture exercised the real BrowserPanel, authenticated Next.js
 routes, CDP host and installed Chrome 158 on Windows. The final run recorded

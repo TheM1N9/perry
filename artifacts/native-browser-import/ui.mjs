@@ -13,7 +13,8 @@ try{
  await page.addInitScript(key=>localStorage.setItem('perry.dashboard.key',key),fixture.key);
  await page.goto(`http://localhost:7388/chat/${fixture.chat}`);
  await page.getByRole('button',{name:'Open workspace',exact:true}).click();await page.getByRole('tab',{name:'Browser',exact:true}).click();
- check('personal Chrome connection is removed',await page.getByRole('button',{name:'Connect Chrome',exact:true}).count()===0);
+ await page.getByRole('button',{name:'Use running Chrome',exact:true}).waitFor();
+ check('owned browser remains default with an explicit running Chrome choice',await page.getByRole('button',{name:'Connect Chrome',exact:true}).count()===0&&await page.getByRole('button',{name:'Use running Chrome',exact:true}).count()===1);
  if(await page.getByRole('button',{name:'Open browser',exact:true}).isVisible()) await page.getByRole('button',{name:'Open browser',exact:true}).click();await page.getByRole('button',{name:'Resume Perry',exact:true}).waitFor();
  await page.getByRole('button',{name:'Browser actions',exact:true}).click();await page.getByRole('menuitem',{name:'Import from browser',exact:true}).click();
  const dialog=page.getByRole('dialog',{name:'Import from your browser',exact:true});await dialog.getByRole('combobox',{name:'Import source profile',exact:true}).waitFor();await dialog.getByText('Google Chrome',{exact:false}).first().waitFor();

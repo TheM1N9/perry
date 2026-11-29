@@ -8,9 +8,13 @@ export async function browserStatus(scope: string, importEnabled: boolean): Prom
 }
 async function statusInScope(scope: string, importEnabled: boolean): Promise<BrowserState> {
   const state = browser.browserControl(scope);
+  if (!state.current && state.source === "chrome" && state.promise) await state.promise.catch(() => null);
   const result: BrowserState = { importEnabled, source: state.source, nativeWindow: state.nativeWindow ?? process.env.PERRY_BROWSER_HEADED === "1", state: state.error ? "disconnected" : "closed", identity: browser.identity(scope), viewport: browser.browserViewport(), canGoBack: false, canGoForward: false, tabs: [], loading: state.loading, error: state.error, verification: null, dialog: state.dialog, upload: state.upload !== null, private: state.private, downloads: [...state.downloads.values()].slice(-30) };
-  result.profileId = browser.browserProfileId(scope);
-  result.profileName = browser.browserProfiles(scope).find(profile => profile.id === result.profileId)?.name;
+  if (state.source === "chrome") result.profileName = "Running Chrome";
+  else {
+    result.profileId = browser.browserProfileId(scope);
+    result.profileName = browser.browserProfiles(scope).find(profile => profile.id === result.profileId)?.name;
+  }
   if (!state.current) return result;
   try {
     result.tabs = (await browser.withBrowserView(scope, browser.hostTargets)).map(({ id, title, url }) => ({ id, title, url }));
@@ -53,12 +57,19 @@ export async function controlBrowser(scope: string, request: BrowserRequest, imp
 async function controlInScope(scope: string, request: BrowserRequest, importEnabled: boolean) {
   const state = browser.browserControl(scope);
   if (request.action === "status") return browserStatus(scope, importEnabled);
+  if (state.source === "chrome" && ["createProfile", "selectProfile", "nativeImport", "previewImport", "import", "sessions", "removeSession"].includes(request.action)) throw new Error("Disconnect Chrome before managing Perry profiles or imported sessions.");
   if (request.action === "browserProfiles") return { profiles: browser.browserProfiles(scope), selected: browser.browserProfileId(scope) };
   if (request.action === "createProfile") return { id: await browser.saveBrowserProfile(scope, request.name) };
   if (request.action === "selectProfile") { await browser.useBrowserProfile(scope, request.profileId, request.transfer); return browserStatus(scope, importEnabled); }
   if (state.ownerBusy && request.action !== "frame") throw new Error("Another browser action is still running. Wait for it to finish.");
   if (request.action === "connectChrome") {
-    throw new Error("The browser now uses Perry's own profile. Use Import from browser to migrate your data.");
+    if (!importEnabled) throw new Error("Open Perry locally to connect Chrome.");
+    if (state.current || state.promise) throw new Error("Disconnect the current browser before connecting Chrome.");
+    state.controller = "owner"; state.private = true; state.epoch++; state.revision++; browser.saveBrowserControl(scope);
+    return browser.withOwnerBrowser(scope, async () => {
+      await browser.connectChrome();
+      return browserStatus(scope, importEnabled);
+    });
   }
   if (request.action === "nativeProfiles") {
     if (!importEnabled) throw new Error("Open Perry locally to import browser data.");
