@@ -96,7 +96,7 @@ export function PetDevices() {
           <List label="Computers with the pet" className="mt-4">
             {view.devices.map((device) => (
               <DeviceRow key={device.id ?? "here"} device={device}
-                onRemove={device.id ? () => remove({ key: dashboardKey, id: device.id! }) : undefined} />
+                onRemove={device.id && !device.synced ? () => remove({ key: dashboardKey, id: device.id! }) : undefined} />
             ))}
           </List>
           {view.presence === "away" && (
@@ -177,6 +177,7 @@ function DeviceRow({ device, onRemove }: { device: PetDeviceView; onRemove?: () 
         <div className="flex flex-wrap items-center gap-2">
           <span className="truncate font-medium">{device.name}</span>
           {!device.id && <span className="text-xs text-muted-foreground">Perry&apos;s computer</span>}
+          {device.synced && <span className="text-xs text-muted-foreground">Synced computer</span>}
           <StatusBadge>{device.running ? "Running" : "Not running"}</StatusBadge>
           {device.current && <StatusBadge>You&apos;re here</StatusBadge>}
         </div>

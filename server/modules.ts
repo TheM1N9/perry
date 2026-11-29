@@ -13,6 +13,7 @@ import * as channels from "../convex/channels";
 import * as codex from "../convex/codex";
 import * as compaction from "../convex/compaction";
 import * as composio from "../convex/composio";
+import * as computers from "../convex/computers";
 import * as connectorAccounts from "../convex/connectorAccounts";
 import * as connectorHealth from "../convex/connectorHealth";
 import * as contacts from "../convex/contacts";
@@ -75,6 +76,7 @@ import * as lib_settle_traces from "../convex/lib/settle-traces";
 import * as lib_shortcuts from "../convex/lib/shortcuts";
 import * as lib_skills from "../convex/lib/skills";
 import * as lib_steps from "../convex/lib/steps";
+import * as lib_sync from "../convex/lib/sync";
 import * as lib_telegram from "../convex/lib/telegram";
 import * as lib_telegramFormat from "../convex/lib/telegramFormat";
 import * as lib_truncate from "../convex/lib/truncate";
@@ -113,6 +115,7 @@ import * as scroll from "../convex/scroll";
 import * as secrets from "../convex/secrets";
 import * as skills from "../convex/skills";
 import * as speech from "../convex/speech";
+import * as sync from "../convex/sync";
 import * as taskDecisions from "../convex/taskDecisions";
 import * as tasks from "../convex/tasks";
 import * as titles from "../convex/titles";
@@ -142,6 +145,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "codex": codex,
   "compaction": compaction,
   "composio": composio,
+  "computers": computers,
   "connectorAccounts": connectorAccounts,
   "connectorHealth": connectorHealth,
   "contacts": contacts,
@@ -204,6 +208,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/shortcuts": lib_shortcuts,
   "lib/skills": lib_skills,
   "lib/steps": lib_steps,
+  "lib/sync": lib_sync,
   "lib/telegram": lib_telegram,
   "lib/telegramFormat": lib_telegramFormat,
   "lib/truncate": lib_truncate,
@@ -242,6 +247,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "secrets": secrets,
   "skills": skills,
   "speech": speech,
+  "sync": sync,
   "taskDecisions": taskDecisions,
   "tasks": tasks,
   "titles": titles,

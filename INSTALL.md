@@ -219,6 +219,19 @@ Codex is told which OS and shell it is on (PowerShell on Windows, your login
 shell such as zsh or bash elsewhere), so its commands, paths and "open this"
 requests fit the machine.
 
+### Perry on two computers, kept in sync
+
+The way above has one Perry, which other machines work for. To have Perry itself on
+two or more computers, each with all of your chats, memory, notes, to-dos and
+files and each working on its own, install Perry on each and pair them in
+**Settings → Computers → Sync**: show a code on the computer whose Perry you keep,
+and join with it on the other. The joining computer takes that computer's data
+(its own is backed up to `~/.perry/sync-backups` first). Changes then go both ways
+whenever the two can reach each other, over your network or Tailscale, encrypted
+either way. One computer is main and runs schedules, reminders and Telegram;
+another takes over while it is off. Ask Perry "do this on my PC" and the chat moves
+there. See [docs/multi-device-sync.md](docs/multi-device-sync.md).
+
 ### Running it in the background
 
 To keep the runner going without a terminal, and start it whenever you log in:

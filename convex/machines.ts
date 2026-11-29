@@ -1,4 +1,5 @@
 import { ArgumentError } from "../server/validate";
+import { thisDevice } from "./lib/sync";
 import { v } from "convex/values";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
@@ -13,7 +14,8 @@ async function context(ctx: QueryCtx, conversationId: Id<"conversations">) {
   const chat = await ctx.db.get(conversationId);
   if (!chat || chat.contactId || chat.providerAgent) throw new ArgumentError("Open an owner chat to use computer tools.");
   const project = chat.projectId ? await ctx.db.get(chat.projectId) : null;
-  const runners = (await ctx.db.query("runners").collect()).filter(runner => !runner.revoked).sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0));
+  const here = thisDevice();
+  const runners = (await ctx.db.query("runners").collect()).filter(runner => !runner.revoked).sort((a, b) => Number(Boolean(here) && b.device === here) - Number(Boolean(here) && a.device === here) || (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0));
   const runnerId = project?.workspace?.runnerId ?? project?.runnerId ?? chat.codexRunnerId;
   const runner = runnerId ? runners.find(runner => runner._id === runnerId) : runners.find(isOnline);
   return { chat, project, runners, runner, cwd: project?.workspace?.path };

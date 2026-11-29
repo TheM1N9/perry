@@ -11,7 +11,9 @@ import { backupBeforeModelChange, moveVectorsOut } from "./brainIndex";
 import { EMBED_MODEL } from "../convex/lib/embed";
 import { modules } from "./modules";
 import { Runtime } from "./runtime";
-import { initializeCredentialEncryption } from "./credential-encryption";
+import { finishCredentialKeySwap, initializeCredentialEncryption } from "./credential-encryption";
+import { SyncEngine } from "./sync/engine";
+import { releaseWhatsAppAuth } from "./whatsapp-auth";
 import { pollTelegram } from "./telegram";
 import { runTriggers } from "./triggers";
 import { runWake } from "./wake";
@@ -28,7 +30,7 @@ export const PORT = Number(process.env.PERRY_PORT ?? process.env.PORT ?? 7377);
 /** This server as the runner on this machine reaches it. */
 export const LOCAL_URL = `http://127.0.0.1:${PORT}`;
 
-type Global = { __perry?: { runtime: Runtime; started: boolean; stopTelegram?: () => void; stopWhatsApp?: () => void; stopTriggers?: () => void; stopWake?: () => void } };
+type Global = { __perry?: { runtime: Runtime; started: boolean; sync?: SyncEngine; stopDuties?: () => Promise<void> } };
 const box = globalThis as Global;
 
 export function backend(): Runtime {
@@ -36,6 +38,8 @@ export function backend(): Runtime {
     mkdirSync(HOME, { recursive: true });
     const sql = new DatabaseSync(process.env.PERRY_DB ?? join(HOME, "perry.sqlite"));
     try {
+      // A credential key taken while joining a sync group, finished if a crash came between its steps.
+      finishCredentialKeySwap(sql, HOME);
       initializeCredentialEncryption(sql, HOME);
     } catch (error) {
       sql.close();
@@ -232,15 +236,13 @@ export async function updateBrainIndex(runtime: Runtime): Promise<boolean> {
   return embedding;
 }
 
-/** Start the scheduler, crons, Telegram, WhatsApp, event triggers and the wake timer. Called once, from instrumentation.ts. */
-export async function startBackend() {
-  const runtime = backend();
-  if (box.__perry!.started) return;
-  box.__perry!.started = true;
-  // Also brings an install from before the default engine was asked for forward: Codex, as it was, written down.
-  await runtime.runMutation("installation:ensure", {}, { internal: true });
-  await engineFromSetup(runtime);
-  await engineFromEnvironment(runtime);
+/**
+ * Changes to Perry's data that run once after an update (each says "nothing once
+ * done"). Synced, only the computer acting as main runs them, so two computers
+ * never both make what a migration makes; the others receive the result
+ * (failure-cases.md, 22).
+ */
+async function upkeep(runtime: Runtime) {
   // A chat from before projects that kept its memory to itself becomes a project of its own.
   await runtime.runMutation("projects:migrate", {}, { internal: true });
   // Every note's paragraphs as lines that search finds with the memories (pages.ts); nothing once done.
@@ -250,17 +252,23 @@ export async function startBackend() {
   await moveMemoriesIntoPages(runtime);
   await givePeoplePages(runtime);
   await moveJournalsIntoJourneys(runtime);
-  // The Library (issue #216): every chat file from before it, then Perry's files folder; nothing once done.
-  await runtime.runMutation("library:backfill", {}, { internal: true })
-    .then(() => runtime.runAction("library:sync", {}, { internal: true }))
-    .catch((error) => console.error(`[perry] could not bring the Library up to date: ${String(error)}`));
-  await pairThisMachine(runtime).catch((error) => console.error(`[perry] could not connect this computer: ${String(error)}`));
-  await runtime.runMutation("tasks:resumeHandoffs", {}, { internal: true });
-  runtime.start();
+  // The Library (issue #216): every chat file from before it; nothing once done.
+  // Its failure does not hold up the steps after it, and upkeep is tried again for it.
+  const library = await runtime.runMutation("library:backfill", {}, { internal: true }).then(() => null, (error: unknown) => error);
+  // Held handoffs of chats that run on no computer yet; each computer resumes its own chats' as it starts.
+  if (!mainHandoffsResumed) { await runtime.runMutation("tasks:resumeHandoffs", { on: "main" }, { internal: true }); mainHandoffsResumed = true; }
   // In the background, so years of Brain never hold up the dashboard: its index brought up to date, then the lines
   // without a vector from the model in use (new ones, or all of them after the model changed) embedded.
-  // The sentence model starts loading at once, so the first search is by meaning too.
-  void import("../convex/lib/embed").then((embedding) => embedding.warmUp());
+  if (!brainIndexing) startBrainIndex(runtime);
+  if (library) throw new Error(`could not bring the Library up to date: ${String(library)}`);
+}
+
+/** Each once a process, whatever upkeep tries again. */
+let brainIndexing = false;
+let mainHandoffsResumed = false;
+
+function startBrainIndex(runtime: Runtime) {
+  brainIndexing = true;
   void updateBrainIndex(runtime)
     .then(async (embedding) => {
       if (!embedding) return;
@@ -269,9 +277,115 @@ export async function startBackend() {
       await runtime.runAction("memories:embedMissing", {}, { internal: true });
     })
     .catch((error) => console.error(`[perry] could not embed Brain's lines: ${String(error)}`));
-  box.__perry!.stopTelegram = pollTelegram(runtime);
-  box.__perry!.stopWhatsApp = runWhatsApp(runtime);
-  box.__perry!.stopTriggers = runTriggers(runtime);
-  box.__perry!.stopWake = runWake(runtime);
-  console.log(`[perry] backend ready: ${runtime.functions().length} functions, data in ${HOME}`);
+}
+
+type Duty = { start: () => () => unknown; stop: (() => unknown) | null };
+
+/**
+ * What only one computer should do (failure-cases.md, 23–30), started and
+ * stopped as this computer starts or stops acting as main: the data upkeep
+ * above, Telegram, event triggers and wake timers. WhatsApp runs on the computer
+ * holding its session or, while none does, on the main one, which links it.
+ * Unsynced this computer is main, so everything runs, as before sync.
+ */
+function superviseDuties(runtime: Runtime, engine: SyncEngine) {
+  const duties: Record<string, Duty> = {
+    telegram: { start: () => pollTelegram(runtime), stop: null },
+    triggers: { start: () => runTriggers(runtime), stop: null },
+    wake: { start: () => runWake(runtime), stop: null },
+  };
+  let upkept = false;
+  let upkeepAfter = 0;
+  let whatsapp: (() => Promise<void>) | null = null;
+  let busy = false;
+  let closed = false;
+  const evaluate = async () => {
+    if (busy || closed) return;
+    busy = true;
+    try {
+      const primary = runtime.roles.primary();
+      for (const [name, duty] of Object.entries(duties)) {
+        if (primary && !duty.stop) { duty.stop = duty.start(); if (runtime.sync.enabled) console.log(`[perry] ${name}: running on this computer`); }
+        else if (!primary && duty.stop) { const stop = duty.stop; duty.stop = null; try { await stop(); } catch {} console.log(`[perry] ${name}: left to the main computer`); }
+      }
+      // Done once it has all gone through; a failure is tried again in a few minutes (each step is nothing once done).
+      if (primary && !upkept && Date.now() >= upkeepAfter) {
+        try { await upkeep(runtime); upkept = true; }
+        catch (error) { upkeepAfter = Date.now() + 5 * 60_000; console.error(`[perry] upkeep failed; trying again in five minutes: ${String(error)}`); }
+      }
+      const link = runtime.sync.enabled ? (await runtime.runQuery("whatsapp:link", {}, { internal: true })).value as { device?: string; status?: string } | null : null;
+      // Main read again: it may have changed while upkeep and the link query ran.
+      const here = !runtime.sync.enabled || link?.device === engine.device || (!link?.device && runtime.roles.primary());
+      // Shut down while the link was read: nothing would stop a worker started now.
+      if (closed) return;
+      if (here && !whatsapp) whatsapp = runWhatsApp(runtime);
+      else if (!here && whatsapp) { const stop = whatsapp; whatsapp = null; await stop(); console.log("[perry] WhatsApp: left to the computer holding it"); }
+      // Held here once connected here; a session from a link another computer now holds is let go (failure-cases.md, 29).
+      if (here && runtime.sync.enabled && link?.status === "connected" && link.device !== engine.device) await runtime.runMutation("sync:holdWhatsApp", { device: engine.device }, { internal: true });
+      if (!here && link?.device && link.device !== engine.device && await runtime.kv.get("whatsapp:auth:creds") !== null) await releaseWhatsAppAuth(runtime, engine.device);
+    } catch (error) {
+      console.error(`[perry] could not decide what runs on this computer: ${String(error)}`);
+    } finally { busy = false; }
+  };
+  const unsubscribe = engine.onRole(() => void evaluate());
+  const timer = setInterval(() => void evaluate(), 5_000);
+  void evaluate();
+  return async () => {
+    closed = true;
+    unsubscribe();
+    clearInterval(timer);
+    for (const duty of Object.values(duties)) if (duty.stop) { const stop = duty.stop; duty.stop = null; await stop(); }
+    if (whatsapp) { const stop = whatsapp; whatsapp = null; await stop(); }
+  };
+}
+
+/** The sync engine, once the backend has started; null before. */
+export function syncEngine(): SyncEngine | null {
+  return box.__perry?.sync ?? null;
+}
+
+/** Start the scheduler, crons, sync, Telegram, WhatsApp, event triggers and the wake timer. Called once, from instrumentation.ts. */
+export async function startBackend() {
+  const runtime = backend();
+  if (box.__perry!.started) return;
+  box.__perry!.started = true;
+  let engine: SyncEngine;
+  try {
+    engine = await startParts(runtime);
+  } catch (error) {
+    // Nothing half-started is left, so a later call starts over.
+    await box.__perry!.sync?.stop();
+    box.__perry!.sync = undefined;
+    for (const name of ["__perrySync", "__perrySyncControl"]) delete (globalThis as Record<string, unknown>)[name];
+    runtime.roles = { primary: () => true, silentPeers: () => [] };
+    runtime.missingFile = undefined;
+    box.__perry!.started = false;
+    throw error;
+  }
+  // The sentence model starts loading at once, so the first search is by meaning too.
+  void import("../convex/lib/embed").then((embedding) => embedding.warmUp());
+  box.__perry!.stopDuties = superviseDuties(runtime, engine);
+  console.log(`[perry] backend ready: ${runtime.functions().length} functions, data in ${HOME}${runtime.sync.enabled ? `, syncing as ${engine.device}` : ""}`);
+}
+
+/** Everything before the duties, in order; the sync engine it started. */
+async function startParts(runtime: Runtime): Promise<SyncEngine> {
+  // Also brings an install from before the default engine was asked for forward: Codex, as it was, written down.
+  await runtime.runMutation("installation:ensure", {}, { internal: true });
+  await engineFromSetup(runtime);
+  await engineFromEnvironment(runtime);
+  await pairThisMachine(runtime).catch((error) => console.error(`[perry] could not connect this computer: ${String(error)}`));
+  // After joining a sync group this computer's runner is connected again (its row was in the data replaced).
+  (globalThis as { __perryReconnectRunner?: () => Promise<void> }).__perryReconnectRunner = () => pairThisMachine(runtime);
+  const engine = new SyncEngine(runtime);
+  runtime.missingFile = (path) => engine.fetchMissing({ path });
+  try { await engine.start(); }
+  catch (error) { await engine.stop(); throw error; }
+  box.__perry!.sync = engine;
+  // This computer's own files folder, on every computer (library.ts drops only what came from here).
+  await runtime.runAction("library:sync", {}, { internal: true }).catch((error) => console.error(`[perry] could not bring the Library up to date: ${String(error)}`));
+  // Held handoffs of the chats that run on this computer, after a restart (all of them, unsynced).
+  await runtime.runMutation("tasks:resumeHandoffs", { on: "this" }, { internal: true });
+  runtime.start();
+  return engine;
 }

@@ -89,6 +89,7 @@ Supported engine names are `codex`, `claude`, `grok` and `antigravity`. Setup st
 | “Research these options and come back with a recommendation.” | Runs a background task and returns its result or a specific question to the originating chat. |
 | “Note this down.” | Saves an editable Brain page. Projects keep related chats and notes together. |
 | “Send this to me on WhatsApp. I'll continue there.” | Sends the conversation to your paired app with a recap. |
+| “Do this on my PC.” | With Perry synced on several computers, moves the chat to that computer and carries on there, with its files and apps. See [multi-device sync](docs/multi-device-sync.md). |
 
 **Perry can also start useful work.** Periodic checks of connected email and calendars can uncover something relevant to your plans or active goals. Perry can research it and prepare a concrete next step. Board shows the task, its reason and its progress. Automatic preparation stays read-only for accounts; consequential actions still need your approval.
 
@@ -107,6 +108,7 @@ Run `perry pet` to enable the desktop companion. Meetings and voice settings liv
 
 Recent changes on `main` include:
 
+- **Perry on several computers.** Pair computers in Settings → Computers → Sync: each keeps all of Perry and works on its own, changes go both ways, and Perry can move a chat to another computer when you ask ("do this on my PC").
 - **Scroll a topic.** Ask what people are posting about something in the last 6 hours to a week. Perry searches the platforms it can reach, remembers what it already showed you, and says which platforms are not set up.
 - **Approved work continues after outside reads.** Reading a webpage or account result no longer forces another approval for an already authorized account workflow. Outside content remains untrusted, and consequential-action confirmations remain.
 - **Autonomous work and decision follow-through.** Perry can start bounded preparation, keep one task for an issue and resume it when you answer. Board shows waiting decisions and follow-ups.

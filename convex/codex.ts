@@ -1,4 +1,5 @@
 import { deliverTurnInOrder } from "./lib/turn-delivery";
+import { thisDevice } from "./lib/sync";
 import { queueProgress } from "./whatsapp";
 import { createHash, randomBytes } from "node:crypto";
 import { ArgumentError } from "../server/validate";
@@ -118,7 +119,22 @@ export const updateAuth = mutation({
  * only to a runner that can lock its engine down for it.
  */
 export async function pickRunner(ctx: MutationCtx, conversation: Doc<"conversations">, engine: EngineKind): Promise<Id<"runners"> | null> {
-  const project = conversation.projectId ? await ctx.db.get(conversation.projectId) : null;
+  let project = conversation.projectId ? await ctx.db.get(conversation.projectId) : null;
+  // A task asked to run on one computer runs there (queue_task's computer). Its project's chats moved to another
+  // computer since: the task's chat leaves the project rather than follow them.
+  const task = conversation.taskId ? await ctx.db.get(conversation.taskId) : null;
+  if (task?.runnerId) {
+    if (project && (project.workspace?.runnerId ?? project.runnerId ?? task.runnerId) !== task.runnerId) {
+      await ctx.db.patch(conversation._id, { projectId: undefined });
+      project = null;
+    }
+    if (!project) {
+      const runner = await ctx.db.get(task.runnerId);
+      if (!runner || !isOnline(runner) || !engineUsable(runner, engine)) return null;
+      if (conversation.codexRunnerId !== runner._id) await ctx.db.patch(conversation._id, { codexRunnerId: runner._id, resume: undefined, codexThreadId: undefined });
+      return runner._id;
+    }
+  }
   const projectRunner = project?.workspace?.runnerId ?? project?.runnerId;
   if (projectRunner) {
     const runner = await ctx.db.get(projectRunner);
@@ -130,9 +146,11 @@ export async function pickRunner(ctx: MutationCtx, conversation: Doc<"conversati
   const online = (item: Doc<"runners">) => isOnline(item) && engineUsable(item, engine) && (!conversation.contactId || engineLockable(item, engine));
   if (pinned && online(pinned)) { if (project) await ctx.db.patch(project._id, { runnerId: pinned._id }); return pinned._id; }
   const sameComputer = (item: Doc<"runners">) => !!pinned?.hostname && item.hostname === pinned.hostname && item.platform === pinned.platform;
+  // Synced, a new chat starts on the computer it was started from (failure-cases.md, 32).
+  const here = thisDevice();
   const runner = (await ctx.db.query("runners").order("desc").take(20))
     .filter((item) => online(item) && (!conversation.codexRunnerId || sameComputer(item)))
-    .sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))[0];
+    .sort((a, b) => Number(Boolean(here) && b.device === here) - Number(Boolean(here) && a.device === here) || (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))[0];
   if (!runner) return null;
   await ctx.db.patch(conversation._id, { codexRunnerId: runner._id });
   if (project) await ctx.db.patch(project._id, { runnerId: runner._id });
@@ -670,6 +688,8 @@ async function recordSession(ctx: MutationCtx, token: string, id: Id<"codexTurns
   if (job.sessionCursor && job.sessionCursor !== cursor && job.sessionCursor !== replaces) throw new Error("This turn already has another native session.");
   await ctx.db.patch(job._id, { sessionCursor: cursor });
   if (!conversation || !engine || (await engineFor(ctx, conversation)) !== engine) return;
+  // A chat moved to another computer since (use_computer) starts afresh there: a session on this one is not its.
+  if (conversation.codexRunnerId && conversation.codexRunnerId !== runner._id) return;
   const current = resumeOf(conversation, engine);
   // A new session may take over only from the one the chat has: an engine that lost it says which.
   if (current && current.cursor !== cursor && current.cursor !== replaces) throw new Error(`Chat already has another ${ENGINE_LABELS[engine]} session.`);

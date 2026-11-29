@@ -111,7 +111,8 @@ export const startLinking = mutation({
     if (args.phone !== undefined && (!phone || phone.length < 8)) throw new Error("Enter the phone's number with its country code, like +91 98765 43210.");
     const link = await linkRow(ctx);
     // A new link starts clean: the number shown is the one this link turns out to be.
-    const next = { mode: args.mode, wanted: true, phone, status: "starting" as const, qr: undefined, code: undefined, me: undefined, error: undefined, updatedAt: Date.now() };
+    // Synced, no computer holds a new link until one connects it (server/index.ts, WhatsApp's holder).
+    const next = { mode: args.mode, wanted: true, phone, status: "starting" as const, qr: undefined, code: undefined, me: undefined, error: undefined, device: undefined, updatedAt: Date.now() };
     if (link) await ctx.db.patch(link._id, next);
     else await ctx.db.insert("whatsappLink", next);
     // A separate number is claimed with a code sent from the owner's phone, as on Telegram.

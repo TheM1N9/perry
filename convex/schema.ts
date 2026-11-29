@@ -357,6 +357,8 @@ export default defineSchema({
    * without anyone having to scroll back through chat.
    */
   tasks: defineTable({
+    /** The computer it was asked to run on (queue_task's computer, computers.ts); unset, where its chat's turns go. */
+    runnerId: v.optional(v.id("runners")),
     requestKey: v.optional(v.string()),
     title: v.string(),
     prompt: v.string(),
@@ -556,6 +558,8 @@ export default defineSchema({
     platform: v.optional(v.string()),
     keyHash: v.string(),
     pairedAt: v.number(),
+    /** The pet on a synced computer itself (server/sync): that computer's id. It has no key and cannot be removed. */
+    host: v.optional(v.string()),
   }).index("by_key_hash", ["keyHash"]),
 
   /**
@@ -692,6 +696,8 @@ export default defineSchema({
   runners: defineTable({
     name: v.string(),
     token: v.string(),
+    /** The synced computer this is the own runner of (server/sync); new chats there prefer it. */
+    device: v.optional(v.string()),
     platform: v.optional(v.string()),
     hostname: v.optional(v.string()),
     workdir: v.optional(v.string()),
@@ -1594,6 +1600,8 @@ export default defineSchema({
    * whatsapp.ts and server/whatsapp.ts.
    */
   whatsappLink: defineTable({
+    /** Synced: the computer holding the WhatsApp session. Only it connects (failure-cases.md, 29). */
+    device: v.optional(v.string()),
     mode: v.union(v.literal("self"), v.literal("separate")),
     /** The owner asked to be linked (or is); false once unlinked. */
     wanted: v.boolean(),
@@ -2051,4 +2059,46 @@ export default defineSchema({
   })
     .index("by_thread_order", ["threadId", "order"])
     .searchIndex("search_text", { searchField: "text", filterFields: ["userId", "threadId"] }),
+
+  /**
+   * Two-way sync (server/sync, docs/multi-device-sync.md). One row per computer
+   * in the sync group, written by that computer: what it is, its Perry folder
+   * (paths in Perry's own folders are rewritten to each computer's), its schema,
+   * and when it was last up. Synced.
+   */
+  syncDevices: defineTable({
+    device: v.string(),
+    name: v.string(),
+    platform: v.optional(v.string()),
+    home: v.string(),
+    schema: v.string(),
+    joinedAt: v.number(),
+    seenAt: v.number(),
+    removedAt: v.optional(v.number()),
+  }).index("by_device", ["device"]),
+
+  /** One row: which computer is main (crons, long schedules, Telegram), and whether another takes over while it is off. Synced. */
+  syncSettings: defineTable({
+    primary: v.string(),
+    takeover: v.boolean(),
+    updatedAt: v.number(),
+  }),
+
+  /**
+   * This computer's view of each computer it syncs with: reachable or not, and
+   * why not (another version, clocks apart, removed). Never synced: each
+   * computer sees its own connections. Written by server/sync/engine.ts.
+   */
+  syncLinks: defineTable({
+    device: v.string(),
+    name: v.string(),
+    url: v.optional(v.string()),
+    /** This computer asks that one for changes; otherwise that one asks this one. */
+    dials: v.boolean(),
+    state: v.union(v.literal("connecting"), v.literal("ok"), v.literal("catching-up"), v.literal("offline"), v.literal("version"), v.literal("clock"), v.literal("removed"), v.literal("error")),
+    detail: v.optional(v.string()),
+    heardAt: v.optional(v.number()),
+    syncedAt: v.optional(v.number()),
+    skewMs: v.optional(v.number()),
+  }).index("by_device", ["device"]),
 });

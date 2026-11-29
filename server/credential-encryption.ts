@@ -6,6 +6,12 @@ import { CREDENTIAL_PREFIX, credentialKey, decryptCredential, encryptCredential,
 
 const TABLES = ["vault", "secrets"] as const;
 const CHECK = "Perry credential encryption key check v1";
+/**
+ * Whether a key was set where Perry starts (.env.local or the launcher's environment), read before Perry puts
+ * its own file's key there. Joining a sync group replaces the key file, which such a key would override.
+ */
+const KEY_CONFIGURED = Boolean(process.env.PERRY_CREDENTIAL_KEY);
+export const credentialKeyConfigured = () => KEY_CONFIGURED;
 const hasTable = (sql: DatabaseSync, table: string) => Boolean(sql.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
 
 /** Called before opening the backend to requests. No fallback to a fresh key for protected data. */
@@ -252,4 +258,51 @@ export function migrateCredentialBackups(dir: string): void {
       throw error;
     }
   }
+}
+
+/**
+ * Two-way sync: a computer joining another's sync group takes the group's
+ * credential key (failure-cases.md, 13). The new key is written beside the old
+ * one first (credential-key.next), the database's key check is changed in the
+ * transaction that replaces its data, and only then is the file swapped in. A
+ * crash between those leaves both files; on the next start the one the database's
+ * check opens with is kept.
+ */
+export function rekeyCredentialMarker(sql: DatabaseSync): void {
+  sql.exec("CREATE TABLE IF NOT EXISTS _credential_encryption (id INTEGER PRIMARY KEY CHECK(id = 1), keyCheck TEXT NOT NULL, cleanup INTEGER NOT NULL)");
+  sql.prepare("INSERT INTO _credential_encryption (id, keyCheck, cleanup) VALUES (1, ?, 0) ON CONFLICT(id) DO UPDATE SET keyCheck = excluded.keyCheck").run(encryptCredential("secrets", CHECK));
+}
+
+export function stageCredentialKey(home: string, key: string): void {
+  if (!/^[a-f0-9]{64}$/i.test(key)) throw new Error("The other computer sent a credential key Perry cannot use.");
+  const next = join(home, "credential-key.next");
+  // One left by an interrupted join is stale (the start after it settled the swap): removed, never written through.
+  if (existsSync(next)) { noLink(next); unlinkSync(next); }
+  const fd = openSync(next, "wx", 0o600);
+  try { writeFileSync(fd, `${key}\n`); fsyncSync(fd); } finally { closeSync(fd); }
+}
+
+export function commitCredentialKey(home: string): void {
+  const next = join(home, "credential-key.next");
+  if (existsSync(next)) renameSync(next, join(home, "credential-key"));
+}
+
+export function finishCredentialKeySwap(sql: DatabaseSync, home: string): void {
+  const next = join(home, "credential-key.next");
+  if (!existsSync(next)) return;
+  noLink(next);
+  const candidate = readFileSync(next, "utf8").trim();
+  const marker = hasTable(sql, "_credential_encryption") ? sql.prepare("SELECT keyCheck FROM _credential_encryption WHERE id = 1").get() as { keyCheck: string } | undefined : undefined;
+  const previous = process.env.PERRY_CREDENTIAL_KEY;
+  let opens = false;
+  try {
+    process.env.PERRY_CREDENTIAL_KEY = candidate;
+    opens = Boolean(marker) && decryptCredential("secrets", marker!.keyCheck) === CHECK;
+  } catch { opens = false; }
+  finally { if (previous === undefined) delete process.env.PERRY_CREDENTIAL_KEY; else process.env.PERRY_CREDENTIAL_KEY = previous; }
+  if (opens) {
+    renameSync(next, join(home, "credential-key"));
+    // The key the database now opens with replaces any configured one for this start.
+    process.env.PERRY_CREDENTIAL_KEY = candidate;
+  } else unlinkSync(next);
 }
