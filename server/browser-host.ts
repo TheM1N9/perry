@@ -16,6 +16,7 @@ async function statusInScope(scope: string, importEnabled: boolean): Promise<Bro
     result.profileName = browser.browserProfiles(scope).find(profile => profile.id === result.profileId)?.name;
   }
   if (!state.current) return result;
+  if (state.error) return { ...result, identity: null, tabs: [], loading: false };
   try {
     result.tabs = (await browser.withBrowserView(scope, browser.hostTargets)).map(({ id, title, url }) => ({ id, title, url }));
     if (!result.tabs.some((item) => item.id === result.identity?.tabId)) {
@@ -29,11 +30,16 @@ async function statusInScope(scope: string, importEnabled: boolean): Promise<Bro
       try {
         if (result.nativeWindow) {
           const { cssLayoutViewport: size } = z.object({ cssLayoutViewport: z.object({ clientWidth: z.number(), clientHeight: z.number() }) }).parse(await browser.hostCommand("Page.getLayoutMetrics"));
+          result.viewport = browser.browserViewport();
           if (size.clientWidth > 0 && size.clientHeight > 0 && (size.clientWidth !== result.viewport.width || size.clientHeight !== result.viewport.height)) {
             state.viewport = { width: size.clientWidth, height: size.clientHeight };
             state.revision++;
             result.viewport = state.viewport;
-            await browser.releaseOwnerInput();
+            try { await browser.releaseOwnerInput(); }
+            catch {
+              state.error = "Browser input could not be released. Reopen the browser before continuing.";
+              throw new Error(state.error);
+            }
           }
         }
         const history = z.object({ currentIndex: z.number(), entries: z.array(z.unknown()) }).parse(await browser.hostCommand("Page.getNavigationHistory"));
@@ -41,14 +47,15 @@ async function statusInScope(scope: string, importEnabled: boolean): Promise<Bro
         result.canGoForward = history.currentIndex < history.entries.length - 1;
         result.verification = await browser.verification();
       } catch {
-        if (!state.current || state.current.ws.readyState !== WebSocket.OPEN) throw new Error("The browser connection closed.");
+        if (state.error || !state.current || state.current.ws.readyState !== WebSocket.OPEN) throw new Error("The browser needs recovery.");
       }
     }
+    if (state.error) throw new Error(state.error);
     result.identity = browser.identity(scope);
     result.state = state.controller === "owner" ? "paused" : "live";
     return result;
   } catch {
-    state.error = "Browser connection lost. Reopen the browser; previous tabs may be lost.";
+    state.error ??= "Browser connection lost. Reopen the browser; previous tabs may be lost.";
     return { ...result, state: "disconnected", identity: null, tabs: [], loading: false, error: state.error };
   }
 }

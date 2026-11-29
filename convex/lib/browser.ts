@@ -626,7 +626,7 @@ export function closeBrowser() {
   for (const open of connections) { if (open.idle) clearTimeout(open.idle); open.focusHolds = 0; }
   state.connections.clear(); state.root = null; state.ownedTargets.clear(); state.source = "perry";
   state.downloads.clear(); state.dialog = null; state.upload = null; state.loading = false;
-  if (owned && current) void withBrowserView(state.scope, async () => {
+  const closing = owned && current ? withBrowserView(state.scope, async () => {
     try {
       const open = await current.catch(() => null);
       if (!open?.child) return;
@@ -637,9 +637,9 @@ export function closeBrowser() {
       for (const open of connections) open.ws.close();
       root?.ws.close(); closingProfiles.delete(profile); retire(state);
     }
-  }).catch(() => {});
-  else void Promise.allSettled(cleanup).then(() => { root?.children?.clear(); root?.ws.close(); });
+  }).catch(() => {}) : Promise.allSettled(cleanup).then(() => { root?.children?.clear(); root?.ws.close(); });
   retire(state);
+  return closing;
 }
 
 async function attachChromeTab(state: Control, targetId: string, port: number): Promise<Tab> {

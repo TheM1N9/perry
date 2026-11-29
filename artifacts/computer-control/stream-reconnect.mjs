@@ -48,6 +48,8 @@ globalThis.fetch = (input, ...args) => {
   return realFetch(input, ...args);
 };
 let browser, controlBrowser, streamBrowser, connection, sendNormally, nativeRelease;
+let metricsToHold = 0, failRelease = false, failMetadata = false;
+const heldMetrics = [];
 let activeHttpViews = 0;
 const scope = 'native-stream-reconnect';
 const viewers = [];
@@ -117,6 +119,21 @@ try {
   const releaseButtons = [];
   connection.ws.send = data => {
     const packet = JSON.parse(String(data));
+    if (failMetadata && packet.method === 'Page.getNavigationHistory') {
+      failMetadata = false;
+      connection.pending.get(packet.id).reject(new Error('Injected renderer metadata failure'));
+      return;
+    }
+    if (metricsToHold && packet.method === 'Page.getLayoutMetrics') {
+      metricsToHold--;
+      const waiting = connection.pending.get(packet.id), resolveNative = waiting.resolve;
+      waiting.resolve = result => heldMetrics.push(() => resolveNative(result));
+    }
+    if (failRelease && packet.method === 'Input.dispatchMouseEvent' && packet.params.type === 'mouseReleased') {
+      failRelease = false;
+      connection.pending.get(packet.id).reject(new Error('Injected native release failure'));
+      return;
+    }
     if (packet.method === 'Page.startScreencast') starts++;
     if (packet.method === 'Page.stopScreencast') stops++;
     if (packet.method === 'Input.dispatchMouseEvent' && packet.params.type === 'mouseReleased') releaseButtons.push(packet.params.button);
@@ -201,12 +218,42 @@ try {
   check('native viewport invalidates old coordinates before awaiting pointer cleanup', stalePressRejected && control.viewport.width === 1100);
   check('finishing old viewport cleanup preserves a fresh pointer', control.ownerPointer === freshPointer && freshPointer?.buttons === 1);
   await browser.withBrowserView(scope, browser.releaseOwnerInput);
+  await browser.withBrowserView(scope, () => browser.hostCommand('Emulation.setDeviceMetricsOverride', { width: 1120, height: 740, deviceScaleFactor: 1, mobile: false }));
+  metricsToHold = 2;
+  const firstObservation = controlBrowser(scope, { action: 'status' }, false);
+  const secondObservation = controlBrowser(scope, { action: 'status' }, false);
+  await until(() => heldMetrics.length === 2);
+  heldMetrics.shift()(); await firstObservation;
+  await controlBrowser(scope, { action: 'input', identity: browser.identity(scope), input: { type: 'pointer', phase: 'mousePressed', x: 700, y: 500, button: 'left', buttons: 1, clickCount: 1, modifiers: 0 } }, false);
+  const pointerBetweenObservations = control.ownerPointer, releasesBeforeSecondObservation = releaseButtons.length;
+  heldMetrics.shift()();
+  const secondStatus = await secondObservation;
+  check('overlapping viewport observations preserve a new drag', control.ownerPointer === pointerBetweenObservations && releaseButtons.length === releasesBeforeSecondObservation);
+  check('overlapping status returns the current viewport', secondStatus.viewport.width === 1120 && secondStatus.viewport.height === 740);
+  await browser.withBrowserView(scope, browser.releaseOwnerInput);
+  failMetadata = true;
+  const missingMetadataStatus = await controlBrowser(scope, { action: 'status' }, false);
+  check('optional metadata failure preserves a connected browser', missingMetadataStatus.state === 'paused' && !missingMetadataStatus.error && Boolean(missingMetadataStatus.identity));
+  await browser.withBrowserView(scope, () => browser.hostCommand('Emulation.setDeviceMetricsOverride', { width: 1140, height: 750, deviceScaleFactor: 1, mobile: false }));
+  await controlBrowser(scope, { action: 'input', identity: browser.identity(scope), input: { type: 'pointer', phase: 'mousePressed', x: 700, y: 500, button: 'left', buttons: 1, clickCount: 1, modifiers: 0 } }, false);
+  failRelease = true;
+  const failedReleaseStatus = await controlBrowser(scope, { action: 'status' }, false);
+  check('failed viewport release exposes recovery while its socket stays open', connection.ws.readyState === WebSocket.OPEN && failedReleaseStatus.state === 'disconnected' && /input could not be released/.test(failedReleaseStatus.error ?? ''));
+  const recoveryStatus = await controlBrowser(scope, { action: 'status' }, false);
+  check('later status retains recovery until the browser is reopened', recoveryStatus.state === 'disconnected' && recoveryStatus.error === failedReleaseStatus.error && recoveryStatus.identity === null);
+  const failedChild = connection.child;
+  connection.ws.send = sendNormally; sendNormally = undefined;
+  const reopenedStatus = await controlBrowser(scope, { action: 'start', nativeWindow: false }, false);
+  connection = control.current;
+  await until(() => failedChild.exitCode !== null || failedChild.signalCode !== null);
+  check('reopening clears recovery and closes the failed native browser', reopenedStatus.state === 'paused' && !reopenedStatus.error && Boolean(reopenedStatus.identity) && connection.child !== failedChild);
   report.evidence.viewerFrames = viewers.map(viewer => ({ frames: viewer.frames.length, states: viewer.states.length, error: viewer.error }));
   check('native CDP has no unsettled commands after teardown', connection.pending.size === 0);
 } catch (error) {
   report.error = error.stack ?? String(error);
 } finally {
   nativeRelease?.();
+  for (const settle of heldMetrics) settle();
   if (connection && sendNormally) connection.ws.send = sendNormally;
   for (const viewer of viewers) viewer.abort.abort();
   await Promise.all(viewers.map(viewer => viewer.reading));

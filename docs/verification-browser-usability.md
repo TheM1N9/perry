@@ -77,12 +77,22 @@ one before the fix and passed afterwards. The native HTTP streaming replay
 also reproduced the handoff freeze, the navigation-held pointer and both
 release-order races before their respective corrections.
 
+Review follow-up reproduced overlapping native viewport observations releasing
+a fresh drag. Status now compares the current viewport after the metrics reply.
+An injected native release failure also reproduced a false successful status;
+that failure now stays visible until recovery, while optional renderer metadata
+failures remain tolerated. Reopening waits for the previous Chrome profile to
+finish closing, rather than racing its asynchronous shutdown. The native replay
+covers these conditions with delayed authentic metrics responses, a rejected
+release command on an open socket, and a real close/reopen cycle.
+
 Final follow-up acceptance:
 
-- Native HTTP streaming and pointer lifecycle: **17/17**, including four
+- Native HTTP streaming and pointer lifecycle: **23/23**, including four
   ownership handoffs, navigation on press, delayed native acknowledgements,
+  concurrent viewport observations, visible release errors, one-action recovery,
   fresh-pointer preservation and complete teardown.
-- Final production dashboard build `791e98ba-8356-4aa4-8a58-b67ab4eb0b23`:
+- Final production dashboard build `dc9d56f8-3331-4956-84b1-686dd7b1841b`:
   **44/44**, including seven streamed-pixel edits and desktop/phone recovery;
   no uncaught browser exceptions and disposable home removed.
 - Broader native Runtime/MCP browser regression: **128/128**, disposable home
@@ -97,8 +107,8 @@ Repeat the production dashboard command in this document and the native stream r
 pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/computer-control/stream-reconnect.mjs node_modules/.cache/browser-stream-current
 ```
 
-The maintained replays remain in the repository. Disposable profiles, databases
-and browser processes were removed. Automatic approval review rejected deletion
+The maintained replays remain in the repository. Disposable Perry homes,
+databases and browser processes were removed. Automatic approval review rejected deletion
 of the ten follow-up output folders in `node_modules/.cache` as “blocked by
 policy”; no alternative deletion mechanism was attempted. They are
 `preview-refresh-before`, `preview-native-before`, `preview-native-ack-only`,
@@ -106,6 +116,18 @@ policy”; no alternative deletion mechanism was attempted. They are
 `preview-release-order-before`, `preview-native-final`,
 `preview-native-acceptance` and `preview-dashboard-final`. This document retains
 the reproducible acceptance record.
+
+The review replay's closed viewer profile at
+`W:/motionclip-storage-513/temp/perry-e2e-profile-rf9FSR` also remains: no Chrome
+process references it, but automatic approval review rejected its verified-path
+removal as “blocked by policy.” Review reports and inspected desktop/phone
+screenshots are preserved outside the repository in
+`perry-pr398-review-20261129`.
+The same review blocked removal of the seven new cache output directories:
+`preview-status-review-before`, `preview-status-review-after`,
+`preview-status-review-final`, `preview-status-review-recovery`,
+`preview-status-native-regression`, `preview-status-native-final` and
+`preview-status-dashboard-final`. No alternate deletion was attempted.
 
 ### Original PR #397 verification
 

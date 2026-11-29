@@ -13,6 +13,14 @@ Failure conditions:
   invalidating old coordinates, letting a stale press arrive during cleanup.
 - Releasing several held buttons waits between dispatches and later releases
   a fresh press that started while the first acknowledgement was delayed.
+- Concurrent status reads capture the same old viewport before their metrics
+  responses arrive, then both release input for a single resize. A new press
+  after the first observation must survive the second observation.
+- A native release fails while its socket remains open. Status must expose
+  a recovery error and must not subsequently report successful control until
+  the browser is reopened; optional metadata failures must remain tolerated.
+- Recovery starts a new Chrome process before the previous profile has finished
+  closing, so the owner's Reopen action fails with a profile-closing error.
 - The last viewer leaves while an owner pointer button is held, but cleanup never sends a native release.
 - The fixture holds an authentic CDP release acknowledgement, yet cleanup deletes its cast before that awaited acknowledgement settles.
 - A second viewer joins while release is awaiting and receives a different cast, or the joined cast is deleted after the acknowledgement is released.
