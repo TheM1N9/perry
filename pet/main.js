@@ -19,7 +19,7 @@
  */
 
 import { app, BrowserWindow, Menu, Notification, Tray, ipcMain, nativeImage, nativeTheme, net, powerMonitor, screen, shell } from "electron";
-import { existsSync, mkdirSync, readFileSync, unwatchFile, watchFile, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, unwatchFile, watchFile, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +34,25 @@ const REPO = join(HERE, "..");
 const HOME = process.env.PERRY_HOME ?? join(homedir(), ".perry");
 const ISSUE_URL = "https://github.com/TheM1N9/perry/issues/new";
 const STATE = join(HOME, "pet.json");
+const LOG_DIR = join(HOME, "logs");
+const ERROR_LOG = join(LOG_DIR, "pet.log");
+
+function reportPetError(operation, error) {
+  try {
+    // Error messages can contain keyed URLs or request contents. Keep the type and call site.
+    const name = error instanceof Error && /^[A-Za-z0-9_]{1,40}$/.test(error.name) ? ` (${error.name})` : "";
+    const frames = error instanceof Error && typeof error.stack === "string" ? error.stack.split("\n").slice(1).filter(line => /^\s+at /.test(line)).slice(0, 8)
+      .map(line => line.replace(/https?:\/\/[^\s)]+/gi, "[url]").slice(0, 300)) : [];
+    mkdirSync(LOG_DIR, { recursive: true });
+    const size = statSync(ERROR_LOG, { throwIfNoEntry: false })?.size ?? 0;
+    writeFileSync(ERROR_LOG, [`${new Date().toISOString()} ${operation}${name}`, ...frames, ""].join("\n"), { flag: size < 256 * 1024 ? "a" : "w", mode: 0o600 });
+  } catch { /* Reporting must never interrupt the pet. */ }
+}
+
+const fatalPetError = (error) => { reportPetError("Pet main process stopped", error); app.exit(1); };
+process.on("uncaughtException", fatalPetError);
+process.on("unhandledRejection", (error) => reportPetError("Unhandled pet operation", error));
+const openExternal = (url) => { void shell.openExternal(url).catch(error => reportPetError("Could not open link", error)); };
 /** Where the voice model is kept once downloaded. */
 const MODELS = process.env.PERRY_MODELS_DIR ?? join(HOME, "models");
 /** Room for the platypus and his bubble or panel: above him, or below him near the top of a screen. */
@@ -158,7 +177,8 @@ function startingPlace() {
 if (process.platform === "linux") app.commandLine.appendSwitch("enable-transparent-visuals");
 // One pet per Perry: a Perry with its own PERRY_HOME (another checkout, or a test) keeps his lock (one of him at
 // a time) and his page's storage there, so its pet never answers for, or quits, the one in ~/.perry.
-if (process.env.PERRY_HOME) app.setPath("userData", join(HOME, "pet-window"));
+// Preserve Chromium's profile across the product name change.
+app.setPath("userData", process.env.PERRY_HOME ? join(HOME, "pet-window") : join(app.getPath("appData"), "perry-pet"));
 // For looking inside his page with DevTools, as the end-to-end check does (artifacts/desktop-pet).
 if (process.env.PERRY_PET_DEVTOOLS_PORT) app.commandLine.appendSwitch("remote-debugging-port", process.env.PERRY_PET_DEVTOOLS_PORT);
 // A recording in place of the microphone, for the same check: it plays once, each time he listens.
@@ -192,6 +212,12 @@ if (!app.requestSingleInstanceLock({ argv })) {
   let win = null;
   let tray = null;
   let quitting = false;
+  const liveWindow = () => win && !win.isDestroyed() ? win : null;
+  const petPage = () => {
+    const contents = liveWindow()?.webContents;
+    return contents && !contents.isDestroyed() && !contents.isCrashed() ? contents : null;
+  };
+  const sendToPet = (channel, ...args) => petPage()?.send(channel, ...args);
   const healthStartedAt = Date.now();
   let healthLabel = "Starting Perry…";
   const refreshHealth = () => {
@@ -236,8 +262,8 @@ if (!app.requestSingleInstanceLock({ argv })) {
     spot = to;
     framed = frame(spot);
     // The size is set with the place each time: on a scaled screen, moving alone can grow a window a pixel at a time.
-    win?.setBounds(framed.bounds);
-    win?.webContents.send("pet:place", framed.place);
+    liveWindow()?.setBounds(framed.bounds);
+    sendToPet("pet:place", framed.place);
     meetingPrompt?.moved();
   };
   /** Where his body's middle is on the screen, for the screen he is on. */
@@ -298,8 +324,8 @@ if (!app.requestSingleInstanceLock({ argv })) {
   };
   const voiceTo = (type) => {
     // Talking to him brings him back if he was hidden, without taking the focus from what you are in.
-    if (type === "start" && win && !win.isVisible()) show();
-    win?.webContents.send("pet:voice", type);
+    if (type === "start" && !liveWindow()?.isVisible()) show();
+    sendToPet("pet:voice", type);
   };
 
   /**
@@ -313,7 +339,7 @@ if (!app.requestSingleInstanceLock({ argv })) {
     const shot = await capture([win, dismiss], bodyPoint()).catch((error) => ({ error: String(error) }));
     if (shot.needs === "screen-recording") {
       if (!readState().screenRecordingAsked) saveState({ screenRecordingAsked: true });
-      else if (byOwner) void shell.openExternal(SCREEN_RECORDING_SETTINGS);
+      else if (byOwner) openExternal(SCREEN_RECORDING_SETTINGS);
     }
     return shot;
   };
@@ -344,7 +370,7 @@ if (!app.requestSingleInstanceLock({ argv })) {
     clearDrag();
     const self = new BrowserWindow({
       ...framed.bounds,
-      title: "Perry",
+      title: "Perry Pet",
       frame: false,
       transparent: true,
       backgroundColor: "#00000000",
@@ -378,12 +404,17 @@ if (!app.requestSingleInstanceLock({ argv })) {
       applyMouse();
     });
     // Perry's server went away between asking and loading: out of sight, try again until it is back.
-    self.webContents.on("did-fail-load", (_event, _code, _description, _url, mainFrame) => {
-      if (!mainFrame || win !== self) return;
+    self.webContents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => {
+      if (code === -3 || !mainFrame || quitting || liveWindow() !== self) return;
       self.hide();
       loadLater(3000);
     });
-    self.webContents.on("render-process-gone", () => { if (win === self) loadLater(1000); });
+    self.webContents.on("render-process-gone", (_event, { reason }) => {
+      if (quitting || liveWindow() !== self) return;
+      reportPetError(`Pet window renderer exited (${reason})`);
+      self.hide();
+      loadLater(1000);
+    });
     self.on("closed", () => {
       if (win !== self) return;
       win = null;
@@ -396,13 +427,13 @@ if (!app.requestSingleInstanceLock({ argv })) {
     self.webContents.on("did-navigate", () => { if (++pages > 1 && win === self) void load(); });
     // The page stays the pet; any link opens in the browser.
     self.webContents.setWindowOpenHandler(({ url }) => {
-      if (/^https?:/.test(url)) void shell.openExternal(url);
+      if (/^https?:/.test(url)) openExternal(url);
       return { action: "deny" };
     });
     self.webContents.on("will-navigate", (event, url) => {
       if (!url.startsWith(`${BASE}/pet`)) {
         event.preventDefault();
-        if (/^https?:/.test(url)) void shell.openExternal(url);
+        if (/^https?:/.test(url)) openExternal(url);
       }
     });
     if (old && !old.isDestroyed()) old.destroy();
@@ -428,8 +459,14 @@ if (!app.requestSingleInstanceLock({ argv })) {
     if (quitting || ask !== loads) return;
     if (!up) return loadLater(3000);
     clearTimeout(loadTimer);
-    makeWindow();
-    win.loadURL(`${BASE}/pet#key=${encodeURIComponent(KEY)}`).catch(() => {});
+    try {
+      makeWindow();
+      await win.loadURL(`${BASE}/pet#key=${encodeURIComponent(KEY)}`);
+    } catch (error) {
+      if (quitting || ask !== loads || error?.code === "ERR_ABORTED") return;
+      if (error?.code === undefined) reportPetError("Could not load the pet window", error);
+      loadLater(3000);
+    }
   }
   /**
    * A page of the dashboard in the owner's browser, unlocked as `perry open`
@@ -438,11 +475,17 @@ if (!app.requestSingleInstanceLock({ argv })) {
    */
   const openDashboard = (path) => {
     const page = typeof path === "string" && path.startsWith("/") && !path.startsWith("//") ? path : "/";
-    void shell.openExternal(PAIRED ? `${BASE}${page}` : `${BASE}${page}#key=${encodeURIComponent(KEY)}`);
+    openExternal(PAIRED ? `${BASE}${page}` : `${BASE}${page}#key=${encodeURIComponent(KEY)}`);
   };
 
-  const show = () => { wanted = true; if (!win || win.isDestroyed()) void load(); else if (!win.isVisible()) { win.showInactive(); applyMouse(); } refreshMenu(); };
-  const hide = () => { wanted = false; win?.hide(); refreshMenu(); };
+  const show = () => {
+    wanted = true;
+    const window = liveWindow();
+    if (!window || !petPage()) void load();
+    else if (!window.isVisible()) { window.showInactive(); applyMouse(); }
+    refreshMenu();
+  };
+  const hide = () => { wanted = false; liveWindow()?.hide(); refreshMenu(); };
 
   function dismissWindow() {
     const area = screen.getPrimaryDisplay().workArea;
@@ -455,16 +498,18 @@ if (!app.requestSingleInstanceLock({ argv })) {
     });
     target.setAlwaysOnTop(true, "floating");
     target.setIgnoreMouseEvents(true);
-    target.webContents.once("did-finish-load", () => target.showInactive());
-    void target.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(DISMISS_PAGE)}`);
+    target.webContents.once("did-finish-load", () => { if (!quitting && !target.isDestroyed()) target.showInactive(); });
+    void target.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(DISMISS_PAGE)}`).catch(error => {
+      if (!quitting && !target.isDestroyed()) reportPetError("Could not load the drag target", error);
+    });
     return target;
   }
 
   function refreshMenu() {
     if (!tray) return;
-    tray.setToolTip(PAIRED ? "Perry" : healthLabel);
+    tray.setToolTip(PAIRED ? "Perry Pet" : healthLabel);
     tray.setContextMenu(Menu.buildFromTemplate([
-      { label: PAIRED ? "Perry" : healthLabel, enabled: false },
+      { label: PAIRED ? "Perry Pet" : healthLabel, enabled: false },
       { type: "separator" },
       wanted ? { label: "Hide", click: hide } : { label: "Show", click: show },
       { label: "Let clicks through him", type: "checkbox", checked: ghost, click: (item) => {
@@ -484,9 +529,14 @@ if (!app.requestSingleInstanceLock({ argv })) {
       } },
       { label: "Meeting notes", click: () => openDashboard("/meetings") },
       { label: "Keyboard shortcuts…", click: () => openDashboard("/settings/desktop-pet#shortcuts") },
-      { label: "Report a problem…", click: () => void shell.openExternal(ISSUE_URL) },
+      { label: "Report a problem…", click: () => openExternal(ISSUE_URL) },
       { label: "Open Perry", click: () => openDashboard("/") },
-      ...(!PAIRED ? [{ label: "Open logs", click: () => { mkdirSync(join(HOME, "logs"), { recursive: true }); void shell.openPath(join(HOME, "logs")); } }] : []),
+      { label: "Open logs", click: async () => {
+        try {
+          mkdirSync(LOG_DIR, { recursive: true });
+          if (await shell.openPath(LOG_DIR)) reportPetError("Could not open the log folder");
+        } catch (error) { reportPetError("Could not open the log folder", error); }
+      } },
       { label: "Put him back in the corner", click: () => {
         const area = screen.getPrimaryDisplay().workArea;
         standAt({ x: area.x + area.width - SIZE.width, y: area.y + area.height - SIZE.height });
@@ -554,29 +604,31 @@ if (!app.requestSingleInstanceLock({ argv })) {
     ipcMain.handle("pet:place", () => framed.place);
 
     ipcMain.on("pet:solid", (event, on) => {
-      if (event.sender !== win?.webContents) return;
+      if (!ownPage(event)) return;
       solid = Boolean(on);
       applyMouse();
     });
-    ipcMain.on("pet:move", (_event, x, y) => {
-      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    ipcMain.on("pet:move", (event, x, y) => {
+      if (!ownPage(event) || !Number.isFinite(x) || !Number.isFinite(y)) return;
       const place = keepOnScreen(x, y);
       standAt(place);
       clearTimeout(saveTimer);
       saveTimer = setTimeout(() => saveState(place), 500);
-      if (dragging && body) {
+      if (dragging && body && dismiss && !dismiss.isDestroyed()) {
         const [cx, cy] = [place.x + body.x, place.y + body.y];
         const target = dismiss.getBounds();
         const over = Math.hypot(cx - (target.x + target.width / 2), cy - (target.y + target.height / 2)) < DISMISS.reach;
         if (over !== armed) {
           armed = over;
           void dismiss.webContents.executeJavaScript(`arm(${armed})`).catch(() => {});
-          win.webContents.send("pet:armed", armed);
+          sendToPet("pet:armed", armed);
         }
       }
     });
     // A drag starts: the circle appears at the bottom middle of his screen. It ends: over the circle, he goes.
-    ipcMain.on("pet:drag", (_event, phase, bodyX, bodyY) => {
+    ipcMain.on("pet:drag", (event, phase, bodyX, bodyY) => {
+      const target = liveWindow();
+      if (!ownPage(event) || !target || !dismiss || dismiss.isDestroyed()) return;
       if (phase === "start") {
         dragFrom = spot;
         // The page says where his body is in his window; taken from his spot, it holds however the window is placed.
@@ -590,14 +642,14 @@ if (!app.requestSingleInstanceLock({ argv })) {
         void dismiss.webContents.executeJavaScript("arm(false); shown(true)").catch(() => {});
         dragging = true;
         dismiss.moveTop();
-        win.moveTop();
+        target.moveTop();
         return;
       }
       dragging = false;
       void dismiss?.webContents.executeJavaScript("shown(false)").catch(() => {});
       if (armed && dragFrom) {
         armed = false;
-        win.webContents.send("pet:armed", false);
+        sendToPet("pet:armed", false);
         hide();
         // Back to where he was, for when he is shown again.
         clearTimeout(saveTimer);
@@ -612,7 +664,7 @@ if (!app.requestSingleInstanceLock({ argv })) {
     });
     ipcMain.handle("pet:idle", () => powerMonitor.getSystemIdleTime());
     // What was said, as text: the page records, this listens.
-    ipcMain.handle("pet:transcribe", async (_event, samples, options) => {
+    ipcMain.handle("pet:transcribe", async (event, samples, options) => {
       try {
         // The end-to-end check's stand-ins for a slow or failing model (PERRY_PET_FAKE_KEYS is set only for it).
         const stand = process.env.PERRY_PET_FAKE_KEYS ? globalThis.perryFakeTranscribe : null;
@@ -620,7 +672,7 @@ if (!app.requestSingleInstanceLock({ argv })) {
         if (stand?.fail > 0) { stand.fail -= 1; return { error: "a stand-in failure" }; }
         const language = typeof options?.language === "string" && /^[a-z]{2,20}$/.test(options.language) ? options.language : undefined;
         if (stand) stand.language = language;
-        const text = await transcribe(MODELS, samples, (progress) => win?.webContents.send("pet:voice-progress", progress), language ? { language } : {});
+        const text = await transcribe(MODELS, samples, (progress) => { if (ownPage(event)) sendToPet("pet:voice-progress", progress); }, language ? { language } : {});
         if (text) lastHeard = text;
         return { text };
       } catch (error) {
@@ -644,17 +696,17 @@ if (!app.requestSingleInstanceLock({ argv })) {
     if (take(saved).error && saved !== DEFAULT_HOTKEY) take(DEFAULT_HOTKEY);
     warmUp(MODELS);
     ipcMain.on("pet:open", (_event, path) => openDashboard(path));
-    meetings = listener({ here: HERE, models: MODELS, call: callMeeting, tell: (state) => {
-      win?.webContents.send("pet:meeting", state);
+    meetings = listener({ here: HERE, models: MODELS, call: callMeeting, onError: reportPetError, tell: (state) => {
+      sendToPet("pet:meeting", state);
       meetingPrompt?.listening(state);
       refreshMenu();
     } });
-    meetingPrompt = meetingNotice({ here: HERE, start: listenNow,
+    meetingPrompt = meetingNotice({ here: HERE, start: listenNow, onError: reportPetError,
       stop: () => meetings.stop(),
       keepGoing: () => meetings.keepGoing(), holdEnding: (held) => meetings.holdEnding(held), forget: () => meetings.forgetEnded(),
       discard: (id) => callMeeting("meetings:discard", { id }),
       // Beside him when he is on screen, so what he asks comes from where he stands.
-      anchor: () => (wanted && win?.isVisible() ? { x: spot.x + SIZE.width - BODY.width, y: spot.y + SIZE.height - BODY.height, width: BODY.width, height: BODY.height } : null),
+      anchor: () => (wanted && liveWindow()?.isVisible() ? { x: spot.x + SIZE.width - BODY.width, y: spot.y + SIZE.height - BODY.height, width: BODY.width, height: BODY.height } : null),
       dismiss: (eventId) => callMeeting("meetings:dismissUpcoming", { eventId }), open: openDashboard });
     listenKeys = lookKey(() => {
       if (meetings.state().phase === "off") void listenNow();
@@ -662,13 +714,15 @@ if (!app.requestSingleInstanceLock({ argv })) {
     });
     listenKeys.change(readState().listenHotkey ?? "CommandOrControl+Shift+L");
     const pasteLast = () => {
-      if (!lastHeard) return win?.webContents.send("pet:pasted", "nothing");
-      void voice.paste(lastHeard).then((how) => win?.webContents.send("pet:pasted", how), () => win?.webContents.send("pet:pasted", "failed"));
+      if (!lastHeard) return sendToPet("pet:pasted", "nothing");
+      void voice.paste(lastHeard).then((how) => sendToPet("pet:pasted", how), () => sendToPet("pet:pasted", "failed"));
     };
     pasteKeys = lookKey(pasteLast);
     if (globalThis.perryFakeKeys) globalThis.perryFakeKeys.paste = pasteLast;
     pasteKeys.change(readState().pasteHotkey ?? "CommandOrControl+Alt+Shift+V");
-    const ownPage = (event) => event.sender === win?.webContents;
+    const ownPage = (event) => event.sender === petPage();
+    const renderError = (event) => { if (ownPage(event)) reportPetError("Pet page render failed"); };
+    ipcMain.on("pet:render-error", renderError);
     ipcMain.handle("pet:meeting-state", (event) => ownPage(event) ? meetings.state() : null);
     ipcMain.handle("pet:meeting-start", (event, ask) => ownPage(event) ? listenNow(ask ?? {}) : null);
     ipcMain.handle("pet:meeting-stop", (event) => ownPage(event) ? meetings.stop() : null);
@@ -691,7 +745,7 @@ if (!app.requestSingleInstanceLock({ argv })) {
     stopNoticing = noticeCalls((call) => {
       meetingPrompt.call(call);
       meetings.callActive(call.active);
-      win?.webContents.send("pet:call-active", call.active);
+      sendToPet("pet:call-active", call.active);
     });
     // Looking at the screen: his chat's button and Perry's look_at_screen ask for the picture; the Look hotkey sends it to the page.
     ipcMain.handle("pet:look", async (_event, byOwner) => await shoot(byOwner === true));
@@ -709,7 +763,7 @@ if (!app.requestSingleInstanceLock({ argv })) {
     // The circle that hides him, made now and always there, see-through, until he is dragged.
     dismiss = dismissWindow();
     tray = new Tray(nativeImage.createFromPath(join(HERE, "icon.png")));
-    tray.setToolTip("Perry");
+    tray.setToolTip("Perry Pet");
     tray.on("click", () => (wanted ? hide() : show()));
     refreshMenu();
 
@@ -725,6 +779,7 @@ if (!app.requestSingleInstanceLock({ argv })) {
       clearInterval(pointerTimer);
       clearInterval(healthTimer);
       unwatchFile(STATE, applyTheme);
+      ipcMain.off("pet:render-error", renderError);
       screen.off("display-added", applyMouse);
       screen.off("display-removed", restand);
       screen.off("display-metrics-changed", restand);
@@ -735,7 +790,7 @@ if (!app.requestSingleInstanceLock({ argv })) {
       meetings.dispose();
     });
     void load();
-  });
+  }).catch(fatalPetError);
 
   // He lives in the tray: closing his window is not quitting.
   app.on("window-all-closed", () => {});

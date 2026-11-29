@@ -42,6 +42,7 @@ import { recheckInternetConnections } from "./composio";
 import { findBrowser } from "./lib/browser";
 import { turnForRun } from "./lib/run-turn";
 import { pausedAt } from "./pause";
+import { chooseComputer } from "./computers";
 
 /**
  * Everything the web dashboard is allowed to do.
@@ -1058,6 +1059,7 @@ export const sendChat = mutation({
     requestId: v.optional(v.string()),
     attachmentIds: v.optional(v.array(v.id("chatAttachments"))),
     messageKey: v.optional(v.string()),
+    runnerId: v.optional(v.id("runners")),
     /** The model picked in the composer. Unset keeps the chat's current one. */
     model: v.optional(v.string()),
     /** The engine of that model; another than the chat's moves the chat there. Unset keeps the chat's. */
@@ -1075,7 +1077,7 @@ export const sendChat = mutation({
     const attachmentIds = args.attachmentIds ?? [];
     if (text.length === 0 && attachmentIds.length === 0) return null;
     const chat = ownerChat(await ctx.db.get(args.id));
-    const payload = JSON.stringify({ text, attachmentIds, messageKey: args.messageKey, mode: args.mode ?? "auto" });
+    const payload = JSON.stringify({ text, attachmentIds, messageKey: args.messageKey, mode: args.mode ?? "auto", runnerId: args.runnerId });
     if (args.requestId) {
       if (args.requestId.length > 128) throw new Error("Invalid request id.");
       const receipt = await ctx.db.query("chatSends").withIndex("by_request", q => q.eq("conversationId", args.id).eq("requestId", args.requestId!)).first();
@@ -1102,6 +1104,7 @@ export const sendChat = mutation({
     // The first message titles a new chat at once; a runner names it properly soon after.
     const first = chat.title === "New chat";
     const title = first ? (text || "Attached files").slice(0, 80) : chat.title;
+    const computer = args.runnerId ? await chooseComputer(ctx, chat, args.runnerId, args.engine, args.model) : {};
     if (first) await requestTitle(ctx, args.id, text, title!);
     const web = chat.channel === WEB_CHANNEL;
     await ctx.db.patch(args.id, {
@@ -1114,6 +1117,7 @@ export const sendChat = mutation({
       ...(args.model !== undefined ? pickPatch(chat, args.model, args.engine, await engineFor(ctx, chat)) : {}),
       ...(args.effort !== undefined ? { effort: args.effort.trim() || (chat.taskId ? "" : undefined) } : {}),
       ...(args.access !== undefined ? { access: args.access } : {}),
+      ...computer,
     });
 
     const preparingId = await ctx.runMutation(internal.codex.prepareTurn, { conversationId: chat._id, prompt, queue: args.mode === "queue" });

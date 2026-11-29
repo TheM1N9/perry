@@ -20,7 +20,7 @@ const WINDOW_MARGIN = 12;
  * One small native window survives pet page reloads; all calendar data is replaced on each heartbeat.
  * It shows one card at a time: a recording's controls, "Started by mistake?", "Your notes are ready", or a prompt.
  */
-export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget, discard, dismiss, open, anchor }) {
+export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget, discard, dismiss, open, anchor, onError }) {
   let window = null;
   let config = null;
   let receivedAt = 0;
@@ -148,7 +148,12 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
       window.on("close", (event) => { if (!disposed) { event.preventDefault(); act("dismiss"); } });
       window.on("closed", () => { window = null; });
       position();
-      void window.loadFile(join(here, "meeting-notice.html"));
+      const target = window;
+      void target.loadFile(join(here, "meeting-notice.html")).catch(error => {
+        if (window !== target || disposed || target.isDestroyed()) return;
+        onError?.("Could not load the meeting notice", error);
+        target.destroy();
+      });
     } else send();
   };
   /** The card's time is up: it does what its timeout says, as though clicked. */
