@@ -484,7 +484,7 @@ export const recall = internalAction({
       dated: dated.map((item) => ({ id: item.id as string, similarity: item.similarity })).filter((item) => known.has(item.id)),
       mentioned: mentioned.filter((id) => known.has(id)),
     };
-    // For tuning the ranking against labelled questions (artifacts/brain-scale): what each way found, unranked.
+    // For tuning the ranking against labelled questions: what each way found, unranked.
     if (args.parts) return [{ parts, lines: Object.fromEntries(known), range, now } as never];
     const ranked = rankRecall(query, parts, known, now, range).slice(0, limit);
     if (!args.excerpts) return ranked;

@@ -52,11 +52,8 @@ keeps guidance visible, reveals sanitized detail in a native keyboard-operable
 within chat-screen's existing client boundary; it does not introduce a second
 boundary with function props.
 
-Verification: `artifacts/turn-errors/failure-cases.md` records the failure inventory
-before the E2E source. The integrated check regenerates
-backend types and runs the native Node command in `artifacts/batch-1/README.md` in the combined
-verification environment. The E2E sets a scratch `PERRY_HOME` and synthetic keys
-before dynamic project imports, uses SQLite in memory and fake engine results,
-disables scheduling, blocks external fetches and captures fake Telegram sends.
-It emits `.batch-work/batch-1/244/test-home/result.json` even on failure. It does
-not start the installed app, run a model or require browser downloads.
+Verification: this was verified by an end-to-end replay and failure inventory,
+since removed; see git history. The E2E set a scratch `PERRY_HOME` and synthetic keys
+before dynamic project imports, used SQLite in memory and fake engine results,
+disabled scheduling, blocked external fetches and captured fake Telegram sends.
+It did not start the installed app, run a model or require browser downloads.

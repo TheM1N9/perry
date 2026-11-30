@@ -14,6 +14,7 @@ bun artifacts/multi-device-sync/run.ts <outDir>
 
 Use Bun: the harness starts the runner with the running executable. `PERRY_E2E_DIR` moves the temporary homes.
 It takes about eight minutes, most of it the two real minutes before the laptop takes over as main.
+CI runs this replay on Ubuntu and uploads its report with the other replays.
 
 `<outDir>/checks.json` records every check against [failure-cases.md](failure-cases.md) with timings (a change from
 the laptop reaching the desk, how long takeover took, which computer ran each turn of the moved chat), and the

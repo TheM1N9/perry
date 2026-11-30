@@ -1,4 +1,4 @@
-// A stand-in for WhatsApp, for artifacts/whatsapp/run.ts: server/whatsapp.ts
+// A stand-in for WhatsApp, for the WhatsApp replays: server/whatsapp.ts
 // loads it through PERRY_WHATSAPP_DRIVER instead of Baileys. It takes what to
 // do (a QR, the connection opening, a message arriving, a logout) from the
 // test's control server, and reports what Perry sends back to it.

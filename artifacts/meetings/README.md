@@ -8,9 +8,9 @@ Calendar checks substitute only Composio's responses, then exercise the producti
 
 Native capture defaults to local Whisper Small. Add `--large` to exercise local Whisper Large v3 Turbo, with a longer first-download deadline. The independent microphone and output phrases overlap. Reports include word error rates against the complete known phrases, after normalizing the fixture's currency formatting; each source must stay below 20%. These synthetic phrases establish capture and regression coverage, not accuracy on every accent or language.
 
-Cloud checks substitute Groq's external response and exercise the real authorization, WAV encoding, frozen session settings, error handling, and persistent transcript cache, including empty results. No paid requests run in CI. The UI E2E (`artifacts/meetings/ui.mjs <output-directory>`, after a production build) starts an isolated Perry and headless Chrome, checks the four meeting tabs and transcript search, and saves desktop/mobile screenshots plus `ui.json`. CI uploads these alongside the backend report.
+Cloud checks substitute Groq's external response and exercise the real authorization, WAV encoding, frozen session settings, error handling, and persistent transcript cache, including empty results. No paid requests run in CI.
 
-Native cloud runs also inject key, validation, and transient failures at the pet's HTTP boundary to check capture shutdown and queue recovery, including a key failure during Stop. Reports keep native loopback coverage separate from cloud transport coverage. The UI run saves a short-window composer screenshot with a long draft and expanded queue, and checks that a failed write-up keeps personal notes accessible.
+Native cloud runs also inject key, validation, and transient failures at the pet's HTTP boundary to check capture shutdown and queue recovery, including a key failure during Stop. Reports keep native loopback coverage separate from cloud transport coverage.
 
 The Windows job installs Scream 4.0 on the disposable GitHub-hosted VM to supply a real WASAPI rendering endpoint. A test preload supplies only `getUserMedia` with a synthetic microphone stream from Web Audio. A different recording plays through the Windows output device. Whisper must transcribe both independently through the production capture window, worklet, utility process and backend. `getDisplayMedia`, loopback capture, chunking, IPC and transcription are unchanged. Chromium's global fake-device flags are deliberately avoided because they also replace loopback input.
 
@@ -58,17 +58,10 @@ CI uploads reports even after failure and writes coverage to the job summary. Ge
 
 The UI journey passed 27 checks on Windows against production build `288c776c-a66b-41f9-be6f-ddba8978e288` on 2026-11-27, with no uncaught browser errors. Completed and failed details had no one-second intervals. The live detail and meeting list each used one shared elapsed-time clock; the duration advanced during recording, stayed fixed after completion, and the shared clock stopped after navigating from the live detail through the list to a failed meeting. The writing warning stayed hidden before five minutes and appeared after the deadline using a real five-second timeout with only the disposable browser's wall clock offset. A writing row without an end time showed no invented duration. Existing note editing, transcript search, mobile layout and saved speech settings passed in the same journey. The fixture backend, Chrome profile and temporary home were closed and removed.
 
-Reproduce after a production build:
-
-```shell
-pnpm exec bun build artifacts/meetings/deadline-probe.tsx --target browser --format iife --minify --outfile node_modules/.cache/meeting-deadline-probe.js
-pnpm exec node --experimental-transform-types --import ./artifacts/security-audit-20261028/loader.mjs artifacts/meetings/ui.mjs <output-directory>
-```
-
-The output includes `ui.json` and a screenshot of the deadline warning. These checks use synthetic meetings and do not call paid model APIs or record the owner's microphone.
+The UI journey and its deadline probe were removed since; see git history. They used synthetic meetings and did not call paid model APIs or record the owner's microphone.
 
 The review follow-up passed 40 checks on production build `7b06a11d-acda-4eef-8aca-11fe3c6d3f45`, with no uncaught browser errors and the temporary home removed. Thirteen checks exercise the actual shared hook in native React and Chrome inside a disposable frame. Advancing its wall clock in a layout effect guarantees the deadline crosses after render and before passive effect setup. The previous hook failed only `crossedDeadlineWakesOnce`, scheduling no wake; the fixed hook scheduled exactly one 1 ms wake and then stayed idle. The same probe covers expired/nonfinite times, successive deadlines, replacement, unmount cleanup and the browser's maximum timer delay. The full meeting journey still checks the visible writing warning and active/completed clocks. Its ordinary note-query updates can incidentally rerender the page, which is why the isolated lifecycle replay is needed to expose the race.
 
 Automatic approval review rejected removal of the fresh report directory, `node_modules/.cache/performance-meetings-20261127`, with `blocked by policy`. The synthetic fixture home was removed automatically; only the report, screenshots and server log remain in that output directory.
 
-The same review blocked cleanup of the follow-up `performance-deadline-*` and `performance-meetings-commit-baseline` report directories under `node_modules/.cache`. Their fixture homes and browser profiles were removed automatically. Temporary baseline source copies and generated probe bundles were removed separately; the maintained probe source remains.
+The same review blocked cleanup of the follow-up `performance-deadline-*` and `performance-meetings-commit-baseline` report directories under `node_modules/.cache`. Their fixture homes and browser profiles were removed automatically. Temporary baseline source copies and generated probe bundles were removed separately.

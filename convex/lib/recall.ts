@@ -156,7 +156,7 @@ export type RecallParts = {
 };
 
 /**
- * How the lists weigh, measured on labelled questions (artifacts/brain-scale/tune.ts): the fusion constant, each
+ * How the lists weigh, measured on labelled questions: the fusion constant, each
  * list's weight, how far below the closest a line's meaning may be and still count (in cosine, for
  * multilingual-e5-small, whose scores bunch between 0.75 and 0.9), and the least an old episode weighs.
  */

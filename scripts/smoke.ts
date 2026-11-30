@@ -23,7 +23,7 @@
  *     with no connection instead of saying to run `perry setup`      → perry command
  *
  * Not covered here: Codex itself, its sandbox and sign-in (`pnpm run doctor
- * -- --machine`), and a real chat turn (artifacts/multi-platform/run.ts).
+ * -- --machine`), and a real chat turn.
  */
 
 import { spawnSync } from "node:child_process";

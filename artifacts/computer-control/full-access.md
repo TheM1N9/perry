@@ -30,26 +30,24 @@ grants and keep their existing supported flows.
 
 ```powershell
 codex app-server generate-ts --experimental --out node_modules/.cache/perry-computer-control/codex-protocol
-pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/tool-approval-routing/e2e.ts node_modules/.cache/perry-full-access-fixed
-pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/computer-control/run.ts
 pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/parallel-sessions/run.ts
 pnpm exec tsc --noEmit --incremental false -p convex/tsconfig.json
-pnpm exec powershell -NoProfile -File artifacts/batch-1/run-isolated.ps1 -Mode Build
 pnpm smoke
 ```
+
+The approval and browser-control replays used for this were removed; see git history.
+`artifacts/tool-approval-routing/full-access.ts` still covers Full-access approvals in CI.
 
 The installed Codex 0.163.0 generated contract was inspected before implementing
 the response: `PermissionsRequestApprovalParams`, `RequestPermissionProfile`,
 `GrantedPermissionProfile`, `PermissionsRequestApprovalResponse`, and
 `PermissionGrantScope`. No native app-server or live model was started.
 
-The approval E2E uses the actual Codex adapter, production runner dispatcher and
-approval backend/SQLite, with fake native transport. It records 35 passing checks
+The approval E2E used the actual Codex adapter, production runner dispatcher and
+approval backend/SQLite, with fake native transport. It recorded 35 passing checks
 including the original external-tool confirmation regressions. The prior native
-grant baseline failed seven of 29 checks; its result is saved as
-`full-access-baseline.json`. The browser and parallel suites pass 19 and 39
-checks. `full-access-verification.json` records the final source hashes and
-validation. No live model has verified whether it stops asking in natural
+grant baseline failed seven of 29 checks. The browser and parallel suites passed
+19 and 39 checks. No live model has verified whether it stops asking in natural
 language, and the user's exact historical access prompt has not been recovered.
 
 Activation requires updating both Perry's server and runner. These changes have

@@ -46,7 +46,7 @@ const BROWSER_TIMEOUT_MS = 30_000;
 
 /**
  * One local site, as host:port, read as if it were public, so an end-to-end
- * test can stand in for the web (artifacts/read-page-browser). Never set
+ * test can stand in for the web. Never set
  * otherwise; every other local address is refused as always.
  */
 const TEST_SITE = process.env.PERRY_WEB_TEST_SITE;

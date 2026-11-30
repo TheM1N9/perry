@@ -17,7 +17,7 @@
  *   uses, including ChatGPT's device code from Settings, which finishes after
  *   FAKE_CLI_LOGIN_MS. A turn answers "Fake Codex reply to: <prompt>"; one
  *   with an output schema (a chat's name) answers {"title": ...}.
- *   Skills as Codex 0.160 has them (artifacts/security-fixes): skills/list
+ *   Skills as Codex 0.160 has them: skills/list
  *   finds every SKILL.md under the extra roots and CODEX_HOME/skills; a thread
  *   takes `skills.config` entries ({ path, enabled: false }) from thread/start,
  *   and from thread/resume only when it is not loaded (a loaded thread keeps
@@ -142,7 +142,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
     case "account/login/cancel": return answer({});
     case "account/logout": rmSync(SIGNED_IN, { force: true }); return answer({});
-    // A plan's windows when a check has written codex-limits.json (artifacts/usage-refresh); none otherwise.
+    // A plan's windows when a check has written codex-limits.json; none otherwise.
     case "account/rateLimits/read": return answer({ rateLimits: existsSync(join(HOME, "codex-limits.json")) ? JSON.parse(readFileSync(join(HOME, "codex-limits.json"), "utf8")) : null });
     case "model/list": return answer({ data: signedIn() ? [{ model: "gpt-fake", displayName: "GPT Fake", isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "medium" }], defaultReasoningEffort: "medium" }] : [] });
     case "skills/extraRoots/set": extraRoots = params.extraRoots ?? []; return answer({});

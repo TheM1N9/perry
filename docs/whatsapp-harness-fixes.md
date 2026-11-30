@@ -85,12 +85,7 @@ The separate speech smoke check generated local synthetic speech, converted it t
 
 The initial harness runs exposed fixture and integration problems, including native resume-grant capture, connector account response shape and an unwanted change to the raw task brief. These were corrected before the final runs above. Failed preliminary attempts are not counted as passes.
 
-Existing repeatable fixtures are preserved in `artifacts/engine-acp/harness.ts`, `artifacts/engine-acp/fake-agent.ts`, `artifacts/whatsapp/fake-driver.mjs`, `artifacts/task-handoff/run.ts`, and the connector stand-ins. Baseline commands, after a production build, are:
-
-```powershell
-pnpm exec bun artifacts/task-handoff/run.ts <temporary-output-directory>
-pnpm exec bun artifacts/whatsapp/run.ts <temporary-output-directory>
-```
+Existing repeatable fixtures are preserved in `artifacts/engine-acp/harness.ts`, `artifacts/engine-acp/fake-agent.ts`, `artifacts/whatsapp/fake-driver.mjs` and the connector stand-ins. The task-handoff and WhatsApp baseline replays were removed since; see git history.
 
 The additional fault scenarios used temporary extensions of those fixtures, separate SQLite homes, fake channel transports and fake engine responses. This ledger retains the tested inputs, outcomes and counts. Existing project tests and artifacts were preserved. No real WhatsApp sends, connected-account writes, paid model calls, live credential changes or live-service restarts were used for verification. Real-provider reconnection and live calling were not tested.
 

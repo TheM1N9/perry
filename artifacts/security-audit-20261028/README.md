@@ -1,11 +1,8 @@
 # Security audit and remediation evidence
 
-This directory publishes the original local audit bundle for issue #324.
-`baseline-*.json` and `baseline-*-replay.mjs`/`baseline-replay.mjs` preserve the
-original vulnerable outcomes and reproductions against `75a0788`. Those scripts
-are historical evidence and intentionally do not pass on a remediated checkout.
-Their probe logic is preserved; reruns now write separate ignored
-`baseline-*-result.json` files rather than overwriting the recorded snapshots.
+This directory holds the replays for issue #324's audit. The original vulnerable
+outcomes and reproductions against `75a0788` (`baseline-*.json` and the
+`baseline-*replay.mjs` scripts) were removed; recover them from git history.
 
 The current `run.mjs`, `client-replay.mjs`, and `lifecycle-replay.mjs` assert the
 new protections: active-document downloads, path-rule boundaries, bounded
@@ -13,10 +10,10 @@ request bodies/admission/SSE buffers, transaction-safe byte deletion, client
 cancellation/deadlines, and polling cleanup. They use synthetic data and the
 real Runtime, HTTP handlers, cache, and a disposable Chrome profile where
 available. They do not use owner accounts or a real model. Live outputs are
-`result.json`, `client-result.json`, and `lifecycle-result.json`; named
-`verified-*.json` files are recorded snapshots and are never CI upload inputs.
+`result.json`, `client-result.json`, and `lifecycle-result.json`. The recorded
+`verified-*.json` snapshots were removed; see git history.
 Current inventories use ignored `function-inventory-result.json` and
-`indexes-result.json`; the original committed inventories remain unchanged.
+`indexes-result.json`; the original committed inventories were removed.
 
 `run.mjs` also accepts an output directory as its first argument, so local
 verification can preserve earlier ignored results. The active-HTML case uses
@@ -46,16 +43,11 @@ Replay current protections with Node 22.15+ or Node 25 and the installed package
 pnpm exec node --experimental-transform-types --import ./artifacts/security-audit-20261028/loader.mjs artifacts/security-audit-20261028/run.mjs
 pnpm exec node --experimental-transform-types --import ./artifacts/security-audit-20261028/loader.mjs artifacts/security-audit-20261028/client-replay.mjs
 pnpm exec node --experimental-transform-types --import ./artifacts/security-audit-20261028/loader.mjs artifacts/security-audit-20261028/lifecycle-replay.mjs
-pnpm build
-pnpm exec bun artifacts/security-audit-20261028/deployment-replay.ts
 ```
 
-The deployment replay starts the production build on a disposable loopback
-port and checks the actual dashboard headers, stored-document response, and
-dashboard startup in isolated Chrome. It uses a synthetic home and no runner.
-Its live output is `deployment/result.json`; CI runs the three handler/client/
-lifecycle replays on each supported OS. Deployment acceptance is run locally
-because it requires a production build and installed Chrome.
+CI runs these three handler/client/lifecycle replays on each supported OS. The
+deployment replay, which checked the production build's dashboard headers in
+Chrome, was removed; see git history.
 
 ## Original audit — 28 October 2026
 
@@ -65,9 +57,9 @@ Audited `main` at `75a07880cae2a29022960b61b8fa4057f6caab70` (PR #322). `git pul
 
 ## Scope and confidence
 
-Reviewed the local Next.js dashboard and API routes, custom SQLite/Convex-compatible runtime, runner authentication and permissions, messaging ingestion and delivery, pet pairing and Electron configuration, browser controls and public fetches, notes/queue/cache behavior, installation, CI, and all four package lockfiles. Enumerated **611 backend definitions, including 257 public definitions**, in [function-inventory.json](function-inventory.json). Direct-auth marker absence was manually followed through the queue, todos, workspace and Codex-to-engine helper/delegation paths; it is not automatically an authentication vulnerability.
+Reviewed the local Next.js dashboard and API routes, custom SQLite/Convex-compatible runtime, runner authentication and permissions, messaging ingestion and delivery, pet pairing and Electron configuration, browser controls and public fetches, notes/queue/cache behavior, installation, CI, and all four package lockfiles. Enumerated **611 backend definitions, including 257 public definitions**, in the original function inventory, since removed. Direct-auth marker absence was manually followed through the queue, todos, workspace and Codex-to-engine helper/delegation paths; it is not automatically an authentication vulnerability.
 
-Fresh verification uses actual application handlers over loopback HTTP, the real Runtime/SQLite/validators, a disposable Chrome profile, and synthetic transport adapters where stated. **16 HTTP/runtime scenarios, four client/cache scenarios and one polling lifecycle scenario completed successfully**, meaning the checks reproduced the stated outcomes, including vulnerabilities. The existing 23-scenario credentials replay and platform smoke checks passed. Root and Convex TypeScript checks passed. See [baseline-result.json](baseline-result.json), [baseline-client-result.json](baseline-client-result.json), [baseline-lifecycle-result.json](baseline-lifecycle-result.json), and [credentials-result.json](credentials-result.json).
+Fresh verification uses actual application handlers over loopback HTTP, the real Runtime/SQLite/validators, a disposable Chrome profile, and synthetic transport adapters where stated. **16 HTTP/runtime scenarios, four client/cache scenarios and one polling lifecycle scenario completed successfully**, meaning the checks reproduced the stated outcomes, including vulnerabilities. The existing 23-scenario credentials replay and platform smoke checks passed. Root and Convex TypeScript checks passed. The recorded baseline and credentials results were removed; see git history.
 
 The HTTP adapter does not exercise Next.js middleware, production rendering, reverse proxies, or hosting configuration. No deployed Perry was attacked; no real engine, connected account, personal browser profile, credential or message was used. Provider delivery, live Vercel settings/deployed SHA, Tailscale ACLs, OS sandbox enforcement, production query latency, power-loss behavior and multi-day soak behavior remain unverified. The installed Node runtime here is 25.8.2 on Windows. These are bounded application-flow reproductions, not a complete production penetration test or a model-driven full product E2E.
 
@@ -121,7 +113,7 @@ Public function calls parse the complete JSON body before handler authentication
 
 ### F05 — High: known dependency advisories across independent lockfiles
 
-Registry results were preserved verbatim as `dependency-{root,site,pet,film}.json`. Counts are advisory/package instances, not distinct exploitable bugs:
+Registry results were preserved verbatim as `dependency-{root,site,pet,film}.json`, since removed (see git history). Counts are advisory/package instances, not distinct exploitable bugs:
 
 | Project | Critical | High | Moderate | Low |
 | --- | ---: | ---: | ---: | ---: |
@@ -241,7 +233,6 @@ From the repository root, after `pnpm install --frozen-lockfile`, with Node 25 n
 pnpm exec node --experimental-transform-types --import ./artifacts/security-audit-20261028/loader.mjs artifacts/security-audit-20261028/run.mjs
 pnpm exec node --experimental-transform-types --import ./artifacts/security-audit-20261028/loader.mjs artifacts/security-audit-20261028/client-replay.mjs
 pnpm exec node --experimental-transform-types --import ./artifacts/security-audit-20261028/loader.mjs artifacts/security-audit-20261028/lifecycle-replay.mjs
-pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/secrets-at-rest/run.ts
 pnpm smoke
 pnpm typecheck
 pnpm exec tsc --noEmit -p convex
@@ -251,6 +242,6 @@ pnpm --dir pet audit --json
 pnpm --dir film audit --json
 ```
 
-The browser proof uses the default installed Windows Chrome path, or `PERRY_E2E_BROWSER`. Without Chrome, the route/header proof runs but the browser-specific field is null. No browser is downloaded. Each audit script writes JSON; scanner commands exit nonzero when advisories exist, as expected. The credentials harness writes `.batch-work/batch-1/251/e2e-result.json`; this audit copied its result here. Future dependency results will change as registry data changes.
+The browser proof uses the default installed Windows Chrome path, or `PERRY_E2E_BROWSER`. Without Chrome, the route/header proof runs but the browser-specific field is null. No browser is downloaded. Each audit script writes JSON; scanner commands exit nonzero when advisories exist, as expected. Future dependency results will change as registry data changes.
 
 The HTTP replay binds only loopback and starts no engine. Its rollback scenario clears the synthetic scheduler queue before manually ticking it; no queued provider work runs. The client replay substitutes transport only. The current lifecycle replay uses real native idle delays; only the historical baseline accelerated them. Synthetic fault injection is restricted to the disposable database. Temporary HTTP/browser resources and home are removed; the live result records fixture cleanup. The failure inventory was written before these scripts. A completed historical audit check can mean a defect was successfully reproduced: do not treat `completed:true` as `secure:true`.
