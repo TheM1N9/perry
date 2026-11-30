@@ -30,12 +30,13 @@ export async function chatRunner(ctx: QueryCtx, chat: { projectId?: Id<"projects
 
 /** For the composer's and the Work page's pickers, and their slash commands. */
 export const options = query({
-  args: { key: v.string(), conversationId: v.optional(v.id("conversations")), projectId: v.optional(v.id("projects")) },
+  args: { key: v.string(), conversationId: v.optional(v.id("conversations")), projectId: v.optional(v.id("projects")), runnerId: v.optional(v.id("runners")) },
   handler: async (ctx, args): Promise<{ models: ModelOption[]; engines: Array<{ kind: EngineKind; label: string }>; codex: ModelOption[] }> => {
     assertDashboardKey(args.key);
     const chat = args.conversationId ? await ctx.db.get(args.conversationId) : null;
     if (args.conversationId && (!chat || chat.contactId)) throw new Error("This chat is unavailable.");
-    const models = await engineModels(ctx, await chatRunner(ctx, chat ?? (args.projectId ? { projectId: args.projectId } : null)));
+    const fixed = await chatRunner(ctx, chat ?? (args.projectId ? { projectId: args.projectId } : null));
+    const models = await engineModels(ctx, fixed ?? (!chat ? args.runnerId : undefined));
     return {
       models,
       engines: enginesOf(models).map((kind) => ({ kind, label: ENGINE_LABELS[kind] })),

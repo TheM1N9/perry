@@ -97,7 +97,7 @@ pnpm dev
 
 ## Verification evidence
 
-`artifacts/` holds only the replays CI runs (listed in `scripts/ci-replays.ts`) and their fixtures. Write new screenshots, recordings and large result bundles to a disposable output directory or CI storage; CI uploads expire after 14 days. The old one-off replays and UI tests were removed; recover them from Git history if you need them.
+`artifacts/` holds CI replays, their fixtures, and a few on-demand checks. See `scripts/ci-replays.ts` and `.github/workflows/` for the CI commands. Write new screenshots, recordings and large result bundles to a disposable output directory or CI storage. CI uploads expire after 14 days.
 
 The product typecheck excludes historical harnesses. CI checks those separately with `pnpm exec tsc --noEmit -p artifacts`.
 

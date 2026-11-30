@@ -51,7 +51,8 @@ async function updateCast(scope: string, cast: Cast) {
     let watched: ReturnType<typeof browser.hostWatch> = null;
     watched = browser.hostWatch((method, params) => {
       if (method !== "Page.screencastFrame" || !watched) return;
-      void watched.send("Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => {});
+      const capture = watched;
+      void browser.withBrowserView(scope, () => capture.send("Page.screencastFrameAck", { sessionId: params.sessionId })).catch(() => {});
       const identity = browser.identity(scope);
       // A capture belongs to its starting identity, never a later page. Even a
       // delayed event from the same tab must not be relabelled.
@@ -61,17 +62,19 @@ async function updateCast(scope: string, cast: Cast) {
     });
     if (!watched) return;
     const capture = watched;
+    let releaseFocus: (() => Promise<void>) | undefined;
     cast.seen = seen;
     cast.tabId = capture.tabId;
     cast.width = width;
     cast.stop = async () => {
       active = false;
       capture.stop();
-      await capture.send("Page.stopScreencast").catch(() => {});
-      await capture.send("Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => {});
+      await browser.withBrowserView(scope, () => capture.send("Page.stopScreencast")).catch(() => {});
+      await releaseFocus?.();
     };
     const viewport = browser.browserViewport();
-    await capture.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    releaseFocus = await browser.retainBrowserFocus();
+    if (!active) { await releaseFocus(); return; }
     await capture.send("Page.startScreencast", { format: "jpeg", quality: 80, maxWidth: width, maxHeight: Math.round(width * viewport.height / viewport.width), everyNthFrame: 1 });
   }).catch(async () => { await cast.stop?.(); cast.stop = null; cast.tabId = null; });
 }

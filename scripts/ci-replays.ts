@@ -4,8 +4,8 @@
  *   bun scripts/ci-replays.ts <shard> <of> [--start s1,s2,...]   e.g. 1 2, 2 2; or 1 1 for all of them
  *   bun scripts/ci-replays.ts --list <of> [--start ...]           which replays each shard runs here
  *
- * --start: seconds each shard has already spent before its replays (the check job's typecheck and tests),
- * so the split evens out the whole jobs, not only their replays. Every shard must get the same --start.
+ * --start: seconds of work outside the replay list, such as typechecks or browser setup and checks.
+ * Every shard must get the same --start.
  *
  * Each replay runs in turn with its own output folder under $RUNNER_TEMP/replays
  * (uploaded by the workflow), a time limit, and a group in the log. A failure does
@@ -36,12 +36,14 @@ type Replay = {
 };
 
 const REPLAYS: Replay[] = [
+  { name: "multi-device-sync", run: "bun", script: "artifacts/multi-device-sync/run.ts", out: true, e2eDir: true, only: "linux", seconds: 480, minutes: 12 },
   { name: "folder-trigger-queue", run: "node", script: "artifacts/folder-trigger-queue/run.mjs", out: true, seconds: 57 },
   { name: "windows-background", run: "bun", script: "artifacts/windows-background/run.ts", out: true, only: "win32", seconds: 52 },
   { name: "security-audit", run: "node-audit", script: "artifacts/security-audit-20261028/run.mjs", seconds: 37 },
   { name: "browser-verification", run: "node", script: "artifacts/browser-verification/run.mjs", out: true, only: "win32", seconds: 34 },
   { name: "security-lifecycle", run: "node-audit", script: "artifacts/security-audit-20261028/lifecycle-replay.mjs", seconds: 31 },
   { name: "engine-protocol", run: "bun", script: "artifacts/auto-routing/run.ts", args: ["--protocol-only"], out: true, seconds: 27 },
+  { name: "message-delivery", run: "node", script: "artifacts/message-lifecycle/delivery.mjs", out: true, only: "win32", seconds: 24, minutes: 3 },
   { name: "job-share-file", run: "node", script: "artifacts/job-share-file/run.mjs", out: true, seconds: 20 },
   { name: "acp-progress", run: "node", script: "artifacts/whatsapp-progress/acp.mjs", out: true, e2eDir: true, seconds: 20 },
   { name: "guest-files", run: "node", script: "artifacts/guest-files/run.mjs", out: true, seconds: 20 },

@@ -80,10 +80,12 @@ export const request = mutation({
   },
 });
 export const pending = query({
-  args: { key: v.string(), conversationId: v.id("conversations") },
+  args: { key: v.string(), conversationId: v.string() },
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
-    const rows = await ctx.db.query("userQuestions").withIndex("by_chat", q => q.eq("conversationId", args.conversationId).eq("status", "pending")).collect();
+    const conversationId = ctx.db.normalizeId("conversations", args.conversationId);
+    if (!conversationId) return [];
+    const rows = await ctx.db.query("userQuestions").withIndex("by_chat", q => q.eq("conversationId", conversationId).eq("status", "pending")).collect();
     const live = await Promise.all(rows.map(async row => { const turn = await ctx.db.get(row.turnId); return turn?.status === "running" && !turn.stopRequested ? row : null; }));
     return live.filter(row => row !== null);
   },

@@ -171,7 +171,10 @@ export class Runtime {
     return {
       get: async (id: string) => store.get(id, tx.reads),
       query: (table: string) => store.query(table, tx.reads),
-      normalizeId: (table: string, id: string) => store.normalizeId(table, id),
+      normalizeId: (table: string, id: string) => {
+        tx.reads.add(table);
+        return store.normalizeId(table, id);
+      },
     };
   }
 

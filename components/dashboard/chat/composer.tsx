@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpIcon, BrainIcon, CpuIcon, PaperclipIcon, ShieldAlertIcon, ShieldCheckIcon, SlidersHorizontalIcon, SparklesIcon, SquareIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, BrainIcon, CpuIcon, MonitorIcon, PaperclipIcon, ShieldAlertIcon, ShieldCheckIcon, SlidersHorizontalIcon, SparklesIcon, SquareIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, enginesOf, modelKey, modelsOf, typingSkill, type Access, type ModelOption } from "@/convex/lib/commands";
 import { ENGINE_LABELS } from "@/convex/lib/engines";
@@ -77,6 +77,12 @@ type Pickers = {
   access: Access;
   onAccess: (access: Access) => void;
   accessDisabled: boolean;
+  computer?: {
+    items: { id: string; name: string; unavailable?: string }[];
+    value?: string;
+    disabled: boolean;
+    onChange: (id: string) => void;
+  };
 };
 
 export function Composer({
@@ -248,7 +254,7 @@ const pill = "h-8 gap-1.5 rounded-full border-0 bg-transparent px-2.5 text-sm fo
  * grouped by engine once there is more than one; another engine's model moves
  * the chat there.
  */
-function ModelPickers({ models, model, onModel, modelInfo, effort, onEffort, access, onAccess, accessDisabled }: Pickers) {
+function ModelPickers({ models, model, onModel, modelInfo, effort, onEffort, access, onAccess, accessDisabled, computer }: Pickers) {
   // An engine can name its own default as an effort level ("default", from
   // ACP); the picker's own Default option already covers it, so it is not
   // offered twice.
@@ -272,6 +278,21 @@ function ModelPickers({ models, model, onModel, modelInfo, effort, onEffort, acc
 
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+      {computer && (
+        <Select items={computer.items.map(({ id, name }) => ({ value: id, label: name }))} value={computer.value ?? null} disabled={computer.disabled} onValueChange={(id) => { if (id) computer.onChange(id); }}>
+          <SelectTrigger aria-label="Computer" className={cn(pill, "max-w-44")}>
+            <MonitorIcon className="size-3.5" />
+            <SelectValue className="truncate" placeholder="Automatic" />
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false} align="start" side="top" className="max-h-60 w-64">
+            {computer.items.map(({ id, name, unavailable }) => (
+              <SelectItem key={id} value={id} disabled={Boolean(unavailable)}>
+                <span className="truncate">{name}</span>{unavailable && <span className="shrink-0 text-muted-foreground">{unavailable}</span>}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
       <Popover>
         <PopoverTrigger render={<Button type="button" variant="ghost" size="sm" className="h-8 rounded-full text-muted-foreground" aria-label="Reply options" />}>
           <SlidersHorizontalIcon className="size-3.5" />Reply options

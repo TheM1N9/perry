@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { dashboardVersion } from "../lib/dashboard-version";
 import { asPet, Refused } from "./devices";
 import { backend } from "./index";
 import { ArgumentError, NotFound } from "./runtime";
@@ -34,7 +35,10 @@ export async function runCall(request: Request, options: { internal: boolean }) 
         const name = error instanceof Error && ["Error", "TypeError", "RangeError", "SyntaxError", "AbortError", "TimeoutError"].includes(error.name) ? error.name : "InternalError";
         console.error(`[perry] ${operation} failed (${name}).`);
       }
-      return Response.json({ error: status === 500 ? "Perry could not complete this request." : (error instanceof Error ? error.message : String(error)).slice(0, 1000) }, { status });
+      const version = status === 400 || status === 404 ? dashboardVersion() : null;
+      return Response.json({ error: status === 500 ? "Perry could not complete this request." : (error instanceof Error ? error.message : String(error)).slice(0, 1000) }, {
+        status, ...(version ? { headers: { "x-perry-dashboard-version": version } } : {}),
+      });
     }
   } finally { release(); }
 }

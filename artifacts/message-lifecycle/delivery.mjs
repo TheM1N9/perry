@@ -1,0 +1,128 @@
+// Failure inventory: failure-cases.md. Production UI + authenticated Runtime;
+// synthetic runner receipts, no model process or paid API.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve, sep } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { openChat, sleep } from "../browser.ts";
+
+if (!process.argv[2]) throw Error("Pass a disposable output directory");
+const output = resolve(process.argv[2]); mkdirSync(output, { recursive: true });
+const build = readFileSync(".next/BUILD_ID", "utf8").trim();
+const home = mkdtempSync(join(tmpdir(), "perry-delivery-ui-"));
+const key = "synthetic-delivery-key", token = "synthetic-delivery-runner";
+process.env.PERRY_HOME = home; process.env.DASHBOARD_KEY = key;
+process.env.PERRY_CREDENTIAL_KEY = "61".repeat(32);
+const report = { checks: {}, build, modelTurnsStarted: 0, homeRemoved: false };
+const save = () => writeFileSync(join(output, "result.json"), JSON.stringify(report, null, 2) + "\n");
+const check = (name, ok) => { report.checks[name] = Boolean(ok); save(); assert.ok(ok, name); };
+const until = async (test, label, timeout = 20000) => { const end=Date.now()+timeout; while (!await test()) { if(Date.now()>end) throw Error(`Timed out: ${label}`); await sleep(80); } };
+let runtime, database, server, browser;
+try {
+  const [{ Runtime }, { default: schema }, { modules }, { initializeCredentialEncryption }] = await Promise.all([
+    import("../../server/runtime.ts"), import("../../convex/schema.ts"), import("../../server/modules.ts"), import("../../server/credential-encryption.ts"),
+  ]);
+  database = new DatabaseSync(join(home,"perry.sqlite")); initializeCredentialEncryption(database,home);
+  runtime = new Runtime(database,schema,modules,{storageDir:join(home,"storage")}); await runtime.stop();
+  runtime.store.insert("installation",{defaultEngine:"codex",onboarding:"skipped",claimedAt:Date.now(),createdAt:Date.now(),autoUpdate:false});
+  runtime.store.insert("runners",{token,name:"Synthetic delivery runner",createdAt:Date.now(),lastSeenAt:Date.now(),engines:["codex","claude","grok"].map(kind=>({kind,installed:true,signedIn:true,auth:{},models:[],updatedAt:Date.now()}))});
+  const seed = async () => (await runtime.call("dashboard:createChat",{key},{internal:true})).value;
+  const chat = await seed(), heldChat = await seed();
+  const heldRun = runtime.store.insert("runs",{conversationId:heldChat,prompt:"Held message",status:"running",startedAt:Date.now()});
+  runtime.store.insert("codexTurns",{conversationId:heldChat,runId:heldRun,prompt:"Held message",instructions:"Synthetic wait",engine:"codex",status:"error",retrying:true,waiting:{until:Date.now()+3600000,why:"Synthetic provider reset"},createdAt:Date.now()});
+  await runtime.stop(); database.close(); runtime=null;database=null;
+  const probe=createServer(); await new Promise(done=>probe.listen(0,"127.0.0.1",done)); const port=probe.address().port; await new Promise(done=>probe.close(done));
+  const base=`http://127.0.0.1:${port}`;
+  server=spawn(process.execPath,["node_modules/next/dist/bin/next","start","-p",String(port),"-H","127.0.0.1"],{cwd:resolve("."),windowsHide:true,stdio:["ignore","pipe","pipe"],env:{...process.env,PERRY_PORT:String(port),PERRY_WAKE_DISABLED:"1",COMPOSIO_API_KEY:"",TELEGRAM_BOT_TOKEN:"",GROQ_API_KEY:"",GEMINI_API_KEY:""}});
+  let log=""; for(const stream of [server.stdout,server.stderr]) stream.on("data",chunk=>{log=(log+chunk).slice(-12000);writeFileSync(join(output,"server.log"),log);});
+  await until(async()=>{if(server.exitCode!==null)throw Error(log);return fetch(base).then(r=>r.ok,()=>false);},"production server");
+  const call=async(path,args)=>{const response=await fetch(`${base}/api/backend/admin`,{method:"POST",headers:{"content-type":"application/json","x-perry-key":key,origin:base},body:JSON.stringify({path,args}),signal:AbortSignal.timeout(20000)}); const data=await response.json();if(!response.ok)throw Error(data.error??path);return data.value;};
+  const messages=()=>call("dashboard:getChatMessages",{key,id:chat,paginationOpts:{cursor:null,numItems:50}});
+  const prepare=async(text,queue=false,conversationId=chat)=>{const id=await call("codex:prepareTurn",{conversationId,prompt:text,queue});return {id,text,turn:await call("codex:preparation",{id})};};
+  const enqueue=(entry,engine="codex")=>call("codex:enqueueTurn",{conversationId:entry.turn.conversationId,runId:entry.turn.runId,prompt:entry.text,instructions:"Synthetic delivery fixture",engine,policy:"steer",preparingId:entry.id});
+  process.env.PERRY_E2E_BROWSER ??= process.platform==="win32"?"C:/Program Files/Google/Chrome/Application/chrome.exe":process.platform==="darwin"?"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome":"/usr/bin/google-chrome";
+  browser=await openChat(base,key);
+  const pageUntil=(expression,label=expression)=>until(()=>browser.evaluate(`Boolean(${expression})`).catch(error=>{if(/context|navigated|closed/.test(String(error)))return false;throw error;}),label);
+  const row=text=>`Array.from(document.querySelectorAll('[data-role=user], [data-up-next] li')).find(el=>el.textContent.includes(${JSON.stringify(text)}))`;
+  const stage=async(text,value)=>{await pageUntil(`${row(text)}?.querySelector('[data-message-delivery="${value}"]')`,`${text}: ${value}`);check(`${text}: ${value}`,true);};
+  const go=async id=>{await browser.send("Page.navigate",{url:`${base}/chat/${id}`});await pageUntil("document.querySelector('#composer')&&document.readyState==='complete'");};
+  const shot=async name=>writeFileSync(join(output,name),Buffer.from((await browser.send("Page.captureScreenshot",{format:"png",captureBeyondViewport:false})).data,"base64"));
+  await go(chat);
+  const initial=await prepare("Initial message"); await stage(initial.text,"preparing");
+  const beforeId=(await messages()).page.find(message=>message.runId===initial.turn.runId).id;
+  const initialTurn=await enqueue(initial);await stage(initial.text,"queued");
+  check("real runner claims queued message",Boolean(await call("codex:claimTurn",{token,id:initialTurn})));
+  await stage(initial.text,"starting");
+  await call("codex:setCodexTurn",{token,id:initialTurn,codexTurnId:"synthetic-native-turn"}); await stage(initial.text,"sent");
+  check("turn stage changes retain the same server message id",(await messages()).page.find(message=>message.runId===initial.turn.runId).id===beforeId);
+  const follow=await prepare("Follow-up message");await stage(follow.text,"preparing");
+  const steer=await enqueue(follow);await stage(follow.text,"waiting");
+  check("waiting follow-up stays after the active reply",await browser.evaluate(`(()=>{const row=${row(follow.text)},reply=document.querySelector('[data-role=assistant][data-thinking], [data-role=assistant][data-streaming]');return !!row&&!!reply&&Boolean(reply.compareDocumentPosition(row)&Node.DOCUMENT_POSITION_FOLLOWING);})()`));
+  check("waiting stage never claims a read receipt",await browser.evaluate(`${row(follow.text)}.querySelector('[data-message-delivery]').textContent.includes('Queued for Codex')`));
+  await shot("desktop-waiting-follow-up.png");
+  await call("codex:ackSteer",{token,id:steer,applied:true});await stage(follow.text,"sent");
+  const duplicate=await prepare(follow.text);const duplicateSteer=await enqueue(duplicate);
+  await pageUntil(`Array.from(document.querySelectorAll('[data-role=user]')).filter(el=>el.textContent.includes(${JSON.stringify(follow.text)})).length===2`);
+  check("identical follow-ups retain independent delivery states",await browser.evaluate(`(()=>{const rows=Array.from(document.querySelectorAll('[data-role=user]')).filter(el=>el.textContent.includes(${JSON.stringify(follow.text)}));return rows.some(el=>el.querySelector('[data-message-delivery=sent]'))&&rows.some(el=>el.querySelector('[data-message-delivery=waiting]'));})()`));
+  await call("codex:ackSteer",{token,id:duplicateSteer,applied:true});
+  const fallback=await prepare("Fallback message"); const fallbackId=await enqueue(fallback);await stage(fallback.text,"waiting");
+  const fallbackMessageId=(await messages()).page.find(message=>message.runId===fallback.turn.runId).id;
+  await call("codex:ackSteer",{token,id:fallbackId,applied:false,error:"Synthetic engine busy"});await stage(fallback.text,"queued");
+  check("fallback keeps one message and the same identity",(await messages()).page.filter(message=>message.runId===fallback.turn.runId).length===1&&(await messages()).page.find(message=>message.runId===fallback.turn.runId).id===fallbackMessageId);
+  await browser.send("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await pageUntil("innerWidth===390"); await shot("phone-delivery-queue.png");
+  check("phone stage fits without horizontal overflow",await browser.evaluate("document.documentElement.scrollWidth<=innerWidth"));
+  check("queue stage is visible without hover",await browser.evaluate(`(()=>{const status=${row(fallback.text)}.querySelector('[data-message-delivery]');const r=status.getBoundingClientRect();return getComputedStyle(status).opacity==='1'&&r.width>0;})()`));
+  await call("codex:finishTurn",{token,id:initialTurn,response:"Synthetic completed reply"});
+  await pageUntil(`${row(initial.text)}&&!${row(initial.text)}.querySelector('[data-message-delivery]')`);
+  check("saved history clears transient delivery labels",await browser.evaluate(`!${row(follow.text)}.querySelector('[data-message-delivery]')`));
+  await go(heldChat);await stage("Held message","held");
+  for(const engine of ["claude","grok"]){
+    const other=await call("dashboard:createChat",{key});const entry=await prepare(`${engine} message`,false,other);const turn=await enqueue(entry,engine);
+    await go(other);await stage(entry.text,"queued");await call("codex:claimTurn",{token,id:turn});await stage(entry.text,"starting");
+    if(engine==="grok")await call("codex:streamTurn",{token,id:turn,text:"Actual synthetic engine output without a startup marker"});
+    else await call("codex:setCodexTurn",{token,id:turn,codexTurnId:`synthetic-${engine}-turn`});
+    await stage(entry.text,"sent");
+    check(`${engine} uses its own engine label`,await browser.evaluate(`${row(entry.text)}.querySelector('[data-message-delivery]').textContent.includes(${JSON.stringify(engine==="claude"?"Claude Code":"Grok")})`));
+    await call("codex:finishTurn",{token,id:turn,stopped:true});
+  }
+  await go(chat);
+  // The actual send handler runs; only its transport is held, then rejected.
+  await browser.evaluate(`(()=>{const original=window.fetch;window.__deliveryTransport={};window.fetch=(url,options)=>{if(url==='/api/backend/call'&&JSON.parse(options?.body||'{}').path==='dashboard:sendChat')return new Promise(resolve=>{window.__deliveryTransport.release=()=>resolve(new Response(JSON.stringify({error:'Synthetic send rejected'}),{status:400,headers:{'content-type':'application/json'}}));});return original(url,options);};document.querySelector('#composer').focus();return true;})()`);
+  await browser.send("Input.insertText",{text:"Transport message"});
+  await pageUntil("document.querySelector('button[aria-label=\"Send message\"]')?.disabled===false");
+  await browser.evaluate("document.querySelector('button[aria-label=\"Send message\"]').click()");
+  await stage("Transport message","sending");
+  await browser.evaluate("window.__deliveryTransport.release();true");
+  await pageUntil("document.querySelector('#composer').textContent.includes('Transport message')&&!document.querySelector('[data-pending]')");
+  check("failed transport restores the draft and removes the optimistic bubble",true);
+  await browser.send("Page.navigate",{url:`${base}/chat`});await pageUntil("document.querySelector('#composer')&&document.readyState==='complete'");
+  await browser.evaluate(`(()=>{const original=window.fetch;window.fetch=(url,options)=>{if(url==='/api/backend/call'&&JSON.parse(options?.body||'{}').path==='dashboard:createChat')return new Promise(resolve=>{window.__releaseCreate=()=>resolve(new Response(JSON.stringify({error:'Synthetic create rejected'}),{status:400,headers:{'content-type':'application/json'}}));});return original(url,options);};document.querySelector('#composer').focus();return true;})()`);
+  await browser.send("Input.insertText",{text:"New chat message"});await pageUntil("document.querySelector('button[aria-label=\"Send message\"]')?.disabled===false");await browser.evaluate("document.querySelector('button[aria-label=\"Send message\"]').click()");
+  await stage("New chat message","sending");check("new-chat creation keeps the optimistic words visible",true);
+  await browser.evaluate("window.__releaseCreate();true");await pageUntil("document.querySelector('#composer').textContent.includes('New chat message')&&!document.querySelector('[data-pending]')");
+  await go(chat);
+  await browser.evaluate(`(()=>{const original=window.fetch;window.fetch=(url,options)=>{if(url==='/api/media')return new Promise((resolve,reject)=>{const abort=()=>reject(new DOMException('Aborted','AbortError'));if(options.signal.aborted)abort();else options.signal.addEventListener('abort',abort,{once:true});});return original(url,options);};const files=new DataTransfer();files.items.add(new File(['synthetic bytes'],'delivery.txt',{type:'text/plain'}));const picker=document.querySelector('input[type=file]');picker.files=files.files;picker.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('#composer').focus();return true;})()`);
+  for(const type of ["keyDown","keyUp"])await browser.send("Input.dispatchKeyEvent",{type,key:"a",code:"KeyA",windowsVirtualKeyCode:65,modifiers:2});
+  await browser.send("Input.insertText",{text:"Upload message"});await pageUntil("document.querySelector('button[aria-label=\"Send message\"]')?.disabled===false");await browser.evaluate("document.querySelector('button[aria-label=\"Send message\"]').click()");
+  await stage("Upload message","uploading");
+  await prepare("Upload message\n\n<!-- attachments: synthetic-other-device-message -->");
+  await pageUntil("Array.from(document.querySelectorAll('[data-role=user], [data-up-next] li')).filter(el=>el.textContent.includes('Upload message')).length===2");
+  check("another device's identical message cannot consume the uploading bubble",await browser.evaluate("Boolean(document.querySelector('[data-pending] [data-message-delivery=uploading]'))"));
+  await browser.evaluate("document.querySelector('button[aria-label=\"Stop the reply\"]').click()");
+  await pageUntil("document.querySelector('#composer').textContent.includes('Upload message')&&!document.querySelector('[data-pending]')");
+  check("cancelled upload restores files and removes its delivery marker",await browser.evaluate("document.body.innerText.includes('delivery.txt')&&!document.querySelector('[data-message-delivery=uploading]')"));
+  check("production dashboard has no uncaught exceptions",browser.errors.length===0);
+} catch(error) {report.error=String(error.stack??error);if(browser){report.page=await browser.evaluate("document.body.innerText.slice(-4000)").catch(()=>"unavailable");try{writeFileSync(join(output,"failure.png"),Buffer.from((await browser.send("Page.captureScreenshot",{format:"png"})).data,"base64"));}catch{}}}
+finally {
+  browser?.close();
+  if(server?.pid&&server.exitCode===null){if(process.platform==="win32")spawnSync("taskkill",["/PID",String(server.pid),"/T","/F"],{windowsHide:true,stdio:"ignore"});else{server.kill();await new Promise(done=>server.once("exit",done));}}
+  await runtime?.stop();database?.close();
+  assert.ok(resolve(home).startsWith(resolve(tmpdir())+sep)&&home.includes("perry-delivery-ui-"));
+  try{rmSync(home,{recursive:true,force:true,maxRetries:5,retryDelay:500});}catch(error){report.cleanupError=String(error);}
+  report.homeRemoved=!existsSync(home);report.passed=!report.error&&report.homeRemoved&&!report.cleanupError&&Object.values(report.checks).every(Boolean);save();
+  console.log(JSON.stringify(report));if(!report.passed)process.exitCode=1;
+}

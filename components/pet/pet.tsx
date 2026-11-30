@@ -74,6 +74,7 @@ type Bridge = VoiceBridge & MeetingBridge & {
   idleSeconds: () => Promise<number>;
   /** A page of the dashboard (a path), opened unlocked in the browser. */
   openDashboard: (path?: string) => void;
+  reportRenderError?: () => void;
   /** Showing him the screen (pet/look.js): a picture now, for the owner (`byOwner`) or for Perry; one taken with the Look hotkey; which keys that is on. Absent in a pet window from before. */
   look?: (byOwner?: boolean) => Promise<TakenShot>;
   onLook?: (listener: (shot: TakenShot) => void) => () => void;
@@ -190,21 +191,20 @@ function LockedOut({ detail = "Start me with perry pet on Perry's computer, or p
 /**
  * A query that fails throws while he renders. His key refused (the dashboard
  * key changed, or this computer was removed from Perry's Settings): he says
- * so, and stays out of the way. Anything else, he says what, and tries again
- * in a moment.
+ * so, and stays out of the way. For other failures he retries after a short wait.
  */
 function PetErrorFallback(_props: object, { error, reset }: ErrorInfo) {
   const message = errorText(error);
   const locked = /dashboard key|DASHBOARD_KEY|removed from Perry|cannot call/i.test(message);
   useEffect(() => {
     if (locked) return;
+    window.perryPet?.reportRenderError?.();
     const timer = window.setTimeout(reset, 15_000);
     return () => window.clearTimeout(timer);
   }, [locked, reset]);
-  // What his key may not do is said as it is: Perry serves this page and that list together, so it is a gap to report.
-  if (locked) return <LockedOut detail={/removed from Perry|cannot call/.test(message) ? message : undefined} />;
+  if (locked) return <LockedOut detail={/removed from Perry/i.test(message) ? "Pair this computer again from Settings → Desktop pet." : undefined} />;
   return (
-    <Stage bubble={<Bubble title="Something went wrong" detail={message.slice(0, 200)} />}>
+    <Stage bubble={<Bubble title="Perry is reconnecting" detail="Click Perry to try again now." />}>
       <Body mood="idle" asleep={false} onClick={reset} />
     </Stage>
   );

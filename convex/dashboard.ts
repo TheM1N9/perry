@@ -42,6 +42,7 @@ import { recheckInternetConnections } from "./composio";
 import { findBrowser } from "./lib/browser";
 import { turnForRun } from "./lib/run-turn";
 import { pausedAt } from "./pause";
+import { chooseComputer } from "./computers";
 
 /**
  * Everything the web dashboard is allowed to do.
@@ -70,12 +71,21 @@ export type ChatMessage = {
   attachments: Array<{ id?: Id<"chatAttachments">; url: string; fileName: string; contentType: string; removed?: true }>;
   /** Sent, and not yet in the history: the history only gets it with its reply. */
   pending?: boolean;
+  delivery?: MessageDelivery;
   queued?: QueuedTurn;
   /** The active reply this message is being prepared for, awaiting, or has joined. */
   steer?: { runId: Id<"runs">; status: "preparing" | "pending" | "applied" };
   /** The memories a reply said it relied on (codex.finishTurn). */
   memories?: Array<{ id: string; text: string }>;
   reactions?: { owner?: string; perry?: string };
+};
+
+/** A delivery projection, not a provider read receipt. Saved history needs no transient label. */
+export type MessageDelivery = {
+  stage: "uploading" | "sending" | "preparing" | "queued" | "starting" | "waiting" | "sent" | "held" | "stopped" | "failed";
+  engine?: EngineKind;
+  following?: true;
+  upload?: { index: number; total: number };
 };
 
 /**
@@ -537,29 +547,31 @@ export const searchChats = action({
 });
 
 export const getChat = query({
-  args: { key: vKey, id: v.id("conversations") },
+  args: { key: vKey, id: v.string() },
   handler: async (
     ctx,
     args,
-  ): Promise<{ channel: ChatSummary["channel"]; engine?: EngineKind; moved?: Doc<"conversations">["moved"]; waiting?: { until: number; why: string }; project?: { id: Id<"projects">; name: string }; model?: string; effort?: string; access: Access; title: string; isRunning: boolean; unresponsive?: boolean; lastAliveAt?: number; lastError?: string; lastErrorCode?: TurnErrorCode; lastErrorRunId?: Id<"runs">; contact?: { name: string; group: boolean }; context?: { fill: number; window: number }; taskPlan?: Pick<Doc<"tasks">, "status" | "plan"> }> => {
+  ): Promise<{ channel: ChatSummary["channel"]; engine?: EngineKind; moved?: Doc<"conversations">["moved"]; waiting?: { until: number; why: string }; project?: { id: Id<"projects">; name: string }; model?: string; effort?: string; access: Access; title: string; isRunning: boolean; unresponsive?: boolean; lastAliveAt?: number; lastError?: string; lastErrorCode?: TurnErrorCode; lastErrorRunId?: Id<"runs">; contact?: { name: string; group: boolean }; context?: { fill: number; window: number }; taskPlan?: Pick<Doc<"tasks">, "status" | "plan"> } | null> => {
     assertDashboardKey(args.key);
-    const conversation = ownerChat(await ctx.db.get(args.id));
+    const id = ctx.db.normalizeId("conversations", args.id);
+    const conversation = id ? await ctx.db.get(id) : null;
+    if (!conversation) return null;
     // Perry's chat with someone else (contacts.ts): the owner reads it, and does not write in it.
     const contact = conversation.contactId ? await ctx.db.get(conversation.contactId) : null;
     const isRunning = conversation.providerAgent ? conversation.providerAgent.status === "running" : await isBusy(ctx, conversation);
     const latestRun = await ctx.db.query("runs")
-      .withIndex("by_conversation", (q) => q.eq("conversationId", args.id))
+      .withIndex("by_conversation", (q) => q.eq("conversationId", conversation._id))
       .order("desc")
       .first();
     const running = isRunning
       ? await ctx.db.query("codexTurns")
-        .withIndex("by_conversation_status", (q) => q.eq("conversationId", args.id).eq("status", "running"))
+        .withIndex("by_conversation_status", (q) => q.eq("conversationId", conversation._id).eq("status", "running"))
         .first()
       : null;
     const runner = running?.runnerId ? await ctx.db.get(running.runnerId) : null;
     const health = running ? turnHealth(running, runner, Date.now()) : null;
     const waiting = running ? undefined : (await Promise.all((["error", "queued"] as const).map(status => ctx.db.query("codexTurns")
-      .withIndex("by_conversation_status", q => q.eq("conversationId", args.id).eq("status", status)).collect()))).flat()
+      .withIndex("by_conversation_status", q => q.eq("conversationId", conversation._id).eq("status", status)).collect()))).flat()
       .filter(turn => turn.finalizedAt === undefined && (turn.status === "queued" || turn.status === "error" && turn.retrying))
       .sort(byQueuePosition)[0]?.waiting;
     const project = conversation.projectId ? await ctx.db.get(conversation.projectId) : null;
@@ -583,7 +595,7 @@ export const getChat = query({
       lastError: latestRun?.status === "error" && latestRun.error ? hide(latestRun.error, await savedValues(ctx)) : undefined,
       lastErrorCode: latestRun?.status === "error" ? turnErrorCode(latestRun) : undefined,
       lastErrorRunId: latestRun?.status === "error" ? latestRun._id : undefined,
-      ...(contact ? { contact: { name: contact.name, group: contact.kind === "group" } } : {}),
+      ...(conversation.contactId ? { contact: { name: contact?.name ?? titleOf(conversation), group: contact?.kind === "group" } } : {}),
       // How full its engine's context is, as its last turn said (codex.ts, recordTrace): unset until one has.
       ...(conversation.contextWindow && conversation.contextFill !== undefined ? { context: { fill: conversation.contextFill, window: conversation.contextWindow } } : {}),
     };
@@ -796,10 +808,12 @@ export const getChatFiles = query({
 });
 
 export const getChatMessages = query({
-  args: { key: vKey, id: v.id("conversations"), paginationOpts: paginationOptsValidator },
+  args: { key: vKey, id: v.string(), paginationOpts: paginationOptsValidator },
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
-    const conversation = ownerChat(await ctx.db.get(args.id));
+    const id = ctx.db.normalizeId("conversations", args.id);
+    const conversation = id ? await ctx.db.get(id) : null;
+    if (!conversation) return { page: [] as ChatMessage[], isDone: true, continueCursor: "" };
     if (conversation.providerAgent) {
       const agent = conversation.providerAgent;
       const page: ChatMessage[] = args.paginationOpts.cursor !== null ? [] : [
@@ -813,7 +827,7 @@ export const getChatMessages = query({
       paginationOpts: args.paginationOpts,
     });
     const attachments = await ctx.db.query("chatAttachments")
-      .withIndex("by_conversation", (q) => q.eq("conversationId", args.id))
+      .withIndex("by_conversation", (q) => q.eq("conversationId", conversation._id))
       .collect();
     const attachmentMap = new Map<string, ChatMessage["attachments"]>();
     attachments.sort((a, b) => (a.position ?? a.createdAt) - (b.position ?? b.createdAt));
@@ -837,7 +851,7 @@ export const getChatMessages = query({
     // Earlier Codex turns could finish before their media was uploaded. When
     // recovered later, their saved assistant message has no attachment marker.
     const codexTurns = await ctx.db.query("codexTurns")
-      .withIndex("by_conversation_status", (q) => q.eq("conversationId", args.id))
+      .withIndex("by_conversation_status", (q) => q.eq("conversationId", conversation._id))
       .collect();
     // The memories replies relied on, looked up once for the page.
     const cited = new Map<string, { id: string; text: string }>();
@@ -853,7 +867,7 @@ export const getChatMessages = query({
     const values = await savedValues(ctx);
     for (const runId of new Set(page.page.flatMap((doc) => doc.runId ? [doc.runId] : []))) {
       const run = await ctx.db.get(runId);
-      if (run?.conversationId === args.id && run.status === "error") failureRuns.set(runId, { errorCode: turnErrorCode(run), ...(run.error ? { error: hide(run.error, values) } : {}) });
+      if (run?.conversationId === conversation._id && run.status === "error") failureRuns.set(runId, { errorCode: turnErrorCode(run), ...(run.error ? { error: hide(run.error, values) } : {}) });
     }
     const history = page.page.map((doc): ChatMessage => {
         const raw = typeof doc.text === "string" ? doc.text : "";
@@ -889,20 +903,28 @@ export const getChatMessages = query({
         && !(conversation.taskId && message.role === "user" && message.text.startsWith("\u{1F9E9}")));
     // The newest page also carries what was sent and is not in the history yet, from the same read, so
     // a message never shows twice or blinks out between the outbox, its turn and the history.
-    const pending = args.paginationOpts.cursor === null ? inFlight(conversation, codexTurns, await steersOf(ctx, codexTurns)) : [];
+    const activeOutput = new Set<string>();
+    if (args.paginationOpts.cursor === null) for (const turn of codexTurns) {
+      if (turn.status === "running" && !turn.codexTurnId && (turn.partial || (await streamState(ctx, turn._id))?.length)) activeOutput.add(turn._id);
+    }
+    const pending = args.paginationOpts.cursor === null ? inFlight(conversation, codexTurns, await steersOf(ctx, codexTurns), activeOutput) : [];
     const saved = history.filter((message) => message.role === "user");
     const shown = pending.flatMap((entry, index): ChatMessage[] => {
-      // Saved a moment before its turn says so: the saved copy stands.
-      const copy = saved.findIndex((message) => message.text === entry.text && message.createdAt >= entry.at);
-      if (copy >= 0) { saved.splice(copy, 1); return []; }
       const marker = entry.prompt.match(ATTACHMENTS_MARKER);
+      // Saved a moment before its turn says so: the saved copy stands.
+      const copy = saved.findIndex((message) => marker?.[1]
+        ? message.attachmentKey === marker[1].trim()
+        : message.text === entry.text && message.createdAt >= entry.at);
+      if (copy >= 0) { saved.splice(copy, 1); return []; }
       return [{
-        id: `pending-${entry.at}-${index}`,
+        id: entry.runId ? `pending-${entry.runId}` : `pending-${entry.at}-${index}`,
         role: "user",
         text: entry.text,
         createdAt: entry.at,
         attachments: marker?.[1] ? attachmentMap.get(marker[1].trim()) ?? [] : [],
+        ...(marker?.[1] ? { attachmentKey: marker[1].trim() } : {}),
         pending: true,
+        delivery: entry.delivery,
         ...(entry.runId ? { runId: entry.runId } : {}),
         ...(entry.steer ? { steer: entry.steer } : {}),
         ...(entry.reaction ? { reactions: { perry: entry.reaction } } : {}),
@@ -913,7 +935,7 @@ export const getChatMessages = query({
   },
 });
 
-type InFlight = { prompt: string; text: string; at: number; reaction?: string; queued?: QueuedTurn; runId?: Id<"runs">; steer?: ChatMessage["steer"] };
+type InFlight = { prompt: string; text: string; at: number; delivery?: MessageDelivery; reaction?: string; queued?: QueuedTurn; runId?: Id<"runs">; steer?: ChatMessage["steer"] };
 
 /** The live turns' steers that joined them, and those still waiting to. */
 async function steersOf(ctx: QueryCtx, turns: Doc<"codexTurns">[]): Promise<Doc<"codexSteers">[]> {
@@ -932,7 +954,7 @@ async function steersOf(ctx: QueryCtx, turns: Doc<"codexTurns">[]): Promise<Doc<
  * until a turn takes them, then the prompt of a turn (or a steer that joined
  * it) until its reply is saved with it.
  */
-function inFlight(conversation: Doc<"conversations">, turns: Doc<"codexTurns">[], steers: Doc<"codexSteers">[]): InFlight[] {
+function inFlight(conversation: Doc<"conversations">, turns: Doc<"codexTurns">[], steers: Doc<"codexSteers">[], activeOutput: ReadonlySet<string>): InFlight[] {
   const entry = (prompt: string, at: number): InFlight => ({ prompt, at, text: questionAnswerText(prompt.replace(ATTACHMENTS_MARKER, "").trimEnd()) });
   const running = turns.find((turn) => turn.status === "running") ?? null;
   const byId = new Map(turns.map((turn) => [turn._id, turn]));
@@ -946,20 +968,24 @@ function inFlight(conversation: Doc<"conversations">, turns: Doc<"codexTurns">[]
     ...(turn.waiting ? { held: true as const } : {}),
   });
   const items: InFlight[] = [
-    ...(conversation.outbox ?? []).filter((item) => item.at > Date.now() - OUTBOX_TTL_MS).map((item) => entry(item.text, item.at)),
+    ...(conversation.outbox ?? []).filter((item) => item.at > Date.now() - OUTBOX_TTL_MS).map((item) => ({ ...entry(item.text, item.at), delivery: { stage: "preparing" as const } })),
     ...turns.filter((turn) => turn.savedAt === undefined && turn.kind !== "compact" && !turn.flush && !turn.checkpoint && !turn.hidden
       // A finished turn is saved a moment later; one left unsaved and unfinalized for long is not coming.
       && (turn.status === "queued" || turn.status === "running" || (turn.finalizedAt === undefined && (turn.waiting || turn.createdAt > Date.now() - OUTBOX_TTL_MS))))
       .map((turn) => {
         const intended = turn.preparing && turn.steerTarget ? byId.get(turn.steerTarget) : undefined;
         const target = intended?.status === "running" ? intended : undefined;
-        return { ...entry(turn.prompt, turn.createdAt), runId: turn.runId,
+        const stage: MessageDelivery["stage"] = turn.waiting ? "held" : turn.stopped ? "stopped" : turn.status === "error" ? "failed"
+          : turn.preparing ? "preparing" : turn.status === "queued" ? "queued"
+          : turn.status === "running" && !turn.codexTurnId && !activeOutput.has(turn._id) ? "starting" : "sent";
+        return { ...entry(turn.prompt, turn.createdAt), runId: turn.runId, delivery: { stage, engine: turn.engine, ...(target ? { following: true as const } : {}) },
           ...(target ? { steer: { runId: target.runId, status: "preparing" as const } } : {}),
           ...(turn.webReaction ? { reaction: turn.webReaction } : {}), ...(turn.status === "queued" ? { queued: queued(turn) } : {}) };
       }),
     ...steers.filter((steer) => !steer.hidden).map((steer) => {
       const target = byId.get(steer.turnId);
       return { ...entry(steer.prompt, steer.createdAt), runId: steer.runId,
+        delivery: { stage: steer.status === "applied" ? "sent" as const : "waiting" as const, engine: steer.engine ?? target?.engine, following: true as const },
         ...(target ? { steer: { runId: target.runId, status: steer.status === "applied" ? "applied" as const : "pending" as const } } : {}) };
     }),
   ];
@@ -1037,6 +1063,7 @@ export const sendChat = mutation({
     requestId: v.optional(v.string()),
     attachmentIds: v.optional(v.array(v.id("chatAttachments"))),
     messageKey: v.optional(v.string()),
+    runnerId: v.optional(v.id("runners")),
     /** The model picked in the composer. Unset keeps the chat's current one. */
     model: v.optional(v.string()),
     /** The engine of that model; another than the chat's moves the chat there. Unset keeps the chat's. */
@@ -1054,7 +1081,7 @@ export const sendChat = mutation({
     const attachmentIds = args.attachmentIds ?? [];
     if (text.length === 0 && attachmentIds.length === 0) return null;
     const chat = ownerChat(await ctx.db.get(args.id));
-    const payload = JSON.stringify({ text, attachmentIds, messageKey: args.messageKey, mode: args.mode ?? "auto" });
+    const payload = JSON.stringify({ text, attachmentIds, messageKey: args.messageKey, mode: args.mode ?? "auto", runnerId: args.runnerId });
     if (args.requestId) {
       if (args.requestId.length > 128) throw new Error("Invalid request id.");
       const receipt = await ctx.db.query("chatSends").withIndex("by_request", q => q.eq("conversationId", args.id).eq("requestId", args.requestId!)).first();
@@ -1075,12 +1102,13 @@ export const sendChat = mutation({
     if (attachments.some((attachment) => !attachment || attachment.removedAt || attachment.conversationId !== args.id || attachment.messageKey !== messageKey)) {
       throw new Error("One of the attachments is no longer available.");
     }
-    const prompt = attachmentIds.length > 0
+    const prompt = attachmentIds.length > 0 || args.messageKey
       ? `${text}\n\n<!-- attachments: ${messageKey} -->`.trim()
       : text;
     // The first message titles a new chat at once; a runner names it properly soon after.
     const first = chat.title === "New chat";
     const title = first ? (text || "Attached files").slice(0, 80) : chat.title;
+    const computer = args.runnerId ? await chooseComputer(ctx, chat, args.runnerId, args.engine, args.model) : {};
     if (first) await requestTitle(ctx, args.id, text, title!);
     const web = chat.channel === WEB_CHANNEL;
     await ctx.db.patch(args.id, {
@@ -1093,6 +1121,7 @@ export const sendChat = mutation({
       ...(args.model !== undefined ? pickPatch(chat, args.model, args.engine, await engineFor(ctx, chat)) : {}),
       ...(args.effort !== undefined ? { effort: args.effort.trim() || (chat.taskId ? "" : undefined) } : {}),
       ...(args.access !== undefined ? { access: args.access } : {}),
+      ...computer,
     });
 
     const preparingId = await ctx.runMutation(internal.codex.prepareTurn, { conversationId: chat._id, prompt, queue: args.mode === "queue" });
@@ -1579,10 +1608,12 @@ export type RunView = {
 };
 
 export const listRuns = query({
-  args: { key: vKey, conversationId: v.optional(v.id("conversations")) },
+  args: { key: vKey, conversationId: v.optional(v.string()) },
   handler: async (ctx, args): Promise<RunView[]> => {
     assertDashboardKey(args.key);
-    return await ctx.runQuery(internal.runs.recent, { limit: 100, conversationId: args.conversationId });
+    const conversationId = args.conversationId === undefined ? undefined : ctx.db.normalizeId("conversations", args.conversationId);
+    if (conversationId === null) return [];
+    return await ctx.runQuery(internal.runs.recent, { limit: 100, conversationId });
   },
 });
 

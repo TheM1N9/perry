@@ -6,29 +6,49 @@ import { nativeBrowserAvailable } from "./browser-runtime";
 export async function browserStatus(scope: string, importEnabled: boolean): Promise<BrowserState> {
   return browser.withBrowserView(scope, () => statusInScope(scope, importEnabled));
 }
+function controlStatus(scope: string, importEnabled: boolean): BrowserState {
+  const state = browser.browserControl(scope);
+  const result: BrowserState = { importEnabled, source: state.source, nativeWindow: state.nativeWindow ?? process.env.PERRY_BROWSER_HEADED === "1", state: state.error ? "disconnected" : state.current ? state.controller === "owner" ? "paused" : "live" : "closed", identity: state.error ? null : browser.identity(scope), viewport: browser.browserViewport(), canGoBack: false, canGoForward: false, tabs: [], loading: state.error ? false : state.loading, error: state.error, verification: null, dialog: state.dialog, upload: state.upload !== null, private: state.private, downloads: [...state.downloads.values()].slice(-30) };
+  if (state.source === "chrome") result.profileName = "Running Chrome";
+  else {
+    result.profileId = browser.browserProfileId(scope);
+    result.profileName = browser.browserProfiles(scope).find(profile => profile.id === result.profileId)?.name;
+  }
+  return result;
+}
 async function statusInScope(scope: string, importEnabled: boolean): Promise<BrowserState> {
   const state = browser.browserControl(scope);
-  const result: BrowserState = { importEnabled, source: state.source, nativeWindow: state.nativeWindow ?? process.env.PERRY_BROWSER_HEADED === "1", state: state.error ? "disconnected" : "closed", identity: browser.identity(scope), viewport: browser.browserViewport(), canGoBack: false, canGoForward: false, tabs: [], loading: state.loading, error: state.error, verification: null, dialog: state.dialog, upload: state.upload !== null, private: state.private, downloads: [...state.downloads.values()].slice(-30) };
-  result.profileId = browser.browserProfileId(scope);
-  result.profileName = browser.browserProfiles(scope).find(profile => profile.id === result.profileId)?.name;
-  if (!state.current) return result;
+  if (!state.current && state.source === "chrome" && state.promise) await state.promise.catch(() => null);
+  const result = controlStatus(scope, importEnabled);
+  if (!state.current || state.error) return result;
+  const observedTab = state.current;
   try {
     result.tabs = (await browser.withBrowserView(scope, browser.hostTargets)).map(({ id, title, url }) => ({ id, title, url }));
     if (!result.tabs.some((item) => item.id === result.identity?.tabId)) {
       state.epoch++; state.revision++; state.controller = "owner";
       if (result.tabs[0]) await browser.withBrowserView(scope, () => browser.selectHostTab(result.tabs[0].id));
-      else { await browser.withBrowserView(scope, async () => browser.closeBrowser()); return { ...result, identity: null, state: "closed" }; }
+      else { await browser.withBrowserView(scope, async () => browser.closeBrowser()); return controlStatus(scope, importEnabled); }
     }
     // Page metadata can be temporarily unavailable during a renderer swap.
     // A successful target listing still means the browser is connected.
     if (!state.dialog) {
       try {
         if (result.nativeWindow) {
+          const tab = state.current;
           const { cssLayoutViewport: size } = z.object({ cssLayoutViewport: z.object({ clientWidth: z.number(), clientHeight: z.number() }) }).parse(await browser.hostCommand("Page.getLayoutMetrics"));
+          browser.assertBrowserLease();
+          if (state.current !== tab) throw new Error("The browser tab changed.");
+          result.viewport = browser.browserViewport();
           if (size.clientWidth > 0 && size.clientHeight > 0 && (size.clientWidth !== result.viewport.width || size.clientHeight !== result.viewport.height)) {
             state.viewport = { width: size.clientWidth, height: size.clientHeight };
             state.revision++;
             result.viewport = state.viewport;
+            try { await browser.releaseOwnerInput(); }
+            catch {
+              if (state.current !== tab) return controlStatus(scope, importEnabled);
+              state.error = "Browser input could not be released. Reopen the browser before continuing.";
+              throw new Error(state.error);
+            }
           }
         }
         const history = z.object({ currentIndex: z.number(), entries: z.array(z.unknown()) }).parse(await browser.hostCommand("Page.getNavigationHistory"));
@@ -36,15 +56,18 @@ async function statusInScope(scope: string, importEnabled: boolean): Promise<Bro
         result.canGoForward = history.currentIndex < history.entries.length - 1;
         result.verification = await browser.verification();
       } catch {
-        if (!state.current || state.current.ws.readyState !== WebSocket.OPEN) throw new Error("The browser connection closed.");
+        if (state.error || !state.current || state.current.ws.readyState !== WebSocket.OPEN) throw new Error("The browser needs recovery.");
       }
     }
+    if (state.error) throw new Error(state.error);
+    result.viewport = browser.browserViewport();
     result.identity = browser.identity(scope);
     result.state = state.controller === "owner" ? "paused" : "live";
     return result;
   } catch {
-    state.error = "Browser connection lost. Reopen the browser; previous tabs may be lost.";
-    return { ...result, state: "disconnected", identity: null, tabs: [], loading: false, error: state.error };
+    if (state.current !== observedTab) return controlStatus(scope, importEnabled);
+    state.error ??= "Browser connection lost. Reopen the browser; previous tabs may be lost.";
+    return controlStatus(scope, importEnabled);
   }
 }
 export async function controlBrowser(scope: string, request: BrowserRequest, importEnabled: boolean) {
@@ -53,12 +76,19 @@ export async function controlBrowser(scope: string, request: BrowserRequest, imp
 async function controlInScope(scope: string, request: BrowserRequest, importEnabled: boolean) {
   const state = browser.browserControl(scope);
   if (request.action === "status") return browserStatus(scope, importEnabled);
+  if (state.source === "chrome" && ["createProfile", "selectProfile", "nativeImport", "previewImport", "import", "sessions", "removeSession"].includes(request.action)) throw new Error("Disconnect Chrome before managing Perry profiles or imported sessions.");
   if (request.action === "browserProfiles") return { profiles: browser.browserProfiles(scope), selected: browser.browserProfileId(scope) };
   if (request.action === "createProfile") return { id: await browser.saveBrowserProfile(scope, request.name) };
   if (request.action === "selectProfile") { await browser.useBrowserProfile(scope, request.profileId, request.transfer); return browserStatus(scope, importEnabled); }
   if (state.ownerBusy && request.action !== "frame") throw new Error("Another browser action is still running. Wait for it to finish.");
   if (request.action === "connectChrome") {
-    throw new Error("The browser now uses Perry's own profile. Use Import from browser to migrate your data.");
+    if (!importEnabled) throw new Error("Open Perry locally to connect Chrome.");
+    if (state.current || state.promise) throw new Error("Disconnect the current browser before connecting Chrome.");
+    state.controller = "owner"; state.private = true; state.epoch++; state.revision++; browser.saveBrowserControl(scope);
+    return browser.withOwnerBrowser(scope, async () => {
+      await browser.connectChrome();
+      return browserStatus(scope, importEnabled);
+    });
   }
   if (request.action === "nativeProfiles") {
     if (!importEnabled) throw new Error("Open Perry locally to import browser data.");

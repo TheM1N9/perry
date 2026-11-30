@@ -87,7 +87,7 @@ async function producerRunner(ctx: QueryCtx, row: Pick<Doc<"chatAttachments">, "
   }
   return await localRunnerId(ctx);
 }
-/** Whether this computer wrote this item's path (unsynced, always): only then may it be let go here for being missing. */
+/** Only the computer that set the file's location can drop an item for being missing. */
 function ownFile(id: Id<"library">): boolean {
   const any = anySyncHandle();
   if (any && !any.enabled()) return !any.foreign(id);
@@ -330,22 +330,24 @@ export const addFound = internalMutation({
 /** The file locations to check outside a database transaction. */
 export const syncItems = internalQuery({
   args: {},
-  handler: async (ctx) => (await ctx.db.query("library").collect()).map((item) => ({
-    id: item._id, localPath: item.localPath, storageId: item.storageId,
-    mine: item.storageId ? true : item.localPath ? ownFile(item._id) : true,
-  })),
+  handler: async (ctx) => (await ctx.db.query("library").collect()).flatMap((item) =>
+    item.localPath && !item.storageId && ours(item.localPath) && ownFile(item._id)
+      ? [{ id: item._id, localPath: item.localPath }] : []),
 });
 
 /** Let go of library rows whose files sync found missing. */
 export const dropMissing = internalMutation({
-  args: { missing: v.array(v.object({ id: v.id("library"), localPath: v.optional(v.string()), storageId: v.optional(v.id("_storage")) })) },
+  // These references can disappear before cleanup runs. Compare them with the current row in the transaction.
+  args: { missing: v.array(v.object({ id: v.string(), localPath: v.string() })) },
   returns: v.number(),
   handler: async (ctx, args) => {
     let dropped = 0;
-    for (const { id, localPath, storageId } of args.missing) {
+    for (const { id: candidate, localPath } of args.missing) {
+      const id = ctx.db.normalizeId("library", candidate);
+      if (!id) continue;
       const row = await ctx.db.get(id);
       // Changed since it was found missing (another computer pointed it at another file): left as it is.
-      if (!row || row.localPath !== localPath || row.storageId !== storageId) continue;
+      if (!row || row.storageId || row.localPath !== localPath || !ours(localPath) || !ownFile(id) || sizeHere(localPath) !== null) continue;
       // A scoped artifact remains inspectable and recoverable when its host/file is unavailable.
       if (await ctx.db.query("workspaceFiles").withIndex("by_library", (q) => q.eq("libraryId", id)).first()) continue;
       await ctx.db.delete(id);
@@ -383,12 +385,9 @@ export const sync = internalAction({
     const files = walk(PATHS.files);
     let added = 0;
     for (let at = 0; at < files.length; at += 250) added += await ctx.runMutation(internal.library.addFound, { files: files.slice(at, at + 250) });
-    const missing: Array<{ id: Id<"library">; localPath?: string; storageId?: Id<"_storage"> }> = [];
-    for (const item of await ctx.runQuery(internal.library.syncItems, {})) {
-      const here = item.storageId ? Boolean(await ctx.storage.getMetadata(item.storageId)) : item.localPath ? sizeHere(item.localPath) !== null : false;
-      // Synced, only a file that came from this computer is let go for being missing here (failure-cases.md, 37).
-      if (!here && item.mine) missing.push({ id: item.id, ...(item.localPath ? { localPath: item.localPath } : {}), ...(item.storageId ? { storageId: item.storageId } : {}) });
-    }
+    // An external path or missing storage record can be a reference imported from another computer.
+    const items: Array<{ id: Id<"library">; localPath: string }> = await ctx.runQuery(internal.library.syncItems, {});
+    const missing = items.filter(({ localPath }) => sizeHere(localPath) === null);
     const dropped: number = await ctx.runMutation(internal.library.dropMissing, { missing });
     return { added, dropped };
   },

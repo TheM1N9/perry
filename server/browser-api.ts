@@ -19,7 +19,8 @@ export async function authorizeBrowser(request: Request, conversationId: string,
   if (dashboard.host !== host || dashboard.pathname !== "/" || dashboard.search || dashboard.hash || request.headers.get("sec-fetch-site") === "cross-site") throw new BrowserDenied("Browser controls require a same-origin dashboard request.", 403);
   const tls = dashboard.protocol === "https:" && (url.protocol === "https:" || request.headers.get("x-forwarded-proto") === "https");
   if (!loopback(dashboard) && !tls) throw new BrowserDenied("Remote browser viewing requires HTTPS. Open Perry locally or through an HTTPS connection.", 403);
-  const chat = z.object({ contact: z.unknown().optional() }).parse((await backend().runQuery("dashboard:getChat", { key: request.headers.get("x-perry-key"), id: conversationId })).value);
+  const chat = z.object({ contact: z.unknown().optional() }).nullable().parse((await backend().runQuery("dashboard:getChat", { key: request.headers.get("x-perry-key"), id: conversationId })).value);
+  if (!chat) throw new BrowserDenied("Chat not found.", 404);
   if (chat.contact) throw new BrowserDenied("The owner's browser is unavailable in contact chats.", 403);
   const forwarded = request.headers.get("x-forwarded-for")?.split(",").map((value) => value.trim()) ?? [];
   const localAddress = (address: string) => ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(address);

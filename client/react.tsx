@@ -2,7 +2,7 @@
 
 import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { BackendClient, functionName } from "./backend";
+import { BackendClient, BackendError, functionName } from "./backend";
 
 /**
  * React hooks for Perry's backend, with the names and behaviour the dashboard
@@ -34,7 +34,7 @@ export function useConnection() {
 
 type Query = FunctionReference<"query", "public">;
 
-export function useQuery<Q extends Query>(query: Q, args: FunctionArgs<Q> | "skip"): FunctionReturnType<Q> | undefined {
+function useQueryState<Q extends Query>(query: Q, args: FunctionArgs<Q> | "skip") {
   const client = useClient();
   const name = functionName(query);
   const argsKey = args === "skip" ? null : JSON.stringify(args ?? {});
@@ -50,9 +50,22 @@ export function useQuery<Q extends Query>(query: Q, args: FunctionArgs<Q> | "ski
     last.current = { key: argsKey, ...now };
     return last.current;
   }, [read, argsKey]);
-  const state = useSyncExternalStore(subscribe, stable, () => undefined);
+  return useSyncExternalStore(subscribe, stable, () => undefined);
+}
+
+export function useQuery<Q extends Query>(query: Q, args: FunctionArgs<Q> | "skip"): FunctionReturnType<Q> | undefined {
+  const state = useQueryState(query, args);
   if (state?.error) throw state.error;
   return state?.loaded ? state.value as FunctionReturnType<Q> : undefined;
+}
+
+/** An ancillary read can fail while the page's primary content remains available. */
+export function useOptionalQuery<Q extends Query>(query: Q, args: FunctionArgs<Q> | "skip") {
+  const state = useQueryState(query, args);
+  const error = state?.error;
+  if (error && !(error instanceof BackendError && !/dashboard key|DASHBOARD_KEY/i.test(error.message)
+    && ([500, 502, 503, 504].includes(error.status) || (error.status === 400 && /^Argument .* should be an id in /.test(error.message))))) throw error;
+  return { value: state?.loaded ? state.value as FunctionReturnType<Q> : undefined, unavailable: Boolean(error) };
 }
 
 type Mutation = FunctionReference<"mutation", "public">;

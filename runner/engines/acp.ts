@@ -192,6 +192,7 @@ type Turn = {
   sink: TurnSink;
   access: Access;
   cwd: string;
+  reactionTool?: string;
   /** The reply: every message of the turn, in order. */
   reply: string;
   /** The message a chunk joins; a tool call between two ends the first. */
@@ -692,6 +693,7 @@ ${line}`.slice(-4000); this.onText(line); });
     if (session.turn) throw new Error(`${this.label} is still working on this chat's last message.`);
     const turn: Turn = {
       id: randomUUID(), sink, access: input.access, cwd: input.cwd, reply: "", replyBreak: false, replyStart: 0, progressEnd: 0, thought: null, thoughts: 0,
+      reactionTool: input.tools ? `${input.tools.name}__react_to_message` : undefined,
       tools: new Map(), declined: new Set(), prompts: new Set(), lastActivity: Date.now(), asking: 0,
       stop: new AbortController(), interrupted: false, stalled: false,
     };
@@ -955,6 +957,10 @@ ${line}`.slice(-4000); this.onText(line); });
     const known = turn.tools.get(request.toolCall.toolCallId);
     const call = { ...known, ...Object.fromEntries(Object.entries(request.toolCall).filter(([, value]) => value !== undefined && value !== null)) } as ToolCall;
     const allowOnce = pick("accept");
+    // The backend checks chat, turn and target. A routine reaction needs only the agent's one-call permission.
+    if (turn.reactionTool && (call.name ?? call.title) === turn.reactionTool && (!call.kind || call.kind === "other")) {
+      return allowOnce ? selected(allowOnce) : cancelled;
+    }
     if (turn.access === "full" && allowOnce) return selected(allowOnce);
     const normalized = this.toRequest(turn, call, options);
     turn.asking += 1;

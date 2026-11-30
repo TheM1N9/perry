@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { useAction, useConnection, useMutation, usePaginatedQuery, useQuery, useConvex } from "@/client/react";
+import { useAction, useConnection, useMutation, useOptionalQuery, usePaginatedQuery, useQuery, useConvex } from "@/client/react";
 import { WriteOutcomeUnknownError } from "@/client/backend";
 import { useFileDrafts } from "./use-file-drafts";
 import { api } from "@/convex/_generated/api";
@@ -74,7 +74,7 @@ type PendingAttachment = Attachment & { id: Id<"chatAttachments"> };
  * A message shown immediately, until the server lists it in preparation or history.
  * `queued`: sent with Queue, so it waits under Up next, not in the conversation.
  */
-type Pending = { id: ChatId; requestId: string; text: string; attachments: Attachment[]; baselineCount: number; duringReply: boolean; queued?: boolean };
+type Pending = { id: ChatId | null; scope: string; requestId: string; correlated?: true; text: string; attachments: Attachment[]; baselineCount: number; duringReply: boolean; queued?: boolean; delivery: NonNullable<ChatMessage["delivery"]> };
 /** A queued message being edited in the composer, and the draft the composer had before, given back after. */
 type QueueEdit = { id: Id<"codexTurns">; conversationId: ChatId; stash: string };
 
@@ -117,7 +117,7 @@ export function ChatScreen() {
   const { dashboardKey } = useSession();
   const router = useRouter();
   const params = useParams<{ id?: string }>()!;
-  const paramId = (params.id ? decodeURIComponent(params.id) : null) as ChatId | null;
+  const paramId = (params.id ?? null) as ChatId | null;
   const search = useSearchParams()!;
   const draftScope = paramId ?? `new:${search.get("project") ?? ""}`;
   const selectedId = paramId;
@@ -138,9 +138,12 @@ export function ChatScreen() {
   const assistant = status?.assistantName ?? "Perry";
   const chats = useQuery(api.dashboard.listChats, { key: dashboardKey });
   const summary = chats?.find((item) => item.id === selectedId);
-  const agents = useQuery(api.dashboard.getChatAgents, selectedId ? { key: dashboardKey, id: selectedId } : "skip") ?? [];
   const parent = chats?.find((item) => item.id === summary?.parentConversationId);
   const chat = useQuery(api.dashboard.getChat, selectedId ? { key: dashboardKey, id: selectedId } : "skip");
+  const chatArgs = selectedId && chat ? { key: dashboardKey, id: selectedId } : "skip";
+  const agentQuery = useOptionalQuery(api.dashboard.getChatAgents, chatArgs);
+  const agents = agentQuery.value ?? [];
+  const ownerChatReady = Boolean(chat && !chat.contact);
   const { results: newest, status: messageStatus, loadMore } = usePaginatedQuery(
     api.dashboard.getChatMessages,
     selectedId ? { key: dashboardKey, id: selectedId } : "skip",
@@ -151,10 +154,15 @@ export function ChatScreen() {
   // them by the clock and would otherwise sit above the very reply it waited for.
   const messages = useMemo(() => [...stableMessages].sort((a, b) => Number(Boolean(a.pending)) - Number(Boolean(b.pending)) || a.createdAt - b.createdAt), [stableMessages]);
   const approvals = useQuery(api.approvals.pending, { key: dashboardKey });
-  const planLimits = useQuery(api.usage.limits, { key: dashboardKey, ...(selectedId ? { conversationId: selectedId } : newIn ? { projectId: newIn.id } : {}) });
+  const limitQuery = useOptionalQuery(api.usage.limits, selectedId && !ownerChatReady ? "skip" : {
+    key: dashboardKey, ...(selectedId ? { conversationId: selectedId } : newIn ? { projectId: newIn.id } : {}),
+  });
+  const planLimits = limitQuery.value;
   // The chat's runs without their steps: a fold reads its steps when it is open, the reply running its newest one.
-  const workQuery = useQuery(api.dashboard.getChatRuns, selectedId ? { key: dashboardKey, id: selectedId } : "skip");
-  const artifacts = useQuery(api.interactive.list, selectedId && chat !== null ? { key: dashboardKey, conversationId: selectedId } : "skip");
+  const runQuery = useOptionalQuery(api.dashboard.getChatRuns, chatArgs);
+  const answerQuery = useOptionalQuery(api.interactive.list, selectedId && ownerChatReady ? { key: dashboardKey, conversationId: selectedId } : "skip");
+  const workQuery = runQuery.value;
+  const artifacts = answerQuery.value;
   const deadlineRevision = useChatDeadline([
     ...(approvals ?? []).filter((item) => item.chat?.id === selectedId).map((item) => item.expiresAt),
     ...(workQuery ?? []).filter((run) => run.status === "ok" && run.finishedAt !== undefined).map((run) => run.finishedAt! + LANDING_MS),
@@ -180,7 +188,17 @@ export function ChatScreen() {
   const setPinned = useMutation(api.dashboard.setChatPinned);
   const noteFromChat = useMutation(api.notes.fromChat);
   const jotNote = useMutation(api.notes.jot);
-  const modelOptions = useQuery(api.models.options, { key: dashboardKey, ...(selectedId ? { conversationId: selectedId } : newIn ? { projectId: newIn.id } : {}) });
+  const computerQuery = useOptionalQuery(api.computers.options, selectedId && !ownerChatReady ? "skip" : {
+    key: dashboardKey, ...(selectedId ? { conversationId: selectedId } : newIn ? { projectId: newIn.id } : {}),
+  });
+  const computerOptions = computerQuery.value;
+  const selectComputer = useMutation(api.computers.select);
+  const [draftComputer, setDraftComputer] = useState<{ scope: string; id: Id<"runners"> }>();
+  const [changingComputer, setChangingComputer] = useState(false);
+  const draftTarget = !selectedId && computerOptions !== null && draftComputer?.scope === draftScope ? draftComputer.id : undefined;
+  const modelQuery = useOptionalQuery(api.models.options, selectedId && !ownerChatReady ? "skip" : {
+    key: dashboardKey, ...(selectedId ? { conversationId: selectedId } : newIn ? { projectId: newIn.id } : {}), ...(draftTarget ? { runnerId: draftTarget } : {}),
+  });
   const defaultAccess = useQuery(api.dashboard.getDefaultAccess, { key: dashboardKey });
   const lastPicks = useQuery(api.dashboard.getLastPicks, { key: dashboardKey });
   const defaultEngine = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
@@ -278,6 +296,11 @@ export function ChatScreen() {
       let changed = false;
       const next = items.flatMap((item) => {
         if (item.id !== selectedId) return [item];
+        if (item.correlated) {
+          if (!messages.some(message => message.role === "user" && message.attachmentKey === item.requestId)) return [item];
+          changed = true;
+          return [];
+        }
         const baselineCount = Math.max(item.baselineCount, consumed.get(item.text) ?? 0);
         if ((counts.get(item.text) ?? 0) > baselineCount) {
           consumed.set(item.text, baselineCount + 1);
@@ -307,14 +330,14 @@ export function ChatScreen() {
     setCompaction(null);
   }, [compactionStatus]);
 
-  const shownPending = useMemo(() => pending.filter((item) => item.id === selectedId), [pending, selectedId]);
+  const shownPending = useMemo(() => pending.filter((item) => selectedId ? item.id === selectedId : item.scope === draftScope), [pending, selectedId, draftScope]);
   const waiting = shownPending.length > 0 || Boolean(chat?.isRunning);
   // What waits its turn, in the order it will go, after what is going on now (up-next.tsx); a message that
   // waits behind nothing (it joins the reply running, or starts next) stays with the conversation.
   const upNext = useMemo((): UpNextItem[] => [
-    ...messages.flatMap((message) => message.queued && !message.queued.now ? [{ key: message.queued.id, text: message.text, attachments: message.attachments, queued: message.queued }] : [])
+    ...messages.flatMap((message) => message.queued && !message.queued.now ? [{ key: message.queued.id, text: message.text, attachments: message.attachments, queued: message.queued, delivery: message.delivery }] : [])
       .sort((a, b) => a.queued.position - b.queued.position),
-    ...shownPending.flatMap((item) => item.queued ? [{ key: `sending-${item.requestId}`, text: item.text, attachments: item.attachments }] : []),
+    ...shownPending.flatMap((item) => item.queued ? [{ key: `sending-${item.requestId}`, text: item.text, attachments: item.attachments, delivery: item.delivery }] : []),
   ], [messages, shownPending]);
   const conversation = useMemo(() => messages.filter((message) => !message.queued || message.queued.now), [messages]);
   // A queued message edited in the composer that started meanwhile: the words stay in the composer, unsaved.
@@ -334,7 +357,8 @@ export function ChatScreen() {
   }, [selectedId]);
   // Every step Perry takes: listed as they come while a reply is on its way, and kept with the reply after.
   const work = workQuery;
-  const chatFiles = useQuery(api.dashboard.getChatFiles, selectedId ? { key: dashboardKey, id: selectedId } : "skip");
+  const fileQuery = useOptionalQuery(api.dashboard.getChatFiles, chatArgs);
+  const chatFiles = fileQuery.value;
   const { workOf, liveWork, failedWork, compaction: compacting, lastReply } = useMemo(() => {
     const now = Date.now();
     const runs = work ?? [];
@@ -433,9 +457,12 @@ export function ChatScreen() {
     } else if (messageStatus === "CanLoadMore") loadMore(50);
   }, [selectedId, sourceMessage, sourceRun, messages.length, messageStatus, loadMore, releaseScroll, readerRevision]);
 
-  const models = modelOptions?.models;
+  const models = modelQuery.value?.models;
   // The chat's engine; a chat not sent yet is on the owner's default, unless a model was picked for it. None while there is neither.
-  const engine: EngineKind | undefined = selectedId ? chat?.engine : draftEngine ?? lastPicks?.engine;
+  const preferredEngine = draftEngine ?? lastPicks?.engine;
+  const targetEngines = computerOptions?.computers.find((item) => item.id === draftTarget)?.engines;
+  const engine: EngineKind | undefined = selectedId ? chat?.engine
+    : preferredEngine && targetEngines?.length && !targetEngines.includes(preferredEngine) ? targetEngines[0] : preferredEngine;
   // Perry never picks an engine for the owner: with none for this chat and no default, it asks (below).
   const noEngine = defaultEngine === null && !engine && !chat?.contact && (!selectedId || chat !== undefined);
   const candidateModel = selectedId ? chat?.model : draftModel ?? lastPicks?.model;
@@ -451,6 +478,22 @@ export function ChatScreen() {
   const limit = chat?.contact || !engine ? null : limitWarning(engine, engineUsage, now);
   const limitMark = limit ? `${engine}:${limit.level}:${limit.title}` : "";
   const fail = (cause: unknown) => setError(errorText(cause));
+  const computers = computerOptions?.computers ?? [];
+  const usableComputers = computers.filter((item) => item.online && item.engines.length);
+  const currentComputer = computerOptions?.current ?? draftTarget;
+  const showComputers = usableComputers.length > 1 || Boolean(currentComputer && usableComputers.length && !usableComputers.some(item => item.id === currentComputer));
+  async function applyComputer(id: string) {
+    if (changingComputer || busy || waiting || submitting.current) return;
+    if (!selectedId && id === "auto") { setDraftComputer(undefined); return; }
+    const target = usableComputers.find((item) => item.id === id);
+    if (!target) return;
+    if (!selectedId) { setDraftComputer({ scope: draftScope, id: target.id }); return; }
+    setChangingComputer(true);
+    setError("");
+    try { await selectComputer({ key: dashboardKey, conversationId: selectedId, runnerId: target.id }); }
+    catch (cause) { fail(cause); }
+    finally { setChangingComputer(false); }
+  }
   /** A note made from this chat: one reply, or with no message the whole chat; said with a way to open it. */
   const saveAsNote = async (messageId?: string) => {
     if (!selectedId) return;
@@ -596,7 +639,7 @@ export function ChatScreen() {
     const message = citedMessage(citations, text);
     if (!citations.length && message.startsWith("/") && files.length === 0 && await runCommand(message)) return;
     // Sent while a reply is running, the message joins that reply (it steers it).
-    if ((!message && files.length === 0) || busy || uploading || submitting.current) return;
+    if ((!message && files.length === 0) || busy || changingComputer || uploading || submitting.current) return;
     const submission = { id: selectedId, scope: draftScope, controller: new AbortController() };
     submitting.current = submission;
     const fresh = !selectedId;
@@ -604,29 +647,39 @@ export function ChatScreen() {
     const sending = files;
     const scope = draftScope;
     const storageKey = `perry.prompt.${paramId ?? (inProject ? `project.${inProject}` : "new")}`;
-    const signature = JSON.stringify([message, mode, sending.map(file => [file.name, file.size, file.lastModified])]);
+    const signature = JSON.stringify([message, mode, sending.map(file => [file.name, file.size, file.lastModified]), draftTarget]);
     const previous = retrySend.current.get(scope);
     const retry = previous?.signature === signature && previous.files.every((file, index) => file.deref() === sending[index]) ? previous.args : null;
     if (retry) id = retry.id;
     const requestId = retry?.requestId ?? randomUUID();
     let cleared = false;
     const uploaded: PendingAttachment[] = [];
+    const optimisticFiles = sending.map(file => ({ url: URL.createObjectURL(file), fileName: file.name, contentType: file.type || "application/octet-stream" }));
     setBusy(true);
     setDraft(""); draftControl.current?.writeCitations([]); setFiles([]); setError(""); setNotice("");
     cleared = true;
+    setPending(items => [...items, {
+      id, scope, requestId, correlated: true, text: message, attachments: optimisticFiles,
+      baselineCount: fresh ? 0 : messages.filter(item => item.role === "user" && item.text === message).length,
+      duringReply: !fresh && replying, ...(mode === "queue" ? { queued: true } : {}),
+      delivery: !retry && sending.length ? { stage: "uploading", upload: { index: 1, total: sending.length } } : { stage: "sending" },
+    }]);
     try {
-      const messageKey = sending.length ? requestId : undefined;
+      const messageKey = requestId;
       if (!id) {
         if (!newChatRequest.current.has(scope)) newChatRequest.current.set(scope, randomUUID());
         if (newChatRequest.current.size > 8) newChatRequest.current.delete(newChatRequest.current.keys().next().value!);
         id = await createChat({ key: dashboardKey, requestId: newChatRequest.current.get(scope), ...(newIn ? { projectId: newIn.id } : {}) });
         submission.id = id;
       }
+      setPending(items => items.map(item => item.requestId === requestId ? { ...item, id } : item));
+      submission.controller.signal.throwIfAborted();
       for (const [index, file] of (retry ? [] : sending).entries()) {
         setUploading({ index: index + 1, total: sending.length });
+        setPending(items => items.map(item => item.requestId === requestId ? { ...item, delivery: { stage: "uploading", upload: { index: index + 1, total: sending.length } } } : item));
         const contentType = file.type || "application/octet-stream";
         const attachmentId = await registerAttachment({ key: dashboardKey, conversationId: id, messageKey: messageKey!, ...await store(file, `${requestId}-${index}`, submission.controller.signal), fileName: file.name, contentType, size: file.size });
-        uploaded.push({ id: attachmentId, url: URL.createObjectURL(file), fileName: file.name, contentType });
+        uploaded.push({ id: attachmentId, ...optimisticFiles[index], fileName: file.name, contentType });
       }
       setUploading(null);
       submission.controller.signal.throwIfAborted();
@@ -634,17 +687,15 @@ export function ChatScreen() {
         ? (await backendClient.call<NonNullable<typeof chat>>(api.dashboard.getChat, { key: dashboardKey, id }, { signal: submission.controller.signal })).value
         : null;
       submission.controller.signal.throwIfAborted();
-      const entry: Pending = {
-        id, requestId, text: message, attachments: uploaded,
-        baselineCount: fresh ? 0 : messages.filter((item) => item.role === "user" && item.text === message).length,
+      setPending(items => items.map(item => item.requestId !== requestId ? item : { ...item,
         duringReply: !fresh && (current ? current.isRunning && !current.waiting : replying), ...(mode === "queue" ? { queued: true } : {}),
-      };
-      setPending((items) => [...items, entry]);
+        delivery: { stage: "sending" },
+      }));
       // A new chat takes what was picked before it existed; an existing one already has its own.
       const args = retry ?? {
         key: dashboardKey, id, text: message, attachmentIds: uploaded.map((item) => item.id), messageKey, mode,
         requestId,
-        ...(fresh ? { model, engine, effort: pickedEffort ?? "", access: draftAccess } : {}),
+        ...(fresh ? { model, engine, effort: pickedEffort ?? "", access: draftAccess, ...(draftTarget ? { runnerId: draftTarget } : {}) } : {}),
       };
       retrySend.current.set(scope, { signature, args, files: sending.map(file => new WeakRef(file)) });
       if (retrySend.current.size > 8) retrySend.current.delete(retrySend.current.keys().next().value!);
@@ -658,16 +709,20 @@ export function ChatScreen() {
       }
       retrySend.current.delete(scope);
       newChatRequest.current.delete(scope);
+      if (draftControl.current?.storageKey !== storageKey) setPending(items => items.filter(item => item.requestId !== requestId));
       // Changing the draft's storage key before a failed upload restores it would erase it.
       if (!paramId && window.location.pathname === "/chat" && new URL(window.location.href).searchParams.get("project") === inProject) router.replace(`/chat/${id}`);
       // A send already crossing the network must acknowledge before Stop can cover it.
       if (submission.controller.signal.reason === "stop") await stopChat({ key: dashboardKey, id }).catch(fail);
       // Full access is chosen for a chat, never carried into the next new one.
-      if (fresh && draftControl.current?.storageKey === storageKey) setDraftAccess(undefined);
+      if (fresh && draftControl.current?.storageKey === storageKey) {
+        setDraftAccess(undefined);
+        setDraftComputer(undefined);
+      }
     } catch (cause) {
       setUploading(null);
       setPending((items) => items.filter((item) => item.requestId !== requestId));
-      for (const attachment of uploaded) URL.revokeObjectURL(attachment.url);
+      for (const attachment of optimisticFiles) URL.revokeObjectURL(attachment.url);
       if (cleared) {
         setFiles(items => [...sending, ...items]);
         if (draftControl.current?.storageKey === storageKey) {
@@ -699,7 +754,7 @@ export function ChatScreen() {
     setBusy(true); setError("");
     // The copy being replaced is removed before the new one is listed, so it is not part of the baseline.
     const entry: Pending = {
-      id: selectedId, requestId: randomUUID(), text: shown, attachments: source?.attachments ?? [], duringReply: false,
+      id: selectedId, scope: draftScope, requestId: randomUUID(), text: shown, attachments: source?.attachments ?? [], duringReply: false, delivery: { stage: "sending" },
       baselineCount: messages.filter((message) => message.role === "user" && message.text === shown).length - (source?.text === shown ? 1 : 0),
     };
     try {
@@ -799,12 +854,20 @@ export function ChatScreen() {
     }
     return { last, prompt };
   }, [messages]);
-  const loading = Boolean(selectedId) && messageStatus === "LoadingFirstPage";
-  const missing = Boolean(selectedId) && chat === null;
+  const loading = Boolean(selectedId) && (chat === undefined || messageStatus === "LoadingFirstPage");
+  const detailsUnavailable = agentQuery.unavailable || limitQuery.unavailable || runQuery.unavailable || answerQuery.unavailable
+    || computerQuery.unavailable || modelQuery.unavailable || fileQuery.unavailable;
   const title = summary?.title ?? (selectedId ? chat?.title ?? "" : "New chat");
   // A Telegram or WhatsApp chat: written in here too, but what is on the phone cannot be taken back.
   const app = chat && chat.channel !== "web" ? APPS[chat.channel] : null;
   const project = selectedId ? chat?.project : newIn ? { id: newIn.id, name: newIn.name } : undefined;
+
+  if (selectedId && chat === null) return <>
+    <TopBar />
+    <EmptyState mascot title="This chat isn't here" action={<Button size="sm" nativeButton={false} render={<Link href="/chat" />}>New chat</Button>}>
+      It may have been deleted or may still be syncing to this computer.
+    </EmptyState>
+  </>;
 
   return (
     <div className="relative flex h-dvh min-h-0 overflow-hidden">
@@ -822,7 +885,7 @@ export function ChatScreen() {
         }} />}
 
       <TopBar actions={<>
-        {!chat?.contact && <ChatPanelToggle panel={panel} />}
+        {(!selectedId || ownerChatReady) && <ChatPanelToggle panel={panel} />}
         {selectedId && summary ? (
         <ChatMenu
           pinned={summary.pinned}
@@ -859,6 +922,7 @@ export function ChatScreen() {
       <div className={cn("flex min-h-0 flex-1 flex-col", !selectedId && "justify-center-safe overflow-y-auto")}>
       <div ref={scroller} onScroll={onScroll} className={cn("relative min-h-0", selectedId ? "flex-1 overflow-y-auto" : "shrink-0")} id="content" tabIndex={-1}>
         <div className={cn("mx-auto flex w-full max-w-3xl flex-col px-4 sm:px-6", selectedId && "min-h-full")}>
+          {detailsUnavailable && <p className="mt-4 text-sm text-muted-foreground" role="status">Some chat details are temporarily unavailable.</p>}
           {selectedId && here.length > 0 && <Alert variant="quiet" className="mt-4" role="status">
             <AlertTitle>{here.length} {here.length === 1 ? "action needs" : "actions need"} your review</AlertTitle>
             <AlertDescription>Check the requested changes before allowing them.</AlertDescription>
@@ -874,7 +938,11 @@ export function ChatScreen() {
             </Alert>
           )}
 
-          {!selectedId ? (
+          {!selectedId ? shownPending.length > 0 ? (
+            <div className="flex flex-col gap-4 py-6">
+              {shownPending.filter(item => !item.queued).map(item => <PendingRow key={item.requestId} text={item.text} attachments={item.attachments} skills={skillNames} delivery={item.delivery} />)}
+            </div>
+          ) : (
             <div className="flex flex-col items-center gap-2 py-6 text-center">
               <p className="text-sm text-muted-foreground">{greeting(status?.displayName)}</p>
               <h2 className="text-2xl font-semibold tracking-tight text-balance">{project ? `What should we work on in ${project.name}?` : "What would you like to get done?"}</h2>
@@ -888,11 +956,6 @@ export function ChatScreen() {
                   <Skeleton className="ml-auto h-10 w-1/2 rounded-3xl" />
                   <div className="space-y-2"><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-11/12" /><Skeleton className="h-4 w-2/3" /></div>
                 </div>
-              )}
-              {missing && (
-                <EmptyState mascot title="This chat isn't here" action={<Button size="sm" nativeButton={false} render={<Link href="/chat" />}>New chat</Button>}>
-                  It may have been deleted.
-                </EmptyState>
               )}
               {messageStatus === "CanLoadMore" && (
                 <div className="flex justify-center">
@@ -910,7 +973,7 @@ export function ChatScreen() {
                   {here.map((approval) => <LiveApproval key={approval.id} approval={approval} />)}
                 </Fragment>;
                 if ("artifact" in entry) return <InteractiveAnswer key={entry.key} artifact={entry.artifact} />;
-                if ("pending" in entry) return <PendingRow key={entry.key} text={entry.pending.text} attachments={entry.pending.attachments} skills={skillNames} />;
+                if ("pending" in entry) return <PendingRow key={entry.key} text={entry.pending.text} attachments={entry.pending.attachments} skills={skillNames} delivery={entry.pending.delivery} />;
                 const { message } = entry;
                 return <Fragment key={entry.key}>
                 <MessageRow
@@ -958,7 +1021,7 @@ export function ChatScreen() {
       </div>
 
       <div className="relative shrink-0 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-6">
-        {selectedId && <NativeQuestions conversationId={selectedId} />}
+        {selectedId && ownerChatReady && <NativeQuestions conversationId={selectedId} />}
         {!atBottom && selectedId && (
           <div className="pointer-events-none absolute inset-x-0 -top-12 flex justify-center">
             <Button variant="outline" size="sm" className="pointer-events-auto rounded-full bg-background shadow-md" onClick={jumpToLatest}>
@@ -1050,7 +1113,7 @@ export function ChatScreen() {
             editingQueued={queueEdit ? { onCancel: endQueueEdit } : undefined}
             onStop={selectedId ? stop : undefined}
             waiting={waiting || Boolean(uploading)}
-            busy={busy || Boolean(selectedId && chat === undefined)}
+            busy={busy || changingComputer || Boolean(selectedId && chat === undefined)}
             uploading={uploading}
             files={files}
             onAddFiles={addFiles}
@@ -1061,6 +1124,12 @@ export function ChatScreen() {
             pickers={{
               models, model: engine && model ? modelKey(engine, model) : undefined, onModel: applyModel, modelInfo, effort, onEffort: applyEffort, access, onAccess: applyAccess,
               accessDisabled: selectedId ? chat === undefined : defaultAccess === undefined,
+              computer: showComputers ? {
+                items: [...(!selectedId ? [{ id: "auto", name: "Automatic" }] : []), ...computers.map(item => ({ id: item.id, name: item.name, unavailable: !item.online ? "Offline" : item.engines.length ? undefined : "Engine unavailable" }))],
+                value: currentComputer ?? (!selectedId ? "auto" : undefined),
+                disabled: waiting || busy || changingComputer || Boolean(queueEdit),
+                onChange: (id) => void applyComputer(id),
+              } : undefined,
             }}
             above={<>
               {error && <ComposerNote tone="error" onDismiss={() => setError("")}>{error}</ComposerNote>}
@@ -1106,7 +1175,7 @@ export function ChatScreen() {
       </div>
 
     </div>
-      {!chat?.contact && <ChatPanel panel={panel} conversationId={selectedId} project={project}
+      {(!selectedId || ownerChatReady) && <ChatPanel panel={panel} conversationId={selectedId} project={project}
         details={{ engine, model, effort, access, status: summary?.status, project, context: chat?.context, usage: engineUsage }} />}
       {summary && <RenameDialog chat={renaming ? summary : null} onClose={() => setRenaming(false)} />}
       {summary && <DeleteDialog chat={removing ? summary : null} onClose={() => setRemoving(false)} />}

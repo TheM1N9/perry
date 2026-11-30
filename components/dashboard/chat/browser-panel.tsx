@@ -6,6 +6,7 @@ import { ArrowLeftIcon, ArrowRightIcon, ChevronRightIcon, MoreHorizontalIcon, Gl
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -47,7 +48,9 @@ export function BrowserPanel({ conversationId, onClose }: { conversationId: stri
   const currentTab = state?.tabs.find((item) => item.id === state.identity?.tabId);
   const paused = state?.state === "paused";
   const activeIdentity = state?.identity;
+  const runningChrome = state?.source === "chrome" && !!activeIdentity;
   const [importOpen, setImportOpen] = useState(false);
+  const [chromeOpen, setChromeOpen] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     requests.current = controller;
@@ -162,13 +165,13 @@ export function BrowserPanel({ conversationId, onClose }: { conversationId: stri
   const status = connection !== "Connected" ? { text: connection === "Connecting" ? "Connecting…" : `${connection}…`, tone: "bg-muted-foreground/50" }
     : paused ? { text: "You're in control", tone: "bg-warning" }
     : state?.verification ? { text: state.verification.state === "checking" ? "Checking browser" : "Site verification", tone: "bg-warning" }
-    : state?.state === "live" ? { text: "Perry is browsing", tone: "bg-success motion-safe:animate-pulse" }
+    : state?.state === "live" ? { text: "Perry has control", tone: "bg-success" }
     : { text: "Not open", tone: "bg-muted-foreground/40" };
 
   return <section ref={sectionRef} className="flex h-full min-h-0 flex-col text-sm" aria-label="Live browser" data-browser-state={state?.state ?? "loading"} data-browser-revision={state?.identity?.revision}>
     <div className="flex shrink-0 items-center gap-2 px-3 py-2">
       <span className={`size-2 shrink-0 rounded-full ${status.tone}`} aria-hidden />
-      <span role="status" className="mr-auto min-w-0 truncate text-xs font-medium text-muted-foreground">{state?.nativeWindow && open ? "Desktop · " : state?.source === "chrome" ? "Chrome · " : ""}{status.text}{state?.loading ? " · Loading" : ""}</span>
+      <span role="status" className="mr-auto min-w-0 truncate text-xs font-medium text-muted-foreground">{state?.source === "chrome" ? "Chrome · " : state?.nativeWindow && open ? "Desktop · " : ""}{status.text}{state?.loading ? " · Loading" : ""}</span>
       {open && (paused ? <Button size="sm" onClick={() => activeIdentity && void act({ action: "resume", identity: activeIdentity })}><PlayIcon />Resume Perry</Button>
         : <Button size="sm" variant="outline" onClick={() => { setFrame(null); void act({ action: "takeover" }); }}><PauseIcon />Pause & take over</Button>)}
       <DropdownMenu>
@@ -180,7 +183,7 @@ export function BrowserPanel({ conversationId, onClose }: { conversationId: stri
             <DropdownMenuItem disabled={!paused} onClick={() => void act({ action: "viewport", identity: activeIdentity, width: 1280, height: 900 })}>Desktop viewport (1280 × 900)</DropdownMenuItem>
             <DropdownMenuItem disabled={!paused} onClick={() => void act({ action: "viewport", identity: activeIdentity, width: 390, height: 844 })}>Phone viewport (390 × 844)</DropdownMenuItem>
           </>}
-          {state?.importEnabled && <DropdownMenuItem onClick={() => setImportOpen(true)}>Import from browser</DropdownMenuItem>}
+          {state?.importEnabled && !runningChrome && <DropdownMenuItem onClick={() => setImportOpen(true)}>Import from browser</DropdownMenuItem>}
           <DropdownMenuItem onClick={() => void openSettings()}>Profiles & connections</DropdownMenuItem>
           {open && <DropdownMenuItem disabled={!paused} onClick={() => activeIdentity && void act({ action: "close", identity: activeIdentity })}>{state?.source === "chrome" ? "Disconnect Chrome" : "Close browser"}</DropdownMenuItem>}
           {onClose && <DropdownMenuItem onClick={onClose}>Return to chat</DropdownMenuItem>}
@@ -207,8 +210,9 @@ export function BrowserPanel({ conversationId, onClose }: { conversationId: stri
       </form>
     </div>}
     {connectionError && !error && <p role="status" className="border-b p-3 text-muted-foreground">{connectionError}</p>}
-    {error && <p role="alert" className="border-b p-3 text-destructive">{error}</p>}
+    {error && !chromeOpen && <p role="alert" className="border-b p-3 text-destructive">{error}</p>}
     {state?.error && <p role="alert" className="border-b p-3 text-destructive">{state.error}</p>}
+    {runningChrome && <p className="border-b bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground"><span className="font-medium text-foreground">Running Chrome.</span> Perry uses only tabs created for this chat. Downloads stay in Chrome’s normal Downloads folder.</p>}
     {state?.verification && <p role="status" className="border-b bg-warning/5 p-3 text-muted-foreground">{paused ? "Complete the site's verification in the page below, then Resume Perry." : state.verification.message}</p>}
     <div className="min-h-0 flex-1 overflow-auto">
       {!open && state ? <div className="flex flex-col items-center px-6 py-14 text-center" data-browser-empty>
@@ -217,6 +221,7 @@ export function BrowserPanel({ conversationId, onClose }: { conversationId: stri
         <p className="mt-1 max-w-64 text-xs leading-relaxed text-muted-foreground">Sign in once and reuse your browser profile across chats. Watch Perry work, or take over to browse yourself.</p>
         <Button size="sm" className="mt-4" disabled={busy} onClick={() => void run(() => act({ action: "start" }))}>{busy ? "Opening…" : "Open browser"}</Button>
         {state.importEnabled && <Button size="sm" variant="ghost" className="mt-2" disabled={busy} onClick={() => void run(() => act({ action: "start", nativeWindow: false }))}>Open in panel only</Button>}
+        {state.importEnabled && <Button size="sm" variant="ghost" className="mt-1 min-h-11 sm:min-h-10" disabled={busy} onClick={() => { setError(""); setChromeOpen(true); }}>Use running Chrome</Button>}
       </div> : visibleFrame && state ? <BrowserPage key={JSON.stringify(state.identity)} image={visibleFrame.image} imageRef={imageRef} title={currentTab?.title || "Browser"} paused={paused} viewport={state.viewport} onInput={manual} />
         : <div className="grid w-full place-items-center bg-muted/40 text-xs text-muted-foreground" style={{ aspectRatio: `${state?.viewport.width ?? 1280}/${state?.viewport.height ?? 900}` }}><p className="flex items-center gap-2"><Spinner />{connection !== "Connected" ? `${connection}...` : "Loading page..."}</p></div>}
       {paused && <Collapsible className="px-3 py-1">
@@ -230,11 +235,21 @@ export function BrowserPanel({ conversationId, onClose }: { conversationId: stri
       {state?.upload && paused && <label className="block border-t p-3">Choose a file for this page<Input type="file" className="mt-2 block max-w-full" onChange={(event) => { const file = event.target.files?.[0]; const identity = state.identity; if (!file || !identity) return; void run(async () => { const response = await fetch("/api/browser/upload", { method: "POST", headers: { "x-perry-key": dashboardKey, "x-perry-chat": conversationId, "x-browser-identity": JSON.stringify(identity), "x-file-name": encodeURIComponent(file.name) }, body: file }); const result: unknown = await response.json(); if (!response.ok) throw new Error(z.object({ error: z.string() }).parse(result).error); apply(browserState.parse(result)); }); }} /></label>}
       {!!state?.downloads.length && <div className="border-t p-3"><p className="font-medium">Downloads</p>{state.downloads.map((download) => <p key={download.id} className="break-words">{download.name} · {download.state === "completed" ? "Saved to this chat’s Files" : download.state}</p>)}</div>}
       {settings && <div className="space-y-3 border-t p-3">
-        <BrowserProfiles call={call} changed={value => apply(browserState.parse(value))} />
+        {!runningChrome && <BrowserProfiles call={call} changed={value => apply(browserState.parse(value))} />}
         <div className="flex items-center justify-between"><p className="font-medium">Connections</p><Button size="icon-sm" variant="ghost" aria-label="Close connections" onClick={() => setSettings(false)}><XIcon /></Button></div>
         {state?.identity && <label className="flex items-center gap-2 text-xs"><Checkbox checked={state.private} disabled={!paused} onCheckedChange={(checked) => activeIdentity && void act({ action: "privacy", identity: activeIdentity, private: checked })} /><span>Hide agent screenshots<InfoTip>Perry can still read page text after you resume.</InfoTip></span></label>}
         {!state?.importEnabled ? <p className="text-xs text-muted-foreground">Open Perry locally to connect your browser.</p> : <>
-          <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>Import from browser</Button>
+          {!runningChrome && <Button size="sm" variant="outline" onClick={() => setImportOpen(true)}>Import from browser</Button>}
+          <div className="space-y-2 rounded-lg border p-3">
+            <p className="text-xs font-medium">Use running Chrome</p>
+            {runningChrome ? <>
+              <p className="text-xs leading-relaxed text-muted-foreground">Your signed-in accounts are available in this chat’s Chrome tabs. Disconnecting leaves Chrome and its tabs open.</p>
+              <Button size="sm" variant="outline" className="min-h-11 sm:min-h-10" disabled={!paused || busy} onClick={() => activeIdentity && void run(() => act({ action: "close", identity: activeIdentity }))}>Disconnect Chrome</Button>
+            </> : <>
+              <p className="text-xs leading-relaxed text-muted-foreground">Use your signed-in accounts in separate Chrome tabs.</p>
+              <Button size="sm" variant="outline" className="min-h-11 sm:min-h-10" disabled={busy} onClick={() => { setError(""); setChromeOpen(true); }}>Use running Chrome</Button>
+            </>}
+          </div>
           {profiles.length > 0 && state?.source !== "chrome" && <Collapsible>
           <CollapsibleTrigger render={<Button size="sm" variant="ghost" className="group -ml-2" />}><ChevronRightIcon className="group-data-panel-open:rotate-90" />Import from Firefox</CollapsibleTrigger>
           <CollapsibleContent className="space-y-3 pt-2">
@@ -256,6 +271,27 @@ export function BrowserPanel({ conversationId, onClose }: { conversationId: stri
         {!!sessions.length && state?.source !== "chrome" && <><p className="font-medium">Imported sites</p>{sessions.map((item) => <div key={item.site} className="flex items-center justify-between gap-2"><p className="truncate text-xs">{item.site}</p><Button size="sm" variant="outline" disabled={!paused || busy} onClick={() => activeIdentity && void run(async () => { await call({ action: "removeSession", identity: activeIdentity, site: item.site }); setSessions((items) => items.filter((entry) => entry.site !== item.site)); })}>Remove</Button></div>)}</>}
       </div>}
     </div>
+    <Dialog open={chromeOpen} onOpenChange={setChromeOpen}>
+      <DialogContent data-browser-chrome-setup className="[&>[data-slot=dialog-close]]:min-h-11 [&>[data-slot=dialog-close]]:min-w-11">
+        <DialogHeader className="pr-12">
+          <DialogTitle>Use running Chrome</DialogTitle>
+          <DialogDescription>Perry creates separate tabs in your signed-in browser, without importing your profile.</DialogDescription>
+        </DialogHeader>
+        <ol className="list-decimal space-y-3 pl-5 text-sm leading-relaxed">
+          <li>In Chrome 144 or newer, open <code className="break-all text-xs">chrome://inspect/#remote-debugging</code> and enable remote debugging.</li>
+          <li>Connect below and allow Chrome’s connection prompt.</li>
+        </ol>
+        <p className="text-xs leading-relaxed text-muted-foreground">Downloads stay in Chrome, outside Perry’s Files. Disconnecting leaves Chrome and its tabs open.</p>
+        {open && <p className="text-sm text-muted-foreground">Close Perry’s browser before connecting Chrome.</p>}
+        {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
+        <DialogFooter>
+          <Button className="min-h-11 sm:min-h-10" disabled={busy || open || !state?.importEnabled} onClick={() => void run(async () => {
+            const next = browserState.parse(await call({ action: "connectChrome" }, requests.current?.signal));
+            apply(next); setChromeOpen(false);
+          })}>{busy ? "Connecting…" : "Connect Chrome"}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
     <BrowserImportDialog open={importOpen} onOpenChange={setImportOpen} state={state} call={call} apply={apply} />
   </section>;
 }

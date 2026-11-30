@@ -20,12 +20,13 @@ export const append = mutation({
 
 /** Subscribe separately from getChat; no body dependency is added to chat metadata. */
 export const getChatStream = query({
-  args: { key: v.string(), id: v.id("conversations") },
+  args: { key: v.string(), id: v.string() },
   handler: async (ctx, args): Promise<string | null> => {
     assertDashboardKey(args.key);
-    if (!await ctx.db.get(args.id)) throw new Error("Chat not found.");
+    const id = ctx.db.normalizeId("conversations", args.id);
+    if (!id || !await ctx.db.get(id)) return null;
     const turn = await ctx.db.query("codexTurns")
-      .withIndex("by_conversation_status", (q) => q.eq("conversationId", args.id).eq("status", "running")).first();
+      .withIndex("by_conversation_status", (q) => q.eq("conversationId", id).eq("status", "running")).first();
     if (!turn || turn.flush || turn.checkpoint || turn.kind === "compact") return null;
     const body = await streamBody(ctx, turn);
     if (body?.trim() && REACTION_ONLY.startsWith(body.trim())) return null;

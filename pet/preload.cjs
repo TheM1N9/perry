@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld("perryPet", {
   },
   idleSeconds: () => ipcRenderer.invoke("pet:idle"),
   openDashboard: (path) => ipcRenderer.send("pet:open", typeof path === "string" ? path : "/"),
+  reportRenderError: () => ipcRenderer.send("pet:render-error"),
   // Talking to him: the hotkey, which keys it is on and moving it; its start, stop and cancel; what the page recorded, as text; how the model's first download goes.
   hotkey: () => ipcRenderer.invoke("pet:hotkey"),
   setHotkey: (accelerator) => ipcRenderer.invoke("pet:set-hotkey", String(accelerator)),

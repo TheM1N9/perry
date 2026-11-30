@@ -61,7 +61,7 @@ const MIC_QUIET_MS = 3 * 60_000;
  * each change: { phase: "off" | "starting" | "listening" | "stopping", id, title,
  * startedAt, mic, system, behindMs, droppedMs, progress, error }.
  */
-export function listener({ here, models, call, tell }) {
+export function listener({ here, models, call, tell, onError }) {
   let current = null;
   let otherCall = null;
   /** Why the last one ended early, until the next begins. */
@@ -89,6 +89,8 @@ export function listener({ here, models, call, tell }) {
       allowLoadingUnsignedLibraries: true,
     });
     worker.on("message", (message) => onWorker(session, message));
+    // Electron emits exit after this event. The existing exit handler owns recovery.
+    worker.once("error", () => onError?.("Pet transcription worker exited"));
     worker.on("exit", () => {
       if (session.worker !== worker) return;
       session.worker = null;

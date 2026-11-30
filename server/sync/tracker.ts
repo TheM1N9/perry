@@ -23,7 +23,6 @@ export class Tracker {
   synced = false;
   readonly device: string;
   readonly clock: Clock;
-  private seq = 0;
 
   constructor(private readonly sql: DatabaseSync) {
     sql.exec(`CREATE TABLE IF NOT EXISTS _sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
@@ -37,14 +36,28 @@ export class Tracker {
     this.clock = new Clock(device);
     this.enabled = this.state("enabled") === "1";
     this.synced = this.enabled || this.state("synced") === "1";
+    this.repairSequences();
     this.reload();
   }
 
-  /** Where the counters stand, read again after the tables were replaced (joining). */
+  /** Where the clock stands, read again after the tables were replaced (joining). */
   reload() {
-    this.seq = (this.sql.prepare("SELECT MAX(seq) AS seq FROM _sync_meta").get() as { seq: number | null }).seq ?? 0;
-    this.clock.observe((this.sql.prepare("SELECT MAX(at) AS at FROM _sync_meta").get() as { at: string | null }).at ?? undefined);
+    this.observeLatestClock();
     this.clock.observe(this.state("clock") ?? undefined);
+  }
+
+  private observeLatestClock() {
+    this.clock.observe((this.sql.prepare("SELECT MAX(at) AS at FROM _sync_meta").get() as { at: string | null }).at ?? undefined);
+  }
+
+  /** Older writers could reuse a sequence. Requeue the state above existing cursors when a collision is found. */
+  private repairSequences() {
+    if (!this.sql.prepare("SELECT 1 FROM _sync_meta GROUP BY seq HAVING count(*) > 1 LIMIT 1").get()) return;
+    this.sql.exec(`WITH ordered AS MATERIALIZED (
+      SELECT id, (SELECT max(seq) FROM _sync_meta) + row_number() OVER (ORDER BY seq, id) AS next
+      FROM _sync_meta
+      WHERE EXISTS (SELECT 1 FROM _sync_meta GROUP BY seq HAVING count(*) > 1 LIMIT 1)
+    ) UPDATE _sync_meta SET seq = ordered.next FROM ordered WHERE _sync_meta.id = ordered.id`);
   }
 
   /** The clock as far as it has gone, kept before the sync state is cleared (joining, leaving), so it never goes back. */
@@ -74,9 +87,11 @@ export class Tracker {
   /** `at` is the newest clock this document's state has held: it never goes down, even when an older delete wins. */
   write(id: string, tbl: string, meta: Meta, via: string | null) {
     const at = maxClock(meta.lifeAt, meta.resetAt, ...Object.values(meta.clocks));
-    this.sql.prepare(`INSERT INTO _sync_meta (id, tbl, seq, alive, lifeAt, resetAt, clocks, via, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    // Allocate the sequence inside the write so every connection sees the same ordering.
+    this.sql.prepare(`INSERT INTO _sync_meta (id, tbl, seq, alive, lifeAt, resetAt, clocks, via, at)
+      VALUES (?, ?, (SELECT coalesce(max(seq), 0) + 1 FROM _sync_meta), ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET tbl = excluded.tbl, seq = excluded.seq, alive = excluded.alive, lifeAt = excluded.lifeAt, resetAt = excluded.resetAt, clocks = excluded.clocks, via = excluded.via, at = max(at, excluded.at)`)
-      .run(id, tbl, ++this.seq, meta.alive ? 1 : 0, meta.lifeAt, meta.resetAt, JSON.stringify(meta.clocks), via, at);
+      .run(id, tbl, meta.alive ? 1 : 0, meta.lifeAt, meta.resetAt, JSON.stringify(meta.clocks), via, at);
   }
 
   /**
@@ -86,6 +101,7 @@ export class Tracker {
    */
   record(kind: "insert" | "replace" | "patch" | "delete", table: string, id: string, fields: string[], all: string[] = fields) {
     if (!this.tracks(table)) return;
+    this.observeLatestClock();
     const now = this.clock.now();
     const current = this.meta(id);
     let meta: Meta;
@@ -150,6 +166,6 @@ export class Tracker {
 
   /** The newest change number; what a cursor reaches when nothing more is waiting. */
   latest(): number {
-    return this.seq;
+    return (this.sql.prepare("SELECT coalesce(max(seq), 0) AS seq FROM _sync_meta").get() as { seq: number }).seq;
   }
 }

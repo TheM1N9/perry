@@ -220,7 +220,7 @@ function Rows({ items }: { items: LibraryItem[] }) {
 export function LibraryItemScreen() {
   const { dashboardKey } = useSession();
   const params = useParams<{ id: string }>()!;
-  const id = decodeURIComponent(params.id);
+  const id = params.id;
   const item = useQuery(api.library.get, { key: dashboardKey, id });
   useEffect(() => { if (item) document.title = `${item.name} · Perry`; }, [item?.name]);
   if (item === undefined) return <Page title="Library"><ListSkeleton rows={4} /></Page>;

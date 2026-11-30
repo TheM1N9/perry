@@ -1,8 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { parseEnv } from "node:util";
 import { commitCredentialKey, credentialKeyConfigured, rekeyCredentialMarker, stageCredentialKey } from "../credential-encryption";
 import { HOME, readRunnerConfig } from "../../runner/home";
 import type { Runtime } from "../runtime";
@@ -14,7 +15,8 @@ import { joinHome, LOCAL_TABLES, localPathsOf, mapLocalPaths, MIRROR_LIMIT, MIRR
 import { keyFrom, newSecret, open, openBytes, seal, sealBytes, SealError } from "./crypto";
 
 /**
- * Two-way sync between the owner's computers (docs/multi-device-sync.md).
+ * Two-way sync between the owner's computers (docs/multi-device-sync.md;
+ * every case it must hold is in artifacts/multi-device-sync/failure-cases.md).
  *
  * Each computer keeps all of Perry's data and works on its own. A computer that
  * joined another holds a connection to it: one request at a time that sends
@@ -68,6 +70,7 @@ type Hello = { device: string; name: string; platform: string; home: string; sch
 type Hashes = Record<string, string>;
 type ExchangeRequest = Hello & { since: number; push: WireRow[]; pushUpTo: number; wait: boolean; hashes?: Hashes };
 type ExchangeReply = { at: number; received: number; schema: string; home: string; name: string; rows: WireRow[]; upTo: number; more: boolean; applied: number; hashes?: Hashes; error?: "version" | "clock" };
+type DialLoop = { stop: AbortController; exchange: { abort: AbortController; idle: boolean } | null };
 
 export class Removed extends Error { override name = "Removed"; }
 class Unreachable extends Error { override name = "Unreachable"; }
@@ -107,7 +110,8 @@ function readPart(path: string, start: number, length: number): Buffer {
 export class SyncEngine implements SyncControl {
   readonly device: string;
   private readonly peers = new Map<string, Peer>();
-  private readonly loops = new Map<string, { stop: AbortController; poll: AbortController | null }>();
+  private readonly loops = new Map<string, DialLoop>();
+  private readonly shutdown = new AbortController();
   private readonly reported = new Map<string, { key: string; at: number }>();
   private acting = false;
   private settleAt = 0;
@@ -120,9 +124,11 @@ export class SyncEngine implements SyncControl {
   private schemaHash: string;
   private noticeText: string | null = null;
   private joining = false;
+  private clearedSetupCredentialKey = false;
   private onChange = (tables: string[]) => this.localChange(tables);
   private roleListeners = new Set<() => void>();
   private nudgeTimer: ReturnType<typeof setTimeout> | null = null;
+  private settleTimer: ReturnType<typeof setTimeout> | null = null;
   private putting = 0;
   private readonly fetching = new Map<string, Promise<string | null>>();
   private readonly hashes = new Map<string, { size: number; mtime: number; hash: string }>();
@@ -163,6 +169,7 @@ export class SyncEngine implements SyncControl {
     // Removed by another computer before it last stopped: it stays removed (failure-cases.md, 40).
     if (this.runtime.sync.enabled && !await this.prepareHere(false)) await this.removedHere("Another of your computers removed this one from sync.");
     await this.evaluateRole();
+    if (this.stopped) return;
     this.timers.push(setInterval(() => void this.evaluateRole(), ROLE_MS));
     this.timers.push(setInterval(() => void this.heartbeat(), HEARTBEAT_MS));
     for (const peer of this.peers.values()) if (peer.dials) this.dial(peer);
@@ -170,11 +177,13 @@ export class SyncEngine implements SyncControl {
 
   async stop() {
     this.stopped = true;
+    this.shutdown.abort();
     for (const timer of this.timers) clearInterval(timer);
     this.timers = [];
     if (this.nudgeTimer) clearTimeout(this.nudgeTimer);
+    if (this.settleTimer) clearTimeout(this.settleTimer);
     this.runtime.events.off("change", this.onChange);
-    for (const loop of this.loops.values()) { loop.stop.abort(); loop.poll?.abort(); }
+    for (const loop of this.loops.values()) loop.stop.abort();
     this.loops.clear();
   }
 
@@ -264,6 +273,7 @@ export class SyncEngine implements SyncControl {
       console.error(`[perry] sync: could not read who is main: ${String(error)}`);
       return;
     }
+    if (this.stopped) return;
     const now = Date.now();
     const live = this.roleState.devices.filter((row) => !row.removedAt);
     const alive = (device: string) => device === this.device || now - this.heard(device) < FAILOVER_MS;
@@ -283,7 +293,11 @@ export class SyncEngine implements SyncControl {
     console.log(`[perry] sync: this computer ${acting ? "acts as main" : "is not main"}`);
     this.roleChanged();
     // Once settled, the duties and the scheduler are told again.
-    if (acting) setTimeout(() => this.roleChanged(), SETTLE_MS + 50).unref?.();
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.settleTimer = acting ? setTimeout(() => {
+      this.settleTimer = null;
+      this.roleChanged();
+    }, SETTLE_MS + 50).unref() : null;
   }
 
   private roleChanged() {
@@ -398,6 +412,7 @@ export class SyncEngine implements SyncControl {
     } catch (error) {
       // The route answers with its status (too big, too slow).
       if (error instanceof RequestLimitError) throw error;
+      if (request.signal.aborted && error === request.signal.reason) return new Response(null, { status: 499 });
       if (error instanceof SealError) return new Response("Could not authenticate this request.", { status: 401 });
       console.error(`[perry] sync: ${op} from ${from} failed: ${String(error)}`);
       return new Response("This computer could not handle that sync request.", { status: 500 });
@@ -498,7 +513,7 @@ export class SyncEngine implements SyncControl {
     let out = await this.runtime.changesFor(message.since, peer.device);
     if (!out.rows.length && message.wait && !out.more) {
       await this.waitForChange(signal, LONG_POLL_MS);
-      if (signal.aborted) return new Response(null, { status: 499 });
+      if (signal.aborted || this.stopped) return new Response(null, { status: 499 });
       out = await this.runtime.changesFor(message.since, peer.device);
     }
     await this.report(peer, "ok");
@@ -506,6 +521,8 @@ export class SyncEngine implements SyncControl {
   }
 
   private waitForChange(signal: AbortSignal, ms: number): Promise<void> {
+    signal = AbortSignal.any([signal, this.shutdown.signal]);
+    if (signal.aborted) return Promise.resolve();
     return new Promise((resolve) => {
       // Only changes another computer gets: this computer's own bookkeeping (its links' states) never wakes a wait.
       const changed = (tables: string[]) => { if (tables.some((table) => !LOCAL_TABLES.has(table))) done(); };
@@ -523,14 +540,33 @@ export class SyncEngine implements SyncControl {
     if (this.runtime.sync.enabled && this.peers.size) throw new ArgumentError("This computer already syncs. Leave its sync group first, in Settings → Computers.");
     // Joining replaces this computer's key file; a key set where Perry starts would override it at the next start.
     const envFile = join(process.cwd(), ".env.local");
-    if (credentialKeyConfigured() || (existsSync(envFile) && /^\s*PERRY_CREDENTIAL_KEY\s*=/m.test(readFileSync(envFile, "utf8")))) {
+    const envText = existsSync(envFile) ? readFileSync(envFile, "utf8") : "";
+    const envKey = parseEnv(envText).PERRY_CREDENTIAL_KEY;
+    const setupLine = /^PERRY_CREDENTIAL_KEY=([a-fA-F0-9]{64})(?:\r?\n|$)/m;
+    const withoutSetupKey = envText.replace(setupLine, "");
+    const keyFile = join(HOME, "credential-key");
+    // Older versions of `perry setup` copied the key to .env.local. The key file and the pre-sync backup keep it.
+    const setupCopy = envText.startsWith("# Perry, local env. Gitignored. Written by `perry setup`.") &&
+      envKey !== undefined && envKey === setupLine.exec(envText)?.[1] &&
+      envKey === process.env.PERRY_CREDENTIAL_KEY && parseEnv(withoutSetupKey).PERRY_CREDENTIAL_KEY === undefined &&
+      existsSync(keyFile) && readFileSync(keyFile, "utf8").trim() === envKey;
+    const mode = process.env.NODE_ENV ?? "production";
+    const otherKey = setupCopy && [`.env.${mode}.local`, `.env.${mode}`, ".env"].some((file) =>
+      existsSync(file) && parseEnv(readFileSync(file, "utf8")).PERRY_CREDENTIAL_KEY !== undefined);
+    if (otherKey || (!setupCopy && ((credentialKeyConfigured() && !this.clearedSetupCredentialKey) || envKey !== undefined))) {
       throw new ArgumentError("PERRY_CREDENTIAL_KEY is set where Perry starts (.env.local or the environment that launches it). Remove it (its key stays in ~/.perry/credential-key) and restart Perry before joining, since joining changes this computer's key.");
     }
+    const invalidCode = () => new ArgumentError("That is not a Perry sync code. Copy the whole code from Settings → Computers on the other computer.");
     const match = /^perry-sync-([A-Za-z0-9_-]+)$/.exec(code);
-    let payload: { v: number; h: string; n: string; a: string[]; s: string };
-    try { payload = JSON.parse(Buffer.from(match![1], "base64url").toString("utf8")); }
-    catch { throw new ArgumentError("That is not a Perry sync code. Copy the whole code from Settings → Computers on the other computer."); }
+    if (!match) throw invalidCode();
+    let payload: { v: number; h: string; n: string; a: string[]; s: string } | null;
+    try { payload = JSON.parse(Buffer.from(match[1], "base64url").toString("utf8")); }
+    catch { throw invalidCode(); }
+    if (!payload || typeof payload.v !== "number") throw invalidCode();
     if (payload.v !== PROTOCOL) throw new ArgumentError("That code is from another version of Perry. Update Perry on both computers.");
+    if (typeof payload.h !== "string" || !/^[0-9a-z]{16}$/.test(payload.h) || typeof payload.n !== "string" ||
+        typeof payload.s !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(payload.s) ||
+        !Array.isArray(payload.a) || !payload.a.every((url) => typeof url === "string" && /^https?:\/\/[^/\s]+$/.test(url))) throw invalidCode();
     if (payload.h === this.device) throw new ArgumentError("That code is this computer's own.");
     this.joining = true;
     try {
@@ -541,7 +577,7 @@ export class SyncEngine implements SyncControl {
       for (const url of payload.a) {
         try {
           const response = await fetch(`${url}/api/sync/join`, { method: "POST", headers: { "x-perry-sync-device": this.device, "content-type": "application/octet-stream" }, body: new Uint8Array(seal(key, this.hello(), `join|${this.device}|${payload.h}`)), signal: AbortSignal.timeout(15_000) });
-          if (!response.ok) { failures.push(`${url}: ${(await response.text()).slice(0, 200)}`); if (response.status === 403) break; continue; }
+          if (!response.ok) { failures.push(`${url}: ${(await response.text()).slice(0, 200)}`); continue; }
           reply = open(key, new Uint8Array(await response.arrayBuffer()), `join-reply|${payload.h}|${this.device}`);
           used = url;
           break;
@@ -552,6 +588,15 @@ export class SyncEngine implements SyncControl {
       if (reply.error === "clock") throw new ArgumentError(`This computer's clock and ${payload.n}'s are more than 30 seconds apart. Turn on automatic time on both.`);
       if (!reply.credentialKey) throw new ArgumentError(`${payload.n} did not send its credential key.`);
       const backup = await this.backupBeforeJoin();
+      if (setupCopy) {
+        if (readFileSync(envFile, "utf8") !== envText) throw new ArgumentError(".env.local changed during pairing. Restart Perry and try a new sync code.");
+        const next = `${envFile}.${randomUUID()}.tmp`;
+        try {
+          writeFileSync(next, withoutSetupKey, { mode: 0o600, flag: "wx", flush: true });
+          renameSync(next, envFile);
+          this.clearedSetupCredentialKey = true;
+        } finally { rmSync(next, { force: true }); }
+      }
       stageCredentialKey(HOME, reply.credentialKey);
       const previousKey = process.env.PERRY_CREDENTIAL_KEY;
       const credentialKey = reply.credentialKey;
@@ -660,12 +705,12 @@ export class SyncEngine implements SyncControl {
     // The owner's address replaces the ones from pairing: those are what stopped working.
     peer.urls = [next];
     await this.persist(peer);
-    this.loops.get(device)?.poll?.abort();
+    this.loops.get(device)?.exchange?.abort.abort();
   }
 
   private async dropPeer(device: string) {
     const loop = this.loops.get(device);
-    loop?.stop.abort(); loop?.poll?.abort();
+    loop?.stop.abort();
     this.loops.delete(device);
     this.reported.delete(device);
     await this.runtime.exclusive(() => {
@@ -683,7 +728,7 @@ export class SyncEngine implements SyncControl {
 
   /** Sync off here: this computer keeps its copy and runs on its own again. */
   private async stopSyncing(notice: string | null) {
-    for (const loop of this.loops.values()) { loop.stop.abort(); loop.poll?.abort(); }
+    for (const loop of this.loops.values()) loop.stop.abort();
     this.loops.clear();
     this.reported.clear();
     await this.runtime.exclusive(() => {
@@ -705,16 +750,15 @@ export class SyncEngine implements SyncControl {
 
   private dial(peer: Peer) {
     if (this.loops.has(peer.device) || this.stopped) return;
-    const loop = { stop: new AbortController(), poll: null as AbortController | null };
+    const loop: DialLoop = { stop: new AbortController(), exchange: null };
     this.loops.set(peer.device, loop);
     void this.run(peer, loop).finally(() => { if (this.loops.get(peer.device) === loop) this.loops.delete(peer.device); });
   }
 
-  private async run(peer: Peer, loop: { stop: AbortController; poll: AbortController | null }) {
+  private async run(peer: Peer, loop: DialLoop) {
     let failures = 0;
     while (!loop.stop.signal.aborted && !this.stopped) {
-      const attempt = new AbortController();
-      loop.poll = attempt;
+      let attempt: AbortController | undefined;
       try {
         const push = await this.runtime.changesFor(peer.acked, peer.device, 300);
         // Not cut short by a change made here: a large file would start over at every edit and never get there.
@@ -722,7 +766,13 @@ export class SyncEngine implements SyncControl {
         await this.sendFiles(peer, push.rows, hashes, loop.stop.signal);
         const wait = push.rows.length === 0 && !push.more;
         const t0 = Date.now();
-        const reply = await this.post<ExchangeReply>(peer, "exchange", { ...this.hello(), since: peer.cursor, push: push.rows, pushUpTo: push.upTo, wait, hashes } satisfies ExchangeRequest, attempt.signal, wait ? LONG_POLL_MS + 15_000 : 120_000);
+        attempt = new AbortController();
+        loop.exchange = { abort: attempt, idle: wait };
+        const signal = AbortSignal.any([loop.stop.signal, attempt.signal]);
+        let reply: ExchangeReply;
+        try {
+          reply = await this.post<ExchangeReply>(peer, "exchange", { ...this.hello(), since: peer.cursor, push: push.rows, pushUpTo: push.upTo, wait, hashes } satisfies ExchangeRequest, signal, wait ? LONG_POLL_MS + 15_000 : 120_000);
+        } finally { loop.exchange = null; }
         const t1 = Date.now();
         const skew = Math.round(((reply.received - t0) + (reply.at - t1)) / 2);
         peer.heardAt = t1;
@@ -739,7 +789,8 @@ export class SyncEngine implements SyncControl {
         peer.acked = Math.max(peer.acked, reply.applied);
         peer.home = reply.home;
         peer.name = reply.name;
-        if (reply.rows.length) await this.applyFrom(peer, reply.rows, reply.home, attempt.signal, reply.hashes);
+        // Finish the incoming batch even if a local change needs the next exchange.
+        if (reply.rows.length) await this.applyFrom(peer, reply.rows, reply.home, loop.stop.signal, reply.hashes);
         peer.cursor = reply.upTo;
         peer.exchangedAt = Date.now();
         await this.persist(peer);
@@ -748,16 +799,14 @@ export class SyncEngine implements SyncControl {
       } catch (error) {
         if (loop.stop.signal.aborted || this.stopped) return;
         if (error instanceof Removed) { await this.removedHere(`${peer.name} removed this computer from sync, or stopped syncing.`); return; }
-        // Aborted to send a change made here at once.
-        if (attempt.signal.aborted) continue;
+        // An idle poll was interrupted by a local change, or the owner changed the peer's address.
+        if (attempt?.signal.aborted) continue;
         failures++;
         const reason = error instanceof Unreachable ? `${peer.name} is not reachable${peer.url ? ` at ${peer.url}` : ""}.` : error instanceof Error ? error.message : String(error);
         // Another of the addresses it was paired with, in turn (failure-cases.md, 16).
         if (error instanceof Unreachable && peer.urls.length > 1) peer.url = peer.urls[(Math.max(0, peer.urls.indexOf(peer.url ?? "")) + 1) % peer.urls.length];
         await this.report(peer, error instanceof Unreachable ? "offline" : "error", reason);
         await this.sleep(Math.min(30_000, 1000 * 2 ** Math.min(failures, 5)), loop.stop.signal);
-      } finally {
-        if (loop.poll === attempt) loop.poll = null;
       }
     }
   }
@@ -772,7 +821,7 @@ export class SyncEngine implements SyncControl {
     if (this.nudgeTimer) return;
     this.nudgeTimer = setTimeout(() => {
       this.nudgeTimer = null;
-      for (const loop of this.loops.values()) loop.poll?.abort();
+      for (const loop of this.loops.values()) if (loop.exchange?.idle) loop.exchange.abort.abort();
     }, 50);
   }
 
@@ -812,7 +861,7 @@ export class SyncEngine implements SyncControl {
     }
     const rewrite = (path: string) => { const rel = mirroredRelative(home, path); return rel ? joinHome(HOME, rel) : path; };
     const local = rows.map((row) => (row.doc ? { ...row, doc: mapLocalPaths(row.doc, rewrite) as Record<string, unknown> } : row));
-    const result = await this.runtime.applySync(local, peer.device, () => this.place(refs), () => this.peers.get(peer.device) === peer && this.runtime.sync.enabled);
+    const result = await this.runtime.applySync(local, peer.device, () => this.place(refs), () => !this.stopped && this.peers.get(peer.device) === peer && this.runtime.sync.enabled);
     if (result.released.length) await this.release(result.released);
   }
 
