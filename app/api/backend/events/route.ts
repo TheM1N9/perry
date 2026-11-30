@@ -1,4 +1,4 @@
-import { backend } from "@/server/index";
+import { backend, dashboardShutdownSignal } from "@/server/index";
 import { requestOriginAllowed } from "@/server/request-limits";
 
 /**
@@ -9,6 +9,9 @@ import { requestOriginAllowed } from "@/server/request-limits";
 export async function GET(request: Request) {
   if (!requestOriginAllowed(request)) return new Response("Foreign browser origin.", { status: 403 });
   if (request.signal.aborted) return new Response(null, { status: 499 });
+  const shutdown = dashboardShutdownSignal();
+  if (shutdown?.aborted) return new Response(null, { status: 503 });
+  const signal = shutdown ? AbortSignal.any([request.signal, shutdown]) : request.signal;
   const runtime = backend();
   const limit = 32;
   if (runtime.events.listenerCount("change") >= limit) {
@@ -36,15 +39,16 @@ export async function GET(request: Request) {
         closed = true;
         clearInterval(keepAlive);
         runtime.events.off("change", onChange);
-        request.signal.removeEventListener("abort", abort);
+        signal.removeEventListener("abort", abort);
       };
-      request.signal.addEventListener("abort", abort, { once: true });
-      if (request.signal.aborted) { abort(); return; }
+      signal.addEventListener("abort", abort, { once: true });
+      if (signal.aborted) { abort(); return; }
       send("retry: 2000\n\n");
     },
     cancel() { cleanup(); },
   }, { highWaterMark: 64 * 1024, size: chunk => chunk.byteLength });
   return new Response(stream, {
-    headers: { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive" },
+    // The socket should go away when the stream ends, including during shutdown.
+    headers: { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "close" },
   });
 }

@@ -441,10 +441,6 @@ export function uninstall({ dryRun = false } = {}): boolean {
 }
 
 function tail(file: string, follow: boolean) {
-  if (!existsSync(file)) {
-    console.log(dim(`  No log yet at ${file}.`));
-    if (!follow) return;
-  }
   let offset = 0;
   const show = () => {
     if (!existsSync(file)) return;
@@ -490,15 +486,24 @@ async function main() {
     process.exit(0);
   }
   if (command === "logs") {
-    const follow = args.includes("-f") || args.includes("--follow");
+    const follow = !args.includes("--no-follow");
     if (plan.logs) {
       const result = exec(plan.logs(follow), false);
+      process.exit(result.code);
+    }
+    if (!existsSync(ctx.logFile)) {
+      console.log(dim(follow ? `  Waiting for logs at ${ctx.logFile}.` : `  No log yet at ${ctx.logFile}.`));
+      if (!follow) return;
+    }
+    // On macOS, tail follows the path through file creation and rotation.
+    if (ctx.platform === "darwin") {
+      const result = exec(["/usr/bin/tail", "-n", "200", ...(follow ? ["-F"] : []), ctx.logFile], false);
       process.exit(result.code);
     }
     tail(ctx.logFile, follow);
     return;
   }
-  console.error(`\n  ${bold("pnpm run service")} install | uninstall | start | stop | status | logs [-f]  ${dim("[--dry-run]")}\n`);
+  console.error(`\n  ${bold("pnpm run service")} install | uninstall | start | stop | status | logs [--no-follow]  ${dim("[--dry-run]")}\n`);
   process.exit(1);
 }
 
