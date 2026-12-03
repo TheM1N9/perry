@@ -61,7 +61,7 @@ function lookUp(kind: EngineKind, timeoutMs = 15_000): Promise<string | undefine
       try {
         mkdirSync(dirname(PATHS.engineVersions), { recursive: true });
         writeFileSync(PATHS.engineVersions, JSON.stringify(all, null, 2));
-      } catch {}
+      } catch { /* only a cache: checked again next time */ }
       return all[kind]!.latest;
     })
     .finally(() => looking.delete(kind));
@@ -91,7 +91,7 @@ export function onPath(command: string): string | undefined {
   for (const dir of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
     for (const name of windows ? [".exe", ".cmd", ".bat"].map((ext) => command + ext) : [command]) {
       const file = join(dir, name);
-      try { if (statSync(file).isFile()) return file; } catch {}
+      try { if (statSync(file).isFile()) return file; } catch { /* not there: try the next */ }
     }
   }
   return undefined;
@@ -107,7 +107,7 @@ type Installer = "npm" | "pnpm" | "bun" | "brew" | "winget" | "own";
  */
 function installedBy(file: string, pkg: string): Installer {
   let real = file;
-  try { real = realpathSync(file); } catch {}
+  try { real = realpathSync(file); } catch { /* a broken link: use the path as is */ }
   const path = real.replace(/\\/g, "/").toLowerCase();
   if (path.includes("/.bun/")) return "bun";
   if (path.includes("/pnpm/")) return "pnpm";
@@ -178,7 +178,7 @@ export function updatePlan(kind: EngineKind, command: string = kind): UpdatePlan
   const by = file ? installedBy(file, pkg) : "own";
   const shown = commandFor(kind, pkg, by);
   let real = file;
-  if (file) try { real = realpathSync(file); } catch {}
+  if (file) try { real = realpathSync(file); } catch { /* a broken link: use the path as is */ }
   // The global node_modules a package manager's CLI is in: the first in its path.
   const modules = real && /^(.*?[\\/]node_modules)[\\/]/.exec(real)?.[1];
   const folders = !file || !real || by === "brew" ? []

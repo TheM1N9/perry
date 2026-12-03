@@ -115,7 +115,7 @@ export function migrateCredentialDatabase(sql: DatabaseSync): void {
       sql.exec("COMMIT");
       break;
     } catch (error) {
-      try { sql.exec("ROLLBACK"); } catch {}
+      try { sql.exec("ROLLBACK"); } catch { /* no transaction left open; the error is reported below */ }
       const message = error instanceof Error ? error.message : String(error);
       const locked = /locked|busy/i.test(message);
       if (!locked || attempt === 4) throw error;

@@ -27,7 +27,7 @@ export async function GET(request: Request) {
         try { controller.enqueue(bytes); } catch { cleanup(); }
       };
       const onChange = (tables: string[]) => send(`data: ${JSON.stringify({ tables })}\n\n`);
-      const abort = () => { cleanup(); try { controller.close(); } catch {} };
+      const abort = () => { cleanup(); try { controller.close(); } catch { /* already closed by the client going away */ } };
       runtime.events.on("change", onChange);
       // A comment every 15 seconds keeps proxies and the browser from closing an idle stream.
       const keepAlive = setInterval(() => send(": keep-alive\n\n"), 15_000);

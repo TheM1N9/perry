@@ -34,11 +34,11 @@ export function ComposerDraft({ ref, refreshSkills, storageKey, children }: {
   const [citations, setCitationState] = useState<Citation[]>([]);
   const setCitations = useCallback((items: Citation[]) => {
     setCitationState(items);
-    try { if (items.length) sessionStorage.setItem(`${storageKey}.citations`, JSON.stringify(items)); else sessionStorage.removeItem(`${storageKey}.citations`); } catch {}
+    try { if (items.length) sessionStorage.setItem(`${storageKey}.citations`, JSON.stringify(items)); else sessionStorage.removeItem(`${storageKey}.citations`); } catch { /* storage full or blocked: kept for this visit only */ }
   }, [storageKey]);
   const setDraft = useCallback((text: string) => {
     setDraftState(text);
-    try { if (text) sessionStorage.setItem(storageKey, text); else sessionStorage.removeItem(storageKey); } catch {}
+    try { if (text) sessionStorage.setItem(storageKey, text); else sessionStorage.removeItem(storageKey); } catch { /* storage full or blocked: kept for this visit only */ }
   }, [storageKey]);
   useEffect(() => {
     try { setDraftState(sessionStorage.getItem(storageKey) ?? ""); } catch { setDraftState(""); }

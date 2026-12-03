@@ -55,7 +55,12 @@ function control(scope = context.getStore()?.control.scope ?? "public-reader"): 
   if (!found) {
     if (states.__perryBrowsers!.size >= 100) for (const old of states.__perryBrowsers!.values()) retire(old);
     let saved: { controller: "agent" | "owner"; private: boolean; error?: string } = { controller: "agent", private: false };
-    try { saved = z.object({ controller: z.enum(["agent", "owner"]), private: z.boolean(), error: z.string().optional() }).parse(JSON.parse(readFileSync(/*turbopackIgnore: true*/ join(controlDirectory(scope), "perry-control.json"), "utf8"))); } catch {}
+    try { saved = z.object({ controller: z.enum(["agent", "owner"]), private: z.boolean(), error: z.string().optional() }).parse(JSON.parse(readFileSync(/*turbopackIgnore: true*/ join(controlDirectory(scope), "perry-control.json"), "utf8"))); }
+    catch (error) {
+      // Missing until the browser is first taken over or made private. Anything else (bad JSON, a field that does not
+      // validate) silently resets the chat's browser to the agent and not private, so it is worth a line in the log.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`[perry] browser: ignored an unreadable perry-control.json for a chat; it starts as the agent's and not private: ${String(error)}`);
+    }
     found = { scope, leases: 0, viewers: 0, ownerBusy: false, sessionApprovalEpoch: -1, id: randomUUID(), revision: 0, epoch: 0, controller: saved.controller, root: null, promise: null, current: null, busy: false, private: saved.private, loading: false, error: saved.error ?? null, dialog: null, upload: null, downloads: new Map(), connections: new Map(), source: "perry", ownedTargets: new Set() };
     states.__perryBrowsers!.set(scope, found);
   }
@@ -80,7 +85,7 @@ export function retainBrowserView(scope: string): () => void {
 function controlDirectory(scope: string) { return join(PROFILE, "chats", createHash("sha256").update(scope).digest("hex")); }
 export function browserProfileId(scope: string): string {
   if (scope === "public-reader") return "private";
-  try { return z.string().regex(/^(personal|private|[a-f0-9-]{36})$/).parse(JSON.parse(readFileSync(join(controlDirectory(scope), "profile.json"), "utf8")).id); } catch {}
+  try { return z.string().regex(/^(personal|private|[a-f0-9-]{36})$/).parse(JSON.parse(readFileSync(join(controlDirectory(scope), "profile.json"), "utf8")).id); } catch { /* missing or unreadable: inferred from the profile folder below */ }
   return existsSync(join(controlDirectory(scope), "Default")) ? "private" : "personal";
 }
 function profileLocations(): Record<string, string> {
@@ -254,9 +259,38 @@ const STARTUP_MS = 60_000;
 const TEXT_CAP = 12_000;
 const ELEMENTS_CAP = 150;
 
-type Pending = { resolve: (value: any) => void; reject: (error: Error) => void };
+type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void };
+/** A DevTools Protocol event's params: the fields Perry's listeners read. Chrome sends more. */
+type CdpEvent = {
+  sessionId?: string | null; frameId?: string; reason?: string; data?: string; waitingForDebugger?: boolean; requestId?: string; resourceType?: string; type?: string;
+  frame?: { id: string; parentId?: string }; targetInfo?: { targetId: string; type?: string; url?: string; openerId?: string };
+  request?: { method: string; url: string }; response?: CdpResponse; redirectResponse?: CdpResponse;
+  [field: string]: unknown;
+};
+type CdpResponse = { url: string; remoteIPAddress?: string; status?: number; mimeType?: string };
+type CdpListener = (method: string, params: CdpEvent) => void;
+type FrameTree = { frame: { id: string; parentId?: string; url: string }; childFrames?: FrameTree[] };
+type RemoteObject = { type?: string; value?: unknown; objectId?: string };
+type Evaluated = { result: RemoteObject; exceptionDetails?: unknown };
+/** What the DevTools Protocol answers, for the methods whose answers Perry reads; any other method's is unknown. */
+type CdpResults = {
+  "Page.getFrameTree": { frameTree: FrameTree };
+  "Page.createIsolatedWorld": { executionContextId: number };
+  "Page.navigate": { frameId: string; errorText?: string };
+  "Page.captureScreenshot": { data: string };
+  "DOM.getFrameOwner": { backendNodeId: number };
+  "DOM.resolveNode": { object: RemoteObject };
+  "DOM.describeNode": { node: { backendNodeId: number } };
+  "DOM.getContentQuads": { quads?: number[][] };
+  "Runtime.evaluate": Evaluated;
+  "Runtime.callFunctionOn": Evaluated;
+  "Runtime.getProperties": { result: Array<{ name: string; value?: RemoteObject }> };
+  "Target.createBrowserContext": { browserContextId: string };
+  "Target.createTarget": { targetId: string };
+};
+type CdpResult<M extends string> = M extends keyof CdpResults ? CdpResults[M] : unknown;
 /** A DevTools connection to one tab. */
-type Session = { ws: WebSocket; next: number; pending: Map<number, Pending>; listeners: Set<(method: string, params: any) => void>; parent?: Session; sessionId?: string; children?: Map<string, Session> };
+type Session = { ws: WebSocket; next: number; pending: Map<number, Pending>; listeners: Set<CdpListener>; parent?: Session; sessionId?: string; children?: Map<string, Session> };
 type Tab = Session & { targetId: string; child: ChildProcess | null; port: number; idle: ReturnType<typeof setTimeout> | null; visibilityScript?: string; focusHolds?: number; focusPending?: Promise<void> };
 
 /** Kept on globalThis, so every tool call in this server process drives the same browser. */
@@ -298,7 +332,7 @@ async function launch(): Promise<Tab> {
     mkdirSync(profile, { recursive: true, mode: 0o700 });
     rmSync(join(profile, "DevToolsActivePort"), { force: true });
     let extensions: string[] = [];
-    try { extensions = z.array(z.string().regex(/^Default\/PerryExtensions\/[a-p]{32}\/[\d._]+$/)).parse(JSON.parse(readFileSync(join(profile, "perry-extensions.json"), "utf8"))).map(path => join(profile, path)); } catch {}
+    try { extensions = z.array(z.string().regex(/^Default\/PerryExtensions\/[a-p]{32}\/[\d._]+$/)).parse(JSON.parse(readFileSync(join(profile, "perry-extensions.json"), "utf8"))).map(path => join(profile, path)); } catch { /* none installed yet, or an unreadable list: start without extensions */ }
     // Let the OS choose an available port before launching regular Chrome.
     const port = await new Promise<number>((resolve, reject) => {
       const probe = createServer().once("error", reject).listen(0, "127.0.0.1", () => {
@@ -322,7 +356,7 @@ async function launch(): Promise<Tab> {
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
       const pollSignal = AbortSignal.any([AbortSignal.timeout(Math.min(500, remaining)), ...(signal ? [signal] : [])]);
-      try { targets = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: pollSignal })).json() as typeof targets; } catch {}
+      try { targets = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: pollSignal })).json() as typeof targets; } catch { /* DevTools is not listening yet: poll again */ }
       ensureCurrent();
       if (!child.pid || child.exitCode !== null || child.signalCode !== null) throw new Error("Perry's browser did not start. Check that the browser is installed and allowed to run.");
     }
@@ -400,7 +434,7 @@ async function prepareTab(tab: Tab, state: Control) {
         saveBrowserControl(state.scope);
       }).catch(() => {});
     }
-    if (method === "Page.frameNavigated" && !params.frame.parentId) { mainFrameId = String(params.frame.id); if (state.current === tab) pageChanged(state); }
+    if (method === "Page.frameNavigated" && params.frame && !params.frame.parentId) { mainFrameId = String(params.frame.id); if (state.current === tab) pageChanged(state); }
     if (method === "Page.navigatedWithinDocument" && state.current === tab) pageChanged(state);
     if (method === "Page.frameStartedLoading" && params.frameId === mainFrameId && state.current === tab) state.loading = true;
     if (((method === "Page.frameStoppedLoading" && params.frameId === mainFrameId) || method === "Page.loadEventFired") && state.current === tab) state.loading = false;
@@ -445,7 +479,7 @@ export async function hostCommand(method: string, params: object = {}): Promise<
   if (state.source === "chrome" && method.startsWith("Target.")) {
     if (method === "Target.closeTarget" && !state.ownedTargets.has(String((params as { targetId?: string }).targetId))) throw new Error("That tab is not part of this chat.");
     const result = await send(state.root!, method, params);
-    if (method === "Target.createTarget") state.ownedTargets.add(String(result.targetId));
+    if (method === "Target.createTarget" && result && typeof result === "object" && "targetId" in result) state.ownedTargets.add(String(result.targetId));
     return result;
   }
   return await send(current, method === "Storage.getCookies" && state.source === "chrome" ? "Network.getCookies" : method, params);
@@ -455,7 +489,7 @@ export async function hostCommand(method: string, params: object = {}): Promise<
  * `listener` hears each one and can answer on the same tab. Null when no tab is
  * open; it never opens one. Returns the tab watched and how to stop.
  */
-export function hostWatch(listener: (method: string, params: any) => void): { tabId: string; send: (method: string, params?: object) => Promise<unknown>; stop: () => void } | null {
+export function hostWatch(listener: CdpListener): { tabId: string; send: (method: string, params?: object) => Promise<unknown>; stop: () => void } | null {
   const current = control().current;
   if (!current) return null;
   current.listeners.add(listener);
@@ -557,22 +591,22 @@ async function connect(url: string, chrome = false): Promise<Session> {
   });
   const session: Session = { ws, next: 0, pending: new Map(), listeners: new Set() };
   ws.addEventListener("message", (event) => {
-    const message = JSON.parse(String(event.data)) as { id?: number; sessionId?: string; result?: unknown; error?: { message: string }; method?: string; params?: unknown };
+    const message = JSON.parse(String(event.data)) as { id?: number; sessionId?: string; result?: unknown; error?: { message: string }; method?: string; params?: CdpEvent };
     if (message.id !== undefined) {
       const waiting = session.pending.get(message.id);
       session.pending.delete(message.id);
       if (message.error) waiting?.reject(new Error("Browser command failed. Refresh the page or sign in manually."));
       else waiting?.resolve(message.result);
     } else if (message.method) {
-      for (const listener of (message.sessionId ? session.children?.get(message.sessionId)?.listeners ?? [] : session.listeners)) listener(message.method, message.params);
+      for (const listener of (message.sessionId ? session.children?.get(message.sessionId)?.listeners ?? [] : session.listeners)) listener(message.method, message.params ?? {});
     }
   });
   ws.addEventListener("close", () => { for (const waiting of session.pending.values()) waiting.reject(new Error("Perry's browser closed.")); });
   return session;
 }
 
-function send(tab: Session, method: string, params: object = {}, signal = context.getStore()?.signal, onSent?: () => void): Promise<any> {
-  if (method === "Storage.getCookies" && control().source === "chrome") method = "Network.getCookies";
+function send<M extends string>(tab: Session, command: M, params: object = {}, signal = context.getStore()?.signal, onSent?: () => void): Promise<CdpResult<M>> {
+  const method: string = command === "Storage.getCookies" && control().source === "chrome" ? "Network.getCookies" : command;
   return new Promise((resolve, reject) => {
     try { checkLease(); signal?.throwIfAborted(); } catch (error) { reject(error); return; }
     const transport = tab.parent ?? tab;
@@ -582,7 +616,8 @@ function send(tab: Session, method: string, params: object = {}, signal = contex
       transport.pending.delete(id);
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
-      if (error) reject(error); else resolve(value);
+      // Chrome answers each method with its documented shape (CdpResults).
+      if (error) reject(error); else resolve(value as CdpResult<M>);
     };
     const abort = () => finish(signal?.reason ?? new Error("Browser action cancelled."));
     const timer = setTimeout(() => finish(new Error("Browser command timed out. Refresh the view.")), 30_000);
@@ -903,7 +938,7 @@ const frameSignals = frameState.__perryBrowserFrameSignals ??= new WeakMap<Sessi
 const FRAME_LIMIT = 32;
 const FRAME_METADATA_LIMIT = 64;
 
-function frameCommand(session: Session, method: string, params: object = {}, onSent?: () => void): Promise<any> {
+function frameCommand<M extends string>(session: Session, method: M, params: object = {}, onSent?: () => void): Promise<CdpResult<M>> {
   const lifetime = frameSignals.get(session)?.signal, signal = context.getStore()?.signal;
   return send(session, method, params, lifetime && signal ? AbortSignal.any([lifetime, signal]) : lifetime ?? signal, onSent);
 }
@@ -915,7 +950,7 @@ async function frameController(current: Tab): Promise<FrameController> {
     await existing.ready; return existing;
   }
   const state = control(), transport = current.parent ?? current;
-  const watches = new Map<Session, (method: string, params: any) => void>();
+  const watches = new Map<Session, CdpListener>();
   const paused = new Set<Session>();
   const resume = async (session: Session) => {
     if (!paused.delete(session)) return;
@@ -950,12 +985,12 @@ async function frameController(current: Tab): Promise<FrameController> {
   };
   const watch = (session: Session) => {
     frameSignals.set(session, new AbortController());
-    const listener = (method: string, params: any) => {
+    const listener: CdpListener = (method, params) => {
       if (session !== current && ["Network.requestWillBeSent", "Network.responseReceived", "Network.loadingFinished", "Network.loadingFailed", "Page.frameStartedLoading", "Page.frameStoppedLoading"].includes(method)) {
         for (const notify of current.listeners) notify(method, { ...params, sessionId: session.sessionId });
       }
       if (method === "Page.frameNavigated" || method === "Page.frameDetached" || method === "Page.navigatedWithinDocument" || method === "Runtime.executionContextsCleared") changed();
-      if (method === "Page.frameNavigated" && session === current && !params.frame.parentId) controller.unobserved.clear();
+      if (method === "Page.frameNavigated" && session === current && !params.frame?.parentId) controller.unobserved.clear();
       if (method === "Page.frameDetached") {
         if (params.reason === "swap") { if (controller.swaps.size < FRAME_LIMIT) controller.swaps.add(String(params.frameId)); }
         else {
@@ -990,7 +1025,7 @@ async function frameController(current: Tab): Promise<FrameController> {
       watch(child);
       const pending = withBrowserView(state.scope, () => prepare(child)).catch(async () => {
         const frameId = controller.children.get(id)?.frameId;
-        if (frameId) unobserved(frameId, String(params.targetInfo.url));
+        if (frameId) unobserved(frameId, String(params.targetInfo?.url));
         else if (!controller.stopped) controller.failure = new Error("An embedded page could not be prepared. Look again or use the Browser panel.");
         await detach(id, child); remove(id);
       }).finally(() => controller.pending.delete(pending));
@@ -1014,7 +1049,7 @@ async function frameController(current: Tab): Promise<FrameController> {
       await frameCommand(session, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "iframe", exclude: false }, { exclude: true }] });
     } finally { await resume(session); }
   };
-  const rootListener = (method: string, params: any) => { if (method === "Target.detachedFromTarget" && params.sessionId === current.sessionId) controller.stop(); };
+  const rootListener: CdpListener = (method, params) => { if (method === "Target.detachedFromTarget" && params.sessionId === current.sessionId) controller.stop(); };
   let stopping: Promise<void> | undefined;
   controller.stop = () => {
     if (stopping) return stopping;
@@ -1054,7 +1089,7 @@ async function frames(current: Tab): Promise<{ frames: Frame[]; omitted: number 
   while (controller.pending.size) await Promise.all([...controller.pending]);
   if (controller.failure) { const error = controller.failure; controller.failure = undefined; throw error; }
   const found = new Map<string, { id: string; parentId?: string; url: string; session: Session }>();
-  const visit = (tree: any, session: Session) => {
+  const visit = (tree: FrameTree, session: Session) => {
     const frame = tree.frame, previous = found.get(String(frame.id));
     found.set(String(frame.id), { id: String(frame.id), parentId: frame.parentId ?? previous?.parentId, url: String(frame.url), session });
     for (const child of tree.childFrames ?? []) visit(child, session);
@@ -1206,8 +1241,8 @@ export async function snapshot(): Promise<Snapshot> {
     try {
       const remote = await frameEvaluate<{ objectId: string }>(frame, snapshotScript(lookahead), false, objectGroup);
       const properties = await frameCommand(frame.session, "Runtime.getProperties", { objectId: remote.objectId, ownProperties: true });
-      const dataId = properties.result.find((property: any) => property.name === "snapshot")?.value?.objectId;
-      const nodesId = properties.result.find((property: any) => property.name === "nodes")?.value?.objectId;
+      const dataId = properties.result.find((property) => property.name === "snapshot")?.value?.objectId;
+      const nodesId = properties.result.find((property) => property.name === "nodes")?.value?.objectId;
       const data = await frameCommand(frame.session, "Runtime.callFunctionOn", { objectId: dataId, functionDeclaration: "function() { return this; }", returnByValue: true });
       const part = data.result.value as Snapshot;
       result ??= { ...part, elements: [], frames: observed.map(item => ({ id: item.id, url: item.url, available: readableFrame(item) })) };
@@ -1215,8 +1250,8 @@ export async function snapshot(): Promise<Snapshot> {
       text.push(frame.parentId ? `[Frame ${frame.id}]\n${safeText}` : safeText);
       if (part.verification && (!result.verification || part.verification.state === "failed" || result.verification.state === "checking")) result.verification = part.verification;
       const nodes = await frameCommand(frame.session, "Runtime.getProperties", { objectId: nodesId, ownProperties: true });
-      const entries = nodes.result.filter((property: any) => Number.isInteger(Number(property.name)) && Number(property.name) >= 0 && part.elements[Number(property.name)]).slice(0, ELEMENTS_CAP - elements.length);
-      const described = await Promise.allSettled(entries.map((property: any) => frameCommand(frame.session, "DOM.describeNode", { objectId: property.value.objectId })));
+      const entries = nodes.result.filter((property) => Number.isInteger(Number(property.name)) && Number(property.name) >= 0 && part.elements[Number(property.name)]).slice(0, ELEMENTS_CAP - elements.length);
+      const described = await Promise.allSettled(entries.map((property) => frameCommand(frame.session, "DOM.describeNode", { objectId: property.value?.objectId })));
       for (let index = 0; index < entries.length; index++) {
         const property = entries[index], descriptor = described[index];
         if (descriptor.status === "rejected") throw descriptor.reason;
@@ -1534,11 +1569,11 @@ export async function render(url: string, options: { guard: Guard; timeoutMs: nu
       let status = 0;
       open.listeners.add((method, params) => {
         if (method === "Fetch.requestPaused") {
-          if (options.isolated && !["GET", "HEAD"].includes(params.request.method)) {
+          if (options.isolated && !["GET", "HEAD"].includes(params.request?.method ?? "")) {
             void send(open, "Fetch.failRequest", { requestId: params.requestId, errorReason: "AccessDenied" }).catch(() => {});
             return;
           }
-          guard.request(params.request.url).then(
+          guard.request(params.request?.url ?? "").then(
             () => send(open, "Fetch.continueRequest", { requestId: params.requestId }),
             (error: Error) => {
               if (params.resourceType === "Document" && params.frameId === main) refused ??= error;
@@ -1551,7 +1586,7 @@ export async function render(url: string, options: { guard: Guard; timeoutMs: nu
         if (answer?.remoteIPAddress) {
           try { guard.address(answer.url, answer.remoteIPAddress); } catch (error) { refused ??= error as Error; }
         }
-        if (method === "Network.responseReceived" && params.type === "Document" && params.frameId === main) status = params.response.status;
+        if (method === "Network.responseReceived" && params.type === "Document" && params.frameId === main) status = params.response?.status ?? 0;
       });
       await send(open, "Page.enable");
       await send(open, "Network.enable");

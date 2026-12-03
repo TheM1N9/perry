@@ -42,6 +42,8 @@ jobs:
           name: installer-git-preflight-${{ runner.os }}
           path: artifacts/macos-git-preflight/result.json
           if-no-files-found: ignore
+      # Empty catches without a reason, and `any` creeping back (issue #406).
+      - run: bun scripts/lint.ts
       - run: pnpm exec tsc --noEmit -p convex
       - run: pnpm exec tsc --noEmit
       - run: pnpm exec tsc --noEmit -p artifacts

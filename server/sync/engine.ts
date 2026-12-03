@@ -1098,13 +1098,13 @@ export class SyncEngine implements SyncControl {
     try {
       const files = readdirSync(cache).map((name) => ({ path: join(cache, name), at: statSync(join(cache, name)).mtimeMs })).sort((a, b) => b.at - a.at);
       for (const file of files.slice(CACHE_FILES)) rmSync(file.path, { force: true });
-    } catch {}
+    } catch { /* no cache yet, or a file in use: pruned next time */ }
   }
 
   /** Staged files left by an interrupted transfer, after a day. */
   private cleanStaging() {
     const dir = join(HOME, "sync", "staging");
-    try { for (const name of readdirSync(dir)) { const path = join(dir, name); if (Date.now() - statSync(path).mtimeMs > 86_400_000) rmSync(path, { force: true }); } } catch {}
+    try { for (const name of readdirSync(dir)) { const path = join(dir, name); if (Date.now() - statSync(path).mtimeMs > 86_400_000) rmSync(path, { force: true }); } } catch { /* no staging folder yet, or a file in use: next time */ }
   }
 
   // --- What Settings shows ----------------------------------------------------------------

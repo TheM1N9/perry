@@ -370,7 +370,7 @@ function walk(dir: string, depth = 0, found: Array<typeof vFound.type> = []): Ar
       try {
         const info = statSync(/*turbopackIgnore: true*/ path);
         found.push({ path, size: info.size, at: Math.round(info.mtimeMs) });
-      } catch {}
+      } catch { /* gone between listing and stat */ }
     }
     if (found.length >= 5000) break;
   }

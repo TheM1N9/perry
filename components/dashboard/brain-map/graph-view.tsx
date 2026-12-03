@@ -657,7 +657,7 @@ export function GraphView({
       if (event.button !== 0) return;
       const at = local(event);
       press = { x: at.x, y: at.y, node: hit(at.x, at.y), panX: s.tx, panY: s.ty, moved: false, id: event.pointerId };
-      try { canvas.setPointerCapture(event.pointerId); } catch {}
+      try { canvas.setPointerCapture(event.pointerId); } catch { /* the pointer is already gone */ }
     };
     const move = (event: PointerEvent) => {
       const at = local(event);
@@ -691,7 +691,7 @@ export function GraphView({
       if (!press) return;
       const was = press;
       press = null;
-      try { canvas.releasePointerCapture(event.pointerId); } catch {}
+      try { canvas.releasePointerCapture(event.pointerId); } catch { /* capture was already lost */ }
       canvas.style.cursor = s.hover >= 0 ? "pointer" : "grab";
       if (s.drag >= 0) { s.worker?.postMessage({ type: "release", index: s.drag } satisfies ToLayout); s.drag = -1; }
       if (was.moved || was.node < 0) return;

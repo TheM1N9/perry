@@ -101,7 +101,7 @@ export function streamBrowser(scope: string, importEnabled: boolean, width: numb
     releaseView?.();
     releaseView = undefined;
   };
-  const abort = () => { end(); try { controller.close(); } catch {} };
+  const abort = () => { end(); try { controller.close(); } catch { /* already closed */ } };
   // ReadableStream owns the queue. While full, retain only the latest state
   // and frame; pull drains them in that order when the reader catches up.
   const flush = () => {

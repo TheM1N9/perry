@@ -197,7 +197,7 @@ export class BackendClient {
       if (!(error instanceof BackendError)) throw new WriteOutcomeUnknownError(error);
       throw error;
     } finally {
-      try { this.onOperation?.(functionName(ref as AnyFunction), kind, success, Math.round(performance.now() - started)); } catch {}
+      try { this.onOperation?.(functionName(ref as AnyFunction), kind, success, Math.round(performance.now() - started)); } catch { /* an observer's error must not change the call's outcome */ }
     }
   }
 
@@ -576,7 +576,9 @@ export class BackendClient {
               buffer = buffer.slice(end + 2);
               const data = event.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
               if (!data) continue;
-              try { void this.refresh((JSON.parse(data) as { tables: string[] }).tables); } catch {}
+              try { void this.refresh((JSON.parse(data) as { tables: string[] }).tables); }
+              // The server writes these itself, so one that does not parse is a bug: the page misses that refresh.
+              catch (error) { console.warn("Perry: could not read a change event; the page may stay stale until the next one", error); }
             }
           }
         } catch {

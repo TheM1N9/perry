@@ -352,7 +352,7 @@ export function ChatScreen() {
   useEffect(() => () => {
     const left = queueEditNow.current;
     if (!left) return;
-    try { if (left.stash) sessionStorage.setItem(`perry.prompt.${left.conversationId}`, left.stash); else sessionStorage.removeItem(`perry.prompt.${left.conversationId}`); } catch {}
+    try { if (left.stash) sessionStorage.setItem(`perry.prompt.${left.conversationId}`, left.stash); else sessionStorage.removeItem(`perry.prompt.${left.conversationId}`); } catch { /* storage full or blocked: the queued draft is not kept */ }
     setQueueEdit(null);
   }, [selectedId]);
   // Every step Perry takes: listed as they come while a reply is on its way, and kept with the reply after.
@@ -732,7 +732,7 @@ export function ChatScreen() {
           sessionStorage.setItem(storageKey, [text, sessionStorage.getItem(storageKey)].filter(Boolean).join("\n\n"));
           const saved = JSON.parse(sessionStorage.getItem(`${storageKey}.citations`) ?? "[]");
           sessionStorage.setItem(`${storageKey}.citations`, JSON.stringify([...citations, ...(Array.isArray(saved) ? saved : [])]));
-        } catch {}
+        } catch { /* storage full or blocked: the draft is not kept */ }
       }
       if (draftControl.current?.storageKey === storageKey) setError(submission.controller.signal.aborted ? "Sending cancelled. Check the chat before sending again." : cause instanceof WriteOutcomeUnknownError ? "Could not confirm delivery. Sending this same draft again safely checks the original send." : `Your message wasn't sent: ${errorText(cause)}`);
     } finally {

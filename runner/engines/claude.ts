@@ -112,7 +112,7 @@ function throughShim(shim: string): string | undefined {
       const target = resolve(dirname(shim), match[1]);
       if (existsSync(target)) return target;
     }
-  } catch {}
+  } catch { /* not a readable shim: no target */ }
   return undefined;
 }
 
@@ -199,7 +199,7 @@ async function userMessage(prompt: string, attachments: EngineAttachment[], extr
       try {
         blocks.push({ type: "image", source: { type: "base64", media_type: attachment.contentType, data: (await readFile(path)).toString("base64") } });
         continue;
-      } catch {}
+      } catch { /* unreadable: sent as a file reference below */ }
     }
     text.text += `\nAttached file: ${attachment.fileName} (${path ?? attachment.url})`;
   }
@@ -443,7 +443,7 @@ export class ClaudeEngine implements Engine {
     try {
       mkdirSync(dirname(PATHS.claudeModels), { recursive: true });
       writeFileSync(PATHS.claudeModels, JSON.stringify(this.models), { encoding: "utf8", mode: 0o600 });
-    } catch {}
+    } catch { /* only a cache: fetched again next time */ }
   }
 
   async status(): Promise<EngineStatus> {
@@ -879,7 +879,7 @@ export class ClaudeEngine implements Engine {
     clearTimeout(live.idle);
     if (this.live.get(live.cursor) === live) this.live.delete(live.cursor);
     live.inbox.close();
-    try { live.q.close(); } catch {}
+    try { live.q.close(); } catch { /* already closed */ }
   }
 
   /** Room for one more `claude`: the one idle longest is closed when LIVE_MAX run. */

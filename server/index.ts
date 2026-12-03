@@ -306,7 +306,7 @@ function superviseDuties(runtime: Runtime, engine: SyncEngine) {
       const primary = runtime.roles.primary();
       for (const [name, duty] of Object.entries(duties)) {
         if (primary && !duty.stop) { duty.stop = duty.start(); if (runtime.sync.enabled) console.log(`[perry] ${name}: running on this computer`); }
-        else if (!primary && duty.stop) { const stop = duty.stop; duty.stop = null; try { await stop(); } catch {} console.log(`[perry] ${name}: left to the main computer`); }
+        else if (!primary && duty.stop) { const stop = duty.stop; duty.stop = null; try { await stop(); } catch (error) { console.error(`[perry] ${name}: did not stop cleanly: ${String(error)}`); } console.log(`[perry] ${name}: left to the main computer`); }
       }
       // Done once it has all gone through; a failure is tried again in a few minutes (each step is nothing once done).
       if (primary && !upkept && Date.now() >= upkeepAfter) {
