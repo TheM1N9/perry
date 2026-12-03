@@ -8,6 +8,20 @@ import { networkInterfaces } from "node:os";
 /** A paired pet's key starts with this, so the server tells it from the dashboard key at a glance. */
 export const PET_KEY_PREFIX = "pet_";
 
+/**
+ * Whether Perry's server listens beyond this computer, so a phone, another
+ * computer's runner or pet, or a synced Perry can reach it. Only when
+ * PERRY_HOST (in .env.local, or the environment) names an address other than
+ * loopback, such as 0.0.0.0: unset, the server listens on 127.0.0.1 alone
+ * (scripts/perry.ts), and `perry setup` asks whether to let other devices in.
+ */
+export function listensOnNetwork(host = process.env.PERRY_HOST): boolean {
+  return Boolean(host?.trim()) && !/^(127\.\d+\.\d+\.\d+|localhost|::1|\[::1\])$/.test(host!.trim());
+}
+
+/** What to do to let other devices in, for where Perry says they can't reach it. */
+export const NETWORK_ACCESS_HINT = "To let your phone or other computers in, put PERRY_HOST=0.0.0.0 in Perry's .env.local, then run perry stop and perry start.";
+
 /** Keys and codes are kept only as this: a SHA-256, in hex. */
 export async function hashOf(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));

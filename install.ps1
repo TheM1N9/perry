@@ -20,6 +20,12 @@
 #
 #   powershell -c "Set-Item Env:PERRY_ENGINE claude; irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.ps1 | iex"
 #
+# The dashboard listens on this computer alone unless you let your phone and
+# other computers in; perry setup asks. PERRY_LAN=1 lets them in without
+# asking, PERRY_LAN=0 keeps it to this computer, and with no one to ask it
+# stays on this computer. PERRY_HOST=0.0.0.0 in Perry's .env.local turns it on
+# later.
+#
 # PERRY_NO_SETUP=1 stops after installing, with the perry command linked.
 #
 # Just the desktop pet, on another computer, for the Perry on your main one
@@ -30,6 +36,7 @@
 #
 # That needs only Git, Node.js and pnpm, gets only the pet's folder of Perry
 # into ~\perry-pet, installs Electron there, and pairs it (pet\connect.js).
+# The Perry it pairs with must let other computers in (PERRY_HOST=0.0.0.0).
 
 & {
   $ErrorActionPreference = 'Stop'
