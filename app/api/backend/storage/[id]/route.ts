@@ -1,4 +1,4 @@
-import { backend } from "@/server/index";
+import { backend } from "@/server/live";
 import { isInlineMedia } from "@/lib/media-content";
 
 /**

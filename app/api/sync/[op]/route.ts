@@ -1,4 +1,4 @@
-import { syncEngine } from "@/server/index";
+import { syncEngine } from "@/server/live";
 import { busyResponse, RequestLimitError, requestSlot } from "@/server/request-limits";
 
 /**

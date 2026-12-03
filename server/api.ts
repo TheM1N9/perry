@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { dashboardVersion } from "../lib/dashboard-version";
 import { asPet, Refused } from "./devices";
-import { backend } from "./index";
+import { backend } from "./live";
 import { ArgumentError, NotFound } from "./runtime";
 import { AuthenticationError } from "../convex/lib/auth";
 import { busyResponse, requestBytes, requestOriginAllowed, requestSlot, RequestLimitError } from "./request-limits";

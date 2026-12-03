@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { resolve, sep } from "node:path";
 import { hashOf, PET_KEY_PREFIX } from "../convex/lib/devices";
 import { PATHS } from "../runner/home";
-import { backend } from "./index";
+import { backend } from "./live";
 
 /**
  * A desktop pet on another of the owner's computers calls Perry with a key of

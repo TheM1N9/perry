@@ -1,6 +1,6 @@
-import { backend, givePeoplePages, moveMemoriesIntoPages, updateBrainIndex } from "@/server/index";
 import { isAdmin } from "@/server/api";
 import { importConvexExport } from "@/server/importer";
+import { backend } from "@/server/live";
 
 /**
  * Import a Convex export from a zip on this machine: `perry migrate`. Only with
@@ -11,6 +11,9 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => ({})) as { path?: string; replace?: boolean };
   if (!body.path) return Response.json({ error: "Give the export's path." }, { status: 400 });
   try {
+    // Loaded only for an import (`perry migrate`, once): a static import would load a copy of the whole backend
+    // with this route (server/live.ts).
+    const { givePeoplePages, moveMemoriesIntoPages, updateBrainIndex } = await import("@/server/index");
     const value = await importConvexExport(backend(), body.path, { replace: body.replace });
     // Its chats that kept their memory to themselves become projects, as when Perry starts.
     await backend().runMutation("projects:migrate", {}, { internal: true });

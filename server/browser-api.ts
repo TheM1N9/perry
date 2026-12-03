@@ -1,5 +1,5 @@
 import { isAdmin } from "./api";
-import { backend } from "./index";
+import { backend } from "./live";
 import { z } from "zod";
 
 export class BrowserDenied extends Error {
