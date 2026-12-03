@@ -8,7 +8,7 @@ import { useMutation } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Artifact } from "@/convex/interactive";
 import { bridgeSchema, migrateValues, parseValues, tableRows, validValue, type Definition, type Input as InputDefinition, type Values } from "@/lib/interactive";
-import { sandboxDocument } from "@/lib/interactive-sandbox";
+import { pageNonce, sandboxDocument } from "@/lib/interactive-sandbox";
 import { useDashboardKey } from "@/lib/session";
 import { ArrowUp, CheckIcon, ChevronRight, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -53,8 +53,12 @@ function Sandbox({ artifact, values, onChange }: { artifact: Artifact; values: V
   const [document, setDocument] = useState("");
   const report = useMutation(api.interactive.report);
   const key = useDashboardKey();
+  // Loaded from a blob URL rather than srcdoc, so the page's nonce never sits in an attribute of the page.
   useEffect(() => {
-    if (artifact.definition.view.kind === "sandbox") setDocument(sandboxDocument(artifact.definition.view, identity, window.location.origin));
+    if (artifact.definition.view.kind !== "sandbox") return;
+    const url = URL.createObjectURL(new Blob([sandboxDocument(artifact.definition.view, identity, window.location.origin, pageNonce() ?? undefined)], { type: "text/html" }));
+    setDocument(url);
+    return () => URL.revokeObjectURL(url);
   }, [artifact.definition.view, identity, attempt]);
   const send = useCallback(() => {
     const style = getComputedStyle(window.document.documentElement);
@@ -88,7 +92,7 @@ function Sandbox({ artifact, values, onChange }: { artifact: Artifact; values: V
   useEffect(() => { const timer = setTimeout(send, 150); return () => clearTimeout(timer); }, [values, send]);
   return <div className="space-y-2">
     {status !== "Ready" && <p className="text-xs text-muted-foreground" role="status">{status === "Rendering" ? "Loading…" : status}</p>}
-    {document && status !== "Rendering failed" && <iframe key={attempt} ref={frame} title={artifact.definition.title} srcDoc={document} sandbox="allow-scripts" referrerPolicy="no-referrer" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'" className="w-full rounded-md bg-transparent" style={{ height }} />}
+    {document && status !== "Rendering failed" && <iframe key={attempt} ref={frame} title={artifact.definition.title} src={document} sandbox="allow-scripts" referrerPolicy="no-referrer" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'" className="w-full rounded-md bg-transparent" style={{ height }} />}
     {status === "Rendering failed" && <Button type="button" variant="outline" size="sm" onClick={() => { setStatus("Rendering"); setAttempt((n) => n + 1); }}>Retry rendering</Button>}
   </div>;
 }

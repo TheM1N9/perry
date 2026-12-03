@@ -289,10 +289,22 @@ export async function refresh({ restart = false }: { restart?: boolean } = {}) {
   updating.succeed(restart ? "desktop pet restarted on his new version" : "desktop pet updated");
 }
 
+/**
+ * `perry pet reload`: a running pet loads his page again, with the dashboard key
+ * now in .env.local, after Settings rotates it. A pet that is not running stays off.
+ */
+async function reload(): Promise<boolean> {
+  if (!installed()) return true;
+  const program = await electron();
+  if (program.path) launch(program.path, ["--reload"]);
+  return Boolean(program.path);
+}
+
 export async function pet(args: string[]): Promise<boolean> {
   const [what = "on"] = args;
   if (what === "on") return on();
   if (what === "off") return off();
+  if (what === "reload") return reload();
   say(`\n  ${bold("perry pet")}       start Perry on your desktop, and at every login`);
   say(`  ${bold("perry pet off")}   stop him\n`);
   return what === "help" || what === "--help";

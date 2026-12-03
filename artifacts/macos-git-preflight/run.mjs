@@ -18,20 +18,22 @@ case "$tool" in
     if [ "$TEST_GIT" = broken ]; then echo 'xcode-select: note: No developer tools were found, requesting install.' >&2; exit 1; fi
     if [ "$1" = --version ]; then echo 'git version 2.50.0'; exit 0; fi
     if [ "$1" = clone ]; then for dest do :; done; mkdir -p "$dest/.git" "$dest/scripts" "$dest/pet"; fi ;;
-  node) if [ "$1" = --version ]; then echo v22.23.3; fi ;;
+  node) case "$1" in --version) echo v22.23.3;; -p) echo "$TEST_PNPM";; esac ;;
   npm) if [ "$1" = prefix ]; then echo "$HOME/npm"; else echo 'Unexpected npm install' >&2;exit 99;fi ;;
-  pnpm) if [ "$1" = --version ]; then echo 10.34.7; fi ;;
+  pnpm) if [ "$1" = --version ]; then echo "$TEST_PNPM"; fi ;;
   bun) if [ "$1" = --version ]; then echo 1.4.3; fi ;;
   curl) echo 'Network disabled by fixture' >&2; exit 99 ;;
   xcode-select) exit 0 ;;
 esac
 `;
+// The installers read the pnpm pin from package.json (node -p) and use a pnpm that already answers with it.
+const pinnedPnpm=JSON.parse(fs.readFileSync(path.join(repo,"package.json"),"utf8")).packageManager.replace(/^pnpm@/,"");
 const report={platform:process.platform,checks:{},cases:{},scratchBytes:0};
 for(const os of ["Darwin","Linux"]) for(const git of ["broken","working"]) for(const pet of [false,true]) {
   const name=`${os}-${git}-${pet?"pet":"full"}`;
   const home=path.join(scratch,name),bin=path.join(home,"tools"),log=path.join(home,"calls.log");fs.mkdirSync(bin,{recursive:true});
   for(const tool of ["git","node","npm","pnpm","bun","curl","uname","xcode-select"]) {const file=path.join(bin,tool);fs.writeFileSync(file,script);fs.chmodSync(file,0o755);}
-  const env={HOME:unix(home),PATH:`${unix(bin)}:/usr/bin:/bin`,SHELL:"/bin/sh",TEST_SHELL:process.platform === "win32" ? "/usr/bin/sh" : "/bin/sh",PERRY_HOME:unix(path.join(home,"state")),PERRY_DIR:unix(path.join(home,"checkout")),PERRY_REPO:unix(path.join(home,"nonexistent-fixture-repo")),TEST_BIN:unix(bin),PERRY_NO_SETUP:"1",PERRY_TELEMETRY_DISABLED:"1",TEST_LOG:unix(log),TEST_OS:os,TEST_GIT:git,TEMP:unix(scratch),TMP:unix(scratch)};
+  const env={HOME:unix(home),PATH:`${unix(bin)}:/usr/bin:/bin`,SHELL:"/bin/sh",TEST_SHELL:process.platform === "win32" ? "/usr/bin/sh" : "/bin/sh",PERRY_HOME:unix(path.join(home,"state")),PERRY_DIR:unix(path.join(home,"checkout")),PERRY_REPO:unix(path.join(home,"nonexistent-fixture-repo")),TEST_BIN:unix(bin),PERRY_NO_SETUP:"1",PERRY_TELEMETRY_DISABLED:"1",TEST_LOG:unix(log),TEST_OS:os,TEST_GIT:git,TEST_PNPM:pinnedPnpm,TEMP:unix(scratch),TMP:unix(scratch)};
   if(process.platform === "win32") {env.SYSTEMROOT=process.env.SYSTEMROOT;env.WINDIR=process.env.WINDIR;}
   if(pet) env.PERRY_PET="http://127.0.0.1:1 FAKE-CODE";
   // Git for Windows' launcher prepends real executables to PATH. Reset it

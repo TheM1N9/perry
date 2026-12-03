@@ -126,7 +126,8 @@ function connection() {
   if (!process.env.DASHBOARD_KEY && !env.DASHBOARD_KEY && typeof device.server === "string" && typeof device.key === "string") return { base: device.server, key: device.key, paired: true };
   return {
     base: process.env.PERRY_URL ?? `http://127.0.0.1:${process.env.PERRY_PORT ?? env.PERRY_PORT ?? 7377}`,
-    key: process.env.DASHBOARD_KEY ?? env.DASHBOARD_KEY ?? "",
+    // The file first: Settings can rotate the key while he runs, and `perry pet reload` has him read it again.
+    key: env.DASHBOARD_KEY || process.env.DASHBOARD_KEY || "",
     paired: false,
   };
 }
