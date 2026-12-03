@@ -106,6 +106,25 @@ install_node() {
   rm -rf "$tmp"
 }
 
+# The pnpm Perry's lockfiles are written with: packageManager in the folder's package.json. Asked from inside that
+# folder, Corepack and pnpm 10 switch to it themselves; asked from anywhere else, Corepack fetches its own newest pnpm
+# instead (a fresh install once got pnpm 12 that way). A pnpm that still answers otherwise, or none at all, gets the
+# pinned one in Perry's npm folder, used for the rest of this script; yours stays the one your terminal runs.
+use_pinned_pnpm() {
+  want=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).packageManager.replace(/^pnpm@/, "")' "$1/package.json" 2>/dev/null) \
+    || fail "Could not read the pnpm version in $1/package.json."
+  have=$(cd "$1" && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version </dev/null 2>/dev/null) || have=""
+  if [ "$have" = "$want" ]; then ok "pnpm $have"; return; fi
+  pnpm() { "$LOCAL_NPM/bin/pnpm" "$@"; }
+  have=$(cd "$1" && pnpm --version </dev/null 2>/dev/null) || have=""
+  if [ "$have" != "$want" ]; then
+    quietly "installing pnpm $want" npm install -g --prefix "$LOCAL_NPM" "pnpm@$want" || fail "Installing pnpm failed."
+  fi
+  ok "pnpm $want, Perry's own"
+}
+# Runs a command inside a folder, for what reads its settings from where it runs (Corepack's pnpm version).
+in_dir() { (cd "$1" && shift && "$@"); }
+
 # This terminal's own device, such as /dev/ttys003 or /dev/pts/0, for setup to read from. Not /dev/tty:
 # macOS cannot poll a file opened through that alias, and Bun, which runs setup, polls its stdin
 # ("EINVAL: invalid argument, kqueue"). ps names the terminal this script runs in even with stdin piped.
@@ -177,11 +196,6 @@ else
   added "node $(node --version)"
 fi
 
-if has pnpm; then found "pnpm $(pnpm --version)"
-else
-  printf '  installing pnpm\n'; npm install -g --prefix "$LOCAL_NPM" pnpm@10 >/dev/null || fail "Installing pnpm failed."
-  added "pnpm $(pnpm --version)"
-fi
 if [ -n "$PET" ]; then
   # The pet alone needs neither Bun nor an engine: Perry thinks and works on its own computer.
   remember_path
@@ -195,7 +209,8 @@ if [ -n "$PET" ]; then
     quietly "downloading the pet" git clone --depth 1 --filter=blob:none --sparse --branch "$BRANCH" "$REPO" "$DIR" || fail "Downloading the pet failed."
     quietly "picking out his folder" git -C "$DIR" sparse-checkout set pet || fail "Downloading the pet failed."
   fi
-  quietly "installing his window and his ears (Electron and ONNX Runtime, under 1 GB)" pnpm install --dir "$DIR/pet" --frozen-lockfile || fail "Installing the pet failed."
+  use_pinned_pnpm "$DIR/pet"
+  quietly "installing his window and his ears (Electron and ONNX Runtime, under 1 GB)" in_dir "$DIR/pet" pnpm install --frozen-lockfile || fail "Installing the pet failed."
   ok "the pet in $DIR"
   node "$DIR/pet/connect.js" "$PET_SERVER" "$PET_CODE" || fail "Pairing failed."
   exit 0
@@ -219,6 +234,7 @@ elif [ -d "$DIR" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
 else
   quietly "downloading Perry" git clone --branch "$BRANCH" "$REPO" "$DIR" || fail "Downloading Perry failed."
 fi
+use_pinned_pnpm "$DIR"
 cd "$DIR"
 quietly "installing packages" pnpm install --frozen-lockfile || fail "Installing packages failed."
 ok "Perry in $DIR"

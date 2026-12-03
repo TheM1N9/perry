@@ -47,7 +47,9 @@
   # first, which Windows' default execution policy refuses. These run the .cmd or .exe beside it, which any policy runs.
   function Native($name) { Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Extension } | Select-Object -First 1 }
   function npm { & (Native npm) @args }
-  function pnpm { & (Native pnpm) @args }
+  # The pinned pnpm in ~\.perry\npm, when Use-PinnedPnpm needs one; otherwise yours.
+  $pinned = @{ pnpm = $null }
+  function pnpm { & $(if ($pinned.pnpm) { $pinned.pnpm } else { Native pnpm }) @args }
   function bun { & (Native bun) @args }
   function Has($name) { [bool](Native $name) }
   # Runs a step with its output held back, shown only if it fails. Stderr is output here, not an error:
@@ -94,6 +96,37 @@
     return ([int]$v[0] -gt 22) -or ([int]$v[0] -eq 22 -and [int]$v[1] -ge 13)
   }
 
+  # The pnpm Perry's lockfiles are written with: packageManager in the folder's package.json. Asked from inside that
+  # folder, Corepack and pnpm 10 switch to it themselves; asked from anywhere else, Corepack fetches its own newest
+  # pnpm instead (a fresh install once got pnpm 12 that way). With no pnpm, the pinned one is installed like any other
+  # tool; a pnpm that still answers otherwise gets the pinned one in ~\.perry\npm, used for the rest of this script
+  # while yours stays the one your terminal runs.
+  function Use-PinnedPnpm($folder) {
+    $ErrorActionPreference = 'Continue'
+    $want = (Get-Content -Raw -LiteralPath (Join-Path $folder 'package.json') | ConvertFrom-Json).packageManager -replace '^pnpm@', ''
+    if (-not $want) { throw "Could not read the pnpm version in $folder\package.json." }
+    # Corepack asks before it downloads; with its output held back, nobody would see the question.
+    $prompt = $env:COREPACK_ENABLE_DOWNLOAD_PROMPT
+    $env:COREPACK_ENABLE_DOWNLOAD_PROMPT = '0'
+    Push-Location -LiteralPath $folder
+    try {
+      $have = if (Has pnpm) { "$(pnpm --version 2>$null)".Trim() }
+      if ($have -eq $want) { Ok "pnpm $have"; return }
+      if (-not (Has pnpm)) {
+        Quietly "installing pnpm $want" { npm install -g "pnpm@$want" }; Refresh-Path
+        Ok "pnpm $want (new)"; return
+      }
+      $own = Join-Path $HOME '.perry\npm'
+      $pinned.pnpm = Join-Path $own 'pnpm.cmd'
+      $have = if (Test-Path -LiteralPath $pinned.pnpm) { "$(pnpm --version 2>$null)".Trim() }
+      if ($have -ne $want) { Quietly "installing pnpm $want" { npm install -g --prefix $own "pnpm@$want" } }
+      Ok "pnpm $want, Perry's own"
+    } finally {
+      Pop-Location
+      $env:COREPACK_ENABLE_DOWNLOAD_PROMPT = $prompt
+    }
+  }
+
   # Windows PowerShell reads what pnpm, Bun and Codex print in the old console code page, which garbles
   # their box drawing and symbols. UTF-8 while this runs; your window's own setting comes back after.
   $encoding = [Console]::OutputEncoding
@@ -113,8 +146,6 @@
       if (-not (NodeVersionOk)) { throw 'Node.js did not install. Install Node.js 22.13 or newer, then run this again.' }
       Added "node $(node --version)"
     }
-    if (Has pnpm) { Found "pnpm $(pnpm --version)" }
-    else { Quietly 'installing pnpm' { npm install -g pnpm@10 }; Refresh-Path; Added "pnpm $(pnpm --version)" }
     # The pet alone needs neither: Perry thinks and works on its own computer.
     if (-not $pet) {
       if (Has bun) { Found "bun $(bun --version)" }
@@ -133,7 +164,11 @@
         Quietly 'downloading the pet' { git clone --depth 1 --filter=blob:none --sparse --branch $branch $repo $dir }
         Quietly 'picking out his folder' { git -C $dir sparse-checkout set pet }
       }
-      Quietly 'installing his window and his ears (Electron and ONNX Runtime, under 1 GB)' { pnpm install --dir (Join-Path $dir 'pet') --frozen-lockfile }
+      $petDir = Join-Path $dir 'pet'
+      Use-PinnedPnpm $petDir
+      Push-Location -LiteralPath $petDir
+      try { Quietly 'installing his window and his ears (Electron and ONNX Runtime, under 1 GB)' { pnpm install --frozen-lockfile } }
+      finally { Pop-Location }
       Ok "the pet in $dir"
       node (Join-Path $dir 'pet\connect.js') $pet[0] $pet[1]; Check 'Pairing'
       return
@@ -146,6 +181,7 @@
     } else {
       Quietly 'downloading Perry' { git clone --branch $branch $repo $dir }
     }
+    Use-PinnedPnpm $dir
     Push-Location $dir
     try {
       Quietly 'installing packages' { pnpm install --frozen-lockfile }
