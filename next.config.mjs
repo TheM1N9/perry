@@ -1,8 +1,11 @@
+// @ts-check
+// JavaScript, not TypeScript: `next start` compiles a next.config.ts with SWC, which keeps SWC's native
+// library (over 20 MB) resident in the server for as long as it runs (issue #401).
 import { randomUUID } from "node:crypto";
-import { PHASE_PRODUCTION_BUILD } from "next/constants";
-import type { NextConfig } from "next";
+import { PHASE_PRODUCTION_BUILD } from "next/constants.js";
 
-const config: NextConfig = {
+/** @type {import("next").NextConfig} */
+const config = {
   // Next.js 16 blocks dev resources, hot reload among them, for any origin
   // other than localhost unless it is listed here. The dashboard is also opened
   // at 127.0.0.1, and from other devices over Tailscale by its 100.x address or
@@ -56,7 +59,11 @@ const config: NextConfig = {
   },
 };
 
-export default function nextConfig(phase: string): NextConfig {
+/**
+ * @param {string} phase
+ * @returns {import("next").NextConfig}
+ */
+export default function nextConfig(phase) {
   // One identity compiled into both sides of this build. At next start the
   // compiled modules keep their inlined value; this config must not invent a
   // runtime version or inspect a replacement build sitting on disk.
