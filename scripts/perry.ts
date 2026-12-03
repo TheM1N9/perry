@@ -10,8 +10,8 @@
  *   perry start     start Perry in the background (installing the service if need be)
  *   perry stop      stop it
  *   perry status    whether it is running, and where the dashboard is
- *   perry logs [-f] what it has been saying
- *   perry open      open the dashboard, already unlocked
+ *   perry logs      follow service logs (--no-follow shows recent lines once)
+ *   perry open      start Perry if needed and open the unlocked dashboard
  *   perry update    pull the latest Perry, install, rebuild, restart
  *   perry migrate   bring chats and memory over from Convex, where Perry used to keep them
  *   perry doctor    check this machine and Perry's server
@@ -49,7 +49,7 @@ const BUILD_ID = join(REPO, ".next", "BUILD_ID");
 
 const say = (text = "") => console.log(text);
 
-/** Only server/api.ts's sanitized diagnostic may leave a background dashboard's stderr. */
+/** Forward only recognized, sanitized diagnostics from a background dashboard. */
 export function forwardApiErrors(input: Readable, write: (line: string) => void): () => void {
   const buffer = Buffer.alloc(256);
   let length = 0;
@@ -58,7 +58,8 @@ export function forwardApiErrors(input: Readable, write: (line: string) => void)
   const line = () => {
     if (!dropping) {
       const text = buffer.toString("utf8", 0, length).replace(/\r$/, "");
-      if (/^\[perry\] [A-Za-z0-9_:./-]{1,120} failed \((?:Error|TypeError|RangeError|SyntaxError|AbortError|TimeoutError|InternalError)\)\.$/.test(text)) write(text);
+      if (/^\[perry\] [A-Za-z0-9_:./-]{1,120} failed \((?:Error|TypeError|RangeError|SyntaxError|AbortError|TimeoutError|InternalError)\)\.$/.test(text)
+        || /^\[perry\] Dashboard draining \(SIG(?:INT|TERM)\)\.$/.test(text)) write(text);
     }
     buffer.fill(0);
     length = 0;
@@ -177,8 +178,10 @@ function warnOnNetwork() {
 
 export async function dashboardUp(): Promise<boolean> {
   try {
-    const response = await fetch(`http://127.0.0.1:${PORT}/`, { signal: AbortSignal.timeout(3000), redirect: "manual" });
-    return response.status < 500;
+    const response = await fetch(`http://127.0.0.1:${PORT}/api/backend/http/health`, { signal: AbortSignal.timeout(3000), redirect: "error" });
+    if (!response.ok) return false;
+    const health = await response.json() as { ok?: boolean; service?: string } | null;
+    return health?.ok === true && health.service === "perry";
   } catch {
     return false;
   }
@@ -226,17 +229,21 @@ function runnerHeldBy(token: string): number | null {
 
 // --- The dashboard build ---------------------------------------------------
 
-/** Run in the background, so the spinner turns while Next.js builds. What it said on failing also goes in `log`, when given. */
-async function build(log?: string[]): Promise<boolean> {
-  const building = await spinner("Building the dashboard, a minute or so…");
-  const built = await run(nodePath(), [NEXT_CLI, "build"], { cwd: REPO });
+/** Show Next.js progress during setup and keep the build output available for background updates. */
+async function build({ log, showProgress = false }: { log?: string[]; showProgress?: boolean } = {}): Promise<boolean> {
+  const building = showProgress ? null : await spinner("Building the dashboard, a minute or so…");
+  if (showProgress) say(dim("  Building the production dashboard…"));
+  const built = await run(nodePath(), [NEXT_CLI, "build"], { cwd: REPO, quiet: !showProgress });
   if (built.code !== 0) {
-    building.fail(red("The dashboard build failed:"));
-    say(dim(tail(built.output)));
+    const message = red("The dashboard build failed.");
+    if (building) building.fail(message);
+    else say(message);
+    if (built.output) say(dim(tail(built.output)));
     log?.push(tail(built.output));
     return false;
   }
-  building.succeed("dashboard built");
+  if (building) building.succeed("dashboard built");
+  else await done("dashboard built");
   return true;
 }
 
@@ -249,7 +256,7 @@ export function nodePath(): string {
 
 // --- perry run: the runner and the dashboard, kept running ------------------
 
-type Managed = { name: string; argv: string[]; env: NodeJS.ProcessEnv; proc?: ChildProcess; failures: number; startedAt: number; retry?: ReturnType<typeof setTimeout> };
+type Managed = { name: string; argv: string[]; env: NodeJS.ProcessEnv; proc?: ChildProcess; ending?: Promise<void>; failures: number; startedAt: number; retry?: ReturnType<typeof setTimeout> };
 
 /** End a process and everything it started; on Windows a plain kill leaves the children. */
 export function killTree(pid: number) {
@@ -324,17 +331,23 @@ async function runForeground(background = false) {
   const node = nodePath();
   const nodeVersion = exec([node, "--version"], { quiet: true });
   process.stdout.write(`${stamp()} [perry] version ${head.code === 0 ? head.output : "unknown"}; Bun ${process.versions.bun}; Node ${nodeVersion.code === 0 ? nodeVersion.output : "unavailable"}\n`);
+  // PERRY_BUN: the dashboard can start `perry pet` itself (Settings → Desktop pet), and Bun runs it.
+  // PERRY_SUPERVISOR: this process, which does the updates the dashboard asks for (convex/updates.ts).
+  // Next's router headers and browser cookies share Node's request-header budget.
+  const dashboard: Managed = {
+    name: "dashboard", argv: [node, "--max-http-header-size=65536", NEXT_CLI, "start", "-p", String(PORT), "-H", HOST],
+    env: { ...childEnv, NODE_ENV: "production", PERRY_HOST: HOST, PERRY_PORT: String(PORT), PERRY_BUN: process.execPath, PERRY_SUPERVISOR: String(process.pid) }, failures: 0, startedAt: 0,
+  };
   const children: Managed[] = [
     { name: "runner", argv: [process.execPath, join(REPO, "runner", "index.ts")], env: childEnv, failures: 0, startedAt: 0 },
-    // PERRY_BUN: the dashboard can start `perry pet` itself (Settings → Desktop pet), and Bun runs it.
-    // PERRY_SUPERVISOR: this process, which does the updates the dashboard asks for (convex/updates.ts).
-    // Next's router headers and browser cookies share Node's request-header budget.
-    { name: "dashboard", argv: [node, "--max-http-header-size=65536", NEXT_CLI, "start", "-p", String(PORT), "-H", HOST], env: { ...childEnv, NODE_ENV: "production", PERRY_HOST: HOST, PERRY_PORT: String(PORT), PERRY_BUN: process.execPath, PERRY_SUPERVISOR: String(process.pid) }, failures: 0, startedAt: 0 },
+    dashboard,
   ];
   let stopping = false;
   // Stopped for an update: not started again until it is done.
   let paused = false;
   let updating = false;
+  let dashboardWasUp = false;
+  let missedDashboardChecks = 0;
   const statusFile = join(HOME, "service", "status.json");
   mkdirSync(dirname(statusFile), { recursive: true });
   let lastState = "";
@@ -346,7 +359,12 @@ async function runForeground(background = false) {
   report("starting", "Waiting for the dashboard and local runner");
 
   const launch = (child: Managed) => {
+    child.ending = undefined;
     child.startedAt = Date.now();
+    if (child === dashboard) {
+      dashboardWasUp = false;
+      missedDashboardChecks = 0;
+    }
     const proc = spawn(child.argv[0], child.argv.slice(1), { cwd: REPO, env: child.env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     child.proc = proc;
     const prefix = (chunk: Buffer) => chunk.toString("utf8").split(/\r?\n/).filter((line) => line.trim()).map((line) => `${stamp()} [${child.name}] ${line}\n`).join("");
@@ -364,35 +382,46 @@ async function runForeground(background = false) {
       }
     });
     proc.on("error", (error) => process.stdout.write(`${stamp()} [${child.name}] could not start: ${error.message}\n`));
-    proc.on("close", (code) => {
+    proc.once("close", (code, signal) => {
       stopDiagnostics();
-      if (stopping || paused) return;
+      if (stopping || paused || child.proc !== proc) return;
       // One that ran a while and then died starts again at once; one that keeps dying backs off, to 5 minutes.
       child.failures = Date.now() - child.startedAt > 60_000 ? 0 : child.failures + 1;
-      report("failed", `${child.name} exited (${code ?? "signal"})`);
+      const reason = code ?? signal ?? "unknown status";
+      report("failed", `${child.name} exited (${reason})`);
       if (child.failures >= 10) {
         process.stdout.write(`${stamp()} [perry] ${child.name} failed 10 times; use perry stop then perry start to retry\n`);
         return;
       }
       const wait = Math.min(300, 2 ** child.failures) * 1000;
-      process.stdout.write(`${stamp()} [perry] ${child.name} exited (${code ?? "signal"}); starting it again in ${wait / 1000}s\n`);
+      process.stdout.write(`${stamp()} [perry] ${child.name} exited (${reason}); starting it again in ${wait / 1000}s\n`);
       child.retry = setTimeout(() => { if (!stopping && !paused) launch(child); }, wait);
     });
   };
 
+  const endChild = (child: Managed) => child.ending ??= new Promise<void>((resolveEnded) => {
+    const proc = child.proc;
+    if (!proc?.pid || proc.exitCode !== null || proc.signalCode !== null) return resolveEnded();
+    const timer = setTimeout(() => {
+      if (proc.exitCode !== null || proc.signalCode !== null) return;
+      process.stdout.write(`${stamp()} [perry] ${child.name} did not exit after 15s; forcing it to stop\n`);
+      proc.kill("SIGKILL");
+    }, 15_000);
+    proc.once("exit", () => { clearTimeout(timer); resolveEnded(); });
+    killTree(proc.pid);
+  });
+  const endChildren = () => Promise.all(children.map((child) => {
+    clearTimeout(child.retry);
+    return endChild(child);
+  }));
+
   /** Both stopped, and gone: an update replaces files they have open. */
   const pause = () => {
     paused = true;
-    return Promise.all(children.map((child) => new Promise<void>((resolveEnded) => {
-      clearTimeout(child.retry);
-      const proc = child.proc;
-      if (!proc?.pid || proc.exitCode !== null || proc.signalCode !== null) return resolveEnded();
-      const timer = setTimeout(() => { try { process.kill(proc.pid!, "SIGKILL"); } catch {} resolveEnded(); }, 15_000);
-      proc.once("exit", () => { clearTimeout(timer); resolveEnded(); });
-      killTree(proc.pid);
-    })));
+    return endChildren();
   };
   const resume = () => {
+    if (stopping) return;
     paused = false;
     for (const child of children) {
       child.failures = 0;
@@ -400,7 +429,7 @@ async function runForeground(background = false) {
     }
   };
   // An update the dashboard asked for, looked for every couple of seconds.
-  setInterval(() => {
+  const updateTimer = setInterval(() => {
     if (updating || stopping || !existsSync(PATHS.updateRequest)) return;
     updating = true;
     const note = (line: string) => process.stdout.write(`${stamp()} [perry] ${line}\n`);
@@ -412,14 +441,16 @@ async function runForeground(background = false) {
       });
   }, 2_000);
 
-  const stop = () => {
+  const stop = async () => {
     if (stopping) return;
     stopping = true;
+    clearInterval(updateTimer);
+    clearInterval(healthTimer);
     report("stopped", "Perry was stopped");
     process.stdout.write(`${stamp()} [perry] stopping\n`);
-    for (const child of children) if (child.proc?.pid && child.proc.exitCode === null) killTree(child.proc.pid);
+    await endChildren();
     if (pidFile) rmSync(pidFile, { force: true });
-    setTimeout(() => process.exit(0), 1500);
+    process.exit(0);
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
@@ -428,15 +459,27 @@ async function runForeground(background = false) {
   for (const child of children) launch(child);
   let checking = false;
   const startedAt = Date.now();
-  setInterval(async () => {
+  const healthTimer = setInterval(async () => {
     if (checking || stopping) return;
     checking = true;
     try {
-      const ready = !paused && children.every((child) => child.proc?.exitCode === null && child.proc?.signalCode === null) && await runnerReady();
-      if (stopping) return;
-      if (paused) report("starting", "Updating Perry");
-      else if (ready) report("ready", "Dashboard and local runner connected");
-      else if (lastState.startsWith("failed:") || Date.now() - startedAt > 90_000) report("failed", "Dashboard or local runner is unavailable; open logs for diagnostics");
+      if (paused) return report("starting", "Updating Perry");
+      const proc = dashboard.proc;
+      const up = !dashboard.ending && proc?.exitCode === null && proc.signalCode === null && await dashboardUp();
+      if (stopping || paused || dashboard.proc !== proc) return;
+      if (up) {
+        dashboardWasUp = true;
+        missedDashboardChecks = 0;
+      } else if (!dashboard.ending && proc?.pid && proc.exitCode === null && proc.signalCode === null
+        && (dashboardWasUp || Date.now() - dashboard.startedAt >= 90_000) && ++missedDashboardChecks >= 3) {
+        report("failed", "Dashboard failed 3 health checks; restarting it");
+        void endChild(dashboard);
+        return;
+      }
+      const ready = up && children.every((child) => child.proc?.exitCode === null && child.proc?.signalCode === null) && await runnerReady();
+      if (stopping || paused || dashboard.proc !== proc) return;
+      if (ready) report("ready", "Dashboard and local runner connected");
+      else if (lastState.startsWith("ready:") || lastState.startsWith("failed:") || Date.now() - startedAt > 90_000) report("failed", "Dashboard or local runner is unavailable; open logs for diagnostics");
       else report("starting", "Waiting for the dashboard and local runner");
     } finally { checking = false; }
   }, 3000);
@@ -507,7 +550,7 @@ async function selfUpdate({ pause, resume, note }: { pause: () => Promise<unknow
     return `${what[0].toUpperCase()}${what.slice(1)} failed`;
   };
   const install = () => step("installing packages", tool("pnpm", ["install", "--frozen-lockfile"]));
-  const rebuild = async () => (await build(log)) ? null : "The dashboard didn't build";
+  const rebuild = async () => (await build({ log })) ? null : "The dashboard didn't build";
   // The build Perry runs now is set aside, not copied (a rename costs no disk), with its compiler
   // cache left for the new build; a failed build is undone by putting it back rather than building again.
   const running = join(REPO, ".next");
@@ -743,6 +786,7 @@ async function uninstall(args: string[]): Promise<boolean> {
   removeService();
   const pet = await import("./pet");
   if (pet.installed()) await pet.off();
+  pet.removeLauncher();
   // The computer no longer needs waking for Perry.
   const wakeLeft = await (await import("../server/wake")).setWakeTimer(null);
   if (wakeLeft) say(yellow(`  ${wakeLeft}`));
@@ -777,6 +821,7 @@ async function open(): Promise<boolean> {
     say(`\n${red("No dashboard key in .env.local.")} Run ${bold("perry setup")} first.\n`);
     return false;
   }
+  if (!(await dashboardUp()) && !(await start())) return false;
   const { openUrl } = await import("./lib");
   if (!(await openUrl(`${dashboardUrl()}/#key=${encodeURIComponent(key)}`))) {
     say(`  Open the dashboard and use this key: ${key}`);
@@ -950,7 +995,7 @@ async function setup(args: string[]) {
   const configured = exec(bunScript("setup.ts", ["--from-perry", ...args]));
   if (configured.code !== 0) process.exit(configured.code);
 
-  if (!(await build())) process.exit(1);
+  if (!(await build({ showProgress: true }))) process.exit(1);
   const { endServiceProcess } = await import("./service");
   if (process.platform === "win32") endServiceProcess();
   if (!(await start())) process.exit(1);
@@ -1017,7 +1062,7 @@ async function update() {
 }
 
 const HELP = `
-  ${bold("perry")} setup | start | stop | status | logs [-f] | open | update | migrate | doctor | pair | pet | brain | notify | worker | run | uninstall
+  ${bold("perry")} setup | start | stop | status | logs [--no-follow] | open | update | migrate | doctor | pair | pet | brain | notify | worker | run | uninstall
 
   ${bold("setup")}      set Perry up (or check it), start it in the background, open the dashboard;
              ${bold("--engine")} codex|claude|grok|antigravity picks the default engine without asking;
@@ -1025,8 +1070,8 @@ const HELP = `
   ${bold("start")}      start Perry in the background, from now on at every login
   ${bold("stop")}       stop it
   ${bold("status")}     whether it is running, and where
-  ${bold("logs")}       what it has been saying; -f to follow
-  ${bold("open")}       open the dashboard, already unlocked
+  ${bold("logs")}       follow service logs until Ctrl+C; --no-follow shows recent lines once
+  ${bold("open")}       start Perry if needed and open the unlocked dashboard
   ${bold("update")}     pull the latest Perry, install, rebuild, restart
   ${bold("notify")}     --name <worker> --result <file> [--ask <text>] [--chat <id>] [--event <id>] [--token <token>]
   ${bold("worker")}     register --name <worker> --result <file> [--chat <id>] [--ask <text>]; returns a final-step notify command
