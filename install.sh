@@ -121,6 +121,7 @@ install_node() {
 use_pinned_pnpm() {
   want=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).packageManager.replace(/^pnpm@/, "")' "$1/package.json" 2>/dev/null) \
     || fail "Could not read the pnpm version in $1/package.json."
+  [ -n "$want" ] || fail "Could not read the pnpm version in $1/package.json."
   have=$(cd "$1" && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version </dev/null 2>/dev/null) || have=""
   if [ "$have" = "$want" ]; then ok "pnpm $have"; return; fi
   pnpm() { "$LOCAL_NPM/bin/pnpm" "$@"; }
