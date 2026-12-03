@@ -17,6 +17,7 @@
  *   perry doctor    check this machine and Perry's server
  *   perry pair      a new pairing code for Telegram
  *   perry pet       Perry on your desktop, with your to-dos (scripts/pet.ts)
+ *   perry desktop   Perry's desktop app: the dashboard window and tray (pet/desktop)
  *   perry run       run Perry in this terminal instead of the background
  *   perry uninstall stop Perry starting at login, keeping its files or removing them from this computer
  *
@@ -782,6 +783,7 @@ async function uninstall(args: string[]): Promise<boolean> {
   const pet = await import("./pet");
   if (pet.installed()) await pet.off();
   pet.removeLauncher();
+  (await import("../pet/desktop/login.js")).setOpenAtLogin(false);
   // The computer no longer needs waking for Perry.
   const wakeLeft = await (await import("../server/wake")).setWakeTimer(null);
   if (wakeLeft) say(yellow(`  ${wakeLeft}`));
@@ -1054,7 +1056,7 @@ async function update() {
 }
 
 const HELP = `
-  ${bold("perry")} setup | start | stop | status | logs [--no-follow] | open | update | migrate | doctor | pair | pet | brain | notify | worker | run | uninstall
+  ${bold("perry")} setup | start | stop | status | logs [--no-follow] | open | update | migrate | doctor | pair | pet | desktop | brain | notify | worker | run | uninstall
 
   ${bold("setup")}      set Perry up (or check it), start it in the background, open the dashboard;
              ${bold("--engine")} codex|claude|grok|antigravity picks the default engine without asking
@@ -1070,6 +1072,7 @@ const HELP = `
   ${bold("doctor")}     check this machine and Perry's server
   ${bold("pair")}       a new code to claim Perry on Telegram
   ${bold("pet")}        Perry on your desktop, with your to-dos; ${bold("pet off")} to stop him
+  ${bold("desktop")}    Perry's desktop app: the dashboard in a window, a tray and notifications
   ${bold("brain")}      ${bold("brain move-back")} puts memories back as they were before pages; ${bold("brain move-in")} moves them in again
   ${bold("run")}        run Perry in this terminal instead of the background
   ${bold("uninstall")}  stop Perry; keep its files, or remove them from this computer
@@ -1094,6 +1097,7 @@ async function main() {
     case "pair": return process.exit(exec(bunScript("pair.ts")).code);
     case "migrate": return process.exit(exec(bunScript("migrate.ts", rest)).code);
     case "pet": return process.exit((await (await import("./pet")).pet(rest)) ? 0 : 1);
+    case "desktop": return process.exit((await (await import("../pet/desktop/cli")).desktop(rest)) ? 0 : 1);
     case "brain": return process.exit((await brain(rest)) ? 0 : 1);
     case "run": return runForeground(rest.includes("--background"));
     case "link": return process.exit(link() ? 0 : 1);

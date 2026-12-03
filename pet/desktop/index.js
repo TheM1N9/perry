@@ -1,0 +1,447 @@
+/**
+ * The Perry desktop app: the pet's Electron process (pet/main.js), grown a
+ * main window with the dashboard, a tray, and notifications for what waits on
+ * the owner. Turned on by `--desktop` (`perry desktop`); the pet is then a
+ * mode of it, on or off from the tray.
+ *
+ * `host` is what pet/main.js lends it: where things are, the pet (isOn, setOn,
+ * menu), quit, error reporting, and a callback for a changed connection.
+ * Everything made here is taken down by dispose().
+ */
+
+import { app, ipcMain, Menu, nativeImage, net, Notification, shell, Tray } from "electron";
+import { execFile } from "node:child_process";
+import { unwatchFile, watchFile } from "node:fs";
+import { join } from "node:path";
+import { alertTracker, needsYouCount, routes } from "./alerts.js";
+import { watchPerry } from "./live.js";
+import { opensAtLogin, setOpenAtLogin } from "./login.js";
+import { call, desktopState, healthy, pair, perryCommand, reachable, resolveConnection, startPerry, unpair } from "./server.js";
+import { mainWindow, SCREEN_FILE } from "./window.js";
+
+/** The most notifications kept clickable; the oldest is taken down for a newer one. */
+const NOTIFICATIONS_KEPT = 20;
+/** How long after `perry start` returns Perry is waited for. */
+const UP_WAIT_MS = 60_000;
+
+/** GNOME shows no tray icons without an AppIndicator extension; everywhere else has somewhere to put one. */
+function trayAvailable() {
+  if (process.platform !== "linux" || !/gnome/i.test(process.env.XDG_CURRENT_DESKTOP ?? "")) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    execFile("gdbus", ["call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner", "org.kde.StatusNotifierWatcher"],
+      { timeout: 3000 }, (error, stdout) => resolve(!error && stdout.includes("true")));
+  });
+}
+
+export function createDesktop(host) {
+  const { petDir, repo, home, reportError } = host;
+  const state = desktopState(home);
+  const icon = join(petDir, "icon@2x.png");
+  const fetch = (url, options) => net.fetch(url, options);
+  const envPath = join(repo, ".env.local");
+
+  let enabled = false;
+  let connection = null;
+  let win = null;
+  let tray = null;
+  /** Null until known; false is window-only mode, with the menu in the window. */
+  let hasTray = null;
+  let watcher = null;
+  let tracker = alertTracker();
+  let snapshot = {};
+  let status = null;
+  let atLogin = false;
+  let menuShown = "";
+  let screenState = null;
+  let wantedRoute = "/";
+  let signedIn = false;
+  let loads = 0;
+  let starting = null;
+  let crashTimer = null;
+  /** By what it is about, so a newer one replaces it; capped, so days of them do not pile up. */
+  const notifications = new Map();
+
+  const originOf = (url) => { try { return new URL(url).origin; } catch { return null; } };
+  const onDashboard = () => {
+    const url = win?.window()?.webContents.getURL();
+    return Boolean(url && connection?.base && originOf(url) === originOf(connection.base));
+  };
+  const currentRoute = () => {
+    if (!onDashboard()) return wantedRoute;
+    const url = new URL(win.window().webContents.getURL());
+    return `${url.pathname}${url.search}`;
+  };
+
+  // --- The window -------------------------------------------------------------
+
+  const showScreen = (view, extra = {}) => {
+    screenState = {
+      view, mode: connection.mode, address: connection.base,
+      canStart: connection.mode === "local" && Boolean(perryCommand({ repo, home })),
+      ...extra,
+    };
+    const window = win?.window();
+    if (!window) return;
+    signedIn = false;
+    if (window.webContents.getURL().startsWith("file:") && !window.webContents.isLoadingMainFrame()) window.webContents.send("desktop:screen", screenState);
+    // The page asks for what to show as it loads.
+    else void window.loadFile(SCREEN_FILE).catch((error) => { if (error?.code !== "ERR_ABORTED" && !window.isDestroyed()) reportError("Could not show the desktop screen", error); });
+  };
+
+  /** A page of the dashboard, signed in; or the screen saying why not. The latest ask wins. */
+  async function load(route) {
+    wantedRoute = route;
+    const ask = ++loads;
+    const window = win?.window();
+    if (!window) return;
+    if (connection.mode === "unpaired") return showScreen("pair");
+    const found = await reachable(fetch, connection);
+    if (ask !== loads || window.isDestroyed()) return;
+    if (found !== "ok") return showScreen(found);
+    // The key goes in the fragment, which no server sees: the dashboard trades it for a session (or, on an
+    // older Perry, keeps it as `perry open` has it do) and takes it out of the address. A link to a part of a
+    // page keeps its anchor once the window is signed in.
+    const [page, anchor] = route.split("#");
+    const hash = anchor && signedIn ? anchor : `key=${encodeURIComponent(connection.key)}`;
+    const url = `${connection.base}${page}#${hash}`;
+    try {
+      // A new fragment alone does not load the page again, and the dashboard reads the key as it loads.
+      if (hash.startsWith("key=") && window.webContents.getURL().split("#")[0] === new URL(url).href.split("#")[0]) {
+        await window.loadURL("about:blank");
+        if (ask !== loads || window.isDestroyed()) return;
+      }
+      await window.loadURL(url);
+      if (ask === loads) signedIn = true;
+    } catch (error) {
+      // ERR_ABORTED: a newer navigation. Anything else is shown by did-fail-load.
+      if (error?.code === undefined) reportError("Could not load the dashboard", error);
+    }
+  }
+
+  const showDock = (visible) => {
+    if (process.platform !== "darwin") return;
+    app.setActivationPolicy(visible ? "regular" : "accessory");
+    if (visible) void app.dock?.show();
+    else app.dock?.hide();
+  };
+
+  /** Show the window, on `route` if one is given; without one, whatever it shows already. */
+  function open(route) {
+    if (!enabled) return;
+    const existing = win.window();
+    const window = win.ensure();
+    showDock(true);
+    if (hasTray === false) setWindowMenu();
+    if (existing) {
+      win.reveal();
+      if (process.platform === "darwin") app.focus({ steal: true });
+    }
+    if (!existing) void load(route ?? "/");
+    else if (route && !(onDashboard() && currentRoute() === route)) void load(route);
+    return window;
+  }
+
+  const onClosed = () => {
+    showDock(false);
+    signedIn = false;
+    // With no tray and no pet there would be nothing left to reach it by.
+    if (hasTray === false && !host.pet.isOn()) host.quit();
+  };
+
+  // --- Perry -------------------------------------------------------------------
+
+  const dismiss = (id) => {
+    notifications.get(id)?.close();
+    notifications.delete(id);
+  };
+  const clearNotifications = () => { for (const id of [...notifications.keys()]) dismiss(id); };
+
+  function notify(alert) {
+    if (!Notification.isSupported()) return;
+    dismiss(alert.id);
+    const notification = new Notification({ title: alert.title, body: alert.body, icon: process.platform === "darwin" ? undefined : icon });
+    notification.on("click", () => open(alert.route));
+    notification.on("failed", () => reportError("A notification could not be shown"));
+    notifications.set(alert.id, notification);
+    while (notifications.size > NOTIFICATIONS_KEPT) dismiss(notifications.keys().next().value);
+    notification.show();
+  }
+
+  function onData(next) {
+    snapshot = next;
+    const { fresh, gone } = tracker(next);
+    for (const id of gone) dismiss(id);
+    // Looking at the window, the owner sees it there.
+    if (!win?.window()?.isFocused()) for (const alert of fresh) notify(alert);
+    refreshMenu();
+  }
+
+  function onStatus(next) {
+    status = next;
+    if (next === "connected" && screenState && ["down", "other"].includes(screenState.view) && win.window() && !onDashboard() && !starting) void load(wantedRoute);
+    refreshMenu();
+  }
+
+  function connect() {
+    watcher?.close();
+    watcher = null;
+    tracker = alertTracker();
+    snapshot = {};
+    status = null;
+    clearNotifications();
+    if (connection.mode !== "unpaired") {
+      watcher = watchPerry({ fetch, connection, onData, onStatus, onRefused, onError: reportError });
+    }
+    refreshMenu();
+  }
+
+  /** Another key or server: everything starts over on it, the pet too. */
+  function use(next) {
+    const route = currentRoute();
+    connection = next;
+    signedIn = false;
+    screenState = null;
+    connect();
+    host.connectionChanged();
+    if (win.window()) void load(route);
+  }
+
+  const changed = (next) => next.mode !== connection.mode || next.base !== connection.base || next.key !== connection.key;
+  /** .env.local changed: the key was rotated, or Perry was set up or moved. */
+  const readAgain = () => {
+    const next = resolveConnection({ repo, home });
+    if (changed(next)) use(next);
+  };
+
+  /** Perry no longer takes the key. */
+  function onRefused() {
+    if (connection.mode === "paired") {
+      unpair(home);
+      use(resolveConnection({ repo, home }));
+      if (connection.mode === "unpaired") showScreen("pair", { notice: "This computer was removed from Perry." });
+      return;
+    }
+    const next = resolveConnection({ repo, home });
+    if (changed(next)) return use(next);
+    // The same key, refused: wait for .env.local to change.
+    watcher?.close();
+    watcher = null;
+    status = "down";
+    refreshMenu();
+  }
+
+  async function start() {
+    if (starting || connection.mode !== "local") return;
+    const abort = starting = new AbortController();
+    showScreen("starting");
+    const result = await startPerry({ repo, home, signal: abort.signal });
+    // `perry start` returning is not quite Perry answering.
+    const until = Date.now() + (result.ok ? UP_WAIT_MS : 0);
+    let up = await healthy(fetch, connection.base, abort.signal);
+    while (!up && !abort.signal.aborted && Date.now() < until) {
+      await new Promise((resolve) => {
+        const done = () => { clearTimeout(timer); abort.signal.removeEventListener("abort", done); resolve(); };
+        const timer = setTimeout(done, 1000);
+        abort.signal.addEventListener("abort", done, { once: true });
+      });
+      up = await healthy(fetch, connection.base, abort.signal);
+    }
+    if (abort.signal.aborted || starting !== abort) return;
+    starting = null;
+    if (!up) return showScreen("down", { error: result.output || "Perry didn't start. `perry logs` says why." });
+    // Now, rather than when the stream's next retry comes round.
+    connect();
+    void load(wantedRoute);
+  }
+
+  // --- The tray, or in window-only mode the window's menu ----------------------
+
+  const togglePause = () => {
+    void call(fetch, connection, "pause:set", { paused: !snapshot.paused, from: "web" }).catch((error) => reportError("Could not pause or resume Perry", error));
+  };
+
+  function loginCommand() {
+    return [process.execPath, ...(app.isPackaged ? [] : [petDir]), "--desktop", "--hidden"];
+  }
+
+  function menuItems() {
+    const connected = status === "connected";
+    const count = needsYouCount(snapshot);
+    const trouble = connection.mode === "unpaired" ? "Not paired yet"
+      : status === "other" ? "A different Perry answers"
+      : status === "down" ? (connection.mode === "paired" ? "Can't reach Perry" : "Perry isn't running")
+      : null;
+    return [
+      { label: "Open Perry", click: () => open() },
+      { label: count ? `Needs you (${count})` : "Nothing needs you", enabled: connected, click: () => open(routes.needsYou) },
+      ...(trouble ? [{ label: trouble, enabled: false }] : []),
+      { type: "separator" },
+      { label: snapshot.paused ? "Resume Perry" : "Pause Perry", enabled: connected && snapshot.paused !== undefined, click: togglePause },
+      // Hold-to-talk gives the host a `talk`; until then the item says where it will be.
+      { label: "Talk to Perry", enabled: Boolean(host.talk), click: () => host.talk?.() },
+      { label: "Desktop pet", type: "checkbox", checked: host.pet.isOn(), click: (item) => { host.pet.setOn(item.checked); refreshMenu(); } },
+      ...(host.pet.isOn() ? [{ label: "Pet", submenu: host.pet.menu() }] : []),
+      { type: "separator" },
+      { label: "Open at login", type: "checkbox", checked: atLogin, click: (item) => setLogin(item.checked) },
+      { label: "Quit Perry", click: () => host.quit() },
+    ];
+  }
+
+  function setLogin(on) {
+    try {
+      if (!setOpenAtLogin(on, loginCommand())) reportError("Could not change whether Perry opens at login");
+    } catch (error) {
+      reportError("Could not change whether Perry opens at login", error);
+    }
+    atLogin = opensAtLogin();
+    refreshMenu();
+  }
+
+  const setWindowMenu = () => {
+    const window = win.window();
+    if (!window) return;
+    window.setMenu(Menu.buildFromTemplate([{ label: "Perry", submenu: menuItems() }, { role: "editMenu" }, { role: "viewMenu" }]));
+    window.autoHideMenuBar = false;
+    window.setMenuBarVisibility(true);
+  };
+
+  /** What the menu says, to rebuild it only when that changes: rebuilding closes an open one. */
+  const describe = (items) => items.map((item) => [item.label, item.type, item.checked, item.enabled, item.submenu ? describe(item.submenu) : 0]);
+
+  function refreshMenu() {
+    if (!enabled || hasTray === null) return;
+    const items = menuItems();
+    const count = needsYouCount(snapshot);
+    const now = JSON.stringify(describe(items));
+    if (now === menuShown && (tray || hasTray === false)) return;
+    menuShown = now;
+    if (tray) {
+      tray.setContextMenu(Menu.buildFromTemplate(items));
+      tray.setToolTip(count ? `Perry: ${count} need${count === 1 ? "s" : ""} you` : "Perry");
+      if (process.platform === "darwin") tray.setTitle(count ? String(count) : "");
+    } else setWindowMenu();
+  }
+
+  // --- What the app's own screen asks ------------------------------------------
+
+  const fromScreen = (event) => {
+    const window = win?.window();
+    return Boolean(window && event.sender === window.webContents && event.senderFrame?.url.startsWith("file:"));
+  };
+  const handlers = {
+    "desktop:screen": () => screenState,
+    "desktop:retry": () => load(wantedRoute),
+    "desktop:start": () => start(),
+    "desktop:pair-again": () => {
+      if (connection.mode !== "paired") return;
+      const address = connection.base;
+      unpair(home);
+      use(resolveConnection({ repo, home }));
+      if (connection.mode === "unpaired") showScreen("pair", { address });
+    },
+    "desktop:pair": async (address, code) => {
+      if (connection.mode !== "unpaired" || screenState?.busy) return;
+      showScreen("pair", { busy: true });
+      try {
+        await pair(fetch, home, { address, code, appVersion: app.getVersion() });
+      } catch (error) {
+        if (enabled) showScreen("pair", { error: error instanceof Error ? error.message : "Pairing failed." });
+        return;
+      }
+      if (!enabled) return;
+      wantedRoute = "/";
+      use(resolveConnection({ repo, home }));
+    },
+  };
+
+  // --- On and off ---------------------------------------------------------------
+
+  /** Windows shows a toast only for an app with a Start menu shortcut naming its id (set in main.js). */
+  function windowsShortcut() {
+    if (process.platform !== "win32" || process.env.PERRY_HOME || app.isPackaged) return;
+    try {
+      const link = join(app.getPath("appData"), "Microsoft", "Windows", "Start Menu", "Programs", "Perry.lnk");
+      shell.writeShortcutLink(link, "replace", { target: process.execPath, args: `"${petDir}" --desktop`, appUserModelId: "Perry", description: "Perry" })
+        || shell.writeShortcutLink(link, "create", { target: process.execPath, args: `"${petDir}" --desktop`, appUserModelId: "Perry", description: "Perry" });
+    } catch (error) {
+      reportError("Could not add Perry to the Start menu", error);
+    }
+  }
+
+  const onActivate = () => open();
+
+  /** Turn the desktop app on; `hidden` (at login) leaves the window closed when there is a tray to reach it by. */
+  async function enable({ hidden = false } = {}) {
+    if (enabled) {
+      if (!hidden) open();
+      return;
+    }
+    enabled = true;
+    connection = resolveConnection({ repo, home });
+    atLogin = opensAtLogin();
+    win = mainWindow({
+      state, icon, base: () => connection.base, onError: reportError, onClosed,
+      onLoadFailed: () => { if (connection.mode !== "unpaired") showScreen("down"); },
+      onCrashed: (reason) => {
+        reportError(`Desktop window renderer exited (${reason})`);
+        clearTimeout(crashTimer);
+        crashTimer = setTimeout(() => void load(wantedRoute), 1000);
+      },
+    });
+    for (const [channel, handler] of Object.entries(handlers)) {
+      ipcMain.handle(channel, (event, ...args) => fromScreen(event) ? handler(...args) ?? null : null);
+    }
+    app.on("activate", onActivate);
+    watchFile(envPath, { interval: 2000 }, readAgain);
+    windowsShortcut();
+    // macOS asks about notifications as the first one is shown: once, now, rather than at the first approval.
+    if (process.platform === "darwin" && !state.read().notificationsAsked && Notification.isSupported()) {
+      state.save({ notificationsAsked: true });
+      notify({ id: "welcome", title: "Perry", body: "Approvals, questions and finished replies will show up here.", route: "/" });
+    }
+    connect();
+    const available = await trayAvailable();
+    if (!enabled) return;
+    hasTray = available;
+    if (available) {
+      tray = new Tray(nativeImage.createFromPath(join(petDir, "icon.png")));
+      tray.on("click", () => open());
+    }
+    refreshMenu();
+    // Window-only, hidden would be nowhere at all.
+    if (!hidden || (!available && !host.pet.isOn())) open();
+  }
+
+  function dispose() {
+    if (!enabled) return;
+    enabled = false;
+    ++loads;
+    starting?.abort();
+    starting = null;
+    clearTimeout(crashTimer);
+    watcher?.close();
+    watcher = null;
+    clearNotifications();
+    unwatchFile(envPath, readAgain);
+    app.off("activate", onActivate);
+    for (const channel of Object.keys(handlers)) ipcMain.removeHandler(channel);
+    tray?.destroy();
+    tray = null;
+    win.dispose();
+    win = null;
+  }
+
+  return {
+    enable,
+    dispose,
+    open,
+    refreshMenu,
+    enabled: () => enabled,
+    reload: () => { if (win?.window()) void load(currentRoute()); },
+    /** For the end-to-end check (artifacts/desktop-app): what the tray offers and what is up, as the owner would see them. */
+    inspect: () => ({
+      menu: menuItems, notifications, window: () => win?.window(), tray: () => tray, hasTray: () => hasTray,
+      status: () => status, screen: () => screenState, connection: () => ({ mode: connection.mode, base: connection.base }),
+    }),
+  };
+}

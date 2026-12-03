@@ -130,7 +130,7 @@ export function launch(program: string, args: string[] = [], app = PET) {
   // Set, Electron would run as plain Node and never open a window.
   delete env.ELECTRON_RUN_AS_NODE;
   const bundle = program.match(/^(.*\.app)\/Contents\/MacOS\//)?.[1];
-  if (process.platform === "darwin" && bundle && (!args.length || args.includes("--restart"))) {
+  if (process.platform === "darwin" && bundle && (!args.length || args.includes("--restart") || args.includes("--desktop"))) {
     const passed = Object.entries(env).filter(([name, value]) => value !== undefined && (name.startsWith("PERRY_") || name === "DASHBOARD_KEY"));
     // -n: a new one even while another app on this Electron runs; -g: without taking the focus.
     const opening = ["-n", "-g", "-a", bundle, ...passed.flatMap(([name, value]) => ["--env", `${name}=${value}`]), "--args", app, ...args];
