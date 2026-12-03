@@ -66,6 +66,27 @@ type OptimisticUpdate = {
   pending: boolean;
 };
 
+/** The parts of fetch the client uses, so a runtime whose own fetch cannot stream (React Native) can pass one that does. */
+export type BackendFetch = (url: string, init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) =>
+  Promise<Pick<Response, "ok" | "status" | "headers" | "json" | "body">>;
+
+/**
+ * AbortSignal.any that can be let go. React Native's keeps a listener on every
+ * source until one aborts, so each call would leave one on the client's lifetime.
+ */
+function anySignal(sources: AbortSignal[]) {
+  const controller = new AbortController();
+  const listening: (() => void)[] = [];
+  const release = () => { for (const stop of listening.splice(0)) stop(); };
+  for (const source of sources) {
+    const abort = () => { release(); controller.abort(source.reason); };
+    if (source.aborted) { abort(); break; }
+    source.addEventListener("abort", abort);
+    listening.push(() => source.removeEventListener("abort", abort));
+  }
+  return { signal: controller.signal, release };
+}
+
 export const functionName = (ref: AnyFunction | string) => typeof ref === "string" ? ref : getFunctionName(ref);
 const keyOf = (name: string, args: unknown) => `${name}\u0000${JSON.stringify(args ?? {})}`;
 
@@ -77,6 +98,7 @@ export class BackendClient {
   private readonly lifetime = new AbortController();
   private readonly base: string;
   private readonly adminKey?: string;
+  private readonly fetcher: BackendFetch;
   private hoverTimer?: ReturnType<typeof setTimeout>;
   private prefetching = false;
   private activeQueries = 0;
@@ -105,9 +127,11 @@ export class BackendClient {
   /** Browser analytics receives only the operation name, outcome and duration. */
   onOperation?: (name: string, kind: "mutation" | "action", success: boolean, durationMs: number) => void;
 
-  constructor(base = "", options: { adminKey?: string } = {}) {
+  constructor(base = "", options: { adminKey?: string; fetch?: BackendFetch } = {}) {
     this.base = base.replace(/\/+$/, "");
     this.adminKey = options.adminKey;
+    // The global one is looked up on each request, as before.
+    this.fetcher = options.fetch ?? ((url, init) => fetch(url, init));
   }
 
   /** A path this server answers on, e.g. an upload or storage address the backend gave out. */
@@ -119,9 +143,9 @@ export class BackendClient {
     if (this.closed) throw new BackendError("This backend connection is closed.", 499);
     const deadline = new AbortController();
     const timer = setTimeout(() => deadline.abort(new DOMException("The backend request timed out.", "TimeoutError")), options.timeoutMs ?? 30_000);
-    const signal = AbortSignal.any([this.lifetime.signal, deadline.signal, ...(options.signal ? [options.signal] : [])]);
+    const { signal, release } = anySignal([this.lifetime.signal, deadline.signal, ...(options.signal ? [options.signal] : [])]);
     try {
-      const response = await fetch(this.resolve(this.adminKey ? "/api/backend/admin" : "/api/backend/call"), {
+      const response = await this.fetcher(this.resolve(this.adminKey ? "/api/backend/admin" : "/api/backend/call"), {
         method: "POST",
         headers: { "content-type": "application/json", ...(this.adminKey ? { "x-perry-key": this.adminKey } : {}) },
         body: JSON.stringify({ path: functionName(ref), args: args ?? {} }),
@@ -145,7 +169,7 @@ export class BackendClient {
         throw error;
       }
       return { value: body.value as T, reads: body.reads, writes: body.writes };
-    } finally { clearTimeout(timer); }
+    } finally { clearTimeout(timer); release(); }
   }
 
   async query<Q extends FunctionReference<"query", any>>(ref: Q, args?: FunctionArgs<Q>): Promise<FunctionReturnType<Q>> {
@@ -385,8 +409,9 @@ export class BackendClient {
         const controller = new AbortController();
         sub.controller = controller;
         let release: (() => void) | undefined;
+        const waiting = anySignal([this.lifetime.signal, controller.signal]);
         try {
-          release = await this.querySlot(AbortSignal.any([this.lifetime.signal, controller.signal]));
+          release = await this.querySlot(waiting.signal);
           const result = await this.call(sub.name, sub.args, { signal: controller.signal });
           if (revision !== sub.revision || this.closed) continue;
           const changed = !sub.loaded || sub.error || JSON.stringify(result.value) !== JSON.stringify(sub.value);
@@ -424,7 +449,7 @@ export class BackendClient {
           sub.error = error;
           sub.loaded = true;
           this.notify(sub);
-        } finally { release?.(); if (sub.controller === controller) sub.controller = undefined; }
+        } finally { release?.(); waiting.release(); if (sub.controller === controller) sub.controller = undefined; }
       } while (sub.again);
       sub.inFlight = null;
       if (!sub.listeners.size && this.subscriptions.get(keyOf(sub.name, sub.args)) === sub) this.keepIdle(keyOf(sub.name, sub.args), sub);
@@ -558,18 +583,20 @@ export class BackendClient {
       let delay = 1_000;
       while (!controller.signal.aborted) {
         try {
-          const response = await fetch(this.resolve("/api/backend/events"), { signal: controller.signal, headers: { accept: "text/event-stream" } });
+          const response = await this.fetcher(this.resolve("/api/backend/events"), { signal: controller.signal, headers: { accept: "text/event-stream" } });
           if (!response.ok || !response.body) throw new Error(`events: ${response.status}`);
           this.setConnection(true);
           delay = 1_000;
           // Whatever changed while disconnected is unknown, so everything is fetched again.
           void this.refresh();
-          const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+          // Decoded by hand: pipeThrough(new TextDecoderStream()) needs TransformStream, which not every runtime has.
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
           let buffer = "";
           for (;;) {
             const { value, done } = await reader.read();
             if (done) break;
-            buffer += value;
+            buffer += decoder.decode(value, { stream: true });
             let end: number;
             while ((end = buffer.indexOf("\n\n")) >= 0) {
               const event = buffer.slice(0, end);
