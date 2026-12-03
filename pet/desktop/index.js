@@ -23,6 +23,8 @@ import { mainWindow, SCREEN_FILE } from "./window.js";
 const NOTIFICATIONS_KEPT = 20;
 /** How long after `perry start` returns Perry is waited for. */
 const UP_WAIT_MS = 60_000;
+/** On Perry's computer, how long after its key is refused it is tried again: the server may not have restarted yet. */
+const REFUSED_RETRY_MS = 30_000;
 
 /** GNOME shows no tray icons without an AppIndicator extension; everywhere else has somewhere to put one. */
 function trayAvailable() {
@@ -58,6 +60,9 @@ export function createDesktop(host) {
   let loads = 0;
   let starting = null;
   let crashTimer = null;
+  let retryTimer = null;
+  /** The key was refused, so the window may be signed out once it works again. */
+  let wasRefused = false;
   /** By what it is about, so a newer one replaces it; capped, so days of them do not pile up. */
   const notifications = new Map();
 
@@ -167,8 +172,25 @@ export function createDesktop(host) {
     notification.show();
   }
 
+  /** Sign the window in again if the page on it no longer is: Settings' Rotate key keeps its own browser signed in. */
+  async function signInAgain() {
+    const window = win?.window();
+    if (!window || !onDashboard()) return;
+    const still = await window.webContents
+      .executeJavaScript(`fetch("/api/session", { cache: "no-store" }).then((answer) => answer.json()).then((body) => body.unlocked === true)`)
+      // An older Perry has no sessions: its page is loaded again with the key.
+      .catch(() => false);
+    if (still || win?.window() !== window || !onDashboard()) return;
+    signedIn = false;
+    void load(currentRoute());
+  }
+
   function onData(next) {
     snapshot = next;
+    if (wasRefused) {
+      wasRefused = false;
+      void signInAgain();
+    }
     const { fresh, gone } = tracker(next);
     for (const id of gone) dismiss(id);
     // Looking at the window, the owner sees it there.
@@ -183,6 +205,7 @@ export function createDesktop(host) {
   }
 
   function connect() {
+    clearTimeout(retryTimer);
     watcher?.close();
     watcher = null;
     tracker = alertTracker();
@@ -198,12 +221,17 @@ export function createDesktop(host) {
   /** Another key or server: everything starts over on it, the pet too. */
   function use(next) {
     const route = currentRoute();
+    const samePlace = next.mode === connection.mode && next.base === connection.base && onDashboard();
     connection = next;
-    signedIn = false;
     screenState = null;
     connect();
     host.connectionChanged();
-    if (win.window()) void load(route);
+    if (!win.window()) signedIn = false;
+    else if (samePlace) void signInAgain();
+    else {
+      signedIn = false;
+      void load(route);
+    }
   }
 
   const changed = (next) => next.mode !== connection.mode || next.base !== connection.base || next.key !== connection.key;
@@ -221,12 +249,15 @@ export function createDesktop(host) {
       if (connection.mode === "unpaired") showScreen("pair", { notice: "This computer was removed from Perry." });
       return;
     }
+    wasRefused = true;
     const next = resolveConnection({ repo, home });
     if (changed(next)) return use(next);
-    // The same key, refused: wait for .env.local to change.
+    // The same key, refused: wait for .env.local to change, or for Perry to restart with it.
     watcher?.close();
     watcher = null;
     status = "down";
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(connect, REFUSED_RETRY_MS);
     refreshMenu();
   }
 
@@ -419,6 +450,7 @@ export function createDesktop(host) {
     starting?.abort();
     starting = null;
     clearTimeout(crashTimer);
+    clearTimeout(retryTimer);
     watcher?.close();
     watcher = null;
     clearNotifications();
@@ -437,7 +469,13 @@ export function createDesktop(host) {
     open,
     refreshMenu,
     enabled: () => enabled,
-    reload: () => { if (win?.window()) void load(currentRoute()); },
+    /** `--reload`: after `perry update`, or Settings' Rotate key (`perry pet reload`), which is a new key to read first. */
+    reload: () => {
+      if (!enabled) return;
+      const next = resolveConnection({ repo, home });
+      if (changed(next)) use(next);
+      else if (win.window()) void load(currentRoute());
+    },
     /** For the end-to-end check (artifacts/desktop-app): what the tray offers and what is up, as the owner would see them. */
     inspect: () => ({
       menu: menuItems, notifications, window: () => win?.window(), tray: () => tray, hasTray: () => hasTray,

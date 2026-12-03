@@ -28,7 +28,8 @@ Signing in
 1. The window shows the locked screen, or a blank page, instead of the dashboard.
 2. The key stays in the address after signing in.
 3. The key appears in the app's output or in Perry's logs.
-4. The owner rotates the key and the app keeps the old one.
+4. The owner rotates the key and the app keeps the old one, or Settings' own
+   rotation reloads the page the owner is on.
 
 Tray
 5. An item is missing, or the Needs you count does not follow approvals as they come and go.

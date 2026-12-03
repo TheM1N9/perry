@@ -148,10 +148,13 @@ async function launch(args: string[] = [], env: Record<string, string> = {}) {
   const click = (label: string) => main<boolean>(`const item = electron.Menu.buildFromTemplate(d.menu()).items.find((i) => i.label.startsWith(${JSON.stringify(label)})); if (!item || !item.enabled) throw new Error("no item to click: " + ${JSON.stringify(label)}); setTimeout(() => item.click(), 20); return true;`);
   const close = () => main(`d.window()?.close(); return true;`);
   const titles = () => menu().then((items) => items.map((item) => item.label ?? "-"));
-  const signedIn = async (key = KEY, base = BASE) => {
+  /** Signed in with a session (a cookie the page cannot read), the key kept nowhere a script sees it. */
+  const signedIn = async (base = BASE) => {
     const now = await state();
     if (!now || now.loading || !now.url.startsWith(`${base}/`)) return false;
-    return page<boolean>(`localStorage.getItem("perry.dashboard.key") === ${JSON.stringify(key)} && !location.hash.includes("key=") && !document.body.innerText.includes("Unlock Perry") && document.body.innerText.length > 100`);
+    return page<boolean>(`fetch("/api/session", { cache: "no-store" }).then((r) => r.json()).then((b) => b.unlocked === true
+      && localStorage.getItem("perry.dashboard.key") === null && !location.hash.includes("key=")
+      && !/Unlock Perry|This browser was signed out/.test(document.body.innerText) && document.body.innerText.length > 100)`);
   };
   const ready = () => app.until(() => main<boolean>(`return Boolean(d) && d.hasTray() !== null;`), "the desktop app", 40);
   const shot = async (name: string) => {
@@ -479,7 +482,7 @@ try {
     try {
       await app.until(healthy, "the server with a new key", 90);
       writeEnv(next);
-      await app.until(async () => one.signedIn(next), "signed in with the new key", 90);
+      await app.until(async () => one.signedIn(), "signed in with the new key", 90);
       await app.until(async () => one.main<boolean>(`return d.status() === "connected";`), "connected with the new key", 60);
     } finally {
       await stopped(rotated);
@@ -487,6 +490,25 @@ try {
       await startServer();
     }
     await app.until(async () => one.signedIn(), "signed in with the first key again", 90);
+  });
+
+  await step("rotatingFromSettingsKeepsThisWindowSignedIn", async () => {
+    const keyInFile = () => /^DASHBOARD_KEY=(.*)$/m.exec(readFileSync(ENV_FILE, "utf8"))![1];
+    await one.main(`d.window().loadURL(${JSON.stringify(`${BASE}/settings/security`)}); return true;`);
+    await app.until(async () => one.signedIn(), "Settings", 60);
+    await one.page(`window.notReloaded = true`);
+    assert.equal(await one.page<number>(`fetch("/api/session/rotate", { method: "POST" }).then((r) => r.status)`), 200);
+    assert.notEqual(keyInFile(), KEY);
+    // The tray's own reads move to the new key; the page, signed in by the rotation, is left as it is.
+    await sleep(5_000);
+    await app.until(async () => one.main<boolean>(`return d.status() === "connected";`), "connected with the new key", 60);
+    assert.ok(await one.page<boolean>(`window.notReloaded === true`), "the page was reloaded");
+    assert.ok(await one.signedIn());
+    // Back to the first key: this window's session ends with the restart, and the app signs it in again.
+    await stopServer();
+    writeEnv(KEY);
+    await startServer();
+    await app.until(async () => one.signedIn(), "signed in again", 120);
   });
 
   await step("withNoTrayTheWindowCarriesTheMenu", async () => {
@@ -559,7 +581,7 @@ try {
     await app.until(async () => (await text()).includes("That code is wrong or has expired."), "why it did not pair", 30);
     await one.shot("pairing.png");
     await submit("ABCD-EFGH");
-    await app.until(async () => one.signedIn(DEVICE_KEY, remote), "the dashboard on the paired computer", 90);
+    await app.until(async () => one.signedIn(remote), "the dashboard on the paired computer", 90);
     const file = join(laptop, "desktop.json");
     const saved = () => JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
     assert.equal(saved().key, DEVICE_KEY);
