@@ -45,7 +45,7 @@ for(const os of ["Darwin","Linux"]) for(const git of ["broken","working"]) for(c
   const guidance=os === "Darwin" ? /Command Line Tools/.test(output) && /git --version/.test(output) : /Git.*(not working|could not run)/i.test(output);
   let ok=broken ? result.status !== 0 && noEffects && guidance : result.status === 0 && /git clone/.test(calls);
   let rerunStatus;
-  if(!broken) {const second=run();rerunStatus=second.status;ok &&= second.status===0 && /git -C .* pull --ff-only/.test(fs.readFileSync(log,"utf8"));}
+  if(!broken) {const second=run();rerunStatus=second.status;ok &&= second.status===0 && /git -C .* pull (--progress )?--ff-only/.test(fs.readFileSync(log,"utf8"));}
   report.checks[name]=Boolean(ok); console.log(JSON.stringify({case:name,ok:Boolean(ok),exit:result.status}));
   report.cases[name]={exit:result.status,rerunStatus,noEffects:broken?noEffects:undefined,calls:calls.trim().split("\n"),output:output.replaceAll(unix(home),"<home>").replace(/\u001b\[[0-9;]*m/g,"")};
 }
