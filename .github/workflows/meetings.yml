@@ -103,7 +103,8 @@ jobs:
           key: meeting-whisper-small-q8-${{ runner.os }}-v1
       - name: Start PulseAudio
         run: |
-          pulseaudio --start --exit-idle-time=-1
+          mkdir -p "${{ runner.temp }}/meeting-real-mic"
+          pulseaudio --start --exit-idle-time=-1 --log-level=info --log-target=file:"${{ runner.temp }}/meeting-real-mic/pulseaudio.log"
           pactl info
       - name: Hear a real default microphone through the production capture path
         run: xvfb-run -a pnpm exec node --experimental-transform-types --import ./artifacts/security-audit-20261028/loader.mjs artifacts/meetings/run.mjs "${{ runner.temp }}/meeting-real-mic" --real-mic

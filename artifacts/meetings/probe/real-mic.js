@@ -20,9 +20,8 @@ export function realMicrophone({ dir, wav }) {
     if (ran.error || ran.status !== 0) throw new Error(`pactl ${args[0]}: ${ran.error ?? ran.stderr}`);
     return ran.stdout.trim();
   };
+  // The sound server makes the FIFO itself; one left behind by an earlier run would be in its way.
   rmSync(fifo, { force: true });
-  const made = spawnSync("mkfifo", [fifo]);
-  if (made.status !== 0) throw new Error(`mkfifo: ${made.stderr}`);
   let module = null;
   let fd = null;
   let pending = [];
