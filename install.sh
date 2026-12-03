@@ -20,6 +20,12 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | sh -s -- --engine claude
 #
+# The dashboard listens on this computer alone unless you let your phone and
+# other computers in; perry setup asks. --lan (or PERRY_LAN=1) lets them in
+# without asking, --no-lan (PERRY_LAN=0) keeps it to this computer, and with
+# no one to ask it stays on this computer. PERRY_HOST=0.0.0.0 in Perry's
+# .env.local turns it on later.
+#
 # PERRY_NO_SETUP=1 stops after installing, with the perry command linked.
 #
 # Just the desktop pet, on another computer, for the Perry on your main one
@@ -30,14 +36,17 @@
 #
 # That needs only Git, Node.js and pnpm, gets only the pet's folder of Perry
 # into ~/perry-pet, installs Electron there, and pairs it (pet/connect.js).
+# The Perry it pairs with must let other computers in (PERRY_HOST=0.0.0.0).
 
 set -eu
 
-# --engine <name> is PERRY_ENGINE, which perry setup reads.
+# --engine <name> is PERRY_ENGINE, and --lan or --no-lan PERRY_LAN, which perry setup reads.
 while [ $# -gt 0 ]; do
   case "$1" in
     --engine) [ $# -ge 2 ] || { printf '  --engine needs a name: codex, claude, grok or antigravity.\n'; exit 1; }; PERRY_ENGINE=$2; export PERRY_ENGINE; shift 2 ;;
     --engine=*) PERRY_ENGINE=${1#--engine=}; export PERRY_ENGINE; shift ;;
+    --lan) PERRY_LAN=1; export PERRY_LAN; shift ;;
+    --no-lan) PERRY_LAN=0; export PERRY_LAN; shift ;;
     *) printf '  Unknown option: %s\n' "$1"; exit 1 ;;
   esac
 done
