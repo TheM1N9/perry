@@ -79,8 +79,8 @@ starts at every login and restarts either one if it crashes. From then on:
 | | |
 |---|---|
 | `perry status` | whether it is running, and where the dashboard is |
-| `perry logs [-f]` | what the runner and the dashboard have been saying |
-| `perry open` | the dashboard, already unlocked in this browser |
+| `perry logs [--no-follow]` | follow runner and dashboard logs until Ctrl+C, or show recent lines once |
+| `perry open` | start Perry if needed and open the unlocked dashboard |
 | `perry stop` / `perry start` | stop it, or start it again |
 | `perry update` | download the latest Perry, install dependencies, rebuild and restart |
 | `perry doctor` | check this machine and your deployment |
@@ -416,6 +416,10 @@ port. To keep it to this computer alone, put `PERRY_HOST=127.0.0.1` in
 local network it is plain HTTP, so use one you trust.
 
 ### The desktop pet on another computer
+
+On macOS, installing the pet adds **Perry Pet** to Applications (or to your
+user's Applications folder if the system folder is unavailable). Open it
+from Finder to bring the pet back.
 
 `perry pet` puts him on the computer Perry runs on. For a laptop beside it:
 Settings → Desktop pet → **Add a computer** makes a pairing code, good once and

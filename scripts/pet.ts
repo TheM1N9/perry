@@ -25,6 +25,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { installMacPetLauncher, removeMacPetLauncher } from "../pet/macos-app.js";
 import { bold, dim, done, red, run, spinner, tail, yellow, type Spinner } from "./lib";
 import { PORT, REPO, dashboardUp, exec, nodePath, readEnvFile, tool, waitFor } from "./perry";
 
@@ -199,6 +200,10 @@ async function on(): Promise<boolean> {
   }
   getting.succeed("Electron ready");
 
+  if (process.platform === "darwin") {
+    const app = installMacPetLauncher(PET, program.path, OWN_HOME);
+    say(app ? dim(`  Open Perry Pet from ${app}.`) : yellow("  Could not add Perry Pet to Applications."));
+  }
   const atLogin = startAtLogin(program.path);
   const running = await dashboardUp();
   const starting = await step("Starting him…");
@@ -225,6 +230,11 @@ export async function off(): Promise<boolean> {
   }
   await done("stopped, and no longer starts at login");
   return true;
+}
+
+/** Keep the Applications entry when the pet is merely turned off. */
+export function removeLauncher() {
+  if (!removeMacPetLauncher(PET, OWN_HOME)) say(yellow("  Could not remove the Perry Pet launcher from Applications."));
 }
 
 /** Whether `perry pet` set him to start at login (and `perry pet off` has not undone it). */
@@ -272,7 +282,10 @@ export async function refresh({ restart = false }: { restart?: boolean } = {}) {
   }
   const program = await electron();
   // --quit is what every version of him obeys; --restart has the new one take his place (pet/main.js).
-  if (program.path) launch(program.path, restart ? ["--quit", "--restart"] : ["--reload"]);
+  if (program.path) {
+    installMacPetLauncher(PET, program.path, OWN_HOME);
+    launch(program.path, restart ? ["--quit", "--restart"] : ["--reload"]);
+  }
   updating.succeed(restart ? "desktop pet restarted on his new version" : "desktop pet updated");
 }
 

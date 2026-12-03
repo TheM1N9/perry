@@ -53,7 +53,7 @@ import { InteractiveAnswer } from "./interactive-answer";
 import { ChatFiles } from "./markdown";
 import { MessageEditor, type MessageEdit } from "./message-editor";
 import { MessageRow, PendingRow, ReplyInProgress, type ChatMessage } from "./message";
-import { Interrupted, LANDING_MS, SAVED_BEFORE_END_MS, together, WorkSummary, type Turn, type Work } from "./work";
+import { Interrupted, LANDING_MS, RunSteps, SAVED_BEFORE_END_MS, together, WorkSummary, type Turn, type Work } from "./work";
 import { NowAction, ThreadNow, type NowLine } from "./thread-now";
 import { UpNext, type UpNextItem } from "./up-next";
 import { ClockIcon, Minimize2Icon, UnplugIcon } from "lucide-react";
@@ -413,13 +413,20 @@ export function ChatScreen() {
       else if (live.has(artifact.runId)) current.push(artifact);
     }
     // Cards keep the same sibling key as a live run becomes a saved reply, preserving unsaved inputs.
-    const entries: Array<{ key: string; message: typeof conversation[number] } | { key: string; pending: Pending } | { key: string; artifact: Artifact } | { key: string; live: true }> = [];
+    const entries: Array<{ key: string; message: typeof conversation[number] } | { key: string; pending: Pending } | { key: string; artifact: Artifact }
+      | { key: string; live: true; from?: number } | { key: string; work: Turn; from?: number; before: number }> = [];
+    let from: number | undefined;
     const insertReply = () => {
-      if (replying && !entries.some((entry) => "live" in entry)) entries.push({ key: `live:${selectedId}`, live: true });
+      if (replying && !entries.some((entry) => "live" in entry)) entries.push({ key: `live:${selectedId}`, live: true, from });
     };
     for (const message of conversation) {
-      // A follow-up belongs after the reply it interrupts. The original prompt stays before it.
-      if (message.steer && (!liveWork || liveWork.runIds.includes(message.steer.runId))) insertReply();
+      if (replying && message.steer && (!liveWork || liveWork.runIds.includes(message.steer.runId))) {
+        // Keep activity from before an accepted follow-up above it. The continuation goes below it.
+        if (message.steer.status === "applied") {
+          if (liveWork) entries.push({ key: `work-before:${message.id}`, work: liveWork, from, before: message.createdAt });
+          from = message.createdAt;
+        } else insertReply();
+      }
       entries.push({ key: message.id, message });
       for (const artifact of byMessage.get(message.id) ?? []) entries.push({ key: `interactive:${artifact.id}`, artifact });
     }
@@ -968,10 +975,12 @@ export function ChatScreen() {
               {timeline.map((entry) => {
                 if ("live" in entry) return <Fragment key={entry.key}>
                   {chat?.taskPlan && chat.taskPlan.plan.length > 0 && <PlanChecklist steps={chat.taskPlan.plan} active={["queued", "running", "blocked"].includes(chat.taskPlan.status)} running={chat.isRunning && chat.taskPlan.status === "running"} />}
-                  <LiveReply conversationId={selectedId} onContentChange={followLiveReply}
+                  <LiveReply conversationId={selectedId} onContentChange={followLiveReply} workFrom={entry.from}
                     work={liveWork} agents={agentsForWork(agents, liveWork)} approving={here.length > 0} unresponsive={chat?.unresponsive} />
                   {here.map((approval) => <LiveApproval key={approval.id} approval={approval} />)}
                 </Fragment>;
+                if ("work" in entry) return <RunSteps key={entry.key} runIds={entry.work.runIds} live={entry.work.status === "running"}
+                  held={here.length > 0} unresponsive={Boolean(chat?.unresponsive)} from={entry.from} before={entry.before} />;
                 if ("artifact" in entry) return <InteractiveAnswer key={entry.key} artifact={entry.artifact} />;
                 if ("pending" in entry) return <PendingRow key={entry.key} text={entry.pending.text} attachments={entry.pending.attachments} skills={skillNames} delivery={entry.pending.delivery} />;
                 const { message } = entry;
@@ -1217,17 +1226,23 @@ function ChatMenu({ pinned, onPin, onRename, onCopyId, activityHref, onDelete, o
 }
 
 /** The reply being written. Its running times write themselves from one shared second (lib/format.ts, tickText), so nothing here renders each second. */
-function LiveReply({ conversationId, onContentChange, ...props }: Omit<Parameters<typeof ReplyInProgress>[0], "streaming"> & {
+function LiveReply({ conversationId, onContentChange, work, workFrom, ...props }: Omit<Parameters<typeof ReplyInProgress>[0], "streaming"> & {
   conversationId: ChatId;
   onContentChange: () => void;
 }) {
   const { dashboardKey } = useSession();
   const stream = useQuery(api.turnStreams.getChatStream, { key: dashboardKey, id: conversationId });
-  const streaming = useTypewriter(stream ?? "", conversationId);
+  const steps = useOptionalQuery(api.dashboard.getRunSteps, workFrom !== undefined && work && stream ? { key: dashboardKey, runIds: work.runIds } : "skip").value;
+  // The runner exposes the current text both as a stream and as commentary.
+  // If that item started before the latest follow-up, its earlier activity row already shows it.
+  const text = stream?.trim();
+  const item = steps && [...steps].reverse().find((step) => step.kind === "commentary" && step.text?.trim() === text);
+  const current = workFrom !== undefined && item && item.startedAt < workFrom ? undefined : stream ?? undefined;
+  const streaming = useTypewriter(current ?? "", conversationId);
   // The page follows the reply as it is revealed, not as it lands: that is what the reader is reading.
   useLayoutEffect(() => { onContentChange(); }, [streaming, onContentChange]);
   return <div data-live-reply={conversationId}>
-    <ReplyInProgress {...props} streaming={stream == null ? undefined : streaming} fullText={stream ?? undefined} />
+    <ReplyInProgress {...props} work={work} workFrom={workFrom} streaming={current === undefined ? undefined : streaming} fullText={current} />
   </div>;
 }
 
