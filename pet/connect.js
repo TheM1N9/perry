@@ -24,6 +24,7 @@ import { createRequire } from "node:module";
 import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { installMacPetLauncher } from "./macos-app.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HOME = process.env.PERRY_HOME ?? join(homedir(), ".perry");
@@ -153,6 +154,10 @@ async function pair(typed, code) {
 
   const program = electron();
   if (!program) fail("Electron is not installed beside this script: run pnpm install in this folder, then this again.");
+  if (process.platform === "darwin") {
+    const app = installMacPetLauncher(HERE, program, OWN_HOME);
+    say(app ? `  Open Perry Pet from ${app}.` : "  Could not add Perry Pet to Applications.");
+  }
   const atLogin = startAtLogin(program);
   launch(program);
   say(`  He is on this screen now${atLogin ? ", and starts with this computer from now on" : ""}.`);

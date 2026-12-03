@@ -51,17 +51,15 @@ PERRY_HOME="${PERRY_HOME:-$HOME/.perry}"
 LOCAL_NODE="$PERRY_HOME/node"
 LOCAL_NPM="$PERRY_HOME/npm"
 
-# One line per step that went well; a tool's own output only when it fails.
 ok() { printf '  \033[32m%s\033[0m\n' "$*"; }
 TOOLS=""
 found() { TOOLS="${TOOLS:+$TOOLS, }$*"; }
 added() { found "$* (new)"; }
 note() { printf '  \033[2m%s\033[0m\n' "$*"; }
-# Runs a step with its output held back, shown only if it fails.
-quietly() {
-  what=$1; shift
-  printf '  \033[2m%s...\033[0m' "$what"
-  if out=$("$@" 2>&1); then printf '\r\033[K'; else printf '\r\033[K%s\n' "$out" | tail -n 20; return 1; fi
+run_step() {
+  note "$1..."
+  shift
+  "$@"
 }
 fail() { printf '\n  \033[31m%s\033[0m\n  \033[2mFix that, then run the installer again; it picks up where it stopped.\033[0m\n\n' "$*"; exit 1; }
 has() { command -v "$1" >/dev/null 2>&1; }
@@ -98,7 +96,8 @@ install_node() {
   line=$(curl -fsSL "$base/SHASUMS256.txt" | grep " node-v.*-$os-$arch.tar.gz\$") || fail "Could not find Node.js for $os-$arch."
   sum=${line%% *}; file=${line##* }
   tmp=$(mktemp -d)
-  curl -fsSL "$base/$file" -o "$tmp/$file" || fail "Could not download Node.js."
+  if [ -t 2 ]; then set -- --progress-bar; else set -- --silent; fi
+  curl -fSL "$@" "$base/$file" -o "$tmp/$file" || fail "Could not download Node.js."
   if has sha256sum; then got=$(sha256sum "$tmp/$file" | cut -d' ' -f1); else got=$(shasum -a 256 "$tmp/$file" | cut -d' ' -f1); fi
   [ "$got" = "$sum" ] || fail "The Node.js download did not match its checksum."
   rm -rf "$LOCAL_NODE"; mkdir -p "$LOCAL_NODE"
@@ -118,7 +117,7 @@ use_pinned_pnpm() {
   pnpm() { "$LOCAL_NPM/bin/pnpm" "$@"; }
   have=$(cd "$1" && pnpm --version </dev/null 2>/dev/null) || have=""
   if [ "$have" != "$want" ]; then
-    quietly "installing pnpm $want" npm install -g --prefix "$LOCAL_NPM" "pnpm@$want" || fail "Installing pnpm failed."
+    run_step "installing pnpm $want" npm install -g --prefix "$LOCAL_NPM" "pnpm@$want" || fail "Installing pnpm failed."
   fi
   ok "pnpm $want, Perry's own"
 }
@@ -164,6 +163,7 @@ if [ -n "$PET" ]; then
 else
   printf '\n\033[1mInstalling Perry\033[0m\n'
 fi
+note "checking prerequisites..."
 find_existing
 # What an earlier run installed for Perry, again after everything you have.
 add_path "$LOCAL_NPM/bin"; add_path "$HOME/.bun/bin"; export PATH
@@ -202,15 +202,15 @@ if [ -n "$PET" ]; then
   ok "$TOOLS"
   # Only pet/ of Perry's files (and the few at the top), and only their latest version: the pet is all this computer runs.
   if [ -d "$DIR/.git" ]; then
-    quietly "updating the pet" git -C "$DIR" pull --ff-only || fail "Updating the pet failed."
+    run_step "updating the pet" git -C "$DIR" pull --progress --ff-only || fail "Updating the pet failed."
   elif [ -d "$DIR" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
     fail "$DIR exists and is not the pet's folder. Move it, or set PERRY_DIR to another folder."
   else
-    quietly "downloading the pet" git clone --depth 1 --filter=blob:none --sparse --branch "$BRANCH" "$REPO" "$DIR" || fail "Downloading the pet failed."
-    quietly "picking out his folder" git -C "$DIR" sparse-checkout set pet || fail "Downloading the pet failed."
+    run_step "downloading the pet" git clone --progress --depth 1 --filter=blob:none --sparse --branch "$BRANCH" "$REPO" "$DIR" || fail "Downloading the pet failed."
+    run_step "picking out his folder" git -C "$DIR" sparse-checkout set pet || fail "Downloading the pet failed."
   fi
   use_pinned_pnpm "$DIR/pet"
-  quietly "installing his window and his ears (Electron and ONNX Runtime, under 1 GB)" in_dir "$DIR/pet" pnpm install --frozen-lockfile || fail "Installing the pet failed."
+  run_step "installing pet dependencies (Electron and ONNX Runtime)" in_dir "$DIR/pet" pnpm install --frozen-lockfile || fail "Installing the pet failed."
   ok "the pet in $DIR"
   node "$DIR/pet/connect.js" "$PET_SERVER" "$PET_CODE" || fail "Pairing failed."
   exit 0
@@ -219,8 +219,8 @@ if has bun; then found "bun $(bun --version)"
 else
   printf '  installing Bun\n'
   # Bun's own installer needs unzip, which a fresh Linux often lacks; its npm package does not.
-  if has unzip; then curl -fsSL https://bun.sh/install | bash >/dev/null 2>&1 || fail "Installing Bun failed."
-  else npm install -g --prefix "$LOCAL_NPM" bun >/dev/null || fail "Installing Bun failed."; fi
+  if has unzip; then curl -fsSL https://bun.sh/install | bash || fail "Installing Bun failed."
+  else npm install -g --prefix "$LOCAL_NPM" bun || fail "Installing Bun failed."; fi
   added "bun $(bun --version)"
 fi
 # No engine here: perry setup asks which one Perry should think with, and installs that one.
@@ -228,15 +228,15 @@ remember_path
 ok "$TOOLS"
 
 if [ -d "$DIR/.git" ]; then
-  quietly "updating Perry" git -C "$DIR" pull --ff-only || fail "Updating Perry failed."
+  run_step "updating Perry" git -C "$DIR" pull --progress --ff-only || fail "Updating Perry failed."
 elif [ -d "$DIR" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
   fail "$DIR exists and is not a Perry checkout. Move it, or set PERRY_DIR to another folder."
 else
-  quietly "downloading Perry" git clone --branch "$BRANCH" "$REPO" "$DIR" || fail "Downloading Perry failed."
+  run_step "downloading Perry" git clone --progress --branch "$BRANCH" "$REPO" "$DIR" || fail "Downloading Perry failed."
 fi
 use_pinned_pnpm "$DIR"
 cd "$DIR"
-quietly "installing packages" pnpm install --frozen-lockfile || fail "Installing packages failed."
+run_step "installing Perry dependencies" pnpm install --frozen-lockfile || fail "Installing packages failed."
 ok "Perry in $DIR"
 
 if [ "${PERRY_NO_SETUP:-}" = 1 ]; then

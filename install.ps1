@@ -38,7 +38,6 @@
   $pet = if ($env:PERRY_PET) { $env:PERRY_PET.Trim() -split '\s+' } else { $null }
   $dir = if ($env:PERRY_DIR) { $env:PERRY_DIR } elseif ($pet) { Join-Path $HOME 'perry-pet' } else { Join-Path $HOME 'perry' }
 
-  # One line per step that went well; a tool's own output only when it fails.
   function Ok($text) { Write-Host "  $text" -ForegroundColor Green }
   $tools = [System.Collections.Generic.List[string]]::new()
   function Found($text) { $tools.Add($text) }
@@ -52,15 +51,11 @@
   function pnpm { & $(if ($pinned.pnpm) { $pinned.pnpm } else { Native pnpm }) @args }
   function bun { & (Native bun) @args }
   function Has($name) { [bool](Native $name) }
-  # Runs a step with its output held back, shown only if it fails. Stderr is output here, not an error:
-  # git and npm write their progress there.
-  function Quietly($what, [scriptblock]$work) {
+  function Show-Step($what, [scriptblock]$work) {
     $ErrorActionPreference = 'Continue'
-    Write-Host "  $what..." -NoNewline -ForegroundColor DarkGray
-    $out = & $work 2>&1 | ForEach-Object { "$_" } | Out-String
-    $code = $LASTEXITCODE
-    Write-Host "`r$(' ' * ($what.Length + 5))`r" -NoNewline
-    if ($code -ne 0) { Write-Host $out.Trim() -ForegroundColor DarkGray; throw "$what failed (exit $code)." }
+    Write-Host "  $what..." -ForegroundColor DarkGray
+    & $work
+    Check $what
   }
   # This session's PATH, then the saved ones (a tool installed a moment ago, or since this window opened), then
   # where tools you already have usually live: nvm-windows, Volta, Scoop, npm's global folder, Bun and winget.
@@ -87,7 +82,7 @@
   # Not named Winget: PowerShell's names ignore case, so a function by that name is what `winget` inside it would call.
   function FromWinget($id, $what) {
     if (-not (Has winget)) { throw "$what is not installed, and winget is not here to install it. Install $what, then run this again." }
-    Quietly "installing $what" { winget install --id $id -e --source winget --accept-package-agreements --accept-source-agreements --silent }
+    Show-Step "installing $what" { winget install --id $id -e --source winget --accept-package-agreements --accept-source-agreements --silent }
     Refresh-Path
   }
   function NodeVersionOk {
@@ -113,13 +108,13 @@
       $have = if (Has pnpm) { "$(pnpm --version 2>$null)".Trim() }
       if ($have -eq $want) { Ok "pnpm $have"; return }
       if (-not (Has pnpm)) {
-        Quietly "installing pnpm $want" { npm install -g "pnpm@$want" }; Refresh-Path
+        Show-Step "installing pnpm $want" { npm install -g "pnpm@$want" }; Refresh-Path
         Ok "pnpm $want (new)"; return
       }
       $own = Join-Path $HOME '.perry\npm'
       $pinned.pnpm = Join-Path $own 'pnpm.cmd'
       $have = if (Test-Path -LiteralPath $pinned.pnpm) { "$(pnpm --version 2>$null)".Trim() }
-      if ($have -ne $want) { Quietly "installing pnpm $want" { npm install -g --prefix $own "pnpm@$want" } }
+      if ($have -ne $want) { Show-Step "installing pnpm $want" { npm install -g --prefix $own "pnpm@$want" } }
       Ok "pnpm $want, Perry's own"
     } finally {
       Pop-Location
@@ -134,6 +129,7 @@
   try {
     Write-Host "`nInstalling Perry$(if ($pet) { "'s desktop pet" })" -ForegroundColor White
     if ($pet -and $pet.Count -ne 2) { throw "PERRY_PET is Perry's address and a pairing code, as its Settings → Desktop pet → Add a computer shows them." }
+    Write-Host '  checking prerequisites...' -ForegroundColor DarkGray
     Refresh-Path
     if (Has git) { Found "git $((git --version) -replace 'git version ', '')" }
     else { FromWinget 'Git.Git' 'Git'; Added "git $((git --version) -replace 'git version ', '')" }
@@ -149,7 +145,7 @@
     # The pet alone needs neither: Perry thinks and works on its own computer.
     if (-not $pet) {
       if (Has bun) { Found "bun $(bun --version)" }
-      else { Quietly 'installing Bun' { powershell -NoProfile -ExecutionPolicy Bypass -Command "irm bun.sh/install.ps1 | iex" }; Refresh-Path; Added "bun $(bun --version)" }
+      else { Show-Step 'installing Bun' { powershell -NoProfile -ExecutionPolicy Bypass -Command "irm bun.sh/install.ps1 | iex" }; Refresh-Path; Added "bun $(bun --version)" }
       # No engine here: perry setup asks which one Perry should think with, and installs that one.
     }
     Ok ($tools -join ', ')
@@ -157,17 +153,17 @@
     if ($pet) {
       # Only pet\ of Perry's files (and the few at the top), and only their latest version: the pet is all this computer runs.
       if (Test-Path (Join-Path $dir '.git')) {
-        Quietly 'updating the pet' { git -C $dir pull --ff-only }
+        Show-Step 'updating the pet' { git -C $dir pull --progress --ff-only }
       } elseif ((Test-Path $dir) -and (Get-ChildItem -Force $dir | Select-Object -First 1)) {
         throw "$dir exists and is not the pet's folder. Move it, or set PERRY_DIR to another folder."
       } else {
-        Quietly 'downloading the pet' { git clone --depth 1 --filter=blob:none --sparse --branch $branch $repo $dir }
-        Quietly 'picking out his folder' { git -C $dir sparse-checkout set pet }
+        Show-Step 'downloading the pet' { git clone --progress --depth 1 --filter=blob:none --sparse --branch $branch $repo $dir }
+        Show-Step 'picking out his folder' { git -C $dir sparse-checkout set pet }
       }
       $petDir = Join-Path $dir 'pet'
       Use-PinnedPnpm $petDir
       Push-Location -LiteralPath $petDir
-      try { Quietly 'installing his window and his ears (Electron and ONNX Runtime, under 1 GB)' { pnpm install --frozen-lockfile } }
+      try { Show-Step 'installing pet dependencies (Electron and ONNX Runtime)' { pnpm install --frozen-lockfile } }
       finally { Pop-Location }
       Ok "the pet in $dir"
       node (Join-Path $dir 'pet\connect.js') $pet[0] $pet[1]; Check 'Pairing'
@@ -175,16 +171,16 @@
     }
 
     if (Test-Path (Join-Path $dir '.git')) {
-      Quietly 'updating Perry' { git -C $dir pull --ff-only }
+      Show-Step 'updating Perry' { git -C $dir pull --progress --ff-only }
     } elseif ((Test-Path $dir) -and (Get-ChildItem -Force $dir | Select-Object -First 1)) {
       throw "$dir exists and is not a Perry checkout. Move it, or set PERRY_DIR to another folder."
     } else {
-      Quietly 'downloading Perry' { git clone --branch $branch $repo $dir }
+      Show-Step 'downloading Perry' { git clone --progress --branch $branch $repo $dir }
     }
     Use-PinnedPnpm $dir
     Push-Location $dir
     try {
-      Quietly 'installing packages' { pnpm install --frozen-lockfile }
+      Show-Step 'installing Perry dependencies' { pnpm install --frozen-lockfile }
       Ok "Perry in $dir"
       if ($env:PERRY_NO_SETUP -eq '1') {
         bun --cwd $dir (Join-Path $dir 'scripts\perry.ts') link; Check 'Linking perry'

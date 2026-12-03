@@ -166,15 +166,15 @@ export function PendingRow({ text, attachments, skills, delivery }: { text: stri
  * then what has streamed of the words, or "Thinking" before the turn's run
  * is in.
  */
-export function ReplyInProgress({ streaming, fullText = streaming, work, agents = [], approving = false, unresponsive = false }: { streaming?: string; fullText?: string; work?: Turn; agents?: ChatAgent[]; approving?: boolean; unresponsive?: boolean }) {
+export function ReplyInProgress({ streaming, fullText = streaming, work, workFrom, agents = [], approving = false, unresponsive = false }: { streaming?: string; fullText?: string; work?: Turn; workFrom?: number; agents?: ChatAgent[]; approving?: boolean; unresponsive?: boolean }) {
   // Over (its reply on its way to the page), held for the owner's approval, or with its computer gone: not writing.
   const over = work?.finishedAt !== undefined;
   const busy = unresponsive || over || approving;
   return (
     <div className="min-w-0 space-y-2" data-role="assistant" {...(unresponsive ? { "data-unresponsive": true } : streaming !== undefined ? { "data-streaming": true } : { "data-thinking": true })}>
       {work && (over
-        ? <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={fullText}><AgentRows agents={agents} /></WorkSummary>
-        : <LiveWork work={work} state={unresponsive ? "unresponsive" : approving ? "waiting" : "working"} omitText={fullText}><AgentRows agents={agents} /></LiveWork>)}
+        ? <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={fullText} from={workFrom}><AgentRows agents={agents} /></WorkSummary>
+        : <LiveWork work={work} state={unresponsive ? "unresponsive" : approving ? "waiting" : "working"} omitText={fullText} from={workFrom}><AgentRows agents={agents} /></LiveWork>)}
       {streaming !== undefined ? (
         <div>
           <div data-cite-text><Markdown text={streaming} streaming /></div>
