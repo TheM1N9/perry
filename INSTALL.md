@@ -169,8 +169,11 @@ there overrides the one in `.env.local`, and clearing it falls back to that one
 if it exists.
 
 `DASHBOARD_KEY` stays in `.env.local` on purpose. It is what guards that page,
-so it cannot be edited from behind it, and a lockout stays recoverable: change
-it in `.env.local`, in Perry's folder, then run `perry stop` followed by `perry start`.
+so it is never typed in or shown there. Settings → Dashboard key → **Rotate key**
+writes a new random one to `.env.local` and signs out every other browser;
+`perry open` then opens the dashboard with it. A lockout stays recoverable:
+change it in `.env.local`, in Perry's folder, then run `perry stop` followed by
+`perry start`.
 
 ## Connecting your machine
 
@@ -370,7 +373,9 @@ Paths work as each OS writes them: `/Users/...` on macOS, `/home/...` on Linux,
 Chat media stays on your machine. Files you attach land in `uploads/`, the
 agent saves what it makes wherever it decides (usually `files/`), and the
 dashboard serves each file from where it is, only to someone holding the
-dashboard key. Files sent to or from Telegram are kept in `storage/`.
+dashboard key. Files sent to or from Telegram are kept in `storage/`, each under
+a random 128-bit id; reading one needs the dashboard session, the key, a
+connected computer's token or a signed link that expires within the hour.
 
 To keep Perry's data safe, back up `~/.perry` (stop Perry first, so the database
 is not copied mid-write). Moving to another computer is the same: copy it over.
@@ -395,7 +400,7 @@ The sidebar holds New chat, Search, Board, To-dos, Riff, Meetings, Library,
 your projects and your chats. Board brings together work, schedules and
 decisions that need you. Open Brain and Apps & skills from your account menu
 or Settings. At the bottom are the desktop pet and your account menu, which
-also opens Usage, the theme, Settings and Lock dashboard. Settings
+also opens Usage, the theme, Settings and Sign out. Settings
 puts everything else in sections down its left: General, Engines, Usage,
 Computers, Access & approvals, Notifications, Telegram, WhatsApp, Desktop pet,
 People, Logins & secrets, Dashboard key, Internet and Activity log. Each key is entered
@@ -406,7 +411,11 @@ tools, tokens, errors, and a link back to each web chat.
 
 The key is a bearer token for one person, not a login system. Localhost does
 not bypass it, because a dashboard that can read your memory should not be open
-to anything else running on your machine.
+to anything else running on your machine. A browser hands the key to Perry once
+(from `perry open`'s link or the unlock form) and gets back an `HttpOnly`,
+`SameSite=Strict` session cookie, so no script on the page can read the key.
+The CLI, the runner and the desktop pet send their keys with each request as
+before.
 
 Perry's server listens on every address the computer has, as Next.js does, so
 a phone or another computer on your network, or on your Tailscale, can open it
