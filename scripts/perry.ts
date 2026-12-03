@@ -814,7 +814,7 @@ async function uninstall(args: string[]): Promise<boolean> {
 
 // --- Opening the dashboard ----------------------------------------------------
 
-/** Open the dashboard with its key in the fragment, which the page stores and removes; a fragment is never sent to a server. */
+/** Open the dashboard with its key in the fragment, which is never sent to a server: the page gives it to Perry once, for an HttpOnly session cookie, and removes it. */
 async function open(): Promise<boolean> {
   const key = readEnvFile().DASHBOARD_KEY;
   if (!key) {

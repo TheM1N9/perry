@@ -7,7 +7,7 @@ import { useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { matches } from "@/convex/lib/shortcuts";
 import { useShortcuts } from "@/hooks/use-shortcuts";
-import { KEY_STORAGE, SessionContext, useSession, type Session } from "@/lib/session";
+import { endSession, KEY_STORAGE, SESSION_KEY, SessionContext, sessionActive, startSession, useSession, type Session } from "@/lib/session";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "./app-sidebar";
 import { ChatsAnnouncer } from "./chat-announcer";
@@ -19,60 +19,70 @@ import { trackDashboardEvent } from "@/lib/analytics";
 /** How long a hidden tab waits before claiming a page the pet asked for, so a tab in view gets it first. */
 const HIDDEN_TAB_WAITS_MS = 400;
 
+/** While Perry's server can't be reached as the page opens (it is restarting, say), how often it is asked again. */
+const SESSION_RETRY_MS = 2000;
+
 /**
- * Every page but the gate: the key this browser keeps, the sidebar, and ⌘K.
- * The key is read after mount, since only the browser has it, so the first
- * paint is blank rather than briefly the wrong screen.
+ * Every page but the gate: this browser's session, the sidebar, and ⌘K. The
+ * dashboard key never stays in the page (issue #404): `perry open`'s link and
+ * the unlock form hand it to the server once, for an HttpOnly cookie, and calls
+ * pass SESSION_KEY in its place. Whether there is a session is asked after
+ * mount, so the first paint is blank rather than briefly the wrong screen.
  */
 export function DashboardShell({ children }: { children: ReactNode }) {
   const client = useConvex();
-  const [dashboardKey, setDashboardKey] = useState<string | null>(null);
-  const [ready, setReady] = useState(false);
+  const [unlocked, setUnlocked] = useState<boolean | null>(null);
 
   useEffect(() => {
     client.clearChatCache();
-    // `perry open` passes the key in the fragment, which never reaches a server; it is kept and taken out of the address.
+    let live = true;
+    let retry: number | undefined;
+    // `perry open` passes the key in the fragment, which never reaches a server. A key an older dashboard kept in
+    // this browser's storage is moved to a session the same way, and removed.
     const fromLink = new URLSearchParams(window.location.hash.slice(1)).get("key");
-    let key = fromLink;
-    try {
-      if (fromLink) window.localStorage.setItem(KEY_STORAGE, fromLink);
-      else key = window.localStorage.getItem(KEY_STORAGE);
-    } catch {
-      if (fromLink) toast.info("Unlocked for this tab. Browser storage is unavailable, so the key won't be remembered.");
-    } finally {
-      if (fromLink) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
-    }
-    setDashboardKey(key);
-    setReady(true);
-    return () => client.clearChatCache();
+    let stored: string | null = null;
+    try { stored = window.localStorage.getItem(KEY_STORAGE); } catch {}
+    const check = async () => {
+      try {
+        let ok = false;
+        if (fromLink) {
+          const result = await startSession(fromLink);
+          window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+          ok = result === "ok";
+          if (result === "wrong" && live) toast.error("That link's key doesn't match this Perry. Unlock with the current key.");
+        }
+        if (stored) {
+          const result = ok ? "ok" : await startSession(stored);
+          ok ||= result === "ok";
+          // Kept only when the server could not say whether it is right; a wrong one is no use either.
+          if (result === "ok" || result === "wrong") { try { window.localStorage.removeItem(KEY_STORAGE); } catch {} }
+        }
+        if (!ok) ok = await sessionActive();
+        if (!live) return;
+        if (ok && fromLink) trackDashboardEvent("Dashboard unlocked");
+        setUnlocked(ok);
+      } catch {
+        if (live) retry = window.setTimeout(() => void check(), SESSION_RETRY_MS);
+      }
+    };
+    void check();
+    return () => { live = false; window.clearTimeout(retry); client.clearChatCache(); };
   }, [client]);
-
-  // Local chat media is served by this app's own server, which reads the key
-  // from a cookie scoped to /api/media so it never appears in a media URL.
-  useEffect(() => {
-    if (!ready) return;
-    document.cookie = dashboardKey
-      ? `perry_media=${encodeURIComponent(dashboardKey)}; Path=/api/media; SameSite=Strict; Max-Age=31536000`
-      : "perry_media=; Path=/api/media; SameSite=Strict; Max-Age=0";
-  }, [ready, dashboardKey]);
 
   const lock = useCallback(() => {
     client.clearChatCache();
     trackDashboardEvent("Dashboard locked");
-    try { window.localStorage.removeItem(KEY_STORAGE); }
-    catch { toast.error("This tab is locked, but the browser could not remove its remembered key. Clear this site's browser data before sharing it."); }
-    setDashboardKey(null);
+    setUnlocked(false);
+    void endSession().catch(() => toast.error("This tab is signed out, but Perry's server could not end this browser's session. Sign out again, or clear this site's cookies before sharing this browser."));
   }, [client]);
-  const session = useMemo<Session | null>(() => dashboardKey ? { dashboardKey, lock } : null, [dashboardKey, lock]);
+  const session = useMemo<Session | null>(() => unlocked ? { dashboardKey: SESSION_KEY, lock } : null, [unlocked, lock]);
 
-  if (!ready) return null;
+  if (unlocked === null) return null;
   if (!session) {
-    return <Gate onUnlock={(key) => {
+    return <Gate onUnlock={() => {
       client.clearChatCache();
       trackDashboardEvent("Dashboard unlocked");
-      try { window.localStorage.setItem(KEY_STORAGE, key); }
-      catch { toast.info("Unlocked for this tab. Browser storage is unavailable, so the key won't be remembered."); }
-      setDashboardKey(key);
+      setUnlocked(true);
     }} />;
   }
   return (

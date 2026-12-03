@@ -1,9 +1,13 @@
 import type { Definition } from "./interactive";
 
-/** Generated JavaScript computes markup in a disposable worker; it never runs in the DOM. */
-export function sandboxDocument(view: Extract<Definition["view"], { kind: "sandbox" }>, identity: { id: string; revision: number; nonce: string }, hostOrigin: string): string {
+/**
+ * Generated JavaScript computes markup in a disposable worker; it never runs in the DOM.
+ * `scriptNonce` is the dashboard page's own CSP nonce (proxy.ts): the frame's document inherits the page's policy,
+ * so its one script must carry it. Without a page policy, the identity's nonce serves.
+ */
+export function sandboxDocument(view: Extract<Definition["view"], { kind: "sandbox" }>, identity: { id: string; revision: number; nonce: string }, hostOrigin: string, scriptNonce = identity.nonce): string {
   const data = JSON.stringify({ view, identity, hostOrigin }).replace(/</g, "\\u003c");
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${identity.nonce}'; style-src 'unsafe-inline'; worker-src blob:; connect-src 'none'; img-src data:; font-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><style>body{font:14px/1.5 system-ui;margin:0;padding:12px;color:var(--foreground,#1d1d1f);background:transparent}#output{display:flow-root}*{box-sizing:border-box;max-width:100%}button,input,select{font:inherit}button:focus-visible,input:focus-visible,select:focus-visible{outline-color:var(--ring,currentColor)}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}</style></head><body><main id="output" aria-live="polite"></main><script nonce="${identity.nonce}">
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${scriptNonce}'; style-src 'unsafe-inline'; worker-src blob:; connect-src 'none'; img-src data:; font-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><style>body{font:14px/1.5 system-ui;margin:0;padding:12px;color:var(--foreground,#1d1d1f);background:transparent}#output{display:flow-root}*{box-sizing:border-box;max-width:100%}button,input,select{font:inherit}button:focus-visible,input:focus-visible,select:focus-visible{outline-color:var(--ring,currentColor)}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}</style></head><body><main id="output" aria-live="polite"></main><script nonce="${scriptNonce}">
   const {view,identity,hostOrigin}=${data};
   const output=document.getElementById('output');
   const style=document.createElement('style');style.textContent=view.css;document.head.append(style);
@@ -40,4 +44,9 @@ export function sandboxDocument(view: Extract<Definition["view"], { kind: "sandb
   window.addEventListener('pagehide',()=>{stop();clearTimeout(resizeTimer);observer.disconnect();window.removeEventListener('message',receive);document.removeEventListener('change',change);},{once:true});
   send('perry:mounted');
   </script></body></html>`;
+}
+
+/** The nonce Next.js put on this page's scripts, from the page's CSP (proxy.ts); null without one. Read from the script element's property, which the attribute hides. */
+export function pageNonce(): string | null {
+  return document.querySelector<HTMLScriptElement>("script[nonce]")?.nonce || null;
 }

@@ -822,7 +822,9 @@ async function main() {
     let localPath: string | undefined;
     try {
       const signal = AbortSignal.timeout(90_000);
-      const response = await fetch(client.resolve(attachment.url), { signal, ...(attachment.url.startsWith("/api/runner/files/") ? { headers: { authorization: `Bearer ${token}` } } : {}) });
+      // Perry's own files go with this computer's token; a stored file's signed address runs out, the token does not.
+      const own = attachment.url.startsWith("/api/runner/files/") || attachment.url.startsWith("/api/backend/storage/");
+      const response = await fetch(client.resolve(attachment.url), { signal, ...(own ? { headers: { authorization: `Bearer ${token}` } } : {}) });
       if (!response.ok) throw new Error(`download failed (${response.status})`);
       if (Number(response.headers.get("content-length")) > FILE_TRANSFER_LIMIT) throw new Error("Attachment exceeds Perry's 128 MB transfer limit.");
       if (!response.body) throw new Error("Attachment was empty.");
