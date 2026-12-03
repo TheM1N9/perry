@@ -74,6 +74,49 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  real-microphone:
+    name: Real default microphone (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            pet/pnpm-lock.yaml
+      - name: Install a sound server and a virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils xvfb
+          # Ubuntu 24.04 blocks the user namespaces Chromium's sandbox needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --dir pet --frozen-lockfile
+      - run: pnpm --dir pet exec node node_modules/electron/install.js
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/meeting-models
+          key: meeting-whisper-small-q8-${{ runner.os }}-v1
+      - name: Start PulseAudio
+        run: |
+          pulseaudio --start --exit-idle-time=-1
+          pactl info
+      - name: Hear a real default microphone through the production capture path
+        run: xvfb-run -a pnpm exec node --experimental-transform-types --import ./artifacts/security-audit-20261028/loader.mjs artifacts/meetings/run.mjs "${{ runner.temp }}/meeting-real-mic" --real-mic
+        env:
+          PERRY_MODELS_DIR: ${{ runner.temp }}/meeting-models
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: meeting-real-microphone
+          path: ${{ runner.temp }}/meeting-real-mic
+          if-no-files-found: warn
+          retention-days: 7
+
   capture:
     name: Native audio (${{ matrix.os }})
     strategy:
