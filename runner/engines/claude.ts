@@ -1,11 +1,11 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, extname, join, resolve } from "node:path";
 import {
-  query, type ModelInfo, type Options, type PermissionMode, type PermissionResult, type Query, type SDKMessage, type SDKResultMessage,
+  getSessionMessages, query, type ModelInfo, type Options, type PermissionMode, type PermissionResult, type Query, type SDKMessage, type SDKResultMessage,
   type SDKUserMessage, type SpawnOptions, type SpawnedProcess,
 } from "@anthropic-ai/claude-agent-sdk";
 import { ACCESSES } from "../../convex/lib/commands";
@@ -311,6 +311,12 @@ type Turn = {
   compacted: boolean;
   /** Anything from Claude for this turn: until then, a live `claude` that ended can be started again. */
   heard: boolean;
+  /** It wrote words or used a tool, so dropping it from the session would lose work. */
+  progressed: boolean;
+  /** It failed because Claude Code couldn't connect to Anthropic. */
+  unreachable: boolean;
+  /** Claude Code refused its truncating resume (RESUME_REJECTED). */
+  rejected: boolean;
   open: Map<string, EngineItem & { at: number }>;
   finished: Promise<void>;
   finish: () => void;
@@ -351,6 +357,58 @@ type Live = {
 const IDLE_MS = (Number(process.env.PERRY_CLAUDE_IDLE_MIN) || 10) * 60_000;
 /** How many chats' `claude` stay running at once, each a few hundred MB (PERRY_CLAUDE_LIVE): the one idle longest goes first. */
 const LIVE_MAX = Math.max(1, Math.floor(Number(process.env.PERRY_CLAUDE_LIVE)) || 4);
+
+/**
+ * A turn Claude Code gave up on because it couldn't connect to Anthropic, after
+ * its own retries (about three minutes): Perry waits and tries again in the same
+ * session, these long apart and then the last one again, for up to
+ * RETRY_BUDGET_MS from the first failure (issue #395). PERRY_CLAUDE_RETRY_WAITS_MS
+ * (comma-separated) and PERRY_CLAUDE_RETRY_BUDGET_MS change them.
+ */
+const WAITS_SET = process.env.PERRY_CLAUDE_RETRY_WAITS_MS?.split(",").map(Number).filter((ms) => ms > 0);
+const RETRY_WAITS_MS = WAITS_SET?.length ? WAITS_SET : [30_000, 60_000, 120_000, 300_000];
+const RETRY_BUDGET_MS = Number(process.env.PERRY_CLAUDE_RETRY_BUDGET_MS) || 30 * 60_000;
+/** How many retries' Claude Code debug logs stay in ~/.perry/logs/claude-retries. */
+const RETRY_LOGS_KEPT = 10;
+/** What Claude Code says when it couldn't connect, as the result's text; its `api_error` says so too, where it is set. */
+const CONNECTION_FAILED = /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|Connection error/;
+/** A truncating resume Claude Code refused; per the SDK it always will be, so it is never sent again. */
+const RESUME_REJECTED = "Resume rejected by --resume-drops-turn:";
+/** What a retry sends when the owner's message is already in the session, unanswered. */
+const ANSWER_NOTE = "Note from Perry: the connection to Anthropic failed before you could answer the owner's last message, and it is back now. Answer that message now; it is already above.";
+/** What a retry sends when the turn had begun its work before the connection failed. */
+const CONTINUE_NOTE = "Note from Perry: the connection to Anthropic failed partway through your last reply, and it is back now. Continue that reply from where it stopped; don't repeat steps you already completed.";
+
+/**
+ * The entry a truncating resume keeps up to: the one right before the message
+ * `uuid` in the session's chain. Null when there is none, or the session can't
+ * be read; the retry then keeps what failed.
+ */
+async function forkPoint(session: string, cwd: string, uuid: string): Promise<string | null> {
+  try {
+    const chain = await getSessionMessages(session, { dir: cwd, includeSystemMessages: true });
+    const at = chain.findIndex((entry) => entry.uuid === uuid);
+    return at > 0 ? chain[at - 1].uuid : null;
+  } catch { return null; }
+}
+
+/**
+ * Where a retry's Claude Code writes its debug log (`--debug-file`): what it
+ * connected to, for working out why it couldn't (issue #395). The newest
+ * RETRY_LOGS_KEPT are kept.
+ */
+function retryLog(session: string): string | undefined {
+  const dir = join(PATHS.logs, "claude-retries");
+  try {
+    mkdirSync(dir, { recursive: true });
+    const old = readdirSync(dir).filter((name) => name.endsWith(".log")).sort();
+    for (const name of old.slice(0, Math.max(0, old.length - RETRY_LOGS_KEPT + 1))) rmSync(join(dir, name), { force: true });
+    return join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}-${session.slice(0, 8)}.log`);
+  } catch { return undefined; }
+}
+
+/** A chat's turn waiting to try again, by session: replaced by its next turn's, and gone when the turn ends. */
+type Retry = { ids: Set<string>; since: number; stopped?: "interrupted" | "killed"; timer?: ReturnType<typeof setTimeout>; wake?: () => void };
 
 /**
  * Claude Code's permission mode for an access. Full is not bypassPermissions,
@@ -396,6 +454,8 @@ export class ClaudeEngine implements Engine {
 
   /** Each chat's live `claude`, by session. */
   private live = new Map<string, Live>();
+  /** Each chat's turn that is waiting to try again, by session (runTurn). */
+  private retries = new Map<string, Retry>();
   /** Every `claude` this engine started and has not seen exit, for kill(). */
   private children = new Set<ChildProcess>();
   private models: EngineModel[] | null = null;
@@ -599,15 +659,17 @@ export class ClaudeEngine implements Engine {
         : { behavior: "deny", message: "Not in this chat: only your own tools." },
     });
 
-    const start = (resume: boolean): Live => {
+    /** `extra`: a retry's truncating resume and debug log (below). */
+    const start = (resume: boolean, extra: Pick<Options, "resumeSessionAt" | "resumeDropsTurn" | "debugFile"> = {}): Live => {
       const live: Live = { cursor, key, q: null as unknown as Query, inbox: new Inbox(), stderr: "", access, told: access, guest, started: false, ended: false, turn: null, lastUsed: Date.now() };
       live.q = query({
         prompt: live.inbox,
-        options: guest ? { ...lockedDown(live), ...(resume ? { resume: cursor } : { sessionId: cursor }) } : {
+        options: guest ? { ...lockedDown(live), ...(resume ? { resume: cursor } : { sessionId: cursor }), ...extra } : {
           ...this.base(binary, (text) => { live.stderr = (live.stderr + text).slice(-4000); }),
           cwd,
             additionalDirectories: input.projectId ? [] : [PATHS.files, PATHS.skills, PATHS.uploads],
           ...(resume ? { resume: cursor } : { sessionId: cursor }),
+          ...extra,
           ...(model ? { model } : {}),
           ...(effort ? { effort: effort as Options["effort"] } : {}),
           includePartialMessages: true,
@@ -685,13 +747,89 @@ export class ClaudeEngine implements Engine {
     const note = warm && !guest && instructions && warm.told !== access ? accessNote(access) : undefined;
     if (warm) warm.told = access;
     let live = warm ?? start(Boolean(resumeCursor));
-    let turn = this.begin(live, sink, await userMessage(prompt, attachments, { recalled, history, note }));
+    // Its own id, so a retry can name it as the turn to drop from the session (resumeDropsTurn).
+    let sent = randomUUID();
+    let turn = this.begin(live, sink, { ...await userMessage(prompt, attachments, { recalled, history, note }), uuid: sent });
     await turn.finished;
     // A kept `claude` that had ended by the time it was asked: the turn runs on a new one instead, whose instructions are the chat's now.
     if (warm && !turn.heard && live.ended && !turn.interrupted) {
       live = start(true);
-      turn = this.begin(live, sink, await userMessage(prompt, attachments, { recalled, history }));
+      sent = randomUUID();
+      turn = this.begin(live, sink, { ...await userMessage(prompt, attachments, { recalled, history }), uuid: sent });
       await turn.finished;
+    }
+
+    /**
+     * Claude Code couldn't connect to Anthropic, even after its own retries
+     * (issue #395): wait, then try again in the same session on a new
+     * `claude`, with new connections and DNS lookups and a debug log, until it
+     * goes through, the turn is stopped, or RETRY_BUDGET_MS has passed. A turn
+     * that had done nothing yet is dropped from the session (resumeSessionAt
+     * its last entry before, resumeDropsTurn its message) and its message sent
+     * again, so the session holds it once; the session id stays the same. One
+     * that had begun its work is kept, and Claude asked to continue it. Should
+     * Claude Code refuse the drop, which it always would again, the message
+     * stays and Claude is asked to answer it.
+     */
+    let retry: Retry | undefined;
+    let attempt = 0;
+    if (turn.unreachable && !turn.interrupted && !turn.replies.length) {
+      retry = { ids: new Set([turn.id]), since: Date.now() };
+      this.retries.set(cursor, retry);
+      const answer = () => userMessage(ANSWER_NOTE, []);
+      const carryOn = () => userMessage(CONTINUE_NOTE, []);
+      // What a retry sends: the owner's message again, or a note about what is already in the session.
+      let prompting = !turn.progressed;
+      let resend = prompting ? () => userMessage(prompt, attachments, { recalled, history }) : carryOn;
+      // Whether it drops the last attempt from the session first.
+      let drop = prompting;
+      let forkAt: string | null | undefined;
+      try {
+        while (turn.unreachable && !turn.interrupted && !turn.replies.length && !retry.stopped) {
+          const wait = RETRY_WAITS_MS[Math.min(attempt, RETRY_WAITS_MS.length - 1)];
+          if (Date.now() + wait - retry.since > RETRY_BUDGET_MS) break;
+          attempt += 1;
+          this.close(live);
+          sink.onRetry?.({ attempt, waitMs: wait, error: turn.failures.at(-1) ?? "Connection error." });
+          await this.pause(retry, wait);
+          if (retry.stopped) break;
+          const debugFile = retryLog(cursor);
+          if (drop) {
+            forkAt ??= await forkPoint(cursor, cwd, sent);
+            if (forkAt) {
+              live = start(true, { resumeSessionAt: forkAt, resumeDropsTurn: sent, debugFile });
+              const uuid = randomUUID();
+              turn = this.begin(live, sink, { ...await resend(), uuid });
+              retry.ids.add(turn.id);
+              await turn.finished;
+              if (!turn.rejected) {
+                sent = uuid;
+                // Work begun on this try is kept from now on, as for the first.
+                if (turn.progressed) { drop = false; prompting = false; resend = carryOn; }
+                continue;
+              }
+              this.close(live);
+            }
+            // Refused (it would be again), or no entry to resume at: the last try stays in the session.
+            if (prompting) { prompting = false; resend = answer; }
+            drop = false;
+          }
+          live = start(true, { debugFile });
+          sent = randomUUID();
+          turn = this.begin(live, sink, { ...await resend(), uuid: sent });
+          retry.ids.add(turn.id);
+          await turn.finished;
+          // Should this try fail as well, the next drops it and sends the same note again; one that began work is kept.
+          if (turn.progressed) resend = carryOn;
+          else { drop = true; forkAt = undefined; }
+        }
+      } finally {
+        if (this.retries.get(cursor) === retry) this.retries.delete(cursor);
+      }
+    }
+    if (retry?.stopped === "interrupted") {
+      this.close(live);
+      return { state: "interrupted", cursor, text: turn.replies.join("\n\n") || turn.latest, images: [] };
     }
     // Stopped, the SDK ends the process's stream: the next turn starts a new one.
     if (turn.interrupted) this.close(live);
@@ -699,6 +837,14 @@ export class ClaudeEngine implements Engine {
 
     const text = turn.replies.join("\n\n") || (turn.interrupted || turn.failures.length ? turn.latest : "");
     const compacted = turn.compacted ? { compacted: true } : {};
+    // Still unreachable once the retries ran out, or the engine was ended while it waited.
+    if (retry && !turn.interrupted && (turn.unreachable || retry.stopped === "killed")) {
+      const minutes = Math.max(1, Math.round((Date.now() - retry.since) / 60_000));
+      return {
+        state: "failed", cursor, text, images: [], ...compacted, errorCode: "unreachable",
+        error: `Claude Code couldn't reach Anthropic from this computer; Perry tried again ${attempt} time${attempt === 1 ? "" : "s"} over ${minutes} minute${minutes === 1 ? "" : "s"}. Last error: ${turn.failures.at(-1) ?? "Connection error."}`.slice(0, 2000),
+      };
+    }
     if (!turn.results && !turn.interrupted && live.ended) {
       if (!live.started) throw new Error(`Claude Code did not start: ${live.error ?? "it ended"}${live.stderr.trim() ? `\n${live.stderr.trim().slice(-800)}` : ""}`);
       turn.failures.push(live.error ?? "Claude Code ended during the turn.");
@@ -706,6 +852,24 @@ export class ClaudeEngine implements Engine {
     if (turn.interrupted) return { state: "interrupted", cursor, text, images: [], ...compacted };
     if (turn.failures.length) return { state: "failed", cursor, text, images: [], ...compacted, error: turn.failures.join("; ").slice(0, 2000) };
     return { state: "completed", cursor, text, images: [], ...compacted };
+  }
+
+  /**
+   * Wait before a retry. It ends early when the turn is stopped or the engine
+   * ended (stopRetry), or when the owner sends another message (steer).
+   */
+  private pause(retry: Retry, ms: number): Promise<void> {
+    return new Promise<void>((done) => {
+      const end = () => { clearTimeout(retry.timer); retry.timer = undefined; retry.wake = undefined; done(); };
+      retry.wake = end;
+      retry.timer = setTimeout(end, ms);
+      if (retry.stopped) end();
+    });
+  }
+
+  private stopRetry(retry: Retry, why: "interrupted" | "killed") {
+    retry.stopped ??= why;
+    retry.wake?.();
   }
 
   /** Give a chat's `claude` the owner's message as a turn of its own. */
@@ -718,7 +882,7 @@ export class ClaudeEngine implements Engine {
     const turn: Turn = {
       id, handle: { cursor: live.cursor, turnId: id }, sink, begun: false, ending: false, interrupted: false, steers: [],
       written: new Map(), latest: "", messageId: "", replies: [], failures: [], results: 0, compacted: false, heard: false,
-      open: new Map(), finished, finish: () => {},
+      progressed: false, unreachable: false, rejected: false, open: new Map(), finished, finish: () => {},
     };
     turn.finish = () => {
       if (live.turn === turn) live.turn = null;
@@ -775,6 +939,7 @@ export class ClaudeEngine implements Engine {
           if (stream.type === "message_start") turn.messageId = stream.message?.id ?? randomUUID();
           if (stream.type === "content_block_delta" && stream.delta?.type === "text_delta" && stream.delta.text) {
             const itemId = `${turn.messageId}:${stream.index ?? 0}`;
+            turn.progressed = true;
             turn.latest = (turn.written.get(itemId) ?? "") + stream.delta.text;
             turn.written.set(itemId, turn.latest);
             turn.sink.onEvent?.({ type: "text", stream: "assistant", itemId, delta: stream.delta.text, text: turn.latest });
@@ -791,6 +956,7 @@ export class ClaudeEngine implements Engine {
             // its tool results (below) finish as they do the turn's own.
             for (const block of event.message.content as Array<{ type: string; id?: string; name?: string; input?: Record<string, unknown> }>) {
               if (block.type !== "tool_use" || !block.id || !block.name) continue;
+              turn.progressed = true;
               const item = { id: block.id, ...describe(block.name, block.input ?? {}, perry), status: "running" as ItemStatus, raw: block, at: Date.now(), agent };
               turn.open.set(block.id, item);
               const { at, ...shown } = item;
@@ -818,6 +984,7 @@ export class ClaudeEngine implements Engine {
           }
           for (const block of event.message.content as Array<{ type: string; id?: string; name?: string; input?: Record<string, unknown> }>) {
             if (block.type !== "tool_use" || !block.id || !block.name) continue;
+            turn.progressed = true;
             const item = { id: block.id, ...describe(block.name, block.input ?? {}, perry), status: "running" as ItemStatus, raw: block, at: Date.now() };
             if (block.name === "Agent" || block.name === "Task") Object.assign(item, { agents: [{
               id: `claude:${block.id}`, status: "running", title: String(block.input?.description ?? "Agent"),
@@ -851,7 +1018,13 @@ export class ClaudeEngine implements Engine {
           });
           turn.sink.onEvent?.({ type: "usage", state: "partial", usage: usageOf(event) });
           if (event.subtype === "success" && !event.is_error) { if (event.result) turn.replies.push(event.result); }
-          else if (!turn.interrupted) turn.failures.push(event.subtype === "success" ? event.result : event.errors.join("; ") || event.subtype);
+          else if (!turn.interrupted) {
+            const failure = event.subtype === "success" ? event.result : event.errors.join("; ") || event.subtype;
+            turn.failures.push(failure);
+            // Not in the SDK's types yet: Claude Code's own kind for the API error that ended the turn.
+            if ((event as { api_error?: string }).api_error === "connection_failed" || CONNECTION_FAILED.test(failure)) turn.unreachable = true;
+            if (failure.startsWith(RESUME_REJECTED)) turn.rejected = true;
+          }
           // A message the owner sent too late to join becomes a turn of its own in this process; it is read too.
           if (turn.interrupted || !(event.queued_turn_count && event.queued_turn_count > 0)) turn.finish();
         }
@@ -896,6 +1069,12 @@ export class ClaudeEngine implements Engine {
    * the next turn instead.
    */
   async steer(handle: TurnHandle, steer: { prompt: string; attachments: EngineAttachment[] }): Promise<void> {
+    // Waiting to try again: it tries now, and the message becomes the chat's next turn, as when it is missed.
+    const retry = this.retries.get(handle.cursor);
+    if (retry?.ids.has(handle.turnId) && retry.wake) {
+      retry.wake();
+      throw new Error("no active turn to steer");
+    }
     const live = this.live.get(handle.cursor);
     const turn = live?.turn;
     if (!live || !turn || turn.id !== handle.turnId || turn.ending || live.inbox.closed) throw new Error("no active turn to steer");
@@ -919,9 +1098,13 @@ export class ClaudeEngine implements Engine {
   }
 
   async interrupt(handle: TurnHandle): Promise<void> {
+    // A turn trying again stops waiting, and so does the try under way, whichever of its tries the runner last heard of.
+    const retry = this.retries.get(handle.cursor);
+    const retrying = retry?.ids.has(handle.turnId) ? retry : undefined;
+    if (retrying) this.stopRetry(retrying, "interrupted");
     const live = this.live.get(handle.cursor);
     const turn = live?.turn;
-    if (!live || !turn || turn.id !== handle.turnId) return;
+    if (!live || !turn || (turn.id !== handle.turnId && !retrying?.ids.has(turn.id))) return;
     turn.interrupted = true;
     await live.q.interrupt();
   }
@@ -1021,6 +1204,8 @@ export class ClaudeEngine implements Engine {
   }
 
   kill(): void {
+    // A turn waiting to try again gives up, as a running one fails.
+    for (const retry of this.retries.values()) this.stopRetry(retry, "killed");
     for (const child of this.children) killTree(child, "SIGKILL");
     this.children.clear();
   }
