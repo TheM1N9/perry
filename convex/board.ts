@@ -12,9 +12,11 @@ import { STOPPED } from "./codex";
 import { QUIET } from "./jobs";
 import { boardLink } from "../lib/board-links";
 import { dependenciesOf, type TaskDependency } from "./tasks";
+import { approvalQuestion, approvalWhat } from "./taskDecisions";
 import { byQueuePosition, MAX_QUEUED_PER_CHAT } from "./queue";
 import { pausedAt } from "./pause";
 import { turnForRun } from "./lib/run-turn";
+import { askOf, clip, isJargon, isYesNo, plainLine, plainReason, SYSTEM_PROMPT } from "./lib/plain";
 
 /**
  * The Board (issue #363): what Perry is doing, read from what it already
@@ -25,9 +27,19 @@ import { turnForRun } from "./lib/run-turn";
  * approving stay on the pages that already do them.
  */
 
-export type BoardStatus = "queued" | "working" | "waiting" | "blocked" | "done" | "failed";
+/** `review`: a result saved and waiting for the owner to accept it or ask for changes; `blocked` is only what is held up. */
+export type BoardStatus = "queued" | "working" | "waiting" | "review" | "blocked" | "done" | "failed";
 export type BoardKind = "chat" | "task" | "job" | "heartbeat" | "watch" | "goal" | "agent";
 export type BoardHolder = { engine?: EngineKind; model?: string; machine?: string };
+/**
+ * What the owner is asked, as they read it: one plain question (no ids, paths, tool names or JSON), the full text the
+ * agent wrote as its details, and whether a Yes and a No answer it.
+ */
+export type BoardAsk = { question: string; details?: string; yesNo?: boolean;
+  /** An approval that expired: answered with Ask again or Drop. */
+  expired?: true };
+/** Why something failed, in a sentence, and the one next step that would help. */
+export type BoardFix = { reason: string; action: "retry" | "run" | "chat" | "open" };
 
 export type BoardThread = {
   /** "<kind>:<id>": task:…, job:…, run:… (a chat turn) or watch:…. */
@@ -46,8 +58,22 @@ export type BoardThread = {
   finishedAt?: number;
   /** The step it is on, or how it ended, in a line. */
   now?: string;
-  /** What a task stopped to ask the owner, answered on its own page. */
+  /** What a task stopped to ask the owner, answered on its own page: the agent's own words. */
   question?: string;
+  /** That question as the owner reads it. */
+  need?: BoardAsk;
+  /** A failure's reason and next step; every failed thread has one. */
+  fix?: BoardFix;
+  /** Perry's own upkeep (heartbeat, summaries, memory, its own initiatives): kept off the owner's work, in health. */
+  system?: true;
+  /** A chat's: how many turns it has had; the board lists a chat once, as its latest turn. */
+  turns?: number;
+  /** A goal's milestones reached, and, when it has not moved for days, how long and the next milestone to try. */
+  progress?: { done: number; total: number; idleDays?: number; next?: string };
+  /** The agent's own title, when the board shows the owner's ask instead because it read as shorthand. */
+  agentTitle?: string;
+  /** A result ready for review: the version Accept and Ask for changes answer, so a stale click cannot resolve a newer one. */
+  reviewVersion?: string;
   /** A queued task's place in line: 1 is next. Tasks start oldest first. */
   inLine?: number;
   dependencies?: TaskDependency[];
@@ -81,6 +107,12 @@ export type BoardWaiting = {
   id: string; kind: "approval" | "question"; text: string; where?: string; thread?: string; href: string; at: number;
   /** The text is a command, shown as code. */
   command?: boolean;
+  /** The question as the owner reads it, with the text as its details. */
+  need: BoardAsk;
+  /** The same question asked more than once (an approval that expired and came back): shown once, with how many. */
+  count?: number;
+  /** A task's question: its task and decision's version, then those of any copies answered with it. */
+  also?: Array<{ id: Id<"tasks">; version?: string }>;
 };
 
 export type BoardView = {
@@ -140,10 +172,21 @@ const AGENTS = 50;
 
 /** A text's first line as plain words, for a one-line summary: Markdown's marks and a link's address left out. */
 const firstLine = (text: string | undefined, max = 160) => {
-  const line = (text?.trim().split("\n").find((part) => part.trim()) ?? "")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|`/g, "").replace(/^\s*(?:#+|[-*>]|\d+\.)\s+/, "").trim();
-  return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line || undefined;
+  const line = plainLine(text?.replace(/<!--[\s\S]*?-->/g, "").trim().split("\n").find((part) => part.trim()) ?? "");
+  return clip(line, max) || undefined;
 };
+/** A question as the owner reads it. */
+const needOf = (text: string): BoardAsk => {
+  const ask = askOf(text);
+  return { ...ask, ...(isYesNo(ask.question) ? { yesNo: true } : {}) };
+};
+const DAY = 86_400_000;
+/** A goal still active with nothing reached for this long gets a nudge and a next step. */
+const IDLE_GOAL_DAYS = 7;
+/** Why a failure happened when it did not say: never an empty line. */
+const NO_REASON = "It stopped without saying why.";
+/** The owner's own words that started some work, when Perry did not write them itself. */
+const ownersWords = (prompt: string | undefined) => prompt && !SYSTEM_PROMPT.test(prompt) ? firstLine(prompt, 90) : undefined;
 /** The newest event of each thread (or of an approval with none), newest first. */
 function latestEach(events: BoardEvent[]): BoardEvent[] {
   const seen = new Set<string>();
@@ -250,18 +293,21 @@ function loader(ctx: QueryCtx, now: number) {
     const state = await runState(run);
     const live = state.status === "working" || state.status === "waiting";
     const step = live ? await stepOf(run) : undefined;
+    const failed = state.status === "failed";
     return {
-      id: `run:${run._id}`,
+      // One item per chat, whichever of its turns is latest: its address stays put as turns come and go.
+      id: `chat:${run.conversationId}`,
       kind: "chat",
       title: conversation?.title ?? (conversation?.channel === "telegram" ? "Telegram" : conversation?.channel === "whatsapp" ? "WhatsApp" : "Untitled chat"),
       ask: run.prompt,
       ...state,
+      ...(failed ? { fix: { reason: plainReason(run.error) ?? (state.label === "Interrupted" ? "Perry restarted in the middle of this turn." : state.label === "Rejected" ? "The engine turned this request down." : NO_REASON), action: "chat" as const } } : {}),
       holder: await holderOf(run),
       startedAt: run.startedAt,
       // A running turn changes as it takes each step, so the row's unread mark follows its steps.
       updatedAt: run.finishedAt ?? step?.at ?? run.startedAt,
       ...(run.finishedAt !== undefined ? { finishedAt: run.finishedAt } : {}),
-      now: step ? step.label : state.status === "failed" ? firstLine(run.error) : await replyOf(run),
+      now: step ? step.label : failed ? plainReason(run.error) ?? NO_REASON : await replyOf(run),
       ...await projectOf(run.conversationId),
       ...(conversation ? { chatId: conversation._id } : {}),
       href: `/chat/${run.conversationId}`,
@@ -309,30 +355,49 @@ function loader(ctx: QueryCtx, now: number) {
                     : state.label === "Waiting for reset" ? execution?.waiting?.why : undefined;
       }
     } else if (task.status === "blocked") {
-      state = task.completion ? { status: "blocked", label: "Result ready" }
+      state = task.completion ? { status: "review", label: "Ready for review" }
         : task.question && (task.decision?.snoozedUntil ?? 0) > now ? { status: "blocked", label: "Snoozed" }
         : task.question ? { status: "waiting", label: "Needs you" } : { status: "blocked", label: "Blocked" };
       line = task.completion ? task.result : task.question;
     } else if (task.status === "failed") {
       state = { status: "failed", label: "Failed" };
-      line = task.error;
+      line = plainReason(task.error) ?? NO_REASON;
     } else {
       state = { status: "done", label: task.status === "cancelled" ? "Cancelled" : "Done" };
       line = task.result;
     }
     const over = task.status === "done" || task.status === "failed" || task.status === "cancelled";
     const holder = run ? await holderOf(run) : task.route ? { engine: task.route.engine, ...(task.route.model ? { model: task.route.model } : {}) } : undefined;
+    // An expired approval reads as what Perry wanted to do, from the approval itself, however its question was stored.
+    const expired = task.expiredApprovalId ? await ctx.db.get(task.expiredApprovalId) : null;
+    const asked = task.status === "blocked" && task.question ? expired ? { ...needOf(approvalQuestion(expired)), expired: true as const } : needOf(task.question) : undefined;
+    // A title in the agent's shorthand gives way to the owner's own ask, or to what an expired approval wanted.
+    const jargon = isJargon(task.title);
+    // The turn of the owner's chat it came from: the one it was recorded in, else the last one before it was made.
+    const origin = !jargon || expired ? null : recordedRun ?? (task.origin ? await ctx.db.query("runs").withIndex("by_conversation", (q) => q.eq("conversationId", task.origin!))
+      .order("desc").filter((q) => q.lte(q.field("startedAt"), task.createdAt)).first() : null);
+    const plainTitle = !jargon ? undefined
+      : expired ? `Ask again: ${approvalWhat(expired).replace(/^./, (letter) => letter.toUpperCase())}`
+        : task.origin ? ownersWords(origin?.prompt) : ownersWords(task.prompt);
+    // Tracked in a chat, a failure is picked up there; a background task can run again.
+    const fix = task.status === "failed" ? { reason: plainReason(task.error) ?? NO_REASON, action: task.conversationId ? "retry" as const : "chat" as const } : undefined;
     return {
       id: `task:${task._id}`,
       kind: "task",
-      title: task.title,
+      title: plainTitle ?? task.title,
+      ...(plainTitle ? { agentTitle: task.title } : {}),
       ask: task.prompt,
       ...state,
+      ...(fix ? { fix } : {}),
+      ...(asked ? { need: asked } : {}),
+      ...(task.status === "blocked" && task.completion ? { reviewVersion: task.completion.version } : {}),
+      // Perry's own idea with no goal of the owner's behind it is its upkeep, not the owner's work.
+      ...(task.initiative && !task.goalId ? { system: true as const } : {}),
       ...(holder ? { holder } : {}),
       startedAt: task.createdAt,
       updatedAt: task.updatedAt,
       ...(over ? { finishedAt: task.updatedAt } : {}),
-      now: firstLine(line),
+      now: asked?.question ?? firstLine(line),
       ...(task.status === "blocked" && task.question ? { question: task.question } : {}),
       ...(task.projectId ? { projectId: task.projectId } : await projectOf(task.conversationId, task.origin)),
       ...(dependencies.length ? { dependencies } : {}),
@@ -355,7 +420,7 @@ function loader(ctx: QueryCtx, now: number) {
       line = job.waiting.why;
     } else if (job.lastError) {
       state = { status: "failed", label: "Failed" };
-      line = job.lastError;
+      line = plainReason(job.lastError) ?? NO_REASON;
     } else if (!job.enabled) {
       state = { status: "done", label: job.runAt !== undefined && job.lastRunAt ? "Done" : "Paused" };
       line = job.lastResult;
@@ -375,6 +440,9 @@ function loader(ctx: QueryCtx, now: number) {
       title: job.name,
       ask: job.prompt,
       ...state,
+      ...(state.status === "failed" ? { fix: { reason: plainReason(job.lastError ?? run?.error) ?? NO_REASON, action: "run" as const } } : {}),
+      // Perry's own upkeep: the heartbeat, the daily summary, memory and Brain care.
+      ...(job.builtin ? { system: true as const } : {}),
       ...(holder ? { holder } : {}),
       startedAt,
       updatedAt,
@@ -397,6 +465,7 @@ function loader(ctx: QueryCtx, now: number) {
       title: monitor.title,
       ask: `Watch ${monitor.url} ${CONDITION[monitor.condition]}${monitor.value ? ` “${monitor.value}”` : ""}.`,
       ...state,
+      ...(state.status === "failed" ? { fix: { reason: monitor.failures === 1 ? "The last check of the page failed." : `The last ${monitor.failures} checks of the page failed.`, action: "open" as const } } : {}),
       startedAt: monitor.createdAt,
       updatedAt: Math.max(monitor.lastCheckedAt ?? 0, monitor.firedAt ?? 0, monitor.createdAt),
       now: firstLine(monitor.lastObservation),
@@ -409,6 +478,8 @@ function loader(ctx: QueryCtx, now: number) {
     const reached = goal.milestones.filter((milestone) => milestone.done).length;
     const state: { status: BoardStatus; label: string } = goal.status === "active" ? { status: "working", label: "Active" }
       : { status: "done", label: goal.status === "paused" ? "Paused" : "Done" };
+    const idleDays = Math.floor((now - goal.updatedAt) / DAY);
+    const next = goal.milestones.find((milestone) => !milestone.done)?.title;
     return {
       id: `goal:${goal._id}`,
       kind: "goal",
@@ -418,6 +489,10 @@ function loader(ctx: QueryCtx, now: number) {
       startedAt: goal.createdAt,
       updatedAt: goal.updatedAt,
       now: goal.milestones.length ? `${reached} of ${goal.milestones.length} milestones` : firstLine(goal.description),
+      progress: {
+        done: reached, total: goal.milestones.length,
+        ...(goal.status === "active" && reached < goal.milestones.length && idleDays >= IDLE_GOAL_DAYS ? { idleDays, ...(next ? { next } : {}) } : {}),
+      },
       href: boardLink({ channel: "goals", thread: `goal:${goal._id}` }),
     };
   }
@@ -427,9 +502,9 @@ function loader(ctx: QueryCtx, now: number) {
     const conversation = await chat(conversationId);
     if (conversation?.taskId) return `task:${conversation.taskId}`;
     if (conversation?.jobId) return `job:${conversation.jobId}`;
-    if (runId) return `run:${runId}`;
+    if (runId) return `chat:${conversationId}`;
     const run = await latestRun(conversationId);
-    return run ? `run:${run._id}` : undefined;
+    return run ? `chat:${conversationId}` : undefined;
   }
 
   /**
@@ -471,6 +546,7 @@ function loader(ctx: QueryCtx, now: number) {
       // While it works, the step it is on, else the last thing it wrote; failed, its last word (why); done, how its answer starts.
       now: step?.label ?? firstLine(agent.status === "done" || agent.status === "cancelled" ? lines[0] : lines.at(-1)),
       ...(step && step.at > (agent.updatedAt ?? 0) ? { updatedAt: step.at } : {}),
+      ...(state.status === "failed" ? { fix: { reason: firstLine(lines.at(-1)) ?? NO_REASON, action: "open" as const } } : {}),
       parent,
       chatId: conversation._id,
       ...(conversation.projectId ? { projectId: conversation.projectId } : {}),
@@ -526,7 +602,8 @@ export const get = query({
     }
 
     for (const job of await ctx.db.query("jobs").collect()) threads.push(await load.jobThread(job));
-    for (const goal of await ctx.db.query("goals").collect()) threads.push(load.goalThread(goal));
+    // A goal the owner set aside is off the board; it is kept, and comes back when they bring it back.
+    for (const goal of await ctx.db.query("goals").collect()) if (!goal.archivedAt) threads.push(load.goalThread(goal));
     for (const monitor of await ctx.db.query("monitors").collect()) {
       const thread = load.watchThread(monitor);
       threads.push(thread);
@@ -545,11 +622,18 @@ export const get = query({
       }
     }
     for (const approval of await load.pending()) keep(await load.latestRun(approval.conversationId));
+    // A chat is listed once, as its latest turn; a turn still going wins over a newer one queued behind it.
+    const latestOf = new Map<Id<"conversations">, Doc<"runs">>();
+    for (const run of runs) {
+      const held = latestOf.get(run.conversationId);
+      if (!held || (run.status === "running") !== (held.status === "running") ? !held || run.status === "running" : run.startedAt > held.startedAt) latestOf.set(run.conversationId, run);
+    }
     for (const run of runs) {
       const conversation = await load.chat(run.conversationId);
       const chatRun = !conversation?.taskId && !conversation?.jobId;
-      const own = chatRun && !conversation?.providerAgent;
-      const thread = own ? await load.runThread(run) : null;
+      // A deleted chat's turns are gone from the board with it.
+      const own = chatRun && Boolean(conversation) && !conversation?.providerAgent;
+      const thread = own && latestOf.get(run.conversationId) === run ? await load.runThread(run) : null;
       if (thread) threads.push(thread);
       const id = conversation?.providerAgent ? `agent:${conversation._id}` : thread?.id ?? await load.threadIdOf(run.conversationId, run._id);
       const machine = await machineOf(run);
@@ -571,16 +655,26 @@ export const get = query({
     for (const question of await load.nativeQuestions()) {
       const chat = await load.chat(question.conversationId);
       const thread = chat?.providerAgent ? `agent:${chat._id}` : await load.threadIdOf(question.conversationId);
-      waiting.push({ id: `native-question:${question._id}`, kind: "question", text: question.questions.map(item => item.question).join("\n"), where: chat?.title, ...(thread ? { thread } : {}), href: `/chat/${question.conversationId}`, at: question.createdAt });
+      const text = question.questions.map(item => item.question).join("\n");
+      waiting.push({ id: `native-question:${question._id}`, kind: "question", text, need: needOf(text), where: chat?.title, ...(thread ? { thread } : {}), href: `/chat/${question.conversationId}`, at: question.createdAt });
     }
+    const byId = new Map(threads.map((thread) => [thread.id, thread]));
     for (const task of active) {
-      if (task.status === "blocked" && task.question && (task.decision?.snoozedUntil ?? 0) <= now) waiting.push({ id: `question:${task._id}`, kind: "question", text: task.question, where: task.title, thread: `task:${task._id}`, href: boardLink({ channel: "tasks", thread: `task:${task._id}` }), at: task.updatedAt });
+      if (task.status === "blocked" && task.question && (task.decision?.snoozedUntil ?? 0) <= now) {
+        const thread = byId.get(`task:${task._id}`);
+        waiting.push({
+          id: `question:${task._id}`, kind: "question", text: task.question, need: thread?.need ?? needOf(task.question), where: thread?.title ?? task.title, thread: `task:${task._id}`,
+          href: boardLink({ channel: "tasks", thread: `task:${task._id}` }), at: task.updatedAt, ...(task.decision ? { also: [{ id: task._id, version: task.decision.version }] } : {}),
+        });
+      }
     }
     for (const approval of await load.pending()) {
       const chat = await load.chat(approval.conversationId);
       const thread = chat?.providerAgent ? `agent:${chat._id}` : await load.threadIdOf(approval.conversationId);
+      const details = `${approval.title}${approval.detail?.trim() ? `\n\n${approval.detail.trim()}` : ""}`;
       waiting.push({
-        id: `approval:${approval._id}`, kind: "approval", text: approval.title, ...(chat?.title ? { where: chat.title } : {}), ...(thread ? { thread } : {}),
+        id: `approval:${approval._id}`, kind: "approval", text: approval.title, need: { question: `Perry wants to ${approvalWhat(approval)}. Allow it?`, details, yesNo: true },
+        ...(chat?.title ? { where: chat.title } : {}), ...(thread ? { thread } : {}),
         href: boardLink({ thread: thread ?? `approval:${approval._id}` }), at: approval.createdAt, ...(approval.kind === "command" ? { command: true } : {}),
       });
       events.push({ id: `approval:${approval._id}`, ...(thread ? { thread } : {}), at: approval.createdAt, verb: "approval", status: "waiting", text: approval.title, href: boardLink({ thread: thread ?? `approval:${approval._id}` }) });
@@ -604,7 +698,27 @@ export const get = query({
       }
     }
 
-    const rank: Record<BoardStatus, number> = { waiting: 0, working: 1, blocked: 2, queued: 3, failed: 4, done: 4 };
+    // The same question asked again (the same request whose approval expired twice) is one item: the newest, with how
+    // many, answering the others with it. The older copies leave the board.
+    const asked = new Map<string, BoardWaiting>();
+    const copies = new Set<string>();
+    for (const item of [...waiting].sort((a, b) => b.at - a.at)) {
+      const key = `${item.kind}\u0000${item.where ?? ""}\u0000${item.need.question}\u0000${item.need.details ?? ""}`;
+      const kept = asked.get(key);
+      if (!kept) { asked.set(key, item); continue; }
+      // Only a task's question has copies to answer with it; two chats asking alike are two items.
+      if (!item.also || !kept.also) continue;
+      kept.count = (kept.count ?? 1) + 1;
+      kept.also.push(...item.also);
+      copies.add(item.id);
+      if (item.thread) copies.add(item.thread);
+    }
+    if (copies.size) {
+      waiting.splice(0, waiting.length, ...waiting.filter((item) => !copies.has(item.id)));
+      threads.splice(0, threads.length, ...threads.filter((thread) => !copies.has(thread.id) && !(thread.parent && copies.has(thread.parent))));
+    }
+
+    const rank: Record<BoardStatus, number> = { waiting: 0, working: 1, review: 2, blocked: 3, queued: 4, failed: 5, done: 5 };
     // An event of a thread no longer on the board (an older task's turn) is left off the rail; an approval from a
     // chat whose turn is not on it stays, and opens where it is answered.
     const listed = new Set(threads.map((thread) => thread.id));
@@ -705,6 +819,24 @@ export const thread = query({
         }
       }
       return withAgents(sorted(await load.jobThread(job)));
+    }
+    if (kind === "chat") {
+      // A chat, as the board lists it: its latest turns, oldest first, ending in the latest reply.
+      const id = ctx.db.normalizeId("conversations", raw);
+      const conversation = id ? await ctx.db.get(id) : null;
+      if (!conversation || conversation.taskId || conversation.jobId || conversation.providerAgent) return null;
+      const runs = await runsOf(conversation._id, TASK_RUNS);
+      const latest = runs.find((run) => run.status === "running") ?? runs.at(-1);
+      if (!latest) return null;
+      for (const run of runs) await runFeed(run, true);
+      if (latest.status === "running") await approvalsIn(conversation._id);
+      const reply = latest.status === "ok" ? (await load.turnOf(latest._id))?.response?.trim() : undefined;
+      if (reply && latest.finishedAt !== undefined) {
+        feed.push({ kind: "result", id: `run:${latest._id}:reply`, at: latest.finishedAt, text: reply, reply: true });
+        const item = feed.find((entry) => entry.kind === "run" && entry.runId === latest._id);
+        if (item?.kind === "run") item.omit = reply;
+      }
+      return withAgents(sorted(await load.runThread(latest)));
     }
     if (kind === "run") {
       const id = ctx.db.normalizeId("runs", raw);

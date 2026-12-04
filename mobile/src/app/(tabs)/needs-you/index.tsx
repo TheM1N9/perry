@@ -6,6 +6,7 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
+import { askOf } from "@/convex/lib/plain";
 import { ApprovalCard, FocusedApproval } from "~/needs-you/approvals";
 import { Section } from "~/needs-you/parts";
 import { ChatQuestions, FocusedQuestion, TaskQuestion, type TaskQuestionItem } from "~/needs-you/questions";
@@ -27,7 +28,10 @@ export default function NeedsYou() {
   // The Board names the chats that wait on a question; asked for only while one does.
   const board = useQuery(api.board.get, questionCount ? { key } : "skip");
 
-  const tasks = inbox?.filter((item): item is TaskQuestionItem => item.kind === "question");
+  // The same question asked twice (a request whose approval expired again) is shown once, the newest.
+  const tasks = inbox?.filter((item): item is TaskQuestionItem => item.kind === "question")
+    .sort((a, b) => b.at - a.at)
+    .filter((item, index, all) => all.findIndex((other) => other.title === item.title && askOf(other.text).question === askOf(item.text).question) === index);
   const chats = new Map<string, string | undefined>();
   for (const item of board?.waiting ?? []) {
     const chat = item.id.startsWith("native-question:") ? /^\/chat\/([\w-]+)/.exec(item.href)?.[1] : undefined;

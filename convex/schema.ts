@@ -699,6 +699,8 @@ export default defineSchema({
     milestones: v.array(v.object({ title: v.string(), done: v.boolean() })),
     createdAt: v.number(),
     updatedAt: v.number(),
+    /** Set aside by the owner from the Board: off it, kept as it was, and brought back with the same switch. */
+    archivedAt: v.optional(v.number()),
   }).index("by_status", ["status"]),
 
   /**

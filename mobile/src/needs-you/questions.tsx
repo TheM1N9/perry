@@ -9,6 +9,7 @@ import { useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 import type { InboxItem } from "@/convex/dashboard";
+import { askOf, isYesNo } from "@/convex/lib/plain";
 import { errorText } from "@/lib/format";
 import { usePerry } from "~/perry/provider";
 import { usePush } from "~/push/push";
@@ -102,12 +103,16 @@ export function TaskQuestion({ item, focused }: { item: TaskQuestionItem; focuse
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const send = async () => {
-    if (busy || !answer.trim()) return;
+  const [details, setDetails] = useState(false);
+  // The question in a sentence, as the Board asks it; what the agent wrote in full stays behind Show details.
+  const need = thread?.thread.need ?? { ...askOf(item.text), yesNo: isYesNo(askOf(item.text).question) };
+  const days = Math.floor((Date.now() - item.at) / 86_400_000);
+  const send = async (text = answer.trim()) => {
+    if (busy || !text) return;
     setBusy(true);
     setError("");
     try {
-      await answerTask({ key, id: item.id as Id<"tasks">, answer: answer.trim(), decisionVersion: thread?.task?.decision?.version });
+      await answerTask({ key, id: item.id as Id<"tasks">, answer: text, decisionVersion: thread?.task?.decision?.version });
       setAnswer("");
       say({ tone: "quiet", text: "Answered. It carries on.", about: item.id });
     } catch (cause) {
@@ -119,11 +124,23 @@ export function TaskQuestion({ item, focused }: { item: TaskQuestionItem; focuse
   return (
     <Card focused={focused}>
       <View>
-        <Text variant="muted">A task needs your answer</Text>
-        <Text variant="heading">{item.title}</Text>
+        <Text variant="muted">{days >= 1 ? `Waiting ${days} ${days === 1 ? "day" : "days"}` : "A task needs your answer"}</Text>
+        <Text variant="heading">{thread?.thread.title ?? item.title}</Text>
       </View>
-      <Text selectable>{item.text}</Text>
-      <Field label={`Answer for ${item.title}`} multiline maxLength={4000} editable={!busy} autoCapitalize="sentences" autoCorrect value={answer} onChangeText={setAnswer} />
+      <Text selectable>{need.question}</Text>
+      {need.details ? (
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: details }} onPress={() => setDetails(!details)} style={styles.details}>
+          <Text variant="muted">{details ? "Hide details" : "Show details"}</Text>
+        </Pressable>
+      ) : null}
+      {details && need.details ? <Text variant="muted" selectable>{need.details}</Text> : null}
+      {need.yesNo ? (
+        <View style={styles.choices}>
+          <Button label="Yes" busy={busy} disabled={thread === undefined} onPress={() => void send("Yes.")} />
+          <Button label="No" variant="secondary" busy={busy} disabled={thread === undefined} onPress={() => void send("No.")} />
+        </View>
+      ) : null}
+      <Field label={need.yesNo ? "Or reply in your own words" : `Answer for ${thread?.thread.title ?? item.title}`} multiline maxLength={4000} editable={!busy} autoCapitalize="sentences" autoCorrect value={answer} onChangeText={setAnswer} />
       {error ? <Text variant="error" accessibilityRole="alert">{error}</Text> : null}
       <Button label={busy ? "Sending…" : "Answer"} busy={busy} disabled={!answer.trim() || thread === undefined} onPress={() => void send()} />
     </Card>
@@ -144,5 +161,7 @@ export function FocusedQuestion({ id, conversationId, tasks }: { id: string; con
 
 const styles = StyleSheet.create({
   question: { gap: space[2] },
+  details: { minHeight: TARGET, justifyContent: "center" },
+  choices: { flexDirection: "row", gap: space[2] },
   option: { minHeight: TARGET, justifyContent: "center", borderWidth: 1, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2] },
 });
