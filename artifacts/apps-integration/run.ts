@@ -308,13 +308,23 @@ try {
   let sessionCookie = "";
   await step("dashboardTabSignedInAsThePhone", async () => {
     const server = (await stored())!;
+    // The web build's tab (src/dashboard/view.web.tsx): no web view and no frame, a button that opens the
+    // dashboard in a tab of its own, at the address the native view loads (src/dashboard/page.ts).
+    await p.js(`(() => { window.__opened = []; window.open = (url, target, features) => { window.__opened.push([String(url), target, features]); return null; }; return true; })()`);
     await tab("Dashboard", "/dashboard");
-    await sleep(1500);
-    notes.dashboardTabOnTheWeb = (await p.text()).slice(0, 200);
-    // The web view itself is native (react-native-webview), so what it loads is loaded here, from the address it
-    // builds (src/dashboard/page.ts): the dashboard with the device key in the fragment.
+    await onScreen("The dashboard opens in its own tab");
+    assert.doesNotMatch(await p.text(), /does not support this platform/);
+    await p.tapText("Open the dashboard");
+    await until(async () => (await p.js(`window.__opened.length`)) === 1, "the dashboard opened in a new tab", 10);
+    const [[opened, target, features]] = await p.js(`window.__opened`) as Array<[string, string, string]>;
+    const link = new URL(opened);
+    assert.deepEqual([link.origin, link.pathname, link.search, target, features], [new URL(ORIGIN).origin, "/", "", "_blank", "noopener"]);
+    assert.equal(new URLSearchParams(link.hash.slice(1)).get("key"), server.key);
+    assert.ok(!opened.includes(KEY), "the owner key in the dashboard's address");
+    await p.shot("5a-dashboard-tab-on-the-web");
+    // That address is loaded here, at the pass-through address (the proxy at the app's origin serves the app).
     const from = sent.length;
-    await p.send("Page.navigate", { url: `${DASH}/#key=${encodeURIComponent(server.key)}` });
+    await p.send("Page.navigate", { url: `${DASH}${link.pathname}${link.hash}` });
     await until(async () => (await p.js(`location.hash`)) === "" && (await p.text()).length > 200, "the dashboard, the fragment scrubbed", 60);
     const session = await p.js(`fetch("/api/session", { cache: "no-store" }).then((r) => r.json())`) as { unlocked: boolean; device?: { id: string; kind: string } };
     assert.equal(session.unlocked, true);
@@ -391,10 +401,15 @@ try {
     await p.shot("7-approved-from-notification");
     // The same button again: already answered (E45).
     assert.equal(await tapped("approve"), true);
-    await onScreen("Already answered: approved");
+    await onScreen("Already answered on your phone: approved.");
     const said = (await p.text()).match(/Already answered[^\n]*/)?.[0];
     await p.shot("8-already-answered");
-    return { second: said, decidedBy: rows("approvals").find((a) => a._id === approval!.id)?.decidedBy };
+    const decidedBy = rows("approvals").find((a) => a._id === approval!.id)?.decidedBy;
+    assert.equal(decidedBy, "phone");
+    // The dashboard's Recent requests (Settings → Access & approvals) says who answered it.
+    const recent = await call<Array<{ id: string; decidedBy?: string }>>("approvals:recent", { key: KEY });
+    assert.equal(recent.find((r) => r.id === approval!.id)?.decidedBy, "phone");
+    return { second: said, decidedBy };
   });
 
   await step("notificationSwitchSavedWithSetPrefs", async () => {
@@ -481,9 +496,21 @@ try {
       const asked = await askToRun("echo desktop-paired");
       await until(async () => (await one.titles()).includes("Needs you (1)"), "Needs you (1) in the paired tray", 30);
       const note = await notification(before, "Perry needs your approval");
-      await settle(asked);
+      // Answered in the desktop app itself: its notification opens the chat, and the card's Allow once.
+      press(note);
+      await until(async () => (await one.state())?.url === `${DASH}/chat/${asked.chat}`, "the approval's chat opened on the paired desktop", 60);
+      const approve = `(() => { const b = [...document.querySelectorAll(${JSON.stringify(`[id="approval-${asked.approval.id}"] button`)})].find((b) => b.innerText.trim() === "Allow once" && !b.disabled); if (!b) return false; b.click(); return true; })()`;
+      await until(() => one.page<boolean>(approve).catch(() => false), "Allow once in the paired desktop's chat", 30);
+      await until(() => rows("approvals").find((a) => a._id === asked.approval.id)?.status === "approved", "the approval approved from the desktop", 30);
+      const decidedBy = rows("approvals").find((a) => a._id === asked.approval.id)?.decidedBy;
+      assert.equal(decidedBy, "desktop");
+      await until(async () => !(await app.getChat(asked.chat)).isRunning, "the reply finished", 60);
       await until(async () => (await one.titles()).includes("Nothing needs you"), "the paired count back to none", 30);
-      return { devices: kinds, notification: note.body };
+      // Settings → Access & approvals says who answered each: this one here, the earlier one on the phone.
+      await one.page(`location.assign("/settings/access"), true`);
+      await until(async () => { const t = await text().catch(() => ""); return t.includes("You, in the desktop app") && t.includes("You, on your phone"); }, "who answered, in Recent requests", 60);
+      await one.shot("11a-desktop-recent-requests.png");
+      return { devices: kinds, notification: note.body, decidedBy };
     });
   } else check("desktopSkipped", true, `not on Linux, or PERRY_E2E_NO_DESKTOP=1 (${process.platform})`);
 

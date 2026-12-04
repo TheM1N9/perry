@@ -38,7 +38,7 @@ export const ESCALATE_MS = 2 * 60_000;
 
 const vKind = v.union(v.literal("command"), v.literal("file"), v.literal("write"), v.literal("tool"), v.literal("permission"));
 type Kind = "command" | "file" | "write" | "tool" | "permission";
-type Person = "terminal" | "dashboard" | "telegram" | "whatsapp" | "timeout";
+type Person = "terminal" | "dashboard" | "phone" | "desktop" | "telegram" | "whatsapp" | "timeout";
 
 // --- Rules ---------------------------------------------------------------
 
@@ -629,7 +629,7 @@ function promptHtml(row: View, outcome?: string): string {
   ].filter(Boolean).join("\n\n");
 }
 
-const WHERE = { terminal: " in the terminal", dashboard: " in the dashboard", telegram: " on Telegram", whatsapp: " on WhatsApp" } as const;
+const WHERE = { terminal: " in the terminal", dashboard: " in the dashboard", phone: " on the phone", desktop: " in the desktop app", telegram: " on Telegram", whatsapp: " on WhatsApp" } as const;
 
 function outcomeText(row: View): string {
   const where = row.decidedBy && row.decidedBy in WHERE ? WHERE[row.decidedBy as keyof typeof WHERE] : "";
@@ -930,10 +930,16 @@ export const pending = query({
   },
 });
 
-/** The owner's answer from the dashboard. First answer wins. */
+/**
+ * The owner's answer from the dashboard, the pet, or a paired app. First
+ * answer wins. A device's call names the device (server/devices.ts), so an
+ * answer from a phone or desktop app is recorded as such; a desktop pet's
+ * stays the dashboard's.
+ */
 export const decide = mutation({
   args: {
     key: v.string(), id: v.id("approvals"), approved: v.boolean(), always: v.optional(v.boolean()),
+    device: v.optional(v.id("petDevices")),
     /** A change to Brain approved with the owner's own words for what the lines become. */
     edited: v.optional(v.array(v.string())),
   },
@@ -943,7 +949,9 @@ export const decide = mutation({
     const row = await ctx.db.get(args.id);
     if (!row || !await isPendingForOwner(ctx, row)) return false;
     if (args.approved && args.edited && row.kind === "brain" && row.proposalId && !await editProposal(ctx, row.proposalId, args.edited)) return false;
-    await settleRow(ctx, row, { approved: args.approved, by: "dashboard", always: args.always });
+    const kind = args.device ? (await ctx.db.get(args.device))?.kind : undefined;
+    const by = kind === "phone" || kind === "desktop" ? kind : "dashboard";
+    await settleRow(ctx, row, { approved: args.approved, by, always: args.always });
     return true;
   },
 });

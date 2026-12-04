@@ -1789,6 +1789,8 @@ export default defineSchema({
     decidedBy: v.optional(v.union(
       v.literal("terminal"), v.literal("dashboard"), v.literal("timeout"), v.literal("telegram"), v.literal("whatsapp"),
       v.literal("rule"), v.literal("reviewer"), v.literal("trust"),
+      // Answered from a paired phone or desktop app, or its dashboard tab (server/devices.ts names the device).
+      v.literal("phone"), v.literal("desktop"),
     )),
     /** The rule that allowed it, or the rule an "Always allow" answer created. */
     ruleId: v.optional(v.id("approvalRules")),
