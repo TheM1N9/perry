@@ -1,0 +1,412 @@
+// The phone app's Chats tab end to end: its Expo web export in headless Chrome (with a fake microphone),
+// against a throwaway production Perry (its own PERRY_HOME, a free port), the real runner driving the
+// fake Grok agent, and a stand-in voice worker. See README.md.
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = resolve(HERE, "../..");
+/** The Perry checkout whose production build is run (`pnpm build` there first). */
+const SERVER = resolve(process.env.PERRY_E2E_SERVER ?? REPO);
+const OUT = resolve(process.argv[2] ?? join(REPO, "node_modules", ".cache", "mobile-chats"));
+mkdirSync(OUT, { recursive: true });
+/** The app as a web page: PERRY_E2E_WEB, or exported from this checkout's mobile/ now. */
+const WEB = process.env.PERRY_E2E_WEB ? resolve(process.env.PERRY_E2E_WEB) : join(OUT, "web");
+if (!process.env.PERRY_E2E_WEB) {
+  rmSync(WEB, { recursive: true, force: true });
+  const exported = spawnSync("pnpm", ["--dir", join(REPO, "mobile"), "exec", "expo", "export", "--platform", "web", "--output-dir", WEB], { stdio: "inherit" });
+  if (exported.status !== 0) throw new Error("expo export --platform web failed");
+}
+const BROWSER = process.env.PERRY_E2E_BROWSER
+  ?? (process.platform === "darwin" ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "google-chrome");
+// A photo and a text file to attach.
+const fixtures = mkdtempSync(join(tmpdir(), "m2-files-"));
+writeFileSync(join(fixtures, "photo.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAZElEQVR4nO3PUQkAIBTAwBfFqEYzmiH8OITBAtxm7fN1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY8dgEi+oDxY5fNlAAAAABJRU5ErkJggg==", "base64"));
+writeFileSync(join(fixtures, "notes.txt"), "Shopping list: milk, eggs.\n");
+const { perry, FAKE_AGENT, sleep } = await import(join(SERVER, "artifacts", "engine-acp", "harness.ts"));
+
+// --- The runner's world: only the fake Grok, no real Codex or Claude, a home of its own ---------------
+const world = mkdtempSync(join(tmpdir(), "m2-world-"));
+const [bin, acp, home] = ["bin", "acp", "home"].map((dir) => join(world, dir));
+for (const dir of [bin, acp, home, join(home, ".codex"), join(home, ".claude")]) mkdirSync(dir, { recursive: true });
+writeFileSync(join(bin, "grok"), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_AGENT}" --profile grok "$@"\n`);
+chmodSync(join(bin, "grok"), 0o755);
+writeFileSync(join(acp, "grok-signed-in"), "yes");
+const runnerEnv = () => ({
+  PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, HOME: home, CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude"),
+  FAKE_ACP_HOME: acp, FAKE_ACP_LOGIN_MS: "300", PERRY_GROK_COMMAND: `${process.execPath} ${FAKE_AGENT} --profile grok`, PERRY_NPM_REGISTRY: "http://127.0.0.1:9", NO_COLOR: "1",
+});
+
+const app = await perry({
+  name: "m2-chats", outDir: OUT, engine: "grok", runnerEnv,
+  env: {
+    PERRY_WAKE_DISABLED: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "",
+    PERRY_EMBED_MODEL: "choose-engine-fixture",
+    NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(join(SERVER, "artifacts", "choose-engine", "embedding.mjs")).href}`,
+    PERRY_WHATSAPP_VOICE_WORKER: join(HERE, "fake-voice-worker.mjs"),
+    PERRY_VOICE_MODEL: "fake",
+  },
+});
+const { BASE, KEY, check, until, notes, rows } = app;
+/** The harness is imported from another checkout at run time, so its call is typed here. */
+const call = app.call as <T = unknown>(path: string, args: Record<string, unknown>) => Promise<T>;
+const procs: ChildProcess[] = [];
+let chrome: ChildProcess | undefined;
+let diagnose: () => Promise<void> = async () => {};
+const apiLog: string[] = [];
+let proxy: ReturnType<typeof createServer> | undefined;
+const SERVER_ID = "m2-e2e-server";
+let profile: string | undefined;
+
+try {
+  procs.push(app.start("server"));
+  await until(() => fetch(`${BASE}/api/backend/http/health`).then((r) => r.ok, () => false), "the server", 180);
+  procs.push(app.start("runner"));
+  await until(async () => (await app.computers()).some((c: any) => c.online && c.engines.some((e: any) => e.kind === "grok" && e.signedIn)), "the runner with Grok signed in", 120);
+
+  // --- Seed: 70 chats (one to find), and a long chat --------------------------------------------------
+  for (let i = 1; i <= 70; i++) {
+    const id = await call<string>("dashboard:createChat", { key: KEY });
+    await call("dashboard:renameChat", { key: KEY, id, title: i === 17 ? "Zebra crossing plans" : `Seed chat ${String(i).padStart(2, "0")}` });
+  }
+  const longChat = await call<string>("dashboard:createChat", { key: KEY });
+  await call("dashboard:renameChat", { key: KEY, id: longChat, title: "Long chat" });
+  // 36 exchanges, one at a time (the harness's exchange counts replies in the newest 50 only).
+  for (let i = 1; i <= Number(process.env.LONG ?? 36); i++) {
+    const before = (await app.messagesOf(longChat)).at(-1)?.createdAt ?? 0;
+    await call("dashboard:sendChat", { key: KEY, id: longChat, text: `seed message ${i}` });
+    await until(async () => { const last = (await app.messagesOf(longChat)).at(-1); return !(await app.getChat(longChat)).isRunning && last?.role === "assistant" && last.createdAt > before; }, `seed reply ${i}`, 60);
+  }
+  const seeding = Promise.resolve();
+
+  // --- The app and Perry on one origin, as a browser needs ---------------------------------------------
+  let dropNextSend = 0;
+  const sends: string[] = [];
+  const listCalls: Array<{ cursor: string | null; numItems: number; search?: string }> = [];
+  let offline = false;
+  proxy = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const url = new URL(req.url ?? "/", "http://x");
+    if (url.pathname === "/api/version") {
+      if (offline) { res.writeHead(502); return res.end(); }
+      // Perry's own answer when it has one (C5); a stand-in on a server from before it.
+      void fetch(`${BASE}/api/version`).then(async (answer) => {
+        const body = answer.ok ? await answer.text() : JSON.stringify({ apiVersion: 1, perryVersion: "e2e", commit: "e2e", serverId: SERVER_ID, name: "E2E Perry" });
+        notes.versionFromPerry = answer.ok;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(body);
+      }, () => { res.writeHead(502); res.end(); });
+      return;
+    }
+    if (url.pathname.startsWith("/api/")) {
+      if (offline) { res.writeHead(502); return res.end(); }
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk) => chunks.push(chunk));
+      req.on("end", () => {
+        const body = Buffer.concat(chunks);
+        let drop = false;
+        if (url.pathname === "/api/backend/call") {
+          try { const parsed = JSON.parse(body.toString()); if (parsed.path === "dashboard:listChatsPage") listCalls.push(parsed.args);
+          if (parsed.path === "dashboard:sendChat") { sends.push(parsed.args.requestId); if (dropNextSend > 0) { dropNextSend--; drop = true; } } } catch {}
+        }
+        const upstream = httpRequest(`${BASE}${req.url}`, { method: req.method, headers: { ...req.headers, "accept-encoding": "identity" } }, (answer) => {
+          // The send reaches Perry; its answer never comes back (WriteOutcomeUnknownError, E30).
+          if ((answer.statusCode ?? 502) >= 400 || process.env.TRACE) apiLog.push(`${answer.statusCode} ${req.method} ${url.pathname} ${body.toString().slice(0, 160)}`);
+          if (/"dashboard:(sendChat|sendReceipt)"/.test(body.toString())) {
+            let answered = "";
+            answer.on("data", (chunk: Buffer) => { answered += chunk; });
+            answer.on("end", () => apiLog.push(`${drop ? "DROPPED " : ""}${body.toString().match(/"dashboard:\w+"/)?.[0]} ${body.toString().match(/"requestId":"[^"]+"/)?.[0]} -> ${answered.slice(0, 120)}`));
+          }
+          // Headers, then the connection cut mid-answer: a browser retries a POST whose socket closed before any byte, never this.
+          if (drop) { answer.resume(); res.writeHead(200, { "content-type": "application/json", "content-length": "1000" }); res.write("{"); setTimeout(() => res.destroy(), 50); return; }
+          res.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.pipe(res);
+        });
+        upstream.on("error", () => { try { res.writeHead(502); res.end(); } catch {} });
+        res.on("close", () => { if (!drop) upstream.destroy(); });
+        upstream.end(body);
+      });
+      return;
+    }
+    const file = join(WEB, url.pathname);
+    const path = existsSync(file) && statSync(file).isFile() ? file : join(WEB, "index.html");
+    const types: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".ttf": "font/ttf", ".json": "application/json", ".ico": "image/x-icon" };
+    res.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" });
+    res.end(readFileSync(path));
+  });
+  await new Promise<void>((resolve) => proxy!.listen(0, "127.0.0.1", resolve));
+  const ORIGIN = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
+
+  // --- Chrome, with a fake microphone ----------------------------------------------------------------
+  profile = mkdtempSync(join(tmpdir(), "m2-chrome-"));
+  const port = 9300 + Math.floor(Math.random() * 500);
+  chrome = spawn(BROWSER, ["--headless=new", "--no-first-run", "--no-default-browser-check", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
+    "--window-size=430,900", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--disable-background-networking", "--password-store=basic", "about:blank"], { stdio: "ignore" });
+  let target: any;
+  await until(async () => { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as any[]).find((t) => t.type === "page"); return Boolean(target); }, "Chrome", 30);
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve) => ws.addEventListener("open", resolve, { once: true }));
+  let nextId = 0;
+  const waiting = new Map<number, (message: any) => void>();
+  const listeners: Array<(message: any) => void> = [];
+  const pageErrors: string[] = [];
+  const consoleLog: string[] = [];
+  ws.addEventListener("message", (event) => {
+    const message = JSON.parse(String(event.data));
+    if (message.id) waiting.get(message.id)?.(message);
+    if (message.method === "Runtime.consoleAPICalled" && /error|warn/.test(message.params.type)) consoleLog.push(message.params.args.map((a: any) => a.value ?? a.description ?? "").join(" ").slice(0, 400));
+    if (message.method === "Runtime.exceptionThrown") pageErrors.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
+    for (const listener of listeners) listener(message);
+  });
+  const send = (method: string, params: object = {}) => new Promise<any>((resolve, reject) => {
+    const id = ++nextId;
+    waiting.set(id, (message) => { waiting.delete(id); message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result); });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+  const js = async (expression: string) => {
+    const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+    return result.result.value;
+  };
+  const shot = async (name: string) => writeFileSync(join(OUT, `${name}.png`), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+  diagnose = async () => {
+    notes.failedAt = { url: await js(`location.href`).catch(() => null), text: String(await js(`document.body.innerText`).catch(() => "")).slice(0, 1500), console: consoleLog.slice(-20), errors: pageErrors.slice(-10) };
+    await shot("failure").catch(() => {});
+  };
+  await send("Runtime.enable");
+  await send("Page.enable");
+  await send("Browser.grantPermissions", { origin: ORIGIN, permissions: ["audioCapture"] }).catch(() => {});
+  await send("Page.setInterceptFileChooserDialog", { enabled: true });
+  const sel = (s: string) => JSON.stringify(s);
+  const visible = (selector: string) => js(`(() => { const e = document.querySelector(${sel(selector)}); if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })()`);
+  const center = async (selector: string) => {
+    const box = await js(`(() => { const e = [...document.querySelectorAll(${sel(selector)})].filter(e => e.getBoundingClientRect().height > 0).pop(); if (!e) return null; e.scrollIntoView({ block: "nearest" }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    if (!box) throw new Error(`not on the page: ${selector}`);
+    return box as { x: number; y: number };
+  };
+  const mouse = (type: string, x: number, y: number) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, pointerType: "mouse" });
+  const tap = async (selector: string) => { const { x, y } = await center(selector); await mouse("mouseMoved", x, y); await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y); };
+  const type = async (selector: string, text: string) => {
+    await tap(selector);
+    await js(`(() => { const e = document.querySelector(${sel(selector)}); e.focus(); })()`);
+    await send("Input.insertText", { text });
+  };
+  const tapText = async (label: string) => {
+    await js(`(() => { const e = [...document.querySelectorAll('[role="button"]')].find(e => e.innerText.trim() === ${sel(label)} && e.getBoundingClientRect().height > 0); e.setAttribute("data-e2e", "tap"); return true; })()`);
+    await tap('[data-e2e="tap"]');
+    await js(`document.querySelector('[data-e2e="tap"]')?.removeAttribute("data-e2e")`);
+  };
+  const text = () => js(`document.body.innerText`) as Promise<string>;
+  const count = (selector: string) => js(`document.querySelectorAll(${sel(selector)}).length`) as Promise<number>;
+  const go = (path: string) => js(`window.location.assign(${sel(ORIGIN + path)})`);
+  const pickFile = (path: string) => new Promise<void>((resolve) => {
+    const listener = async (message: any) => {
+      if (message.method !== "Page.fileChooserOpened") return;
+      listeners.splice(listeners.indexOf(listener), 1);
+      await send("DOM.setFileInputFiles", { files: [path], backendNodeId: message.params.backendNodeId });
+      resolve();
+    };
+    listeners.push(listener);
+  });
+  const userMessages = async (chat: string) => (await app.messagesOf(chat)).filter((m: any) => m.role === "user");
+
+  // --- Paired as a phone, through the pair screen: a code from Settings → Devices (devices:pairStart), typed with the address --
+  await send("Page.navigate", { url: ORIGIN });
+  await until(() => visible('input[aria-label="Pairing code"]'), "the pair screen", 60);
+  const { code } = await call<{ code: string }>("devices:pairStart", { key: KEY, kind: "phone" });
+  await type('input[aria-label="Pairing code"]', code);
+  await type(`input[aria-label="Perry's address"]`, ORIGIN);
+  await tapText("Pair");
+  await until(async () => (await count('[data-testid="chat-row"]')) > 0, "the chat list", 60);
+  const phones = rows("petDevices").filter((device: any) => device.kind === "phone" && !device.revokedAt);
+  const stored = JSON.parse(await js(`localStorage.getItem("perry.server")`) as string);
+  check("pairedAsAPhoneWithItsOwnKey", phones.length === 1 && Boolean(stored.deviceId) && stored.key !== KEY, { phones: phones.length, deviceId: Boolean(stored.deviceId) });
+
+  // --- Chat list: pages of 30, more on scrolling, search (C7) -----------------------------------------
+  // The web FlatList renders only the rows near the screen, so pages are read at the proxy.
+  check("listFirstPageIs30", listCalls[0]?.cursor === null && listCalls[0]?.numItems === 30, listCalls[0]);
+  for (let i = 0; i < 8 && !(await text()).includes("Seed chat 01"); i++) {
+    await js(`(() => { const rows = document.querySelectorAll('[data-testid="chat-row"]'); rows[rows.length - 1].scrollIntoView(); return true; })()`);
+    await sleep(1500);
+  }
+  const titles = await js(`[...document.querySelectorAll('[data-testid="chat-row"]')].map(e => e.getAttribute("aria-label").split(",")[0])`) as string[];
+  const cursors = [...new Set(listCalls.filter((c) => c.cursor && !c.search).map((c) => c.cursor))];
+  check("listPagesInOnScrollWithoutGapsOrRepeats", cursors.length >= 2 && titles.includes("Seed chat 01") && new Set(titles).size === titles.length, { cursors: cursors.length, rendered: titles.length, last: titles.at(-1) });
+  await type('input[aria-label="Search chats"]', "zebra");
+  await until(async () => (await count('[data-testid="chat-row"]')) === 1, "search to narrow the list", 20);
+  check("searchFindsByTitle", (await text()).includes("Zebra crossing plans"));
+  await type('input[aria-label="Search chats"]', "");
+  await js(`(() => { const e = document.querySelector('input[aria-label="Search chats"]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(e, ""); e.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+  await until(async () => (await count('[data-testid="chat-row"]')) >= 30, "the list back", 20);
+  await shot("1-list");
+
+  // --- New chat, a reply streams in live, steer it, stop it ---------------------------------------------
+  await tap('[aria-label="New chat"]');
+  await until(() => visible('textarea[aria-label="Message"]'), "the new chat's composer", 20);
+  await type('textarea[aria-label="Message"]', "SLOW please count");
+  await tap('[aria-label="Send"]');
+  await until(async () => (await js(`location.pathname`) as string).startsWith("/chat/") && !(await js(`location.pathname`) as string).endsWith("/new"), "the new chat to open", 30);
+  const chatId = (await js(`location.pathname`) as string).split("/").pop()!;
+  await until(() => visible('[data-testid="live-text"]'), "streamed words", 40);
+  const sample1 = await js(`document.querySelector('[data-testid="live-text"]').innerText`) as string;
+  await sleep(1500);
+  const sample2 = await js(`document.querySelector('[data-testid="live-text"]')?.innerText ?? ""`) as string;
+  check("replyStreamsLive", sample2.length > sample1.length && sample2.startsWith(sample1.trim().slice(0, 6)), { sample1, sample2 });
+  await shot("2-streaming");
+  await type('textarea[aria-label="Message, to steer the reply"]', "steer: also say hello");
+  await tap('[aria-label="Send, to steer the reply"]');
+  await until(async () => (await userMessages(chatId)).some((m: any) => m.text.includes("steer: also say hello")), "the steer to reach Perry", 20);
+  const steerShown = await until(async () => /Added to the reply|Queued for|Queued ·|Sent to/.test(await text()), "the steer's delivery", 20).then(() => true, () => false);
+  const steers = rows("codexSteers").filter((s: any) => s.conversationId === chatId);
+  const queuedTurns = app.turnsOf(chatId).filter((t: any) => String(t.prompt).includes("steer: also say hello"));
+  check("sendingWhileReplyingSteers", steerShown && (steers.length > 0 || queuedTurns.length > 0), { steers: steers.length, turns: queuedTurns.map((t: any) => t.status) });
+  notes.steer = steers.length ? "joined the running reply (codexSteers)" : "queued behind the reply";
+  await shot("3-steer");
+  await tap('[aria-label="Stop the reply"]');
+  await until(async () => !(await app.getChat(chatId)).isRunning, "the reply to stop", 30);
+  await until(async () => (await text()).includes("Stopped"), "Stopped shown", 20);
+  check("stopEndsTheReply", true);
+  await until(async () => !(await visible('[data-testid="live-reply"]')), "the live reply to go", 20);
+
+  // --- A turn that fails says so in turnErrorCopy's words (E26) -----------------------------------------
+  await type('textarea[aria-label="Message"]', "REJECT this one");
+  await tap('[aria-label="Send"]');
+  await until(() => visible('[data-testid="turn-error"]'), "the turn error", 60);
+  check("turnErrorShownWithCopy", /The engine couldn't finish this reply|The engine|Perry restarted|reply/.test(await js(`document.querySelector('[data-testid="turn-error"]').innerText`)));
+  await shot("4-error");
+
+  // --- A photo and a file, uploaded through generateUploadUrl + attachStorage (C8) ---------------------
+  await tap('[aria-label="Add photos or files"]');
+  let chosen = pickFile(join(fixtures, "photo.png"));
+  await tapText("Photos");
+  await chosen;
+  await until(async () => (await text()).includes("photo.png") || (await count('img')) > 0, "the photo in the composer", 20);
+  await tap('[aria-label="Add photos or files"]');
+  chosen = pickFile(join(fixtures, "notes.txt"));
+  await tapText("File");
+  await chosen;
+  await until(async () => (await text()).includes("notes.txt"), "the file in the composer", 20);
+  await type('textarea[aria-label="Message"]', "here are two files");
+  await tap('[aria-label="Send"]');
+  await until(async () => (await userMessages(chatId)).some((m: any) => m.text === "here are two files"), "the message with files", 40);
+  const withFiles = (await app.messagesOf(chatId)).find((m: any) => m.text === "here are two files");
+  const attachments = rows("chatAttachments").filter((a: any) => a.conversationId === chatId);
+  check("photoAndFileAttachedFromStorage", attachments.length === 2 && attachments.every((a: any) => a.storageId && !a.localPath) && withFiles?.attachments?.length === 2,
+    { attachments: attachments.map((a: any) => [a.fileName, a.contentType, a.size]) });
+  await until(async () => !(await app.getChat(chatId)).isRunning, "its reply", 60);
+  await shot("5-attachments");
+
+  // --- A voice note: hold, release, "Transcribing…", then the transcript turn (C9) --------------------
+  const mic = await center('[aria-label="Voice note"]');
+  await mouse("mouseMoved", mic.x, mic.y);
+  await mouse("mousePressed", mic.x, mic.y);
+  await until(async () => (await text()).includes("Slide left to cancel"), "recording to start", 15);
+  await sleep(2500);
+  await mouse("mouseReleased", mic.x, mic.y);
+  await until(async () => (await text()).includes("Transcribing…"), "Transcribing… shown", 30);
+  await shot("6-transcribing");
+  check("voiceNoteShowsTranscribing", true);
+  await until(async () => (await userMessages(chatId)).some((m: any) => m.text.includes("please water the plants")), "the transcript in the message", 60);
+  const voice = rows("chatAttachments").filter((a: any) => a.conversationId === chatId && /^voice-note\./.test(a.fileName));
+  await until(async () => (await text()).includes("please water the plants"), "the transcript on screen", 30);
+  check("voiceNoteTranscribedThenTurn", voice.length === 1 && voice[0].fileName === "voice-note.webm" && voice[0].contentType.startsWith("audio/"), voice.map((a: any) => [a.fileName, a.contentType, a.size]));
+  await until(async () => !(await app.getChat(chatId)).isRunning, "the voice note's reply", 90);
+  // Sliding left cancels: nothing is sent.
+  const beforeCancel = rows("chatAttachments").length;
+  await mouse("mousePressed", mic.x, mic.y);
+  await until(async () => (await text()).includes("Slide left to cancel"), "recording again", 15);
+  await sleep(1200);
+  await mouse("mouseMoved", mic.x - 150, mic.y);
+  await until(async () => (await text()).includes("Release to cancel"), "cancel armed", 5);
+  await mouse("mouseReleased", mic.x - 150, mic.y);
+  await sleep(3000);
+  check("slideLeftCancelsVoiceNote", rows("chatAttachments").length === beforeCancel);
+  await shot("7-voice-done");
+
+  // --- A send whose answer is lost: "Checking…", then sent once (E29, E30) ----------------------------
+  dropNextSend = 1;
+  const sendsBefore = sends.length;
+  await type('textarea[aria-label="Message"]', "lost answer once");
+  await tap('[aria-label="Send"]');
+  await tap('[aria-label="Send"]').catch(() => {});
+  await until(async () => (await userMessages(chatId)).some((m: any) => m.text === "lost answer once"), "the message to land", 40);
+  await sleep(4000);
+  const landed = (await userMessages(chatId)).filter((m: any) => m.text === "lost answer once").length;
+  const requestIds = new Set(sends.slice(sendsBefore));
+  const receipts = apiLog.filter((line) => line.includes("sendReceipt") && [...requestIds].some((id) => line.includes(id)));
+  check("lostAnswerSendsOnceByRequestId", landed === 1 && requestIds.size === 1 && sends.length - sendsBefore === 1 && receipts.length >= 1,
+    { landed, sendCalls: sends.length - sendsBefore, requestIds: requestIds.size, receipts: receipts.length });
+  // Rows of the user's own message (the fake agent's reply quotes the text, so the page text has it twice).
+  check("noDuplicateOnScreen", (await js(`[...document.querySelectorAll('[data-testid="message-user"], [data-testid="message-outgoing"]')].filter(e => e.innerText.includes("lost answer once")).length`)) === 1);
+  notes.lostAnswerTrace = apiLog.filter((line) => /sendChat|sendReceipt/.test(line)).slice(-6);
+  await until(async () => !(await app.getChat(chatId)).isRunning, "its reply", 60);
+
+  // --- To the background mid-reply and back: refetched, streamed once, nothing doubled (E23) ----------
+  await type('textarea[aria-label="Message"]', "SLOW again");
+  await tap('[aria-label="Send"]');
+  await until(() => visible('[data-testid="live-text"]'), "streaming", 40);
+  const hide = (state: "hidden" | "visible") => js(`(() => { Object.defineProperty(document, "visibilityState", { configurable: true, get: () => ${sel(state)} }); Object.defineProperty(document, "hidden", { configurable: true, get: () => ${state === "hidden"} }); document.dispatchEvent(new Event("visibilitychange")); return true; })()`);
+  await hide("hidden");
+  await sleep(5000);
+  await hide("visible");
+  await until(async () => !(await app.getChat(chatId)).isRunning, "the slow reply to finish", 60);
+  await sleep(3000);
+  const finalReply = await app.lastReply(chatId);
+  const onScreen = await text();
+  check("backgroundRecoveryNoDuplicates", finalReply.includes("step 30.") && onScreen.split("step 30.").length - 1 === 1 && onScreen.split("SLOW again").length - 1 === 1
+    && (await userMessages(chatId)).filter((m: any) => m.text === "SLOW again").length === 1, { tail: finalReply.slice(-40) });
+  await shot("8-after-background");
+
+  // --- A long chat: 50 newest, older pages on scrolling up, jump to latest (E28) -----------------------
+  await seeding;
+  await go(`/chat/${longChat}`);
+  await until(async () => (await count('[data-testid^="message-"]')) >= 40, "the long chat", 60);
+  const shown1 = await count('[data-testid^="message-"]');
+  // The message list's own scroller: the innermost scrollable element holding messages. Inverted on the web is
+  // scaleY(-1), so its far end (scrollTop = scrollHeight) is the oldest messages.
+  const list = `[...document.querySelectorAll('div')].filter(e => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 50 && e.querySelector('[data-testid^="message-"]')).pop()`;
+  const toOldest = () => js(`(() => { const e = ${list}; e.scrollTop = e.scrollHeight; return e.scrollTop; })()`);
+  for (let i = 0; i < 8 && (await count('[data-testid^="message-"]')) <= shown1; i++) {
+    await toOldest();
+    await sleep(1500);
+  }
+  const shown2 = await count('[data-testid^="message-"]');
+  check("longChatPagesOlderMessages", shown1 >= 45 && shown1 <= 52 && shown2 > shown1, { shown1, shown2, total: (await app.messagesOf(longChat)).length });
+  await toOldest();
+  const jump = await until(() => visible('[aria-label^="Jump to latest"]'), "Jump to latest", 10).then(() => true, () => false);
+  await shot("9-long-chat-older");
+  if (jump) await tap('[aria-label^="Jump to latest"]');
+  await sleep(1500);
+  const atLatest = await js(`(() => { const e = ${list}; return e.scrollTop < 50; })()`);
+  check("jumpToLatestShownWhenScrolledUp", jump && atLatest, { jump, atLatest });
+  await shot("9-long-chat"); 
+
+  // --- Cold start without Perry: the last list, read only (E49) ----------------------------------------
+  offline = true;
+  await go("/");
+  await until(async () => (await text()).includes("as last seen"), "the offline list", 60);
+  check("offlineColdStartShowsLastList", (await count('[data-testid="chat-row"]')) >= 20);
+  await shot("10-offline");
+  offline = false;
+
+  notes.pageErrors = pageErrors.slice(0, 20);
+  check("noUncaughtPageErrors", pageErrors.length === 0, pageErrors.slice(0, 5));
+} catch (error) {
+  check("completed", false, String(error instanceof Error ? error.stack : error));
+  await diagnose().catch(() => {});
+  notes.apiErrors = apiLog.slice(-30);
+} finally {
+  // Its profile is deleted once Chrome has really gone.
+  if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
+    const exited = new Promise((resolve) => chrome!.once("exit", resolve));
+    chrome.kill("SIGKILL");
+    await Promise.race([exited, sleep(5_000)]);
+  }
+  proxy?.close();
+  for (const dir of [world, fixtures, profile]) if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  const passed = await app.finish();
+  process.exit(passed ? 0 : 1);
+}
