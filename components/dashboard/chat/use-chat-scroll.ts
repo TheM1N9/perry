@@ -11,6 +11,18 @@ type Place = { following: boolean; key?: string; block?: number; offset: number;
 
 /** A message's top-level blocks of words (paragraphs, lists, code), in order. */
 const blocksOf = (row: Element) => [...(row.querySelector("[data-message-text] .prose-chat")?.children ?? [])];
+
+/** The first of these (in order down the page) whose bottom is below `top`, or -1: a binary search, a few reads. */
+function firstBelow(items: Element[], top: number) {
+  let low = 0, high = items.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (items[middle]!.getBoundingClientRect().bottom > top) high = middle; else low = middle + 1;
+  }
+  return low < items.length ? low : -1;
+}
+/** How long scrolling rests before its place is noted: nothing is measured while it moves. */
+const NOTE_AFTER_MS = 150;
 const PLACES = "perry.chat.scroll";
 const MAX_PLACES = 50;
 
@@ -65,11 +77,12 @@ export function useChatScroll(scope: string | null, ready = true) {
   }, []);
 
   const restored = useRef<string | null>(null);
-  // Where the reader is, noted at most once a frame while they scroll, and once more on the way out.
-  const noting = useRef(0);
+  // Where the reader is, noted once scrolling rests, and once more on the way out.
+  const noting = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const followingNoted = useRef<string | null>(null);
   const note = useCallback(() => {
-    noting.current = 0;
+    clearTimeout(noting.current);
+    noting.current = undefined;
     const element = scroller.current;
     if (!element || !scope || restored.current !== scope) return;
     // Following, there is nothing more to say than that: a streaming reply scrolls every frame.
@@ -80,9 +93,10 @@ export function useChatScroll(scope: string | null, ready = true) {
     }
     followingNoted.current = null;
     const top = element.getBoundingClientRect().top;
-    const row = [...element.querySelectorAll("[data-message-id]")].find((item) => item.getBoundingClientRect().bottom > top);
+    const rows = [...element.querySelectorAll("[data-message-id]")];
+    const row = rows[firstBelow(rows, top)];
     const blocks = row ? blocksOf(row) : [];
-    const block = blocks.findIndex((item) => item.getBoundingClientRect().bottom > top);
+    const block = firstBelow(blocks, top);
     const anchor = block >= 0 ? blocks[block] : row;
     writePlace(scope, {
       following: following.current, key: row?.getAttribute("data-message-id") ?? undefined, ...(block >= 0 ? { block } : {}),
@@ -101,7 +115,8 @@ export function useChatScroll(scope: string | null, ready = true) {
     }
     previousTop.current = element.scrollTop;
     setAtBottom(following.current && bottom);
-    if (!noting.current) noting.current = requestAnimationFrame(note);
+    clearTimeout(noting.current);
+    noting.current = setTimeout(note, NOTE_AFTER_MS);
   }, [note]);
 
   const jumpToLatest = useCallback(() => {
@@ -166,8 +181,8 @@ export function useChatScroll(scope: string | null, ready = true) {
     window.addEventListener("pagehide", note);
     return () => {
       window.removeEventListener("pagehide", note);
-      if (noting.current) cancelAnimationFrame(noting.current);
-      noting.current = 0;
+      clearTimeout(noting.current);
+      noting.current = undefined;
     };
   }, [note]);
 
