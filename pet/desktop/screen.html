@@ -10,7 +10,7 @@
   :root { --background: #ffffff; --foreground: #1d1d1f; --muted: #6e6e73; --border: #e5e5ea; --primary: #1d1d1f; --on-primary: #ffffff; --destructive: #c4221a; }
   @media (prefers-color-scheme: dark) { :root { --background: #0c0c0e; --foreground: #f2f2f4; --muted: #a1a1a6; --border: rgb(255 255 255 / .12); --primary: #f2f2f4; --on-primary: #0c0c0e; --destructive: #ff7a70; } }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--background); color: var(--foreground); font: 14px/1.5 system-ui, sans-serif; }
-  main { width: min(26rem, calc(100vw - 3rem)); padding: 2rem 0; text-align: center; }
+  main { width: min(28rem, calc(100vw - 3rem)); padding: 2rem 0; text-align: center; }
   h1 { font-size: 1.4rem; margin: 0 0 .5rem; }
   p { margin: 0 0 1.25rem; color: var(--muted); overflow-wrap: anywhere; }
   form { display: grid; gap: .75rem; text-align: left; }
@@ -22,6 +22,28 @@
   button:disabled { opacity: .55; cursor: default; }
   #error { color: var(--destructive); white-space: pre-wrap; text-align: left; margin: 1rem 0 0; }
   [hidden] { display: none !important; }
+  /* The first screen's two ways in, and setup's checklist. */
+  .choice { text-align: left; border: 1px solid var(--border); border-radius: .75rem; padding: 1rem; margin: 0 0 1rem; }
+  .choice h2 { font-size: 1rem; margin: 0 0 .25rem; }
+  .choice p { margin: 0 0 .75rem; }
+  .choice button { width: 100%; }
+  .or { color: var(--muted); font-size: .8rem; margin: 0 0 1rem; }
+  #steps { list-style: none; margin: 0 0 1.25rem; padding: 0; text-align: left; display: grid; gap: .6rem; }
+  #steps li { display: grid; grid-template-columns: 1.25rem 1fr; gap: .1rem .6rem; align-items: start; }
+  #steps .mark { grid-row: span 2; width: 1rem; height: 1rem; margin-top: .2rem; border-radius: 50%; border: 1.5px solid var(--border); box-sizing: border-box; display: grid; place-items: center; font-size: .65rem; font-weight: 700; }
+  #steps [data-state="done"] .mark { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+  #steps [data-state="running"] .mark { border-color: var(--foreground); border-right-color: transparent; animation: turn .8s linear infinite; }
+  #steps [data-state="failed"] .mark, #steps [data-state="blocked"] .mark { border-color: var(--destructive); color: var(--destructive); }
+  #steps .label { font-weight: 600; }
+  #steps [data-state="todo"] .label { color: var(--muted); }
+  #steps .detail { color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; min-height: 0; }
+  @keyframes turn { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { #steps [data-state="running"] .mark { animation: none; border-right-color: var(--foreground); } }
+  #blocked { text-align: left; border: 1px solid var(--border); border-radius: .75rem; padding: .85rem 1rem; margin: 0 0 1rem; }
+  #blocked p { margin: 0 0 .6rem; color: var(--foreground); }
+  #blocked code { display: block; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; padding: .5rem .6rem; border-radius: .5rem; border: 1px solid var(--border); overflow-wrap: anywhere; margin: 0 0 .6rem; user-select: all; }
+  details { text-align: left; margin: .5rem 0 0; color: var(--muted); font-size: .85rem; }
+  details pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
   /* With no title bar of the window's own (window.js), its top is where it is dragged from. */
   html[data-desktop] body::before { content: ""; position: fixed; inset: 0 0 auto; z-index: -1; height: 48px; -webkit-app-region: drag; }
 </style>
@@ -30,6 +52,24 @@
 <main>
   <h1 id="title" aria-live="polite">Opening Perry…</h1>
   <p id="text"></p>
+  <section class="choice" id="here" hidden>
+    <h2>Use this computer</h2>
+    <p>Perry downloads what he needs into his own folder and sets himself up here. Nothing else to install.</p>
+    <button class="primary" id="set-up" type="button">Set up Perry on this computer</button>
+  </section>
+  <p class="or" id="or" hidden>or</p>
+  <section class="choice" id="elsewhere" hidden>
+    <h2>Pair with your Perry on another computer</h2>
+    <p>On Perry's computer, open Settings → Devices, choose “Pair a phone or computer”, then enter the address and code it shows.</p>
+  </section>
+  <section id="setup" hidden>
+    <ol id="steps"></ol>
+    <div id="blocked" hidden>
+      <p id="blocked-text"></p>
+      <code id="blocked-command"></code>
+      <div class="actions"><button id="copy" type="button">Copy command</button><button class="primary" id="done-that" type="button">I've done it</button></div>
+    </div>
+  </section>
   <form id="pairing" hidden>
     <label>Address of Perry's computer<input id="address" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.20:7377" required></label>
     <label>Pairing code<input id="code" autocomplete="off" spellcheck="false" placeholder="ABCD-EFGH" required></label>
@@ -39,8 +79,12 @@
     <button class="primary" id="start" hidden>Start Perry</button>
     <button id="retry" hidden>Try again</button>
     <button id="pair-again" hidden>Pair again</button>
+    <button class="primary" id="setup-retry" hidden>Try again</button>
+    <button id="setup-stop" hidden>Stop</button>
+    <button id="setup-back" hidden>Back</button>
   </div>
   <p id="error" role="alert" hidden></p>
+  <details id="details" hidden><summary>Technical details</summary><pre id="details-text"></pre></details>
 </main>
 <script>
   const el = (id) => document.getElementById(id);
@@ -54,7 +98,9 @@
         : ["Perry isn't running", "Start it to open your dashboard."],
       starting: ["Starting Perry…", "This can take a minute."],
       other: ["A different Perry answers here", `The Perry at ${state.address} is not the one this computer paired with, so it was not sent your key.`],
-      pair: ["Pair with your Perry", "On Perry's computer, open Settings → Devices, choose “Pair a phone or computer”, then enter the address and code it shows."],
+      pair: state.canSetUp ? ["Welcome to Perry", "Perry runs on one of your computers, and you reach him from the others and your phone."]
+        : ["Pair with your Perry", "On Perry's computer, open Settings → Devices, choose “Pair a phone or computer”, then enter the address and code it shows."],
+      setup: setupWords(state.setup),
     }[state.view] ?? ["Opening Perry…", ""];
     el("title").textContent = title;
     el("text").textContent = state.notice ? `${state.notice} ${text}` : text;
@@ -64,8 +110,56 @@
     el("start").hidden = !(state.view === "down" && !paired && state.canStart);
     el("retry").hidden = !(state.view === "down" || state.view === "other");
     el("pair-again").hidden = !(paired && (state.view === "down" || state.view === "other"));
-    el("error").hidden = !state.error;
-    el("error").textContent = state.error ?? "";
+    const choosing = state.view === "pair" && state.canSetUp;
+    el("here").hidden = el("or").hidden = el("elsewhere").hidden = !choosing;
+    renderSetup(state.view === "setup" ? state.setup : null);
+    const error = state.view === "setup" ? state.setup?.error?.message : state.error;
+    el("error").hidden = !error;
+    el("error").textContent = error ?? "";
+    const details = state.view === "setup" ? state.setup?.error?.details : null;
+    el("details").hidden = !details;
+    el("details-text").textContent = details ?? "";
+  }
+  function setupWords(setup) {
+    if (setup?.done) return ["Perry is set up", "Opening your dashboard…"];
+    if (setup?.blocked) return ["One thing Perry can't do himself", ""];
+    if (setup?.error) return ["Setup stopped", ""];
+    return ["Setting up Perry", "Everything goes in Perry's own folder. The first time takes a few minutes."];
+  }
+  const MARKS = { done: "✓", failed: "!", blocked: "!" };
+  function renderSetup(setup) {
+    el("setup").hidden = !setup;
+    for (const id of ["setup-retry", "setup-stop", "setup-back"]) el(id).hidden = true;
+    if (!setup) return;
+    const list = el("steps");
+    list.replaceChildren(...setup.steps.map((step) => {
+      const item = document.createElement("li");
+      item.dataset.state = step.state;
+      item.dataset.step = step.id;
+      const mark = document.createElement("span");
+      mark.className = "mark";
+      mark.setAttribute("aria-hidden", "true");
+      mark.textContent = MARKS[step.state] ?? "";
+      const label = document.createElement("span");
+      label.className = "label";
+      label.textContent = step.label;
+      const detail = document.createElement("span");
+      detail.className = "detail";
+      detail.textContent = step.detail;
+      const said = { done: "done", running: "in progress", failed: "failed", blocked: "waiting for you", todo: "to do" }[step.state];
+      item.setAttribute("aria-label", `${step.label}: ${said}${step.detail ? `. ${step.detail}` : ""}`);
+      item.append(mark, label, detail);
+      return item;
+    }));
+    el("blocked").hidden = !setup.blocked;
+    if (setup.blocked) {
+      el("blocked-text").textContent = setup.blocked.text;
+      el("blocked-command").hidden = el("copy").hidden = !setup.blocked.command;
+      el("blocked-command").textContent = setup.blocked.command ?? "";
+    }
+    el("setup-stop").hidden = !setup.running;
+    el("setup-retry").hidden = setup.running || setup.done || Boolean(setup.blocked) || setup.error?.retry === false;
+    el("setup-back").hidden = setup.running || setup.done;
   }
   const off = bridge.onState(render);
   addEventListener("pagehide", off, { once: true });
@@ -73,6 +167,17 @@
   el("start").addEventListener("click", () => void bridge.start());
   el("retry").addEventListener("click", () => void bridge.retry());
   el("pair-again").addEventListener("click", () => void bridge.pairAgain());
+  el("set-up").addEventListener("click", () => void bridge.setUp());
+  el("setup-retry").addEventListener("click", () => void bridge.setUp());
+  el("done-that").addEventListener("click", () => void bridge.setUp());
+  el("setup-stop").addEventListener("click", () => void bridge.cancelSetup());
+  el("setup-back").addEventListener("click", () => void bridge.leaveSetup());
+  el("copy").addEventListener("click", () => {
+    void bridge.copy(el("blocked-command").textContent).then(() => {
+      el("copy").textContent = "Copied";
+      setTimeout(() => { el("copy").textContent = "Copy command"; }, 1500);
+    });
+  });
   el("pairing").addEventListener("submit", (event) => {
     event.preventDefault();
     void bridge.pair(el("address").value, el("code").value);

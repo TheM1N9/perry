@@ -17,6 +17,10 @@
  * ask in, `--engine <codex|claude|grok|antigravity>` or PERRY_ENGINE says
  * which, and without either it stops rather than guess.
  *
+ * `--from-app` is the desktop app setting Perry up (pet/desktop/setup.js), with
+ * no one at a terminal: no engine is asked for, as the dashboard's first page
+ * chooses, installs and signs in to one.
+ *
  * The dashboard listens on this computer alone unless the owner lets their
  * phone and other computers in: asked once, and kept in .env.local as
  * PERRY_HOST. `--lan` or `--no-lan` (PERRY_LAN=1 or 0) answers without asking; with no one to
@@ -404,8 +408,12 @@ async function main() {
 
   // --- The default engine ------------------------------------------------------
 
-  const choice = await chooseEngine();
-  if (!choice) process.exit(1);
+  // From the desktop app's setup (pet/desktop/setup.js), the engine is chosen on the dashboard's first page, where
+  // it is installed and signed in with buttons; one named all the same is taken as here.
+  const fromApp = process.argv.includes("--from-app") && engineFlag() === undefined && process.env.PERRY_ENGINE === undefined;
+  const choice = fromApp ? null : await chooseEngine();
+  if (!choice && !fromApp) process.exit(1);
+  if (fromApp) say(dim("  The engine Perry thinks with is chosen on the dashboard's first page."));
 
   // --- Who can open the dashboard ------------------------------------------------
 
@@ -423,9 +431,11 @@ async function main() {
   ensureHome();
   // A new choice goes to the running server, or waits in Perry's home for it to start (server/index.ts).
   // Once the running server has the choice, one left waiting from before would only undo it at the next start.
-  const saved = choice.chosen ? Boolean(await callPerry("installation:setDefaultEngine", { engine: choice.engine })) : choice.live;
-  if (saved) rmSync(PATHS.engineChoice, { force: true });
-  else if (choice.chosen) writeFileSync(PATHS.engineChoice, JSON.stringify({ engine: choice.engine }), "utf8");
+  if (choice) {
+    const saved = choice.chosen ? Boolean(await callPerry("installation:setDefaultEngine", { engine: choice.engine })) : choice.live;
+    if (saved) rmSync(PATHS.engineChoice, { force: true });
+    else if (choice.chosen) writeFileSync(PATHS.engineChoice, JSON.stringify({ engine: choice.engine }), "utf8");
+  }
 
   input.close();
   say(dim("  Optional analytics are off unless enabled. Dashboard diagnostics: Settings > General > Privacy. Installer counts: PERRY_TELEMETRY_ENABLED=1."));
