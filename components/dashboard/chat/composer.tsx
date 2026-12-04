@@ -277,7 +277,7 @@ function ModelPickers({ models, model, onModel, modelInfo, effort, onEffort, acc
         <PopoverTrigger render={<Button type="button" variant="ghost" size="sm" className="h-8 max-w-56 rounded-full text-muted-foreground max-sm:text-xs" aria-label={modelInfo ? `Reply options: ${modelInfo.name}` : "Reply options"} data-model-chip />}>
           <SlidersHorizontalIcon className="size-3.5" /><span className="truncate">{modelInfo ? shortModelName(modelInfo.name) : "Reply options"}</span>
         </PopoverTrigger>
-        <PopoverContent side="top" align="start" className="w-[min(22rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0" aria-label="Reply options">
+        <PopoverContent side="top" align="start" className="w-[min(34rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0" aria-label="Reply options">
           <p className="border-b px-3 py-2 text-xs text-muted-foreground">Model and thinking apply from the next reply.</p>
           <ModelMenu models={models} model={model} onModel={onModel} modelInfo={modelInfo} effort={effort} onEffort={onEffort} />
         </PopoverContent>

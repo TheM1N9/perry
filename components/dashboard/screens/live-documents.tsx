@@ -673,7 +673,7 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
             ? <Button type="button" variant="ghost" size="sm" className={modelChip} aria-label={`Model: ${modelInfo?.name ?? "default"}`} data-riff-model-chip onClick={() => setModelOpen(true)}>{chip}</Button>
             : <Popover open={modelOpen} onOpenChange={setModelOpen}>
               <PopoverTrigger render={<Button type="button" variant="ghost" size="sm" className={modelChip} aria-label={`Model: ${modelInfo?.name ?? "default"}`} data-riff-model-chip />}>{chip}</PopoverTrigger>
-              <PopoverContent side="top" align="end" sideOffset={18} className="w-[min(22rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0" data-riff-models>{menu}</PopoverContent>
+              <PopoverContent side="top" align="end" sideOffset={18} className="w-[min(34rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0" data-riff-models>{menu}</PopoverContent>
             </Popover>)}
         </Dock>
       </div>

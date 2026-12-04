@@ -87,7 +87,7 @@ try {
   check("catalogueHasFourEngines", new Set(options.models.map((model) => model.engine)).size === 4, { models: allKeys.length });
 
   const docId = await call<string>("notes:createLive", { key: KEY });
-  const doc = rows("notes").find((note) => note._id === docId) as { liveChatId: string };
+  const doc = rows("notes").find((note) => note._id === docId) as unknown as { liveChatId: string };
 
   /* ------------------------------- The picker, in a browser ------------------------------- */
   const browser = await openChat(BASE, KEY);

@@ -137,8 +137,8 @@ export function ModelMenu({ models, model, onModel, modelInfo, effort, onEffort 
   const listId = `${id}-models`;
 
   return (
-    <div data-model-menu className="flex w-full min-w-0 flex-col">
-      <div className="flex min-h-0">
+    <div data-model-menu className="flex w-full min-w-0 flex-col md:flex-row">
+      <div className="flex min-h-0 min-w-0 md:flex-1">
         {rail && (
           <div role="tablist" aria-orientation="vertical" aria-label="Engines" className="flex shrink-0 flex-col gap-1 border-r bg-muted/40 p-1.5">
             {tabs.map((item) => {
@@ -193,23 +193,24 @@ export function ModelMenu({ models, model, onModel, modelInfo, effort, onEffort 
           </div>
         </div>
       </div>
-      {efforts.length > 0 && (
-        <div className="border-t px-3 pb-3 pt-2.5">
-          <p className="pb-2 text-xs font-medium text-muted-foreground">Thinking</p>
-          <RadioGroup aria-label="Thinking" value={effort ?? "default"} onValueChange={(value) => { if (typeof value === "string") onEffort(value === "default" ? undefined : value); }} className="flex flex-wrap gap-1">
-            {levels.map((level) => {
-              const on = (effort ?? undefined) === level.value;
-              return (
-                <Radio.Root key={level.label} value={level.value ?? "default"} title={level.title} data-effort={level.value ?? "default"}
-                  className={cn("inline-flex min-h-11 flex-auto items-center justify-center whitespace-nowrap rounded-full border px-3 text-sm outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring md:min-h-8",
-                    on ? "border-foreground bg-foreground text-background" : "text-muted-foreground hover:bg-accent hover:text-foreground")}>
-                  {level.label}
-                </Radio.Root>
-              );
-            })}
+      {/* Thinking: a column beside the models where there is room (as T3 Code's effort column), under them on a phone. */}
+      <div data-model-thinking className={cn("border-t px-3 pb-3 pt-2.5 md:flex md:w-44 md:shrink-0 md:flex-col md:border-l md:border-t-0 md:p-0", !efforts.length && "max-md:hidden")}>
+        <p className="pb-2 text-xs font-medium text-muted-foreground md:flex md:h-10 md:items-center md:border-b md:px-3 md:pb-0 md:text-sm md:font-normal">Thinking</p>
+        <p className="hidden truncate px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground md:block" aria-hidden>{modelInfo ? shortModelName(modelInfo.name) : "\u00a0"}</p>
+        {efforts.length > 0 ? (
+          <RadioGroup aria-label="Thinking" value={effort ?? "default"} onValueChange={(value) => { if (typeof value === "string") onEffort(value === "default" ? undefined : value); }}
+            className="grid grid-cols-3 gap-1.5 md:flex md:flex-col md:gap-0 md:px-1 md:pb-1">
+            {levels.map((level) => (
+              <Radio.Root key={level.label} value={level.value ?? "default"} title={level.title} data-effort={level.value ?? "default"}
+                className="group/level inline-flex min-h-11 min-w-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border px-2 text-sm text-muted-foreground outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-checked:border-foreground/20 data-checked:bg-accent data-checked:font-medium data-checked:text-foreground md:min-h-9 md:justify-start md:rounded-md md:border-transparent md:px-2.5 md:data-checked:border-transparent md:data-checked:bg-transparent md:data-checked:hover:bg-accent">
+                <span className="truncate">{level.label}</span>
+                {level.value === undefined && defaultEffort && <span className="hidden text-xs font-normal text-muted-foreground md:inline">{levelName(defaultEffort)}</span>}
+                <CheckIcon aria-hidden className="ml-auto hidden size-4 shrink-0 md:group-data-checked/level:block" />
+              </Radio.Root>
+            ))}
           </RadioGroup>
-        </div>
-      )}
+        ) : <p className="px-3 py-2 text-sm text-muted-foreground">No thinking levels for this model.</p>}
+      </div>
     </div>
   );
 }
