@@ -190,6 +190,13 @@ export function ChatScreen() {
   const now = Date.now();
   const here = (approvals ?? []).filter((item) => item.chat?.id === selectedId && item.expiresAt > now);
   const waitingForSlot = queuedSince !== undefined && now - queuedSince >= SLOT_NOTICE_MS;
+  // The moment a slot freed for this chat, seen here: the chat list's working time can still date from the send for
+  // a moment after, and the time shown never counts the wait.
+  const [slot, setSlot] = useState<{ id: string | null; waiting: boolean; freedAt?: number }>({ id: selectedId, waiting: false });
+  if (slot.id !== selectedId || slot.waiting !== waitingForSlot) {
+    setSlot({ id: selectedId, waiting: waitingForSlot, freedAt: slot.id === selectedId && slot.waiting && !waitingForSlot ? now : slot.id === selectedId ? slot.freedAt : undefined });
+  }
+  const workingSince = summary?.workingSince === undefined ? undefined : Math.max(summary.workingSince, slot.freedAt ?? 0);
 
   const createChat = useMutation(api.dashboard.createChat);
   const sendChat = useMutation(api.dashboard.sendChat);
@@ -1057,7 +1064,7 @@ export function ChatScreen() {
         </>}
         {chat && (summary?.isAgent ? <ProviderIcon engine={summary.engine ?? chat.engine} aria-hidden /> : <ChannelIcon channel={chat.channel} />)}
         <h1 className={cn("min-w-0 truncate text-sm font-medium", summary?.naming && "shimmer motion-reduce:shimmer-none")} aria-busy={summary?.naming || undefined}>{title}</h1>
-        {summary && <StatusIndicator status={summary.status} since={summary.workingSince} queued={waitingForSlot} className="shrink-0" />}
+        {summary && <StatusIndicator status={summary.status} since={workingSince} queued={waitingForSlot} className="shrink-0" />}
         {parent && !summary?.isAgent && (
           <Link href={`/chat/${parent.id}`} className="hidden min-w-0 items-center gap-1 truncate text-xs text-muted-foreground hover:text-foreground sm:flex">
             <GitBranchIcon className="size-3 shrink-0" />from {parent.title}
@@ -1111,7 +1118,7 @@ export function ChatScreen() {
                 if ("live" in entry) return <Enter key={entry.key} on={enters(entry.key)}>
                   {chat?.taskPlan && chat.taskPlan.plan.length > 0 && <PlanChecklist steps={chat.taskPlan.plan} active={["queued", "running", "blocked"].includes(chat.taskPlan.status)} running={chat.isRunning && chat.taskPlan.status === "running"} />}
                   <LiveReply conversationId={selectedId} onContentChange={followLiveReply} workFrom={entry.from}
-                    work={liveWork} agents={agentsForWork(agents, liveWork)} approving={here.length > 0} unresponsive={chat?.unresponsive} waitingForSlot={waitingForSlot} since={summary?.workingSince} />
+                    work={liveWork} agents={agentsForWork(agents, liveWork)} approving={here.length > 0} unresponsive={chat?.unresponsive} waitingForSlot={waitingForSlot} since={workingSince} />
                   {here.map((approval) => <LiveApproval key={approval.id} approval={approval} />)}
                 </Enter>;
                 if ("work" in entry) return <RunSteps key={entry.key} runIds={entry.work.runIds} live={entry.work.status === "running"}

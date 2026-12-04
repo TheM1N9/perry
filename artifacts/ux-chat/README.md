@@ -22,13 +22,16 @@ harness's `finish` is the verdict: `passed` is true only when every check passed
    HTML comments) and every 97th character of a 20,000-character reply; the incremental block cache cuts where a
    whole scan does. `markdownTickCost`: parse and render work for one tick at 100,000 characters, whole versus
    incremental.
-2. `streamLongReply`: `MARKDOWN 100000` (a fake-agent reply of headings, prose, lists, code and tables in 250-character
-   chunks) typed and sent in the open chat. Every half second it samples the shown length, the number of streamed
-   commits (a MutationObserver on the timeline) and Chrome's `TaskDuration`, `ScriptDuration`, `LayoutDuration` and
-   `RecalcStyleDuration` (DevTools `Performance.getMetrics`). Main-thread milliseconds per tick are the task time
-   between the first and last sample with 80,000–100,000 characters shown, over the commits between them. Long
-   animation frames and layout shifts come from `PerformanceObserver`. `streamStaysUnderTwoMsPerTick` and
-   `noLayoutShiftWhileStreaming` (CLS ≤ 0.01, and the page following the reply to its end) judge it.
+2. `streamLongReply`: `MARKDOWN 100000 40` (a fake-agent reply of headings, prose, lists, code and tables, 40
+   characters every 20 ms: slower than the reveal's 2,300 a second, so the live view shows all of it) typed and sent
+   in the open chat. Every half second it samples the live words' shown length, the number of streamed commits (a
+   MutationObserver on those words only, not the running timers) and Chrome's `TaskDuration`, `ScriptDuration`,
+   `LayoutDuration` and `RecalcStyleDuration` (DevTools `Performance.getMetrics`). Per-tick figures are the time
+   between the first and last sample in a share of the reply (the first 10%, the last 20%) over the commits between
+   them. Long animation frames and layout shifts come from `PerformanceObserver`. `streamStaysUnderTwoMsPerTick`
+   (script time per tick under 2 ms in the last 20%, no long frames; layout, style and the whole task time are
+   reported beside it) and `noLayoutShiftWhileStreaming` (CLS ≤ 0.01, the reply shown once, and the page following it
+   to its end) judge it.
 3. `emptyNewChatHasSuggestions`, `loadingSkeletonShapedLikeMessages` (1.5 s of added latency, so the skeleton stays
    long enough to see).
 4. `doubleEnterSendsOnce`: Enter pressed twice; one message on the server and one on screen.
@@ -36,7 +39,8 @@ harness's `finish` is the verdict: `passed` is true only when every check passed
    the page reloaded; both are still there.
 6. `upArrowEditsLastMessage`: Up in the empty composer opens the editor on your last message; Escape closes it.
 7. `scrollAnchoring`: at the end while a reply streams; a wheel up releases it and the page stays put while the reply
-   grows, with "Jump to latest"; the button goes back to the end; a place mid-history is kept across switching chats.
+   grows, with "Jump to latest"; the button goes back to the end; a place mid-history is kept across switching chats
+   (the same words at the same height).
 8. `escapeStopsTheReply`: Escape in the composer stops a streaming reply; the timeline says "Stopped" with Retry.
 9. `failedTurnHasRetry` (`REJECT`), `approvalWaitIsShown` (`RUN …` under Ask access).
 10. `queuedChatWaitsThenTimesFromZero`: one chat holds the only slot (`LINGER 60`); another chat's message says

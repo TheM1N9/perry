@@ -135,15 +135,16 @@ function ToolGroup({ steps, live, held, unresponsive }: { steps: WorkStep[]; liv
 const TRUNCATED = "... [truncated]";
 
 /**
- * Whether a commentary step is the reply itself: the same words, or, while it streams, an earlier snapshot of them
- * (the trace and the stream save on their own clocks) or the first 32 KB of a long one. Shown, it would repeat the
- * reply above itself.
+ * Whether a commentary step is the reply itself: the same words, or, while it streams, a snapshot a little behind or
+ * ahead of them (the trace and the stream save on their own clocks), or the first 32 KB of a long one. Shown, it would
+ * repeat the reply above itself.
  */
 function isReplyCopy(step: string | undefined, reply: string) {
   const text = step?.trim();
-  if (!text) return false;
   const words = reply.trim();
-  return text === words || words.startsWith(text.endsWith(TRUNCATED) ? text.slice(0, -TRUNCATED.length) : text);
+  if (!text || !words) return false;
+  const kept = text.endsWith(TRUNCATED) ? text.slice(0, -TRUNCATED.length) : text;
+  return words.startsWith(kept) || text.startsWith(words);
 }
 
 /** A run's timeline as the chat shows it: steps grouped, updates as text, the step going on live. Also a Board thread's turns (screens/board.tsx). */
