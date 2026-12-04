@@ -59,6 +59,8 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
       const reads = results.get(name)?.reads;
       if (!tables || !reads || reads.some((table) => tables.includes(table))) due.add(name);
     }
+    // Removing this device writes only the device tables, which no query here reads: one is asked again, to hear the 401.
+    if (connection.mode === "paired" && tables?.includes("petDevices")) due.add("pause");
     if (due.size) schedule();
   };
 

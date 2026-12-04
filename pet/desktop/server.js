@@ -4,7 +4,7 @@
  * is still the one this computer paired with, pairing, and starting it.
  *
  * On Perry's own computer: the checkout's .env.local, as the pet and the CLI
- * find it. On another computer: the device key it got for a pairing code
+ * find it (checkoutOf, for an installed app). On another computer: the device key it got for a pairing code
  * (devices:redeem), kept in desktop.json in Perry's folder with the server's
  * address and id. The owner key never leaves Perry's computer.
  *
@@ -48,6 +48,27 @@ export function desktopState(home) {
   };
 }
 
+/** The `perry` command `perry setup` writes in Perry's folder (scripts/perry.ts, link). */
+export const launcherFile = (home, platform = process.platform) => join(home, "bin", platform === "win32" ? "perry.cmd" : "perry");
+
+/**
+ * The checkout whose .env.local holds Perry's key. Run from source, it is the
+ * folder above pet/ (`repo`). An installed app is nowhere near one: the `perry`
+ * launcher names it, as the folder it runs Perry from. Only read, and asked
+ * each time, so a Perry set up or moved while the app runs is found.
+ */
+export function checkoutOf({ repo, home, platform = process.platform }) {
+  const isCheckout = (dir) => existsSync(join(dir, "scripts", "perry.ts"));
+  if (isCheckout(repo)) return repo;
+  try {
+    const named = /--cwd "([^"]+)"/.exec(readFileSync(launcherFile(home, platform), "utf8"))?.[1];
+    if (named && isCheckout(named)) return named;
+  } catch {
+    // No launcher: Perry was never set up on this computer.
+  }
+  return repo;
+}
+
 export function envFile(repo) {
   const values = {};
   const file = join(repo, ".env.local");
@@ -69,7 +90,7 @@ export function resolveConnection({ repo, home, env = process.env }) {
   if (typeof state.server === "string" && typeof state.key === "string") {
     return { mode: "paired", base: state.server, key: state.key, serverId: state.serverId ?? null };
   }
-  const file = envFile(repo);
+  const file = envFile(checkoutOf({ repo, home }));
   const key = file.DASHBOARD_KEY || env.DASHBOARD_KEY || "";
   const local = env.PERRY_URL ?? `http://127.0.0.1:${env.PERRY_PORT ?? file.PERRY_PORT ?? DEFAULT_PORT}`;
   if (key) return { mode: "local", base: local.replace(/\/+$/, ""), key, serverId: null };
@@ -156,7 +177,8 @@ export async function pair(fetch, home, { address, code, appVersion }) {
     if (await healthy(fetch, server)) throw new Error("Update Perry on your main computer, then pair again: it is too old for the desktop app.");
     throw new Error(`Perry didn't answer at ${server}. Is it running there, and is this computer on the same network or Tailscale?`);
   }
-  if (!(version.apiVersion >= API_VERSION)) throw new Error("Update Perry on your main computer, then pair again.");
+  // Without its id there would be no telling it from another Perry at that address.
+  if (!(version.apiVersion >= API_VERSION) || typeof version.serverId !== "string") throw new Error("Update Perry on your main computer, then pair again.");
   const state = desktopState(home);
   const installId = state.read().installId ?? randomUUID();
   state.save({ installId });
@@ -170,7 +192,7 @@ export async function pair(fetch, home, { address, code, appVersion }) {
   const answer = await response.json().catch(() => null);
   const paired = answer?.value;
   if (typeof paired?.key !== "string") throw new Error(paired?.error ?? answer?.error ?? "Perry did not pair this computer.");
-  state.save({ server, key: paired.key, serverId: version.serverId ?? null });
+  state.save({ server, key: paired.key, serverId: version.serverId });
   return { server };
 }
 
@@ -178,7 +200,7 @@ export const unpair = (home) => desktopState(home).save({ server: undefined, key
 
 /** Perry's own command for this home (written by `perry setup`), else Bun running this checkout's CLI. */
 export function perryCommand({ repo, home, env = process.env, platform = process.platform }) {
-  const launcher = join(home, "bin", platform === "win32" ? "perry.cmd" : "perry");
+  const launcher = launcherFile(home, platform);
   if (existsSync(launcher)) {
     return platform === "win32" ? [env.COMSPEC || "cmd.exe", ["/d", "/s", "/c", `""${launcher}" start"`]] : [launcher, ["start"]];
   }

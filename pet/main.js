@@ -15,7 +15,8 @@
  * another computer which server and its key for him.
  *
  * Run again while running, it acts on the one already there: --quit quits it,
- * --reload reloads its page (after `perry update`), anything else shows it.
+ * --reload reloads its page (after `perry update`; with --new-key, after the
+ * dashboard key changed), anything else shows it.
  *
  * With --desktop (`perry desktop`) this is also the Perry desktop app
  * (pet/desktop): the dashboard in a window, a tray and notifications, with
@@ -33,7 +34,7 @@ import { listener } from "./listen.js";
 import { noticeCalls } from "./notice-calls.js";
 import { meetingNotice } from "./meeting-notice.js";
 import { createDesktop } from "./desktop/index.js";
-import { desktopState } from "./desktop/server.js";
+import { checkoutOf, desktopState } from "./desktop/server.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..");
@@ -97,7 +98,7 @@ body.armed #ring{transform:scale(1.2);background:var(--destructive);color:var(--
 /** The checkout's .env.local, where the dashboard key and any PERRY_PORT live. */
 function envFile() {
   const values = {};
-  const file = join(REPO, ".env.local");
+  const file = join(checkoutOf({ repo: REPO, home: HOME }), ".env.local");
   if (!existsSync(file)) return values;
   for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
     const eq = line.indexOf("=");
@@ -634,7 +635,7 @@ if (!app.requestSingleInstanceLock({ argv })) {
       if (!desktop.enabled()) { tray?.destroy(); tray = null; }
       return void desktop.enable({ hidden: args.includes("--hidden") }).catch(error => reportPetError("Could not start the desktop app", error));
     }
-    if (args.includes("--reload")) desktop.reload();
+    if (args.includes("--reload")) desktop.reload({ newKey: args.includes("--new-key") });
     else show();
   });
 

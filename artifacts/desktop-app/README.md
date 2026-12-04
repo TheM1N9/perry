@@ -10,7 +10,8 @@ and clicks it the way a desktop would.
 Linux only. It needs `Xvfb`, `dbus-daemon`, `gdbus`, Python's `gi`, and the
 pet's packages (`pnpm install --dir pet --frozen-lockfile`). It never uses your
 display, session bus, `~/.perry` or `.env.local` (it refuses to run in a
-checkout that has one, and writes a throwaway one).
+checkout that has one, and writes a throwaway one). The installed app is
+`pet/` copied away from the checkout, not a built package.
 
 ```bash
 pnpm build
@@ -29,14 +30,18 @@ Signing in
 2. The key stays in the address after signing in.
 3. The key appears in the app's output or in Perry's logs.
 4. The owner rotates the key and the app keeps the old one, or Settings' own
-   rotation reloads the page the owner is on.
+   rotation reloads the page the owner is on, including when the server's
+   `perry pet reload` arrives after the app already read the new key. The
+   other way round, `perry update`'s reload no longer loads the page.
 
 Tray
 5. An item is missing, or the Needs you count does not follow approvals as they come and go.
 6. Needs you opens the wrong page, or nothing when the window was closed.
 7. Pause or Resume does not reach Perry, or the label does not follow it (including a pause made elsewhere).
 8. Desktop pet on makes no pet window; off leaves one loaded.
-9. Open at login writes nothing, or leaves it behind when unticked.
+9. Open at login writes nothing, or leaves it behind when unticked. In an
+   AppImage it names the temporary mount instead of the file (`$APPIMAGE`), or
+   takes an `$APPIMAGE` inherited from another program.
 10. Quit leaves a process running.
 
 Notifications
@@ -57,14 +62,23 @@ Lifecycle
 23. With no tray (GNOME without AppIndicator) there is no way to the menu, or closing the window leaves an unreachable app.
 24. Opening and closing the window many times piles up listeners.
 
-A paired computer (the server's `devices:redeem` and `/api/version` are stood
-in for by a proxy here, as they are another change)
-25. No pairing screen; a wrong code says nothing.
-26. The device key is not saved, or the file can be read by others.
-27. A different Perry at the same address is sent the key.
-28. A removed device keeps its key instead of going back to pairing.
+Installed on Perry's computer (`pet/` away from any checkout)
+25. It cannot find the owner key, though `perry setup` wrote the `perry`
+    command naming the checkout; or it only finds it after a restart.
+26. A later change to the checkout's `.env.local` (a rotated key) is not read.
+27. It copies the owner key into Perry's folder or its own profile.
+
+A paired computer (the real `devices:redeem`, `/api/version` and device
+sessions; a pass-through on the laptop's address only records what is sent)
+28. No pairing screen; a wrong code says nothing.
+29. The device key is not saved, or the file can be read by others.
+30. It pairs as something other than a desktop, or the window gets the owner's
+    session or none instead of a device session.
+31. Pairing the same install again leaves two devices.
+32. A different Perry at the same address is sent the key or the session.
+33. A removed device keeps its key instead of going back to pairing.
 
 Not checked here: how a real tray draws and is clicked (Xvfb has none), the
 macOS notification permission prompt, Windows toasts and their app id, opening
-at an actual login, macOS and Windows login items, and pairing across a real
-network.
+at an actual login, macOS and Windows login items, a built installer or
+AppImage, and pairing across a real network.

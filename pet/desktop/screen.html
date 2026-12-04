@@ -52,7 +52,7 @@
         : ["Perry isn't running", "Start it to open your dashboard."],
       starting: ["Starting Perry…", "This can take a minute."],
       other: ["A different Perry answers here", `The Perry at ${state.address} is not the one this computer paired with, so it was not sent your key.`],
-      pair: ["Pair with your Perry", "On Perry's computer, open Settings and add this computer, then enter the address and code it shows."],
+      pair: ["Pair with your Perry", "On Perry's computer, open Settings → Devices, choose “Pair a phone or computer”, then enter the address and code it shows."],
     }[state.view] ?? ["Opening Perry…", ""];
     el("title").textContent = title;
     el("text").textContent = state.notice ? `${state.notice} ${text}` : text;

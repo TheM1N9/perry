@@ -296,7 +296,8 @@ export async function refresh({ restart = false }: { restart?: boolean } = {}) {
 async function reload(): Promise<boolean> {
   if (!installed()) return true;
   const program = await electron();
-  if (program.path) launch(program.path, ["--reload"]);
+  // --new-key: the desktop app leaves a page alone whose session still works (pet/desktop).
+  if (program.path) launch(program.path, ["--reload", "--new-key"]);
   return Boolean(program.path);
 }
 
