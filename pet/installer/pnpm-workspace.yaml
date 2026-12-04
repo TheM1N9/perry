@@ -1,0 +1,6 @@
+# The installer tooling's own install (pnpm install --dir pet/installer), apart
+# from the pet's: this file makes pnpm stop here instead of reading pet's.
+# electron-winstaller (Squirrel, which Perry doesn't use) is the only one that
+# asks to run an install script. Newer pnpm stops until it is declined.
+allowBuilds:
+  electron-winstaller: false

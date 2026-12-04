@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { backend } from "@/server/index";
+import { backend } from "@/server/live";
 import { isInlineMedia } from "@/lib/media-content";
 import { authorizeDeviceKey } from "@/server/devices";
 import { deviceSessionToken, ownerKey } from "@/server/session";

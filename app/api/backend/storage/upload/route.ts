@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { backend } from "@/server/index";
+import { backend } from "@/server/live";
 import { FILE_TRANSFER_LIMIT } from "@/lib/media-limits";
 import { busyResponse, requestBytes, requestOriginAllowed, requestSlot, RequestLimitError } from "@/server/request-limits";
 

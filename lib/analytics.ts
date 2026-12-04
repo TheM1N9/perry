@@ -1,4 +1,4 @@
-import posthog from "posthog-js";
+import type { PostHog } from "posthog-js";
 
 const CONSENT_KEY = "perry.analytics.consent";
 export function dashboardAnalyticsAllowed(): boolean {
@@ -10,7 +10,34 @@ export function dashboardAnalyticsAllowed(): boolean {
 }
 export function setDashboardAnalyticsConsent(enabled: boolean) {
   localStorage.setItem(CONSENT_KEY, String(enabled));
-  if (!enabled) posthog.opt_out_capturing();
+  if (!enabled) {
+    client?.opt_out_capturing();
+    if (waiting) waiting = [];
+  }
+}
+
+type Properties = Record<string, string | number | boolean>;
+/**
+ * PostHog is downloaded only when diagnostics are on (instrumentation-client.ts).
+ * While it loads, the first events wait here, a bounded few; once it has
+ * loaded, or failed to, they are sent or dropped and nothing waits again.
+ */
+let client: PostHog | undefined;
+let waiting: [string, Properties][] | undefined;
+const MAX_WAITING = 50;
+
+export function startDashboardAnalytics(load: Promise<PostHog>) {
+  waiting = [];
+  void load.then((instance) => {
+    client = instance;
+    if (!dashboardAnalyticsAllowed()) instance.opt_out_capturing();
+  }, () => {
+    // Perry still starts when analytics is unavailable.
+  }).finally(() => {
+    const queued = waiting ?? [];
+    waiting = undefined;
+    for (const [name, properties] of queued) trackDashboardEvent(name, properties);
+  });
 }
 
 /** Only structural routes leave the local dashboard; never IDs, queries or keys. */
@@ -33,10 +60,14 @@ export function scrubDashboardMetadata(properties: Record<string, unknown>): voi
   }
 }
 
-export function trackDashboardEvent(name: string, properties: Record<string, string | number | boolean> = {}) {
+export function trackDashboardEvent(name: string, properties: Properties = {}) {
   if (!dashboardAnalyticsAllowed()) return;
+  if (waiting) {
+    if (waiting.length < MAX_WAITING) waiting.push([name, properties]);
+    return;
+  }
   try {
-    posthog.capture(name, properties);
+    client?.capture(name, properties);
   } catch {
     // Analytics must never interrupt an operation in Perry.
   }

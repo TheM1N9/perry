@@ -1,4 +1,4 @@
-import { backend, dashboardShutdownSignal } from "@/server/index";
+import { backend, dashboardShutdownSignal } from "@/server/live";
 import { authorizeDeviceKey } from "@/server/devices";
 import { requestOriginAllowed } from "@/server/request-limits";
 import { deviceSessionToken, ownerKey } from "@/server/session";
