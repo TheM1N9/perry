@@ -2,7 +2,7 @@
 import { File } from "expo-file-system";
 import { fetch as expoFetch } from "expo/fetch";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
-import { readUpload, type LocalFile, type Uploaded } from "./files.shared";
+import { GONE, readUpload, type LocalFile, type Uploaded } from "./files.shared";
 
 export type { LocalFile, Uploaded };
 
@@ -20,8 +20,13 @@ export async function compatible(file: LocalFile): Promise<LocalFile> {
   return { uri: image.uri, name, mime: "image/jpeg", size: await sizeOf(image.uri) };
 }
 
+function onPhone(uri: string): boolean {
+  try { return new File(uri).exists; } catch { return true; /* Not a path it can look at: the upload finds out. */ }
+}
+
 /** Throws only when the connection fails; an answer from Perry is returned. */
 export async function uploadFile(url: string, file: LocalFile, signal: AbortSignal): Promise<Uploaded> {
+  if (!onPhone(file.uri)) return GONE;
   let response;
   try {
     // expo-file-system's File is a Blob, which expo/fetch sends as the body.

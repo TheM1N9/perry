@@ -1,13 +1,16 @@
 import { Stack, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { useConvex } from "@/client/react";
 import { readCachedChats, writeCachedChats, type CachedChat } from "~/chats/cache";
 import type { ChatListItem } from "~/chats/contract";
 import { chatLabel, when } from "~/chats/labels";
+import { outboxFor, useOutbox } from "~/chats/outbox";
 import { useChatPages } from "~/chats/pages";
+import { ChatStateLabel, chatState, stateWords, useClock } from "~/chats/status";
 import { usePerry } from "~/perry/provider";
 import { font, radius, size, space, TARGET, useColors } from "~/theme";
-import { ConnectionBanner, Empty, Loading, Notice, Text } from "~/ui";
+import { Button, ConnectionBanner, Empty, Loading, Notice, Text } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -26,6 +29,12 @@ export default function Chats() {
     return () => clearTimeout(timer);
   }, [typed]);
   const { chats, loadingFirst, loadingMore, done, error, loadMore } = useChatPages(key, search);
+  // Messages that did not get to Perry, the app closed mid-send among them (E50): their chats say so.
+  const outbox = outboxFor(session!.server, useConvex());
+  const outgoing = useOutbox(outbox);
+  const unsent = useMemo(() => new Set(outgoing.flatMap((item) => item.stage === "failed" && item.chatId ? [item.chatId as string] : [])), [outgoing]);
+  // A new chat's first message that never made the chat has no row to show it in.
+  const orphans = outgoing.filter((item) => item.stage === "failed" && !item.chatId);
 
   // The list as last seen, for a cold start without a connection (E49).
   const [cached, setCached] = useState<CachedChat[] | null>(null);
@@ -41,6 +50,8 @@ export default function Chats() {
   useEffect(() => { if (firstPageKey) void writeCachedChats(serverId, JSON.parse(firstPageKey)); }, [serverId, firstPageKey]);
 
   const offline = connection.status !== "online" && connection.status !== "connecting";
+  // Working chats say for how long: the clock ticks only while one is.
+  const now = useClock(chats.some((chat) => chat.status === "running"));
   const showCached = !search && cached && chats.length === 0 && (offline || Boolean(error));
 
   return (
@@ -53,7 +64,7 @@ export default function Chats() {
           </Pressable>
         ),
       }} />
-      <FlatList
+      <FlatList<ChatListItem | CachedChat>
         data={showCached ? cached : chats}
         keyExtractor={(chat) => chat.id}
         contentInsetAdjustmentBehavior="automatic"
@@ -70,6 +81,14 @@ export default function Chats() {
               style={[styles.search, font("regular"), { color: colors.foreground, backgroundColor: colors.secondary }]} />
             {showCached ? <Notice tone="quiet" message="Perry isn't reachable. These are your chats as last seen; they open when Perry is back." /> : undefined}
             {error && !showCached ? <Notice message={error.message} /> : undefined}
+            {orphans.map((item) => (
+              <Notice key={item.requestId} message={`A new chat's first message wasn't sent${item.error ? `: ${item.error}` : "."} “${(item.text || item.files.map((file) => file.voice ? "Voice note" : file.name).join(", ")).slice(0, 80)}”`}>
+                <View style={styles.actions}>
+                  <Button variant="secondary" label="Remove" onPress={() => outbox.discard(item.requestId)} />
+                  <Button label="Retry" disabled={offline} onPress={() => outbox.retry(item.requestId)} />
+                </View>
+              </Notice>
+            ))}
           </View>
         }
         ListEmptyComponent={loadingFirst && !showCached ? <Loading label={search ? "Searching" : "Loading chats"} />
@@ -78,31 +97,30 @@ export default function Chats() {
           : <Empty title="No chats yet" message="Start one with New. Your chats with Perry on any device show up here." />}
         ListFooterComponent={loadingMore ? <ActivityIndicator style={{ padding: space[4] }} color={colors.primary} accessibilityLabel="Loading more chats" />
           : chats.length > 0 && done && !showCached ? <View style={{ height: space[8] }} /> : undefined}
-        renderItem={({ item }) => <ChatRow chat={item} readOnly={Boolean(showCached)} onPress={() => router.push(`/chat/${item.id}`)} />}
+        renderItem={({ item }) => <ChatRow chat={item} now={now} unsent={unsent.has(item.id)} readOnly={Boolean(showCached)} onPress={() => router.push(`/chat/${item.id}`)} />}
       />
     </View>
   );
 }
 
-function ChatRow({ chat, onPress, readOnly }: { chat: ChatListItem | CachedChat; onPress: () => void; readOnly: boolean }) {
+function ChatRow({ chat, onPress, readOnly, unsent, now }: { chat: ChatListItem | CachedChat; onPress: () => void; readOnly: boolean; unsent: boolean; now: number }) {
   const colors = useColors();
   const full = "status" in chat ? chat : null;
   const label = full ? chatLabel(full) : (chat as CachedChat).label;
-  const status = full?.status === "running" ? "Working…" : full?.status === "needs-approval" ? "Needs your approval" : full?.status === "error" ? "Couldn't finish" : null;
-  const description = [chat.title, label, status, chat.unseen ? "new reply" : null, when(chat.lastMessageAt)].filter(Boolean).join(", ");
+  const state = chatState(chat, unsent);
+  const description = [chat.title, label, stateWords(state, now), when(chat.lastMessageAt)].filter(Boolean).join(", ");
   return (
     <Pressable testID="chat-row" accessibilityRole="button" accessibilityLabel={description} accessibilityState={{ disabled: readOnly }} disabled={readOnly} onPress={onPress}
       style={({ pressed }) => [styles.row, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
       <View style={styles.rowTop}>
-        {chat.unseen ? <View style={[styles.dot, { backgroundColor: colors.primary }]} /> : undefined}
         {full?.pinned ? <Text variant="muted" importantForAccessibility="no">📌</Text> : undefined}
         <Text numberOfLines={1} style={[{ flex: 1 }, chat.unseen ? font("semibold") : null]}>{chat.title}</Text>
         <Text variant="muted">{when(chat.lastMessageAt)}</Text>
       </View>
-      {label || status ? (
+      {label || state ? (
         <View style={styles.rowTop}>
+          {state ? <ChatStateLabel state={state} now={now} /> : undefined}
           {label ? <Text variant="muted" style={[styles.chip, { backgroundColor: colors.secondary }]}>{label}</Text> : undefined}
-          {status ? <Text variant="muted" style={{ color: full?.status === "error" ? colors.destructive : full?.status === "needs-approval" ? colors.warning : colors.primary }}>{status}</Text> : undefined}
         </View>
       ) : undefined}
       {full?.snippet ? <Text variant="muted" numberOfLines={2}>{full.snippet}</Text> : undefined}
@@ -115,6 +133,6 @@ const styles = StyleSheet.create({
   search: { minHeight: TARGET, borderRadius: radius.lg, paddingHorizontal: space[3], fontSize: size.base },
   row: { minHeight: TARGET + 12, justifyContent: "center", gap: space[1], paddingVertical: space[3], borderBottomWidth: StyleSheet.hairlineWidth },
   rowTop: { flexDirection: "row", alignItems: "center", gap: space[2] },
-  dot: { width: 8, height: 8, borderRadius: 4 },
+  actions: { flexDirection: "row", gap: space[2] },
   chip: { paddingHorizontal: space[2], paddingVertical: 1, borderRadius: radius.sm, overflow: "hidden", fontSize: size.xs },
 });
