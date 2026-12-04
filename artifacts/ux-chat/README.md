@@ -37,7 +37,8 @@ harness's `finish` is the verdict: `passed` is true only when every check passed
 4. `doubleEnterSendsOnce`: Enter pressed twice; one message on the server and one on screen.
 5. `draftSurvivesSwitchAndReload`: words typed and a file attached, another chat opened and this one again, then
    the page reloaded; both are still there.
-6. `upArrowEditsLastMessage`: Up in the empty composer opens the editor on your last message; Escape closes it.
+6. `upArrowEditsLastMessage`: with the timeline rail beside the chat, Up in the empty composer opens the editor on your
+   last message; Escape closes it. `escapeStopsTheReply` runs with the rail too.
 7. `scrollAnchoring`: at the end while a reply streams; a wheel up releases it and the page stays put while the reply
    grows, with "Jump to latest"; the button goes back to the end; a place mid-history is kept across switching chats
    (the same words at the same height).

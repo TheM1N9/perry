@@ -262,15 +262,15 @@ export type EngineView = {
   updating?: EngineUpdating;
 };
 
-export type EngineUpdating = Pick<Doc<"engineUpdates">, "status" | "command" | "waitingFor" | "from" | "to" | "output" | "error" | "requestedAt" | "finishedAt">;
+export type EngineUpdating = Pick<Doc<"engineUpdates">, "status" | "command" | "waitingFor" | "from" | "to" | "output" | "error" | "requestedAt" | "finishedAt" | "install">;
 
 /** Each engine's last update from Settings on a computer. */
 async function updatesOf(ctx: QueryCtx, runnerId: Id<"runners">): Promise<Partial<Record<EngineKind, EngineUpdating>>> {
   const latest: Partial<Record<EngineKind, EngineUpdating>> = {};
   for (const row of await ctx.db.query("engineUpdates").withIndex("by_runner_engine", (q) => q.eq("runnerId", runnerId)).collect()) {
     if ((latest[row.engine]?.requestedAt ?? 0) > row.requestedAt) continue;
-    const { status, command, waitingFor, from, to, output, error, requestedAt, finishedAt } = row;
-    latest[row.engine] = { status, command, waitingFor, from, to, output, error, requestedAt, finishedAt };
+    const { status, command, waitingFor, from, to, output, error, requestedAt, finishedAt, install } = row;
+    latest[row.engine] = { status, command, waitingFor, from, to, output, error, requestedAt, finishedAt, ...(install ? { install } : {}) };
   }
   return latest;
 }

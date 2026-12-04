@@ -282,8 +282,12 @@ try {
   });
 
   // 6. Up arrow in the empty composer edits your last message.
+  // A second message of yours puts the timeline rail (TimelineMinimap) beside the chat for the keyboard checks.
+  await call("dashboard:sendChat", { key: KEY, id: chatA, text: "a second message for the rail" });
+  await until(() => idle(chatA), "chat A's second reply", 60);
   await step("upArrowEditsLastMessage", async () => {
     await openChat(chatA);
+    await until(() => js<boolean>(`Boolean(document.querySelector('[data-testid="timeline-minimap"]'))`), "the timeline rail", 15);
     await type("");
     await press("ArrowUp");
     await until(() => js<boolean>(`Boolean(document.querySelector('#edit-composer'))`), "the message editor", 10);
@@ -291,8 +295,8 @@ try {
     await shot("up-arrow-edit.png");
     await press("Escape");
     await until(() => js<boolean>(`!document.querySelector('#edit-composer')`), "the editor closed", 10);
-    if (!text.includes("double enter check")) throw new Error(text);
-    return { editing: text.trim() };
+    if (!text.includes("a second message for the rail")) throw new Error(text);
+    return { editing: text.trim(), rail: true };
   });
 
   // 7. Scroll anchoring: following while it streams, staying put once the reader scrolls up, Jump to latest, and
@@ -336,6 +340,7 @@ try {
   // 8. Escape stops a reply: a quiet "Stopped" with Retry.
   await step("escapeStopsTheReply", async () => {
     await openChat(chatA);
+    if (!await js<boolean>(`Boolean(document.querySelector('[data-testid="timeline-minimap"]'))`)) throw new Error("no timeline rail");
     await type("SLOW");
     await press("Enter");
     await until(() => js<boolean>(`(document.querySelector('[data-live-reply] [data-cite-text]:not([data-commentary])')?.textContent.length ?? 0) > 10`), "the reply streaming", 60);

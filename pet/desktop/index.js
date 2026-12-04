@@ -5,19 +5,22 @@
  * mode of it, on or off from the tray.
  *
  * `host` is what pet/main.js lends it: where things are, the pet (isOn, setOn,
- * menu), quit, error reporting, and a callback for a changed connection.
+ * menu), the app's own items for the menu (the Notetaker: `items`), quit, error
+ * reporting, a callback for a changed connection, and `perryChanged`, told what
+ * the stream read each time, which runs what the pet's page used to (pet/duties.js).
  * Everything made here is taken down by dispose().
  */
 
-import { app, ipcMain, Menu, nativeImage, net, Notification, shell, Tray } from "electron";
+import { app, clipboard, ipcMain, Menu, nativeImage, net, Notification, shell, Tray } from "electron";
 import { execFile } from "node:child_process";
-import { unwatchFile, watchFile } from "node:fs";
+import { readFileSync, unwatchFile, watchFile } from "node:fs";
 import { join, sep } from "node:path";
 import { alertTracker, needsYouCount, routes } from "./alerts.js";
 import { watchPerry } from "./live.js";
 import { opensAtLogin, setOpenAtLogin } from "./login.js";
 import { dashboardPages } from "./pages.js";
 import { reports } from "./report.js";
+import { setupFlow } from "./setup.js";
 import { call, checkoutOf, desktopState, healthy, launcherFile, locate, moveTo, pair, perryCommand, resolveConnection, runPerry, serverVersion, startPerry, unencrypted, unpair } from "./server.js";
 import { frameOptions, mainWindow, SCREEN_FILE } from "./window.js";
 
@@ -80,6 +83,8 @@ export function createDesktop(host) {
   let shown = null;
   /** A pairing asked for and not answered yet: kept here, as the window it was asked in can close and open again. */
   let pairing = false;
+  /** Setting Perry up on this computer (setup.js), once asked for: kept, as the window can close and open again meanwhile. */
+  let setup = null;
   let crashTimer = null;
   let retryTimer = null;
   let signInTimer = null;
@@ -105,6 +110,8 @@ export function createDesktop(host) {
     screenState = {
       view, mode: connection.mode, address: connection.base,
       canStart: connection.mode === "local" && Boolean(perryCommand({ repo, home })),
+      // Nothing to talk to yet: Perry can be set up here instead of paired with (setup.js).
+      canSetUp: connection.mode === "unpaired",
       busy: view === "pair" && pairing,
       ...extra,
     };
@@ -124,7 +131,10 @@ export function createDesktop(host) {
     if (!window) return;
     // What the pairing screen was told while the window was closed (why this computer was unpaired, the address
     // it had) still shows when the window opens.
-    if (connection.mode === "unpaired") return showScreen("pair", screenState?.view === "pair" ? { notice: screenState.notice, address: screenState.address } : {});
+    if (connection.mode === "unpaired") {
+      if (setup && (screenState?.view === "setup" || setup.state().running)) return showScreen("setup", { setup: setup.state() });
+      return showScreen("pair", screenState?.view === "pair" ? { notice: screenState.notice, address: screenState.address } : {});
+    }
     const found = await locate(fetch, connection);
     if (ask !== loads || window.isDestroyed()) return;
     if (found.state === "ok" && found.base !== connection.base) return moved(found.base);
@@ -245,8 +255,12 @@ export function createDesktop(host) {
     for (const id of gone) dismiss(id);
     // Looking at the window, the owner sees it there.
     if (!win?.window()?.isFocused()) for (const alert of fresh) notify(alert);
+    tellHost();
     refreshMenu();
   }
+
+  /** What the stream read, and whether it is up, for what runs with the pet's window off (pet/duties.js). */
+  const tellHost = () => host.perryChanged?.({ ...snapshot, connected: status === "connected" });
 
   function onStatus(next, reason) {
     status = next;
@@ -258,6 +272,7 @@ export function createDesktop(host) {
     // His page, if it is up on a key for the Perry that was there, goes too.
     if (next === "other") host.otherPerry();
     if (next === "connected" && screenState && ["down", "other"].includes(screenState.view) && win.window() && !onDashboard() && !starting) void load(wantedRoute);
+    tellHost();
     refreshMenu();
   }
 
@@ -525,7 +540,10 @@ export function createDesktop(host) {
       { label: snapshot.paused ? "Resume Perry" : "Pause Perry", enabled: connected && snapshot.paused !== undefined, click: togglePause },
       // Hold-to-talk gives the host a `talk`; until then the item says where it will be.
       { label: "Talk to Perry", enabled: Boolean(host.talk), click: () => host.talk?.() },
-      { label: "Desktop pet", type: "checkbox", checked: host.pet.isOn(), click: (item) => { host.pet.setOn(item.checked); refreshMenu(); } },
+      ...(host.items?.() ?? []),
+      { type: "separator" },
+      // As the Codex app names its floating pet: an optional window of this app, which keeps working without it.
+      { label: "Show pet", type: "checkbox", checked: host.pet.isOn(), click: (item) => { host.pet.setOn(item.checked); refreshMenu(); } },
       ...(host.pet.isOn() ? [{ label: "Pet", submenu: host.pet.menu() }] : []),
       { type: "separator" },
       ...here,
@@ -587,8 +605,17 @@ export function createDesktop(host) {
       use(resolveConnection({ repo, home }));
       if (connection.mode === "unpaired") showScreen("pair", { address });
     },
+    "desktop:setup": () => setUp(),
+    "desktop:setup-cancel": () => setup?.cancel(),
+    /** Back to pairing from a setup that is not running: what it got so far stays, for next time. */
+    "desktop:setup-back": () => {
+      if (connection.mode !== "unpaired" || setup?.state().running) return;
+      showScreen("pair");
+    },
+    /** A command from the setup's checklist, for the owner to paste (Linux build tools). */
+    "desktop:copy": (text) => { if (typeof text === "string" && text.length <= 500) clipboard.writeText(text); },
     "desktop:pair": async (address, code) => {
-      if (connection.mode !== "unpaired" || pairing) return;
+      if (connection.mode !== "unpaired" || pairing || setup?.state().running) return;
       pairing = true;
       showScreen("pair");
       try {
@@ -604,6 +631,34 @@ export function createDesktop(host) {
       use(resolveConnection({ repo, home }));
     },
   };
+
+  /** The commit of Perry's source this app was built from (pet/installer/build.mjs), for setup to download. */
+  function sourceCommit() {
+    try {
+      return JSON.parse(readFileSync(join(app.getAppPath(), "package.json"), "utf8")).perrySource?.commit ?? null;
+    } catch {
+      // Run from a checkout: no commit, so setup takes the latest.
+      return null;
+    }
+  }
+
+  /** Set Perry up on this computer, or go on where it stopped. Once he runs, the launcher it wrote is how he is found. */
+  async function setUp() {
+    if (connection.mode !== "unpaired" || pairing) return;
+    setup ??= setupFlow({
+      fetch, home, commit: sourceCommit(), onError: reportError,
+      onChange: (next) => { if (enabled && connection.mode === "unpaired" && (screenState?.view === "setup" || next.running)) showScreen("setup", { setup: next }); },
+    });
+    showScreen("setup", { setup: setup.state() });
+    const ok = await setup.run();
+    if (!ok || !enabled) return;
+    setup.dispose();
+    setup = null;
+    wantedRoute = "/";
+    readAgain();
+    // Set up, but not found by the launcher (an unwritable home): said, rather than left on a finished checklist.
+    if (connection.mode === "unpaired") showScreen("pair", { error: "Perry was set up, but this app can't find him. Quit Perry and open it again." });
+  }
 
   // --- On and off ---------------------------------------------------------------
 
@@ -683,6 +738,8 @@ export function createDesktop(host) {
     ++loads;
     starting?.abort();
     starting = null;
+    setup?.dispose();
+    setup = null;
     chore?.abort.abort();
     chore = null;
     shown?.dispose();
@@ -732,6 +789,7 @@ export function createDesktop(host) {
     inspect: () => ({
       menu: menuItems, notifications, window: () => win?.window(), pages: () => pages, tray: () => tray, hasTray: () => hasTray,
       status: () => status, screen: () => screenState, connection: () => ({ mode: connection.mode, base: connection.base }), frameOptions,
+      setup: () => setup?.state() ?? null,
       reports: () => shown?.windows() ?? new Map(), chore: () => chore?.what ?? null,
     }),
   };

@@ -68,7 +68,7 @@ export const MessageRow = memo(function MessageRow({ message, work, agents, assi
   // Not in the history until its reply saves it, so there is nothing yet to edit or branch from.
   const saved = !message.pending;
   return (
-    <Message id={message.attachmentKey ? `message-${message.attachmentKey}` : undefined} align={mine ? "end" : "start"} data-role={mine ? "user" : "assistant"} data-key={message.id}>
+    <Message id={message.attachmentKey ? `message-${message.attachmentKey}` : undefined} data-message-id={message.id} align={mine ? "end" : "start"} data-role={mine ? "user" : "assistant"}>
       <MessageContent className="gap-1">
         <h3 className="sr-only">{mine ? "You said" : `${assistant} said`}</h3>
         {mine ? (

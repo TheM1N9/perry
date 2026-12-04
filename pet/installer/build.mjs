@@ -37,6 +37,18 @@ for (const arch of archs) if (!["arm64", "x64"].includes(arch)) throw new Error(
 const json = (file) => JSON.parse(readFileSync(file, "utf8"));
 const pet = json(join(PET, "package.json"));
 const { version } = json(join(REPO, "package.json"));
+/**
+ * The commit this app is built from: "Set up Perry on this computer" (pet/desktop/setup.js) downloads Perry's
+ * source at it, so the server set up beside the app is the one it was made with. None outside a git checkout.
+ */
+const commit = (() => {
+  try {
+    return execSync("git rev-parse HEAD", { cwd: REPO, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+  } catch {
+    // A source archive: setup takes the latest Perry instead.
+    return null;
+  }
+})();
 
 /** The app's icons, from the dashboard's (app/icon.svg, the same platypus): pet/icon.png is only tray sized. */
 async function icons() {
@@ -109,6 +121,7 @@ function stage(arch) {
     main: "packaged.js",
     // The name its windows give the Linux desktop, to be matched with the installed launcher.
     desktopName: "perry-desktop.desktop",
+    ...(commit ? { perrySource: { commit } } : {}),
     scripts: undefined,
     dependencies,
     devDependencies: { electron },

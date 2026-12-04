@@ -24,6 +24,10 @@ import { ArgumentError } from "../server/validate";
  *
  * Antigravity has none: Perry downloads the one version it pins, and a newer
  * one comes with an update to Perry itself.
+ *
+ * An engine that isn't on a computer at all is installed the same way
+ * (install, below): a row marked `install`, which the runner fills from npm
+ * into Perry's own folder for it.
  */
 
 type EngineUpdateStatus = Infer<typeof vEngineUpdateStatus>;
@@ -64,14 +68,39 @@ export const request = mutation({
   },
 });
 
+/**
+ * Install an engine's CLI on a computer where it isn't, from Settings or the dashboard's first page: its runner
+ * puts the npm package in a folder of Perry's own (runner/versions.ts, installPlan), as T3 Code manages its Codex,
+ * so nobody opens a terminal and nothing needs admin rights. Settings shows how it goes, as for an update.
+ */
+export const install = mutation({
+  args: { key: v.string(), runnerId: v.id("runners"), engine: vEngine },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const runner = await ctx.db.get(args.runnerId);
+    const label = ENGINE_LABELS[args.engine];
+    const pkg = CLI_PACKAGES[args.engine];
+    if (!runner || runner.revoked) throw new ArgumentError("That computer isn't connected to Perry.");
+    if (!pkg) throw new ArgumentError(`${label} can't be installed from Perry.`);
+    if (!isOnline(runner)) throw new ArgumentError(`Start Perry on ${runner.name} to install ${label} there.`);
+    if (statusesOf(runner).find((item) => item.kind === args.engine)?.installed) throw new ArgumentError(`${label} is already installed on ${runner.name}.`);
+    const rows = await rowsOf(ctx, runner._id, args.engine);
+    if (rows.some((row) => OPEN.includes(row.status))) throw new ArgumentError(`${label} is already being installed on ${runner.name}.`);
+    for (const row of rows) await ctx.db.delete(row._id);
+    await ctx.db.insert("engineUpdates", { runnerId: runner._id, engine: args.engine, status: "queued", install: true, command: `npm install ${pkg}`, requestedAt: Date.now() });
+    return null;
+  },
+});
+
 // --- Runner side ------------------------------------------------------------
 
 /** Updates the owner asked of this runner, waiting for it. */
 export const queued = query({
   args: { token: v.string() },
-  handler: async (ctx, args): Promise<Array<{ id: Id<"engineUpdates">; engine: EngineKind }>> => {
+  handler: async (ctx, args): Promise<Array<{ id: Id<"engineUpdates">; engine: EngineKind; install?: boolean }>> => {
     const runner = await authenticate(ctx, args.token);
-    return (await rowsOf(ctx, runner._id)).filter((row) => row.status === "queued").map((row) => ({ id: row._id, engine: row.engine }));
+    return (await rowsOf(ctx, runner._id)).filter((row) => row.status === "queued").map((row) => ({ id: row._id, engine: row.engine, ...(row.install ? { install: true } : {}) }));
   },
 });
 

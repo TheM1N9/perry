@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /**
- * Where the reader left a chat: following its end, or a row (data-key) and how far below the top it sat; inside a
+ * Where the reader left a chat: following its end, or a row (data-message-id) and how far below the top it sat; inside a
  * message's words, the block of them read last (`block`), since a long reply is one row taller than many screens and
  * what sits above its words (the activity) can come back shorter while it loads.
  */
@@ -80,12 +80,12 @@ export function useChatScroll(scope: string | null, ready = true) {
     }
     followingNoted.current = null;
     const top = element.getBoundingClientRect().top;
-    const row = [...element.querySelectorAll("[data-key]")].find((item) => item.getBoundingClientRect().bottom > top);
+    const row = [...element.querySelectorAll("[data-message-id]")].find((item) => item.getBoundingClientRect().bottom > top);
     const blocks = row ? blocksOf(row) : [];
     const block = blocks.findIndex((item) => item.getBoundingClientRect().bottom > top);
     const anchor = block >= 0 ? blocks[block] : row;
     writePlace(scope, {
-      following: following.current, key: row?.getAttribute("data-key") ?? undefined, ...(block >= 0 ? { block } : {}),
+      following: following.current, key: row?.getAttribute("data-message-id") ?? undefined, ...(block >= 0 ? { block } : {}),
       offset: anchor ? anchor.getBoundingClientRect().top - top : 0, fromBottom: element.scrollHeight - element.clientHeight - element.scrollTop,
     });
   }, [scope]);
@@ -152,7 +152,7 @@ export function useChatScroll(scope: string | null, ready = true) {
     restored.current = scope;
     const place = readPlaces()[scope];
     if (!place || place.following) return;
-    const row = place.key ? element.querySelector(`[data-key="${CSS.escape(place.key)}"]`) : null;
+    const row = place.key ? element.querySelector(`[data-message-id="${CSS.escape(place.key)}"]`) : null;
     const block = row && place.block !== undefined ? blocksOf(row)[place.block] : undefined;
     const anchor = block ?? (place.block === undefined ? row : null);
     following.current = false;
