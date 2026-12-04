@@ -13,7 +13,6 @@
  *   perry logs      follow service logs (--no-follow shows recent lines once)
  *   perry open      start Perry if needed and open the unlocked dashboard
  *   perry update    pull the latest Perry, install, rebuild, restart
- *   perry migrate   bring chats and memory over from Convex, where Perry used to keep them
  *   perry doctor    check this machine and Perry's server
  *   perry pair      a new pairing code for Telegram
  *   perry pet       Perry on your desktop, with your to-dos (scripts/pet.ts)
@@ -947,35 +946,6 @@ async function backend() {
   return new BackendClient(`http://127.0.0.1:${PORT}`, { adminKey: readEnvFile().DASHBOARD_KEY });
 }
 
-/**
- * Memories and pages (issue #210): move-back puts every memory moved into a
- * page back as it was before, for going back to a Perry from before pages;
- * move-in moves them into pages again. Perry must be running.
- */
-async function brain(args: string[]): Promise<boolean> {
-  const [what] = args;
-  if (what !== "move-back" && what !== "move-in") {
-    say("  perry brain move-back   put memories back as they were before pages");
-    say("  perry brain move-in     move them into pages again");
-    return what === undefined;
-  }
-  const client = await backend();
-  try {
-    if (what === "move-back") {
-      const done = (await client.call<{ movedBack: number; pagesDeleted: number; journalLines?: number }>("pages:undoMigration")).value;
-      const days = done.journalLines ? ` ${done.journalLines} lines of projects' Journeys are back on their own journal days.` : "";
-      say(`  ${green("Done.")} ${done.movedBack} memories are back as they were; ${done.pagesDeleted} empty pages went.${days} Perry leaves them there until ${bold("perry brain move-in")}.`);
-    } else {
-      const done = (await client.call<{ moved: number; kept: number }>("pages:migrate", { again: true })).value;
-      say(`  ${green("Done.")} ${done.moved} memories moved into pages${done.kept ? `; ${done.kept} kept as they were` : ""}.`);
-    }
-    return true;
-  } catch (error) {
-    say(`  ${red("Couldn't:")} ${error instanceof Error ? error.message : String(error)}. Is Perry running? ${bold("perry start")}`);
-    return false;
-  }
-}
-
 /** With a bot nobody has claimed, a code to claim it with, from the running server. */
 async function pairTelegram() {
   const env = readEnvFile();
@@ -1001,27 +971,13 @@ async function setup(args: string[]) {
   if (!(await start())) process.exit(1);
   await pairTelegram();
 
-  // An install that kept its data on Convex brings it over once, now that Perry runs here.
-  if (readEnvFile().CONVEX_DEPLOYMENT) {
-    say(`
-${bold("Your data on Convex")}`);
-    say(dim("  Perry used to keep your chats and memory on Convex; it keeps them here now."));
-    const answer = process.stdin.isTTY ? (await ask("  Bring them over? [Y/n] ")).trim().toLowerCase() : "n";
-    if (answer === "" || answer === "y" || answer === "yes") exec(bunScript("migrate.ts"));
-    else say(dim(`  Skipped. ${bold("perry migrate")} brings them over whenever you like.`));
-  }
+  // An install that kept its data on Convex brings it over with an older Perry first (INSTALL.md).
+  if (readEnvFile().CONVEX_DEPLOYMENT) say(yellow(`  This install still names a Convex deployment. To bring its data over, see "Coming from a Convex install" in INSTALL.md.`));
 
   // An engine not signed in was said by setup.ts, where it was checked.
   link();
   await open();
   say(dim(`  perry status | logs | stop | start | open | update | doctor\n`));
-}
-
-/** One question on this terminal. */
-async function ask(question: string): Promise<string> {
-  const { createInterface } = await import("node:readline/promises");
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  try { return await rl.question(question); } finally { rl.close(); }
 }
 
 async function update() {
@@ -1062,7 +1018,7 @@ async function update() {
 }
 
 const HELP = `
-  ${bold("perry")} setup | start | stop | status | logs [--no-follow] | open | update | migrate | doctor | pair | pet | brain | notify | worker | run | uninstall
+  ${bold("perry")} setup | start | stop | status | logs [--no-follow] | open | update | doctor | pair | pet | notify | worker | run | uninstall
 
   ${bold("setup")}      set Perry up (or check it), start it in the background, open the dashboard;
              ${bold("--engine")} codex|claude|grok|antigravity picks the default engine without asking;
@@ -1075,11 +1031,9 @@ const HELP = `
   ${bold("update")}     pull the latest Perry, install, rebuild, restart
   ${bold("notify")}     --name <worker> --result <file> [--ask <text>] [--chat <id>] [--event <id>] [--token <token>]
   ${bold("worker")}     register --name <worker> --result <file> [--chat <id>] [--ask <text>]; returns a final-step notify command
-  ${bold("migrate")}    bring chats and memory over from Convex, where Perry used to keep them
   ${bold("doctor")}     check this machine and Perry's server
   ${bold("pair")}       a new code to claim Perry on Telegram
   ${bold("pet")}        Perry on your desktop, with your to-dos; ${bold("pet off")} to stop him
-  ${bold("brain")}      ${bold("brain move-back")} puts memories back as they were before pages; ${bold("brain move-in")} moves them in again
   ${bold("run")}        run Perry in this terminal instead of the background
   ${bold("uninstall")}  stop Perry; keep its files, or remove them from this computer
 `;
@@ -1101,9 +1055,7 @@ async function main() {
     }
     case "doctor": return process.exit(exec(bunScript("doctor.ts", rest)).code);
     case "pair": return process.exit(exec(bunScript("pair.ts")).code);
-    case "migrate": return process.exit(exec(bunScript("migrate.ts", rest)).code);
     case "pet": return process.exit((await (await import("./pet")).pet(rest)) ? 0 : 1);
-    case "brain": return process.exit((await brain(rest)) ? 0 : 1);
     case "run": return runForeground(rest.includes("--background"));
     case "link": return process.exit(link() ? 0 : 1);
     case "uninstall": return process.exit((await uninstall(rest)) ? 0 : 1);
