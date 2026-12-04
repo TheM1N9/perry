@@ -25,7 +25,9 @@ On Linux with `pet/node_modules` the real desktop app (`pet/ --desktop`, on a
 display of its own, `../desktop-app/room.ts`) presses the page's Restart Perry
 and runs its own restart; it writes a throwaway `.env.local` in this checkout
 while it runs, and refuses to start where one exists. Elsewhere (macOS, or
-`PERRY_E2E_DESKTOP=0`) the check does what the app does with the request.
+`PERRY_E2E_DESKTOP=0`) the check does what the app does with the request. Headless Chrome
+looks at the pages (`PERRY_E2E_BROWSER` names it); `PERRY_E2E_BROWSER=none` skips
+that, leaving the API's word for the page's state.
 
 ## What stands in for what
 

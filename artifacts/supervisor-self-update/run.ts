@@ -185,6 +185,8 @@ try {
     // Back as it was, which needs no restart: it already listens on this computer alone.
     const back = await call<{ restarting: boolean; restartPerry?: boolean }>("network:setAccess", { key: KEY, on: false });
     if (back.restarting || back.restartPerry) throw new Error(`setAccess off answered ${JSON.stringify(back)}`);
+    // PERRY_E2E_BROWSER=none: no Chrome (the owner's own Mac, say); the page's state is then the API's above.
+    if (process.env.PERRY_E2E_BROWSER === "none") return { page: "not looked at (PERRY_E2E_BROWSER=none)" };
     browser = await openChat(BASE, KEY);
     const seen: Record<string, string> = {};
     for (const [path, selector] of [["/settings/devices", "[data-network-restart-to-finish] [data-restart-to-finish]"], ["/settings/general", "[data-restart-to-finish]"]]) {
