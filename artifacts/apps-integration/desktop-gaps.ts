@@ -92,9 +92,9 @@ try {
     // A link inside it to another site: the browser opens it; the window stays on Perry.
     const before = openedSoFar().length;
     await inChild(`location.href = "https://example.com/from-a-preview"; true`);
-    await until(() => openedSoFar().slice(before).includes("https://example.com/from-a-preview"), "the link handed to the browser", 20);
+    await until(() => openedSoFar().slice(before).some((line) => line === "https://example.com/from-a-preview"), "the link handed to the browser", 20);
     await inChild(`window.open("https://example.org/new-window", "_blank"), true`);
-    await until(() => openedSoFar().slice(before).includes("https://example.org/new-window"), "a new window's link handed to the browser", 20);
+    await until(() => openedSoFar().slice(before).some((line) => line === "https://example.org/new-window"), "a new window's link handed to the browser", 20);
     await sleep(1_000);
     const now = await children();
     assert.equal(now.length, 1, "no window was made for the other sites");

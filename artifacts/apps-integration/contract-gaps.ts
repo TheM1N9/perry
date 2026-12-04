@@ -38,6 +38,11 @@ const world = mkdtempSync(join(tmpdir(), "perry-contract-gaps-"));
 const bin = join(world, "bin");
 const serveFile = join(world, "serve.json");
 const TAILNET_HOST = "perry-box.tail0000.ts.net";
+const TAILNET_URL = `https://${TAILNET_HOST}`;
+/** Whether an address is the tailnet one, by its host. */
+const onTailnet = (url: string) => new URL(url).hostname === TAILNET_HOST;
+/** The lines of some output, trimmed. */
+const lines = (text: string) => text.split("\n").map((line) => line.trim());
 mkdirSync(bin);
 writeFileSync(serveFile, "{}");
 // Answers what Perry asks of Tailscale: status, serve status, serve on and off. Anything else fails.
@@ -189,22 +194,22 @@ try {
 
   await step("perryRemoteOnAndOff", async () => {
     const qrBefore = (await call<{ qr: string | null; urls: Array<{ url: string }> }>("devices:pairStart", { key: KEY })).urls.map((u) => u.url);
-    assert.ok(!qrBefore.some((url) => url.includes(TAILNET_HOST)));
+    assert.ok(!qrBefore.some(onTailnet));
     const on = perryCli("remote");
     assert.equal(on.code, 0, on.text);
-    assert.match(on.text, new RegExp(`Perry is at https://${TAILNET_HOST.replaceAll(".", "\\.")}`));
+    assert.ok(lines(on.text).includes(`Perry is at ${TAILNET_URL}`), on.text);
     const status = perryCli("status");
-    assert.match(status.text, new RegExp(`remote\\s+https://${TAILNET_HOST.replaceAll(".", "\\.")}`), status.text);
+    assert.ok(lines(status.text).some((line) => line.split(/\s+/)[0] === "remote" && line.split(/\s+/)[1] === TAILNET_URL), status.text);
     const paired = await call<{ qr: string; urls: Array<{ url: string; via: string }> }>("devices:pairStart", { key: KEY });
-    assert.deepEqual(paired.urls[0], { url: `https://${TAILNET_HOST}`, via: "tailscale-https" });
-    assert.ok(new URL(paired.qr).searchParams.getAll("u")[0] === `https://${TAILNET_HOST}`, paired.qr);
+    assert.deepEqual(paired.urls[0], { url: TAILNET_URL, via: "tailscale-https" });
+    assert.ok(new URL(paired.qr).searchParams.getAll("u")[0] === TAILNET_URL, paired.qr);
     const again = perryCli("remote");
     assert.match(again.text, /already at/);
     const off = perryCli("remote", "off");
     assert.equal(off.code, 0, off.text);
     assert.match(off.text, /no longer reaches Perry/);
     const after = (await call<{ urls: Array<{ url: string }> }>("devices:pairStart", { key: KEY })).urls.map((u) => u.url);
-    assert.ok(!after.some((url) => url.includes(TAILNET_HOST)), "the address still on the QR");
+    assert.ok(!after.some(onTailnet), "the address still on the QR");
     assert.ok(!existsSync(join(app.home, "remote.json")));
     return { on: on.text.trim().split("\n").slice(0, 3), status: status.text.split("\n").find((line) => line.includes("remote"))?.trim() };
   });
