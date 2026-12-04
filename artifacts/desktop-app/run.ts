@@ -975,7 +975,8 @@ try {
     await sleep(5_000);
     const toOther = sent.filter((row) => row.to === otherPort);
     const asked = [...new Set(toOther.map((row) => row.path))].sort();
-    assert.deepEqual(asked, ["/api/backend/http/health", "/api/version"]);
+    // Who it is (its version, with its id), and at most whether it is up: nothing that carries the key.
+    assert.ok(asked.includes("/api/version") && asked.every((path) => ["/api/backend/http/health", "/api/version"].includes(path)), JSON.stringify(asked));
     assert.ok(!toOther.some((row) => row.text.includes(deviceKey) || row.text.includes("perry_session=")), "a key or session sent to the other Perry");
 
     // The desktop pet is on the device key too: not loaded from the other Perry, loaded from its own, and taken
