@@ -264,7 +264,7 @@ try {
     await stage("palette", async () => {
     // --- The palette, keyboard only --------------------------------------------------------------------------------
     await page.goto(`${BASE}/chat/${open.id}`); await page.locator(ROW()).first().waitFor(); await settle(1500);
-    const dialog = page.locator('[role="dialog"]');
+    const dialog = page.getByRole("dialog", { name: "Search Perry" });
     const palette = async (text: string) => {
       await page.keyboard.press("ControlOrMeta+k");
       await dialog.waitFor();
@@ -319,6 +319,7 @@ try {
     });
     await stage("undo", async () => {
     // --- Undo over confirm ----------------------------------------------------------------------------------------
+    await page.goto(`${BASE}/chat/${open.id}`); await page.locator(ROW()).first().waitFor(); await settle(1000);
     const victim = unpinned[12];
     const row = page.locator(ROW(victim.id));
     const deleteFromMenu = async (chat: Chat) => {
@@ -372,14 +373,15 @@ try {
         await page.goto(`${BASE}/chat/${open.id}`); await page.locator(ROW()).first().waitFor();
         await latency(1500);
         await clickLink(link);
-        await sleep(700);
       } else {
         await latency(1500);
         await page.goto(`${BASE}${screen.href}`, { waitUntil: "commit" });
         await page.locator("[data-sidebar=\"sidebar\"]").waitFor({ timeout: 30_000 }).catch(() => {});
         await sleep(300);
       }
-      state.loadingShowsSkeleton = await page.evaluate(() => Boolean(document.querySelector('[data-slot="sidebar-inset"] [data-slot="skeleton"], [data-slot="sidebar-inset"] [role="status"]')));
+      // On the screen's address while its data is still on the way: its own skeleton or loading status, not the old page's.
+      await page.waitForFunction((href: string) => location.pathname === href, screen.href, { timeout: 15_000 }).catch(() => {});
+      state.loadingShowsSkeleton = await page.evaluate((href: string) => location.pathname === href && Boolean(document.querySelector('[data-slot="sidebar-inset"] :is([data-slot="skeleton"], [role="status"][aria-label="Loading"], [aria-busy="true"])')), screen.href);
       await shot(`31-${name}-loading`);
       await latency(0);
       if (screen.query) {
