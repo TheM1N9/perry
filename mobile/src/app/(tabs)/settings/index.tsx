@@ -3,6 +3,8 @@ import { useState } from "react";
 import { View } from "react-native";
 import { usePerry } from "~/perry/provider";
 import { unencrypted, UNENCRYPTED_WARNING } from "~/perry/server";
+import { NotificationSettings } from "~/settings/notifications";
+import { PauseSettings } from "~/settings/pause";
 import { space } from "~/theme";
 import { Button, Notice, Row, Screen, Text } from "~/ui";
 
@@ -10,7 +12,7 @@ export { ScreenError as ErrorBoundary } from "~/ui";
 
 const STATUS = { connecting: "Connecting", online: "Connected", restarting: "Restarting", offline: "Offline", unauthorized: "Not allowed", outdated: "Update needed" };
 
-/** The connection and unpairing. Pause, notification settings and the rest are M3's and M4's. */
+/** The server and the connection to it, pausing Perry, what this phone is notified of, and unpairing. */
 export default function Settings() {
   const { session, connection, unpair } = usePerry();
   const [confirming, setConfirming] = useState(false);
@@ -25,10 +27,12 @@ export default function Settings() {
         <Row title="App" detail={Constants.expoConfig?.version ?? ""} />
       </View>
       {unencrypted(url) ? <Notice message={UNENCRYPTED_WARNING} /> : null}
+      <PauseSettings />
+      <NotificationSettings />
       <View style={{ gap: space[2] }}>
         <Button variant="destructive" label={confirming ? "Tap again to unpair" : "Unpair this phone"} onPress={() => { if (confirming) void unpair(); else setConfirming(true); }} />
         {confirming ? <Button variant="secondary" label="Cancel" onPress={() => setConfirming(false)} /> : null}
-        <Text variant="muted">Unpairing forgets the key on this phone.</Text>
+        <Text variant="muted">Unpairing forgets the key on this phone. Remove the phone in Perry's Settings → Devices too.</Text>
       </View>
     </Screen>
   );
