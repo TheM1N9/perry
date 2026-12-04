@@ -254,8 +254,8 @@ try {
     await p.js(`[...document.querySelectorAll("button")].find(b => b.innerText.includes("Pair a phone or computer")).click(), true`);
     await until(() => p.visible("[data-pairing-unreachable]"), "the explanation", 30);
     const said = await p.js(`document.querySelector("[data-pairing-unreachable]").innerText`) as string;
-    assert.match(said, /perry remote/);
-    assert.match(said, /PERRY_HOST=0\.0\.0\.0/);
+    assert.match(said, /Reach Perry from anywhere/);
+    assert.match(said, /Let other devices reach Perry/);
     assert.equal(await p.count("[data-pairing-qr]"), 0);
     await p.shot("e3-no-address");
     return said.slice(0, 200);

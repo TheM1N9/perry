@@ -232,7 +232,7 @@ try {
       const beforeMissing = count("notes:list");
       await gotoBrain(); await boundary().waitFor();
       assert.equal(count("notes:list") - beforeMissing, 1);
-      assert.ok(await page.getByText("Perry's server is running older code than this page. Restart Perry with perry update, then reload.", { exact: true }).isVisible());
+      assert.ok(await page.getByText("Perry's server is running older code than this page. Choose Update Perry in the Perry app's menu on his computer, then reload.", { exact: true }).isVisible());
       check("unknownFunctionExplainsServerUpdate", true);
       await recover("notes:list", "updatedServerPageRetriesImmediately");
 
