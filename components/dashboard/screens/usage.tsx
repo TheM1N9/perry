@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ChannelIcon, CommandLine, EmptyState, List, ListSkeleton, Section, StatusBadge, type Tone } from "../common";
+import { ChannelIcon, EmptyState, List, ListSkeleton, Section, StatusBadge, type Tone } from "../common";
 
 const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 /** "1.2M tokens", "840 tokens". */
@@ -49,7 +49,7 @@ export function Usage() {
     <>
       <Section title="Your plans" tip={`All your use of each plan counts, not only Perry's. Perry warns in the chat and on the pet from ${WARN_PERCENT}%.`} actions={refreshButton || undefined}>
         {overview === undefined && <ListSkeleton rows={2} />}
-        {overview && overview.computers === 0 && <EmptyState title="No computer connected" action={<CommandLine>perry start</CommandLine>} />}
+        {overview && overview.computers === 0 && <EmptyState title="No computer connected">Open the Perry app’s menu on your computer (its icon in the menu bar or tray): choose Start Perry if it says Perry isn’t running, or Restart Perry if it says he is.</EmptyState>}
         {overview && overview.computers > 0 && (
           <List label="Plans">
             {overview.engines.map((engine) => <PlanRow key={engine.kind} engine={engine} now={now} />)}

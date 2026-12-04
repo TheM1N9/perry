@@ -96,6 +96,7 @@ import * as media from "../convex/media";
 import * as meetings from "../convex/meetings";
 import * as memories from "../convex/memories";
 import * as models from "../convex/models";
+import * as network from "../convex/network";
 import * as notes from "../convex/notes";
 import * as notify from "../convex/notify";
 import * as pages from "../convex/pages";
@@ -231,6 +232,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "meetings": meetings,
   "memories": memories,
   "models": models,
+  "network": network,
   "notes": notes,
   "notify": notify,
   "pages": pages,

@@ -10,7 +10,8 @@ import { errorText, useNow } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ActionButton, CodeDisplay, CommandLine, CopyButton, List, ListSkeleton, RelativeTime, Section, StatusBadge } from "./common";
+import { ActionButton, CodeDisplay, CopyButton, List, ListSkeleton, RelativeTime, Section, StatusBadge } from "./common";
+import { NetworkAccess } from "./network-access";
 
 const PLATFORMS: Record<string, string> = { ios: "iPhone", android: "Android", win32: "Windows", darwin: "macOS", linux: "Linux" };
 const VIA: Record<PairStart["urls"][number]["via"], string> = { "tailscale-https": "Tailscale, HTTPS", tailscale: "Tailscale", lan: "Local network" };
@@ -69,6 +70,9 @@ export function Devices() {
           ) : !pairing && <p className="text-sm text-muted-foreground">No phone or computer is paired yet.</p>}
         </>
       )}
+      <div className="mt-6 border-t pt-6" id="reach">
+        <NetworkAccess />
+      </div>
     </Section>
   );
 }
@@ -97,9 +101,7 @@ function PairingPanel({ pairing, closed, onClose, onAgain }: { pairing: PairStar
         <div className="mt-3 flex items-start gap-1.5 text-sm text-muted-foreground" data-pairing-unreachable>
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" />
           <div className="grid gap-2">
-            <p>A phone can&apos;t reach Perry yet: it listens on this computer alone, and Tailscale isn&apos;t serving it. Either reach it over Tailscale with HTTPS (recommended), then make a new code:</p>
-            <CommandLine>perry remote</CommandLine>
-            <p>or let devices on your local network in, by putting PERRY_HOST=0.0.0.0 in Perry&apos;s .env.local, then running perry stop and perry start.</p>
+            <p>A phone can&apos;t reach Perry yet: it listens on this computer alone, and Tailscale isn&apos;t serving it. Set up “Reach Perry from anywhere” below (recommended), or turn on “Let other devices reach Perry”, then make a new code.</p>
           </div>
         </div>
       )}

@@ -160,7 +160,7 @@ function perryPet(args: string[], onStep: (text: string) => void): Promise<{ cod
       }
     });
     child.stderr.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
-    child.on("error", (error) => resolve({ code: null, output: `Could not run perry: ${error.message}` }));
+    child.on("error", (error) => resolve({ code: null, output: `Could not start the desktop pet: ${error.message}` }));
     child.on("close", (code) => resolve({ code, output: output + partial }));
   });
 }
@@ -172,7 +172,7 @@ async function run(ctx: ActionCtx, which: "on" | "off"): Promise<null> {
   if (!(await ctx.runMutation(internal.pet.begin, { action: which }))) return null;
   const result = await perryPet(which === "on" ? [] : ["off"], (text) => void ctx.runMutation(internal.pet.step, { text }).catch(() => {}));
   await ctx.runMutation(internal.pet.finish, {
-    ...(result.code === 0 ? {} : { error: ending(result.output) || `perry pet${which === "off" ? " off" : ""} stopped (${result.code ?? "did not start"}).` }),
+    ...(result.code === 0 ? {} : { error: ending(result.output) || `The desktop pet ${which === "off" ? "didn't stop" : "stopped"} (${result.code ?? "did not start"}).` }),
     ...(which === "off" ? { gone: true } : {}),
   });
   return null;

@@ -17,7 +17,8 @@ import { alertTracker, needsYouCount, routes } from "./alerts.js";
 import { watchPerry } from "./live.js";
 import { opensAtLogin, setOpenAtLogin } from "./login.js";
 import { dashboardPages } from "./pages.js";
-import { call, checkoutOf, desktopState, healthy, launcherFile, locate, moveTo, pair, perryCommand, resolveConnection, serverVersion, startPerry, unencrypted, unpair } from "./server.js";
+import { reports } from "./report.js";
+import { call, checkoutOf, desktopState, healthy, launcherFile, locate, moveTo, pair, perryCommand, resolveConnection, runPerry, serverVersion, startPerry, unencrypted, unpair } from "./server.js";
 import { frameOptions, mainWindow, SCREEN_FILE } from "./window.js";
 
 /** The most notifications kept clickable; the oldest is taken down for a newer one. */
@@ -28,6 +29,10 @@ const UP_WAIT_MS = 60_000;
 const SIGNED_OUT_AGAIN_MS = 2000;
 /** On Perry's computer, how long after its key is refused it is tried again: the server may not have restarted yet. */
 const REFUSED_RETRY_MS = 30_000;
+/** `perry update` pulls, installs and rebuilds: it is given this long. */
+const UPDATE_TIMEOUT_MS = 30 * 60_000;
+/** What the tray's chores say while they run. */
+const CHORES = { stopping: "Stopping Perry…", restarting: "Restarting Perry…", updating: "Updating Perry…", checking: "Checking Perry…", logs: "Reading Perry's logs…" };
 
 /** GNOME shows no tray icons without an AppIndicator extension; everywhere else has somewhere to put one. */
 function trayAvailable() {
@@ -68,6 +73,11 @@ export function createDesktop(host) {
   let signedIn = false;
   let loads = 0;
   let starting = null;
+  /** A tray chore running on Perry's computer (CHORES): which, and how to end it. One at a time. */
+  let chore = null;
+  /** Which turn on of the app this is: dispose() moves it on, so work begun before then stops at its next step. */
+  let life = 0;
+  let shown = null;
   /** A pairing asked for and not answered yet: kept here, as the window it was asked in can close and open again. */
   let pairing = false;
   let crashTimer = null;
@@ -272,6 +282,11 @@ export function createDesktop(host) {
       starting.abort();
       starting = null;
     }
+    // A tray chore too: what follows it (connecting, starting) was for the Perry that was here.
+    if (chore && (next.mode !== "local" || next.base !== connection.base)) {
+      chore.abort.abort();
+      chore = null;
+    }
     const route = currentRoute();
     const samePlace = next.mode === connection.mode && next.base === connection.base && onDashboard();
     connection = next;
@@ -330,9 +345,11 @@ export function createDesktop(host) {
     refreshMenu();
   }
 
-  async function start() {
-    if (starting || connection.mode !== "local") return;
+  /** `inChore`: a tray chore (restart, update) starting Perry as its last step, holding the menu until it is done. */
+  async function start({ inChore = false } = {}) {
+    if (starting || (chore && !inChore) || connection.mode !== "local") return;
     const abort = starting = new AbortController();
+    refreshMenu();
     showScreen("starting");
     const result = await startPerry({ repo, home, signal: abort.signal });
     // `perry start` returning is not quite Perry answering.
@@ -348,10 +365,117 @@ export function createDesktop(host) {
     }
     if (abort.signal.aborted || starting !== abort) return;
     starting = null;
-    if (!up) return showScreen("down", { error: result.output || "Perry didn't start. `perry logs` says why." });
+    refreshMenu();
+    if (!up) return showScreen("down", { error: result.output || "Perry didn't start. Show logs, in Perry's menu, says why." });
     // Now, rather than when the stream's next retry comes round.
     connect();
     void load(wantedRoute);
+  }
+
+  // --- Perry's own commands, from the tray (Perry's computer only) --------------
+
+  /**
+   * One of Perry's commands, with the tray saying so meanwhile. `after` is what follows it (looking at Perry,
+   * starting him again), run while the chore is still held, so Stop or Restart can't land in the middle. Null when
+   * another chore is running, or it was given up (the app turned off, or the connection changed).
+   */
+  async function runChore(what, args, options = {}, after = (result) => result) {
+    if (chore || starting || connection.mode !== "local" || !enabled) return null;
+    const abort = new AbortController();
+    const mine = life;
+    const gone = () => abort.signal.aborted || mine !== life;
+    chore = { what, abort };
+    refreshMenu();
+    try {
+      const result = await runPerry({ repo, home, args, signal: abort.signal, ...options });
+      if (gone()) return null;
+      return await after(result, gone);
+    } finally {
+      if (chore?.abort === abort) chore = null;
+      if (enabled) refreshMenu();
+    }
+  }
+
+  /** `perry stop`, leaving this app (the pet's own process) running. */
+  const stopPerry = () => runChore("stopping", ["stop", "--keep-pet"], {}, (result) => {
+    // Now, rather than when the stream next notices.
+    connect();
+    if (win?.window()) showScreen("down", result.ok ? {} : { error: result.output });
+    return result.ok;
+  });
+
+  /** Stop, then start, as one chore: nothing else from the menu runs between the two. */
+  async function restart() {
+    if (connection.mode !== "local") return;
+    wantedRoute = currentRoute();
+    await runChore("restarting", ["stop", "--keep-pet"], {}, async (result, gone) => {
+      connect();
+      if (!result.ok) {
+        if (win?.window()) showScreen("down", { error: result.output });
+        return;
+      }
+      if (!gone()) await start({ inChore: true });
+    });
+  }
+
+  /**
+   * Update Perry. A Perry that updates himself (he runs in the background, and is new enough to say so) does it
+   * from Settings → General → Updates, which waits until he is free and goes back if it fails. Otherwise `perry
+   * update` is run here, and Perry started again on the new version, all one chore.
+   */
+  async function update() {
+    if (connection.mode !== "local" || chore || starting || !enabled) return;
+    const mine = life;
+    try {
+      if (status === "connected") {
+        const { value } = await call(fetch, connection, "updates:status");
+        if (mine !== life) return;
+        if (value?.supervised) {
+          open("/settings/general");
+          await call(fetch, connection, "updates:check").catch((error) => reportError("Could not look for an update", error));
+          return;
+        }
+      }
+    } catch {
+      // An older Perry, or one that stopped answering: updated with his own command instead.
+    }
+    // Turned off (or off and on again) while Perry was asked: this update is not the new app's to run.
+    if (mine !== life || !enabled) return;
+    if (win?.window()) showScreen("starting", { notice: "Updating Perry: getting the latest version and building it." });
+    await runChore("updating", ["update"], { timeoutMs: UPDATE_TIMEOUT_MS, lines: 12 }, async (result, gone) => {
+      const up = await healthy(fetch, connection.base);
+      if (gone()) return;
+      if (!result.ok) {
+        notify({ id: "update", title: "Perry didn't update", body: result.output.split("\n").at(-1) || "Show logs says why.", route: "/settings/general" });
+        // `perry update` leaves Perry as he was when a step fails; he is shown as he is.
+        if (up) {
+          connect();
+          void load(wantedRoute);
+        } else if (win?.window()) showScreen("down", { error: result.output });
+        return;
+      }
+      notify({ id: "update", title: "Perry is up to date", body: result.output.split("\n").filter(Boolean).at(-1) ?? "", route: "/settings/general" });
+      if (up) {
+        connect();
+        void load(wantedRoute);
+      } else await start({ inChore: true });
+    });
+  }
+
+  /** What `perry doctor` or `perry logs` says, in a window of its own. */
+  async function report(kind) {
+    const doctor = kind === "doctor";
+    const result = await runChore(doctor ? "checking" : "logs", doctor ? ["doctor"] : ["logs", "--no-follow"], { lines: 400, kept: 256 * 1024, timeoutMs: 120_000 });
+    if (!result || !enabled) return;
+    shown ??= reports({ icon });
+    shown.show(kind, doctor ? (result.ok ? "Perry check: all good" : "Perry check: something needs fixing") : "Perry's logs", result.output);
+  }
+
+  /** The dashboard in the owner's own browser, signed in, as `perry open` did: the key in the fragment, which no server sees. */
+  function openInBrowser() {
+    if (connection.mode !== "local" || !connection.key) return;
+    const base = connection.base.replace("//127.0.0.1:", "//localhost:");
+    void shell.openExternal(`${base}/#key=${encodeURIComponent(connection.key)}`).catch((error) => reportError("Could not open the browser", error));
   }
 
   // --- The tray, or in window-only mode the window's menu ----------------------
@@ -377,6 +501,21 @@ export function createDesktop(host) {
       : null;
     // Plain HTTP across a local network: said where it stays in view (E21).
     const plain = connection.mode === "paired" && unencrypted(connection.base) ? "Not encrypted: local network (http)" : null;
+    const local = connection.mode === "local";
+    const free = !chore && !starting;
+    const here = local ? [
+      { type: "separator" },
+      ...(chore ? [{ label: CHORES[chore.what], enabled: false }] : starting ? [{ label: "Starting Perry…", enabled: false }] : connected ? [{ label: "Perry is running", enabled: false }] : []),
+      ...(status === "down" ? [{ label: "Start Perry", enabled: free, click: () => void start() }] : []),
+      ...(connected ? [
+        { label: "Restart Perry", enabled: free, click: () => void restart() },
+        { label: "Stop Perry", enabled: free, click: () => void stopPerry() },
+        { label: "Open in browser", click: openInBrowser },
+      ] : []),
+      { label: "Update Perry…", enabled: free, click: () => void update() },
+      { label: "Check Perry for problems", enabled: free, click: () => void report("doctor") },
+      { label: "Show logs", enabled: free, click: () => void report("logs") },
+    ] : [];
     return [
       { label: "Open Perry", click: () => open() },
       { label: count ? `Needs you (${count})` : "Nothing needs you", enabled: connected, click: () => open(routes.needsYou) },
@@ -388,6 +527,8 @@ export function createDesktop(host) {
       { label: "Talk to Perry", enabled: Boolean(host.talk), click: () => host.talk?.() },
       { label: "Desktop pet", type: "checkbox", checked: host.pet.isOn(), click: (item) => { host.pet.setOn(item.checked); refreshMenu(); } },
       ...(host.pet.isOn() ? [{ label: "Pet", submenu: host.pet.menu() }] : []),
+      { type: "separator" },
+      ...here,
       { type: "separator" },
       { label: "Open at login", type: "checkbox", checked: atLogin, click: (item) => setLogin(item.checked) },
       { label: "Quit Perry", click: () => host.quit() },
@@ -487,6 +628,7 @@ export function createDesktop(host) {
       return;
     }
     enabled = true;
+    life++;
     try {
       await bringUp(hidden);
     } catch (error) {
@@ -537,9 +679,14 @@ export function createDesktop(host) {
   function dispose() {
     if (!enabled) return;
     enabled = false;
+    life++;
     ++loads;
     starting?.abort();
     starting = null;
+    chore?.abort.abort();
+    chore = null;
+    shown?.dispose();
+    shown = null;
     clearTimeout(crashTimer);
     clearTimeout(retryTimer);
     clearTimeout(signInTimer);
@@ -585,6 +732,7 @@ export function createDesktop(host) {
     inspect: () => ({
       menu: menuItems, notifications, window: () => win?.window(), pages: () => pages, tray: () => tray, hasTray: () => hasTray,
       status: () => status, screen: () => screenState, connection: () => ({ mode: connection.mode, base: connection.base }), frameOptions,
+      reports: () => shown?.windows() ?? new Map(), chore: () => chore?.what ?? null,
     }),
   };
 }

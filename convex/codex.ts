@@ -383,8 +383,8 @@ async function noRunnerFailure(ctx: MutationCtx, conversation: Doc<"conversation
     if (outdated) return { errorCode: "engine_old", detail: outdated };
   }
   return { errorCode: "offline", detail: conversation.codexRunnerId
-    ? "The runner for this chat is offline. Start Perry on its computer (perry start) to continue."
-    : "Sign in to an engine in Settings → Engines and start Perry's runner (perry start) to chat." };
+    ? "The runner for this chat is offline. In the Perry app's menu on its computer, choose Start Perry if it says Perry isn't running there, or Restart Perry if it says he is, to continue."
+    : "Sign in to an engine in Settings → Engines, and make sure Perry is running: in the Perry app's menu, choose Start Perry if it says Perry isn't running, or Restart Perry if it says he is." };
 }
 
 /**

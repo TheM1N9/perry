@@ -44,7 +44,7 @@ const DOWNLOAD_MS = 2 * 60_000;
 const REPO = process.cwd();
 
 /** Whether this server runs under `perry run`, which does updates; it says so, with its PID, to the server it starts. */
-function supervised(): boolean {
+export function supervised(): boolean {
   const pid = Number(process.env.PERRY_SUPERVISOR);
   if (!pid) return false;
   try {
@@ -138,7 +138,7 @@ export const update = mutation({
   args: { key: v.string(), expectedSha: v.optional(v.string()) },
   handler: async (ctx, args): Promise<{ waitingFor?: string }> => {
     assertDashboardKey(args.key);
-    if (!supervised()) throw new ArgumentError("Perry updates himself when he runs in the background. Start him with perry start, or update him with perry update.");
+    if (!supervised()) throw new ArgumentError("Perry updates himself when he runs in the background. Start him from the Perry app on this computer, or choose Update Perry in its menu.");
     const row = await ctx.db.query("updates").first();
     if (!row || !available(row)) throw new ArgumentError(row?.problem ?? "There's nothing new to update to.");
     if (row.downloading) throw new ArgumentError("Wait for the download to finish.");
@@ -171,7 +171,7 @@ export const download = action({
 export const beginDownload = internalMutation({
   args: {},
   handler: async (ctx): Promise<string | null> => {
-    if (!supervised()) throw new ArgumentError("Start Perry with perry start to download updates, or update him with perry update.");
+    if (!supervised()) throw new ArgumentError("Start Perry from the Perry app on this computer to download updates, or choose Update Perry in its menu.");
     const row = await ctx.db.query("updates").first();
     if (!row?.behind) throw new ArgumentError("You're up to date.");
     if (row.requested || row.wantedAt || (row.downloading && Date.now() - row.downloading.at < DOWNLOAD_MS)) return null;
@@ -337,9 +337,9 @@ export const tick = internalAction({
       const failed = (error: string) => ctx.runMutation(internal.updates.finished, { result: { id: requested.id, by: requested.by, at: now, ok: false, error } });
       if (waiting && now - requested.at > PICKUP_MS) {
         rmSync(/*turbopackIgnore: true*/ PATHS.updateRequest, { force: true });
-        await failed("Nothing picked the update up. Restart Perry once (perry stop, then perry start), or update him with perry update.");
+        await failed("Nothing picked the update up. Choose Restart Perry in the Perry app's menu once, or Update Perry there.");
       } else if (!waiting && now - requested.at > LOST_MS) {
-        await failed("The update never said how it ended; Perry may have been stopped partway through. If anything looks wrong, run perry update.");
+        await failed("The update never said how it ended; Perry may have been stopped partway through. If anything looks wrong, choose Update Perry in the Perry app's menu.");
       }
     }
     plan = await ctx.runQuery(internal.updates.plan, {});

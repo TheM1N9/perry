@@ -45,7 +45,7 @@ function PageErrorFallback({ onLock, wholeDashboard }: { onLock: () => void; who
           {keyProblem
             ? "This browser's session ended: it signed out elsewhere, or the dashboard key was rotated. Unlock again with the current key."
             : updated ? message : stale
-              ? "Perry's server is running older code than this page. Restart Perry with perry update, then reload."
+              ? "Perry's server is running older code than this page. Choose Update Perry in the Perry app's menu on his computer, then reload."
               : wholeDashboard
                 ? "Perry's server returned an error. Try again, or reload the dashboard."
                 : "Perry's server returned an error. You can still use the sidebar to open another page."}

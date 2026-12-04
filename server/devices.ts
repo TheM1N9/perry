@@ -77,6 +77,8 @@ const DEVICE_DENIED: ReadonlySet<string> = new Set([
   "whatsapp:startLinking", "whatsapp:unlink", "whatsapp:newPairingCode",
   // Updates: Perry's own and the engines'.
   "updates:update", "updates:download", "updates:check", "updates:setAuto", "engineUpdates:request",
+  // Who can reach Perry: opening it to the network, or to the tailnet over Tailscale (convex/network.ts).
+  "network:setAccess", "network:setRemote",
   // Admin: who owns Perry on Telegram, and handing it to another chat.
   "dashboard:startPairing", "dashboard:unclaim",
 ]);

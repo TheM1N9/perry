@@ -11,7 +11,7 @@
  * Nothing here logs a key, a keyed address or a response body.
  */
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
@@ -264,7 +264,7 @@ export async function call(fetch, connection, path, args = {}, signal) {
 export async function pair(fetch, home, { address, code, appVersion }) {
   const link = parsePairLink(address) ?? parsePairLink(code);
   const candidates = link ? link.urls : [serverOrigin(address)].filter(Boolean);
-  if (link && !candidates.length) throw new Error("That pairing link names no address this computer can use. Run perry remote on Perry's computer, then copy a new one.");
+  if (link && !candidates.length) throw new Error("That pairing link names no address this computer can use. On Perry's computer, open Settings → Devices, set up “Reach Perry from anywhere” or turn on “Let other devices reach Perry”, then copy a new one.");
   if (!candidates.length) throw new Error("That isn't an address. It looks like http://192.168.1.20:7377 or https://name.ts.net.");
   const typed = (parsePairLink(code) ? "" : String(code ?? "").trim()) || link?.code || "";
   if (!typed) throw new Error("Enter the pairing code.");
@@ -318,21 +318,39 @@ export function moveTo(home, base) {
 
 export const unpair = (home) => desktopState(home).save({ server: undefined, servers: undefined, key: undefined, serverId: undefined });
 
-/** Perry's own command for this home (written by `perry setup`), else Bun running this checkout's CLI. */
-export function perryCommand({ repo, home, env = process.env, platform = process.platform }) {
+/** Perry's own command for this home (written by `perry setup`), else Bun running this checkout's CLI; `args` what it is asked. */
+export function perryCommand({ repo, home, env = process.env, platform = process.platform, args = ["start"] }) {
   const launcher = launcherFile(home, platform);
   if (existsSync(launcher)) {
-    return platform === "win32" ? [env.COMSPEC || "cmd.exe", ["/d", "/s", "/c", `""${launcher}" start"`]] : [launcher, ["start"]];
+    return platform === "win32" ? [env.COMSPEC || "cmd.exe", ["/d", "/s", "/c", `""${launcher}" ${args.join(" ")}"`]] : [launcher, args];
   }
   const script = join(repo, "scripts", "perry.ts");
   if (!existsSync(script)) return null;
   const own = join(homedir(), ".bun", "bin", platform === "win32" ? "bun.exe" : "bun");
-  return [env.PERRY_BUN || (existsSync(own) ? own : "bun"), ["--cwd", repo, script, "start"]];
+  return [env.PERRY_BUN || (existsSync(own) ? own : "bun"), ["--cwd", repo, script, ...args]];
+}
+
+/** End a command and everything it started: its process group on POSIX, its tree on Windows. */
+function endTree(child) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  try {
+    if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    else process.kill(-child.pid, "SIGTERM");
+  } catch {
+    // The group is gone already, or was never made: the command itself is ended.
+    child.kill();
+  }
 }
 
 /** `perry start`, for the "Perry isn't running" screen. Resolves with how it went; `signal` ends it. */
-export function startPerry({ repo, home, signal }) {
-  const command = perryCommand({ repo, home });
+export const startPerry = ({ repo, home, signal }) => runPerry({ repo, home, signal });
+
+/**
+ * One of Perry's own commands run for the owner, from the tray (start, stop, update, doctor, logs), so nobody
+ * opens a terminal. Resolves with how it went and the last `lines` of what it said; `signal` ends it.
+ */
+export function runPerry({ repo, home, signal, args = ["start"], timeoutMs = START_TIMEOUT_MS + 30_000, lines = 6, kept = OUTPUT_KEPT }) {
+  const command = perryCommand({ repo, home, args });
   if (!command) return Promise.resolve({ ok: false, output: "Perry isn't installed on this computer." });
   return new Promise((resolve) => {
     const env = { ...process.env, PERRY_HOME: home };
@@ -341,8 +359,9 @@ export function startPerry({ repo, home, signal }) {
     if (!process.env.PERRY_HOME) delete env.PERRY_HOME;
     let output = "";
     let done = false;
-    const child = spawn(command[0], command[1], { cwd: repo, env, windowsHide: true, windowsVerbatimArguments: command[0].endsWith("cmd.exe"), stdio: ["ignore", "pipe", "pipe"] });
-    const keep = (chunk) => { output = `${output}${chunk}`.slice(-OUTPUT_KEPT); };
+    // A group of its own (POSIX), so giving up ends what it started too: `perry update`'s install and build.
+    const child = spawn(command[0], command[1], { cwd: repo, env, windowsHide: true, windowsVerbatimArguments: command[0].endsWith("cmd.exe"), stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
+    const keep = (chunk) => { output = `${output}${chunk}`.slice(-kept); };
     const finish = (ok) => {
       if (done) return;
       done = true;
@@ -355,10 +374,10 @@ export function startPerry({ repo, home, signal }) {
       child.stderr.destroy();
       child.unref();
       // eslint-disable-next-line no-control-regex
-      resolve({ ok, output: output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim().split(/\r?\n/).slice(-6).join("\n") });
+      resolve({ ok, output: output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim().split(/\r?\n/).slice(-lines).join("\n") });
     };
-    const stop = () => { child.kill(); finish(false); };
-    const timer = setTimeout(stop, START_TIMEOUT_MS + 30_000);
+    const stop = () => { endTree(child); finish(false); };
+    const timer = setTimeout(stop, timeoutMs);
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
     child.once("error", (error) => { keep(error.message); finish(false); });

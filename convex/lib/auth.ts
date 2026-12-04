@@ -37,7 +37,7 @@ export function assertDashboardKey(key: string): void {
   if (!expected) {
     throw new AuthenticationError(
       "DASHBOARD_KEY is not set on this deployment, so the dashboard is " +
-        "closed. Run: perry setup", 503,
+        "closed. Finish setting Perry up with its installer, then open the Perry app.", 503,
     );
   }
 

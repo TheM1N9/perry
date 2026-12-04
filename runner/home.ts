@@ -41,6 +41,8 @@ export const PATHS = {
   engineVersions: join(HOME, "engine-versions.json"),
   updateRequest: join(HOME, "update-request.json"),
   updateResult: join(HOME, "update-result.json"),
+  /** The dashboard asking `perry run` to start it again, on where .env.local now says to listen (convex/network.ts). */
+  restartRequest: join(HOME, "restart-request.json"),
   engineChoice: join(HOME, "default-engine.json"),
 };
 

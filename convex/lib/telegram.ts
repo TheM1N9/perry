@@ -38,7 +38,7 @@ const MAX_RETRY_AFTER_S = 30;
 function requireToken(token: string | null): string {
   if (!token) {
     throw new Error(
-      "No Telegram bot token. Set one in Settings → Telegram, or run perry setup.",
+      "No Telegram bot token. Set one in Settings → Telegram.",
     );
   }
   return token;
