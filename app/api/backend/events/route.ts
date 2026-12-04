@@ -8,23 +8,33 @@ import type { Runtime } from "@/server/runtime";
  * Every open change stream, behind one listener on the backend: a change is
  * encoded once and the same bytes go to each stream, instead of a listener and
  * a JSON.stringify per stream. Kept on the runtime (a Symbol.for key), so
- * every bundled copy of this route shares the one set and its limit.
+ * every bundled copy of this route shares the one set and its limit. The
+ * listener is attached with the first stream and removed with the last.
  */
 const HUB = Symbol.for("perry.changeStreams");
 const STREAM_LIMIT = 32;
-type Hub = { streams: Set<(bytes: Uint8Array) => void> };
+type Send = (bytes: Uint8Array) => void;
+type Hub = { streams: Set<Send>; add(send: Send): void; remove(send: Send): void };
 const encoder = new TextEncoder();
 
 function hubOf(runtime: Runtime): Hub {
   const holder = runtime as unknown as { [HUB]?: Hub };
   if (holder[HUB]) return holder[HUB];
-  const hub: Hub = { streams: new Set() };
-  runtime.events.on("change", (tables: string[]) => {
-    if (!hub.streams.size) return;
+  const streams = new Set<Send>();
+  const onChange = (tables: string[]) => {
     const frame = encoder.encode(`data: ${JSON.stringify({ tables })}\n\n`);
-    for (const send of [...hub.streams]) send(frame);
-  });
-  return holder[HUB] = hub;
+    for (const send of [...streams]) send(frame);
+  };
+  return holder[HUB] = {
+    streams,
+    add(send) {
+      if (!streams.size) runtime.events.on("change", onChange);
+      streams.add(send);
+    },
+    remove(send) {
+      if (streams.delete(send) && !streams.size) runtime.events.off("change", onChange);
+    },
+  };
 }
 
 /**
@@ -75,7 +85,7 @@ export async function GET(request: Request) {
       };
       const send = (text: string) => enqueue(encoder.encode(text));
       const abort = () => { cleanup(); try { controller.close(); } catch { /* already closed by the client going away */ } };
-      hub.streams.add(enqueue);
+      hub.add(enqueue);
       // A comment every 15 seconds keeps proxies and the browser from closing an idle stream.
       // Each time, who opened it is looked at again, so a removed device or revoked token loses it.
       const keepAlive = setInterval(() => {
@@ -86,7 +96,7 @@ export async function GET(request: Request) {
         if (closed) return;
         closed = true;
         clearInterval(keepAlive);
-        hub.streams.delete(enqueue);
+        hub.remove(enqueue);
         signal.removeEventListener("abort", abort);
       };
       signal.addEventListener("abort", abort, { once: true });
