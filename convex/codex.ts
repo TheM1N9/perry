@@ -643,8 +643,16 @@ export const sessionHistory = query({
   },
 });
 
+/** A chat's tool grant as the runner picks it: 32 random bytes, hex. */
+const CHAT_GRANT = /^[0-9a-f]{64}$/;
+
 export const claimTurn = mutation({
-  args: { token: v.string(), id: v.id("codexTurns") },
+  /**
+   * grant: the chat's grant a runner already gave its engine session (runner/index.ts grantFor), so the
+   * session it keeps warm between turns goes on calling Perry's tools with the same headers. It is good only
+   * while one of this chat's turns runs on this runner (mcpAccess); a new one is minted when none is given.
+   */
+  args: { token: v.string(), id: v.id("codexTurns"), grant: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const runner = await authenticate(ctx, args.token);
     const job = await ctx.db.get(args.id);
@@ -672,7 +680,7 @@ export const claimTurn = mutation({
     const now = Date.now();
     // The chat's session, when it is on this turn's engine; a chat moved to another engine since starts one.
     const resumeCursor = resumeOf(conversation, engine)?.cursor;
-    const mcpGrant = randomBytes(32).toString("hex");
+    const mcpGrant = args.grant && CHAT_GRANT.test(args.grant) ? args.grant : randomBytes(32).toString("hex");
     await ctx.db.patch(job._id, { status: "running", startedAt: now, lastHeartbeatAt: now, unresponsiveAt: undefined, sessionCursor: resumeCursor, mcpGrantHash: createHash("sha256").update(mcpGrant).digest("hex") });
     // Perry acknowledges the owner's message itself, so the engine spends no step on it; settled as the turn ends (finalizeTurn).
     if (!job.hidden && !job.reactionEvent && !job.checkpoint && !job.flush && !job.guest && !job.preparation && !job.webReaction
@@ -1780,24 +1788,34 @@ export const preparingMayRun = internalQuery({
  * Which of the runner's running turns a call to Perry's tools belongs to. The
  * runner runs several chats' turns at once, so a call names its chat: Codex
  * sends its thread (and, from a subagent, its session) in every tool call, and
- * the other engines send the chat (X-Perry-Chat, runner/engine.ts toolsOfChat).
- * A fresh grant pins every call to one claimed turn. Native session/chat metadata
- * can narrow that identity but can never select a different turn.
+ * every engine's session sends the chat (X-Perry-Chat, runner/index.ts toolsFor).
+ * The grant the turn was claimed with pins every call to that chat's turn
+ * running on this runner: an engine session the runner keeps between a chat's
+ * turns calls with the same chat and grant in each, and between them, or once
+ * the chat is deleted or the computer removed, the grant reaches nothing. A
+ * session named in the call (X-Perry-Session, Codex's thread) must be the
+ * chat's. A runner from before chat grants names the turn (X-Perry-Turn)
+ * instead. Native session/chat metadata can narrow that identity but can never
+ * select a different turn.
  */
 export const mcpAccess = internalQuery({
-  args: { token: v.string(), threads: v.optional(v.array(v.string())), chat: v.optional(v.string()), turn: v.optional(v.string()), grant: v.optional(v.string()) },
+  args: { token: v.string(), threads: v.optional(v.array(v.string())), chat: v.optional(v.string()), turn: v.optional(v.string()), grant: v.optional(v.string()), session: v.optional(v.string()) },
   handler: async (ctx, args): Promise<{ turnId: Id<"codexTurns">; userId: string; threadId: string; fromJob: boolean; conversationId: Id<"conversations">; guest: boolean; initiativeTaskId?: Id<"tasks">; heartbeat?: boolean; unknown?: true; paused?: true; stopped?: true } | null> => {
     const runner = await authenticate(ctx, args.token).catch(() => null);
-    if (!runner) return null;
+    if (!runner || !args.grant) return null;
     const grantId = args.turn ? ctx.db.normalizeId("codexTurns", args.turn) : null;
-    const granted = grantId ? await ctx.db.get(grantId) : null;
-    if (!granted || granted.runnerId !== runner._id || granted.status !== "running" || !args.grant
+    const chatId = !args.turn && args.chat ? ctx.db.normalizeId("conversations", args.chat) : null;
+    const granted = grantId ? await ctx.db.get(grantId)
+      : chatId ? await ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", chatId).eq("status", "running")).first()
+      : null;
+    if (!granted || granted.runnerId !== runner._id || granted.status !== "running"
       || granted.mcpGrantHash !== createHash("sha256").update(args.grant).digest("hex")) return null;
     const job = granted;
     const conversation = await ctx.db.get(job.conversationId);
     if (!conversation) return null;
     const cursor = job.sessionCursor ?? resumeOf(conversation, job.engine)?.cursor;
     const unknown = args.chat !== undefined && args.chat !== conversation._id
+      || Boolean(args.session && args.session !== cursor)
       || Boolean(args.threads?.length && (!cursor || !args.threads.includes(cursor)));
     const task = conversation.taskId ? await ctx.db.get(conversation.taskId) : null;
     const schedule = conversation.jobId ? await ctx.db.get(conversation.jobId) : null;

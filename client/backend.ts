@@ -211,9 +211,17 @@ export class BackendClient {
     }
   }
 
-  async mutation<M extends FunctionReference<"mutation", any>>(ref: M, args?: FunctionArgs<M>): Promise<FunctionReturnType<M>> {
+  /**
+   * Run a mutation; it settles once the live queries it changed have been
+   * fetched again (up to 250 ms later, batched). `waitForQueries: false`
+   * settles with its result at once and lets them refresh behind it, for a
+   * caller whose next step does not read them (the runner's claim).
+   */
+  async mutation<M extends FunctionReference<"mutation", any>>(ref: M, args?: FunctionArgs<M>, options: { waitForQueries?: boolean } = {}): Promise<FunctionReturnType<M>> {
     const result = await this.trackedCall<M>(ref, args, "mutation");
-    await this.refresh(result.writes);
+    const refreshed = this.refresh(result.writes);
+    if (options.waitForQueries === false) refreshed.catch(() => { /* each query reports its own failure */ });
+    else await refreshed;
     return result.value;
   }
 

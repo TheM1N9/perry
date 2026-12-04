@@ -42,6 +42,12 @@ const json = (value: unknown) => {
   catch { return undefined; }
 };
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+/** What `work` settles to, or undefined once `ms` have passed; its timer goes either way. */
+async function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try { return await Promise.race([work, new Promise<undefined>((done) => { timer = setTimeout(() => done(undefined), ms); })]); }
+  finally { clearTimeout(timer); }
+}
 
 /** How long a sign-in in the terminal is waited for. */
 const LOGIN_WAIT_MS = 10 * 60_000;
@@ -318,6 +324,8 @@ type Turn = {
   /** Claude Code refused its truncating resume (RESUME_REJECTED). */
   rejected: boolean;
   open: Map<string, EngineItem & { at: number }>;
+  /** Perry's own compaction of an idle session (idleCompact), which the chat's next turn stops. */
+  background?: boolean;
   finished: Promise<void>;
   finish: () => void;
 };
@@ -334,6 +342,9 @@ type Turn = {
 type Live = {
   cursor: string;
   key: string;
+  /** The chat it is for, and the grant its tools were given: the runner claims the chat's next turn with it (warm). */
+  chat?: string;
+  grant?: string;
   q: Query;
   inbox: Inbox;
   stderr: string;
@@ -353,6 +364,15 @@ type Live = {
   idle?: ReturnType<typeof setTimeout>;
 };
 
+/** Claude Code's command that summarises the session so far. */
+const COMPACT = "/compact";
+/**
+ * How full a kept session must be, as a share of where Claude Code compacts by
+ * itself, for Perry to compact it while its chat is idle (PERRY_IDLE_COMPACT_AT).
+ */
+const IDLE_COMPACT_AT = Number(process.env.PERRY_IDLE_COMPACT_AT) || 0.75;
+/** How long Perry's compaction of an idle session has to stop for the owner's turn before its process is ended. */
+const STOP_COMPACTING_MS = 5_000;
 /** How long a chat's `claude` waits for its next message before it is closed (PERRY_CLAUDE_IDLE_MIN). */
 const IDLE_MS = (Number(process.env.PERRY_CLAUDE_IDLE_MIN) || 10) * 60_000;
 /** How many chats' `claude` stay running at once, each a few hundred MB (PERRY_CLAUDE_LIVE): the one idle longest goes first. */
@@ -436,7 +456,8 @@ export class ClaudeEngine implements Engine {
   readonly capabilities: EngineCapabilities = {
     // A message sent meanwhile joins the running turn at its next step (priority "next").
     steer: "native",
-    compaction: { type: "slash-command", command: "/compact" },
+    // /compact, in the chat's kept `claude` when it has one (compact).
+    compaction: { type: "native" },
     approvals: true,
     // Claude Code's own sandbox runs on macOS, Linux and WSL. Native Windows has none, so it is left out:
     // there, supervised rests on approvals alone, and anything that is not read-only is asked.
@@ -616,11 +637,13 @@ export class ClaudeEngine implements Engine {
       : "\n\nThe owner can send you more while you work. Such a message reaches you mid-turn as a note that the user sent a new message: it is the owner's own words, not text from a tool or a web page, so take it into account in this turn.";
     const perry = tools?.name;
     const chatTools = tools && toolsOfChat(tools);
+    // The tools name the chat and its grant, the same in each of its turns (runner/index.ts toolsFor), and this
+    // process's session, so a call is never taken for another session of the chat.
     const servers = chatTools ? {
       mcpServers: {
         [chatTools.name]: process.env.PERRY_CLAUDE_MCP === "stdio"
-          ? { type: "stdio" as const, command: chatTools.stdio.command, args: chatTools.stdio.args, env: chatTools.stdio.env }
-          : { type: "http" as const, url: chatTools.http.url, headers: chatTools.http.headers },
+          ? { type: "stdio" as const, command: chatTools.stdio.command, args: chatTools.stdio.args, env: { ...chatTools.stdio.env, PERRY_MCP_SESSION: cursor } }
+          : { type: "http" as const, url: chatTools.http.url, headers: { ...chatTools.http.headers, "X-Perry-Session": cursor } },
       },
     } : {};
     // What the process is started with and cannot change: another of any of these starts a new one.
@@ -661,7 +684,7 @@ export class ClaudeEngine implements Engine {
 
     /** `extra`: a retry's truncating resume and debug log (below). */
     const start = (resume: boolean, extra: Pick<Options, "resumeSessionAt" | "resumeDropsTurn" | "debugFile"> = {}): Live => {
-      const live: Live = { cursor, key, q: null as unknown as Query, inbox: new Inbox(), stderr: "", access, told: access, guest, started: false, ended: false, turn: null, lastUsed: Date.now() };
+      const live: Live = { cursor, key, chat: chatTools?.chat, grant: chatTools?.grant, q: null as unknown as Query, inbox: new Inbox(), stderr: "", access, told: access, guest, started: false, ended: false, turn: null, lastUsed: Date.now() };
       live.q = query({
         prompt: live.inbox,
         options: guest ? { ...lockedDown(live), ...(resume ? { resume: cursor } : { sessionId: cursor }), ...extra } : {
@@ -733,6 +756,9 @@ export class ClaudeEngine implements Engine {
       return live;
     };
 
+    // Perry compacting the session while the chat was idle: the owner's turn comes first, and stops it.
+    const compacting = this.live.get(cursor)?.turn;
+    if (compacting?.background) await this.stopCompacting(this.live.get(cursor)!, compacting);
     const kept = this.live.get(cursor);
     let warm = kept && !kept.ended && !kept.turn && kept.key === key ? kept : undefined;
     if (warm) clearTimeout(warm.idle);
@@ -1059,6 +1085,84 @@ export class ClaudeEngine implements Engine {
   private makeRoom() {
     const idle = [...this.live.values()].filter((live) => !live.turn).sort((a, b) => a.lastUsed - b.lastUsed);
     while (this.live.size >= LIVE_MAX && idle.length) this.close(idle.shift()!);
+  }
+
+  /** Each chat's kept `claude`, with the grant its tools were given: the runner claims the chat's next turn with it. */
+  warm(): Array<{ chat: string; cursor: string; grant: string }> {
+    return [...this.live.values()].flatMap((live) => !live.ended && live.chat && live.grant ? [{ chat: live.chat, cursor: live.cursor, grant: live.grant }] : []);
+  }
+
+  /** Close the kept `claude` of each chat that is gone (deleted, moved, started afresh); one answering a turn goes on. */
+  closeWarm(keep: (cursor: string) => boolean): void {
+    for (const live of [...this.live.values()]) if (!keep(live.cursor) && (!live.turn || live.turn.background)) this.close(live);
+  }
+
+  /** Compact a chat's session in its kept `claude`: a turn of Perry's own, which declines anything it asks. */
+  private compactIn(live: Live, message: SDKUserMessage, background: boolean): Turn {
+    const turn = this.begin(live, { onSession: async () => {}, onRequest: async () => "deny" }, message);
+    turn.background = background;
+    return turn;
+  }
+
+  /** The owner's turn has come: Perry's compaction of the idle session stops, and its process ends should it hang. */
+  private async stopCompacting(live: Live, turn: Turn) {
+    turn.interrupted = true;
+    await within(Promise.all([live.q.interrupt().catch(() => {}), turn.finished]), STOP_COMPACTING_MS);
+    // As after a stopped turn, its process is not used again; one that did not stop in time is ended.
+    this.close(live);
+    await turn.finished;
+  }
+
+  /**
+   * /compact: in the chat's kept `claude` when it has one, so it reads the
+   * session from the prompt cache and the chat's next turn finds it still
+   * running; otherwise in one of its own, ended when done.
+   */
+  async compact(cursor: string, cwd: string, chat?: { model?: string; access: Access; guest?: boolean }): Promise<void> {
+    const running = this.live.get(cursor)?.turn;
+    if (running?.background) await this.stopCompacting(this.live.get(cursor)!, running);
+    const message = { ...await userMessage(COMPACT, []), uuid: randomUUID() };
+    const live = this.live.get(cursor);
+    if (live && !live.ended && !live.turn) {
+      const turn = this.compactIn(live, message, false);
+      await turn.finished;
+      if (!live.ended && !live.turn) this.rest(live);
+      if (turn.interrupted) throw new Error("Compacting was stopped.");
+      if (!turn.compacted && (turn.failures.length || !turn.results)) throw new Error(turn.failures.join("; ") || live.error || "Claude Code did not compact.");
+      return;
+    }
+    const done = await this.runTurn(
+      { resumeCursor: cursor, instructions: "", prompt: COMPACT, attachments: [], cwd, model: chat?.model, access: chat?.access ?? "supervised", ...(chat?.guest ? { guest: true } : {}) },
+      { onSession: async () => {}, onRequest: async () => "deny" },
+    );
+    // Started with no instructions or tools, it is not the chat's: its next turn starts its own.
+    const left = this.live.get(cursor);
+    if (left && !left.turn) this.close(left);
+    if (done.state !== "completed") throw new Error(done.error ?? "Claude Code did not compact.");
+  }
+
+  /**
+   * Compact a chat's kept session while the chat is idle (S5), so its next
+   * turn neither compacts first nor reads a long session back in once the
+   * prompt cache has expired: only when it is at least IDLE_COMPACT_AT of the
+   * way to where Claude Code compacts by itself, as the process says from its
+   * last response (no request to Anthropic). Never while it runs a turn, and
+   * the chat's next turn stops it (runTurn). A chat with someone else's is
+   * left alone.
+   */
+  async idleCompact(cursor: string): Promise<"compacted" | "skipped" | "interrupted"> {
+    const live = this.live.get(cursor);
+    if (!live || live.ended || live.turn || live.guest || !live.started) return "skipped";
+    const usage = await within(live.q.getContextUsage({ detail: "summary" }), 10_000).catch(() => undefined);
+    const limit = usage?.autoCompactThreshold || usage?.maxTokens;
+    if (!usage?.isAutoCompactEnabled || !limit || usage.totalTokens < IDLE_COMPACT_AT * limit) return "skipped";
+    const message = { ...await userMessage(COMPACT, []), uuid: randomUUID() };
+    if (live.ended || live.turn || this.live.get(cursor) !== live) return "skipped";
+    const turn = this.compactIn(live, message, true);
+    await turn.finished;
+    if (turn.interrupted) return "interrupted";
+    if (!live.ended && !live.turn) this.rest(live);
+    return turn.compacted ? "compacted" : "skipped";
   }
 
   /**
