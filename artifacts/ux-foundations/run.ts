@@ -44,7 +44,8 @@ function scanSource() {
     const file = relative(REPO, path);
     const lines = readFileSync(path, "utf8").split("\n");
     lines.forEach((text, index) => {
-      // Comments and URLs carry # without being colours.
+      // Comments and URLs carry # without being colours (an issue number, an anchor).
+      if (/^\s*(\*|\/\*|\/\/)/.test(text)) return;
       const code = text.replace(/\/\/.*$|\/\*.*?\*\/|https?:\/\/\S+|&#\w+;/g, "");
       for (const { kind, pattern } of SOURCE_PATTERNS) {
         for (const match of code.matchAll(pattern)) {
@@ -154,7 +155,7 @@ try {
     await send("Page.navigate", { url: `${BASE}${path}` });
     await until(() => evaluate(`document.readyState === "complete" && Boolean(document.querySelector(${JSON.stringify(ready)}))`), `${path} ready`, 30);
   };
-  const rect = (selector: string) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; })()`);
+  const rect = (selector: string) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "nearest" }); const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; })()`);
   const click = async (selector: string) => {
     const r = await rect(selector);
     if (!r) throw new Error(`not found: ${selector}`);
@@ -163,9 +164,15 @@ try {
     await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
   };
-  const escape = async () => {
-    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  const key = async (name: string, code: number) => {
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: name, code: name, windowsVirtualKeyCode: code, ...(name === "Enter" ? { text: "\r" } : {}) });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: name, code: name, windowsVirtualKeyCode: code });
+  };
+  const escape = () => key("Escape", 27);
+  const clickAt = async (x: number, y: number) => {
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
   };
   const shot = async (name: string, fullPage = false) => {
     let clip: object | undefined;
@@ -199,11 +206,23 @@ try {
   await sleep(600);
   const menuTrigger = await rect("[data-gallery-part=menu-trigger]");
   const menuOrigin = await originOnScreen(MENU);
-  await escape();
+  await clickAt(1100, 60); // Outside the menu: a pointer dismissal, which animates.
   await sleep(20);
   const menuLeaving = await animationsOf(MENU);
   await sleep(500);
-  notes.menu = { trigger: menuTrigger, origin: menuOrigin, entering: menuEntering, leaving: menuLeaving };
+  // Opened from the keyboard and closed with Escape, Base UI marks it data-instant: keyboard users get no motion.
+  await evaluate(`document.querySelector("[data-gallery-part=menu-trigger]").focus(); true`);
+  await key("Enter", 13);
+  await sleep(30);
+  const keyboardOpening = await animationsOf(MENU);
+  await sleep(300);
+  await escape();
+  await sleep(20);
+  const escapeClosing = await animationsOf(MENU);
+  await sleep(300);
+  notes.menu = { trigger: menuTrigger, origin: menuOrigin, entering: menuEntering, leaving: menuLeaving, keyboardOpening, escapeClosing };
+  check("a menu opened from the keyboard and closed with Escape doesn't animate (frequent, keyboard)",
+    Array.isArray(keyboardOpening) && keyboardOpening.length === 0 && (escapeClosing === null || escapeClosing.length === 0), { keyboardOpening, escapeClosing });
   check("a menu grows from its trigger (transform-origin on the trigger's edge)", Boolean(menuOrigin && menuTrigger
     && menuOrigin.x >= menuTrigger.left - 2 && menuOrigin.x <= menuTrigger.right + 2 && Math.abs(menuOrigin.y - menuTrigger.bottom) <= 8), notes.menu);
   check("a menu opens with CSS transitions only (interruptible), on the ease-out token",
@@ -214,8 +233,8 @@ try {
   // Closed halfway through opening: it turns round from where it is (a transition), rather than finishing first.
   await click("[data-gallery-part=menu-trigger]");
   await sleep(60);
-  const opacityMidOpen = Number(await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(MENU)})).opacity`));
-  await escape();
+  const opacityMidOpen = Number(await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(MENU)}); return el ? getComputedStyle(el).opacity : "-1"; })()`));
+  await clickAt(1100, 60);
   await sleep(16);
   const opacityAfterInterrupt = Number(await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(MENU)}); return el ? getComputedStyle(el).opacity : "0"; })()`));
   await sleep(500);
