@@ -8,7 +8,7 @@ import { useAction, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { UpdateView } from "@/convex/updates";
 import { ago, errorText, useNow } from "@/lib/format";
-import { useDashboardKey } from "@/lib/session";
+import { DEVICE_REFUSAL, useDashboardKey, useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -82,8 +82,12 @@ export function useUpdates() {
   return { view, update, download, install, reloadRequired };
 }
 
-/** A compact update control beside the account and notification buttons. */
+/** A compact update control beside the account and notification buttons; none in a paired device's dashboard view, which may not update Perry. */
 export function UpdateControl() {
+  return useSession().device ? null : <OwnerUpdateControl />;
+}
+
+function OwnerUpdateControl() {
   const { view, download, install, reloadRequired } = useUpdates();
   const key = useDashboardKey();
   const check = useAction(api.updates.check);
@@ -120,6 +124,13 @@ export function UpdateControl() {
 }
 
 export function Updates() {
+  const { device } = useSession();
+  // Perry updates only from its own computer (server/devices.ts): a paired device is told so, not offered buttons that fail.
+  if (device) return <Section title="Updates" icon={<DownloadIcon />}><p className="text-sm text-pretty text-muted-foreground" data-device-refused>{DEVICE_REFUSAL}</p></Section>;
+  return <OwnerUpdates />;
+}
+
+function OwnerUpdates() {
   const key = useDashboardKey();
   const { view, update, reloadRequired } = useUpdates();
   const setAuto = useMutation(api.updates.setAuto).withOptimisticUpdate((store, args) => {
