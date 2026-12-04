@@ -48,16 +48,17 @@ export function NotificationSettings() {
     return value.notify;
   }, [client, key]);
 
-  // Read each time the tab is opened, and again once Perry is back.
+  // Read each time the tab is opened, and again each time Perry is back (`connection` is reported anew then,
+  // also after the background, when it still read online while nothing could be sent).
   useFocusEffect(useCallback(() => {
-    if (!online) return;
+    if (connection.status !== "online") return;
     let current = true;
     send({}).then(
       (all) => { if (current) { setPrefs(all); setProblem(null); } },
       (error: unknown) => { if (current) setProblem(reason(error)); },
     );
     return () => { current = false; };
-  }, [online, send]));
+  }, [connection, send]));
 
   const change = (name: Name, value: boolean) => {
     setPrefs((before) => ({ ...before, [name]: value }));

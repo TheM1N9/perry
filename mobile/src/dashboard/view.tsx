@@ -27,7 +27,7 @@ export function DashboardView() {
   const { url: server, key } = session!.server;
   const { gate } = session!;
   const colors = useColors();
-  const web = useRef<WebView>(null);
+  const web = useRef<WebView<object>>(null);
   const path = useRef("/");
   const canGoBack = useRef(false);
   const [token] = useState(() => `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`);
@@ -39,14 +39,12 @@ export function DashboardView() {
   // The key goes only to an address that has shown it is the paired Perry (E10): the connection opens the
   // gate once it has. Once it has, a dropped connection leaves what was last shown in place (E15); another
   // Perry answering takes it away.
-  const reachable = () => connection.status === "online" && gate.calls;
   const [verified, setVerified] = useState<string | null>(null);
-  if (reachable() && verified !== server) setVerified(server);
-  if ((connection.status === "unauthorized" || connection.status === "outdated") && verified !== null) setVerified(null);
-
   const focused = useIsFocused();
   const [released, setReleased] = useState(false);
   if (focused && released) setReleased(false);
+  if (!released && verified !== server && connection.status === "online" && gate.calls) setVerified(server);
+  if (verified !== null && (connection.status === "unauthorized" || connection.status === "outdated")) setVerified(null);
   useEffect(() => {
     if (focused) return;
     // Perry is looked for again before the page comes back.
@@ -146,7 +144,7 @@ export function DashboardView() {
 
   let body;
   if (!shown) {
-    body = released && verified === server ? null : <View style={styles.pad}><ConnectionBanner /><Loading label="Waiting for Perry" /></View>;
+    body = released ? null : <View style={styles.pad}><ConnectionBanner /><Loading label="Waiting for Perry" /></View>;
   } else if (failure) {
     body = (
       <View style={styles.pad}>
@@ -159,7 +157,8 @@ export function DashboardView() {
       <>
         {connection.status !== "online" && connection.status !== "connecting" ? <View style={styles.banner}><ConnectionBanner /></View> : null}
         {problem ? <View style={styles.banner}><Notice message={problem}><Button variant="secondary" label="Dismiss" onPress={() => setProblem(null)} /></Notice></View> : null}
-        <WebView
+        {/* The library types its extra props as `undefined`, which leaves none; `object` adds none. */}
+        <WebView<object>
           key={`${server}\n${load}`}
           ref={web}
           source={source}

@@ -8,6 +8,6 @@ export async function shareFile({ name, mime, data }: { name: string; mime: stri
   if (folder.exists) folder.delete();
   folder.create();
   const file = new File(folder, name);
-  file.write(data, { encoding: "base64" });
+  await file.write(data, { encoding: "base64" });
   await Sharing.shareAsync(file.uri, { dialogTitle: name, ...(mime ? { mimeType: mime.split(";")[0] } : {}) });
 }
