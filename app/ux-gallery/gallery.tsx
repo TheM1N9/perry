@@ -38,9 +38,8 @@ export function Gallery() {
     <main className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6">
       <header className="flex items-center justify-between gap-4 pb-4">
         <h1 className="text-xl font-semibold tracking-tight">UI gallery</h1>
-        <Button variant="outline" size="sm" onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}>
-          {resolvedTheme === "dark" ? "Light" : "Dark"}
-        </Button>
+        {/* The label doesn't name the theme: the server can't know it, and a label that changes on hydration is a mismatch. */}
+        <Button variant="outline" size="sm" onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}>Switch theme</Button>
       </header>
 
       <Section id="buttons" title="Buttons">

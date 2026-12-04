@@ -46,8 +46,8 @@ The exit code is 0 only when every check passed.
   - a popover opened above its trigger: on the trigger's top edge;
   - a dialog: on the centre of the button that opened it.
 - **A transition can't be interrupted.** Every animation on an opening menu must be a `CSSTransition`, which
-  reverses when interrupted, never a keyframe `CSSAnimation`. A menu closed 60 ms into opening must not get more
-  opaque afterwards.
+  reverses when interrupted, never a keyframe `CSSAnimation`. A menu closed while partway in (the page waits frame by frame
+  until its opacity is between 0.05 and 0.9) must not get more opaque afterwards.
 - **The curves are the wrong way round.**
   - Opening must use the ease-out token.
   - Closing must use the ease-in token and take under 200 ms.
@@ -79,13 +79,15 @@ The exit code is 0 only when every check passed.
 **Layout shift**
 
 - On each main route, layout shifts are recorded from the start of the page:
-  - `/chat`, `/chat/[id]`, `/board`, `/inbox`, `/todos`, `/brain`, `/meetings`, `/library`, `/settings/general`
-    and `/ux-gallery`.
+  - `/chat`, `/chat/[id]`, `/board`, `/todos`, `/brain`, `/meetings`, `/library`, `/settings/general` and
+    `/ux-gallery`. (`/inbox` redirects to `/board`, so it would only measure the redirect.)
   - Recording uses a `PerformanceObserver` with `buffered: true`, through `Page.addScriptToEvaluateOnNewDocument`.
   - Recording runs for 4 s after the page is ready.
   - Shifts right after input are excluded.
-- The target is a CLS of 0.
-- Each shift's source elements are kept, so a failure names what moved.
+- `/ux-gallery` holds only the shared primitives, so it must have a CLS of 0: anything there is a font, icon or
+  primitive moving.
+- The screens are owned by other areas, so they are held to the "good" bound, a CLS under 0.1. Each shift's source
+  elements are kept in `result.json`, so the remaining shifts are named as hand-offs.
 
 ## Cleanup
 

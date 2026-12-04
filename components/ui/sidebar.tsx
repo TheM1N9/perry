@@ -612,10 +612,10 @@ function SidebarMenuSkeleton({
 }: React.ComponentProps<"div"> & {
   showIcon?: boolean
 }) {
-  // Random width between 50 to 90%.
-  const [width] = React.useState(() => {
-    return `${Math.floor(Math.random() * 40) + 50}%`
-  })
+  // A width between 50 and 90%, varied per row but the same on the server and in the browser (a random one differs
+  // between the two, so hydration replaces it and the bar jumps).
+  const id = React.useId()
+  const width = `${50 + ([...id].reduce((hash, char) => hash * 31 + char.charCodeAt(0), 7) >>> 0) % 40}%`
 
   return (
     <div
