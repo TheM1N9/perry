@@ -8,6 +8,7 @@ import { authenticate } from "./runner";
 import { fileHere } from "./lib/sync";
 import { join } from "node:path";
 import { HOME } from "../runner/home";
+import { isVoiceNote } from "../lib/voice-note";
 
 /**
  * Local media: chat files that stay on the owner's machine, wherever the agent
@@ -79,6 +80,21 @@ export const runnerAttachment = query({
     const chat = attachment ? await ctx.db.get(attachment.conversationId) : null;
     if (!attachment || attachment.removedAt || !attachment.localPath || chat?.codexRunnerId !== runner._id || !await isLocalAttachment(ctx, attachment)) return null;
     return { localPath: attachment.localPath, fileName: attachment.fileName, contentType: attachment.contentType };
+  },
+});
+
+/** The voice notes among a message's files, and where their audio is on this computer. */
+export const voiceNotes = internalQuery({
+  args: { conversationId: v.id("conversations"), attachmentIds: v.array(v.id("chatAttachments")) },
+  handler: async (ctx, args): Promise<Array<{ storageId?: Id<"_storage">; localPath?: string }>> => {
+    const found: Array<{ storageId?: Id<"_storage">; localPath?: string }> = [];
+    for (const id of args.attachmentIds) {
+      const row = await ctx.db.get(id);
+      if (!row || row.conversationId !== args.conversationId || row.removedAt || !isVoiceNote(row)) continue;
+      if (row.storageId) found.push({ storageId: row.storageId });
+      else if (row.localPath) found.push(await isLocalAttachment(ctx, row) ? { localPath: row.localPath } : {});
+    }
+    return found;
   },
 });
 

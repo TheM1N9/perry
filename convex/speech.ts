@@ -1,20 +1,31 @@
 "use node";
 
+import { readFile } from "node:fs/promises";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { action, internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { transcribeWhatsAppVoice } from "../server/whatsapp-voice";
 import { assertDashboardKey } from "./lib/auth";
 
-export const whatsappVoice = internalAction({
-  args: { turnId: v.id("codexTurns"), storageId: v.id("_storage") },
+/**
+ * A voice note from WhatsApp, the web app or an app, transcribed on this computer
+ * while its message is still being prepared. Stopped or paused, so is this.
+ */
+export const voiceNote = internalAction({
+  /** Where the audio is: stored, or in this computer's uploads folder. */
+  args: { turnId: v.id("codexTurns"), storageId: v.optional(v.id("_storage")), localPath: v.optional(v.string()) },
   handler: async (ctx, args): Promise<{ text?: string; error?: string }> => {
     const controller = new AbortController();
     let checking = false;
+    let alive = 0;
     const check = async () => {
       if (checking || controller.signal.aborted) return;
       checking = true;
-      try { if (!await ctx.runQuery(internal.codex.preparingMayRun, { turnId: args.turnId })) controller.abort(); }
+      try {
+        if (!await ctx.runQuery(internal.codex.preparingMayRun, { turnId: args.turnId })) controller.abort();
+        // A long note takes minutes: said so, recovery does not give its message up as stuck.
+        else if (Date.now() - alive >= 30_000) { alive = Date.now(); await ctx.runMutation(internal.codex.preparingAlive, { id: args.turnId }); }
+      }
       catch { controller.abort(); }
       finally { checking = false; }
     };
@@ -22,10 +33,12 @@ export const whatsappVoice = internalAction({
     controller.signal.throwIfAborted();
     const timer = setInterval(() => void check(), 500);
     try {
-      const audio = await ctx.storage.get(args.storageId);
-      if (!audio) throw new Error("The original voice note is no longer available.");
+      const gone = "The original voice note is no longer available.";
+      const audio = args.storageId ? Buffer.from(await (await ctx.storage.get(args.storageId))?.arrayBuffer() ?? new ArrayBuffer(0))
+        : args.localPath ? await readFile(args.localPath).catch(() => Buffer.alloc(0)) : Buffer.alloc(0);
+      if (!audio.length) throw new Error(gone);
       const settings = (await ctx.runQuery(internal.installation.get, {}))?.meetingSpeech;
-      const text = await transcribeWhatsAppVoice(Buffer.from(await audio.arrayBuffer()), controller.signal, { language: settings?.language ?? "auto", model: process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${settings?.model ?? "small"}` });
+      const text = await transcribeWhatsAppVoice(audio, controller.signal, { language: settings?.language ?? "auto", model: process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${settings?.model ?? "small"}` });
       controller.signal.throwIfAborted();
       return { text };
     } catch (error) {

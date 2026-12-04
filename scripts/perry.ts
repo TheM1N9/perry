@@ -12,11 +12,12 @@
  *   perry status    whether it is running, and where the dashboard is
  *   perry logs      follow service logs (--no-follow shows recent lines once)
  *   perry open      start Perry if needed and open the unlocked dashboard
+ *   perry remote    an https address for your phone, over Tailscale (scripts/remote.ts)
  *   perry update    pull the latest Perry, install, rebuild, restart
- *   perry migrate   bring chats and memory over from Convex, where Perry used to keep them
  *   perry doctor    check this machine and Perry's server
  *   perry pair      a new pairing code for Telegram
  *   perry pet       Perry on your desktop, with your to-dos (scripts/pet.ts)
+ *   perry desktop   Perry's desktop app: the dashboard window and tray (pet/desktop)
  *   perry run       run Perry in this terminal instead of the background
  *   perry uninstall stop Perry starting at login, keeping its files or removing them from this computer
  *
@@ -143,7 +144,7 @@ export function readEnvFile(): Record<string, string> {
  * desktop pet or synced Perry, reach it over the local network or Tailscale,
  * each with its own key. `perry setup` asks once which it should be.
  */
-const HOST = process.env.PERRY_HOST?.trim() || readEnvFile().PERRY_HOST?.trim() || "127.0.0.1";
+export const HOST = process.env.PERRY_HOST?.trim() || readEnvFile().PERRY_HOST?.trim() || "127.0.0.1";
 const onNetwork = () => listensOnNetwork(HOST);
 
 const dashboardUrl = (host = "localhost") => `http://${host}:${PORT}`;
@@ -261,7 +262,7 @@ type Managed = { name: string; argv: string[]; env: NodeJS.ProcessEnv; proc?: Ch
 /** End a process and everything it started; on Windows a plain kill leaves the children. */
 export function killTree(pid: number) {
   if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-  else try { process.kill(pid, "SIGTERM"); } catch {}
+  else try { process.kill(pid, "SIGTERM"); } catch { /* already exited */ }
 }
 
 async function runForeground(background = false) {
@@ -274,7 +275,7 @@ async function runForeground(background = false) {
     // Wait for the native launcher to assign this process to its job before creating any descendants.
     const deadline = Date.now() + 10_000;
     while (true) {
-      try { if (readFileSync(pidFile, "utf8").startsWith(`${process.pid} `)) break; } catch {}
+      try { if (readFileSync(pidFile, "utf8").startsWith(`${process.pid} `)) break; } catch { /* not written yet: wait */ }
       if (Date.now() >= deadline) throw new Error("The Windows launcher did not establish process ownership within 10 seconds");
       await new Promise((done) => setTimeout(done, 25));
     }
@@ -288,14 +289,14 @@ async function runForeground(background = false) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       writeFileSync(lock, record, { flag: "wx" });
-      process.on("exit", () => { try { if (readFileSync(lock, "utf8") === record) rmSync(lock); } catch {} });
+      process.on("exit", () => { try { if (readFileSync(lock, "utf8") === record) rmSync(lock); } catch { /* already removed, or another supervisor's now */ } });
       break;
     } catch (error) {
       if (!(error instanceof Error) || !("code" in error) || error.code !== "EEXIST") throw error;
       let alive = windows ? windows.servicePid(windows.serviceContext(), lock, true) !== null : false;
       if (!windows) {
         const pid = Number(readFileSync(lock, "utf8"));
-        try { if (Number.isSafeInteger(pid) && pid > 0) { process.kill(pid, 0); alive = true; } } catch {}
+        try { if (Number.isSafeInteger(pid) && pid > 0) { process.kill(pid, 0); alive = true; } } catch { /* no such process: the lock is stale */ }
       }
       if (alive || attempt === 1) {
         say("Perry is already running. Use perry stop before perry run for foreground debugging.");
@@ -510,7 +511,7 @@ const REQUEST_TTL_MS = 10 * 60_000;
  */
 async function selfUpdate({ pause, resume, note }: { pause: () => Promise<unknown>; resume: () => void; note: (line: string) => void }) {
   let request: UpdateRequest | null = null;
-  try { request = JSON.parse(readFileSync(PATHS.updateRequest, "utf8")); } catch {}
+  try { request = JSON.parse(readFileSync(PATHS.updateRequest, "utf8")); } catch { /* no request, or an unreadable one: nothing was asked */ }
   // Taken now, so whatever happens it is not done twice.
   rmSync(PATHS.updateRequest, { force: true });
   if (!request?.id) return note("left an update request that could not be read");
@@ -570,7 +571,7 @@ async function selfUpdate({ pause, resume, note }: { pause: () => Promise<unknow
         mkdirSync(running, { recursive: true });
         renameSync(join(kept, "cache"), join(running, "cache"));
       }
-    } catch {}
+    } catch { /* the cache stays aside; the build only takes longer */ }
     return true;
   };
   const putBack = () => {
@@ -787,6 +788,7 @@ async function uninstall(args: string[]): Promise<boolean> {
   const pet = await import("./pet");
   if (pet.installed()) await pet.off();
   pet.removeLauncher();
+  (await import("../pet/desktop/login.js")).setOpenAtLogin(false);
   // The computer no longer needs waking for Perry.
   const wakeLeft = await (await import("../server/wake")).setWakeTimer(null);
   if (wakeLeft) say(yellow(`  ${wakeLeft}`));
@@ -851,6 +853,8 @@ async function status() {
     sayWhere(`dashboard`);
     warnOnNetwork();
   } else say(`  dashboard  ${yellow(`not answering on ${dashboardUrl()}`)}`);
+  const away = (await import("./remote")).remoteLine();
+  if (away) say(`  remote     ${away}`);
   const config = readRunnerConfig();
   say(`  computer   ${config.token ? `${config.name ?? hostname()}${dim(`, working in ${config.dir ?? "?"}`)}` : yellow("not connected")}`);
   say(dim(`  logs       ${servicePlan(ctx).logs ? "perry logs" : ctx.logFile}\n`));
@@ -899,7 +903,7 @@ function killPort(port: number) {
     try {
       if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(pid), "/F"], { stdio: "ignore", windowsHide: true });
       else process.kill(pid, "SIGKILL");
-    } catch {}
+    } catch { /* already exited */ }
   }
 }
 
@@ -947,35 +951,6 @@ async function backend() {
   return new BackendClient(`http://127.0.0.1:${PORT}`, { adminKey: readEnvFile().DASHBOARD_KEY });
 }
 
-/**
- * Memories and pages (issue #210): move-back puts every memory moved into a
- * page back as it was before, for going back to a Perry from before pages;
- * move-in moves them into pages again. Perry must be running.
- */
-async function brain(args: string[]): Promise<boolean> {
-  const [what] = args;
-  if (what !== "move-back" && what !== "move-in") {
-    say("  perry brain move-back   put memories back as they were before pages");
-    say("  perry brain move-in     move them into pages again");
-    return what === undefined;
-  }
-  const client = await backend();
-  try {
-    if (what === "move-back") {
-      const done = (await client.call<{ movedBack: number; pagesDeleted: number; journalLines?: number }>("pages:undoMigration")).value;
-      const days = done.journalLines ? ` ${done.journalLines} lines of projects' Journeys are back on their own journal days.` : "";
-      say(`  ${green("Done.")} ${done.movedBack} memories are back as they were; ${done.pagesDeleted} empty pages went.${days} Perry leaves them there until ${bold("perry brain move-in")}.`);
-    } else {
-      const done = (await client.call<{ moved: number; kept: number }>("pages:migrate", { again: true })).value;
-      say(`  ${green("Done.")} ${done.moved} memories moved into pages${done.kept ? `; ${done.kept} kept as they were` : ""}.`);
-    }
-    return true;
-  } catch (error) {
-    say(`  ${red("Couldn't:")} ${error instanceof Error ? error.message : String(error)}. Is Perry running? ${bold("perry start")}`);
-    return false;
-  }
-}
-
 /** With a bot nobody has claimed, a code to claim it with, from the running server. */
 async function pairTelegram() {
   const env = readEnvFile();
@@ -1001,27 +976,13 @@ async function setup(args: string[]) {
   if (!(await start())) process.exit(1);
   await pairTelegram();
 
-  // An install that kept its data on Convex brings it over once, now that Perry runs here.
-  if (readEnvFile().CONVEX_DEPLOYMENT) {
-    say(`
-${bold("Your data on Convex")}`);
-    say(dim("  Perry used to keep your chats and memory on Convex; it keeps them here now."));
-    const answer = process.stdin.isTTY ? (await ask("  Bring them over? [Y/n] ")).trim().toLowerCase() : "n";
-    if (answer === "" || answer === "y" || answer === "yes") exec(bunScript("migrate.ts"));
-    else say(dim(`  Skipped. ${bold("perry migrate")} brings them over whenever you like.`));
-  }
+  // An install that kept its data on Convex brings it over with an older Perry first (INSTALL.md).
+  if (readEnvFile().CONVEX_DEPLOYMENT) say(yellow(`  This install still names a Convex deployment. To bring its data over, see "Coming from a Convex install" in INSTALL.md.`));
 
   // An engine not signed in was said by setup.ts, where it was checked.
   link();
   await open();
   say(dim(`  perry status | logs | stop | start | open | update | doctor\n`));
-}
-
-/** One question on this terminal. */
-async function ask(question: string): Promise<string> {
-  const { createInterface } = await import("node:readline/promises");
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  try { return await rl.question(question); } finally { rl.close(); }
 }
 
 async function update() {
@@ -1062,7 +1023,7 @@ async function update() {
 }
 
 const HELP = `
-  ${bold("perry")} setup | start | stop | status | logs [--no-follow] | open | update | migrate | doctor | pair | pet | brain | notify | worker | run | uninstall
+  ${bold("perry")} setup | start | stop | status | logs [--no-follow] | open | remote [off] | update | doctor | pair | pet | desktop | notify | worker | run | uninstall
 
   ${bold("setup")}      set Perry up (or check it), start it in the background, open the dashboard;
              ${bold("--engine")} codex|claude|grok|antigravity picks the default engine without asking;
@@ -1072,14 +1033,14 @@ const HELP = `
   ${bold("status")}     whether it is running, and where
   ${bold("logs")}       follow service logs until Ctrl+C; --no-follow shows recent lines once
   ${bold("open")}       start Perry if needed and open the unlocked dashboard
+  ${bold("remote")}     an https address for your phone and other computers, over Tailscale; ${bold("remote off")} takes it away
   ${bold("update")}     pull the latest Perry, install, rebuild, restart
   ${bold("notify")}     --name <worker> --result <file> [--ask <text>] [--chat <id>] [--event <id>] [--token <token>]
   ${bold("worker")}     register --name <worker> --result <file> [--chat <id>] [--ask <text>]; returns a final-step notify command
-  ${bold("migrate")}    bring chats and memory over from Convex, where Perry used to keep them
   ${bold("doctor")}     check this machine and Perry's server
   ${bold("pair")}       a new code to claim Perry on Telegram
   ${bold("pet")}        Perry on your desktop, with your to-dos; ${bold("pet off")} to stop him
-  ${bold("brain")}      ${bold("brain move-back")} puts memories back as they were before pages; ${bold("brain move-in")} moves them in again
+  ${bold("desktop")}    Perry's desktop app: the dashboard in a window, a tray and notifications
   ${bold("run")}        run Perry in this terminal instead of the background
   ${bold("uninstall")}  stop Perry; keep its files, or remove them from this computer
 `;
@@ -1093,6 +1054,7 @@ async function main() {
     case "status": return status();
     case "logs": return process.exit(exec(bunScript("service.ts", ["logs", ...rest])).code);
     case "open": return process.exit((await open()) ? 0 : 1);
+    case "remote": return process.exit((await (await import("./remote")).remote(rest)) ? 0 : 1);
     case "update": return update();
     case "notify": return process.exit((await (await import("./notify")).notify(rest, readEnvFile())) ? 0 : 1);
     case "worker": {
@@ -1101,9 +1063,8 @@ async function main() {
     }
     case "doctor": return process.exit(exec(bunScript("doctor.ts", rest)).code);
     case "pair": return process.exit(exec(bunScript("pair.ts")).code);
-    case "migrate": return process.exit(exec(bunScript("migrate.ts", rest)).code);
     case "pet": return process.exit((await (await import("./pet")).pet(rest)) ? 0 : 1);
-    case "brain": return process.exit((await brain(rest)) ? 0 : 1);
+    case "desktop": return process.exit((await (await import("../pet/desktop/cli")).desktop(rest)) ? 0 : 1);
     case "run": return runForeground(rest.includes("--background"));
     case "link": return process.exit(link() ? 0 : 1);
     case "uninstall": return process.exit((await uninstall(rest)) ? 0 : 1);

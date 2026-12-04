@@ -1,0 +1,7 @@
+node_modules/
+.expo/
+dist/
+expo-env.d.ts
+# Native folders are generated (npx expo prebuild); Expo Go needs none.
+/ios
+/android

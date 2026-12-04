@@ -534,23 +534,6 @@ export async function askAboutContact(ctx: MutationCtx, args: { kind: "contact" 
   return id;
 }
 
-/**
- * A change to Brain Perry proposes (compaction.ts): asked like a contact is,
- * with what it would change and what would stand instead, and answered once.
- * It belongs to a runner as every request does, the first there is; with none
- * it is not asked here, and waits in Brain.
- */
-export async function askAboutBrain(ctx: MutationCtx, args: { proposalId: Id<"brainProposals">; title: string; detail: string }): Promise<Id<"approvals"> | null> {
-  const runnerId = (await ctx.db.query("runners").first())?._id;
-  if (!runnerId) return null;
-  const id = await ctx.db.insert("approvals", {
-    runnerId, kind: "brain", proposalId: args.proposalId, title: args.title.slice(0, 900), detail: args.detail.slice(0, 4000),
-    status: "pending", createdAt: Date.now(),
-  });
-  await ask(ctx, id);
-  return id;
-}
-
 // --- Asking the owner ---------------------------------------------------
 
 /** Ask where the request's conversation speaks, and see whether the owner is around to answer it there. */

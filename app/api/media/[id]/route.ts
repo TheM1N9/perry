@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { syncEngine } from "@/server/index";
+import { syncEngine } from "@/server/live";
 import { dashboardKey, query, serveFile } from "../store";
 
 /**

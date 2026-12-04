@@ -220,7 +220,7 @@ export async function nativeImport(scope: string, identity: BrowserIdentity, pro
     if (choices.cookies || choices.passwords) {
       // Only domain metadata reaches the approval gate; credential values and usernames never do.
       let previous: Record<string, unknown> = {};
-      try { previous = JSON.parse(readFileSync(join(profile, "perry-imports.json"), "utf8")); } catch {}
+      try { previous = JSON.parse(readFileSync(join(profile, "perry-imports.json"), "utf8")); } catch { /* first import: nothing before */ }
       const manifest = { ...previous, ...Object.fromEntries([...domains].map(domain => [domain, { importedAt: Date.now(), source: `Chrome · ${source.label}`, inspected: false }])) };
       writeFileSync(join(staged, "perry-imports.json"), JSON.stringify(manifest), { mode: 0o600 }); replacements.push("perry-imports.json");
     }

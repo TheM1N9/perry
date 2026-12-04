@@ -139,7 +139,7 @@ export async function completionResult(ctx: MutationCtx, turn: Doc<"codexTurns">
     if (file.removedAt) continue;
     if (file.storageId && await ctx.storage.getMetadata(file.storageId)) return { text: "Attachments were saved in the source chat. Open that chat to review the deliverables.", available: true };
     if (!file.storageId && file.localPath && await isLocalAttachment(ctx, file)) {
-      try { if (statSync(file.localPath).isFile()) return { text: "Attachments were saved in the source chat. Open that chat to review the deliverables.", available: true }; } catch {}
+      try { if (statSync(file.localPath).isFile()) return { text: "Attachments were saved in the source chat. Open that chat to review the deliverables.", available: true }; } catch { /* the file is gone: not available */ }
     }
   }
   return { text: "This turn recorded attachments that are no longer available. Open its source chat to review before continuing; the work was not replayed.", available: false };

@@ -28,7 +28,7 @@ if (typeof window !== "undefined") {
           duration: 8000,
           action: { label: "Star on GitHub", onClick: () => { window.open("https://github.com/TheM1N9/perry", "_blank", "noopener,noreferrer"); } },
         });
-      } catch {}
+      } catch { /* storage blocked: no star prompt this time */ }
     }
     trackDashboardEvent("Feature used", { operation, kind, success, duration_ms: durationMs });
   };

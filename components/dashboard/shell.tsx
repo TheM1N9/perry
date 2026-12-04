@@ -42,7 +42,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     // this browser's storage is moved to a session the same way, and removed.
     const fromLink = new URLSearchParams(window.location.hash.slice(1)).get("key");
     let stored: string | null = null;
-    try { stored = window.localStorage.getItem(KEY_STORAGE); } catch {}
+    try { stored = window.localStorage.getItem(KEY_STORAGE); } catch { /* storage blocked (a private window, site data off): no old key to move */ }
     const check = async () => {
       try {
         let ok = false;
@@ -56,7 +56,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           const result = ok ? "ok" : await startSession(stored);
           ok ||= result === "ok";
           // Kept only when the server could not say whether it is right; a wrong one is no use either.
-          if (result === "ok" || result === "wrong") { try { window.localStorage.removeItem(KEY_STORAGE); } catch {} }
+          if (result === "ok" || result === "wrong") { try { window.localStorage.removeItem(KEY_STORAGE); } catch { /* storage blocked: nothing was kept there to remove */ } }
         }
         if (!ok) ok = await sessionActive();
         if (!live) return;

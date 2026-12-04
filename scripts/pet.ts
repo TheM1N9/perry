@@ -130,7 +130,7 @@ export function launch(program: string, args: string[] = [], app = PET) {
   // Set, Electron would run as plain Node and never open a window.
   delete env.ELECTRON_RUN_AS_NODE;
   const bundle = program.match(/^(.*\.app)\/Contents\/MacOS\//)?.[1];
-  if (process.platform === "darwin" && bundle && (!args.length || args.includes("--restart"))) {
+  if (process.platform === "darwin" && bundle && (!args.length || args.includes("--restart") || args.includes("--desktop"))) {
     const passed = Object.entries(env).filter(([name, value]) => value !== undefined && (name.startsWith("PERRY_") || name === "DASHBOARD_KEY"));
     // -n: a new one even while another app on this Electron runs; -g: without taking the focus.
     const opening = ["-n", "-g", "-a", bundle, ...passed.flatMap(([name, value]) => ["--env", `${name}=${value}`]), "--args", app, ...args];
@@ -264,7 +264,8 @@ export async function resume() {
  */
 export function changedSince(from: string | undefined): boolean {
   if (!from) return true;
-  return exec(tool("git", ["diff", "--quiet", from, "HEAD", "--", "pet"]), { quiet: true }).code !== 0;
+  // pet/installer only packages him (docs/desktop-install.md): nothing a running pet loads.
+  return exec(tool("git", ["diff", "--quiet", from, "HEAD", "--", "pet", ":!pet/installer"]), { quiet: true }).code !== 0;
 }
 
 /**
@@ -296,7 +297,8 @@ export async function refresh({ restart = false }: { restart?: boolean } = {}) {
 async function reload(): Promise<boolean> {
   if (!installed()) return true;
   const program = await electron();
-  if (program.path) launch(program.path, ["--reload"]);
+  // --new-key: the desktop app leaves a page alone whose session still works (pet/desktop).
+  if (program.path) launch(program.path, ["--reload", "--new-key"]);
   return Boolean(program.path);
 }
 

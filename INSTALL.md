@@ -82,6 +82,7 @@ starts at every login and restarts either one if it crashes. From then on:
 | `perry logs [--no-follow]` | follow runner and dashboard logs until Ctrl+C, or show recent lines once |
 | `perry open` | start Perry if needed and open the unlocked dashboard |
 | `perry stop` / `perry start` | stop it, or start it again |
+| `perry remote [off]` | an https address for your phone and other computers, over Tailscale (see [Reaching Perry from elsewhere](#reaching-perry-from-elsewhere)) |
 | `perry update` | download the latest Perry, install dependencies, rebuild and restart |
 | `perry doctor` | check this machine and your deployment |
 | `perry pair` | a new code to claim Perry on Telegram |
@@ -152,15 +153,32 @@ remember that I drink coffee black
 what do you know about me
 ```
 
-### Coming from a Convex install
+### Updating an install from before October 2026
 
-Perry used to keep its data in a Convex deployment. On an install that still
-names one in `.env.local`, `perry setup` offers to bring it over, and
-`perry migrate` does it any time: it exports the deployment (chats, messages,
-memory, USER.md, tasks, jobs and files, with `npx convex export`) and imports
-it into `~/.perry`, keeping every id. `perry migrate --from <export.zip>`
-imports an export you already have. The deployment is only read; delete it at
-dashboard.convex.dev when you are happy.
+Perry moves its data forward on its own as it starts, but two old moves are no
+longer in it. An install that has not run them takes one stop on the way, on
+commit `431d433`, the last Perry that has them:
+
+- **Last started before 3 October 2026** (before commit `46f3c4f`): memories
+  from before Brain's pages, people's pages and projects' journal days move into
+  Brain when `431d433` starts. Perry still loads and recalls memories that never
+  moved, but Brain only shows them once they have.
+- **Coming from a Convex install** (before 26 September 2026, with a
+  `CONVEX_DEPLOYMENT` in `.env.local`): `perry migrate` on `431d433` exports the
+  deployment (chats, messages, memory, USER.md, tasks, jobs and files) and
+  imports it into `~/.perry`, keeping every id. The deployment is only read;
+  delete it at dashboard.convex.dev when you are happy.
+
+In Perry's folder:
+
+```bash
+perry stop
+git fetch origin && git checkout 431d433
+pnpm install --frozen-lockfile && pnpm build
+perry start          # makes the moves; `perry logs` says what moved and where the backups are
+perry migrate        # only for an install still on Convex
+git checkout main && perry update
+```
 
 ## Changing keys later
 
@@ -438,6 +456,21 @@ Tailscale the traffic is encrypted; on a local network it is plain HTTP, so use
 one you trust. Perry's own runner and desktop pet on this computer always reach
 it at 127.0.0.1.
 
+### Reaching Perry from elsewhere
+
+`perry remote` gives Perry an https address, `https://<computer>.<tailnet>.ts.net`,
+without widening where Perry listens: `tailscale serve` answers on port 443 and
+passes requests to 127.0.0.1. Only devices signed in to your tailnet can open
+it; it never uses Funnel. It needs [Tailscale](https://tailscale.com/download)
+signed in on this computer and your phone, with MagicDNS and HTTPS Certificates
+on in the [admin console](https://login.tailscale.com/admin/dns). On Linux, run
+`sudo tailscale set --operator=$USER` once if it says access is denied.
+`perry status` shows the address, and `perry remote off` removes what Perry set
+and nothing else: an address already in use on port 443 is never replaced.
+
+Runners on other computers must be updated along with Perry: the live change
+stream (`/api/backend/events`) now asks for a key or token.
+
 **Upgrading from an earlier Perry:** an install with no `PERRY_HOST` used to
 listen on every address and now listens on this computer alone. If a phone,
 another computer's runner or pet, or a synced Perry reached it, put
@@ -483,7 +516,6 @@ line again with a new code pairs him again and updates him.
 | `pnpm run service <command>` | The runner as a background service: `install`, `uninstall`, `start`, `stop`, `status`, `logs`. `--dry-run` shows what it would do. |
 | `pnpm run smoke` | The runner's parts on this OS, with no server or engine. CI runs it on all three, along with a `perry setup` that has no one to ask. |
 | `pnpm run pair` | Fresh pairing code, for an expired one or a new chat. |
-| `perry migrate` | Bring chats, memory and files over from a Convex install. |
 | `pnpm run codegen` | After adding or removing a file in `convex/`: its types and the server's list of functions. |
 
 `pnpm run doctor` is the first thing to run when something seems wrong. It

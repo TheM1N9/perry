@@ -234,7 +234,7 @@ async function chooseEngine(): Promise<{ engine: EngineKind; chosen: boolean; li
   // What is chosen already: on the running server, else what an earlier setup left for it.
   const status = await callPerry<{ defaultEngine?: EngineKind }>("installation:status");
   let pending: EngineKind | undefined;
-  try { pending = existsSync(PATHS.engineChoice) ? engineNamed(String(JSON.parse(readFileSync(PATHS.engineChoice, "utf8")).engine ?? "")) : undefined; } catch {}
+  try { pending = existsSync(PATHS.engineChoice) ? engineNamed(String(JSON.parse(readFileSync(PATHS.engineChoice, "utf8")).engine ?? "")) : undefined; } catch { /* unreadable: ask again */ }
   const current = status?.value.defaultEngine ?? pending;
 
   const looking = await spinner("Looking for engines on this computer…");
@@ -417,7 +417,7 @@ async function main() {
   const dashboardKey = env.DASHBOARD_KEY || randomBytes(24).toString("base64url");
   // Keep explicit recovery settings. The backend creates a fresh key in Perry's home on first start.
   const credentialKey = env.PERRY_CREDENTIAL_KEY || process.env.PERRY_CREDENTIAL_KEY;
-  // A Convex install's settings stay until `perry migrate` has brought its data over; these three are gone for good.
+  // A Convex install's settings stay, for an older Perry to bring its data over (INSTALL.md); these three are gone for good.
   const { TELEGRAM_WEBHOOK_SECRET: _webhook, NEXT_PUBLIC_CONVEX_URL: _url, CONVEX_SITE_URL: _site, ...kept } = env;
   writeEnvFile({ ...kept, TELEGRAM_BOT_TOKEN: token, DASHBOARD_KEY: dashboardKey, PERRY_CREDENTIAL_KEY: credentialKey, PERRY_HOST: host });
   ensureHome();

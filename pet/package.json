@@ -6,6 +6,9 @@
   "type": "module",
   "main": "main.js",
   "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "desktop": "electron . --desktop"
+  },
   "dependencies": {
     "@huggingface/transformers": "4.3.0",
     "electron": "44.9.1",

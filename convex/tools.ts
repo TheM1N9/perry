@@ -131,7 +131,7 @@ const remember = createTool({
   description:
     "Write to memory. Call it whenever the owner tells you something about their life (people and who they " +
     "are, dates, plans, work, health, routine, likes, what happened), in the same reply and without being " +
-    "asked; one call per fact. kind=profile for standing preferences and how the owner wants things done, " +
+    "asked, after you have written your answer; one call per fact. kind=profile for standing preferences and how the owner wants things done, " +
     "phrased as directives (About me). kind=core for facts that stay true, decisions and commitments (Things to " +
     "remember, in a section; a fact about someone else goes to their page under People). kind=daily for " +
     "what happened today, plans for the coming days, and anything you are not sure will last (today's journal; in a project, its Journey). Write each as " +
@@ -342,7 +342,7 @@ const react_to_message = createTool({
   description:
     "Add, replace or remove your reaction on a message in this chat: the owner's web, WhatsApp or Telegram chat, or a chat with someone else. " +
     "With someone else, only the message that started this turn can be reacted to, and in a group only one that tagged you; omit messageId there. " +
-    "Required in active owner chats: acknowledge the current message before working or replying, then update the same reaction as progress and the actual outcome change. Match the message's tone; never signal success before work succeeds. " +
+    "In owner chats Perry itself marks the current message 👀 as you start and ✅ when your reply succeeds; never call this just for that. Use it when a reaction says more: one that fits the message's tone, a reaction that is the whole answer, or an outcome other than done (waiting for the owner, unable to finish). Never signal success before work succeeds. " +
     "Choose any emoji the app supports; these are not fixed status categories. Reuse the same message id to change progress. " +
     "If a successful reaction is the whole response, finish with exactly NO_REPLY. A failed reaction still needs a useful reply.",
   inputSchema: z.object({
@@ -1522,8 +1522,8 @@ const status_report = createTool({
 
 const start_task = createTool({
   description:
-    "Open a task for a job with more than a couple of steps, so the owner can " +
-    "watch progress without reading the whole conversation. Call set_plan " +
+    "Open a task for real multi-step work that takes minutes, so the owner can " +
+    "watch progress without reading the whole conversation; an ordinary reply, even with a lookup or a few saves, needs none. Call set_plan " +
     "right after, and finish_task when you are done. Returns the task id.",
   inputSchema: z.object({
     title: z.string().min(1).max(160),

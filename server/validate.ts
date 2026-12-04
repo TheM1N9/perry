@@ -56,7 +56,7 @@ function check(value: unknown, validator: Validator, path: string, tableOf: (id:
     }
     case "union": {
       for (const member of validator.members ?? []) {
-        try { check(value, member, path, tableOf); return; } catch {}
+        try { check(value, member, path, tableOf); return; } catch { /* not this member: try the next */ }
       }
       fail("one of the allowed values");
       return;

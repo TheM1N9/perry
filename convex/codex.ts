@@ -3,7 +3,7 @@ import { thisDevice } from "./lib/sync";
 import { queueProgress, queueText } from "./whatsapp";
 import { createHash, randomBytes } from "node:crypto";
 import { ArgumentError } from "../server/validate";
-import { REACTION_ONLY } from "./reactions";
+import { ACK, DONE, REACTION_ONLY } from "./reactions";
 import { discardPending } from "./phoneInbox";
 import { deleteStream, snapshotStream, streamBody, streamState } from "./lib/turn-stream";
 import { turnErrorCode, turnErrorDetail, turnErrorText } from "../lib/turn-errors";
@@ -200,6 +200,29 @@ export const preparation = internalQuery({
     const id = ctx.db.normalizeId("codexTurns", args.id);
     const turn = id ? await ctx.db.get(id) : null;
     return turn?.preparing && turn.status === "queued" ? turn : null;
+  },
+});
+
+/** Preparation still at work, such as on a long voice note (recovery.sweep). */
+export const preparingAlive = internalMutation({
+  args: { id: v.id("codexTurns") },
+  handler: async (ctx, args) => {
+    const turn = await ctx.db.get(args.id);
+    if (turn?.preparing && turn.status === "queued") await ctx.db.patch(turn._id, { lastHeartbeatAt: Date.now() });
+    return null;
+  },
+});
+
+/** The message as preparation has made it so far: what was heard in its voice note, shown while it waits. */
+export const notePreparing = internalMutation({
+  args: { id: v.string(), prompt: v.string() },
+  handler: async (ctx, args) => {
+    const id = ctx.db.normalizeId("codexTurns", args.id);
+    const turn = id ? await ctx.db.get(id) : null;
+    if (!turn?.preparing || turn.status !== "queued") return null;
+    await ctx.db.patch(turn._id, { prompt: args.prompt });
+    await ctx.db.patch(turn.runId, { prompt: args.prompt.slice(0, 2000) });
+    return null;
   },
 });
 
@@ -650,8 +673,11 @@ export const claimTurn = mutation({
     const resumeCursor = resumeOf(conversation, engine)?.cursor;
     const mcpGrant = randomBytes(32).toString("hex");
     await ctx.db.patch(job._id, { status: "running", startedAt: now, lastHeartbeatAt: now, unresponsiveAt: undefined, sessionCursor: resumeCursor, mcpGrantHash: createHash("sha256").update(mcpGrant).digest("hex") });
-    if (!job.hidden && !job.reactionEvent && !job.checkpoint && !job.flush && !job.guest && !job.webReaction) {
-      await ctx.runMutation(internal.reactions.reactWeb, { turnId: job._id, emoji: "👀" });
+    // Perry acknowledges the owner's message itself, so the engine spends no step on it; settled as the turn ends (finalizeTurn).
+    if (!job.hidden && !job.reactionEvent && !job.checkpoint && !job.flush && !job.guest && !job.preparation && !job.webReaction
+      && !await ctx.runMutation(internal.reactions.reactWeb, { turnId: job._id, emoji: ACK })
+      && !conversation.contactId && !conversation.jobId && !conversation.taskId) {
+      await ctx.scheduler.runAfter(0, internal.reactions.react, { turnId: job._id, emoji: ACK });
     }
     const prompt = job.prompt.replace(ATTACHMENTS_MARKER, "");
     return {
@@ -1144,9 +1170,12 @@ export const finishTurn = mutation({
     // The memories the reply relied on, named on its last line: kept, and the line taken off.
     // A turn that broke off (the runner restarting) keeps what it had streamed, as recovery.sweep does.
     const interrupted = Boolean(cleanError || args.stopped) && !args.response?.trim();
-    const retained = interrupted ? progress?.trim() ? progress : await previousResponse(ctx, job) ?? args.response : args.response;
-    const cited = citedMemories(retained);
     const conversation = await ctx.db.get(job.conversationId);
+    let retained = interrupted ? progress?.trim() ? progress : await previousResponse(ctx, job) ?? args.response : args.response;
+    // Answer first, then the saves (assistant.ts): an engine that ends on its saves with nothing, or NO_REPLY, already answered.
+    if (!cleanError && !args.stopped && !job.checkpoint && !job.flush && job.kind !== "compact" && !job.guest && !job.reactionEvent && !conversation?.contactId
+      && (!retained?.trim() || retained.trim() === REACTION_ONLY)) retained = await answerBeforeBookkeeping(ctx, job.runId) ?? retained;
+    const cited = citedMemories(retained);
     const reactionOnly = !cleanError && !args.stopped && !mediaKey && !conversation?.jobId && !conversation?.taskId
       && !job.flush && !job.checkpoint && job.kind !== "compact"
       && cited.text?.trim() === REACTION_ONLY;
@@ -1169,6 +1198,8 @@ export const finishTurn = mutation({
       ...(kept.length ? { memoryIds: kept } : {}),
       response: cited.text?.slice(0, 100_000),
       ...(reactionOnly ? { reactionOnly: true } : {}),
+      // Perry's own acknowledgement, unless the engine reacted otherwise: done when the turn succeeded, gone when not.
+      ...(job.webReaction === ACK ? { webReaction: error || args.stopped ? undefined : DONE } : {}),
       error: error?.slice(0, 2000),
       errorCode,
       model: args.model,
@@ -1360,6 +1391,22 @@ async function deliverToTelegram(
       await sendMessage(token, chatId, `Could not send ${file.fileName}.`);
     });
   }
+}
+
+/** Perry's own steps: saving, reacting, tracking, and finding those tools. Nothing the owner asked for is done by them. */
+const BOOKKEEPING = new Set(["remember", "forget", "brain_write", "react_to_message", "start_task", "set_plan", "finish_task", "ToolSearch"]);
+
+/** The text the turn's own loop wrote last, when only bookkeeping steps came after it: the answer the saves followed. */
+async function answerBeforeBookkeeping(ctx: Pick<QueryCtx, "db">, runId: Id<"runs">): Promise<string | undefined> {
+  const spans = (await ctx.db.query("runSpans").withIndex("by_run", (q) => q.eq("runId", runId)).collect())
+    .filter((span) => !span.agent).sort((a, b) => a.startedAt - b.startedAt);
+  for (const span of spans.reverse()) {
+    if (span.kind === "reasoning" || span.kind === "plan") continue;
+    if (span.kind !== "commentary") { if (BOOKKEEPING.has(span.name)) continue; return undefined; }
+    const text = span.output?.trim();
+    if (text && !text.startsWith(REACTION_ONLY)) return text;
+  }
+  return undefined;
 }
 
 /** A continuation that failed silently still has the earlier attempt's progress. */
@@ -1591,7 +1638,16 @@ export const finalizeTurn = internalAction({
           : []),
       ],
     }).then(() => done("savedAt"));
+    // Perry's own acknowledgement on the phone (claimTurn), unless the engine reacted otherwise: done, or gone when the turn failed.
+    const settle = async () => {
+      if (conversation.channel === "web" || conversation.contactId || conversation.jobId || conversation.taskId || job.hidden) return;
+      const result = await ctx.runAction(internal.reactions.react, { turnId: args.id, emoji: job.error || job.stopped ? "" : DONE, settle: true })
+        .catch((error: unknown) => ({ status: "failed", error: String(error) }));
+      // Failed is also what an acknowledgement the engine replaced says; only a thrown error is worth a line.
+      if (result.status === "failed" && result.error && !result.error.startsWith("No matching message")) console.error(`Could not settle the acknowledgement: ${result.error}`);
+    };
     if (job.reactionOnly) {
+      await settle();
       if (conversation.channel === "telegram" && job.telegramMessageId) {
         const token: string | null = await ctx.runQuery(internal.secrets.get, { name: "TELEGRAM_BOT_TOKEN" });
         await deleteMessage(token, conversation.externalId, job.telegramMessageId);
@@ -1640,6 +1696,7 @@ export const finalizeTurn = internalAction({
         : reply || (files.length ? "" : "No reply came back.");
       await ctx.runMutation(internal.whatsapp.queueTurn, { turnId: args.id, to: conversation.externalId, text: answer, files: files.map(file => ({ fileName: file.fileName, contentType: file.contentType, delivery: file.delivery, ...(file.storageId ? { storageId: file.storageId } : {}), ...(file.localPath ? { localPath: file.localPath } : {}) })) });
     }
+    await settle();
     await ctx.runMutation(internal.codex.markFinalized, args);
     return null;
   }),

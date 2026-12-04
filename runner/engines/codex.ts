@@ -82,20 +82,20 @@ export function toItem(item: TurnItem, phase: "started" | "completed"): EngineIt
       return {
         ...base,
         type: "command_execution",
-        title: item.command,
+        title: item.command ?? "",
         status: item.status === "completed" && typeof item.exitCode === "number" && item.exitCode !== 0 ? "failed" : status(item.status),
         input: `$ ${item.command}\ncwd: ${item.cwd}`,
         output: phase === "started" ? undefined
           : `${item.exitCode === null || item.exitCode === undefined ? "" : `exit ${item.exitCode}\n`}${item.aggregatedOutput ?? ""}`,
       };
     case "fileChange": {
-      const changes: Array<{ path: string; kind: { type: string; move_path?: string | null }; diff: string }> = item.changes ?? [];
+      const changes = item.changes ?? [];
       return {
         ...base,
         type: "file_change",
         title: changes.map((change) => change.path).join(", ") || "file change",
         status: status(item.status),
-        input: changes.map((change) => `${change.kind.move_path ? `move to ${change.kind.move_path}` : change.kind.type} ${change.path}`).join("\n"),
+        input: changes.map((change) => `${change.kind?.move_path ? `move to ${change.kind.move_path}` : change.kind?.type} ${change.path}`).join("\n"),
         output: changes.some((change) => change.diff) ? changes.map((change) => change.diff).join("\n") : undefined,
       };
     }
@@ -103,16 +103,16 @@ export function toItem(item: TurnItem, phase: "started" | "completed"): EngineIt
       return {
         ...base,
         type: "mcp_tool_call",
-        title: item.server === ASSISTANT_MCP ? item.tool : `${item.server}.${item.tool}`,
+        title: item.server === ASSISTANT_MCP ? item.tool ?? "" : `${item.server}.${item.tool}`,
         status: status(item.status),
         input: json(item.arguments),
-        output: item.error?.message ? String(item.error.message) : json(item.result?.content),
+        output: item.error?.message ? String(item.error.message) : json(item.result && typeof item.result === "object" && "content" in item.result ? item.result.content : undefined),
       };
     case "dynamicToolCall":
       return {
         ...base,
         type: "dynamic_tool_call",
-        title: item.namespace ? `${item.namespace}.${item.tool}` : item.tool,
+        title: item.namespace ? `${item.namespace}.${item.tool}` : item.tool ?? "",
         status: item.success === false ? "failed" : status(item.status),
         input: json(item.arguments),
         output: json(item.contentItems),
@@ -398,7 +398,8 @@ export class CodexEngine implements Engine {
   private async answer(app: CodexAppServer, request: RpcMessage) {
     const method = request.method ?? "";
     const params = request.params ?? {};
-    if (this.quickThreads.has(params.threadId)) {
+    const threadId = params.threadId ?? "";
+    if (this.quickThreads.has(threadId)) {
       // The reviewer and chat names only answer; they never get to act or ask.
       app.rejectRequest(request.id, "This turn only answers.");
       return;
@@ -408,11 +409,11 @@ export class CodexEngine implements Engine {
       app.respond(request.id, { action: "accept", content: {}, _meta: null });
       return;
     }
-    const tracked = this.turns.get(params.threadId);
+    const tracked = this.turns.get(threadId);
     const turn = tracked && !tracked.interrupted && (!tracked.turnId || !params.turnId || tracked.turnId === params.turnId) ? tracked : undefined;
     if (method === "item/tool/requestUserInput") {
-      if (!turn?.sink.onQuestions || params.questions?.some((question: { isSecret?: boolean }) => question.isSecret)) { app.rejectRequest(request.id, "This turn cannot collect that input. Use the supported sign-in flow for secrets."); return; }
-      const answers = await turn.sink.onQuestions(String(params.itemId ?? request.id), (params.questions ?? []).map((question: { id: string; header: string; question: string; options?: Array<{ label: string; description: string }> }) => ({ ...question, options: question.options ?? [] })));
+      if (!turn?.sink.onQuestions || params.questions?.some((question) => question.isSecret)) { app.rejectRequest(request.id, "This turn cannot collect that input. Use the supported sign-in flow for secrets."); return; }
+      const answers = await turn.sink.onQuestions(String(params.itemId ?? request.id), (params.questions ?? []).map((question) => ({ ...question, options: question.options ?? [] })));
       app.respond(request.id, { answers: Object.fromEntries(Object.entries(answers ?? {}).map(([id, answers]) => [id, { answers }])) });
       return;
     }
@@ -457,7 +458,7 @@ export class CodexEngine implements Engine {
       };
       // A grant belongs only to the still-running turn; never keep it for a session.
       reply = (option) => {
-        const active = turn && !turn.interrupted && this.turns.get(params.threadId) === turn && (!turn.turnId || !params.turnId || turn.turnId === params.turnId);
+        const active = turn && !turn.interrupted && this.turns.get(threadId) === turn && (!turn.turnId || !params.turnId || turn.turnId === params.turnId);
         app.respond(request.id, { permissions: active && option === "turn"
           ? { ...(params.permissions?.network ? { network: params.permissions.network } : {}), ...(params.permissions?.fileSystem ? { fileSystem: params.permissions.fileSystem } : {}) }
           : {}, scope: "turn" });
@@ -481,7 +482,7 @@ export class CodexEngine implements Engine {
         raw: params,
       };
       reply = (option) => {
-        const active = turn && !turn.interrupted && this.turns.get(params.threadId) === turn && (!turn.turnId || !params.turnId || turn.turnId === params.turnId);
+        const active = turn && !turn.interrupted && this.turns.get(threadId) === turn && (!turn.turnId || !params.turnId || turn.turnId === params.turnId);
         const action = !tracked ? "decline" : !active ? "cancel" : option === "accept" ? "accept" : "decline";
         app.respond(request.id, { action, content: action === "accept" ? {} : null, _meta: null });
       };
