@@ -32,7 +32,8 @@ export function hasModel(model: string): boolean {
   try {
     const files = readdirSync(join(dir, "onnx"));
     return existsSync(join(dir, "config.json")) && existsSync(join(dir, "tokenizer.json"))
-      && files.some((name) => name.startsWith("encoder_model_quantized.onnx")) && files.some((name) => name.startsWith("decoder_model_merged_quantized.onnx"));
+      // Exactly these (or their weights beside them): a download still running leaves "….onnx.tmp.…" files.
+      && files.some((name) => /^encoder_model_quantized\.onnx(_data(_\d+)?)?$/.test(name)) && files.some((name) => /^decoder_model_merged_quantized\.onnx(_data(_\d+)?)?$/.test(name));
   } catch { return false; /* no folder: not downloaded */ }
 }
 

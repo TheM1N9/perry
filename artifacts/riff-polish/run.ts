@@ -65,7 +65,8 @@ try {
   app.start("server");
   await until(() => fetch(`${BASE}/api/backend/http/health`).then((r) => r.ok, () => false), "production server", 120);
   app.start("runner");
-  await until(async () => (await app.computers()).some((c) => c.online && c.engines.some((e) => e.kind === "grok" && e.signedIn && e.models.length > 0)), "runner online with Grok's models", 120);
+  await until(async () => (await app.computers()).some((c) => c.online && c.engines.some((e) => e.kind === "grok" && e.signedIn)), "runner online with Grok", 120);
+  await until(async () => (await call<{ models: Array<{ engine: string }> }>("models:options", { key: KEY })).models.some((model) => model.engine === "grok"), "Grok's models", 120);
 
   // The other computer: a second runner row whose engines are signed in, as it last reported them.
   const runner = rows("runners")[0];
@@ -289,13 +290,15 @@ try {
         return !sawProgress && existsSync(join(models, "onnx-community", "whisper-tiny", "onnx")) && !(await one.page<boolean>(`Boolean(document.querySelector('[data-riff-model-download], [data-riff-model-progress]'))`));
       }, "the speech model downloaded", 300);
       const files = readdirSync(join(models, "onnx-community", "whisper-tiny", "onnx"));
+      // Ready only once the files are whole, not while they are still arriving.
+      assert.ok(files.length >= 2 && files.every((name) => !name.includes(".tmp")), `ready with ${files}`);
       return { sawProgress, files };
     });
 
     await step("dictationWritesTheWordsAsYouTalk", async () => {
-      const started = Date.now();
       await altM();
       await until(async () => (await phase()) === "listening", "listening", 20);
+      const started = Date.now();
       let whileListening = false;
       let sawTranscribing = false;
       let firstWordsMs = 0;
@@ -311,6 +314,8 @@ try {
       await until(async () => (await app.messagesOf(doc.liveChatId)).some((message) => message.role === "user" && /New speech:[\s\S]*country/i.test(message.text)), "the words sent into the document's editing session", 60);
       const sent = (await app.messagesOf(doc.liveChatId)).filter((message) => message.role === "user").map((message) => message.text.split("New speech:\n")[1] ?? "").join(" ");
       assert.ok(whileListening, "the first words appeared only after listening stopped");
+      // "And so my fellow Americans" ends 2.5 s into the recording: written down a few seconds later, not at the end.
+      assert.ok(firstWordsMs < 8_000, `the first words took ${firstWordsMs} ms`);
       return { firstWordsMs, whileListening, sawTranscribing, sent: sent.trim().slice(0, 200) };
     });
 

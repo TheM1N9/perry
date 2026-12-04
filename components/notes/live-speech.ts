@@ -37,12 +37,13 @@ const QUIET_MS = 8_000;
 /** RMS above the room's own noise by this much, and above FLOOR, is speech. */
 const FLOOR = 0.008;
 const OVER_NOISE = 2.5;
+const PEAK_SHARE = 0.12;
 const SAMPLE_RATE = 16_000;
 /** Failed pieces kept to try again: about 10 minutes of speech at most, let go of after half an hour. */
 const KEEP_FAILED = 40;
 const KEEP_FAILED_MS = 30 * 60_000;
 
-type Piece = { recorder: MediaRecorder; chunks: Blob[]; startedAt: number; speech: boolean };
+type Piece = { recorder: MediaRecorder; chunks: Blob[]; startedAt: number; speech: boolean; peak: number };
 type Session = {
   stream: MediaStream; context: AudioContext; analyser: AnalyserNode; timer: number;
   piece: Piece | null; closed: boolean; cancelled: boolean;
@@ -186,7 +187,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
 
   const record = (stream: MediaStream): Piece => {
     const recorder = new MediaRecorder(stream);
-    const piece: Piece = { recorder, chunks: [], startedAt: performance.now(), speech: false };
+    const piece: Piece = { recorder, chunks: [], startedAt: performance.now(), speech: false, peak: 0 };
     recorder.ondataavailable = (event) => { if (event.data.size) piece.chunks.push(event.data); };
     recorder.onerror = () => {
       const current = session.current;
@@ -214,11 +215,14 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     current.analyser.getFloatTimeDomainData(wave);
     const level = rms(wave);
     const now = performance.now();
-    const speaking = level > Math.max(FLOOR, current.noise * OVER_NOISE);
+    const piece = current.piece;
+    // Speech is well above the room's noise, and once a phrase has begun, a fair share of how loud it got: a
+    // room's hum (or a microphone's own gain lifting it between words) is not taken for more words.
+    const speaking = level > Math.max(FLOOR, current.noise * OVER_NOISE, piece.peak * PEAK_SHARE);
+    piece.peak = Math.max(piece.peak, level);
     // The room's noise follows the quiet moments, slowly, so a fan or a hum is not taken for speech.
     if (!speaking) current.noise = current.noise * 0.95 + level * 0.05;
     if (meter?.current) meter.current.style.transform = `scale(${1 + Math.min(0.35, level * 6)})`;
-    const piece = current.piece;
     const age = now - piece.startedAt;
     if (speaking) { current.lastVoice = now; piece.speech = true; }
     const paused = now - current.lastVoice;
@@ -282,7 +286,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       if (status.state === "downloading") watchDownload();
       if (status.state !== "ready") return;
       // As voice.tsx does (from OpenWhispr): the browser's filters blur words, and Whisper copes with a room.
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
       if (request.cancelled || !mounted.current) { for (const track of stream.getTracks()) track.stop(); return; }
       const analyser = context.createAnalyser();
       analyser.fftSize = 1024;
