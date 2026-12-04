@@ -65,6 +65,11 @@ try {
     connected = await chromium.connectOverCDP(`http://127.0.0.1:${browser.port}`);
     page = connected.contexts()[0].pages().find((item: any) => item.url().startsWith(BASE));
     assert.ok(page);
+    // Each page load opens the change stream, and 250 ms after it opens the page asks every query again
+    // (client/backend.ts connect). An injected failure is answered once the stream is open, so that refresh
+    // meets the failed read waiting to retry and is not counted as a second retry on a slow runner.
+    let streamOpened: Promise<unknown> = Promise.resolve();
+    page.on("request", (request: any) => { if (request.url().endsWith("/api/backend/events")) streamOpened = request.response().catch(() => null); });
     const pendingResponses = new Set<Promise<void>>();
     const responseReadFailures: Array<{ path: string; error: string }> = [];
     await page.route("**/api/backend/call", async (route: any) => {
@@ -72,6 +77,9 @@ try {
       requests.push({ path, ...(injected ? { fault: injected.status } : {}) });
       if (injected?.remaining !== undefined) injected.remaining--;
       if (injected) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([streamOpened, new Promise(done => { timer = setTimeout(done, 5_000); })]);
+        clearTimeout(timer);
         await beforeFaultResponse?.();
         const headers = {
           ...(injected.retryAfter ? { "retry-after": injected.retryAfter } : {}),
