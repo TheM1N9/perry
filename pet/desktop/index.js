@@ -17,8 +17,8 @@ import { alertTracker, needsYouCount, routes } from "./alerts.js";
 import { watchPerry } from "./live.js";
 import { opensAtLogin, setOpenAtLogin } from "./login.js";
 import { reports } from "./report.js";
-import { call, checkoutOf, desktopState, healthy, launcherFile, locate, moveTo, pair, perryCommand, resolveConnection, runPerry, startPerry, unencrypted, unpair } from "./server.js";
-import { mainWindow, SCREEN_FILE } from "./window.js";
+import { call, checkoutOf, desktopState, healthy, launcherFile, locate, moveTo, pair, perryCommand, resolveConnection, runPerry, serverVersion, startPerry, unencrypted, unpair } from "./server.js";
+import { frameOptions, mainWindow, SCREEN_FILE } from "./window.js";
 
 /** The most notifications kept clickable; the oldest is taken down for a newer one. */
 const NOTIFICATIONS_KEPT = 20;
@@ -115,7 +115,7 @@ export function createDesktop(host) {
   async function load(route) {
     wantedRoute = route;
     const ask = ++loads;
-    const window = win?.window();
+    let window = win?.window();
     if (!window) return;
     // What the pairing screen was told while the window was closed (why this computer was unpaired, the address
     // it had) still shows when the window opens.
@@ -124,6 +124,14 @@ export function createDesktop(host) {
     if (ask !== loads || window.isDestroyed()) return;
     if (found.state === "ok" && found.base !== connection.base) return moved(found.base);
     if (found.state !== "ok") return showScreen(found.state, found.reason ? { error: found.reason } : {});
+    // No title bar of its own when this Perry's dashboard makes room for the window's buttons (an older one does
+    // not). Window-only, its menu is in the title bar, which keeps it.
+    const own = hasTray !== false && (await serverVersion(fetch, connection.base))?.desktopFrame === 1;
+    if (ask !== loads || window.isDestroyed()) return;
+    const before = window;
+    window = win.frame(own);
+    // Made again: the window-only menu goes on the new one.
+    if (window !== before && hasTray === false) setWindowMenu();
     // The key goes in the fragment, which no server sees: the dashboard trades it for a session (or, on an
     // older Perry, keeps it as `perry open` has it do) and takes it out of the address. A link to a part of a
     // page keeps its anchor once the window is signed in.
@@ -681,7 +689,7 @@ export function createDesktop(host) {
     /** For the end-to-end check (artifacts/desktop-app): what the tray offers and what is up, as the owner would see them. */
     inspect: () => ({
       menu: menuItems, notifications, window: () => win?.window(), tray: () => tray, hasTray: () => hasTray,
-      status: () => status, screen: () => screenState, connection: () => ({ mode: connection.mode, base: connection.base }),
+      status: () => status, screen: () => screenState, connection: () => ({ mode: connection.mode, base: connection.base }), frameOptions,
       reports: () => shown?.windows() ?? new Map(), chore: () => chore?.what ?? null,
     }),
   };

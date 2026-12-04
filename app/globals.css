@@ -170,6 +170,76 @@
 .dark [data-kanban-column="queued"] { --board-accent: var(--color-violet-300); }
 .dark [data-kanban-column="blocked"] { --board-accent: var(--color-slate-300); }
 
+/*
+ * In the desktop app, whose window then draws no title bar (pet/desktop/window.js, `desktopFrame` in
+ * app/api/version): its preload marks <html data-desktop="mac|windows|linux">, so in a browser none of this
+ * applies. The page's top is where the window is dragged from (`-webkit-app-region`), its buttons excepted, and
+ * the top bars keep clear of the window's own buttons: macOS's traffic lights at the top left (hidden in full
+ * screen), and the caption buttons Windows and Linux draw over the top right (the Window Controls Overlay).
+ */
+html[data-desktop] {
+  /* The top bars' height (TopBar in components/dashboard/common.tsx), which window.js centres the buttons in. */
+  --desktop-bar: 3rem;
+}
+html[data-desktop="mac"]:not([data-desktop-fullscreen]) {
+  /* The traffic lights end 70 points in, at any zoom (the preload sets --desktop-zoom). */
+  --desktop-lights: calc(78px / var(--desktop-zoom, 1));
+  --desktop-lights-row: var(--desktop-bar);
+}
+html:is([data-desktop="windows"], [data-desktop="linux"]) {
+  --desktop-controls: calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px));
+}
+/* Wherever the page has no bar there (the unlock page, the welcome, a blank page loading), the window is dragged by its top. */
+html[data-desktop] body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: -1;
+  height: var(--desktop-bar);
+  -webkit-app-region: drag;
+}
+html[data-desktop] [data-desktop-bar] {
+  -webkit-app-region: drag;
+}
+html[data-desktop] [data-desktop-bar] :is(a, button, input, select, textarea, label, summary, [role="button"], [role="link"], [role="tab"], [tabindex="0"]),
+html[data-desktop] :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"], [data-slot="tooltip-content"], [data-sonner-toaster]) {
+  -webkit-app-region: no-drag;
+}
+/* What a top bar in the main area keeps clear of, beside the sidebar: all of the traffic lights on a narrow window
+   (the sidebar is a sheet), none beside the open sidebar, and what they reach past its icons when folded. */
+html[data-desktop] [data-slot="sidebar-inset"] {
+  --desktop-inset-left: var(--desktop-lights, 0px);
+  --desktop-inset-right: var(--desktop-controls, 0px);
+}
+@media (width >= 48rem) {
+  html[data-desktop] [data-slot="sidebar"][data-state="expanded"]:not([data-peek]) ~ [data-slot="sidebar-inset"] {
+    --desktop-inset-left: 0px;
+  }
+  html[data-desktop] [data-slot="sidebar"]:is([data-state="collapsed"], [data-peek]) ~ [data-slot="sidebar-inset"] {
+    --desktop-inset-left: max(0px, var(--desktop-lights, 0px) - var(--sidebar-width-icon));
+  }
+}
+/* On macOS the sidebar's top row holds the traffic lights, the name beside them; folded to icons, above them. */
+html[data-desktop="mac"] [data-desktop-bar="sidebar"] {
+  min-height: var(--desktop-bar);
+  justify-content: center;
+  padding-block: 0;
+  padding-left: max(0.5rem, var(--desktop-lights, 0px));
+}
+html[data-desktop="mac"] [data-desktop-bar="sidebar"] [data-sidebar="menu-button"] {
+  height: 2.25rem;
+  padding-block: 0;
+}
+html[data-desktop="mac"] [data-collapsible="icon"] [data-desktop-bar="sidebar"] {
+  padding-top: calc(var(--desktop-lights-row, 0px) + 0.5rem);
+  padding-left: 0.5rem;
+}
+/* Toasts come in below the caption buttons. */
+html:is([data-desktop="windows"], [data-desktop="linux"]) [data-sonner-toaster] {
+  --offset-top: calc(var(--desktop-bar) + 0.5rem) !important;
+  --mobile-offset-top: calc(var(--desktop-bar) + 0.5rem) !important;
+}
+
 [data-column-heading] { color: var(--board-accent); }
 [data-column-count] {
   color: var(--board-accent);
