@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { dashboardVersion } from "../lib/dashboard-version";
-import { asPet, Refused } from "./devices";
+import { asDevice, Refused } from "./devices";
 import { backend } from "./index";
 import { ArgumentError, NotFound } from "./runtime";
 import { AuthenticationError } from "../convex/lib/auth";
@@ -25,9 +25,9 @@ export async function runCall(request: Request, options: { internal: boolean }) 
     }
     if (!body || typeof body.path !== "string" || body.path.length > 200) return Response.json({ error: "Name the function to call as path." }, { status: 400 });
     try {
-      // The dashboard's session cookie stands in for the key it never holds (server/session.ts); a desktop pet on
-      // another computer, with its own key, gets only what its page does (server/devices.ts).
-      const args = await asPet(body.path, withSessionKey(request, body.args ?? {}));
+      // The dashboard's session cookie stands in for the key it never holds (server/session.ts); a paired device, with
+      // its own key or its own session, gets only what its kind may call (server/devices.ts).
+      const args = await asDevice(body.path, withSessionKey(request, body.args ?? {}));
       const result = await backend().call(body.path, args, options);
       return Response.json({ value: result.value ?? null, ...(result.reads ? { reads: result.reads } : {}), ...(result.writes ? { writes: result.writes } : {}) });
     } catch (error) {

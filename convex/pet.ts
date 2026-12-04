@@ -7,8 +7,9 @@ import { HOME } from "../runner/home";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { action, internalMutation, mutation, query, type ActionCtx, type QueryCtx } from "./_generated/server";
+import { forgetDevice, takePairingCode } from "./devices";
 import { assertDashboardKey } from "./lib/auth";
-import { hashOf, listensOnNetwork, PET_KEY_PREFIX, reachableAddresses } from "./lib/devices";
+import { hashOf, listensOnNetwork, newCode, newKey, PAIRING_MISSES, PAIRING_MS, perryPort, PET_KEY_PREFIX, reachableAddresses } from "./lib/devices";
 import { presenceOf } from "./todos";
 import { sync } from "./lib/sync";
 import { ArgumentError } from "../server/validate";
@@ -241,11 +242,12 @@ export const askToOpen = mutation({
   },
 });
 
-/** The latest ask, for the dashboard's tabs to watch. */
+/** The latest ask, for the dashboard's tabs to watch: the owner's own, never a phone's or another computer's dashboard view (`device`). */
 export const openRequest = query({
-  args: { key: v.string() },
+  args: { key: v.string(), device: v.optional(v.id("petDevices")) },
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
+    if (args.device) return null;
     const row = await ctx.db.query("petOpen").first();
     return row ? { request: row.request, path: row.path, claimed: row.claimedAt !== undefined } : null;
   },
@@ -265,31 +267,6 @@ export const claimOpen = mutation({
 });
 
 // --- On the owner's other computers ------------------------------------------
-
-/** How long a pairing code works once made: time to walk over to the other computer and paste it. */
-const PAIRING_MS = 10 * 60_000;
-/** Wrong codes tried while one is open, before it is closed: guessing one of 30^8 codes this many times goes nowhere. */
-const PAIRING_MISSES = 10;
-/** A code's letters: no 0 and O, 1, I and L, or U, so it reads out and types without doubt. */
-const CODE_LETTERS = "ABCDEFGHJKMNPQRSTVWXYZ23456789";
-const CODE_LENGTH = 8;
-
-function newCode(): string {
-  let code = "";
-  while (code.length < CODE_LENGTH) {
-    // 240 is the largest multiple of 30 under 256, so every letter is as likely as the next.
-    for (const byte of crypto.getRandomValues(new Uint8Array(16))) if (byte < 240 && code.length < CODE_LENGTH) code += CODE_LETTERS[byte % 30];
-  }
-  return code;
-}
-
-/** As typed: any case, with or without its dash or spaces. */
-const plainCode = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
-
-function newKey(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return PET_KEY_PREFIX + btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
 
 export type PetDeviceView = {
   /** None for the pet on Perry's own computer. */
@@ -332,7 +309,8 @@ export const devices = query({
       const row = presence.find((pet) => (pet.device ?? null) === id);
       return { seenAt: row?.seenAt, running: Boolean(row && now - row.seenAt < PET_GONE_MS), current: Boolean(current && (current.device ?? null) === id) };
     };
-    const paired = await ctx.db.query("petDevices").order("desc").collect();
+    // Phones and desktop apps are listed in Settings → Devices (devices.ts); here, the pets.
+    const paired = (await ctx.db.query("petDevices").order("desc").collect()).filter((device) => (device.kind ?? "pet") === "pet");
     const pairing = await ctx.db.query("petPairing").first();
     const loopbackOnly = !listensOnNetwork();
     // Synced, this computer's own pet is a pet device of its own (server/devices.ts), and each other synced
@@ -345,7 +323,7 @@ export const devices = query({
       ],
       pairing: pairing && pairing.expiresAt > now && pairing.misses < PAIRING_MISSES ? { expiresAt: pairing.expiresAt } : null,
       addresses: loopbackOnly ? [] : reachableAddresses(),
-      port: Number(process.env.PERRY_PORT ?? process.env.PORT ?? 7377),
+      port: perryPort(),
       loopbackOnly,
       presence: await presenceOf(ctx, now),
     };
@@ -390,16 +368,12 @@ export const redeem = mutation({
   args: { code: v.string(), name: v.string(), platform: v.optional(v.string()) },
   returns: v.union(v.object({ key: v.string(), device: v.id("petDevices"), name: v.string() }), v.object({ error: v.string() })),
   handler: async (ctx, args) => {
-    const pairing = await ctx.db.query("petPairing").first();
-    const open = pairing && pairing.expiresAt > Date.now() && pairing.misses < PAIRING_MISSES ? pairing : null;
-    if (!open || open.codeHash !== await hashOf(plainCode(args.code))) {
-      if (open) await ctx.db.patch(open._id, { misses: open.misses + 1 });
+    if (await takePairingCode(ctx, args.code) !== true) {
       return { error: "That pairing code is wrong, already used, or expired. Make a new one in Perry's Settings → Desktop pet." };
     }
-    await ctx.db.delete(open._id);
-    const key = newKey();
+    const key = newKey(PET_KEY_PREFIX);
     const name = args.name.trim().slice(0, 80) || "Another computer";
-    const device = await ctx.db.insert("petDevices", { name, platform: args.platform?.slice(0, 40), keyHash: await hashOf(key), pairedAt: Date.now() });
+    const device = await ctx.db.insert("petDevices", { name, kind: "pet", platform: args.platform?.slice(0, 40), keyHash: await hashOf(key), pairedAt: Date.now() });
     return { key, device, name };
   },
 });
@@ -414,11 +388,7 @@ export const removeDevice = mutation({
     if (!device) return null;
     // Once this computer no longer syncs, another computer's pet is an ordinary leftover, removed like any other.
     if (device.host && sync()) throw new ArgumentError("That is the pet of a computer you sync with. Remove that computer in Settings → Computers instead.");
-    await ctx.db.delete(args.id);
-    for (const row of await ctx.db.query("petPresence").collect()) if (row.device === args.id) await ctx.db.delete(row._id);
-    for (const row of await ctx.db.query("screenLooks").withIndex("by_status", (q) => q.eq("status", "asked")).collect()) {
-      if (row.device === args.id) await ctx.db.patch(row._id, { status: "failed", error: "That computer was removed from Perry." });
-    }
+    await forgetDevice(ctx, args.id, "That computer was removed from Perry.");
     return null;
   },
 });
