@@ -119,7 +119,8 @@ function runOne(replay: Replay): Promise<{ ok: boolean; seconds: number; why?: s
   return new Promise((resolve) => {
     const child = spawn(replay.run === "bun" ? "bun" : "node", args, {
       stdio: "inherit",
-      env: { ...process.env, ...(replay.e2eDir ? { PERRY_E2E_DIR: temp } : {}), ...(replay.outEnv ? { PERRY_E2E_OUTPUT: out } : {}) },
+      // No replay needs the sentence model; without this, memory search would download it (scripts/no-sentence-model.mjs).
+      env: { PERRY_EMBED_WORKER: join(process.cwd(), "scripts/no-sentence-model.mjs"), ...process.env, ...(replay.e2eDir ? { PERRY_E2E_DIR: temp } : {}), ...(replay.outEnv ? { PERRY_E2E_OUTPUT: out } : {}) },
     });
     const limit = setTimeout(() => { child.kill(); }, (replay.minutes ?? 6) * 60_000);
     child.on("error", (error) => { clearTimeout(limit); resolve({ ok: false, seconds: (Date.now() - started) / 1000, why: String(error) }); });

@@ -21,6 +21,7 @@ Failure inventory, written before the journey:
 - An escaped route ID throws during a second decode instead of showing the destination's empty state.
 - A read-only contact chat asks for owner-only data, or an unrelated chat detail failure replaces a healthy transcript and composer.
 - An old tab receiving an incompatible request error after a server build changes offers to retry the same obsolete request.
+- A refresh the page makes for another reason lands in the middle of a recovery and is counted as a second retry: the change stream's refresh of every query 250 ms after it opens (the fixture answers an injected failure only once the stream is open), or a mutation that wrote nothing, such as the unchanged timezone sent on every load, asking again for every query still loading (it now refreshes nothing).
 
 The chat-history recovery scenario opens only a newly created synthetic chat.
 Its normal read receipt and the browser timezone are the only accepted browser
