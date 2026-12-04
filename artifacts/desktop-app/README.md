@@ -11,7 +11,8 @@ Linux only. It needs `Xvfb`, `dbus-daemon`, `gdbus`, Python's `gi`, and the
 pet's packages (`pnpm install --dir pet --frozen-lockfile`). It never uses your
 display, session bus, `~/.perry` or `.env.local` (it refuses to run in a
 checkout that has one, and writes a throwaway one). The installed app is
-`pet/` copied away from the checkout, not a built package.
+`pet/` copied away from the checkout and started at the installer's entry, not
+a built package.
 
 ```bash
 pnpm build

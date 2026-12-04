@@ -579,7 +579,10 @@ try {
     // As installed: pet/ alone in a resources folder, nowhere near a checkout, and opened as from an app launcher,
     // with no PERRY_HOME or PERRY_PORT. HOME is this check's own, so Perry's folder is <HOME>/.perry.
     const appDir = join(room, "installed", "resources", "app");
-    cpSync(join(REPO, "pet"), appDir, { recursive: true, filter: (source) => !source.endsWith("node_modules") && !source.endsWith(".ts") });
+    cpSync(join(REPO, "pet"), appDir, { recursive: true, filter: (source) => !source.endsWith("node_modules") && !source.endsWith(".ts") && source !== join(REPO, "pet", "installer") });
+    // The installed app starts at the installer's entry (pet/installer/build.mjs copies it in as packaged.js).
+    cpSync(join(REPO, "pet", "installer", "entry.js"), join(appDir, "packaged.js"));
+    writeFileSync(join(appDir, "package.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(appDir, "package.json"), "utf8")), main: "packaged.js" }));
     symlinkSync(join(REPO, "pet", "node_modules"), join(appDir, "node_modules"));
     const home = join(dirs.home, ".perry");
     const installed = () => launch([], { PERRY_HOME: undefined, PERRY_PORT: undefined }, appDir);

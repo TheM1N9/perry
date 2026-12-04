@@ -87,10 +87,14 @@ On Linux, a tray icon on GNOME needs the AppIndicator extension.
 
 ## Connecting it
 
-The app finds a Perry the way the pet does: a computer already paired for the
-pet (`~/.perry/pet.json`), or `PERRY_URL` and `DASHBOARD_KEY` in its
-environment, otherwise `http://127.0.0.1:7377`. An installed app does not read a
-checkout's `.env.local`, which `perry pet` does.
+**On Perry's own computer** there is nothing to enter. The app reads the
+dashboard key from the checkout `perry setup` set up, which the `perry` command
+in `~/.perry/bin` names. It only reads it.
+
+**On another computer** it asks to pair: on Perry's computer open Settings →
+Devices → **Pair a phone or computer**, then enter the address and code it
+shows. Perry's computer has to be reachable from the other one (Tailscale or
+the same network). Removing the device there signs the app out.
 
 ## Build it yourself
 
