@@ -12,6 +12,7 @@
  *   perry status    whether it is running, and where the dashboard is
  *   perry logs      follow service logs (--no-follow shows recent lines once)
  *   perry open      start Perry if needed and open the unlocked dashboard
+ *   perry remote    an https address for your phone, over Tailscale (scripts/remote.ts)
  *   perry update    pull the latest Perry, install, rebuild, restart
  *   perry doctor    check this machine and Perry's server
  *   perry pair      a new pairing code for Telegram
@@ -142,7 +143,7 @@ export function readEnvFile(): Record<string, string> {
  * desktop pet or synced Perry, reach it over the local network or Tailscale,
  * each with its own key. `perry setup` asks once which it should be.
  */
-const HOST = process.env.PERRY_HOST?.trim() || readEnvFile().PERRY_HOST?.trim() || "127.0.0.1";
+export const HOST = process.env.PERRY_HOST?.trim() || readEnvFile().PERRY_HOST?.trim() || "127.0.0.1";
 const onNetwork = () => listensOnNetwork(HOST);
 
 const dashboardUrl = (host = "localhost") => `http://${host}:${PORT}`;
@@ -850,6 +851,8 @@ async function status() {
     sayWhere(`dashboard`);
     warnOnNetwork();
   } else say(`  dashboard  ${yellow(`not answering on ${dashboardUrl()}`)}`);
+  const away = (await import("./remote")).remoteLine();
+  if (away) say(`  remote     ${away}`);
   const config = readRunnerConfig();
   say(`  computer   ${config.token ? `${config.name ?? hostname()}${dim(`, working in ${config.dir ?? "?"}`)}` : yellow("not connected")}`);
   say(dim(`  logs       ${servicePlan(ctx).logs ? "perry logs" : ctx.logFile}\n`));
@@ -1018,7 +1021,7 @@ async function update() {
 }
 
 const HELP = `
-  ${bold("perry")} setup | start | stop | status | logs [--no-follow] | open | update | doctor | pair | pet | notify | worker | run | uninstall
+  ${bold("perry")} setup | start | stop | status | logs [--no-follow] | open | remote [off] | update | doctor | pair | pet | notify | worker | run | uninstall
 
   ${bold("setup")}      set Perry up (or check it), start it in the background, open the dashboard;
              ${bold("--engine")} codex|claude|grok|antigravity picks the default engine without asking;
@@ -1028,6 +1031,7 @@ const HELP = `
   ${bold("status")}     whether it is running, and where
   ${bold("logs")}       follow service logs until Ctrl+C; --no-follow shows recent lines once
   ${bold("open")}       start Perry if needed and open the unlocked dashboard
+  ${bold("remote")}     an https address for your phone and other computers, over Tailscale; ${bold("remote off")} takes it away
   ${bold("update")}     pull the latest Perry, install, rebuild, restart
   ${bold("notify")}     --name <worker> --result <file> [--ask <text>] [--chat <id>] [--event <id>] [--token <token>]
   ${bold("worker")}     register --name <worker> --result <file> [--chat <id>] [--ask <text>]; returns a final-step notify command
@@ -1047,6 +1051,7 @@ async function main() {
     case "status": return status();
     case "logs": return process.exit(exec(bunScript("service.ts", ["logs", ...rest])).code);
     case "open": return process.exit((await open()) ? 0 : 1);
+    case "remote": return process.exit((await (await import("./remote")).remote(rest)) ? 0 : 1);
     case "update": return update();
     case "notify": return process.exit((await (await import("./notify")).notify(rest, readEnvFile())) ? 0 : 1);
     case "worker": {

@@ -47,7 +47,9 @@ export async function transcribe(modelsDir, samples, progress, options = {}) {
   const whisper = await load(modelsDir, progress, options.model ?? MODEL);
   listening = null;
   const language = options.language ?? LANGUAGE;
-  const { text } = await whisper(samples, { ...(language === "auto" ? {} : { language }), task: "transcribe" });
+  // Whisper hears 30 seconds at a time: anything longer, such as a voice note, goes in overlapping pieces.
+  const long = samples.length > 30 * 16_000 ? { chunk_length_s: 30, stride_length_s: 5 } : {};
+  const { text } = await whisper(samples, { ...long, ...(language === "auto" ? {} : { language }), task: "transcribe" });
   // Whisper names silence and noise rather than leaving them out.
   return text.replace(/\[(BLANK_AUDIO|MUSIC|NOISE|SILENCE)\]|\((silence|music|noise)\)/gi, "").trim();
 }
