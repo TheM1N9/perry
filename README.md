@@ -125,6 +125,7 @@ See [merged pull requests](https://github.com/TheM1N9/perry/pulls?q=is%3Apr+is%3
 | --- | --- |
 | `perry open` | Start Perry if needed and open the unlocked dashboard. |
 | `perry status` | Check whether Perry is running. |
+| `perry remote` | An https address for your phone and other computers, over Tailscale. `perry remote off` removes it. |
 | `perry logs` | Follow service logs until Ctrl+C. Use `--no-follow` for recent lines only. |
 | `perry doctor` | Check setup and find problems. |
 | `perry update` | Update and restart Perry through the supported updater. |

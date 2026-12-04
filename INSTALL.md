@@ -82,6 +82,7 @@ starts at every login and restarts either one if it crashes. From then on:
 | `perry logs [--no-follow]` | follow runner and dashboard logs until Ctrl+C, or show recent lines once |
 | `perry open` | start Perry if needed and open the unlocked dashboard |
 | `perry stop` / `perry start` | stop it, or start it again |
+| `perry remote [off]` | an https address for your phone and other computers, over Tailscale (see [Reaching Perry from elsewhere](#reaching-perry-from-elsewhere)) |
 | `perry update` | download the latest Perry, install dependencies, rebuild and restart |
 | `perry doctor` | check this machine and your deployment |
 | `perry pair` | a new code to claim Perry on Telegram |
@@ -437,6 +438,21 @@ addresses to use. `PERRY_HOST=127.0.0.1` keeps it to this computer again. Over
 Tailscale the traffic is encrypted; on a local network it is plain HTTP, so use
 one you trust. Perry's own runner and desktop pet on this computer always reach
 it at 127.0.0.1.
+
+### Reaching Perry from elsewhere
+
+`perry remote` gives Perry an https address, `https://<computer>.<tailnet>.ts.net`,
+without widening where Perry listens: `tailscale serve` answers on port 443 and
+passes requests to 127.0.0.1. Only devices signed in to your tailnet can open
+it; it never uses Funnel. It needs [Tailscale](https://tailscale.com/download)
+signed in on this computer and your phone, with MagicDNS and HTTPS Certificates
+on in the [admin console](https://login.tailscale.com/admin/dns). On Linux, run
+`sudo tailscale set --operator=$USER` once if it says access is denied.
+`perry status` shows the address, and `perry remote off` removes what Perry set
+and nothing else: an address already in use on port 443 is never replaced.
+
+Runners on other computers must be updated along with Perry: the live change
+stream (`/api/backend/events`) now asks for a key or token.
 
 **Upgrading from an earlier Perry:** an install with no `PERRY_HOST` used to
 listen on every address and now listens on this computer alone. If a phone,

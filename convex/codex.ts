@@ -203,6 +203,29 @@ export const preparation = internalQuery({
   },
 });
 
+/** Preparation still at work, such as on a long voice note (recovery.sweep). */
+export const preparingAlive = internalMutation({
+  args: { id: v.id("codexTurns") },
+  handler: async (ctx, args) => {
+    const turn = await ctx.db.get(args.id);
+    if (turn?.preparing && turn.status === "queued") await ctx.db.patch(turn._id, { lastHeartbeatAt: Date.now() });
+    return null;
+  },
+});
+
+/** The message as preparation has made it so far: what was heard in its voice note, shown while it waits. */
+export const notePreparing = internalMutation({
+  args: { id: v.string(), prompt: v.string() },
+  handler: async (ctx, args) => {
+    const id = ctx.db.normalizeId("codexTurns", args.id);
+    const turn = id ? await ctx.db.get(id) : null;
+    if (!turn?.preparing || turn.status !== "queued") return null;
+    await ctx.db.patch(turn._id, { prompt: args.prompt });
+    await ctx.db.patch(turn.runId, { prompt: args.prompt.slice(0, 2000) });
+    return null;
+  },
+});
+
 /** A late preparation failure cannot overwrite Stop, Remove, or a completed handoff. */
 export const failPreparation = internalMutation({
   args: { id: v.string(), error: v.string(), errorCode: v.optional(vTurnErrorCode) },
