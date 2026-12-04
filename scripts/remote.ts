@@ -12,7 +12,7 @@
  * yourself is shown, and left alone by `off`.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NETWORK_ACCESS_HINT } from "../convex/lib/devices";
 import { HOME } from "../runner/home";
@@ -58,6 +58,18 @@ function json<T>(args: string[], timeout?: number): { value?: T; output: string 
     catch { return { output: ran.output }; }
   }
   return { output: ran.output };
+}
+
+/** Note what Perry set, all at once: a write that fails part way leaves the earlier note as it was. */
+function save(remote: Remote): void {
+  const temporary = `${RECORD}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temporary, JSON.stringify(remote, null, 2) + "\n", { mode: 0o600 });
+    renameSync(temporary, RECORD);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
 }
 
 function record(): Remote | null {
@@ -138,7 +150,7 @@ async function on(): Promise<boolean> {
     // Noted before Tailscale is changed, so perry remote off can always take it away again; if it can't be noted, nothing is changed.
     const saved = { url, host, target: target() } satisfies Remote;
     try {
-      writeFileSync(RECORD, JSON.stringify(saved, null, 2) + "\n", { mode: 0o600 });
+      save(saved);
     } catch (error) {
       return without(`Perry could not note the address in ${RECORD}, so nothing was changed.`, dim(error instanceof Error ? error.message : String(error)));
     }
@@ -146,7 +158,7 @@ async function on(): Promise<boolean> {
     const set = tailscale(["serve", "--bg", "--https=443", target()], 30_000)!;
     if (!set.ok) {
       // Back to what was noted before: an earlier address of Perry's, or none.
-      if (ours) writeFileSync(RECORD, JSON.stringify(ours, null, 2) + "\n", { mode: 0o600 });
+      if (ours) save(ours);
       else rmSync(RECORD, { force: true });
       return without(set.timedOut ? "Tailscale is waiting for you to allow this. Follow what it says below, then run perry remote again." : "Tailscale would not set up the address.",
         `${dim(set.output)}${process.platform === "linux" && /access denied|permission/i.test(set.output) ? `\n  To let your user do this: ${bold("sudo tailscale set --operator=$USER")}` : ""}`);
