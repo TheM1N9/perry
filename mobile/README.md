@@ -31,6 +31,45 @@ app says so.
 Pairing by QR code, which gives a phone a key of its own, is not built yet.
 Do not put the dashboard key on a phone you use day to day.
 
+## Needs you and notifications
+
+The Needs you tab answers approvals (allow once, decline, always allow) and
+questions, and adds and ticks off to-dos, through the dashboard's own calls.
+
+Push needs a phone paired with a key of its own (not the dashboard key) and a
+Perry with `push:register`. The app asks for permission only when you press
+"Turn on notifications" on Needs you or in Settings, registers on every
+connection, and unregisters when you unpair. Approve and Deny on a
+notification open the app, which sends the answer once Perry is connected.
+
+An approval notification uses the category `perry_approval` with the actions
+`approve` and `deny`, and `data` `{kind, chatId?, approvalId?, questionId?,
+todoId?, meetingId?}` (`src/push/payload.ts`, `convex/notify.ts`). Links:
+`perry://approval/<id>` and `perry://chat/<id>`.
+
+| Where the app runs | Push |
+|---|---|
+| Expo Go on Android | None: Expo removed it in SDK 53. The app says so. |
+| Expo Go on iPhone | The library allows it with a warning, given a project id. Not tried on a device. |
+| Development build, Android | Needs a project id and Firebase (FCM). |
+| Development build, iPhone | Needs a project id and a paid Apple Developer account. |
+
+Expo Go also cannot open `perry://` links; a development build can.
+
+For a push token:
+
+1. `pnpm --dir mobile dlx eas-cli init` once, signed in to Expo: it writes
+   `extra.eas.projectId` into `app.json`.
+2. Android: add the Firebase `google-services.json` as `android.googleServicesFile`
+   and give EAS the FCM service account key
+   ([Expo's guide](https://docs.expo.dev/push-notifications/fcm-credentials/)).
+3. iPhone with a paid account: EAS or Xcode creates the push key.
+
+**iPhone without a paid Apple account:** Xcode refuses to sign an app that asks
+for push. Before building, change `"expo-notifications"` in `app.json` to
+`["expo-notifications", { "enableRemoteNotifications": false }]`. The app then
+says in Settings that notifications are off and why; everything else works.
+
 ## Checks
 
 ```bash
@@ -44,12 +83,15 @@ pnpm --dir mobile export    # bundles for iOS and Android
 |---|---|
 | `src/app/` | The screens (Expo Router): pairing, then the four tabs |
 | `src/perry/` | `usePerry()`, the connection, where the key is kept |
+| `src/needs-you/` | Approvals, questions and to-dos |
+| `src/push/` | Registering for push, taps and notification buttons |
 | `src/ui/` | The shared building blocks |
 | `src/theme.ts` | Colours, fonts, radius and spacing from the dashboard |
 | `metro.config.js` | Lets the app import `../client` and `../convex/_generated` |
 
-`src/perry/store.web.ts` keeps the key in `localStorage` so the app can be
-checked in a browser. The web target is not shipped.
+`src/perry/store.web.ts` keeps the key in `localStorage`, and
+`src/push/device.web.ts` stands in for the phone's notifications, so the app can
+be checked in a browser. The web target is not shipped.
 
 In a development or store build (not Expo Go), `app.json` allows plain HTTP on
 the local network: `NSAllowsLocalNetworking` on iOS, cleartext traffic on
