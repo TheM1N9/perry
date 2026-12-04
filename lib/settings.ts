@@ -12,6 +12,7 @@ export const SETTINGS_GROUPS = [
     { slug: "devices", label: "Devices" },
   ] },
   { label: "Preferences", sections: [
+    { slug: "chats", label: "Chats" },
     { slug: "notifications", label: "Notifications" },
     { slug: "desktop-pet", label: "Desktop pet" },
   ] },

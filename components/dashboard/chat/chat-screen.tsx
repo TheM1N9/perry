@@ -64,6 +64,7 @@ import { useChatScroll } from "./use-chat-scroll";
 import { ChatPanel, ChatPanelToggle, useChatPanel } from "./panel/chat-panel";
 import { ChatAnnouncer } from "../chat-announcer";
 import { citedMessage, SelectionCite } from "./citations";
+import { SettleButton, SettledNotice } from "../settle";
 
 const messageKey = (message: ChatMessage) => message.id;
 const workKey = (work: Turn) => work.runId;
@@ -893,6 +894,7 @@ export function ChatScreen() {
 
       <TopBar actions={<>
         {(!selectedId || ownerChatReady) && <ChatPanelToggle panel={panel} />}
+        {selectedId && summary && !summary.isAgent && <SettleButton chat={summary} />}
         {selectedId && summary ? (
         <ChatMenu
           pinned={summary.pinned}
@@ -930,6 +932,7 @@ export function ChatScreen() {
       <div ref={scroller} onScroll={onScroll} className={cn("relative min-h-0", selectedId ? "flex-1 overflow-y-auto" : "shrink-0")} id="content" tabIndex={-1}>
         <div className={cn("mx-auto flex w-full max-w-3xl flex-col px-4 sm:px-6", selectedId && "min-h-full")}>
           {detailsUnavailable && <p className="mt-4 text-sm text-muted-foreground" role="status">Some chat details are temporarily unavailable.</p>}
+          {selectedId && summary && <SettledNotice chat={summary} />}
           {selectedId && here.length > 0 && <Alert variant="quiet" className="mt-4" role="status">
             <AlertTitle>{here.length} {here.length === 1 ? "action needs" : "actions need"} your review</AlertTitle>
             <AlertDescription>Check the requested changes before allowing them.</AlertDescription>

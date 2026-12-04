@@ -6,6 +6,7 @@ import { useTheme } from "next-themes";
 import {
   BlocksIcon, BrainIcon, CheckCircle2Icon, GaugeIcon, LayoutDashboardIcon, LibraryIcon, LockIcon, HeadphonesIcon, FilePenLineIcon,
   LifeBuoyIcon, MoreHorizontalIcon, PencilIcon, PinIcon, PinOffIcon, PowerIcon, PowerOffIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunMoonIcon, Trash2Icon,
+  RotateCcwIcon, TimerOffIcon, TimerIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FocusEvent } from "react";
 import { useAction, useConvex, useMutation, useQuery } from "@/client/react";
@@ -46,6 +47,7 @@ import { PlatypusArt } from "./platypus-art";
 import { MoveToProject, NewProjectDialog, ProjectFolders } from "./projects";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { deletesIn, deletesInShort, SettledChats, settlesByItself, useSettle, whyNotSettle } from "./settle";
 
 /** How many chats show before "Show all", so a long history stays scannable. */
 const CHAT_PAGE = 25;
@@ -194,8 +196,11 @@ function ChatGroups() {
   const row = (chat: ChatSummary) => (
     <ChatRow key={chat.id} chat={chat} onRename={() => setRenaming(chat)} onDelete={() => setRemoving(chat)} onNewProject={() => setCreating({ chat: chat.id })} />
   );
+  // Settled chats fold into their own section, out of the folders and the list (settle.tsx).
+  const open = useMemo(() => all?.filter((chat) => chat.settledAt === undefined), [all]);
+  const settled = useMemo(() => all?.filter((chat) => chat.settledAt !== undefined) ?? [], [all]);
   // A project's chats are in its folder, not in the list.
-  const chats = useMemo(() => all?.filter((chat) => !chat.projectId), [all]);
+  const chats = useMemo(() => open?.filter((chat) => !chat.projectId), [open]);
 
   // One plain list, newest first, with the pinned ones on top; a pin marks them, not a heading.
   const { pinned, shown } = useMemo(() => {
@@ -214,11 +219,11 @@ function ChatGroups() {
   }
   return (
     <>
-      <ProjectFolders chats={all} row={row} onNewProject={() => setCreating({})} />
+      <ProjectFolders chats={open} row={row} onNewProject={() => setCreating({})} />
       {/* Headed like Projects above, so the chats outside a project don't read as part of the last one. */}
       <SidebarGroup className="group-data-[collapsible=icon]:hidden">
         <SidebarGroupLabel>Chats</SidebarGroupLabel>
-        {!chats.length && <p className="px-2 py-1 text-sm text-muted-foreground">No chats yet.</p>}
+        {!chats.length && <p className="px-2 py-1 text-sm text-muted-foreground">{settled.length ? "All settled. Start a new chat, or open one from Settled below." : "No chats yet."}</p>}
         {pinned.length > 0 && <SidebarMenu aria-label="Pinned">{pinned.map(row)}</SidebarMenu>}
         {chats.length > 0 && <SidebarMenu aria-label="Chats">{shown.map(row)}</SidebarMenu>}
       </SidebarGroup>
@@ -229,6 +234,7 @@ function ChatGroups() {
           </Button>
         </div>
       )}
+      <SettledChats chats={settled} row={row} />
       <RenameDialog chat={renaming} onClose={() => setRenaming(null)} />
       <DeleteDialog chat={removing} onClose={() => setRemoving(null)} />
       <NewProjectDialog open={creating !== null} chat={creating?.chat} onClose={() => setCreating(null)} />
@@ -255,7 +261,10 @@ function ChatRow({ chat, onRename, onDelete, onNewProject }: { chat: ChatSummary
   const pin = () => void setPinned({ key: dashboardKey, id: chat.id, pinned: !chat.pinned })
     .catch((cause) => toast.error(`Couldn't ${chat.pinned ? "unpin" : "pin"} it: ${errorText(cause)}`));
 
-  const said = statusLabel(chat.status, chat.unseen && !active);
+  const { settle, unsettle, keepOpen } = useSettle();
+  const settled = chat.settledAt !== undefined;
+  const cannotSettle = settled ? null : whyNotSettle(chat);
+  const said = statusLabel(chat.status, chat.unseen && !active) || (chat.deletesAt !== undefined ? deletesIn(chat.deletesAt) : "");
   const row = (
     <SidebarMenuButton render={<Link href={`/chat/${chat.id}`} onPointerEnter={warm} onPointerLeave={cancel} onFocus={warm} onBlur={cancel} />} isActive={active}
       className={cn(chat.unseen && !active && "font-semibold")}
@@ -265,6 +274,7 @@ function ChatRow({ chat, onRename, onDelete, onNewProject }: { chat: ChatSummary
       <span className={cn("min-w-0 flex-1 truncate", chat.naming && "shimmer motion-reduce:shimmer-none")} aria-busy={chat.naming || undefined}>{chat.title}</span>
       {/* Beside the menu, including while the row is hovered; the title truncates first. */}
       <StatusIndicator status={chat.status} unseen={chat.unseen && !active} since={chat.workingSince} tip={false} />
+      {chat.deletesAt !== undefined && <span className="shrink-0 text-xs text-muted-foreground tabular-nums" aria-label={deletesIn(chat.deletesAt)}>{deletesInShort(chat.deletesAt)}</span>}
     </SidebarMenuButton>
   );
 
@@ -283,6 +293,12 @@ function ChatRow({ chat, onRename, onDelete, onNewProject }: { chat: ChatSummary
         <DropdownMenuContent side="right" align="start" className="w-44">
           <DropdownMenuItem onClick={pin}>{chat.pinned ? <PinOffIcon /> : <PinIcon />}{chat.pinned ? "Unpin" : "Pin"}</DropdownMenuItem>
           <DropdownMenuItem onClick={onRename}><PencilIcon />Rename</DropdownMenuItem>
+          {settled
+            ? <DropdownMenuItem onClick={() => void unsettle(chat)}><RotateCcwIcon />Unsettle</DropdownMenuItem>
+            : <DropdownMenuItem disabled={Boolean(cannotSettle)} title={cannotSettle ?? undefined} onClick={() => void settle(chat)}><CheckCircle2Icon />Settle</DropdownMenuItem>}
+          {settlesByItself(chat) && !settled && (
+            <DropdownMenuItem onClick={() => keepOpen(chat)}>{chat.autoSettleOff ? <TimerIcon /> : <TimerOffIcon />}{chat.autoSettleOff ? "Allow auto-settle" : "Don't auto-settle"}</DropdownMenuItem>
+          )}
           {/* A Telegram or WhatsApp chat goes on as long as the app is paired; its messages are already on the phone. */}
           {chat.channel === "web" && <>
             <MoveToProject chat={chat} onNewProject={onNewProject} />
