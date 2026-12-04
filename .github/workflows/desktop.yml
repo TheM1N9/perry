@@ -47,7 +47,8 @@ jobs:
       - run: pnpm install --dir pet/installer --frozen-lockfile
       - run: pnpm --dir pet/installer run dist
       # Each packaged app's own program loads its native libraries (the Intel one under Rosetta on an Apple Silicon runner).
-      - run: pnpm --dir pet/installer run smoke
+      # uiohook-napi needs a display to load on Linux, which the runner gets from Xvfb.
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}pnpm --dir pet/installer run smoke
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 14

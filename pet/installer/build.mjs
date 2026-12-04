@@ -176,5 +176,6 @@ const [system, targets] = platform === "darwin" ? [Platform.MAC, ["dmg"]]
 rmSync(join(DIST, "out"), { recursive: true, force: true });
 for (const arch of archs) {
   const projectDir = stage(arch);
-  await build({ projectDir, config, targets: system.createTarget(targets, Arch[arch]), publish: "never" });
+  // A copy each time: electron-builder rewrites the config it is given, which broke the second Mac build.
+  await build({ projectDir, config: structuredClone(config), targets: system.createTarget(targets, Arch[arch]), publish: "never" });
 }
