@@ -32,10 +32,11 @@ import { Textarea } from "@/components/ui/textarea";
 import Link from "next/link";
 import { TimePicker } from "@/components/ui/time-picker";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { ACCESS_ICONS } from "../chat/composer";
+import { ACCESS_ICONS } from "../access-icons";
 import { PetControl } from "../pet-control";
-import { MeetingSettings } from "./meetings";
+import { MeetingSettings } from "./meeting-settings";
 import { PetDevices } from "../pet-devices";
+import { Devices } from "../devices";
 import { Shortcuts } from "../shortcuts";
 import { Updates } from "../updates";
 import { Activity } from "./activity";
@@ -59,6 +60,7 @@ const SECTIONS: Record<SettingsSection, () => ReactNode> = {
   engines: () => <><UsageMoved /><DefaultEngine /><Engines /></>,
   usage: () => <Usage />,
   computers: () => <><SyncDevices /><Computers /></>,
+  devices: () => <Devices />,
   access: () => <><NewChatAccess /><ApprovalRules /><RecentRequests /></>,
   notifications: () => <><Manners /><AwayChannel /></>,
   telegram: () => <Telegram />,

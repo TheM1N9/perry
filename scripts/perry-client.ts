@@ -35,7 +35,7 @@ export class Perry {
    * runner. That is how the short-lived test runner in the e2e checks is used.
    */
   constructor(readonly key: string, url: string, private readonly runnerToken?: string) {
-    this.convex = new BackendClient(url);
+    this.convex = new BackendClient(url, { key });
   }
 
   static fromEnv(runnerToken?: string): Perry {

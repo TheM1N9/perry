@@ -1,16 +1,40 @@
-import { backend, dashboardShutdownSignal } from "@/server/index";
+import { backend, dashboardShutdownSignal } from "@/server/live";
+import { authorizeDeviceKey } from "@/server/devices";
 import { requestOriginAllowed } from "@/server/request-limits";
+import { deviceSessionToken, ownerKey } from "@/server/session";
+
+/**
+ * Whether a request may follow the change stream, which tells when things happen
+ * even though it carries no data: the owner (the dashboard's session cookie, or
+ * the dashboard key), a paired device's dashboard session, or, as
+ * `Authorization: Bearer`, a paired device's own key (a pet, phone or desktop
+ * app: server/devices.ts) or a connected runner's token.
+ */
+async function mayWatch(request: Request): Promise<boolean> {
+  if (ownerKey(request)) return true;
+  const session = deviceSessionToken(request);
+  if (session && await authorizeDeviceKey(session)) return true;
+  const key = request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
+  if (!key) return false;
+  const device = await authorizeDeviceKey(key);
+  // A device's key decides alone: a removed device's (null) is not tried as a runner's token.
+  if (device !== undefined) return Boolean(device);
+  return Boolean((await backend().runQuery("runner:tokenValid", { token: key }, { internal: true })).value);
+}
 
 /**
  * Server-sent events: which tables each committed change wrote, so the
  * dashboard and the runner re-run the queries that read them. Carries table
- * names only, never data.
+ * names only, never data, and only to who mayWatch lets in.
  */
 export async function GET(request: Request) {
   if (!requestOriginAllowed(request)) return new Response("Foreign browser origin.", { status: 403 });
   if (request.signal.aborted) return new Response(null, { status: 499 });
   const shutdown = dashboardShutdownSignal();
   if (shutdown?.aborted) return new Response(null, { status: 503 });
+  // Before the stream limit, so a stranger can't hold any of its places.
+  if (!await mayWatch(request)) return new Response("Sign in to follow Perry's changes.", { status: 401, headers: { "cache-control": "no-store" } });
+  if (request.signal.aborted) return new Response(null, { status: 499 });
   const signal = shutdown ? AbortSignal.any([request.signal, shutdown]) : request.signal;
   const runtime = backend();
   const limit = 32;
@@ -33,7 +57,11 @@ export async function GET(request: Request) {
       const abort = () => { cleanup(); try { controller.close(); } catch {} };
       runtime.events.on("change", onChange);
       // A comment every 15 seconds keeps proxies and the browser from closing an idle stream.
-      const keepAlive = setInterval(() => send(": keep-alive\n\n"), 15_000);
+      // Each time, who opened it is looked at again, so a removed device or revoked token loses it.
+      const keepAlive = setInterval(() => {
+        send(": keep-alive\n\n");
+        void mayWatch(request).then((allowed) => { if (!allowed) abort(); }, () => abort());
+      }, 15_000);
       cleanup = () => {
         if (closed) return;
         closed = true;

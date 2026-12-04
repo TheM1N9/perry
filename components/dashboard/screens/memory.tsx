@@ -25,7 +25,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Markdown } from "../chat/markdown";
+import { LazyMarkdown } from "../chat/lazy-markdown";
 import { SaveStatus, useAutosave, type SaveState } from "../autosave";
 import { ActionButton, EmptyState, List, ListSkeleton, RelativeTime, Section, TextTip } from "../common";
 
@@ -377,7 +377,7 @@ export function AboutVersions() {
                   </CollapsibleTrigger>
                   <p className="mt-0.5 pl-5 text-xs text-muted-foreground">{BY[version.by]} · <RelativeTime at={version.createdAt} /></p>
                   <CollapsibleContent>
-                    <ScrollArea className="mt-2 ml-1.5 border-l-2" viewportClassName="max-h-80"><div className="py-1 pr-4 pl-4 text-sm"><Markdown text={version.text ?? ""} /></div></ScrollArea>
+                    <ScrollArea className="mt-2 ml-1.5 border-l-2" viewportClassName="max-h-80"><div className="py-1 pr-4 pl-4 text-sm"><LazyMarkdown text={version.text ?? ""} /></div></ScrollArea>
                   </CollapsibleContent>
                 </Collapsible>
                 {index > 0 && restoreButton(version.id, "About me")}

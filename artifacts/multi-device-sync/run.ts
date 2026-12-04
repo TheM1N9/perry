@@ -191,7 +191,7 @@ try {
   await step("liveViewsReRunOnTheOtherComputersChanges", async () => {
     // The dashboard's change stream on the desk reports a table the laptop wrote.
     const controller = new AbortController();
-    const response = await fetch(`${A.BASE}/api/backend/events`, { signal: controller.signal });
+    const response = await fetch(`${A.BASE}/api/backend/events`, { signal: controller.signal, headers: { authorization: `Bearer ${A.KEY}` } });
     const reader = response.body!.getReader();
     let seen = "";
     const reading = (async () => { for (;;) { const { value, done } = await reader.read(); if (done) return; seen += Buffer.from(value).toString(); if (seen.includes("\"todos\"")) return; } })();
