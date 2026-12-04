@@ -918,7 +918,7 @@ export function ChatScreen() {
         </>}
         {chat && (summary?.isAgent ? <ProviderIcon engine={summary.engine ?? chat.engine} aria-hidden /> : <ChannelIcon channel={chat.channel} />)}
         <h1 className={cn("min-w-0 truncate text-sm font-medium", summary?.naming && "shimmer motion-reduce:shimmer-none")} aria-busy={summary?.naming || undefined}>{title}</h1>
-        {summary && <StatusIndicator status={summary.status} />}
+        {summary && <StatusIndicator status={summary.status} since={summary.workingSince} className="shrink-0" />}
         {parent && !summary?.isAgent && (
           <Link href={`/chat/${parent.id}`} className="hidden min-w-0 items-center gap-1 truncate text-xs text-muted-foreground hover:text-foreground sm:flex">
             <GitBranchIcon className="size-3 shrink-0" />from {parent.title}

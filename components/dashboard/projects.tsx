@@ -96,8 +96,11 @@ function Folder({ project, chats, row, onRename, onDelete }: {
   return (
     <Collapsible open={open} onOpenChange={setOpen} render={<SidebarMenuItem />}>
       <CollapsibleTrigger render={<SidebarMenuButton className="group-has-data-[sidebar=menu-action]/menu-item:pr-14" isActive={pathname === `/projects/${project.id}`} aria-label={`${project.name}, a project${label ? `, ${label}` : ""}`} />}>
-        <StatusIndicator status={status} unseen={unseen} fallback={open ? <FolderOpenIcon /> : <FolderIcon />} />
-        <span>{project.name}</span>
+        {open ? <FolderOpenIcon /> : <FolderIcon />}
+        <span className="min-w-0 flex-1 truncate">{project.name}</span>
+        {/* Closed, it says what its chats are doing, in the chats' column; open, each chat says it. Its menu covers it on hover. */}
+        {!open && <StatusIndicator status={status} unseen={unseen} tip={false}
+          className="-mr-6 transition-opacity group-hover/menu-item:opacity-0 group-has-focus-visible/menu-item:opacity-0 motion-reduce:transition-none" />}
       </CollapsibleTrigger>
       <Tooltip>
         <TooltipTrigger render={<SidebarMenuAction showOnHover className="right-7 after:inset-x-0" aria-label={`New chat in ${project.name}`} render={<Link href={`/chat?project=${project.id}`} />} />}>
