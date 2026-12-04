@@ -66,7 +66,8 @@ export function AppSidebar() {
 
   return (
     <Sidebar collapsible="icon" variant="sidebar" peek={peek.open} {...peek.handlers}>
-      <SidebarHeader className="pb-0">
+      {/* In the desktop app on macOS, the traffic lights' row (app/globals.css). */}
+      <SidebarHeader className="pb-0" data-desktop-bar="sidebar">
         <SidebarMenu>
           <SidebarMenuItem className="flex items-center gap-2 group-data-[collapsible=icon]:flex-col">
             <SidebarMenuButton size="lg" render={<Link href="/chat" />} tooltip={assistant} className="min-w-0 flex-1 gap-2.5 group-data-[collapsible=icon]:flex-none">
@@ -254,7 +255,6 @@ function ChatRow({ chat, onRename, onDelete, onNewProject }: { chat: ChatSummary
   const pin = () => void setPinned({ key: dashboardKey, id: chat.id, pinned: !chat.pinned })
     .catch((cause) => toast.error(`Couldn't ${chat.pinned ? "unpin" : "pin"} it: ${errorText(cause)}`));
 
-  // Keep the status beside the menu, including while the row is hovered.
   const said = statusLabel(chat.status, chat.unseen && !active);
   const row = (
     <SidebarMenuButton render={<Link href={`/chat/${chat.id}`} onPointerEnter={warm} onPointerLeave={cancel} onFocus={warm} onBlur={cancel} />} isActive={active}
@@ -262,7 +262,9 @@ function ChatRow({ chat, onRename, onDelete, onNewProject }: { chat: ChatSummary
       aria-current={active ? "page" : undefined}>
       {chat.pinned && <PinIcon role="img" aria-label="Pinned" className="text-muted-foreground" />}
       <ChannelIcon channel={chat.channel} />
-      <span className={cn("pr-8", chat.naming && "shimmer motion-reduce:shimmer-none")} aria-busy={chat.naming || undefined}>{chat.title}</span>
+      <span className={cn("min-w-0 flex-1 truncate", chat.naming && "shimmer motion-reduce:shimmer-none")} aria-busy={chat.naming || undefined}>{chat.title}</span>
+      {/* Beside the menu, including while the row is hovered; the title truncates first. */}
+      <StatusIndicator status={chat.status} unseen={chat.unseen && !active} since={chat.workingSince} tip={false} />
     </SidebarMenuButton>
   );
 
@@ -274,8 +276,6 @@ function ChatRow({ chat, onRename, onDelete, onNewProject }: { chat: ChatSummary
           <TooltipContent side="right">{said}</TooltipContent>
         </Tooltip>
       ) : row}
-      <StatusIndicator status={chat.status} unseen={chat.unseen && !active}
-        className="pointer-events-none absolute top-1/2 right-8 -translate-y-1/2" />
       <DropdownMenu>
         <DropdownMenuTrigger render={<SidebarMenuAction showOnHover aria-label={`Options for ${chat.title}`} />}>
           <MoreHorizontalIcon />
@@ -418,10 +418,12 @@ function DesktopPet() {
             <DropdownMenuItem onClick={() => router.push("/settings/desktop-pet")}><SettingsIcon />Pet settings</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        {/* In words, like a chat's label: what he is doing at a glance, the full sentence on hover and in his menu. */}
         {pet !== undefined && (
-          <SidebarMenuBadge>
-            {working ? <Spinner className="size-3" />
-              : <span className={cn("size-2 rounded-full", pet.running ? "bg-success" : failed ? "bg-destructive" : "bg-muted-foreground/40")} aria-label={pet.running ? "On" : failed ? "Failed" : "Off"} role="img" />}
+          <SidebarMenuBadge role="img" aria-label={state} data-pet-state={working ? "working" : pet.running ? "on" : failed ? "failed" : "off"}
+            className={cn("gap-1 font-medium", pet.running && !working ? "text-success!" : failed ? "text-destructive!" : "text-muted-foreground!")}>
+            {working ? <><Spinner className="size-3" />{pet.setup?.action === "off" ? "Stopping" : "Starting"}</>
+              : pet.running ? "On" : failed ? "Failed" : "Off"}
           </SidebarMenuBadge>
         )}
       </SidebarMenuItem>

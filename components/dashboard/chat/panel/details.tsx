@@ -9,7 +9,7 @@ import { ENGINE_LABELS, type EngineKind } from "@/convex/lib/engines";
 import { resetsText, usedNow, WARN_PERCENT, type EngineUsage } from "@/convex/lib/usage";
 import { cn } from "@/lib/utils";
 import { levelName } from "../composer";
-import { StatusIndicator, statusLabel } from "../../status-indicator";
+import { StatusIndicator } from "../../status-indicator";
 
 /** What Details says about a chat: what it runs on, how it acts, how full its context is, and how much of the engine's plan is left. */
 export type ChatDetails = {
@@ -27,7 +27,7 @@ export function Details({ details }: { details?: ChatDetails }) {
   return <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4 text-sm" data-surface="details">
     <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2 text-xs" data-chat-details>
       {details?.status && <><dt className="text-muted-foreground">Status</dt><dd className="flex min-w-0 items-center justify-end gap-1.5">
-        <span className="truncate">{statusLabel(details.status) ?? "Ready"}</span><StatusIndicator status={details.status} />
+        <StatusIndicator status={details.status} fallback={<span className="truncate">Ready</span>} />
       </dd></>}
       {details?.project && <><dt className="text-muted-foreground">Project</dt><dd className="min-w-0 text-right">
         <Link href={`/projects/${details.project.id}`} className="inline-flex max-w-full items-center gap-1 truncate hover:underline"><FolderIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden /><span className="truncate">{details.project.name}</span></Link>

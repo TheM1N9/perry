@@ -409,6 +409,13 @@ async function turn(client: AgentContext, session: Live, prompt: ContentBlock[],
     const finished = await stream(Array.from({ length: 30 }, (_, index) => `step ${index + 1}. `), 400);
     return done(finished ? "end_turn" : "cancelled");
   }
+  if (text.startsWith("BIG ")) {
+    // A reply of that many numbered lines, in 20 chunks, for the long-reply checks (artifacts/break-it).
+    const lines = Array.from({ length: Math.min(Number(text.split(/\s+/)[1]) || 1000, 200_000) }, (_, index) => `line ${index + 1} of the long reply\n`);
+    const size = Math.ceil(lines.length / 20);
+    const finished = await stream(Array.from({ length: Math.ceil(lines.length / size) }, (_, index) => lines.slice(index * size, (index + 1) * size).join("")), 50);
+    return done(finished ? "end_turn" : "cancelled");
+  }
   if (text.startsWith("RECALL")) {
     await stream([`You said before: ${earlier.join(" | ") || "nothing"}.`], 10);
     return done("end_turn");

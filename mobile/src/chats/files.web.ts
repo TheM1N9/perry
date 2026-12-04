@@ -1,5 +1,5 @@
 /** files.ts for checking the app in a browser: the pickers and the recorder give blob: and data: addresses. */
-import { readUpload, type LocalFile, type Uploaded } from "./files.shared";
+import { GONE, readUpload, type LocalFile, type Uploaded } from "./files.shared";
 
 export type { LocalFile, Uploaded };
 
@@ -13,7 +13,9 @@ export async function compatible(file: LocalFile): Promise<LocalFile> {
 }
 
 export async function uploadFile(url: string, file: LocalFile, signal: AbortSignal): Promise<Uploaded> {
-  const body = await (await fetch(file.uri)).blob();
+  // A blob: address does not outlive the page that made it (a reload is the app closing).
+  const body = await fetch(file.uri).then((local) => local.blob(), () => null);
+  if (!body) return GONE;
   const response = await fetch(url, { method: "POST", headers: { "content-type": file.mime }, body, signal });
   return await readUpload(response);
 }

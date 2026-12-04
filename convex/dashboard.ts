@@ -168,7 +168,19 @@ async function isBusy(ctx: QueryCtx, chat: Doc<"conversations">): Promise<boolea
   return false;
 }
 
-/** What a chat is doing, for the dot beside it: waiting on the owner comes first. */
+/** When the chat's current turn started, or, while it is still queued, when it was sent; for "Working 2m" in the list. */
+async function busySince(ctx: QueryCtx, chat: Doc<"conversations">): Promise<number | undefined> {
+  const running = await ctx.db.query("codexTurns")
+    .withIndex("by_conversation_status", (q) => q.eq("conversationId", chat._id).eq("status", "running"))
+    .first();
+  if (running) return running.startedAt ?? running.createdAt;
+  const queued = await ctx.db.query("codexTurns")
+    .withIndex("by_conversation_status", (q) => q.eq("conversationId", chat._id).eq("status", "queued"))
+    .first();
+  return queued?.createdAt;
+}
+
+/** What a chat is doing, for the label beside it: waiting on the owner comes first. */
 export type ChatStatus = "needs-approval" | "running" | "error" | "idle";
 
 export type ChatSummary = {
@@ -180,6 +192,8 @@ export type ChatSummary = {
   parentConversationId?: Id<"conversations">;
   branchedFromMessageId?: string;
   status: ChatStatus;
+  /** While it is working: when the current turn started (busySince), for the elapsed time beside "Working". */
+  workingSince?: number;
   replyCompleted?: boolean;
   pinned: boolean;
   /** Set on the chat where a scheduled job's results collect. */
@@ -195,6 +209,8 @@ export type ChatSummary = {
   naming: boolean;
   /** The project it is in, whose folder the sidebar shows it in (projects.ts). */
   projectId?: Id<"projects">;
+  /** Perry's chat with someone else (contacts.ts), which the owner only reads; `group` when it is a group's. */
+  contact?: { group: boolean };
 };
 
 /** A reply after the owner last looked. A job's quiet NOTHING is not one; a chat never opened only counts for jobs. */
@@ -228,12 +244,16 @@ async function chatSummaries(ctx: QueryCtx, listed: Doc<"conversations">[]): Pro
   const jobs = new Map((await ctx.db.query("jobs").collect()).map((job) => [job._id, job]));
   const naming = await beingNamed(ctx);
   const tasks = new Map((await ctx.db.query("tasks").collect()).map((task) => [task._id, task]));
+  const groups = new Set<Id<"contacts">>();
+  for (const id of new Set(listed.flatMap((chat) => chat.contactId ? [chat.contactId] : []))) if ((await ctx.db.get(id))?.kind === "group") groups.add(id);
   return await Promise.all(listed.map(async (chat): Promise<ChatSummary> => {
     const running = await isBusy(ctx, chat);
     const latestRun = running || asking.has(chat._id) ? null : await ctx.db.query("runs")
       .withIndex("by_conversation", (q) => q.eq("conversationId", chat._id))
       .order("desc")
       .first();
+    const since = chat.providerAgent ? (chat.providerAgent.status === "running" ? chat.providerAgent.startedAt : undefined)
+      : running && !asking.has(chat._id) ? await busySince(ctx, chat) : undefined;
     return {
       id: chat._id,
       channel: chat.channel,
@@ -242,6 +262,7 @@ async function chatSummaries(ctx: QueryCtx, listed: Doc<"conversations">[]): Pro
       parentConversationId: chat.parentConversationId ?? (chat.taskId ? tasks.get(chat.taskId)?.origin : undefined),
       branchedFromMessageId: chat.branchedFromMessageId,
       status: chat.providerAgent ? (chat.providerAgent.status === "running" ? "running" : chat.providerAgent.status === "failed" ? "error" : "idle") : asking.has(chat._id) ? "needs-approval" : running ? "running" : latestRun?.status === "error" && latestRun.error !== STOPPED ? "error" : "idle",
+      ...(since !== undefined ? { workingSince: since } : {}),
       replyCompleted: chat.providerAgent ? chat.providerAgent.status === "done" : latestRun?.status === "ok",
       pinned: chat.pinnedAt !== undefined,
       jobId: chat.jobId,
@@ -256,6 +277,7 @@ async function chatSummaries(ctx: QueryCtx, listed: Doc<"conversations">[]): Pro
       unseen: isUnseen(chat, chat.jobId ? jobs.get(chat.jobId) : undefined),
       naming: naming.has(chat._id),
       ...(chat.projectId ? { projectId: chat.projectId } : {}),
+      ...(chat.contactId ? { contact: { group: groups.has(chat.contactId) } } : {}),
     };
   }));
 }
@@ -896,11 +918,21 @@ export const getChatMessages = query({
       list.push({ id: attachment._id, url, fileName: attachment.fileName, contentType: attachment.contentType });
       attachmentMap.set(attachment.messageKey, list);
     }
+    // The chat's turns still to be saved, and every queued or running one, in index order. A long chat's finished
+    // turns, each with its instructions, are not read: none of them is in flight.
+    const codexTurns = (await Promise.all((["done", "error", "queued", "running"] as const).map((status) => {
+      const turns = ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", conversation._id).eq("status", status));
+      return (status === "done" || status === "error" ? turns.filter((q) => q.eq(q.field("savedAt"), undefined)) : turns).collect();
+    }))).flat();
     // Earlier Codex turns could finish before their media was uploaded. When
     // recovered later, their saved assistant message has no attachment marker.
-    const codexTurns = await ctx.db.query("codexTurns")
-      .withIndex("by_conversation_status", (q) => q.eq("conversationId", conversation._id))
-      .collect();
+    // Only turns with media of their own can be one, found by that media's key.
+    const statusOrder = { done: 0, error: 1, queued: 2, running: 3 } as const;
+    const withMedia = (await Promise.all([...attachmentMap.keys()].flatMap((key) => {
+      const turnId = key.startsWith("codex-") ? ctx.db.normalizeId("codexTurns", key.slice(6)) : null;
+      return turnId ? [ctx.db.get(turnId)] : [];
+    }))).filter((turn): turn is Doc<"codexTurns"> => turn?.conversationId === conversation._id)
+      .sort((a, b) => statusOrder[a.status] - statusOrder[b.status] || a._creationTime - b._creationTime || (a._id < b._id ? -1 : a._id > b._id ? 1 : 0));
     // The memories replies relied on, looked up once for the page.
     const cited = new Map<string, { id: string; text: string }>();
     for (const doc of page.page) {
@@ -923,7 +955,7 @@ export const getChatMessages = query({
         const marker = raw.match(/\n?<!-- attachments:([^>]+) -->\s*$/);
         const messageKey = marker?.[1]?.trim();
         const recovered = !messageKey && doc.message?.role === "assistant"
-          ? codexTurns.find((turn) =>
+          ? withMedia.find((turn) =>
               turn.response === raw && turn.finishedAt !== undefined &&
               doc._creationTime >= turn.finishedAt &&
               doc._creationTime <= (turn.finalizedAt ?? turn.finishedAt) + 60_000 &&
@@ -1183,7 +1215,8 @@ export const sendChat = mutation({
       : text;
     // The first message titles a new chat at once; a runner names it properly soon after.
     const first = chat.title === "New chat";
-    const title = first ? (text || "Attached files").slice(0, 80) : chat.title;
+    // Cut by characters, not UTF-16 units, so an emoji at the 80th place is never left as half a surrogate pair.
+    const title = first ? Array.from(text || "Attached files").slice(0, 80).join("") : chat.title;
     const computer = args.runnerId ? await chooseComputer(ctx, chat, args.runnerId, args.engine, args.model) : {};
     if (first) await requestTitle(ctx, args.id, text, title!);
     const web = chat.channel === WEB_CHANNEL;
