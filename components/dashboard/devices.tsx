@@ -46,7 +46,8 @@ export function Devices() {
     setMaking(true);
     try {
       pairedBefore.current = count;
-      const made = await start({ key: dashboardKey, kind: "phone" });
+      // One code for either: the phone scans it, a computer types it.
+      const made = await start({ key: dashboardKey });
       setPairing({ ...made, skew: typeof made.now === "number" ? made.now - Date.now() : 0 });
     } catch (cause) {
       toast.error(errorText(cause));

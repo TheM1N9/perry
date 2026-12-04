@@ -612,6 +612,8 @@ export default defineSchema({
     codeHash: v.string(),
     expiresAt: v.number(),
     misses: v.number(),
+    /** A code made for one kind of app (devices.pairStart) pairs only that kind; unset, any (the desktop pet's codes). */
+    kind: v.optional(v.union(v.literal("phone"), v.literal("desktop"))),
   }),
 
   /**

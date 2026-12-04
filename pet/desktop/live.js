@@ -104,11 +104,13 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
       for (const name of names) results.set(name, await ask(WATCHED[name]));
       if (closed) return;
       const value = (name) => results.get(name)?.value;
-      // Which chats are asking something: only looked for while something is.
-      let chatQuestions = value("questionCount") === 0 ? [] : undefined;
-      if (value("questionCount") > 0) {
+      // Which chats are asking something: only looked for while something is. Every eligible chat is read, as a
+      // question asked meanwhile could otherwise fill the count and leave another out (and announced again later).
+      const asked = value("questionCount") ?? 0;
+      let chatQuestions = asked === 0 ? [] : undefined;
+      if (asked > 0) {
         chatQuestions = [];
-        for (const chat of (value("chats") ?? []).filter((chat) => chat.status === "running" || chat.status === "needs-approval").slice(0, 10)) {
+        for (const chat of (value("chats") ?? []).filter((chat) => chat.status === "running" || chat.status === "needs-approval")) {
           const { value: rows } = await ask("questions:pending", { conversationId: chat.id });
           for (const row of rows) chatQuestions.push({ id: row._id, chatId: chat.id, chat: chat.title, text: row.questions?.[0]?.question ?? "" });
         }
