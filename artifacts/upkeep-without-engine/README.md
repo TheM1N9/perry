@@ -34,5 +34,6 @@ holds each check and what it saw. A run takes about five minutes.
    and Claude Code can do, so it keeps waiting and says to sign in to one of
    them. It fails nothing.
 
-On `main` (before this change), `noEngineChosen_noTurnOrChat` and
-`noEngineChosen_nothingFailed` fail.
+On `main` (before this change), `noEngineChosen_noTurnOrChat` fails: each
+built-in job opens a "⏰" chat the owner never started. `noEngineChosen_saysWhy`
+and `noEngineChosen_boardWaits` fail too, and the run stops at step 2.
