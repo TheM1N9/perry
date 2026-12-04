@@ -9,7 +9,9 @@ import type { ChatListItem } from "~/chats/contract";
 import { chatLabel, when } from "~/chats/labels";
 import { outboxFor, useOutbox } from "~/chats/outbox";
 import { useChatPages } from "~/chats/pages";
+import { settledCountName, Swipeable, UndoBar, useLiveMaybe, useSettleChat } from "~/chats/settle";
 import { ChatStateLabel, chatState, stateWords, useClock } from "~/chats/status";
+import { whyNotSettle } from "@/lib/settled";
 import { usePerry } from "~/perry/provider";
 import { font, radius, size, space, TARGET, useColors } from "~/theme";
 import { Button, ConnectionBanner, Empty, Loading, Notice, Text } from "~/ui";
@@ -43,7 +45,10 @@ export default function Chats() {
     const timer = setTimeout(() => setSearch(typed.trim()), SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
   }, [typed]);
-  const { chats, loadingFirst, loadingMore, done, error, loadMore } = useChatPages(key, search);
+  // Settled chats fold into their own screen; a search looks through them too (settle.tsx).
+  const { chats, loadingFirst, loadingMore, done, error, loadMore, settledKnown } = useChatPages(key, search, search ? undefined : false);
+  const settledCount = useLiveMaybe<number>(settledCountName, settledKnown ? { key } : null);
+  const { settle, unsettle, undo, dismiss } = useSettleChat(key);
   // Messages that did not get to Perry, the app closed mid-send among them (E50): their chats say so.
   const outbox = outboxFor(session!.server, useConvex());
   const outgoing = useOutbox(outbox);
@@ -110,11 +115,26 @@ export default function Chats() {
         ListEmptyComponent={loadingFirst && !showCached ? <Loading label={search ? "Searching" : "Loading chats"} />
           : error ? undefined
           : search ? <Empty title="Nothing found" message={`No chat has “${search}” in its title or messages.`} />
+          : settledCount.value ? <Empty title="All settled" message="Start a new chat with New, or bring one back from Settled below." />
           : <Empty title="No chats yet" message="Start one with New. Your chats with Perry on any device show up here." />}
         ListFooterComponent={loadingMore ? <ActivityIndicator style={{ padding: space[4] }} color={colors.primary} accessibilityLabel="Loading more chats" />
+          : done && !showCached && !search && settledCount.value ? (
+            <Pressable testID="settled-row" accessibilityRole="button" accessibilityLabel={`Settled, ${settledCount.value} ${settledCount.value === 1 ? "chat" : "chats"}`} onPress={() => router.push("/settled")}
+              style={({ pressed }) => [styles.row, styles.rowTop, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1, marginBottom: space[8] }]}>
+              <Text variant="muted" style={{ flex: 1 }}>Settled</Text>
+              <Text variant="muted" style={{ fontVariant: ["tabular-nums"] }}>{settledCount.value}</Text>
+              <Text variant="muted" importantForAccessibility="no">›</Text>
+            </Pressable>
+          )
           : chats.length > 0 && done && !showCached ? <View style={{ height: space[8] }} /> : undefined}
-        renderItem={({ item }) => <ChatRow chat={item} now={now} unsent={unsent.has(item.id)} readOnly={Boolean(showCached)} onPress={() => router.push(`/chat/${item.id}`)} />}
+        renderItem={({ item }) => {
+          const row = <ChatRow chat={item} now={now} unsent={unsent.has(item.id)} readOnly={Boolean(showCached)} onPress={() => router.push(`/chat/${item.id}`)} />;
+          if (showCached || !settledKnown || !("status" in item)) return row;
+          const settled = item.settledAt !== undefined;
+          return <Swipeable label={settled ? "Unsettle" : "Settle"} disabled={!settled && Boolean(whyNotSettle(item))} onSwipe={() => void (settled ? unsettle(item) : settle(item))}>{row}</Swipeable>;
+        }}
       />
+      <UndoBar undo={undo} onUndo={() => undo && void unsettle(undo, true)} onDismiss={dismiss} />
     </View>
   );
 }

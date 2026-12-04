@@ -49,6 +49,7 @@ import { EngineChoice, useEngineChoices } from "../default-engine";
 import { dashboardAnalyticsAllowed, setDashboardAnalyticsConsent } from "@/lib/analytics";
 import { ActionButton, CodeDisplay, CommandLine, EmptyState, InfoTip, List, ListSkeleton, SecretInput, Section, StatusBadge, type Tone } from "../common";
 import { Internet } from "./internet";
+import { ChatRetention } from "../chat-retention";
 
 /**
  * What each section of Settings holds (lib/settings.ts names them and puts
@@ -62,6 +63,7 @@ const SECTIONS: Record<SettingsSection, () => ReactNode> = {
   computers: () => <><SyncDevices /><Computers /></>,
   devices: () => <Devices />,
   access: () => <><NewChatAccess /><ApprovalRules /><RecentRequests /></>,
+  chats: () => <ChatRetention />,
   notifications: () => <><Manners /><AwayChannel /></>,
   telegram: () => <Telegram />,
   whatsapp: () => <WhatsApp />,

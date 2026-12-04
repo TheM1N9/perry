@@ -11,11 +11,22 @@ import { listChatsPage, type ChatListItem, type ChatsPage } from "./contract";
 const NAME = functionName(listChatsPage);
 export const CHAT_PAGE = 30;
 
-type Args = { key: string; cursor: string | null; numItems: number; search?: string };
+type Args = { key: string; cursor: string | null; numItems: number; search?: string; settled?: boolean };
 
-export function useChatPages(key: string, search: string) {
+/** A Perry from before settled chats refuses the argument: the list then asks without it, as it did before. */
+const OLD_SERVER = /Unexpected argument settled/;
+/** The key of the paired Perry found to be one of those, replaced by the next one found. */
+let oldServer: string | null = null;
+
+/**
+ * `settled`: only settled chats (true), only the rest (false), or all (unset, as while searching). `settledKnown`
+ * says the list could keep them apart, which a Perry from before settling cannot.
+ */
+export function useChatPages(key: string, search: string, settled?: boolean) {
   const client = useConvex();
-  const scope = `${key}\n${search}`;
+  const legacy = oldServer === key;
+  const filter = legacy ? undefined : settled;
+  const scope = `${key}\n${search}\n${filter ?? ""}`;
   const [wanted, setWanted] = useState({ scope, pages: 1 });
   const pages = wanted.scope === scope ? wanted.pages : 1;
 
@@ -31,9 +42,10 @@ export function useChatPages(key: string, search: string) {
   const loaded: ChatsPage[] = [];
   let error: Error | undefined;
   for (let index = 0, cursor: string | null = null; index < pages; index++) {
-    const args: Args = { key, cursor, numItems: CHAT_PAGE, ...(search ? { search } : {}) };
+    const args: Args = { key, cursor, numItems: CHAT_PAGE, ...(search ? { search } : {}), ...(filter !== undefined ? { settled: filter } : {}) };
     chain.push(args);
     const snapshot = client.snapshot(NAME, args);
+    if (snapshot.error && filter !== undefined && OLD_SERVER.test(snapshot.error.message)) { oldServer = key; queueMicrotask(changed); break; }
     if (snapshot.error) { error = snapshot.error; break; }
     if (!snapshot.loaded) break;
     const page = snapshot.value as ChatsPage;
@@ -64,5 +76,5 @@ export function useChatPages(key: string, search: string) {
     if (complete && !done) setWanted({ scope, pages: pages + 1 });
   }, [complete, done, scope, pages]);
 
-  return { chats, loadingFirst: chats.length === 0 && loaded.length === 0 && !error, loadingMore: !complete && loaded.length > 0, done, error, loadMore };
+  return { settledKnown: !legacy, chats, loadingFirst: chats.length === 0 && loaded.length === 0 && !error, loadingMore: !complete && loaded.length > 0, done, error, loadMore };
 }

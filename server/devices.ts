@@ -84,7 +84,9 @@ const DEVICE_DENIED: ReadonlySet<string> = new Set([
 ]);
 
 /** Functions that ask which device is calling: a device's calls name it, and no other. */
-const WHICH_DEVICE = (path: string) => PET_CALLS[path] === "which pet" || path === "devices:list" || path === "pet:openRequest" || path === "approvals:decide" || path.startsWith("push:");
+const WHICH_DEVICE = (path: string) => PET_CALLS[path] === "which pet" || path === "devices:list" || path === "pet:openRequest" || path === "approvals:decide" || path.startsWith("push:")
+  // Settled by the owner on which app (settle.ts, settledBy).
+  || path === "settle:settleChat" || path === "settle:unsettleChat";
 
 /** Refused: the server answers 403 with this as the reason. */
 export class Refused extends Error { override name = "Refused"; }
