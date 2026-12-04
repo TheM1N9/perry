@@ -427,7 +427,7 @@ try {
     await p.tapText("Pair");
     await until(async () => (await p.text()).includes("Update Perry"), `"Update Perry" for a Perry without /api/version`, 30);
     const said = await p.text();
-    assert.match(said, /choose Update Perry/);
+    assert.match(said, /find Updates in its Settings/);
     assert.doesNotMatch(said, /perry update/);
     await p.shot("7-update-perry");
     // Updated: the same screen's Try again pairs.
