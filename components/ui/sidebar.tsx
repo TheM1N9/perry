@@ -43,6 +43,8 @@ type SidebarContextProps = {
 }
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null)
+/** Whether a collapsed sidebar is peeking (shown expanded over the page), so its rows show their labels. */
+const SidebarPeekContext = React.createContext(false)
 
 function useSidebar() {
   const context = React.useContext(SidebarContext)
@@ -252,7 +254,7 @@ function Sidebar({
           data-slot="sidebar-inner"
           className="flex size-full flex-col bg-sidebar group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:shadow-sm group-data-[variant=floating]:ring-1 group-data-[variant=floating]:ring-sidebar-border"
         >
-          {children}
+          <SidebarPeekContext.Provider value={peeking}>{children}</SidebarPeekContext.Provider>
         </div>
       </div>
     </div>
@@ -518,6 +520,7 @@ function SidebarMenuButton({
     tooltip?: string | React.ComponentProps<typeof TooltipContent>
   } & VariantProps<typeof sidebarMenuButtonVariants>) {
   const { isMobile, state } = useSidebar()
+  const peeking = React.useContext(SidebarPeekContext)
   const comp = useRender({
     defaultTagName: "button",
     props: mergeProps<"button">(
@@ -546,14 +549,11 @@ function SidebarMenuButton({
   }
 
   return (
-    <Tooltip>
+    // The tooltip repeats the row's label, so it only exists while the label is hidden: collapsed to icons and not
+    // peeking. `disabled` on the root, because the popup sets its own `hidden` and would override one passed to it.
+    <Tooltip disabled={state !== "collapsed" || peeking || isMobile}>
       {comp}
-      <TooltipContent
-        side="right"
-        align="center"
-        hidden={state !== "collapsed" || isMobile}
-        {...tooltip}
-      />
+      <TooltipContent side="right" align="center" {...tooltip} />
     </Tooltip>
   )
 }
