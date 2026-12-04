@@ -288,9 +288,13 @@ try {
   await step("upArrowEditsLastMessage", async () => {
     await openChat(chatA);
     await until(() => js<boolean>(`Boolean(document.querySelector('[data-testid="timeline-minimap"]'))`), "the timeline rail", 15);
+    // Up edits only once the page itself shows the chat idle (no reply running, nothing pending): the server being
+    // done first is not enough, and a single press while it still shows the reply is rightly ignored.
+    await until(() => js<boolean>(`document.body.innerText.includes("Fake grok reply to: a second message for the rail") && !document.querySelector('[data-live-reply], [data-pending]')`), "the chat idle on the page", 20);
     await type("");
+    const before = await js<unknown>(`({ focused: document.activeElement?.closest('#composer') ? "composer" : document.activeElement?.tagName, composer: document.querySelector('#composer')?.innerText, placeholder: document.querySelector('#composer [data-placeholder]')?.getAttribute('data-placeholder'), attachments: document.querySelectorAll('button[aria-label^="Remove "]').length })`);
     await press("ArrowUp");
-    await until(() => js<boolean>(`Boolean(document.querySelector('#edit-composer'))`), "the message editor", 10);
+    await until(() => js<boolean>(`Boolean(document.querySelector('#edit-composer'))`), `the message editor (pressed with ${JSON.stringify(before)})`, 10);
     const text = await js<string>(`document.querySelector('#edit-composer').innerText`);
     await shot("up-arrow-edit.png");
     await press("Escape");
