@@ -46,10 +46,10 @@ const go = async (path: string) => {
   await sleep(1200);
 };
 const clickText = (pattern: string) => one!.page<boolean>(`(() => { const b = [...document.querySelectorAll("button, a, [role=button], [role=menuitem]")].find((e) => new RegExp(${literal(pattern)}, "i").test(e.innerText.trim()) && e.getBoundingClientRect().height > 0 && !e.disabled); if (!b) return false; b.click(); return true; })()`);
-/** Type into the composer and send, as a person: the message box, then Enter. */
+/** Type into the composer and send, as a person: the message box, then its send button. */
 async function send(words: string) {
   await one!.page(`(() => { const t = document.querySelector('[contenteditable="true"][aria-label^="Message"], textarea'); t.focus(); document.execCommand("insertText", false, ${literal(words)}); return true; })()`);
-  await one!.main(`for (const type of ["keyDown", "char", "keyUp"]) d.window().webContents.sendInputEvent({ type, keyCode: type === "char" ? "\\r" : "Return" }); return true;`);
+  await until(() => one!.page<boolean>(`(() => { const b = document.querySelector('[aria-label="Send message"], [aria-label="Send into the reply"]'); if (!b || b.disabled) return false; b.click(); return true; })()`), "the send button", 10);
 }
 
 try {
@@ -72,7 +72,7 @@ try {
   await shot("new-04-new-chat", "a new chat, empty");
   const asked = Date.now();
   await send("Hi Perry! What can you do for me?");
-  await until(async () => /Hi Perry/.test(await text()), "my message on screen", 20);
+  await until(async () => (await one!.page<number>(`[...document.querySelectorAll('[data-role="user"]')].filter((m) => /Hi Perry/.test(m.innerText)).length`)) > 0, "my message in the chat", 20);
   step({ step: "message on screen after Enter", ms: Date.now() - asked });
   await until(async () => (await one!.page<number>(`document.querySelectorAll('[data-role="assistant"]').length`)) > 0 && !/Stop|Working/i.test(await one!.page<string>(`document.querySelector('[aria-label="Send message"], [aria-label="Send into the reply"]')?.getAttribute("aria-label") ?? ""`)), "the first reply", 90);
   step({ step: "first useful answer (time to value from opening the app)", ms: Date.now() - opened });

@@ -47,8 +47,9 @@ Written before the walk.
 1. Xvfb, dbus-daemon or the notification daemon does not start (room.ts throws).
 2. The welcome page's main button is renamed: the walk then stays on it, and
    the next screenshot says so.
-3. The message box (`[contenteditable][aria-label^=Message]`) is renamed, or Enter does not send: "my message on
-   screen" times out.
+3. The message box (`[contenteditable][aria-label^=Message]`) or its send
+   button is renamed, or sending fails: "the send button" or "my message in
+   the chat" times out.
 4. The fake engine never answers: "the first reply" times out at 90 s.
 5. The file input is not in the page: `DOM.querySelector` returns node 0 and
    setting its files throws.

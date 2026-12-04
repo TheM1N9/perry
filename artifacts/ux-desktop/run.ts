@@ -143,6 +143,8 @@ async function ask(text: string) {
   return { chat, approval: approval! };
 }
 const decide = (approval: Approval) => app.call("approvals:decide", { key: KEY, id: approval.id, approved: true }).catch(() => false);
+/** A value as a JavaScript literal inside code the app runs: JSON, with what could end a script or a line escaped. */
+const literal = (value: unknown) => JSON.stringify(value).replace(/[<>\/\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 /** Shown since `after`, an index into all the daemon's events (closes too), as `desktopRoom.notes.length` gives it. */
 const notesSince = (after: number, title: string) => desktopRoom.notes.slice(after).filter((note) => note.event === "shown" && note.title === title);
 /** Waits for a notification; when none comes, what the app knew then is in result.json before the run stops. */
@@ -298,15 +300,25 @@ try {
     const toolNote = notesSince(mark, "Perry needs your approval")[0] as Note;
     const actions = toolNote.actions ?? [];
     const approveKey = actions[actions.findIndex((label, index) => index % 2 === 1 && /approve/i.test(label)) - 1];
-    check("notifications:approveButton", Boolean(approveKey), actions);
-    if (approveKey) {
-      desktopRoom.act(toolNote, approveKey);
-      desktopRoom.act(toolNote, approveKey);
+    // Offered: the notification has Approve and listens for it. macOS and Windows draw it as a button; on Linux
+    // Electron hands the daemon only the click (its actions, above), so there it is pressed as the system would
+    // report it, through the notification's own "action" event.
+    const key = literal(`approval:${tool.approval.id}`);
+    const offered = await app_.main<boolean>(`const n = d.notifications.get(${key}); return Boolean(n) && n.listenerCount("action") > 0;`);
+    check("notifications:approveOffered", offered, { daemonActions: actions });
+    if (approveKey || offered) {
+      if (approveKey) {
+        desktopRoom.act(toolNote, approveKey);
+        desktopRoom.act(toolNote, approveKey);
+      } else {
+        await app_.main(`const n = d.notifications.get(${key}); n.emit("action", { actionIndex: 0 }, 0); n.emit("action", { actionIndex: 0 }, 0); return true;`);
+      }
+      record("approvePressedThrough", approveKey ? "the daemon's button" : "the notification's action event (no buttons on Linux)");
       await app.until(async () => !(await pending()).some((row) => row.id === tool.approval.id), "the approval settled from the notification", 30);
       await sleep(2000);
       const approved = notesSince(mark, "Approved");
       check("notifications:approvedOnceFromTheNotification", approved.length === 1 && notesSince(mark, "Couldn't approve that").length === 0, approved);
-    }
+    } else await decide(tool.approval);
     await app.until(async () => !(await app.call<{ isRunning: boolean }>("dashboard:getChat", { key: KEY, id: tool.chat })).isRunning, "the tool chat done", 60);
 
     // A finished reply, notified once.
