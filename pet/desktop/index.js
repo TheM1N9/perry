@@ -5,7 +5,9 @@
  * mode of it, on or off from the tray.
  *
  * `host` is what pet/main.js lends it: where things are, the pet (isOn, setOn,
- * menu), quit, error reporting, and a callback for a changed connection.
+ * menu), the app's own items for the menu (the Notetaker: `items`), quit, error
+ * reporting, a callback for a changed connection, and `perryChanged`, told what
+ * the stream read each time, which runs what the pet's page used to (pet/duties.js).
  * Everything made here is taken down by dispose().
  */
 
@@ -405,8 +407,12 @@ export function createDesktop(host) {
       if (fresh.length > AT_ONCE) summarize(fresh);
       else for (const alert of fresh) notify({ ...alert, at });
     }
+    tellHost();
     refreshMenu();
   }
+
+  /** What the stream read, and whether it is up, for what runs with the pet's window off (pet/duties.js). */
+  const tellHost = () => host.perryChanged?.({ ...snapshot, connected: status === "connected" });
 
   function onStatus(next, reason) {
     status = next;
@@ -418,6 +424,7 @@ export function createDesktop(host) {
     // His page, if it is up on a key for the Perry that was there, goes too.
     if (next === "other") host.otherPerry();
     if (next === "connected" && screenState && ["down", "other"].includes(screenState.view) && win.window() && !onDashboard() && !starting) void load(wantedRoute);
+    tellHost();
     refreshMenu();
   }
 
@@ -724,7 +731,10 @@ export function createDesktop(host) {
       // Hold-to-talk gives the host a `talk`; until then the item says where it will be.
       { label: "Talk to Perry", enabled: Boolean(host.talk), click: () => host.talk?.() },
       { label: snapshot.paused ? "Resume Perry" : "Pause Perry", enabled: connected && snapshot.paused !== undefined, click: togglePause },
-      { label: "Desktop pet", type: "checkbox", checked: host.pet.isOn(), click: (item) => { host.pet.setOn(item.checked); refreshMenu(); } },
+      ...(host.items?.() ?? []),
+      { type: "separator" },
+      // As the Codex app names its floating pet: an optional window of this app, which keeps working without it.
+      { label: "Show pet", type: "checkbox", checked: host.pet.isOn(), click: (item) => { host.pet.setOn(item.checked); refreshMenu(); } },
       ...(host.pet.isOn() ? [{ label: "Pet", submenu: host.pet.menu() }] : []),
       { type: "separator" },
       ...here,

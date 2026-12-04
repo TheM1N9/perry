@@ -31,12 +31,17 @@ const WATCHED = {
   questionCount: "questions:pendingCount",
   chats: ["dashboard:listChatsPage", { cursor: null, numItems: CHATS_READ }],
   pause: "pause:status",
+  shortcuts: "dashboard:getShortcuts",
+  // What the Notetaker answers whether or not the pet is on screen (pet/duties.js).
+  meetings: "meetings:pet",
 };
 /** Its path and arguments, and the part of its answer kept. */
 const watched = (name) => {
   const entry = WATCHED[name];
   return Array.isArray(entry) ? { path: entry[0], args: entry[1], pick: (value) => value?.page } : { path: entry, args: undefined, pick: (value) => value };
 };
+/** Read when the server has them: an older Perry without one still gets the tray, and is not asked again until it reconnects. */
+const OPTIONAL = new Set(["shortcuts", "meetings"]);
 
 /** The longest a busy server's Retry-After is waited out before trying again. */
 const RETRY_AFTER_MAX_MS = 5 * 60_000;
@@ -114,7 +119,10 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
     try {
       for (const name of names) {
         const { path, args, pick } = watched(name);
-        const answer = await ask(path, args);
+        const answer = await ask(path, args).catch((error) => {
+          if (!OPTIONAL.has(name) || error?.status === 401 || error?.status === 429 || !error?.status) throw error;
+          return { value: undefined, reads: [] };
+        });
         results.set(name, { ...answer, value: pick(answer.value) });
       }
       if (closed) return;
@@ -146,6 +154,8 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
         chatQuestions,
         chats: value("chats"),
         paused: value("pause") ? Boolean(value("pause").paused) : undefined,
+        shortcuts: value("shortcuts"),
+        meetings: value("meetings"),
       });
     } catch (error) {
       if (closed || refused(error)) return;
