@@ -105,6 +105,12 @@ function anySignal(sources: AbortSignal[]) {
   return { signal: controller.signal, release };
 }
 
+/**
+ * How long a query nobody shows keeps its last answer: going back to a screen within it shows that answer at once
+ * while it is asked again (stale-while-revalidate). Nothing is fetched for it meanwhile.
+ */
+const IDLE_QUERY_TTL = 60_000;
+
 export const functionName = (ref: AnyFunction | string) => typeof ref === "string" ? ref : getFunctionName(ref);
 const keyOf = (name: string, args: unknown) => `${name}\u0000${JSON.stringify(args ?? {})}`;
 
@@ -383,7 +389,7 @@ export class BackendClient {
     this.subscriptions.set(key, sub);
     const retained = !sub.error && sub.retainedBytes;
     // A failed snapshot would throw before a retry can mount and subscribe.
-    const ttl = sub.error ? 0 : isChatHistory(sub.name) ? (retained ? RECENT_CHAT_TTL : 0) : isChatPayload(sub.name) ? 0 : 5_000;
+    const ttl = sub.error ? 0 : isChatHistory(sub.name) ? (retained ? RECENT_CHAT_TTL : 0) : isChatPayload(sub.name) ? 0 : IDLE_QUERY_TTL;
     if (!ttl) {
       if (this.subscriptions.get(key) === sub) this.subscriptions.delete(key);
       return;
