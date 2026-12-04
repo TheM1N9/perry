@@ -42,8 +42,11 @@ export type DeviceView = {
 export type DevicesView = {
   /** Newest first. */
   devices: DeviceView[];
-  /** A pairing code still open: when it stops working. The code itself is shown once, as it is made. */
-  pairing: { expiresAt: number } | null;
+  /**
+   * The pairing code last made and not yet used or cancelled: when it stops working, and whether 10 wrong tries
+   * closed it first (E2), so Settings can say why it no longer works. The code itself is shown once, as it is made.
+   */
+  pairing: { expiresAt: number; closed: boolean } | null;
 };
 
 const isApp = (device: Doc<"petDevices">): device is Doc<"petDevices"> & { kind: AppKind } => device.kind === "phone" || device.kind === "desktop";
@@ -86,7 +89,6 @@ export const list = query({
   args: { key: v.string(), device: v.optional(v.id("petDevices")) },
   handler: async (ctx, args): Promise<DevicesView> => {
     assertDashboardKey(args.key);
-    const now = Date.now();
     const pairing = await ctx.db.query("petPairing").first();
     return {
       devices: (await ctx.db.query("petDevices").order("desc").collect()).filter(isApp).map((device) => ({
@@ -99,7 +101,7 @@ export const list = query({
         lastSeenAt: device.lastSeenAt,
         you: device._id === args.device,
       })),
-      pairing: pairing && pairing.expiresAt > now && pairing.misses < PAIRING_MISSES ? { expiresAt: pairing.expiresAt } : null,
+      pairing: pairing ? { expiresAt: pairing.expiresAt, closed: pairing.misses >= PAIRING_MISSES } : null,
     };
   },
 });
@@ -130,6 +132,8 @@ export type PairStart = {
   urls: Array<{ url: string; via: "tailscale-https" | "tailscale" | "lan" }>;
   name: string;
   serverId: string;
+  /** This computer's clock as the code was made, so the countdown runs on Perry's time, not the browser's (E22). */
+  now: number;
 };
 
 /**
@@ -151,7 +155,7 @@ export const pairStart = action({
       const QR = await import("qrcode");
       qrImage = await QR.toDataURL(qr, { errorCorrectionLevel: "M", margin: 1, width: 240 });
     }
-    return { code: `${code.slice(0, 4)}-${code.slice(4)}`, expiresAt, qr, qrImage, urls, name, serverId: server };
+    return { code: `${code.slice(0, 4)}-${code.slice(4)}`, expiresAt, qr, qrImage, urls, name, serverId: server, now: Date.now() };
   },
 });
 

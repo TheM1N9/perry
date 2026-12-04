@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChatMessage, ChatSummary, MessageDelivery } from "@/convex/dashboard";
 import { ENGINE_LABELS } from "@/convex/lib/engines";
+import { serverNow } from "~/perry/clock";
 import type { Outgoing } from "./outbox";
 
 /** components/dashboard/chat/message-delivery.tsx's words; "transcribing" is a voice note being written down first (C9). */
@@ -52,7 +53,8 @@ export function chatLabel(chat: Pick<ChatSummary, "channel" | "jobId" | "systemJ
   return undefined;
 }
 
-export function when(at: number, now = Date.now()): string {
+/** When something happened, by Perry's clock (E22). */
+export function when(at: number, now = serverNow()): string {
   const date = new Date(at);
   const today = new Date(now);
   if (date.toDateString() === today.toDateString()) return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
