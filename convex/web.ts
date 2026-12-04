@@ -3,7 +3,6 @@
 import { lookup } from "node:dns";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import TurndownService from "turndown";
-import { Agent, fetch } from "undici";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
@@ -235,6 +234,8 @@ export type RawPage = { url: string; status: number; contentType: string; body: 
 async function requestOnce(url: URL, userAgent: string, signal: AbortSignal): Promise<RawPage & { location: string | null }> {
   if (url.host !== TEST_SITE) assertPublicHostname(url.hostname);
   // A dispatcher per request, so no pooled socket outlives the check that opened it.
+  // undici on first use, not as the server starts (issue #401): reading a page is occasional.
+  const { Agent, fetch } = await import("undici");
   const dispatcher = new Agent({ connect: { lookup: publicLookup() } });
   try {
     const response = await fetch(url, {

@@ -326,7 +326,7 @@ try {
   await check('SSE connections are bounded and ordinary cancellation cleans up', async () => {
     const before = rt.events.listenerCount('change'); const connections = [];
     try {
-      for (let n = 0; n < 40; n++) connections.push(await eventsRoute.GET(new Request(base + '/api/backend/events')));
+      for (let n = 0; n < 40; n++) connections.push(await eventsRoute.GET(new Request(base + '/api/backend/events', { headers: { authorization: `Bearer ${key}` } })));
       assert.equal(connections.filter(r => r.status === 200).length, 32 - before);
       assert(connections.some(r => r.status === 429)); assert.equal(rt.events.listenerCount('change'), 32);
     } finally { await Promise.all(connections.map(r => r.body.cancel())); }
@@ -335,14 +335,14 @@ try {
   });
   await check('An already-aborted SSE request attaches no resources', async () => {
     const before = rt.events.listenerCount('change'); const abort = new AbortController(); abort.abort();
-    const response = await eventsRoute.GET(new Request(base + '/api/backend/events', { signal: abort.signal }));
+    const response = await eventsRoute.GET(new Request(base + '/api/backend/events', { signal: abort.signal, headers: { authorization: `Bearer ${key}` } }));
     const retained = rt.events.listenerCount('change') - before;
     await response.body?.cancel(); assert.equal(retained, 0); assert.equal(rt.events.listenerCount('change'), before);
     return { protectionPassed: true, retainedListenersAfterPriorAbort: retained };
   });
   await check('An unread SSE stream cannot accumulate an unbounded buffer', async () => {
     const before = rt.events.listenerCount('change');
-    const response = await eventsRoute.GET(new Request(base + '/api/backend/events'));
+    const response = await eventsRoute.GET(new Request(base + '/api/backend/events', { headers: { authorization: `Bearer ${key}` } }));
     for (let index = 0; index < 1000; index++) rt.events.emit('change', ['synthetic-table-name-'.repeat(8)]);
     assert.equal(rt.events.listenerCount('change'), before);
     const reader = response.body.getReader(); let bytes = 0;

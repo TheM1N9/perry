@@ -16,6 +16,16 @@ import { requestOriginAllowed } from "./request-limits";
  *
  * Non-browser clients (the runner, the pet, the CLI, scripts and evals) carry
  * their key in the call's arguments or headers as before.
+ *
+ * A paired phone or desktop app (convex/devices.ts) gives its own key instead,
+ * for a device session (C4): `d1.<device>.<seconds>.<HMAC>`, naming the
+ * device, so its dashboard view runs with that device's scope
+ * (server/devices.ts). It is signed under a key derived from Perry's
+ * credential key, which rotating the dashboard key leaves alone (E7), and is
+ * good only while the device is paired: every call looks the device up, so
+ * removing it ends its sessions at once. It is never the owner's session:
+ * key rotation, /admin and the browser controls, which ask for that, refuse
+ * it (E70).
  */
 export const SESSION_COOKIE = "perry_session";
 /** Chrome caps a cookie's life at 400 days; the dashboard stays unlocked about as long as it did with localStorage. */
@@ -44,6 +54,35 @@ function cookieValue(request: Request, name: string): string | null {
     if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
   }
   return null;
+}
+
+/** Device sessions' key: the credential key stays put when the dashboard key is rotated. The backend sets it as it opens. */
+function deviceSecret(): Buffer | null {
+  const key = process.env.PERRY_CREDENTIAL_KEY ?? process.env.DASHBOARD_KEY;
+  return key ? createHmac("sha256", key).update("perry device session v1").digest() : null;
+}
+
+const signDevice = (secret: Buffer, device: string, issued: number) => createHmac("sha256", secret).update(`device\n${device}\n${issued}`).digest("base64url");
+
+/** What a device session's cookie starts with; a call's key that does is one (server/devices.ts). */
+export const DEVICE_SESSION_PREFIX = "d1.";
+
+/** The device a device session names, if its signature holds and it has not run out; whether the device is still paired is for the caller to look up. */
+export function deviceOfSession(token: string | null | undefined, now = Date.now()): string | null {
+  const secret = deviceSecret();
+  const match = token?.match(/^d1\.([A-Za-z0-9_-]{1,64})\.(\d{1,12})\.([A-Za-z0-9_-]{43})$/);
+  if (!secret || !match) return null;
+  const issued = Number(match[2]);
+  const seconds = Math.floor(now / 1000);
+  if (issued > seconds + 60 || seconds - issued > MAX_AGE_SECONDS) return null;
+  return sameText(match[3], signDevice(secret, match[1], issued)) ? match[1] : null;
+}
+
+/** The device session this request carries, from a place allowed to use it: its token, still to be checked against the device. */
+export function deviceSessionToken(request: Request): string | null {
+  if (!sessionRequestAllowed(request)) return null;
+  const token = cookieValue(request, SESSION_COOKIE);
+  return token?.startsWith(DEVICE_SESSION_PREFIX) && deviceOfSession(token) ? token : null;
 }
 
 function tokenValid(token: string | null, now = Date.now()): boolean {
@@ -98,8 +137,11 @@ export function withSessionKey(request: Request, args: unknown): unknown {
   if (!args || typeof args !== "object" || (args as { key?: unknown }).key !== SESSION_KEY) return args;
   const key = process.env.DASHBOARD_KEY;
   if (!key) throw new AuthenticationError("DASHBOARD_KEY is not set on this deployment, so the dashboard is closed. Run: perry setup", 503);
-  if (!hasSession(request)) throw new AuthenticationError("This browser is signed out: unlock it again with the dashboard key.");
-  return { ...(args as Record<string, unknown>), key };
+  if (hasSession(request)) return { ...(args as Record<string, unknown>), key };
+  // A device's session goes on as its token, which server/devices.ts checks against the device and scopes.
+  const device = deviceSessionToken(request);
+  if (device) return { ...(args as Record<string, unknown>), key: device };
+  throw new AuthenticationError("This browser is signed out: unlock it again with the dashboard key.");
 }
 
 const https = (request: Request) => new URL(request.url).protocol === "https:"
@@ -116,6 +158,15 @@ export function setSessionCookie(request: Request, headers: Headers, now = Date.
   if (!secret) return;
   const issued = Math.floor(now / 1000);
   headers.append("set-cookie", cookie(request, SESSION_COOKIE, `v1.${issued}.${sign(secret, issued)}`, MAX_AGE_SECONDS));
+  clearLegacyCookie(request, headers);
+}
+
+/** Start a device session for this browser (the dashboard view in a phone or desktop app), in place of any other. */
+export function setDeviceSessionCookie(request: Request, headers: Headers, device: string, now = Date.now()): void {
+  const secret = deviceSecret();
+  if (!secret || !/^[A-Za-z0-9_-]{1,64}$/.test(device)) return;
+  const issued = Math.floor(now / 1000);
+  headers.append("set-cookie", cookie(request, SESSION_COOKIE, `${DEVICE_SESSION_PREFIX}${device}.${issued}.${signDevice(secret, device, issued)}`, MAX_AGE_SECONDS));
   clearLegacyCookie(request, headers);
 }
 

@@ -17,6 +17,24 @@ function PageErrorFallback({ onLock, wholeDashboard }: { onLock: () => void; who
   const keyProblem = /dashboard key|DASHBOARD_KEY/i.test(message);
   const updated = error instanceof DashboardVersionError;
   const stale = /No (public )?(function|query|mutation|action) named/i.test(message);
+  // A paired phone or desktop app's dashboard view (server/devices.ts): a page it may not use, or the device was removed.
+  const denied = /^Not available on this device/.test(message);
+  const removed = /^This device was removed from Perry/.test(message);
+  if (denied || removed) {
+    return (
+      <>
+        {!wholeDashboard && <TopBar />}
+        <main className="mx-auto w-full max-w-xl px-6 py-16" role="alert" data-device-refused>
+          <TriangleAlertIcon className="size-6 text-muted-foreground" aria-hidden />
+          <h1 className="mt-4 text-xl font-semibold tracking-tight">{removed ? "This device was removed from Perry" : "Not available on this device"}</h1>
+          <p className="mt-2 text-md text-pretty text-muted-foreground">
+            {removed ? "Pair it again from Settings → Devices on Perry's computer." : "Do this in the dashboard on Perry's computer."}
+          </p>
+          {denied && !wholeDashboard && <p className="mt-2 text-sm text-muted-foreground">You can still use the sidebar to open another page.</p>}
+        </main>
+      </>
+    );
+  }
   return (
     <>
       {!wholeDashboard && <TopBar />}
