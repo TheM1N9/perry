@@ -102,7 +102,7 @@ function DefaultEngine() {
     <Section title="Default engine" icon={<CpuIcon />} tip="Used for new chats, phone messages, schedules and tasks. Existing chats and custom model choices stay as they are.">
       {current === undefined || engines === undefined ? <ListSkeleton rows={1} />
         : engines.length === 0 ? (
-          <EmptyState title="No engines to choose from yet" action={<CommandLine>perry start</CommandLine>} />
+          <EmptyState title="No engines to choose from yet">Start Perry from the Perry app on your computer: open its menu (its icon in the menu bar or tray) and choose Start Perry.</EmptyState>
         ) : (
           <div className="grid gap-3">
             {current === null && (
@@ -130,7 +130,7 @@ function Engines() {
   return (
     <Section title="Engines" icon={<CpuIcon />} tip="Coding agents on your computers, signed in with your own subscriptions. Each sign-in stays on its computer.">
       {computers === undefined && <ListSkeleton rows={1} />}
-      {computers?.length === 0 && <EmptyState title="No computer connected" action={<CommandLine>perry start</CommandLine>} />}
+      {computers?.length === 0 && <EmptyState title="No computer connected">Start Perry from the Perry app on your computer: open its menu (its icon in the menu bar or tray) and choose Start Perry.</EmptyState>}
       {computers && computers.length > 0 && (
         <div className="space-y-6">
           {computers.map((computer) => (
@@ -615,7 +615,7 @@ function ThemeChoice<Value extends string>({ label, value, onChange }: { label: 
   );
 }
 
-const SOURCE = { dashboard: "Saved here", environment: "From .env.local", none: "Not set" } as const;
+const SOURCE = { dashboard: "Saved here", environment: "From Perry's setup", none: "Not set" } as const;
 
 /**
  * One service key, entered beside what it unlocks: the Telegram bot token in
@@ -675,7 +675,7 @@ export function KeyRow({ name, className }: { name: SecretName; className?: stri
         <span>{SOURCE[entry.source]}{entry.source === "environment" ? ". Saving here overrides it." : entry.source === "dashboard" ? ", never shown again." : ""}</span>
         {entry.source === "dashboard" && (
           <ActionButton variant="link" size="xs" className="h-auto px-0 text-xs text-destructive" action={() => clearKey({ key: dashboardKey, name })} success={`${entry.label} cleared.`}
-            confirm={{ title: `Clear the ${entry.label}?`, body: "Perry falls back to .env.local if it has one. Otherwise anything that needs this key stops working.", label: "Clear" }}>
+            confirm={{ title: `Clear the ${entry.label}?`, body: "Perry falls back to the key from his setup if there is one. Otherwise anything that needs this key stops working.", label: "Clear" }}>
             Clear
           </ActionButton>
         )}
@@ -700,18 +700,17 @@ function Security() {
   return (
     <>
       <Section title="Rotate key" icon={<KeyRoundIcon />}
-        description={<>Makes a new <code className="font-mono text-xs">DASHBOARD_KEY</code> in <code className="font-mono text-xs">.env.local</code>. This browser stays signed in; every other browser and phone is signed out.</>}
-        tip="Perry's CLI and the desktop pet on this computer read the new key from .env.local. Connected computers and pets on other computers have keys of their own and keep working.">
+        description="Makes a new dashboard key. This browser stays signed in; every other browser signed in with the old key is signed out."
+        tip="The Perry app and the desktop pet on this computer pick up the new key by themselves. Connected computers, phones and pets with keys of their own keep working.">
         <div className="space-y-3">
           <ActionButton variant="outline" action={rotate} success="New dashboard key saved. Other browsers are signed out." error="Couldn't rotate the dashboard key"
-            confirm={{ title: "Rotate the dashboard key?", body: "Every other browser and phone signed in to Perry is signed out. To sign one in again, run perry open on this computer, or use the new key from .env.local.", label: "Rotate key" }}>
+            confirm={{ title: "Rotate the dashboard key?", body: "Every other browser signed in with the dashboard key is signed out. To sign this computer's browser in again, choose Open in browser from the Perry app's menu. Paired phones and computers keep their own keys.", label: "Rotate key" }}>
             <RefreshCwIcon />Rotate key
           </ActionButton>
-          <p className="text-sm text-muted-foreground">To open the dashboard elsewhere afterwards:</p>
-          <CommandLine>perry open</CommandLine>
+          <p className="text-sm text-muted-foreground">To open the dashboard in a browser on this computer afterwards, choose Open in browser from the Perry app&apos;s menu. For a phone or another computer, pair it in Settings → Devices.</p>
         </div>
       </Section>
-      <Section title="Browser session" icon={<LockIcon />} tip="Signing out ends this browser's session. Enter the dashboard key, or run perry open, to sign in again.">
+      <Section title="Browser session" icon={<LockIcon />} tip="Signing out ends this browser's session. To sign in again on this computer, choose Open in browser from the Perry app's menu.">
         <Button variant="outline" onClick={lock}><LockIcon />Sign out</Button>
       </Section>
     </>

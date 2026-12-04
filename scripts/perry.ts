@@ -144,7 +144,9 @@ export function readEnvFile(): Record<string, string> {
  * desktop pet or synced Perry, reach it over the local network or Tailscale,
  * each with its own key. `perry setup` asks once which it should be.
  */
-export const HOST = process.env.PERRY_HOST?.trim() || readEnvFile().PERRY_HOST?.trim() || "127.0.0.1";
+export const HOST = hostNow();
+/** Where the dashboard should listen now: Settings → Devices can change .env.local while `perry run` runs. */
+function hostNow(): string { return process.env.PERRY_HOST?.trim() || readEnvFile().PERRY_HOST?.trim() || "127.0.0.1"; }
 const onNetwork = () => listensOnNetwork(HOST);
 
 const dashboardUrl = (host = "localhost") => `http://${host}:${PORT}`;
@@ -335,10 +337,12 @@ async function runForeground(background = false) {
   // PERRY_BUN: the dashboard can start `perry pet` itself (Settings → Desktop pet), and Bun runs it.
   // PERRY_SUPERVISOR: this process, which does the updates the dashboard asks for (convex/updates.ts).
   // Next's router headers and browser cookies share Node's request-header budget.
-  const dashboard: Managed = {
-    name: "dashboard", argv: [node, "--max-http-header-size=65536", NEXT_CLI, "start", "-p", String(PORT), "-H", HOST],
-    env: { ...childEnv, NODE_ENV: "production", PERRY_HOST: HOST, PERRY_PORT: String(PORT), PERRY_BUN: process.execPath, PERRY_SUPERVISOR: String(process.pid) }, failures: 0, startedAt: 0,
-  };
+  // PERRY_HOST_SOURCE: whether Settings may change where it listens (.env.local), or the environment decides.
+  const dashboardArgv = (host: string) => [node, "--max-http-header-size=65536", NEXT_CLI, "start", "-p", String(PORT), "-H", host];
+  const dashboardEnv = (host: string): NodeJS.ProcessEnv => ({ ...childEnv, NODE_ENV: "production", PERRY_HOST: host, PERRY_HOST_SOURCE: process.env.PERRY_HOST?.trim() ? "environment" : "file", PERRY_PORT: String(PORT), PERRY_BUN: process.execPath, PERRY_SUPERVISOR: String(process.pid) });
+  const dashboard: Managed = { name: "dashboard", argv: dashboardArgv(HOST), env: dashboardEnv(HOST), failures: 0, startedAt: 0 };
+  // A request left from before this start is already done: this start reads .env.local afresh.
+  rmSync(PATHS.restartRequest, { force: true });
   const children: Managed[] = [
     { name: "runner", argv: [process.execPath, join(REPO, "runner", "index.ts")], env: childEnv, failures: 0, startedAt: 0 },
     dashboard,
@@ -347,6 +351,8 @@ async function runForeground(background = false) {
   // Stopped for an update: not started again until it is done.
   let paused = false;
   let updating = false;
+  /** The dashboard alone stopped, to start again on a new address (Settings → Devices). */
+  let restarting = false;
   let dashboardWasUp = false;
   let missedDashboardChecks = 0;
   const statusFile = join(HOME, "service", "status.json");
@@ -385,13 +391,13 @@ async function runForeground(background = false) {
     proc.on("error", (error) => process.stdout.write(`${stamp()} [${child.name}] could not start: ${error.message}\n`));
     proc.once("close", (code, signal) => {
       stopDiagnostics();
-      if (stopping || paused || child.proc !== proc) return;
+      if (stopping || paused || restarting || child.proc !== proc) return;
       // One that ran a while and then died starts again at once; one that keeps dying backs off, to 5 minutes.
       child.failures = Date.now() - child.startedAt > 60_000 ? 0 : child.failures + 1;
       const reason = code ?? signal ?? "unknown status";
       report("failed", `${child.name} exited (${reason})`);
       if (child.failures >= 10) {
-        process.stdout.write(`${stamp()} [perry] ${child.name} failed 10 times; use perry stop then perry start to retry\n`);
+        process.stdout.write(`${stamp()} [perry] ${child.name} failed 10 times; choose Restart Perry in the Perry app's menu to retry\n`);
         return;
       }
       const wait = Math.min(300, 2 ** child.failures) * 1000;
@@ -431,7 +437,7 @@ async function runForeground(background = false) {
   };
   // An update the dashboard asked for, looked for every couple of seconds.
   const updateTimer = setInterval(() => {
-    if (updating || stopping || !existsSync(PATHS.updateRequest)) return;
+    if (updating || restarting || stopping || !existsSync(PATHS.updateRequest)) return;
     updating = true;
     const note = (line: string) => process.stdout.write(`${stamp()} [perry] ${line}\n`);
     void selfUpdate({ pause, resume, note })
@@ -442,10 +448,28 @@ async function runForeground(background = false) {
       });
   }, 2_000);
 
+  // The dashboard asking to be started again where .env.local now says to listen; the runner keeps going.
+  const restartTimer = setInterval(() => {
+    if (restarting || updating || paused || stopping || !existsSync(PATHS.restartRequest)) return;
+    restarting = true;
+    rmSync(PATHS.restartRequest, { force: true });
+    const host = hostNow();
+    process.stdout.write(`${stamp()} [perry] starting the dashboard again, listening on ${host}\n`);
+    clearTimeout(dashboard.retry);
+    void endChild(dashboard).then(() => {
+      restarting = false;
+      dashboard.argv = dashboardArgv(host);
+      dashboard.env = dashboardEnv(host);
+      dashboard.failures = 0;
+      if (!stopping && !paused) launch(dashboard);
+    });
+  }, 2_000);
+
   const stop = async () => {
     if (stopping) return;
     stopping = true;
     clearInterval(updateTimer);
+    clearInterval(restartTimer);
     clearInterval(healthTimer);
     report("stopped", "Perry was stopped");
     process.stdout.write(`${stamp()} [perry] stopping\n`);
@@ -600,7 +624,7 @@ async function selfUpdate({ pause, resume, note }: { pause: () => Promise<unknow
       // The old code, its packages, and its build: the one set aside, or one made again if that is gone.
       const back = (await step(`going back to ${from.slice(0, 7)}`, tool("git", ["reset", "--keep", from]))) ?? (await install())
         ?? ((asideNow && putBack()) || existsSync(BUILD_ID) ? null : await rebuild());
-      outcome.error = back ? `${failed}, and going back failed too (${back}). Run perry update in Perry's folder.` : `${failed}. Perry went back to the version he was on.`;
+      outcome.error = back ? `${failed}, and going back failed too (${back}). Choose Update Perry in the Perry app's menu to try again.` : `${failed}. Perry went back to the version he was on.`;
     } else {
       rmSync(kept, { recursive: true, force: true });
       outcome = { ...outcome, ok: true };
@@ -853,7 +877,7 @@ async function status() {
     sayWhere(`dashboard`);
     warnOnNetwork();
   } else say(`  dashboard  ${yellow(`not answering on ${dashboardUrl()}`)}`);
-  const away = (await import("./remote")).remoteLine();
+  const away = await (await import("./remote")).remoteLine();
   if (away) say(`  remote     ${away}`);
   const config = readRunnerConfig();
   say(`  computer   ${config.token ? `${config.name ?? hostname()}${dim(`, working in ${config.dir ?? "?"}`)}` : yellow("not connected")}`);
@@ -1049,8 +1073,9 @@ async function main() {
   const [command = "help", ...rest] = process.argv.slice(2);
   switch (command) {
     case "setup": return setup(rest);
-    case "start": return process.exit((await start()) ? 0 : 1);
-    case "stop": return stop();
+    // --keep-pet: the desktop app stops and starts Perry from its menu, and is the pet's own process.
+    case "start": return process.exit((await start({ pet: !rest.includes("--keep-pet") })) ? 0 : 1);
+    case "stop": return stop({ pet: !rest.includes("--keep-pet") });
     case "status": return status();
     case "logs": return process.exit(exec(bunScript("service.ts", ["logs", ...rest])).code);
     case "open": return process.exit((await open()) ? 0 : 1);

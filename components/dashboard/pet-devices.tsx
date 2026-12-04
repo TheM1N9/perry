@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ActionButton, CodeDisplay, CommandLine, List, RelativeTime, StatusBadge } from "./common";
+import { NetworkAccess } from "./network-access";
 
 const PLATFORMS: Record<string, string> = { win32: "Windows", darwin: "macOS", linux: "Linux" };
 const INSTALLER = "https://raw.githubusercontent.com/TheM1N9/perry/main";
@@ -80,10 +81,9 @@ export function PetDevices() {
       </div>
 
       {view.loopbackOnly && (
-        <p className="mt-3 flex items-start gap-1.5 text-sm text-muted-foreground">
-          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" />
-          Perry listens on this computer alone, so no other computer can reach it. To let them in, put PERRY_HOST=0.0.0.0 in Perry's .env.local, then run perry stop and perry start.
-        </p>
+        <div className="mt-3">
+          <NetworkAccess compact />
+        </div>
       )}
 
       {code && (

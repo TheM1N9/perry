@@ -72,7 +72,7 @@ export default function Pair() {
         <View style={{ gap: space[2] }}>
           <Text variant="title">{problem.update === "app" ? "Update the app" : "Update Perry"}</Text>
           <Text>{problem.message}</Text>
-          {problem.update === "app" ? null : <Text variant="muted">In a terminal on your computer, run <Text variant="mono">perry update</Text>. When Perry is back, try again.</Text>}
+          {problem.update === "app" ? null : <Text variant="muted">On your computer, open the Perry app's menu (its icon in the menu bar or tray) and choose Update Perry. When Perry is back, try again.</Text>}
         </View>
         <Button label={busy ? "Checking…" : "Try again"} busy={busy} onPress={() => { if (last.current) void start(last.current); else setProblem(null); }} />
         <Button variant="secondary" label="Back" onPress={() => setProblem(null)} />

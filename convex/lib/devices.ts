@@ -71,7 +71,7 @@ export function listensOnNetwork(host = process.env.PERRY_HOST): boolean {
 }
 
 /** What to do to let other devices in, for where Perry says they can't reach it. */
-export const NETWORK_ACCESS_HINT = "To let your phone or other computers in, put PERRY_HOST=0.0.0.0 in Perry's .env.local, then run perry stop and perry start.";
+export const NETWORK_ACCESS_HINT = "To let your phone or other computers in, turn on “Let other devices reach Perry” in Settings → Devices.";
 
 /** Keys and codes are kept only as this: a SHA-256, in hex. */
 export async function hashOf(text: string): Promise<string> {

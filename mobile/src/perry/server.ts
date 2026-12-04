@@ -64,7 +64,7 @@ function privateAddress(url: string): boolean {
 
 const tsNet = (url: string) => /^https:\/\/[^/]+\.ts\.net(:|$)/i.test(url);
 
-const OUTDATED_PERRY = "Update Perry on your computer: this version does not work with the app. Run perry update there.";
+const OUTDATED_PERRY = "Update Perry on your computer: this version does not work with the app. In the Perry app's menu there, choose Update Perry.";
 
 export async function probeServer(url: string, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<Probe> {
   const { signal } = options;

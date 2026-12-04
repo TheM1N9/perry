@@ -199,21 +199,27 @@ export async function pair(fetch, home, { address, code, appVersion }) {
 
 export const unpair = (home) => desktopState(home).save({ server: undefined, key: undefined, serverId: undefined });
 
-/** Perry's own command for this home (written by `perry setup`), else Bun running this checkout's CLI. */
-export function perryCommand({ repo, home, env = process.env, platform = process.platform }) {
+/** Perry's own command for this home (written by `perry setup`), else Bun running this checkout's CLI; `args` what it is asked. */
+export function perryCommand({ repo, home, env = process.env, platform = process.platform, args = ["start"] }) {
   const launcher = launcherFile(home, platform);
   if (existsSync(launcher)) {
-    return platform === "win32" ? [env.COMSPEC || "cmd.exe", ["/d", "/s", "/c", `""${launcher}" start"`]] : [launcher, ["start"]];
+    return platform === "win32" ? [env.COMSPEC || "cmd.exe", ["/d", "/s", "/c", `""${launcher}" ${args.join(" ")}"`]] : [launcher, args];
   }
   const script = join(repo, "scripts", "perry.ts");
   if (!existsSync(script)) return null;
   const own = join(homedir(), ".bun", "bin", platform === "win32" ? "bun.exe" : "bun");
-  return [env.PERRY_BUN || (existsSync(own) ? own : "bun"), ["--cwd", repo, script, "start"]];
+  return [env.PERRY_BUN || (existsSync(own) ? own : "bun"), ["--cwd", repo, script, ...args]];
 }
 
 /** `perry start`, for the "Perry isn't running" screen. Resolves with how it went; `signal` ends it. */
-export function startPerry({ repo, home, signal }) {
-  const command = perryCommand({ repo, home });
+export const startPerry = ({ repo, home, signal }) => runPerry({ repo, home, signal });
+
+/**
+ * One of Perry's own commands run for the owner, from the tray (start, stop, update, doctor, logs), so nobody
+ * opens a terminal. Resolves with how it went and the last `lines` of what it said; `signal` ends it.
+ */
+export function runPerry({ repo, home, signal, args = ["start"], timeoutMs = START_TIMEOUT_MS + 30_000, lines = 6, kept = OUTPUT_KEPT }) {
+  const command = perryCommand({ repo, home, args });
   if (!command) return Promise.resolve({ ok: false, output: "Perry isn't installed on this computer." });
   return new Promise((resolve) => {
     const env = { ...process.env, PERRY_HOME: home };
@@ -223,7 +229,7 @@ export function startPerry({ repo, home, signal }) {
     let output = "";
     let done = false;
     const child = spawn(command[0], command[1], { cwd: repo, env, windowsHide: true, windowsVerbatimArguments: command[0].endsWith("cmd.exe"), stdio: ["ignore", "pipe", "pipe"] });
-    const keep = (chunk) => { output = `${output}${chunk}`.slice(-OUTPUT_KEPT); };
+    const keep = (chunk) => { output = `${output}${chunk}`.slice(-kept); };
     const finish = (ok) => {
       if (done) return;
       done = true;
@@ -236,10 +242,10 @@ export function startPerry({ repo, home, signal }) {
       child.stderr.destroy();
       child.unref();
       // eslint-disable-next-line no-control-regex
-      resolve({ ok, output: output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim().split(/\r?\n/).slice(-6).join("\n") });
+      resolve({ ok, output: output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim().split(/\r?\n/).slice(-lines).join("\n") });
     };
     const stop = () => { child.kill(); finish(false); };
-    const timer = setTimeout(stop, START_TIMEOUT_MS + 30_000);
+    const timer = setTimeout(stop, timeoutMs);
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
     child.once("error", (error) => { keep(error.message); finish(false); });

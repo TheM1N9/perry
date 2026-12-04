@@ -136,7 +136,7 @@ export function ownerKey(request: Request): string | null {
 export function withSessionKey(request: Request, args: unknown): unknown {
   if (!args || typeof args !== "object" || (args as { key?: unknown }).key !== SESSION_KEY) return args;
   const key = process.env.DASHBOARD_KEY;
-  if (!key) throw new AuthenticationError("DASHBOARD_KEY is not set on this deployment, so the dashboard is closed. Run: perry setup", 503);
+  if (!key) throw new AuthenticationError("DASHBOARD_KEY is not set on this deployment, so the dashboard is closed. Finish setting Perry up with its installer, then open the Perry app.", 503);
   if (hasSession(request)) return { ...(args as Record<string, unknown>), key };
   // A device's session goes on as its token, which server/devices.ts checks against the device and scopes.
   const device = deviceSessionToken(request);

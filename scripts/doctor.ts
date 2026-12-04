@@ -115,7 +115,7 @@ async function checkMachine() {
   const opencode = await runOnPath(opencodeCli.command, [...opencodeCli.args, "--version"]);
   if (opencode.code === 0 && opencode.output.trim()) { installedHere.add("opencode"); ok("opencode", opencode.output.trim().split("\n")[0]); }
   else note("opencode", `not installed (optional). To use it: ${INSTALL_COMMANDS.opencode}`);
-  if (!installedHere.size) bad("engines", "none installed here, so Perry has nothing to think with. Run perry setup to choose one and install it");
+  if (!installedHere.size) bad("engines", "none installed here, so Perry has nothing to think with. Run Perry's installer again to choose one and install it");
 
   try {
     const mode = sandboxMode();
@@ -126,12 +126,12 @@ async function checkMachine() {
 
   const runner = readRunnerConfig();
   if (runner.url && runner.token) ok("runner", `${runner.name ?? "this machine"}, working in ${runner.dir ?? "the folder it starts in"}`);
-  else warn("runner", "not connected yet; Perry's server connects it when it starts (perry start)");
+  else warn("runner", "not connected yet; Perry's server connects it when it starts (Start Perry, in the Perry app's menu)");
 
   const service = serviceState();
   if (service.running) ok("background service", service.detail);
-  else if (service.installed) warn("background service", `${service.detail}. Run: pnpm run service start`);
-  else note("background service", "not installed (optional): pnpm run service install");
+  else if (service.installed) warn("background service", `${service.detail}. To start it, choose Start Perry in the Perry app's menu`);
+  else note("background service", "not installed (optional): Start Perry, in the Perry app's menu, installs it");
 }
 
 async function main() {
@@ -144,19 +144,19 @@ async function main() {
 
   // Local env
   if (!existsSync(ENV_FILE)) {
-    bad(".env.local", "missing. Run: pnpm run setup");
+    bad(".env.local", "missing: Perry isn't set up on this computer. Run Perry's installer");
   } else {
     ok(".env.local");
   }
 
   if (env.DASHBOARD_KEY) ok("dashboard key");
-  else bad("dashboard key", "DASHBOARD_KEY not set in .env.local. Run: perry setup");
+  else bad("dashboard key", "DASHBOARD_KEY not set in .env.local. Run Perry's installer again");
 
   // Perry's server: the dashboard and the backend, one process.
   const port = Number(env.PERRY_PORT ?? 7377);
   const health = await fetch(`http://127.0.0.1:${port}/api/backend/http/health`).then((r) => (r.ok ? r.json() : null), () => null);
   if (health?.ok) ok("perry server", `http://127.0.0.1:${port}`);
-  else bad("perry server", "not answering. Run: perry start");
+  else bad("perry server", "not answering. To start it, choose Start Perry in the Perry app's menu");
 
   // The desktop pet: what the server knows of it, and what a first talk would need.
   if (health?.ok && env.DASHBOARD_KEY) {
@@ -209,8 +209,8 @@ async function main() {
     // The engine Perry thinks with unless a chat picks another: the owner's choice, never assumed.
     const chosen = status?.value?.defaultEngine;
     if (!status?.value) warn("default engine", "could not read");
-    else if (!chosen) warn("default engine", "none chosen yet, so Perry asks before answering. Choose one in Settings → Engines, or run: perry setup");
-    else if (!installedHere.has(chosen)) warn("default engine", `${ENGINE_LABELS[chosen]}, which is not installed on this computer. Run perry setup to install it, or choose another in Settings → Engines`);
+    else if (!chosen) warn("default engine", "none chosen yet, so Perry asks before answering. Choose one in Settings → Engines");
+    else if (!installedHere.has(chosen)) warn("default engine", `${ENGINE_LABELS[chosen]}, which is not installed on this computer. Run Perry's installer again to install it, or choose another in Settings → Engines`);
     else ok("default engine", ENGINE_LABELS[chosen]);
   }
 

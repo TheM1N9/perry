@@ -37,7 +37,7 @@ export async function POST(request: Request) {
     return Response.json({ error: error instanceof RequestLimitError ? error.message : "The request body is not JSON." }, { status: error instanceof RequestLimitError ? error.status : 400, headers });
   }
   const expected = process.env.DASHBOARD_KEY;
-  if (!expected) return Response.json({ error: "DASHBOARD_KEY is not set on this deployment, so the dashboard is closed. Run: perry setup" }, { status: 503, headers });
+  if (!expected) return Response.json({ error: "DASHBOARD_KEY is not set on this deployment, so the dashboard is closed. Finish setting Perry up with its installer, then open the Perry app." }, { status: 503, headers });
   if (typeof key !== "string") return Response.json({ error: "Wrong dashboard key." }, { status: 401, headers });
   if (sameSecret(key.trim(), expected)) {
     setSessionCookie(request, headers);

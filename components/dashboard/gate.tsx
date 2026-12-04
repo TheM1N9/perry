@@ -6,7 +6,7 @@ import { startSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
-import { CommandLine, PerryMark, SecretInput } from "./common";
+import { PerryMark, SecretInput } from "./common";
 import { trackDashboardEvent } from "@/lib/analytics";
 
 /** The locked door: one field, given to the server, which keeps this browser signed in with a cookie scripts can't read. */
@@ -59,8 +59,7 @@ export function Gate({ onUnlock }: { onUnlock: () => void }) {
           </Button>
         </form>
         <div className="mt-6 space-y-2 px-1">
-          <FieldDescription>Or open it already unlocked from a terminal on this computer:</FieldDescription>
-          <CommandLine>perry open</CommandLine>
+          <FieldDescription>On Perry&apos;s computer, choose Open in browser from the Perry app&apos;s menu to open it already unlocked. On a phone or another computer, use the Perry app and pair it from Settings → Devices.</FieldDescription>
         </div>
       </div>
     </main>

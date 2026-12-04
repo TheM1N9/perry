@@ -184,7 +184,7 @@ export function PetScreen() {
   );
 }
 
-function LockedOut({ detail = "Start me with perry pet on Perry's computer, or pair me from its Settings → Desktop pet, and I'll have the key." }: { detail?: string }) {
+function LockedOut({ detail = "Turn me on from the Perry app's menu on Perry's computer (Desktop pet), or pair me from its Settings → Desktop pet, and I'll have the key." }: { detail?: string }) {
   return (
     <Stage bubble={<Bubble title="I'm locked out." detail={detail} />}>
       <Body mood="idle" asleep={false} onClick={() => {}} />

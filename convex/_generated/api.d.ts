@@ -97,6 +97,7 @@ import type * as media from "../media.js";
 import type * as meetings from "../meetings.js";
 import type * as memories from "../memories.js";
 import type * as models from "../models.js";
+import type * as network from "../network.js";
 import type * as notes from "../notes.js";
 import type * as notify from "../notify.js";
 import type * as pages from "../pages.js";
@@ -234,6 +235,7 @@ declare const fullApi: ApiFromModules<{
   meetings: typeof meetings;
   memories: typeof memories;
   models: typeof models;
+  network: typeof network;
   notes: typeof notes;
   notify: typeof notify;
   pages: typeof pages;

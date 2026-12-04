@@ -58,7 +58,7 @@ export function pairPayload(params: Map<string, string[]> | Record<string, strin
   if (!code) return new Error("This QR code has no pairing code in it. Make a new one in Perry's Settings → Devices.");
   const urls = [...new Set(all("u").map(serverUrl).filter((url): url is string => url !== null))].slice(0, MAX_URLS);
   if (urls.length === 0) {
-    return new Error("Perry has no address this phone can use yet. On your computer, run perry remote (Tailscale), or let Perry listen on the network, then make a new code.");
+    return new Error("Perry has no address this phone can use yet. On your computer, open Perry's Settings → Devices, set up “Reach Perry from anywhere” (Tailscale) or turn on “Let other devices reach Perry”, then make a new code.");
   }
   const serverId = all("s")[0] || undefined;
   const name = all("n")[0] || undefined;
@@ -117,7 +117,7 @@ export async function redeem(url: string, code: string): Promise<{ key: string; 
     return { key: value.key, device: String(value.device ?? "") };
   } catch (error) {
     if (error instanceof RedeemError) throw error;
-    if (error instanceof BackendError && error.status === 404) throw new RedeemError("This Perry can't pair phones yet. Update Perry on your computer: run perry update there.");
+    if (error instanceof BackendError && error.status === 404) throw new RedeemError("This Perry can't pair phones yet. Update Perry on your computer: in the Perry app's menu there, choose Update Perry.");
     if (error instanceof BackendError && error.status === 429) throw new RedeemError(`Too many tries. ${error.retryAfterMs ? `Wait ${Math.ceil(error.retryAfterMs / 1000)} seconds and try again.` : "Wait a little and try again."}`);
     if (error instanceof BackendError && error.status < 500) throw redeemProblem(error.message);
     throw new RedeemError(`Perry could not finish pairing: ${error instanceof Error ? error.message : String(error)}`);

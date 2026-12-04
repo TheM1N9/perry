@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ActionButton, CopyButton, List, ListSkeleton, RelativeTime, Section, StatusBadge, type Tone } from "./common";
+import { NetworkAccess } from "./network-access";
 
 const PLATFORMS: Record<string, string> = { win32: "Windows", darwin: "macOS", linux: "Linux" };
 
@@ -73,12 +74,7 @@ function PairButton({ view, label }: { view: SyncView; label: string }) {
   }, [code, view.pairing]);
 
   if (view.loopbackOnly) {
-    return (
-      <p className="flex items-start gap-1.5 text-sm text-muted-foreground">
-        <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" />
-        Perry listens on this computer alone, so no other computer can reach it to sync. To let them in, put PERRY_HOST=0.0.0.0 in Perry's .env.local, then run perry stop and perry start.
-      </p>
-    );
+    return <div className="w-full"><NetworkAccess compact /></div>;
   }
   if (!code) {
     return (
