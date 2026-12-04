@@ -1,0 +1,93 @@
+# UI foundations: tokens, motion, numerals, layout shift
+
+An on-demand check of the shared UI layer (`components/ui/*`, `app/globals.css`, `lib/motion.ts`) in the built
+dashboard. It starts one fresh production Perry: a temporary `PERRY_HOME`, a spare port, no runner and no engine.
+The server runs with `PERRY_UX_GALLERY=1`, which turns on `/ux-gallery`, a page showing every shared primitive in
+every state. One chat and one Board task are written through the backend, and the dashboard runs in headless
+Chrome. No model is called.
+
+```bash
+pnpm build
+PERRY_E2E_BROWSER=/usr/bin/google-chrome bun artifacts/ux-foundations/run.ts /tmp/perry-ux-foundations
+```
+
+The output folder gets:
+
+- `result.json`: each check and what it saw, plus:
+  - every stray literal in the source, grouped by area;
+  - every duration, easing, radius and colour in the built CSS;
+  - the layout shifts on each route, with the elements that moved.
+- Screenshots:
+  - `gallery-{light,dark}.png`: the full gallery;
+  - `gallery-menu-{light,dark}.png`;
+  - `gallery-dialog-light.png`;
+  - `gallery-undo-toast-light.png` and `gallery-undo-failed-light.png`;
+  - `{chat,board,settings}-{light,dark}.png`.
+
+The exit code is 0 only when every check passed.
+
+## What could go wrong, and the check for it
+
+**Tokens**
+
+- **A literal where a token belongs.** The source of `components/ui` and `globals.css` is scanned for hex colours,
+  `duration-<n>`, `ease-[…]`, `cubic-bezier(…)`, `rounded-[<n>px]` and `shadow-[…]`. Any hit fails the check.
+  Token definitions and art are allowlisted in `run.ts`, each with its reason. The rest of `components/` and `app/`
+  is counted by area, as hand-offs to the agents who own those files; those counts don't fail the run.
+- **A duration ships that isn't a token.** Every duration in the built CSS must be a token (100, 150, 200 or
+  300 ms), or a library default listed in `run.ts`.
+- **The tokens never reach the build.** The ease-out and ease-in curves must appear in the built CSS.
+
+**Motion**
+
+- **A popup grows from the wrong place.** For each popup, the check opens it, waits for it to settle, and reads
+  where its computed `transform-origin` falls on screen:
+  - a menu: on its trigger's bottom edge;
+  - a popover opened above its trigger: on the trigger's top edge;
+  - a dialog: on the centre of the button that opened it.
+- **A transition can't be interrupted.** Every animation on an opening menu must be a `CSSTransition`, which
+  reverses when interrupted, never a keyframe `CSSAnimation`. A menu closed 60 ms into opening must not get more
+  opaque afterwards.
+- **The curves are the wrong way round.**
+  - Opening must use the ease-out token.
+  - Closing must use the ease-in token and take under 200 ms.
+- **Frequent actions animate.** A tab's computed `transition-duration` must be 0.
+
+**Reduced motion**
+
+- With `prefers-reduced-motion: reduce` emulated:
+  - a skeleton has no animation (without the setting, it has one);
+  - a spinner still turns;
+  - an idle page runs nothing but spinners;
+  - an opening menu transitions only `opacity`, never `scale`.
+
+**Numerals**
+
+- **Figures change width as they tick.** `time`, `[data-numeric]` and `kbd` must compute to `tabular-nums`.
+- **The font ignores the setting.** "1111" and "0000" must be the same width with tabular figures and different
+  widths without them. This proves Inter Tight has the feature and the setting matters.
+
+**State primitives**
+
+- **Undo is slow, wrong, or runs twice.** The check presses Archive, then Undo:
+  - the toast with Undo must appear within 400 ms, plus slack for the DevTools round trips;
+  - the count must go back;
+  - a second press must change nothing.
+- **A failed action is silent.** An action that fails must turn the toast into "Couldn't archive …" with Retry.
+- **Retry gives no feedback.** The ErrorState's Retry must be `aria-busy` while it runs, and ready again after.
+
+**Layout shift**
+
+- On each main route, layout shifts are recorded from the start of the page:
+  - `/chat`, `/chat/[id]`, `/board`, `/inbox`, `/todos`, `/brain`, `/meetings`, `/library`, `/settings/general`
+    and `/ux-gallery`.
+  - Recording uses a `PerformanceObserver` with `buffered: true`, through `Page.addScriptToEvaluateOnNewDocument`.
+  - Recording runs for 4 s after the page is ready.
+  - Shifts right after input are excluded.
+- The target is a CLS of 0.
+- Each shift's source elements are kept, so a failure names what moved.
+
+## Cleanup
+
+`finish()` stops the server, deletes the temporary home and Chrome's profile, and writes `result.json`. The run
+leaves nothing else behind except the output folder.

@@ -1,0 +1,345 @@
+// Perry's UI foundations, checked in the built dashboard: tokens, motion, numerals, layout shift. Failure inventory: README.md.
+// Run `pnpm build` first.
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { perry, REPO, sleep } from "../engine-acp/harness";
+
+const output = resolve(process.argv[2] ?? "node_modules/.cache/ux-foundations");
+
+// ---------------------------------------------------------------------------------------------------------------
+// 1. Stray values: in the source that owns them, and in what the build ships.
+// ---------------------------------------------------------------------------------------------------------------
+
+const walk = (dir: string, keep: (file: string) => boolean): string[] => readdirSync(dir).flatMap((name) => {
+  const path = join(dir, name);
+  return statSync(path).isDirectory() ? walk(path, keep) : keep(path) ? [path] : [];
+});
+
+/** A literal where a token belongs. Each pattern is what a token replaces; `allow` is what may stay, and why. */
+const SOURCE_PATTERNS: Array<{ kind: string; pattern: RegExp }> = [
+  { kind: "hex colour", pattern: /(?<![\w&/-])#[0-9a-fA-F]{3,8}\b(?![\w-])/g },
+  { kind: "raw duration", pattern: /\bduration-(?:\d+|\[[^\]]+\])/g },
+  { kind: "raw easing", pattern: /\bease-\[[^\]]+\]|cubic-bezier\([^)]*\)/g },
+  { kind: "raw radius", pattern: /\brounded(?:-[a-z]{1,2})?-\[(?:\d+(?:\.\d+)?px|min\([^\]]*\))\]/g },
+  { kind: "raw shadow", pattern: /\bshadow-\[[^\]]+\]/g },
+];
+/** Lines that may keep a literal: token definitions, and art whose colours are the drawing itself. */
+const SOURCE_ALLOW: Array<{ file: RegExp; line?: RegExp; why: string }> = [
+  { file: /app\/globals\.css$/, line: /^\s*--|cubic-bezier\(0\.(23|55|77|32)/, why: "the token definitions themselves" },
+  { file: /app\/control-utilities\.css$/, why: "vendored shadcn utilities (scroll fades use #000 as a mask, not a colour)" },
+  { file: /app\/layout\.tsx$/, line: /color: "#/, why: "the browser's theme-color, which takes a literal" },
+  { file: /lib\/motion\.ts$/, why: "the motion tokens for the motion library" },
+  { file: /components\/dashboard\/platypus-art\.tsx$/, why: "the mascot's own drawing" },
+  { file: /components\/dashboard\/provider-icon\.tsx$/, why: "other companies' logo colours" },
+  { file: /components\/ui\/code-block\.tsx$/, line: /#/, why: "Shiki's theme colours" },
+  { file: /app\/ux-gallery\//, why: "the gallery" },
+  { file: /components\/ui\/tooltip\.tsx$/, line: /rounded-\[2px\]/, why: "the tooltip's arrow, a drawing detail" },
+  { file: /components\/ui\/sidebar\.tsx$/, line: /shadow-\[0_0_0_1px_var\(--sidebar-/, why: "the outline variant's 1px ring, in token colours" },
+];
+
+function scanSource() {
+  const files = [...walk(join(REPO, "components"), (f) => /\.(tsx?|css)$/.test(f)), ...walk(join(REPO, "app"), (f) => /\.(tsx?|css)$/.test(f))];
+  const found: Array<{ file: string; line: number; kind: string; value: string }> = [];
+  for (const path of files) {
+    const file = relative(REPO, path);
+    const lines = readFileSync(path, "utf8").split("\n");
+    lines.forEach((text, index) => {
+      // Comments and URLs carry # without being colours.
+      const code = text.replace(/\/\/.*$|\/\*.*?\*\/|https?:\/\/\S+|&#\w+;/g, "");
+      for (const { kind, pattern } of SOURCE_PATTERNS) {
+        for (const match of code.matchAll(pattern)) {
+          if (SOURCE_ALLOW.some((allow) => allow.file.test(file) && (!allow.line || allow.line.test(text)))) continue;
+          found.push({ file, line: index + 1, kind, value: match[0] });
+        }
+      }
+    });
+  }
+  const area = (file: string) => file.startsWith("components/ui/") || file === "app/globals.css" ? "foundations" : file.split("/").slice(0, 3).join("/");
+  const byArea: Record<string, Record<string, number>> = {};
+  for (const item of found) {
+    const bucket = (byArea[area(item.file)] ??= {});
+    bucket[item.kind] = (bucket[item.kind] ?? 0) + 1;
+  }
+  return { found, byArea, foundations: found.filter((item) => area(item.file) === "foundations") };
+}
+
+/** The shipped CSS: every duration, easing, radius and colour literal, outside the custom properties that define tokens. */
+function scanBuild() {
+  const cssFiles = walk(join(REPO, ".next", "static"), (f) => f.endsWith(".css"));
+  const jsFiles = walk(join(REPO, ".next", "static"), (f) => f.endsWith(".js"));
+  const css = cssFiles.map((f) => readFileSync(f, "utf8")).join("\n");
+  const durations: Record<string, number> = {};
+  const easings: Record<string, number> = {};
+  const radii: Record<string, number> = {};
+  const colours: Record<string, number> = {};
+  const count = (into: Record<string, number>, value: string) => { into[value] = (into[value] ?? 0) + 1; };
+  for (const [, property, value] of css.matchAll(/(?:^|[;{])\s*([a-z-]+)\s*:\s*([^;{}]+)/g)) {
+    if (property.startsWith("--")) continue;
+    if (/^(transition|animation)/.test(property)) {
+      for (const [d] of value.matchAll(/(?<![\w.-])\d*\.?\d+m?s\b/g)) count(durations, d);
+      for (const [e] of value.matchAll(/cubic-bezier\([^)]*\)|\b(?:ease-in-out|ease-in|ease-out|linear|ease)\b(?![-\w])/g)) count(easings, e.replace(/\s+/g, ""));
+    }
+    if (/radius$/.test(property)) for (const [r] of value.matchAll(/(?<![\w.-])\d*\.?\d+(?:px|rem)\b/g)) count(radii, r);
+    if (!/^(mask|-webkit-mask)/.test(property)) for (const [c] of value.matchAll(/#[0-9a-fA-F]{3,8}\b/g)) count(colours, c.toLowerCase());
+  }
+  const js = jsFiles.map((f) => readFileSync(f, "utf8")).join("\n");
+  const jsBeziers: Record<string, number> = {};
+  for (const [b] of js.matchAll(/cubic-bezier\([^)]*\)/g)) count(jsBeziers, b.replace(/\s+/g, ""));
+  return { cssFiles: cssFiles.length, jsFiles: jsFiles.length, durations, easings, radii, colours, jsBeziers };
+}
+
+/** Durations that are tokens (or a token's 1ms stand-in for scroll-driven animations, or no time at all). */
+const TOKEN_DURATIONS = new Set(["0s", "0ms", "1ms", ".1s", "0.1s", "100ms", ".15s", "0.15s", "150ms", ".2s", "0.2s", "200ms", ".3s", "0.3s", "300ms"]);
+/** Durations a library ships that Perry doesn't set: tw-animate's and Tailwind's defaults, the spinner's and pulse's loops. */
+const LIBRARY_DURATIONS = new Set(["1s", "2s", ".5s", "0.5s", "500ms", "250ms", ".25s", "0.25s"]);
+
+// ---------------------------------------------------------------------------------------------------------------
+// 2. The dashboard in headless Chrome.
+// ---------------------------------------------------------------------------------------------------------------
+
+const app = await perry({ name: "ux-foundations", outDir: output, engine: null, runnerEnv: () => ({}),
+  env: { PERRY_WAKE_DISABLED: "1", PERRY_UX_GALLERY: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "" } });
+const { BASE, KEY, check, notes, call, until } = app;
+
+const source = scanSource();
+const build = scanBuild();
+notes.sourceStrays = { byArea: source.byArea, foundations: source.foundations, all: source.found };
+notes.build = build;
+check("components/ui and globals.css carry no stray colour, duration, easing, radius or shadow", source.foundations.length === 0, source.foundations);
+const strayDurations = Object.keys(build.durations).filter((d) => !TOKEN_DURATIONS.has(d) && !LIBRARY_DURATIONS.has(d));
+check("every duration in the built CSS is a token or a library default", strayDurations.length === 0, { strayDurations, all: build.durations });
+check("the built CSS carries the motion tokens", ["cubic-bezier(0.23,1,0.32,1)", "cubic-bezier(0.55,0,1,0.45)"].every((e) => e in build.easings), build.easings);
+
+app.start("server");
+let passed = false;
+try {
+  await until(() => fetch(`${BASE}/api/backend/http/health`).then((r) => r.ok), "production server");
+  await call("dashboard:skipOnboarding", { key: KEY });
+  const chat = await call<string>("dashboard:createChat", { key: KEY });
+  await call("dashboard:renameChat", { key: KEY, id: chat, title: "Foundations probe" });
+  const thread = (await call<{ threadId: string }>("conversations:getById", { id: chat })).threadId;
+  await call("agentStore:saveMessages", { threadId: thread, messages: [
+    { role: "user", content: "How many receipts did I file in November?" },
+    { role: "assistant", content: "You filed 1,111 receipts, £4,280.00 in all." },
+  ] });
+  await call("tasks:queueFromDashboard", { key: KEY, title: "Sort the receipts", prompt: "File each receipt by month." });
+
+  // Layout shifts, recorded from the very start of every page.
+  const browser = await app.openBrowser();
+  const evaluate = browser.evaluate as (expression: string, timeout?: number) => Promise<any>;
+  const send = browser.send as (method: string, params?: object) => Promise<any>;
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    window.__shifts = []; window.__fcp = 0;
+    new PerformanceObserver((list) => { for (const e of list.getEntries()) window.__shifts.push({ at: Math.round(e.startTime), value: e.value, input: e.hadRecentInput,
+      sources: (e.sources || []).map((s) => { const n = s.node; if (!n || !n.tagName) return String(n && n.nodeName); return n.tagName.toLowerCase() + (n.id ? "#" + n.id : "") + (n.getAttribute("data-slot") ? "[data-slot=" + n.getAttribute("data-slot") + "]" : "") + (typeof n.className === "string" && n.className ? "." + n.className.split(" ").slice(0, 3).join(".") : ""); }) }); })
+      .observe({ type: "layout-shift", buffered: true });
+    new PerformanceObserver((list) => { for (const e of list.getEntries()) if (e.name === "first-contentful-paint") window.__fcp = Math.round(e.startTime); }).observe({ type: "paint", buffered: true });
+  ` });
+  const media = async (scheme: "light" | "dark", reduce = false) => send("Emulation.setEmulatedMedia", { features: [
+    { name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }] });
+  const go = async (path: string, ready: string) => {
+    await send("Page.navigate", { url: `${BASE}${path}` });
+    await until(() => evaluate(`document.readyState === "complete" && Boolean(document.querySelector(${JSON.stringify(ready)}))`), `${path} ready`, 30);
+  };
+  const rect = (selector: string) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; })()`);
+  const click = async (selector: string) => {
+    const r = await rect(selector);
+    if (!r) throw new Error(`not found: ${selector}`);
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+  };
+  const escape = async () => {
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  };
+  const shot = async (name: string, fullPage = false) => {
+    let clip: object | undefined;
+    if (fullPage) {
+      const { width, height } = await evaluate(`({ width: document.documentElement.clientWidth, height: Math.min(document.documentElement.scrollHeight, 4000) })`);
+      clip = { x: 0, y: 0, width, height, scale: 1 };
+    }
+    const image = await send("Page.captureScreenshot", { format: "png", ...(clip ? { clip, captureBeyondViewport: true } : {}) }) as { data: string };
+    writeFileSync(join(output, `${name}.png`), Buffer.from(image.data, "base64"));
+  };
+  /** Where a popup's transform-origin falls on the screen, once it has settled. */
+  const originOnScreen = (popup: string) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(popup)}); if (!el) return null;
+    const [x, y] = getComputedStyle(el).transformOrigin.split(" ").map(parseFloat); const r = el.getBoundingClientRect();
+    return { x: r.left + x, y: r.top + y, origin: getComputedStyle(el).transformOrigin }; })()`);
+  /** The animations running on a popup, and whether each is a CSS transition (which reverses when interrupted) or a keyframe animation (which doesn't). */
+  const animationsOf = (selector: string) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null;
+    return el.getAnimations().map((a) => ({ kind: a.constructor.name, property: a.transitionProperty ?? a.animationName, easing: a.effect.getTiming().easing, duration: a.effect.getTiming().duration })); })()`);
+
+  // -- Motion: transform-origin, interruptibility, enter and exit curves --------------------------------------------
+  await media("light");
+  await go("/ux-gallery", "[data-gallery=popups]");
+  await sleep(800);
+  const MENU = "[data-slot=dropdown-menu-content]";
+  const POPOVER = "[data-slot=popover-content]";
+  const DIALOG = "[data-slot=dialog-content]";
+
+  await click("[data-gallery-part=menu-trigger]");
+  await sleep(30);
+  const menuEntering = await animationsOf(MENU);
+  await sleep(600);
+  const menuTrigger = await rect("[data-gallery-part=menu-trigger]");
+  const menuOrigin = await originOnScreen(MENU);
+  await escape();
+  await sleep(20);
+  const menuLeaving = await animationsOf(MENU);
+  await sleep(500);
+  notes.menu = { trigger: menuTrigger, origin: menuOrigin, entering: menuEntering, leaving: menuLeaving };
+  check("a menu grows from its trigger (transform-origin on the trigger's edge)", Boolean(menuOrigin && menuTrigger
+    && menuOrigin.x >= menuTrigger.left - 2 && menuOrigin.x <= menuTrigger.right + 2 && Math.abs(menuOrigin.y - menuTrigger.bottom) <= 8), notes.menu);
+  check("a menu opens with CSS transitions only (interruptible), on the ease-out token",
+    Array.isArray(menuEntering) && menuEntering.length > 0 && menuEntering.every((a: any) => a.kind === "CSSTransition" && a.easing === "cubic-bezier(0.23, 1, 0.32, 1)"), menuEntering);
+  check("a menu leaves faster than it came, on the ease-in token",
+    Array.isArray(menuLeaving) && menuLeaving.length > 0 && menuLeaving.every((a: any) => a.kind === "CSSTransition" && a.easing === "cubic-bezier(0.55, 0, 1, 0.45)" && a.duration < 200), menuLeaving);
+
+  // Closed halfway through opening: it turns round from where it is (a transition), rather than finishing first.
+  await click("[data-gallery-part=menu-trigger]");
+  await sleep(60);
+  const opacityMidOpen = Number(await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(MENU)})).opacity`));
+  await escape();
+  await sleep(16);
+  const opacityAfterInterrupt = Number(await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(MENU)}); return el ? getComputedStyle(el).opacity : "0"; })()`));
+  await sleep(500);
+  notes.interrupt = { opacityMidOpen, opacityAfterInterrupt };
+  check("a menu closed while opening reverses from where it was", opacityMidOpen > 0 && opacityMidOpen < 1 && opacityAfterInterrupt <= opacityMidOpen + 0.02, notes.interrupt);
+
+  await click("[data-gallery-part=popover-trigger]");
+  await sleep(600);
+  const popoverTrigger = await rect("[data-gallery-part=popover-trigger]");
+  const popoverOrigin = await originOnScreen(POPOVER);
+  notes.popover = { trigger: popoverTrigger, origin: popoverOrigin };
+  check("a popover above its trigger grows from the trigger's top edge", Boolean(popoverOrigin && popoverTrigger
+    && popoverOrigin.x >= popoverTrigger.left - 2 && popoverOrigin.x <= popoverTrigger.right + 2 && Math.abs(popoverOrigin.y - popoverTrigger.top) <= 8), notes.popover);
+  await escape();
+  await sleep(500);
+
+  await click("[data-gallery-part=dialog-trigger]");
+  await sleep(600);
+  const dialogTrigger = await rect("[data-gallery-part=dialog-trigger]");
+  const dialogOrigin = await originOnScreen(DIALOG);
+  notes.dialog = { trigger: dialogTrigger, origin: dialogOrigin };
+  check("a dialog grows from the button that opened it", Boolean(dialogOrigin && dialogTrigger
+    && Math.abs(dialogOrigin.x - (dialogTrigger.left + dialogTrigger.width / 2)) <= 3 && Math.abs(dialogOrigin.y - (dialogTrigger.top + dialogTrigger.height / 2)) <= 3), notes.dialog);
+  await shot("gallery-dialog-light");
+  await escape();
+  await sleep(500);
+
+  // -- Frequency-gated motion -------------------------------------------------------------------------------------
+  const tabDuration = await evaluate(`getComputedStyle(document.querySelector("[data-slot=tabs-trigger]")).transitionDuration`);
+  check("switching tabs doesn't animate", tabDuration.split(",").every((d: string) => parseFloat(d) === 0), tabDuration);
+
+  // -- Numerals --------------------------------------------------------------------------------------------------
+  const numerals = await evaluate(`(() => {
+    const read = (sel) => { const el = document.querySelector(sel); return el ? getComputedStyle(el).fontVariantNumeric : null; };
+    const width = (text, numeric) => { const s = document.createElement("span"); s.textContent = text; s.style.fontVariantNumeric = numeric; s.style.position = "absolute"; document.body.append(s); const w = s.getBoundingClientRect().width; s.remove(); return w; };
+    return { time: read("[data-gallery-part=time]"), count: read("[data-gallery-part=count]"), kbd: read("[data-gallery=numbers] kbd"),
+      tabular: { ones: width("1111", "tabular-nums"), zeros: width("0000", "tabular-nums") }, proportional: { ones: width("1111", "normal"), zeros: width("0000", "normal") } };
+  })()`);
+  notes.numerals = numerals;
+  check("times, counts and keys use tabular figures", ["time", "count", "kbd"].every((k) => String(numerals[k]).includes("tabular-nums")), numerals);
+  check("the font's tabular figures are one width (and its default ones aren't, so the setting matters)",
+    Math.abs(numerals.tabular.ones - numerals.tabular.zeros) < 0.5 && Math.abs(numerals.proportional.ones - numerals.proportional.zeros) >= 0.5, numerals);
+
+  // -- Undo toast and Retry --------------------------------------------------------------------------------------
+  const toastText = () => evaluate(`[...document.querySelectorAll("[data-sonner-toast]")].map((t) => t.innerText.replace(/\\s+/g, " ").trim())`);
+  const clickedAt = Date.now();
+  await click("[data-gallery-part=undo-ok]");
+  await until(async () => (await toastText()).some((t: string) => t.includes("Archived “Trip plan”") && t.includes("Undo")), "the undo toast", 5);
+  const toastAfterMs = Date.now() - clickedAt;
+  await until(() => evaluate(`document.querySelector("[data-gallery-part=archived]").innerText.startsWith("1 archived")`), "the archive to land", 5);
+  await shot("gallery-undo-toast-light");
+  await click("[data-sonner-toast] [data-button][data-action]");
+  await until(async () => (await toastText()).some((t: string) => t.includes("Undone")), "Undone", 5);
+  const countAfterUndo = await evaluate(`document.querySelector("[data-gallery-part=archived]").innerText`);
+  await click("[data-sonner-toast] [data-button][data-action]").catch(() => undefined); // A second press: the toast no longer offers Undo.
+  await sleep(500);
+  const countAfterSecondPress = await evaluate(`document.querySelector("[data-gallery-part=archived]").innerText`);
+  notes.undo = { toastAfterMs, countAfterUndo, countAfterSecondPress };
+  check("Undo is offered at once (within 400 ms), takes the change back, and runs once", toastAfterMs <= 400 + 250 /* CDP round trips */
+    && countAfterUndo.startsWith("0 archived") && countAfterSecondPress.startsWith("0 archived"), notes.undo);
+  await click("[data-gallery-part=undo-fail]");
+  await until(async () => (await toastText()).some((t: string) => t.includes("Couldn't archive “Old notes”") && t.includes("Retry")), "the failure toast", 5);
+  notes.undoFailure = await toastText();
+  await shot("gallery-undo-failed-light");
+  check("an undoable action that fails says so, with Retry", true, notes.undoFailure);
+  await evaluate(`(() => { for (const b of document.querySelectorAll("[data-sonner-toast] [data-close-button]")) b.click(); return true; })()`);
+
+  await click("[data-gallery=error] button");
+  await sleep(100);
+  const busy = await evaluate(`document.querySelector("[data-gallery=error] button").getAttribute("aria-busy")`);
+  await sleep(1200);
+  const idle = await evaluate(`document.querySelector("[data-gallery=error] button").getAttribute("aria-busy")`);
+  check("Retry is busy while it runs, then ready again", busy === "true" && idle === null, { busy, idle });
+
+  // -- Reduced motion --------------------------------------------------------------------------------------------
+  const skeletonMoving = await animationsOf("[data-slot=skeleton]");
+  await media("light", true);
+  await go("/ux-gallery", "[data-gallery=popups]");
+  await sleep(800);
+  const reduced = {
+    skeleton: await animationsOf("[data-slot=skeleton]"),
+    spinner: await animationsOf("[data-slot=spinner]"),
+    all: await evaluate(`document.getAnimations().filter((a) => a.playState === "running").map((a) => ({ kind: a.constructor.name, name: a.animationName ?? a.transitionProperty, target: a.effect.target?.getAttribute?.("data-slot") }))`),
+  } as Record<string, any>;
+  await click("[data-gallery-part=menu-trigger]");
+  await sleep(30);
+  reduced.menuOpening = await animationsOf(MENU);
+  await escape();
+  await sleep(500);
+  notes.reducedMotion = { ...reduced, skeletonMoving };
+  check("without reduced motion, a skeleton breathes", Array.isArray(skeletonMoving) && skeletonMoving.length === 1, skeletonMoving);
+  check("with reduced motion, a skeleton is still", Array.isArray(reduced.skeleton) && reduced.skeleton.length === 0, reduced.skeleton);
+  check("with reduced motion, a spinner still turns (it says work is going on)", Array.isArray(reduced.spinner) && reduced.spinner.length === 1, reduced.spinner);
+  check("with reduced motion, nothing but spinners runs on an idle page", reduced.all.every((a: any) => a.target === "spinner"), reduced.all);
+  check("with reduced motion, a menu fades but doesn't grow", Array.isArray(reduced.menuOpening) && reduced.menuOpening.length >= 1
+    && reduced.menuOpening.every((a: any) => a.property === "opacity"), reduced.menuOpening);
+  await media("light");
+
+  // -- Layout shift on the main routes ---------------------------------------------------------------------------
+  const ROUTES: Array<[string, string]> = [
+    ["/chat", "main"], [`/chat/${chat}`, "main"], ["/board", "main"], ["/inbox", "main"], ["/todos", "main"], ["/brain", "main"],
+    ["/meetings", "main"], ["/library", "main"], ["/settings/general", "main"], ["/ux-gallery", "[data-gallery]"],
+  ];
+  const cls: Record<string, { cls: number; fcp: number; shifts: unknown[] }> = {};
+  for (const [path, ready] of ROUTES) {
+    await go(path, ready);
+    await sleep(4000);
+    const { shifts, fcp } = await evaluate(`({ shifts: window.__shifts, fcp: window.__fcp })`);
+    const counted = (shifts as Array<{ value: number; input: boolean }>).filter((s) => !s.input);
+    cls[path === `/chat/${chat}` ? "/chat/[id]" : path] = { cls: Math.round(counted.reduce((sum, s) => sum + s.value, 0) * 10000) / 10000, fcp, shifts: counted };
+  }
+  notes.cls = cls;
+  for (const [route, value] of Object.entries(cls)) check(`no layout shift after first paint on ${route}`, value.cls === 0, value);
+
+  // -- Photographs -----------------------------------------------------------------------------------------------
+  for (const scheme of ["light", "dark"] as const) {
+    await media(scheme);
+    await go("/ux-gallery", "[data-gallery]");
+    await evaluate(`localStorage.setItem("perry.theme", ${JSON.stringify(scheme)}); true`);
+    await go("/ux-gallery", "[data-gallery]");
+    await sleep(800);
+    await shot(`gallery-${scheme}`, true);
+    await click("[data-gallery-part=menu-trigger]");
+    await sleep(500);
+    await shot(`gallery-menu-${scheme}`);
+    await escape();
+    await sleep(300);
+    for (const [label, path] of [["chat", `/chat/${chat}`], ["board", "/board"], ["settings", "/settings/general"]] as const) {
+      await go(path, "main");
+      await sleep(1500);
+      await shot(`${label}-${scheme}`);
+    }
+  }
+  await evaluate(`localStorage.removeItem("perry.theme"); true`);
+  notes.browserErrors = browser.errors;
+} catch (error) {
+  check("ran", false, String(error));
+} finally {
+  passed = await app.finish();
+}
+process.exit(passed ? 0 : 1);
