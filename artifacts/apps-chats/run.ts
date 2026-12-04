@@ -72,10 +72,10 @@ try {
   const project = await call<string>("projects:create", { key: KEY, name: "Garden" });
   const projectChat = await titled("Garden plan");
   await call("projects:moveChat", { key: KEY, id: projectChat, projectId: project });
-  const job = rows("jobs")[0];
+  const job = await call<string>("jobs:saveFromDashboard", { key: KEY, name: "Morning brief", prompt: "Write a short morning brief for me.", schedule: "0 9 * * *" });
   const jobChat = await titled("Morning brief");
-  if (job) sql(`UPDATE "doc_conversations" SET doc = json_set(doc, '$.jobId', ?) WHERE _id = ?`, [job._id, jobChat]);
-  notes.seededJob = job ? { builtin: Boolean(job.builtin) } : "no job to give a chat";
+  // The chat a job's results collect in, as its first run would make it.
+  sql(`UPDATE "doc_conversations" SET doc = json_set(doc, '$.jobId', ?) WHERE _id = ?`, [job, jobChat]);
   const failedChat = await titled("Broken one");
   await call("dashboard:sendChat", { key: KEY, id: failedChat, text: "REJECT this one" });
   await until(async () => { const chat = await app.getChat(failedChat); return !chat.isRunning && Boolean(chat.lastError); }, "the failed turn", 60);
@@ -152,7 +152,12 @@ try {
   const rowLabel = (title: string) => js(`[...document.querySelectorAll('[data-testid="chat-row"]')].map(e => e.getAttribute("aria-label")).find(l => l.startsWith(${sel(title + ",")})) ?? null`) as Promise<string | null>;
   const rowState = (title: string) => js(`(() => { const row = [...document.querySelectorAll('[data-testid="chat-row"]')].find(e => e.getAttribute("aria-label").startsWith(${sel(title + ",")})); const s = row?.querySelector('[data-testid^="chat-state-"]'); return s ? { kind: s.getAttribute("data-testid").slice(11), text: s.innerText.trim() } : null; })()`) as Promise<{ kind: string; text: string } | null>;
   const toList = async () => { await go("/"); await until(async () => (await count('[data-testid="chat-row"]')) > 0, "the chat list", 60); };
-  const openChat = async (id: string) => { await go(`/chat/${id}`); await until(() => visible('textarea[aria-label="Message"]'), "the chat's composer", 60); };
+  // The composer is drawn at once, and works once the chat has loaded.
+  const openChat = async (id: string) => {
+    await go(`/chat/${id}`);
+    await until(async () => (await visible('textarea[aria-label="Message"]')) && !(await text()).includes("Loading the conversation")
+      && await js(`!document.querySelector('textarea[aria-label="Message"]').readOnly`), "the chat's composer", 60);
+  };
   const userMessages = async (chat: string) => (await app.messagesOf(chat)).filter((m: any) => m.role === "user");
 
   // --- Paired as a phone through its own pair screen -------------------------------------------------------
@@ -172,16 +177,18 @@ try {
   const projectLabel = await rowLabel("Garden plan");
   const jobLabel = await rowLabel("Morning brief");
   const riffShown = (await text()).includes("Riff document");
-  check("jobAndProjectLabelledRiffHidden", Boolean(projectLabel?.includes("Project") && (!job || /Perry job|Scheduled job/.test(jobLabel ?? "")) && !riffShown), { projectLabel, jobLabel, riffShown });
+  check("jobAndProjectLabelledRiffHidden", Boolean(projectLabel?.includes("Project") && /Scheduled job/.test(jobLabel ?? "") && !riffShown), { projectLabel, jobLabel, riffShown });
   const failed = await rowState("Broken one");
   const done = await rowState("Done one");
   const doneBold = await js(`(() => { const row = [...document.querySelectorAll('[data-testid="chat-row"]')].find(e => e.getAttribute("aria-label").startsWith("Done one,")); const title = [...row.querySelectorAll("div")].find(e => e.innerText.trim() === "Done one" && !e.children.length); return title ? Number(getComputedStyle(title).fontWeight) >= 600 || /SemiBold/.test(getComputedStyle(title).fontFamily) : false; })()`);
   const readRow = await rowState("Garden plan");
+  const unseenRows = await js(`[...document.querySelectorAll('[data-testid="chat-row"]')].filter(e => /, Done, new reply,|, Failed,/.test(e.getAttribute("aria-label")) ).length`) as number;
   const badge = await js(`[...document.querySelectorAll('[role="tab"]')].find(e => e.innerText.startsWith("Chats"))?.innerText.replace("Chats", "").trim() ?? ""`) as string;
   const dots = await js(`[...document.querySelectorAll('[data-testid="chat-row"] div')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.width <= 10 && r.height <= 10 && !e.innerText && getComputedStyle(e).borderRadius !== "0px" && getComputedStyle(e).backgroundColor !== "rgba(0, 0, 0, 0)"; }).length`);
   check("statesInWordsNotDots", failed?.kind === "failed" && failed.text.includes("Failed") && done?.kind === "done" && done.text.includes("Done") && doneBold === true && readRow === null && dots === 0,
     { failed, done, doneBold, readRow, dots, doneAria: await rowLabel("Done one") });
-  check("unseenReplyBadgesTheChatsTab", badge === "1", { badge });
+  // Done one's reply came after the owner looked; so did Broken one's failed reply. Both count.
+  check("unseenReplyBadgesTheChatsTab", badge === "2" && unseenRows === 2, { badge, unseenRows });
   await shot("1-list-labels");
 
   // A reply under way: the list says Working with a spinner, and the open chat redraws at most ten times a second (E24).
