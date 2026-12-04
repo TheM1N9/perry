@@ -1,6 +1,7 @@
 import { NativeTabs } from "expo-router/native-tabs";
 import { BackendProvider } from "@/client/react";
 import { usePerry } from "~/perry/provider";
+import { PushProvider } from "~/push/push";
 import { useColors } from "~/theme";
 
 export default function TabsLayout() {
@@ -9,7 +10,9 @@ export default function TabsLayout() {
   if (!session) return null;
   return (
     <BackendProvider client={session.client}>
-      <Tabs />
+      <PushProvider>
+        <Tabs />
+      </PushProvider>
     </BackendProvider>
   );
 }
