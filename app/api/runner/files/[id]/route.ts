@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { backend } from "@/server/index";
+import { backend } from "@/server/live";
 import { serveFile } from "@/app/api/media/store";
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {

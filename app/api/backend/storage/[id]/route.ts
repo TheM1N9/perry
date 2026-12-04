@@ -1,22 +1,29 @@
 import type { NextRequest } from "next/server";
-import { backend } from "@/server/index";
+import { backend } from "@/server/live";
 import { isInlineMedia } from "@/lib/media-content";
-import { ownerKey } from "@/server/session";
+import { authorizeDeviceKey } from "@/server/devices";
+import { deviceSessionToken, ownerKey } from "@/server/session";
 import { storageSignatureValid } from "@/server/storage-url";
 
 /**
  * A stored file, by its id (issue #405). The id (128 random bits, server/storage-url.ts) is not enough on its own:
- * a read needs the dashboard's session cookie or the dashboard key, a connected runner's token
- * (`Authorization: Bearer`), or a signed address from ctx.storage.getUrl that has not run out. Anything else is a
- * 401, before the file is looked up, so a guess learns nothing about which ids exist.
+ * a read needs the dashboard's session cookie or the dashboard key, a connected runner's token or a paired phone's
+ * or desktop app's key (`Authorization: Bearer`), such a device's session, or a signed address from
+ * ctx.storage.getUrl that has not run out. Anything else is a 401, before the file is looked up, so a guess learns
+ * nothing about which ids exist.
  *
  * Byte ranges are served too, so a voice note or video from Telegram or WhatsApp can be sought in
  * (components/ui/media-player.tsx).
  */
 async function allowed(request: NextRequest, id: string): Promise<boolean> {
   if (storageSignatureValid(id, request.nextUrl.searchParams) || ownerKey(request)) return true;
+  // A paired phone or desktop app: its dashboard view's session, or its own key (server/devices.ts).
+  const session = deviceSessionToken(request);
+  if (session && await authorizeDeviceKey(session)) return true;
   const token = request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
   if (!token) return false;
+  const device = await authorizeDeviceKey(token);
+  if (device !== undefined) return Boolean(device && device.kind && device.kind !== "pet");
   return Boolean((await backend().runQuery("runner:tokenValid", { token }, { internal: true }).catch(() => null))?.value);
 }
 

@@ -10,7 +10,9 @@ import { getFunctionName, type FunctionArgs, type FunctionReference, type Functi
  * `useQuery` stays current without Convex.
  *
  * The change stream is read with fetch rather than EventSource, so the same
- * code runs in browsers, Node and Bun.
+ * code runs in browsers, Node and Bun. The server only opens it to the owner
+ * (app/api/backend/events): the dashboard by its session cookie, anything else
+ * by the key or token given as `key` or to `authorize`.
  */
 
 type AnyFunction = FunctionReference<"query" | "mutation" | "action", "public" | "internal">;
@@ -99,6 +101,8 @@ export class BackendClient {
   private readonly base: string;
   private readonly adminKey?: string;
   private readonly fetcher: BackendFetch;
+  /** What the change stream is opened with; the dashboard needs none, its cookie goes along. */
+  private streamKey?: string;
   private hoverTimer?: ReturnType<typeof setTimeout>;
   private prefetching = false;
   private activeQueries = 0;
@@ -127,11 +131,21 @@ export class BackendClient {
   /** Browser analytics receives only the operation name, outcome and duration. */
   onOperation?: (name: string, kind: "mutation" | "action", success: boolean, durationMs: number) => void;
 
-  constructor(base = "", options: { adminKey?: string; fetch?: BackendFetch } = {}) {
+  constructor(base = "", options: { adminKey?: string; key?: string; fetch?: BackendFetch } = {}) {
     this.base = base.replace(/\/+$/, "");
     this.adminKey = options.adminKey;
+    this.streamKey = options.key ?? options.adminKey;
     // The global one is looked up on each request, as before.
     this.fetcher = options.fetch ?? ((url, init) => fetch(url, init));
+  }
+
+  /** The key or token to open the change stream with, learned or dropped after construction. */
+  authorize(key?: string) {
+    if (key === this.streamKey) return;
+    this.streamKey = key;
+    if (!this.stream) return;
+    this.suspend();
+    this.resume();
   }
 
   /** A path this server answers on, e.g. an upload or storage address the backend gave out. */
@@ -581,10 +595,20 @@ export class BackendClient {
     this.stream = controller;
     void (async () => {
       let delay = 1_000;
+      let refused = false;
       while (!controller.signal.aborted) {
+        let retryAfter = 0;
         try {
-          const response = await this.fetcher(this.resolve("/api/backend/events"), { signal: controller.signal, headers: { accept: "text/event-stream" } });
-          if (!response.ok || !response.body) throw new Error(`events: ${response.status}`);
+          const response = await this.fetcher(this.resolve("/api/backend/events"), { signal: controller.signal,
+            headers: { accept: "text/event-stream", ...(this.streamKey ? { authorization: `Bearer ${this.streamKey}` } : {}) } });
+          if (!response.ok || !response.body) {
+            if (response.status === 429) retryAfter = Number(response.headers.get("retry-after")) * 1000 || 0;
+            // Signed out, or the key changed: the queries are asked once, so what refused them is shown.
+            if (response.status === 401 && !refused) { refused = true; void this.refresh(); }
+            await response.body?.cancel();
+            throw new Error(`events: ${response.status}`);
+          }
+          refused = false;
           this.setConnection(true);
           delay = 1_000;
           // Whatever changed while disconnected is unknown, so everything is fetched again.
@@ -613,7 +637,7 @@ export class BackendClient {
         if (controller.signal.aborted || this.closed) break;
         await new Promise<void>((resolve) => {
           const done = () => { clearTimeout(timer); controller.signal.removeEventListener("abort", done); resolve(); };
-          const timer = setTimeout(done, delay);
+          const timer = setTimeout(done, Math.max(delay, retryAfter));
           controller.signal.addEventListener("abort", done, { once: true });
           if (controller.signal.aborted) done();
         });

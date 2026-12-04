@@ -14,7 +14,7 @@
  * which engine the owner chose as the default, and warns when none is.
  */
 
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { platform, release, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ENGINE_LABELS, updateOf, versionIn, type EngineKind } from "../convex/lib/engines";
@@ -23,6 +23,7 @@ import { commandOf } from "../runner/engines/process";
 import { sandboxMode } from "../runner/codex";
 import { HOME, readRunnerConfig } from "../runner/home";
 import { latestVersionNow, updateCommand } from "../runner/versions";
+import { megabytes, processTree, type ProcessMemory } from "../lib/process-memory";
 import { dim, green, INSTALL_COMMANDS, red, run, runCodex, runOnPath, yellow } from "./lib";
 import { serviceState } from "./service";
 
@@ -178,7 +179,7 @@ async function main() {
   const database = join(HOME, "perry.sqlite");
   if (existsSync(database)) ok("data", `${database} (${Math.round(statSync(database).size / 1024)} KB)`);
   else warn("data", `no database yet in ${HOME}; the server makes it when it starts`);
-  if (env.CONVEX_DEPLOYMENT) warn("convex", "this install still names a Convex deployment. Run: perry migrate");
+  if (env.CONVEX_DEPLOYMENT) warn("convex", "this install still names a Convex deployment; see \"Coming from a Convex install\" in INSTALL.md");
 
   // Telegram, which Perry polls: a webhook left from before stops that until the server removes it.
   const token = env.TELEGRAM_BOT_TOKEN;
@@ -213,7 +214,42 @@ async function main() {
     else ok("default engine", ENGINE_LABELS[chosen]);
   }
 
+  if (health?.ok && env.DASHBOARD_KEY) await checkMemory(port, env.DASHBOARD_KEY);
+
   finish();
+}
+
+/**
+ * What each of Perry's processes holds (issue #401): resident, the anonymous
+ * part of it (Linux; heaps, native buffers, a loaded sentence model), and for
+ * the server, which is the dashboard and the backend, V8's own heap. Reports
+ * only: there is no limit to fail.
+ */
+async function checkMemory(port: number, key: string) {
+  const server = await fetch(`http://127.0.0.1:${port}/api/backend/admin`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-perry-key": key },
+    body: JSON.stringify({ path: "installation:memory", args: {} }),
+  }).then((r) => (r.ok ? r.json() : null), () => null) as { value?: { pid: number; rss: number; anon?: number; heapUsed: number; embedder?: boolean } } | null;
+  const shown = (memory: Pick<ProcessMemory, "rss" | "anon">) => `${megabytes(memory.rss)} resident${memory.anon === undefined ? "" : `, ${megabytes(memory.anon)} anonymous`}`;
+  const own = server?.value;
+  if (own) note("memory: dashboard + backend", `${shown(own)}, heap ${megabytes(own.heapUsed)} used, sentence model ${own.embedder ? "running in its own process" : "not running"} (pid ${own.pid})`);
+  else warn("memory: dashboard + backend", "could not read");
+  // perry run, and what it started besides the server: the runner, and whatever the runner runs.
+  let supervisor = 0;
+  try { supervisor = (JSON.parse(readFileSync(join(HOME, "service", "status.json"), "utf8")) as { pid?: number }).pid ?? 0; } catch {}
+  const listed = supervisor ? processTree(supervisor) : [];
+  // A status file left by a perry run that has since stopped may name a PID another program has now.
+  const tree = listed.some((row) => row.pid === supervisor && /perry\.ts/.test(row.command)) ? listed : [];
+  for (const child of tree) {
+    if (child.pid === own?.pid) continue;
+    const name = child.pid === supervisor ? "perry run"
+      : /runner[\\/]index\.ts/.test(child.command) ? "runner"
+      : /embed-worker\.mjs/.test(child.command) ? "sentence model (ends when idle)"
+      : child.command.split(/\s+/).slice(0, 2).join(" ").slice(0, 60);
+    note(`memory: ${name}`, `${shown(child)} (pid ${child.pid})`);
+  }
+  if (tree.length) note("memory: all of Perry", megabytes(tree.reduce((sum, child) => sum + child.rss, 0)) + " resident");
 }
 
 function finish() {
