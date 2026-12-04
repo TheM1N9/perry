@@ -206,7 +206,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     finish(piece, keepIt);
   };
 
-  const tick = (current: Session, wave: Float32Array) => {
+  const tick = (current: Session, wave: Float32Array<ArrayBuffer>) => {
     if (current.closed || !current.piece) return;
     // A meter that never started (the page had no gesture to start audio with) hears nothing: every piece then
     // counts as speech, cut by length alone.
