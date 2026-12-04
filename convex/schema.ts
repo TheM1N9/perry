@@ -1614,6 +1614,8 @@ export default defineSchema({
     route: v.optional(vRoute),
     /** A run waiting for an engine's plan to reset (lib/routing.ts): until when, and why. */
     waiting: v.optional(vWaiting),
+    /** A built-in job's last time came with no engine ready for it (jobs.noEngine): why, until a run goes through. */
+    noEngine: v.optional(v.string()),
     /** A limit stopped it and Perry is getting it going again: told once, cleared when a run goes through. */
     recovery: v.optional(v.object({ at: v.number(), tries: v.number() })),
     /** The chat it was set up in, where its results go (channels.ts). Unset: the owner's messaging channel. */
