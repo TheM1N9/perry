@@ -864,8 +864,8 @@ const updateId = (item: Notice) => `update:${item.kind}:${item.id}`;
 function UpdateRow({ group, href, selected }: { group: UpdateGroup; href: string; selected: boolean }) {
   const item = group.items[0];
   return (
-    <li data-row={updateId(item)} data-update-row={group.key} data-count={group.count} data-actionable={group.actionable || undefined} className={cn("flex items-center", selected && "bg-muted")}>
-      <Link href={href} scroll={false} aria-current={selected ? "true" : undefined} className={cn(ROW, "min-w-0 flex-1")}>
+    <li data-row={updateId(item)} data-update-row={group.key} data-count={group.count} data-actionable={group.actionable || undefined} className={cn("flex items-center border-b border-border/50", selected && "bg-muted")}>
+      <Link href={href} scroll={false} aria-current={selected ? "true" : undefined} className={cn(ROW, "min-w-0 flex-1 border-b-0")}>
         <span className={cn("flex items-center gap-1.5", group.actionable ? "text-warning" : "text-muted-foreground")}><CircleIcon className="size-3.5 shrink-0" aria-hidden /><span className="@max-[36rem]:sr-only">{group.actionable ? "needs a look" : "update"}</span></span>
         <span className="truncate font-medium">{group.title}{group.count > 1 && <span className="ml-1.5 font-normal text-muted-foreground tabular-nums">· {group.count} times</span>}</span>
         <span className="text-xs text-muted-foreground @max-[36rem]:hidden">{STRAY[item.kind] ?? "update"}</span>
