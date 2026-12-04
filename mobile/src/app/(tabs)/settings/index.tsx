@@ -5,6 +5,7 @@ import { DashboardSignOut } from "~/dashboard/sign-out";
 import { usePerry } from "~/perry/provider";
 import { unencrypted, UNENCRYPTED_WARNING } from "~/perry/server";
 import { PushSettings } from "~/push/cards";
+import { ChatSettings } from "~/settings/chats";
 import { NotificationSettings } from "~/settings/notifications";
 import { PauseSettings } from "~/settings/pause";
 import { space } from "~/theme";
@@ -38,6 +39,7 @@ export default function Settings() {
       </View>
       {unencrypted(url) ? <Notice message={UNENCRYPTED_WARNING} /> : null}
       <PauseSettings />
+      <ChatSettings />
       <PushSettings />
       <NotificationSettings />
       <View style={{ gap: space[2] }}>
