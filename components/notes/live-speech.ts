@@ -1,165 +1,342 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { FinalPhrases, type SpeechResult } from "./speech-results";
-
-type Recognition = {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onstart: (() => void) | null;
-  onend: (() => void) | null;
-  onerror: ((event: { error: string }) => void) | null;
-  onresult: ((event: { resultIndex: number; results: ArrayLike<SpeechResult> }) => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-};
-type SpeechWindow = Window & {
-  SpeechRecognition?: new () => Recognition;
-  webkitSpeechRecognition?: new () => Recognition;
-};
-const constructor = () => {
-  const browser = window as SpeechWindow;
-  return browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
-};
-
-/** A phrase reported final with no confidence waits this long for a confirmed one before it counts. */
-const TENTATIVE_MS = 1_500;
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { toast } from "sonner";
+import { useAction } from "@/client/react";
+import { api } from "@/convex/_generated/api";
+import { useSession } from "@/lib/session";
+import { errorText } from "@/lib/format";
 
 /**
- * The browser owns the microphone; only final phrases become editing instructions. Which results are finished
- * phrases is FinalPhrases' (speech-results.ts): a final counts at once only with a confidence above 0 (Android
- * Chrome reports growing partials as zero-confidence finals); zero-confidence finals wait, each kept in order, and
- * count when nothing confirms them within TENTATIVE_MS or the session ends.
+ * Riff's dictation, written down by Perry's own Whisper on his computer
+ * (convex/speech.ts, dictate; server/dictation.ts), the one voice notes and the
+ * pet use. Not the browser's speech recognition: in Chrome that streams the voice
+ * to Google, and in the desktop app, which has no Google key, it always fails.
+ *
+ * The microphone is recorded in pieces (MediaRecorder), cut where the speaker
+ * pauses, so each phrase is written down while the next is being said. Pieces
+ * are written down one at a time, in order; a piece that fails is kept to try
+ * again. Everything opened here (the microphone, its meter, the recorder, the
+ * timers) is closed by `stop`, and by unmounting, mid-recording too.
  */
-export function useLiveSpeech(onWords: (text: string) => void) {
+
+export type DictationModel = { state: "ready" | "missing" | "downloading" | "failed"; progress?: number; error?: string; size: string };
+export type SpeechPhase = "off" | "starting" | "listening" | "stopping";
+
+/** How often the meter is read to find pauses. */
+const TICK_MS = 50;
+/** A pause this long after speech ends a piece. */
+const PAUSE_MS = 650;
+/** A piece shorter than this waits for more, however long the pause. */
+const SHORTEST_MS = 700;
+/** A piece this long is cut at the next quiet moment; Whisper hears 30 seconds at most. */
+const LONG_MS = 14_000;
+const LONGEST_MS = 24_000;
+/** Silence alone for this long is let go of, so a quiet room does not pile up audio. */
+const QUIET_MS = 8_000;
+/** RMS above the room's own noise by this much, and above FLOOR, is speech. */
+const FLOOR = 0.008;
+const OVER_NOISE = 2.5;
+const SAMPLE_RATE = 16_000;
+/** Failed pieces kept to try again: about 10 minutes of speech at most, let go of after half an hour. */
+const KEEP_FAILED = 40;
+const KEEP_FAILED_MS = 30 * 60_000;
+
+type Piece = { recorder: MediaRecorder; chunks: Blob[]; startedAt: number; speech: boolean };
+type Session = {
+  stream: MediaStream; context: AudioContext; analyser: AnalyserNode; timer: number;
+  piece: Piece | null; closed: boolean; cancelled: boolean;
+  noise: number; lastVoice: number;
+};
+
+function rms(wave: Float32Array) {
+  let squares = 0;
+  for (const value of wave) squares += value * value;
+  return Math.sqrt(squares / wave.length);
+}
+
+function base64(bytes: Uint8Array) {
+  let text = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(text);
+}
+
+/** A recorded piece as 16 kHz mono PCM16, base64; null when there is nothing in it worth writing down. */
+async function pcmOf(blob: Blob): Promise<string | null> {
+  const audio = await new OfflineAudioContext(1, 1, SAMPLE_RATE).decodeAudioData(await blob.arrayBuffer());
+  const length = Math.min(audio.length, SAMPLE_RATE * 29);
+  if (length < SAMPLE_RATE / 4) return null;
+  const pcm = new Int16Array(length);
+  let loudest = 0;
+  for (let index = 0; index < length; index++) {
+    let sample = 0;
+    for (let channel = 0; channel < audio.numberOfChannels; channel++) sample += audio.getChannelData(channel)[index] / audio.numberOfChannels;
+    if (!Number.isFinite(sample)) return null;
+    loudest = Math.max(loudest, Math.abs(sample));
+    pcm[index] = Math.max(-32_768, Math.min(32_767, Math.round(sample * 32_767)));
+  }
+  // Whisper makes words up out of silence ("Thank you."): a piece with nothing loud in it is not sent.
+  if (loudest < FLOOR * 2) return null;
+  return base64(new Uint8Array(pcm.buffer));
+}
+
+/** Why the microphone would not open, and what to do next, in this browser or the desktop app. */
+function cannotHear(cause: unknown): string {
+  const name = cause instanceof DOMException ? cause.name : "";
+  const desktop = typeof document !== "undefined" && document.documentElement.dataset.desktop !== undefined;
+  const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
+  if (name === "NotAllowedError" || name === "SecurityError") {
+    if (desktop && mac) return "Perry can't use the microphone. Turn on Perry in System Settings → Privacy & Security → Microphone, then try again.";
+    if (desktop) return "Perry can't use the microphone. Allow microphone access for apps in your system's privacy settings, then try again.";
+    return "Perry can't use the microphone. Allow it for this site (the icon at the left of the address bar), then try again.";
+  }
+  if (name === "NotFoundError" || name === "OverconstrainedError") return "No microphone was found. Plug one in, then try again.";
+  if (name === "NotReadableError" || name === "AbortError") return "Another app is using the microphone. Close it, then try again.";
+  return `Couldn't open the microphone: ${errorText(cause)}`;
+}
+
+export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject<HTMLElement | null>) {
+  const { dashboardKey: key } = useSession();
+  const dictate = useAction(api.speech.dictate);
+  const checkModel = useAction(api.speech.dictationModel);
+  const fetchModel = useAction(api.speech.downloadDictationModel);
   const [supported, setSupported] = useState(false);
-  const [phase, setPhase] = useState<"off" | "starting" | "listening" | "stopping">("off");
-  const [interim, setInterim] = useState("");
+  const [phase, setPhase] = useState<SpeechPhase>("off");
+  const [writing, setWriting] = useState(0);
   const [error, setError] = useState("");
-  const recognizer = useRef<Recognition | null>(null);
-  const wanted = useRef(false);
-  const restart = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [model, setModel] = useState<DictationModel | null>(null);
+  const [failed, setFailed] = useState(0);
+  const session = useRef<Session | null>(null);
+  const opening = useRef<{ cancelled: boolean } | null>(null);
+  const mounted = useRef(true);
+  /** Pieces are written down one after another, so their words land in the order they were said. */
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const pending = useRef(0);
+  const kept = useRef<string[]>([]);
+  const keptTimer = useRef<number>(0);
+  const polling = useRef<number>(0);
   const words = useRef(onWords);
   words.current = onWords;
-  const stopTentative = useRef(() => {});
 
-  const stop = () => {
-    wanted.current = false;
-    const restarting = restart.current !== undefined;
-    clearTimeout(restart.current);
-    restart.current = undefined;
-    const current = recognizer.current;
-    if (!current) return;
-    // An ended service will not send another onend in response to stop().
-    if (restarting) {
-      recognizer.current = null;
-      current.onstart = current.onend = current.onerror = current.onresult = null;
-      current.abort();
-      setInterim("");
-      setPhase("off");
-      return;
-    }
-    setPhase("stopping");
-    current.stop();
+  const settle = () => {
+    if (!mounted.current) return;
+    setWriting(pending.current);
+    if (!session.current && !opening.current) setPhase(pending.current ? "stopping" : "off");
+  };
+
+  /** Close everything a session opened. Its last piece is written down unless `keep` is false. */
+  const close = (current: Session, keep: boolean) => {
+    if (current.closed) return;
+    current.closed = true;
+    if (session.current === current) session.current = null;
+    window.clearInterval(current.timer);
+    const piece = current.piece;
+    current.piece = null;
+    if (piece) finish(piece, keep && piece.speech);
+    for (const track of current.stream.getTracks()) track.stop();
+    void current.context.close().catch(() => { /* already closed */ });
+    if (meter?.current) meter.current.style.transform = "";
+    settle();
+  };
+
+  const keep = (audio: string) => {
+    kept.current = [...kept.current, audio].slice(-KEEP_FAILED);
+    window.clearTimeout(keptTimer.current);
+    keptTimer.current = window.setTimeout(() => { kept.current = []; if (mounted.current) setFailed(0); }, KEEP_FAILED_MS);
+    if (mounted.current) setFailed(kept.current.length);
+  };
+
+  /** Write one piece down, after those before it. */
+  const write = (audio: Promise<string | null>) => {
+    pending.current++;
+    settle();
+    queue.current = queue.current.then(async () => {
+      let pcm: string | null = null;
+      try {
+        pcm = await audio;
+        if (!pcm || !mounted.current) return;
+        if (kept.current.length) { keep(pcm); return; } // after a failure, the rest wait with it, in order
+        const result = await dictate({ key, audio: pcm });
+        if (!mounted.current) return;
+        if ("missing" in result) {
+          keep(pcm);
+          setModel({ state: "missing", size: model?.size ?? "" });
+          if (session.current) close(session.current, true);
+          return;
+        }
+        if (result.text) words.current(result.text);
+      } catch (cause) {
+        if (!mounted.current) return;
+        if (pcm) keep(pcm);
+        setError(`Couldn't write down what you said: ${errorText(cause)}`);
+        if (session.current) close(session.current, true);
+      } finally {
+        pending.current--;
+        settle();
+      }
+    });
+  };
+
+  /** Stop a piece's recorder; what it recorded is written down when `keep`. */
+  const finish = (piece: Piece, keepIt: boolean) => {
+    if (piece.recorder.state === "inactive") return;
+    piece.recorder.onstop = keepIt ? () => write(pcmOf(new Blob(piece.chunks, { type: piece.recorder.mimeType }))) : null;
+    piece.recorder.stop();
+  };
+
+  const record = (stream: MediaStream): Piece => {
+    const recorder = new MediaRecorder(stream);
+    const piece: Piece = { recorder, chunks: [], startedAt: performance.now(), speech: false };
+    recorder.ondataavailable = (event) => { if (event.data.size) piece.chunks.push(event.data); };
+    recorder.onerror = () => {
+      const current = session.current;
+      if (!current || current.piece !== piece) return;
+      if (mounted.current) setError("The microphone stopped recording. Check it, then try again.");
+      close(current, true);
+    };
+    recorder.start();
+    return piece;
+  };
+
+  /** The next piece starts before this one stops, so no word falls between them. */
+  const cut = (current: Session, keepIt: boolean) => {
+    const piece = current.piece;
+    if (!piece) return;
+    current.piece = record(current.stream);
+    finish(piece, keepIt);
+  };
+
+  const tick = (current: Session, wave: Float32Array) => {
+    if (current.closed || !current.piece) return;
+    current.analyser.getFloatTimeDomainData(wave);
+    const level = rms(wave);
+    const now = performance.now();
+    const speaking = level > Math.max(FLOOR, current.noise * OVER_NOISE);
+    // The room's noise follows the quiet moments, slowly, so a fan or a hum is not taken for speech.
+    if (!speaking) current.noise = current.noise * 0.95 + level * 0.05;
+    if (meter?.current) meter.current.style.transform = `scale(${1 + Math.min(0.35, level * 6)})`;
+    const piece = current.piece;
+    const age = now - piece.startedAt;
+    if (speaking) { current.lastVoice = now; piece.speech = true; }
+    const paused = now - current.lastVoice;
+    if (piece.speech ? (paused >= PAUSE_MS && age >= SHORTEST_MS) || (age >= LONG_MS && paused >= 150) || age >= LONGEST_MS : age >= QUIET_MS) cut(current, piece.speech);
+  };
+
+  const stopPolling = () => { window.clearTimeout(polling.current); polling.current = 0; };
+  const watchDownload = () => {
+    stopPolling();
+    polling.current = window.setTimeout(async () => {
+      polling.current = 0;
+      try {
+        const next = await checkModel({ key });
+        if (!mounted.current) return;
+        setModel(next);
+        if (next.state === "downloading") watchDownload();
+        else if (next.state === "ready") {
+          toast.success("The speech model is ready. Dictate whenever you like.");
+          if (kept.current.length) setError("Some of what you said wasn't written down yet.");
+        }
+      } catch (cause) {
+        if (mounted.current) setModel({ state: "failed", error: errorText(cause), size: model?.size ?? "" });
+      }
+    }, 1_000);
   };
 
   useEffect(() => {
-    setSupported(Boolean(constructor()) && window.isSecureContext);
-    const hidden = () => { if (document.hidden) stop(); };
+    mounted.current = true;
+    setSupported(Boolean(navigator.mediaDevices?.getUserMedia) && typeof MediaRecorder !== "undefined" && typeof OfflineAudioContext !== "undefined");
+    const hidden = () => { if (document.hidden && session.current) close(session.current, true); };
     document.addEventListener("visibilitychange", hidden);
     return () => {
+      mounted.current = false;
       document.removeEventListener("visibilitychange", hidden);
-      stopTentative.current();
-      wanted.current = false;
-      clearTimeout(restart.current);
-      const current = recognizer.current;
-      recognizer.current = null;
-      if (current) {
-        current.onstart = current.onend = current.onerror = current.onresult = null;
-        current.abort();
-      }
+      if (opening.current) opening.current.cancelled = true;
+      const current = session.current;
+      if (current) { current.cancelled = true; close(current, false); }
+      window.clearTimeout(keptTimer.current);
+      stopPolling();
+      kept.current = [];
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per mount; close reads refs only
   }, []);
 
-  const start = () => {
-    const Speech = constructor();
-    if (!Speech || recognizer.current) return;
-    const current = new Speech();
-    recognizer.current = current;
-    wanted.current = true;
+  const start = async () => {
+    if (session.current || opening.current || !supported) return;
+    const request = { cancelled: false };
+    opening.current = request;
     setError("");
-    setInterim("");
     setPhase("starting");
-    current.continuous = true;
-    current.interimResults = true;
-    current.lang = navigator.language || "en-US";
-    let beganAt = Date.now();
-    let shortSessions = 0;
-    const phrases = new FinalPhrases();
-    let tentativeTimer: ReturnType<typeof setTimeout> | undefined;
-    const say = (found: string[]) => {
-      const text = found.join(" ").trim();
-      if (!text) return;
-      shortSessions = 0;
-      words.current(text);
-    };
-    const countTentative = () => {
-      clearTimeout(tentativeTimer);
-      tentativeTimer = undefined;
-      say(phrases.flush());
-    };
-    stopTentative.current = () => { clearTimeout(tentativeTimer); tentativeTimer = undefined; phrases.clear(); };
-    current.onstart = () => {
-      phrases.restart();
-      beganAt = Date.now();
-      setPhase(wanted.current ? "listening" : "stopping");
-      if (!wanted.current) current.stop();
-    };
-    current.onresult = (event) => {
-      const read = phrases.read(event.resultIndex, event.results);
-      clearTimeout(tentativeTimer);
-      tentativeTimer = read.waiting ? setTimeout(countTentative, TENTATIVE_MS) : undefined;
-      say(read.say);
-      setInterim(read.interim);
-    };
-    current.onerror = (event) => {
-      if (event.error === "no-speech" || (event.error === "aborted" && !wanted.current)) return;
-      wanted.current = false;
-      setError(event.error === "not-allowed" || event.error === "service-not-allowed"
-        ? "Allow microphone and speech recognition access in your browser, then try again."
-        : event.error === "audio-capture"
-          ? "No microphone is available. Check your microphone, then try again."
-          : `Speech recognition stopped (${event.error}). Check your connection, or type an instruction below.`);
-    };
-    current.onend = () => {
-      countTentative();
-      setInterim("");
-      if (Date.now() - beganAt < 1_000) shortSessions++;
-      else shortSessions = 0;
-      if (wanted.current && shortSessions < 3) {
-        setPhase("starting");
-        restart.current = setTimeout(() => { restart.current = undefined; begin(); }, 300);
-      } else {
-        if (wanted.current) setError("The browser keeps stopping speech recognition. Try again, or type an instruction below.");
-        wanted.current = false;
-        recognizer.current = null;
-        setPhase("off");
-      }
-    };
-    function begin() {
-      if (recognizer.current !== current || !wanted.current) return;
-      try { current.start(); }
-      catch (cause) {
-        wanted.current = false;
-        recognizer.current = null;
-        setPhase("off");
-        setError(`Couldn't start listening: ${cause instanceof Error ? cause.message : String(cause)}`);
-      }
+    let stream: MediaStream | undefined;
+    try {
+      // The model first: without it there is nothing to write the words down with. Asking also loads it, so the
+      // first phrase need not wait.
+      const status = await checkModel({ key, warm: true });
+      if (request.cancelled || !mounted.current) return;
+      setModel(status);
+      if (status.state === "downloading") watchDownload();
+      if (status.state !== "ready") return;
+      // As voice.tsx does (from OpenWhispr): the browser's filters blur words, and Whisper copes with a room.
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+      if (request.cancelled || !mounted.current) { for (const track of stream.getTracks()) track.stop(); return; }
+      const context = new AudioContext();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 1024;
+      context.createMediaStreamSource(stream).connect(analyser);
+      if (context.state === "suspended") await context.resume().catch(() => { /* the meter only; the recorder still records */ });
+      const current: Session = { stream, context, analyser, timer: 0, piece: null, closed: false, cancelled: false, noise: FLOOR / 2, lastVoice: performance.now() };
+      current.piece = record(stream);
+      const wave = new Float32Array(analyser.fftSize);
+      current.timer = window.setInterval(() => tick(current, wave), TICK_MS);
+      // The microphone ending on its own (unplugged, taken by the system) ends dictation, and says so.
+      for (const track of stream.getAudioTracks()) track.onended = () => {
+        if (current.closed) return;
+        if (mounted.current) setError("The microphone was disconnected. Check it, then try again.");
+        close(current, true);
+      };
+      session.current = current;
+      setPhase("listening");
+    } catch (cause) {
+      if (stream) for (const track of stream.getTracks()) track.stop();
+      if (mounted.current && !request.cancelled) setError(cause instanceof DOMException ? cannotHear(cause) : `Couldn't start dictation: ${errorText(cause)}`);
+    } finally {
+      if (opening.current === request) opening.current = null;
+      settle();
     }
-    begin();
   };
 
-  return { supported, phase, interim, error, start, stop };
+  const stop = () => {
+    if (opening.current) { opening.current.cancelled = true; opening.current = null; }
+    if (session.current) close(session.current, true);
+    else settle();
+  };
+
+  /** Ask for the speech model; dictation can start once it is in. */
+  const download = async () => {
+    try {
+      const next = await fetchModel({ key });
+      if (!mounted.current) return;
+      setModel(next);
+      if (next.state === "downloading") watchDownload();
+    } catch (cause) {
+      if (mounted.current) setModel({ state: "failed", error: errorText(cause), size: model?.size ?? "" });
+    }
+  };
+
+  /** Write down again what failed, in the order it was said. */
+  const retry = () => {
+    const pieces = kept.current;
+    kept.current = [];
+    window.clearTimeout(keptTimer.current);
+    setFailed(0);
+    setError("");
+    for (const piece of pieces) write(Promise.resolve(piece));
+  };
+  const discard = () => {
+    kept.current = [];
+    window.clearTimeout(keptTimer.current);
+    setFailed(0);
+    setError("");
+  };
+
+  return { supported, phase, interim: "", writing: writing > 0, error, model, failed, start, stop, download, retry, discard, clearModel: () => setModel(null) };
 }

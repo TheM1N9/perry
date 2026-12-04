@@ -458,9 +458,8 @@ try {
       check("removedModelRecoveryVisible", true);
       const failedShot = await send("Page.captureScreenshot", { format: "png" }) as { data: string };
       writeFileSync(join(outDir, "model-refused.png"), Buffer.from(failedShot.data, "base64"));
-      await evaluate(`document.querySelector('button[aria-label="Reply options"]').click(); true`);
-      await until(() => evaluate(`Boolean(document.querySelector('button[aria-label="Model"]'))`), "model chooser");
-      await evaluate(`document.querySelector('button[aria-label="Model"]').click(); true`);
+      await evaluate(`document.querySelector('button[aria-label^="Reply options"]').click(); true`);
+      await until(() => evaluate(`Boolean(document.querySelector('[data-model-menu]'))`), "model chooser");
       await until(() => evaluate(`[...document.querySelectorAll('[role="option"]')].some(item => item.innerText.includes('grok-fake-fast'))`), "valid model choice");
       await evaluate(`[...document.querySelectorAll('[role="option"]')].find(item => item.innerText.includes('grok-fake-fast')).click(); true`);
       await until(async () => (await getChat(chat)).model === "grok-fake-fast", "saved valid owner model");
@@ -599,10 +598,10 @@ try {
   const { evaluate, send } = browser;
   await send("Page.navigate", { url: `${BASE}/chat/${pinnedChat}` });
   await send("Page.bringToFront", {});
-  await until(() => evaluate(`Boolean(document.querySelector('button[aria-label="Reply options"]'))`), "the owner command composer", 30);
+  await until(() => evaluate(`Boolean(document.querySelector('button[aria-label^="Reply options"]'))`), "the owner command composer", 30);
   // Let the real UI resolve its reported model/effort catalog before validating a command.
-  await evaluate(`document.querySelector('button[aria-label="Reply options"]').click(); true`);
-  await until(() => evaluate(`!!document.querySelector('button[aria-label="Model"]:not(:disabled)') && document.querySelector('button[aria-label="Model"]').innerText.includes('grok-fake-heavy')`), "the selected model catalog", 30);
+  await evaluate(`document.querySelector('button[aria-label^="Reply options"]').click(); true`);
+  await until(() => evaluate(`document.querySelector('[data-model-menu] [role="option"][aria-selected="true"]')?.innerText.includes('grok-fake-heavy')`), "the selected model catalog", 30);
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
   const beforeInvalidEffort = log().filter(item => item.prompt).length;
