@@ -18,7 +18,7 @@ Needs you in light and dark.
 | Pattern | Seeded |
 | --- | --- |
 | One chat, many turns | A chat with 22 turns |
-| Finished work piling up | 55 finished chats over 12 days, 30 finished tasks, finished schedules |
+| Finished work piling up | 55 finished chats over 12 days, 30 finished tasks, finished schedules, a chat the owner settled |
 | Status reports as questions | Blocked tasks whose questions carry ids, paths, JSON and tool names, 4 days old |
 | Expired approvals | Two approvals for `GOOGLESUPER_UPDATE_EXISTING_DOCUMENT` that expired in one chat, each asked again |
 | Results to review | 3 blocked tasks with a saved result (`completion`) |
@@ -35,7 +35,8 @@ Needs you in light and dark.
   Doc, but the approval expired: ask again?".
 - `gluedTextIsRefusedAtTheToolAndNeverStored`: `finish_task` and `start_task` refuse squeezed text and tell the agent to
   rewrite it. The rewritten question is saved. No stored title, prompt, question or result has words run together.
-- `boardDataHasOneItemPerChat`: each chat appears once. The shorthand title shows the owner's own words.
+- `boardDataHasOneItemPerChat`: each chat appears once, and the settled chat not at all. The shorthand title shows the
+  owner's own words.
 - `doneIsFoldedAway`: Done holds no cards until it is opened. Once open it shows the last few days, with "Show older"
   for the rest.
 - `needsYouIsAQuestionWithButtons`: every Needs you card is one plain question with at least one button, and shows

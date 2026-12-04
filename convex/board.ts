@@ -15,6 +15,7 @@ import { dependenciesOf, type TaskDependency } from "./tasks";
 import { approvalQuestion, approvalWhat } from "./taskDecisions";
 import { byQueuePosition, MAX_QUEUED_PER_CHAT } from "./queue";
 import { pausedAt } from "./pause";
+import { isSettled } from "./settle";
 import { turnForRun } from "./lib/run-turn";
 import { askOf, clip, isJargon, isYesNo, plainLine, plainReason, SYSTEM_PROMPT } from "./lib/plain";
 
@@ -632,8 +633,8 @@ export const get = query({
     for (const run of runs) {
       const conversation = await load.chat(run.conversationId);
       const chatRun = !conversation?.taskId && !conversation?.jobId;
-      // A deleted chat's turns are gone from the board with it.
-      const own = chatRun && Boolean(conversation) && !conversation?.providerAgent;
+      // A deleted chat's turns are gone from the board with it, and a settled chat leaves it until something new happens there.
+      const own = chatRun && Boolean(conversation) && !conversation?.providerAgent && !isSettled(conversation!);
       const thread = own && latestOf.get(run.conversationId) === run ? await load.runThread(run) : null;
       if (thread) threads.push(thread);
       const id = conversation?.providerAgent ? `agent:${conversation._id}` : thread?.id ?? await load.threadIdOf(run.conversationId, run._id);

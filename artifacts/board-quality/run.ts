@@ -101,6 +101,10 @@ await step("seedTheBoard", async () => {
   // One chat, 22 turns: the board lists it once.
   const busy = chat("Plan the launch video", now - 3 * HOUR);
   for (let i = 0; i < 22; i++) run(busy, `Turn ${i + 1}: adjust the launch video pacing`, now - (22 - i) * 10 * 60_000);
+  // A chat the owner settled two hours ago: it leaves the board.
+  const settledAt = now - 2 * HOUR;
+  seeded.settled = put("conversations", { externalId: `web:${newId()}`, threadId: `thread-${newId()}`, channel: "web", title: "Book the venue", lastMessageAt: settledAt - 60_000, createdAt: settledAt - DAY, settledAt, settledBy: { by: "owner" } });
+  run(seeded.settled as string, "Book the venue for the launch", settledAt - 120_000);
   // 55 finished chats over the last 12 days (two turns each), and one whose turn failed without a reason.
   for (let i = 0; i < 55; i++) {
     const at = now - (i % 12) * DAY - (i + 1) * 60_000;
@@ -212,6 +216,7 @@ await step("boardDataHasOneItemPerChat", async () => {
   const ids = chats.map((thread) => thread.chatId);
   assert.equal(new Set(ids).size, ids.length, "a chat listed more than once");
   assert.equal(chats.filter((thread) => thread.title === "Plan the launch video").length, 1);
+  assert.ok(!ids.includes(seeded.settled as never), "a settled chat is still on the board");
   const jargon = board.threads.find((thread) => thread.id === `task:${seeded.jargon}`)!;
   assert.equal(jargon.title, "Tell the three video builders to match the reference quality");
   return { chats: chats.length, threads: board.threads.length, done: board.threads.filter((thread) => thread.status === "done" && !thread.system).length };
