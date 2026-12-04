@@ -337,6 +337,8 @@ async function matching(searchThreads: (args: { text: string; threadIds: string[
 export type ChatAgent = {
   id: string; runId?: Id<"runs">; conversationId?: Id<"conversations">; parentId: Id<"conversations">; title: string;
   status: Doc<"tasks">["status"]; engine?: EngineKind; text?: string; startedAt: number; finishedAt?: number;
+  /** When it last did anything: its chat's last message, or the task's last change. The Agents panel lists the latest first. */
+  lastActiveAt: number;
   plan?: Doc<"tasks">["plan"];
   execution?: { active: boolean; label: string; finishedAt?: number };
 };
@@ -393,6 +395,7 @@ export const getChatAgents = query({
       .filter((chat) => chat.providerAgent).map((chat): ChatAgent => ({
         id: chat._id, runId: chat.providerAgent!.runId, conversationId: chat._id, parentId: args.id, title: chat.title ?? "Agent", status: chat.providerAgent!.status,
         engine: chat.engine, text: chat.providerAgent!.text, startedAt: chat.providerAgent!.startedAt, finishedAt: chat.providerAgent!.finishedAt,
+        lastActiveAt: Math.max(chat.lastMessageAt, chat.providerAgent!.finishedAt ?? 0, chat.providerAgent!.startedAt),
       }));
     return [...native, ...await Promise.all(tasks.map(async (task): Promise<ChatAgent> => ({
       id: task._id, runId: task.originRunId, conversationId: task.conversationId, parentId: args.id, title: task.title,
@@ -400,6 +403,7 @@ export const getChatAgents = query({
       plan: task.plan,
       execution: await taskExecution(ctx, task),
       startedAt: task.createdAt,
+      lastActiveAt: Math.max(task.updatedAt, task.createdAt),
       ...(["done", "failed", "cancelled"].includes(task.status) ? { finishedAt: task.updatedAt } : {}),
     })))].sort((a, b) => a.startedAt - b.startedAt);
   },

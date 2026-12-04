@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useId } from "react";
+import { useId, useMemo } from "react";
 import { BotIcon, ChevronRightIcon } from "lucide-react";
 import { useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -18,6 +18,8 @@ import { PlanChecklist } from "./plan";
 import { StatusMark, type Tone } from "../status-indicator";
 
 const STATUS = { queued: "Queued", running: "Working", blocked: "Needs you", done: "Completed", failed: "Failed", cancelled: "Stopped" };
+
+const isActive = (agent: ChatAgent) => agent.execution?.active ?? (agent.status === "running" || agent.status === "queued");
 
 export function agentsForWork(agents: ChatAgent[], work?: Turn) {
   if (!work) return undefined;
@@ -43,7 +45,7 @@ function agentTone(status: ChatAgent["status"], active: boolean): Tone {
 
 export function AgentRow({ agent }: { agent: ChatAgent }) {
   const description = useId();
-  const active = agent.execution?.active ?? (agent.status === "running" || agent.status === "queued");
+  const active = isActive(agent);
   const label = agent.execution?.label ?? STATUS[agent.status];
   const finishedAt = agent.execution ? agent.execution.finishedAt : agent.finishedAt;
   const taskLink = !agent.conversationId && agent.execution ? boardLink({ channel: "tasks", thread: `task:${agent.id}` }) : undefined;
@@ -74,9 +76,15 @@ export function AgentRows({ agents }: { agents: ChatAgent[] }) {
   return <div className="min-w-0" aria-label="Agents">{agents.map((agent) => <AgentRow key={agent.id} agent={agent} />)}</div>;
 }
 
+/** Latest first: the agents working now, then the others by when each last did anything. */
+export function byLastActive(agents: ChatAgent[]): ChatAgent[] {
+  return [...agents].sort((a, b) => Number(isActive(b)) - Number(isActive(a)) || b.lastActiveAt - a.lastActiveAt || b.startedAt - a.startedAt);
+}
+
 export function AgentsSurface({ conversationId }: { conversationId: Id<"conversations"> }) {
   const { dashboardKey } = useSession();
-  const agents = useQuery(api.dashboard.getChatAgents, { key: dashboardKey, id: conversationId });
+  const listed = useQuery(api.dashboard.getChatAgents, { key: dashboardKey, id: conversationId });
+  const agents = useMemo(() => listed && byLastActive(listed), [listed]);
   return <section className="min-h-0 flex-1 overflow-y-auto p-4" data-surface="agents" aria-label="Chat agents">
     {agents === undefined ? <Skeleton className="h-16 w-full" /> : agents.length ? <AgentRows agents={agents} />
       : <div className="py-10 text-center text-sm text-muted-foreground"><BotIcon className="mx-auto mb-3 size-6" aria-hidden /><p>No agents yet</p><p className="mt-1 text-xs">Agents Perry starts in this chat appear here.</p></div>}
