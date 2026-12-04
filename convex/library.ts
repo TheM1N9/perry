@@ -656,8 +656,9 @@ export async function chatPurged(ctx: MutationCtx, conversationId: Id<"conversat
       && !(await ctx.db.query("library").withIndex("by_storage", (q) => q.eq("storageId", item.storageId)).collect()).some((other) => other._id !== item._id)) {
       await ctx.storage.delete(item.storageId);
     }
+    // A file on disk counts as freed once the caller has deleted it (settle.sweep); a stored one, now.
     if (item.localPath) paths.push(item.localPath);
-    bytes += item.size;
+    else bytes += item.size;
     await ctx.db.delete(item._id);
   }
   await chatDeleted(ctx, conversationId);

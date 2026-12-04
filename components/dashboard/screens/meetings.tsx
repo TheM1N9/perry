@@ -6,7 +6,7 @@ import { HeadphonesIcon, SquareIcon, Trash2Icon, MessageSquareIcon, PlusIcon, Tr
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
-import { useAction, useMutation, useQuery } from "@/client/react";
+import { useAction, useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { MEETING_TEMPLATES, clockOf, transcriptText } from "@/convex/lib/meetings";
 import type { MeetingSummary, MeetingView } from "@/convex/meetings";
@@ -23,6 +23,7 @@ import { NoteEditor } from "@/components/notes/editor";
 import { inspectMarkdown } from "@/components/notes/markdown";
 import { ActionButton, EmptyState, List, ListSkeleton, Page, RelativeTime, StatusBadge } from "../common";
 import { useNoteSaves } from "./notes";
+import { removeWithUndo, useRemoving } from "../undo-remove";
 import { useChatDeadline } from "../chat/render-isolation";
 
 const labels = { asked: "Waiting for your computer", listening: "Listening", writing: "Writing notes", done: "Ready", failed: "Needs attention" } as const;
@@ -37,7 +38,9 @@ function MeetingStatus({ meeting }: { meeting: MeetingSummary }) {
 
 export function Meetings() {
   const { dashboardKey: key } = useSession();
-  const meetings = useQuery(api.meetings.list, { key });
+  const listed = useQuery(api.meetings.list, { key });
+  const removing = useRemoving();
+  const meetings = useMemo(() => listed?.filter((meeting) => !removing.has(meeting.id)), [listed, removing]);
   const ask = useMutation(api.meetings.ask);
   const router = useRouter();
   return <Page title="Meetings" description="Your conversations, notes, and next steps."
@@ -112,7 +115,7 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
   const stop = useMutation(api.meetings.stop);
   const regenerate = useMutation(api.meetings.regenerate);
   const chooseTemplate = useMutation(api.meetings.setTemplate);
-  const remove = useMutation(api.meetings.remove);
+  const client = useConvex();
   const rename = useMutation(api.meetings.rename);
   const add = useMutation(api.meetings.addAction);
   const createChat = useMutation(api.dashboard.createChat);
@@ -221,8 +224,10 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
       }}><MessageSquareIcon />Ask Perry</ActionButton>
       </>}
     </div>
-    <div className="mt-12 border-t pt-4"><ActionButton variant="ghost" className="text-muted-foreground hover:text-destructive" confirm={{ title: "Delete this meeting?", body: "This deletes the transcript and its notes page. To-dos you added stay on your list.", label: "Delete meeting" }}
-      action={async () => { await remove({ key, id: meeting.id }); router.push("/meetings"); }}><Trash2Icon />Delete meeting</ActionButton></div>
+    {/* Deleted with Undo (undo-remove.ts): the transcript and its notes page go once the Undo runs out. */}
+    <div className="mt-12 border-t pt-4"><Button variant="ghost" className="text-muted-foreground hover:text-destructive"
+      onClick={() => { router.push("/meetings"); removeWithUndo(client, { id: meeting.id, path: "meetings:remove", args: { key, id: meeting.id }, message: `Deleted “${meeting.title}”. To-dos you added stay.`, onUndo: () => router.push(`/meetings/${meeting.id}`) }); }}>
+      <Trash2Icon />Delete meeting</Button></div>
   </Page>;
 }
 
