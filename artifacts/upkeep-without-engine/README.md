@@ -26,6 +26,15 @@ holds each check and what it saw. A run takes about five minutes.
    no turn, no chat, no failed run, no `lastError` and no "turn failed" in the
    server's log. Each says why it waits, and the Board shows the daily summary
    as "Waiting for an engine".
+   - `pausedForgetsTheWait`: a paused job stops saying it waits, and the
+     Board shows it as "Paused".
+   - `noEngineChosen_lockableCodexElsewhere_noChat`: still with no engine
+     chosen, a second computer reports Codex as signed in and able to work
+     without native tools, which is what the heartbeat needs. The heartbeat
+     still opens no chat and waits for an engine to be chosen. That computer
+     is only reported (`runner:createToken`, `runner:checkIn`,
+     `engines:report`) and is revoked afterwards, so nothing can reach a real
+     Codex.
 2. `signedOut_noTurnOrFailure`: Grok Build is chosen as the default but not
    signed in. Still nothing runs, and the reason names Grok Build.
 3. `engineReady_*`: Grok Build is signed in. The daily summary, consolidation

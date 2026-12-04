@@ -484,7 +484,8 @@ export const noEngine = internalMutation({
   handler: async (ctx, args) => {
     const job = await ctx.db.get(args.id);
     if (!job) return null;
-    await ctx.db.patch(job._id, { lastRunAt: args.since, noEngine: args.why.slice(0, 500) });
+    // A reset it was waiting for no longer matters: the engine itself isn't ready, which the Board says instead.
+    await ctx.db.patch(job._id, { lastRunAt: args.since, noEngine: args.why.slice(0, 500), waiting: undefined });
     return null;
   },
 });
@@ -725,7 +726,7 @@ export const update = internalMutation({
       return { updated: false, error: "A job an event starts keeps its event. To run it on a time instead, delete it and make a new one." };
     }
     const timezone = await timezoneOf(ctx);
-    const patch: Partial<Pick<Doc<"jobs">, "name" | "prompt" | "schedule" | "runAt" | "enabled" | "nextRunAt" | "pick" | "waiting" | "noteId" | "activeFiles" | "pendingFiles">> = {};
+    const patch: Partial<Pick<Doc<"jobs">, "name" | "prompt" | "schedule" | "runAt" | "enabled" | "nextRunAt" | "pick" | "waiting" | "noEngine" | "noteId" | "activeFiles" | "pendingFiles">> = {};
     if (args.noteId !== undefined) patch.noteId = args.noteId ?? undefined;
     if (args.pick !== undefined) patch.pick = args.pick && Object.keys(args.pick).length ? args.pick : undefined;
     if (args.name?.trim()) patch.name = args.name.trim().slice(0, 80);
@@ -742,9 +743,10 @@ export const update = internalMutation({
       // Resuming schedules from now, so a paused job does not fire for the runs it missed.
       patch.enabled = args.enabled;
       if (args.enabled) patch.nextRunAt = upcoming(job, timezone);
-      // Paused, a run waiting for an engine's reset is called off.
+      // Paused, a run waiting for an engine's reset is called off, and what it waited for no longer said.
       else {
         patch.waiting = undefined;
+        patch.noEngine = undefined;
         if (job.waiting && job.activeFiles?.length) {
           patch.pendingFiles = [...new Set([...job.activeFiles, ...(job.pendingFiles ?? [])])];
           patch.activeFiles = undefined;
@@ -768,7 +770,7 @@ export const remove = internalMutation({
     const job = id ? await ctx.db.get(id) : null;
     if (!job) return false;
     // Built-in jobs are paused rather than deleted, or the next tick would recreate them.
-    if (job.builtin) await ctx.db.patch(job._id, { enabled: false });
+    if (job.builtin) await ctx.db.patch(job._id, { enabled: false, waiting: undefined, noEngine: undefined });
     else await ctx.db.delete(job._id);
     // Composio would go on sending its events, and a trigger no job uses is only noise.
     if (job.trigger?.kind === "app") await ctx.scheduler.runAfter(0, internal.composio.deleteTrigger, { instanceId: job.trigger.instanceId });

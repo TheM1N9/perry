@@ -234,12 +234,13 @@ export const jobBlocked = internalQuery({
     const ask = await jobAsk(ctx, job);
     const online = (await liveRunners(ctx)).filter(isOnline);
     const usable = (engine: EngineKind) => online.some((runner) => engineUsable(runner, engine));
+    // No engine chosen at all: routing has nowhere to send it, whatever is signed in (a lockable Codex included).
+    const home = ask.owner?.engine ?? ask.perry?.engine ?? await defaultEngine(ctx);
+    if (!home) return NO_ENGINE_YET;
     if (ask.lockdown) {
       return online.some((runner) => ENGINES.some((engine) => engineUsable(runner, engine) && engineLockable(runner, engine))) ? null
         : "It reads your accounts without shell or file access, which only Codex and Claude Code can do. Sign in to Codex or Claude Code and it runs at its next time.";
     }
-    const home = ask.owner?.engine ?? ask.perry?.engine ?? await defaultEngine(ctx);
-    if (!home) return NO_ENGINE_YET;
     return usable(home) ? null : `It runs once ${ENGINE_LABELS[home]} is installed and signed in on a computer that is online.`;
   },
 });

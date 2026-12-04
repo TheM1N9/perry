@@ -82,6 +82,34 @@ try {
   check("noEngineChosen_boardWaits", shown?.label === "Waiting for an engine" && shown.status === "queued" && /Settings → Engines/.test(shown.now ?? ""), shown);
   notes.firstPass = { seconds: Math.round((Date.now() - firstAt) / 1000), jobs: fresh.map((job) => ({ builtin: job.builtin, noEngine: job.noEngine, lastRunAt: job.lastRunAt ?? null })) };
 
+  // Paused, a job no longer says it waits for an engine: the Board says it is paused.
+  const heartbeatId = (await named("heartbeat")).id;
+  await call("jobs:setEnabled", { key: KEY, id: heartbeatId, enabled: false });
+  const paused = await named("heartbeat");
+  const pausedThread = await onBoard(paused);
+  check("pausedForgetsTheWait", !paused.noEngine && pausedThread?.label === "Paused", { noEngine: paused.noEngine ?? null, board: pausedThread });
+
+  // 1b. Still no engine chosen, while another computer reports Codex signed in and able to work without native
+  //     tools (what the heartbeat needs). With no engine chosen, routing has nowhere to send it: it still opens
+  //     no chat. The computer is only reported, so nothing could reach a real Codex.
+  const LAPTOP = `laptop-${Date.now()}`;
+  const laptop = await call<string>("runner:createToken", { name: "laptop", token: LAPTOP });
+  let seen = 0;
+  const present = async () => {
+    if (Date.now() - seen < 20_000) return;
+    seen = Date.now();
+    await call("runner:checkIn", { token: LAPTOP, platform: "linux", hostname: "laptop" });
+    await call("engines:report", { token: LAPTOP, engines: [{ kind: "codex", installed: true, signedIn: true, auth: { type: "chatgpt", label: "ChatGPT" }, models: [], guestLockdown: true }] });
+  };
+  await present();
+  await call("jobs:update", { id: heartbeatId, schedule: "* * * * *", enabled: true });
+  await until(async () => { await present(); return Boolean((await named("heartbeat")).noEngine) || jobChats().length > 0; }, "the heartbeat to come due beside a signed-in Codex", 150);
+  await sleep(5_000);
+  const beside = await named("heartbeat");
+  check("noEngineChosen_lockableCodexElsewhere_noChat", jobChats().length === 0 && jobTurns().length === 0 && /Settings → Engines/.test(beside.noEngine ?? ""),
+    { chats: jobChats().length, turns: jobTurns().length, noEngine: beside.noEngine ?? null });
+  await call("runner:revokeRunner", { runnerId: laptop });
+
   // 2. Grok Build chosen as the default, but not signed in yet: still nothing, and the words name it.
   await call("dashboard:setDefaultEngine", { key: KEY, engine: "grok" });
   const chosenAt = Date.now();
