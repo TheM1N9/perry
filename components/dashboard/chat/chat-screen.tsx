@@ -1410,8 +1410,10 @@ function LiveReply({ conversationId, onContentChange, work, workFrom, ...props }
   const steps = useOptionalQuery(api.dashboard.getRunSteps, workFrom !== undefined && work && stream ? { key: dashboardKey, runIds: work.runIds } : "skip").value;
   // The runner exposes the current text both as a stream and as commentary.
   // If that item started before the latest follow-up, its earlier activity row already shows it.
-  const text = stream?.trim();
-  const item = steps && [...steps].reverse().find((step) => step.kind === "commentary" && step.text?.trim() === text);
+  const item = useMemo(() => {
+    const text = stream?.trim();
+    return steps && [...steps].reverse().find((step) => step.kind === "commentary" && step.text?.trim() === text);
+  }, [steps, stream]);
   const current = workFrom !== undefined && item && item.startedAt < workFrom ? undefined : stream ?? undefined;
   const streaming = useTypewriter(current ?? "", conversationId);
   // The page follows the reply as it is revealed, not as it lands: that is what the reader is reading.

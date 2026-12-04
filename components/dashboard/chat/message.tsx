@@ -2,7 +2,7 @@
 
 import { BrainIcon, CheckIcon, CircleAlertIcon, Clock3Icon, CopyIcon, FilePlusIcon, GitBranchIcon, PencilIcon, RefreshCwIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import Link from "next/link";
-import { Fragment, memo, type ReactNode } from "react";
+import { Fragment, memo, useMemo, type ReactNode } from "react";
 import type { ChatAgent, ChatMessage as ServerMessage, QueuedTurn } from "@/convex/dashboard";
 import { STARTING } from "@/convex/lib/activity";
 import { fullDate, timeOf } from "@/lib/format";
@@ -181,13 +181,15 @@ export function PendingRow({ text, attachments, skills, delivery, failed, reques
   );
 }
 
+const NO_AGENTS: ChatAgent[] = [];
+
 /**
  * The reply being written: "Working for 12s" and the step it is on
  * (work.tsx, LiveWork), every step a click away, so none goes by unseen;
  * then what has streamed of the words, or "Thinking" before the turn's run
  * is in.
  */
-export function ReplyInProgress({ streaming, fullText = streaming, work, workFrom, agents = [], approving = false, unresponsive = false, waitingForSlot = false, since }: {
+export function ReplyInProgress({ streaming, fullText = streaming, work, workFrom, agents = NO_AGENTS, approving = false, unresponsive = false, waitingForSlot = false, since }: {
   streaming?: string; fullText?: string; work?: Turn; workFrom?: number; agents?: ChatAgent[]; approving?: boolean; unresponsive?: boolean;
   /** Not started: held in Perry's queue until its computer has a free slot. */
   waitingForSlot?: boolean;
@@ -197,11 +199,14 @@ export function ReplyInProgress({ streaming, fullText = streaming, work, workFro
   // Over (its reply on its way to the page), held for the owner's approval, or with its computer gone: not writing.
   const over = work?.finishedAt !== undefined;
   const busy = unresponsive || over || approving;
+  // A typewriter tick changes only the words: the activity above them renders when it changes, not with each tick.
+  const activity = useMemo(() => work && !waitingForSlot && (over
+    ? <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={fullText} from={workFrom}><AgentRows agents={agents} /></WorkSummary>
+    : <LiveWork work={work} state={unresponsive ? "unresponsive" : approving ? "waiting" : "working"} omitText={fullText} from={workFrom} since={since}><AgentRows agents={agents} /></LiveWork>),
+  [work, waitingForSlot, over, fullText, workFrom, agents, unresponsive, approving, since]);
   return (
     <div className="min-w-0 space-y-2" data-role="assistant" {...(unresponsive ? { "data-unresponsive": true } : streaming !== undefined ? { "data-streaming": true } : { "data-thinking": true })}>
-      {work && !waitingForSlot && (over
-        ? <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={fullText} from={workFrom}><AgentRows agents={agents} /></WorkSummary>
-        : <LiveWork work={work} state={unresponsive ? "unresponsive" : approving ? "waiting" : "working"} omitText={fullText} from={workFrom} since={since}><AgentRows agents={agents} /></LiveWork>)}
+      {activity}
       {streaming !== undefined ? (
         <div>
           <div data-cite-text><Markdown text={streaming} streaming /></div>
