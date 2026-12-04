@@ -54,7 +54,7 @@ export async function GET(request: Request) {
         try { controller.enqueue(bytes); } catch { cleanup(); }
       };
       const onChange = (tables: string[]) => send(`data: ${JSON.stringify({ tables })}\n\n`);
-      const abort = () => { cleanup(); try { controller.close(); } catch {} };
+      const abort = () => { cleanup(); try { controller.close(); } catch { /* already closed by the client going away */ } };
       runtime.events.on("change", onChange);
       // A comment every 15 seconds keeps proxies and the browser from closing an idle stream.
       // Each time, who opened it is looked at again, so a removed device or revoked token loses it.

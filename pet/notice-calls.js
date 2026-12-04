@@ -116,13 +116,13 @@ const MAC = String.raw`function run() {
         for (const part of path.split('/').filter(Boolean)) {
           prefix += '/' + part;
           if (!/\.(app|xpc)$/i.test(part)) continue;
-          try { const bundle = $.NSBundle.bundleWithPath(prefix); if (!bundle.isNil()) names.push(ObjC.unwrap(bundle.bundleIdentifier)); } catch (error) {}
+          try { const bundle = $.NSBundle.bundleWithPath(prefix); if (!bundle.isNil()) names.push(ObjC.unwrap(bundle.bundleIdentifier)); } catch (error) { /* not a bundle: skip it */ }
         }
         const running = bundleOf(pid);
         if (running) names.push(running);
         if (path) names.push(path.split('/').pop());
         out.holders.push(names.filter(Boolean));
-      } catch (error) {}
+      } catch (error) { /* a device that went away mid-read: skip it */ }
     }
   } catch (error) {
     out.processError = String(error);
@@ -148,7 +148,7 @@ const MAC = String.raw`function run() {
         if (!(pid in owners)) owners[pid] = bundleOf(pid) || window.kCGWindowOwnerName;
         out.windows.push({ owner: owners[pid], title: window.kCGWindowName || '' });
       }
-    } catch (error) {}
+    } catch (error) { /* no window list: report none */ }
   }
   return JSON.stringify(out);
 }`;
@@ -172,7 +172,7 @@ export function noticeCalls(changed, onFailure) {
       let next;
       let result;
       if (!error) {
-        try { result = JSON.parse(stdout.trim()); if (result && typeof result === "object") ({ call: next, tab } = classify(result, tab)); } catch {}
+        try { result = JSON.parse(stdout.trim()); if (result && typeof result === "object") ({ call: next, tab } = classify(result, tab)); } catch { /* counted as a failure and reported just below */ }
       }
       failed = next ? 0 : failed + 1;
       if (!next && failed === 1) {

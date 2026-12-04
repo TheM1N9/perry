@@ -86,7 +86,7 @@ const MB = (bytes: number) => Math.round(bytes / 1048576);
 /** bsdtar, which reads zips: Windows' own (a GNU tar from Git earlier on PATH does not), and macOS's. */
 const TAR = platform() === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
 /** Empty a folder of Perry's own, as far as it can; a file still in use stays until next time. */
-const sweep = (dir: string) => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 2 }); } catch {} };
+const sweep = (dir: string) => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 2 }); } catch { /* a file still in use: swept next time */ } };
 
 export class AntigravityEngine extends AcpEngine {
   private progress: string | null = null;
@@ -118,7 +118,7 @@ export class AntigravityEngine extends AcpEngine {
     // What a killed server or an interrupted download left behind, from before this runner.
     sweep(DIRS.tmp);
     sweep(DIRS.download);
-    try { for (const name of readdirSync(DIRS.server)) if (name.endsWith(".partial")) sweep(join(DIRS.server, name)); } catch {}
+    try { for (const name of readdirSync(DIRS.server)) if (name.endsWith(".partial")) sweep(join(DIRS.server, name)); } catch { /* no server folder yet */ }
   }
 
   private release(): Release {

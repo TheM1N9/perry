@@ -261,7 +261,7 @@ type Managed = { name: string; argv: string[]; env: NodeJS.ProcessEnv; proc?: Ch
 /** End a process and everything it started; on Windows a plain kill leaves the children. */
 export function killTree(pid: number) {
   if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-  else try { process.kill(pid, "SIGTERM"); } catch {}
+  else try { process.kill(pid, "SIGTERM"); } catch { /* already exited */ }
 }
 
 async function runForeground(background = false) {
@@ -274,7 +274,7 @@ async function runForeground(background = false) {
     // Wait for the native launcher to assign this process to its job before creating any descendants.
     const deadline = Date.now() + 10_000;
     while (true) {
-      try { if (readFileSync(pidFile, "utf8").startsWith(`${process.pid} `)) break; } catch {}
+      try { if (readFileSync(pidFile, "utf8").startsWith(`${process.pid} `)) break; } catch { /* not written yet: wait */ }
       if (Date.now() >= deadline) throw new Error("The Windows launcher did not establish process ownership within 10 seconds");
       await new Promise((done) => setTimeout(done, 25));
     }
@@ -288,14 +288,14 @@ async function runForeground(background = false) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       writeFileSync(lock, record, { flag: "wx" });
-      process.on("exit", () => { try { if (readFileSync(lock, "utf8") === record) rmSync(lock); } catch {} });
+      process.on("exit", () => { try { if (readFileSync(lock, "utf8") === record) rmSync(lock); } catch { /* already removed, or another supervisor's now */ } });
       break;
     } catch (error) {
       if (!(error instanceof Error) || !("code" in error) || error.code !== "EEXIST") throw error;
       let alive = windows ? windows.servicePid(windows.serviceContext(), lock, true) !== null : false;
       if (!windows) {
         const pid = Number(readFileSync(lock, "utf8"));
-        try { if (Number.isSafeInteger(pid) && pid > 0) { process.kill(pid, 0); alive = true; } } catch {}
+        try { if (Number.isSafeInteger(pid) && pid > 0) { process.kill(pid, 0); alive = true; } } catch { /* no such process: the lock is stale */ }
       }
       if (alive || attempt === 1) {
         say("Perry is already running. Use perry stop before perry run for foreground debugging.");
@@ -510,7 +510,7 @@ const REQUEST_TTL_MS = 10 * 60_000;
  */
 async function selfUpdate({ pause, resume, note }: { pause: () => Promise<unknown>; resume: () => void; note: (line: string) => void }) {
   let request: UpdateRequest | null = null;
-  try { request = JSON.parse(readFileSync(PATHS.updateRequest, "utf8")); } catch {}
+  try { request = JSON.parse(readFileSync(PATHS.updateRequest, "utf8")); } catch { /* no request, or an unreadable one: nothing was asked */ }
   // Taken now, so whatever happens it is not done twice.
   rmSync(PATHS.updateRequest, { force: true });
   if (!request?.id) return note("left an update request that could not be read");
@@ -570,7 +570,7 @@ async function selfUpdate({ pause, resume, note }: { pause: () => Promise<unknow
         mkdirSync(running, { recursive: true });
         renameSync(join(kept, "cache"), join(running, "cache"));
       }
-    } catch {}
+    } catch { /* the cache stays aside; the build only takes longer */ }
     return true;
   };
   const putBack = () => {
@@ -901,7 +901,7 @@ function killPort(port: number) {
     try {
       if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(pid), "/F"], { stdio: "ignore", windowsHide: true });
       else process.kill(pid, "SIGKILL");
-    } catch {}
+    } catch { /* already exited */ }
   }
 }
 

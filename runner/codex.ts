@@ -66,10 +66,43 @@ export const ASSISTANT_MCP = "assistant";
  * The slice of the app-server protocol this runner uses. Codex's own generated
  * types (`codex app-server generate-ts`) are the full reference.
  */
-type Json = Record<string, any>;
-export type RpcMessage = { id?: number | string; method?: string; params?: Json; result?: any; error?: { message?: string } };
-type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> };
-export type TurnItem = Json & { id: string; type?: string };
+export type RpcMessage = { id?: number | string; method?: string; params?: RpcParams; result?: unknown; error?: { message?: string } };
+/** The fields of notification and server-request params that Perry reads. All optional: they are checked where used. */
+export type RpcParams = {
+  threadId?: string; turnId?: string; itemId?: string; loginId?: string;
+  item?: TurnItem; turn?: { id?: string }; changes?: FileChange[];
+  rateLimits?: RateLimitSnapshot; tokenUsage?: { total?: { totalTokens?: number } };
+  /** Server requests: approvals, questions and MCP elicitations (engines/codex.ts answers them). */
+  serverName?: string; message?: string; mode?: unknown; requestedSchema?: unknown;
+  questions?: Array<{ id: string; header: string; question: string; isSecret?: boolean; options?: Array<{ label: string; description: string }> | null }>;
+  command?: string | null; cwd?: string | null; reason?: string | null; proposedExecpolicyAmendment?: string[] | null;
+  permissions?: { network?: unknown; fileSystem?: unknown } | null;
+};
+type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> };
+/**
+ * A thread item. Codex sends one shape per `type`; this is every field Perry reads across them, each optional, and
+ * toItem (engines/codex.ts) reads them by `type`.
+ */
+export type TurnItem = {
+  id: string; type?: string; status?: string; durationMs?: number | null;
+  /** agentMessage, plan */
+  text?: string; phase?: string | null;
+  /** commandExecution */
+  command?: string; cwd?: string; exitCode?: number | null; aggregatedOutput?: string | null;
+  /** fileChange */
+  changes?: FileChange[];
+  /** mcpToolCall, dynamicToolCall; `result` is an MCP call's result, or a generated image in base64. */
+  server?: string; tool?: string; namespace?: string | null; arguments?: unknown; contentItems?: unknown; success?: boolean | null;
+  error?: { message?: string } | null; result?: unknown;
+  /** collabAgentToolCall */
+  agentsStates?: Record<string, { status?: string; message?: string | null } | undefined>; receiverThreadIds?: string[]; prompt?: string | null; model?: string | null;
+  /** webSearch */
+  query?: string | null; action?: { url?: string | null } | null;
+  /** imageGeneration, and the image_gen Extension item */
+  failure?: unknown; savedPath?: string | null; revisedPrompt?: string | null; kind?: string;
+  /** reasoning */
+  summary?: string[];
+};
 type TurnEvent = { turn: { id: string; status: string; items?: TurnItem[]; error?: { message?: string } } };
 type LoginEvent = { loginId: string; success: boolean; error?: string };
 type TurnErrorEvent = { turnId: string; willRetry?: boolean; error?: { message?: string } };
@@ -126,7 +159,7 @@ export function userInput(prompt: string, attachments: CodexAttachment[], recall
 }
 
 /** One file in a fileChange item: add, delete or update, with its diff. */
-export type FileChange = { path: string; kind?: { type?: string }; diff?: string };
+export type FileChange = { path: string; kind?: { type?: string; move_path?: string | null }; diff?: string };
 
 /**
  * Every SKILL.md in the folders Codex takes skills from (Perry's, the
@@ -143,7 +176,7 @@ function skillsSignature(cwd: string): string {
       const path = join(dir, entry.name);
       if (entry.isDirectory() && depth < 4) walk(path, depth + 1);
       else if (entry.name === "SKILL.md") {
-        try { const stat = statSync(path); found.push(`${path}:${stat.mtimeMs}:${stat.size}`); } catch {}
+        try { const stat = statSync(path); found.push(`${path}:${stat.mtimeMs}:${stat.size}`); } catch { /* gone mid-walk */ }
       }
     }
   };
@@ -158,7 +191,7 @@ export class CodexAppServer extends EventEmitter {
   private completedLogins = new Map<string, LoginEvent>();
   private completedTurns = new Map<string, TurnEvent>();
   private turnItems = new Map<string, TurnItem[]>();
-  private tokenTotals = new Map<string, number>();
+  private tokenTotals = new Map<string, number | undefined>();
   private fileChanges = new Map<string, FileChange[]>();
   /** Per working folder, what the skill folders held when Codex last scanned them, and what failed to load then. */
   private skillScans = new Map<string, { signature: string; broken: string[] }>();
@@ -217,9 +250,8 @@ export class CodexAppServer extends EventEmitter {
           this.fileChanges.set(params.itemId, params.changes ?? []);
         }
         if (message.method === "item/completed" && params.turnId) {
-          this.fileChanges.delete(params.item?.id);
           const items = this.turnItems.get(params.turnId) ?? [];
-          items.push(params.item);
+          if (params.item) { this.fileChanges.delete(params.item.id); items.push(params.item); }
           this.turnItems.set(params.turnId, items);
         }
         if (message.method === "turn/completed" && params.turn?.id) {
@@ -230,7 +262,7 @@ export class CodexAppServer extends EventEmitter {
         }
         // A rolling update is sparse: what it leaves out keeps its last value.
         if (message.method === "account/rateLimits/updated" && params.rateLimits) {
-          const update = params.rateLimits as RateLimitSnapshot;
+          const update = params.rateLimits;
           const id = update.limitId ?? "codex";
           const kept = this.rateLimits.get(id) ?? {};
           this.rateLimits.set(id, { ...kept, ...Object.fromEntries(Object.entries(update).filter(([, value]) => value !== null && value !== undefined)) });
@@ -287,7 +319,7 @@ export class CodexAppServer extends EventEmitter {
     this.write({ id, error: { code: -32601, message } });
   }
 
-  request<T = any>(method: string, params: object, timeoutMs = 15_000): Promise<T> {
+  request<T = unknown>(method: string, params: object, timeoutMs = 15_000): Promise<T> {
     if (this.closed) return Promise.reject(new Error("Codex app-server is not running."));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
@@ -295,7 +327,8 @@ export class CodexAppServer extends EventEmitter {
         this.pending.delete(id);
         reject(new Error(`Codex ${method} timed out.`));
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      // The caller names what the method answers with; the app-server is trusted to send that.
+      this.pending.set(id, { resolve: (value) => resolve(value as T), reject, timer });
       this.write({ method, id, params });
     });
   }
@@ -403,9 +436,9 @@ export class CodexAppServer extends EventEmitter {
             (item?.type === "imageGeneration" && !item.failure && (item.savedPath || item.result)) ||
             (item?.type === "Extension" && item.kind === "image_gen.generation" && item.status === "completed" && typeof item.result === "string"),
           )
-          .map((item) => ({ id: item.id, path: item.savedPath as string | undefined, base64: item.savedPath ? undefined : item.result as string }));
+          .map((item) => ({ id: item.id, path: item.savedPath ?? undefined, base64: item.savedPath || typeof item.result !== "string" ? undefined : item.result }));
         const compacted = items.some((item) => item?.type === "contextCompaction");
-        return { text: (final?.text as string | undefined)?.trim() ?? "", images, ...(compacted ? { compacted } : {}) };
+        return { text: final?.text?.trim() ?? "", images, ...(compacted ? { compacted } : {}) };
       };
       const fail = (message: string, turnItems?: TurnItem[]) => {
         stop();

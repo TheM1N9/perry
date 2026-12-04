@@ -116,9 +116,9 @@ export function cappedLines(input: Readable, maxBytes: number, onDrop: (bytes: n
       });
       input.on("end", () => {
         if (!dropping && length) pass(controller, Buffer.concat(parts, length));
-        try { controller.close(); } catch {}
+        try { controller.close(); } catch { /* already closed or errored */ }
       });
-      input.on("error", (error) => { try { controller.error(error); } catch {} });
+      input.on("error", (error) => { try { controller.error(error); } catch { /* already closed */ } });
     },
   });
 }
@@ -427,7 +427,7 @@ ${line}`.slice(-4000); this.onText(line); });
     if (conn.closed && !graceful) return;
     conn.closed = true;
     if (this.conn === conn) this.conn = null;
-    try { conn.child.stdin.end(); } catch {}
+    try { conn.child.stdin.end(); } catch { /* the process already exited */ }
     if (!graceful) { killTree(conn.child, "SIGKILL"); return; }
     if (process.platform !== "win32") killTree(conn.child, "SIGTERM");
     const force = setTimeout(() => { if (conn.child.exitCode === null) killTree(conn.child, "SIGKILL"); }, 3_000);
@@ -490,7 +490,7 @@ ${line}`.slice(-4000); this.onText(line); });
     try {
       mkdirSync(dirname(this.learnedPath), { recursive: true });
       writeFileSync(this.learnedPath, JSON.stringify({ models, updatedAt: Date.now() }, null, 2));
-    } catch {}
+    } catch { /* only a cache: learned again next time */ }
   }
 
   // --- Sessions ---------------------------------------------------------------
@@ -673,7 +673,7 @@ ${line}`.slice(-4000); this.onText(line); });
         try {
           pictures.push({ type: "image", mimeType: attachment.contentType, data: (await readFile(path)).toString("base64") });
           continue;
-        } catch {}
+        } catch { /* unreadable: sent as a file reference below */ }
       }
       text += `\nAttached file: ${attachment.fileName} (${path ?? attachment.url})`;
     }
