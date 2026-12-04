@@ -5,7 +5,7 @@
  * the push status above (push/cards.tsx).
  */
 import { useFocusEffect } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { StyleSheet, Switch, View } from "react-native";
 import { BackendError } from "@/client/backend";
 import { useConvex } from "@/client/react";
@@ -44,6 +44,8 @@ export function NotificationSettings() {
   const [prefs, setPrefs] = useState<Prefs | null>(null);
   const [saving, setSaving] = useState<Name | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  /** Moves when a save starts and when it ends: a read that overlapped one may hold what was there before. */
+  const saves = useRef(0);
 
   const send = useCallback(async (notify: Prefs) => {
     const { value } = await client.call<{ notify: Prefs }>("push:setPrefs", { key, notify }, { timeoutMs: 15_000 });
@@ -55,9 +57,11 @@ export function NotificationSettings() {
   useFocusEffect(useCallback(() => {
     if (connection.status !== "online") return;
     let current = true;
+    const before = saves.current;
+    const fresh = () => current && saves.current === before;
     send({}).then(
-      (all) => { if (current) { setPrefs(all); setProblem(null); } },
-      (error: unknown) => { if (current) setProblem(reason(error)); },
+      (all) => { if (fresh()) { setPrefs(all); setProblem(null); } },
+      (error: unknown) => { if (fresh()) setProblem(reason(error)); },
     );
     return () => { current = false; };
   }, [connection, send]));
@@ -66,12 +70,13 @@ export function NotificationSettings() {
     setPrefs((before) => ({ ...before, [name]: value }));
     setSaving(name);
     setProblem(null);
+    saves.current += 1;
     send({ [name]: value })
       .then(setPrefs, (error: unknown) => {
         setPrefs((before) => ({ ...before, [name]: !value }));
         setProblem(`Couldn't save that: ${reason(error)}`);
       })
-      .finally(() => setSaving(null));
+      .finally(() => { saves.current += 1; setSaving(null); });
   };
 
   // The push status above already says why this Perry or this key gets no push.

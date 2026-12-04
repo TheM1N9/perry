@@ -1,6 +1,7 @@
 import Constants from "expo-constants";
 import { useState } from "react";
 import { View } from "react-native";
+import { DashboardSignOut } from "~/dashboard/sign-out";
 import { usePerry } from "~/perry/provider";
 import { unencrypted, UNENCRYPTED_WARNING } from "~/perry/server";
 import { PushSettings } from "~/push/cards";
@@ -17,7 +18,14 @@ const STATUS = { connecting: "Connecting", online: "Connected", restarting: "Res
 export default function Settings() {
   const { session, connection, unpair } = usePerry();
   const [confirming, setConfirming] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const { url, urls, name } = session!.server;
+  const onUnpair = () => {
+    if (!confirming) setConfirming(true);
+    // Only a server that has shown it is the paired one is asked to end the dashboard's sign-in (E10).
+    else if (connection.status === "online" && session!.gate.calls) setLeaving(true);
+    else void unpair();
+  };
   return (
     <Screen>
       <View>
@@ -33,8 +41,9 @@ export default function Settings() {
       <PushSettings />
       <NotificationSettings />
       <View style={{ gap: space[2] }}>
-        <Button variant="destructive" label={confirming ? "Tap again to unpair" : "Unpair this phone"} onPress={() => { if (confirming) void unpair(); else setConfirming(true); }} />
-        {confirming ? <Button variant="secondary" label="Cancel" onPress={() => setConfirming(false)} /> : null}
+        <Button variant="destructive" label={confirming ? "Tap again to unpair" : "Unpair this phone"} busy={leaving} onPress={onUnpair} />
+        {confirming && !leaving ? <Button variant="secondary" label="Cancel" onPress={() => setConfirming(false)} /> : null}
+        {leaving ? <DashboardSignOut server={url} onDone={unpair} /> : null}
         <Text variant="muted">Unpairing forgets the key on this phone. Remove the phone in Perry's Settings → Devices too.</Text>
       </View>
     </Screen>

@@ -58,8 +58,9 @@ export function pageScript(token: string): string {
   var token = ${JSON.stringify(token)};
   var post = function (message) { message.token = token; window.ReactNativeWebView.postMessage(JSON.stringify(message)); };
   var failed = function (reason) { post({ type: "perry-file-failed", reason: reason }); };
+  var tooBig = "This file is too big to share from the phone. Open it on your computer.";
   var send = function (blob, name) {
-    if (blob.size > ${MAX_SHARE_BYTES}) return failed("This file is too big to share from the phone. Open it on your computer.");
+    if (blob.size > ${MAX_SHARE_BYTES}) return failed(tooBig);
     var reader = new FileReader();
     reader.onerror = function () { failed("The file could not be read."); };
     reader.onload = function () { post({ type: "perry-file", name: name, mime: blob.type, data: String(reader.result).split(",")[1] || "" }); };
@@ -76,12 +77,16 @@ export function pageScript(token: string): string {
     if (/^data:/.test(href)) {
       var comma = href.indexOf(",");
       var head = href.slice(5, comma);
-      if (/;base64$/i.test(head)) return post({ type: "perry-file", name: name || "file", mime: head.split(";")[0], data: href.slice(comma + 1) });
+      if (/;base64$/i.test(head)) {
+        var data = href.slice(comma + 1);
+        if (data.length * 3 / 4 - (/=*$/.exec(data)[0].length) > ${MAX_SHARE_BYTES}) return failed(tooBig);
+        return post({ type: "perry-file", name: name || "file", mime: head.split(";")[0], data: data });
+      }
       return send(new Blob([decodeURIComponent(href.slice(comma + 1))], { type: head.split(";")[0] }), name || "file");
     }
     fetch(href, { credentials: "same-origin" }).then(function (response) {
       if (!response.ok) throw new Error("Perry answered " + response.status + " for this file.");
-      if (Number(response.headers.get("content-length")) > ${MAX_SHARE_BYTES}) throw new Error("This file is too big to share from the phone. Open it on your computer.");
+      if (Number(response.headers.get("content-length")) > ${MAX_SHARE_BYTES}) throw new Error(tooBig);
       var named = /filename\\*=UTF-8''([^;]+)/i.exec(response.headers.get("content-disposition") || "");
       var fallback = named ? decodeURIComponent(named[1]) : new URL(href).pathname.split("/").pop();
       return response.blob().then(function (blob) { send(blob, name || fallback); });
@@ -101,6 +106,15 @@ export function pageScript(token: string): string {
   HTMLAnchorElement.prototype.click = function () { if (this.isConnected || !download(this)) click.call(this); };
 })(); true;`;
 }
+
+/**
+ * Run on a blank page at Perry's address before unpairing: ends the dashboard's
+ * sign-in in the web view's cookies, then says so. Nothing of the phone's key goes.
+ */
+export const SIGN_OUT_SCRIPT = `(function () {
+  var done = function () { window.ReactNativeWebView.postMessage("signed-out"); };
+  fetch("/api/session", { method: "DELETE", credentials: "same-origin" }).then(done, done);
+})(); true;`;
 
 export type PageMessage =
   | { type: "perry-file"; name: string; mime: string; data: string }

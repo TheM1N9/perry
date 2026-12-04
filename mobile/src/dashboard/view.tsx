@@ -31,49 +31,57 @@ export function DashboardView() {
   const path = useRef("/");
   const canGoBack = useRef(false);
   const [token] = useState(() => `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`);
-  /** A new number loads the page afresh, signing in again. */
+  /** A new number asks for the page to be loaded afresh, signing in again. */
   const [load, setLoad] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
-  // The key goes only to an address that has shown it is the paired Perry (E10): the connection opens the
-  // gate once it has. Once it has, a dropped connection leaves what was last shown in place (E15); another
-  // Perry answering takes it away.
-  const [verified, setVerified] = useState<string | null>(null);
+  /**
+   * The server at this address has shown just now that it is the paired Perry (E10): the connection opens the
+   * gate once it has, and shuts it whenever it looks again, while it can still read "online".
+   */
+  const reachable = connection.status === "online" && gate.calls;
+  /**
+   * The page last loaded. Its source holds the key, so it is only made while `reachable`; every way of loading
+   * (first, Reload, a meeting, a page the system ended) asks with `load` and waits here until then. A page
+   * already loaded stays through a dropped connection (E15); another Perry answering takes it away.
+   */
+  const [page, setPage] = useState<{ server: string; load: number; source: { uri: string } } | null>(null);
   const focused = useIsFocused();
   const [released, setReleased] = useState(false);
   if (focused && released) setReleased(false);
-  if (!released && verified !== server && connection.status === "online" && gate.calls) setVerified(server);
-  if (verified !== null && (connection.status === "unauthorized" || connection.status === "outdated")) setVerified(null);
+  const current = page !== null && page.server === server && page.load === load;
+  if (!released && !current && reachable) setPage({ server, load, source: { uri: signInUrl(server, key, path.current) } });
+  if (page !== null && (connection.status === "unauthorized" || connection.status === "outdated")) setPage(null);
   useEffect(() => {
     if (focused) return;
     // Perry is looked for again before the page comes back.
-    const timer = setTimeout(() => { setReleased(true); setVerified(null); }, KEEP_UNSEEN_MS);
+    const timer = setTimeout(() => { setReleased(true); setPage(null); }, KEEP_UNSEEN_MS);
     return () => clearTimeout(timer);
   }, [focused]);
 
-  const shown = verified === server && !released;
-  // A page that is let go, or another server's, has no history left to go back through.
+  const shown = current && !released;
+  // A page that is let go, or waited for, has no history to go back through.
   useEffect(() => { if (!shown) canGoBack.current = false; }, [shown]);
 
-  // Read again for each page that is mounted (`load`, `shown`), at the path last seen.
-  const source = useMemo(() => ({ uri: signInUrl(server, key, path.current) }), [server, key, load, shown]);
   const script = useMemo(() => pageScript(token), [token]);
 
   const reload = useCallback(() => {
     setProblem(null);
-    // Signing in again needs the server to have shown who it is; until it has, look for it.
-    if (connection.status !== "online" || !gate.calls) { retry(); return; }
+    const now = connection.status === "online" && gate.calls;
+    if (!now) {
+      retry();
+      // The last page stays up while Perry is away (E15). A failed one is loaded again once Perry is back.
+      if (!failure) return;
+    }
     setFailure(null);
     canGoBack.current = false;
     setLoad((count) => count + 1);
-  }, [connection, gate, retry]);
+  }, [connection, gate, retry, failure]);
 
-  // The system ends a page's process to free memory, leaving it blank: load another, once Perry is verified.
+  // The system ends a page's process to free memory, leaving it blank: load another.
   const revive = useCallback(() => {
     canGoBack.current = false;
-    // Dropped here and put back above in the same go while Perry is reachable.
-    setVerified(null);
     setLoad((count) => count + 1);
   }, []);
 
@@ -82,9 +90,9 @@ export function DashboardView() {
   const { meeting } = useLocalSearchParams<{ meeting?: string }>();
   useEffect(() => {
     if (meeting === undefined) return;
-    const page = meetingPath(meeting);
-    if (page) {
-      path.current = page;
+    const target = meetingPath(meeting);
+    if (target) {
+      path.current = target;
       canGoBack.current = false;
       setFailure(null);
       setLoad((count) => count + 1);
@@ -158,7 +166,7 @@ export function DashboardView() {
   );
 
   let body;
-  if (!shown) {
+  if (!page || !shown) {
     body = released ? null : <View style={styles.pad}><ConnectionBanner /><Loading label="Waiting for Perry" /></View>;
   } else if (failure) {
     body = (
@@ -174,9 +182,9 @@ export function DashboardView() {
         {problem ? <View style={styles.banner}><Notice message={problem}><Button variant="secondary" label="Dismiss" onPress={() => setProblem(null)} /></Notice></View> : null}
         {/* The library types its extra props as `undefined`, which leaves none; `object` adds none. */}
         <WebView<object>
-          key={`${server}\n${load}`}
+          key={`${page.server}\n${page.load}`}
           ref={web}
-          source={source}
+          source={page.source}
           style={{ backgroundColor: colors.background }}
           // Every address is decided in onNavigate; the default would hand blob: frames to the system.
           originWhitelist={["*"]}

@@ -92,6 +92,10 @@ share sheet (`src/dashboard/page.ts`), iPhone has pull to refresh, and
 Android's back button goes back in the page first. A "meeting notes ready"
 notification (`/dashboard?meeting=<id>`) opens that meeting's page.
 
+Unpairing from Settings also ends the dashboard's sign-in on the phone when
+Perry can be reached. When it can't, the sign-in's cookie stays in the app's
+private storage until the phone is removed in Settings → Devices.
+
 Settings pauses and resumes Perry and chooses what this phone is notified of
 (the previews switch is with the push status). The notification switches need a
 phone paired with a key of its own (not the dashboard key) and a Perry with
