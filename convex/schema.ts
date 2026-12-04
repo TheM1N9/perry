@@ -547,20 +547,61 @@ export default defineSchema({
   }),
 
   /**
-   * A desktop pet on another of the owner's computers, paired from Settings →
-   * Desktop pet (pet.ts). It calls Perry with a key of its own, made for it as
-   * it paired, which opens only what the pet's page does (server/devices.ts);
-   * removing the computer here is what takes that away. Only the key's hash
-   * is kept: the key itself is on that computer alone.
+   * A device paired with Perry: a desktop pet on another of the owner's
+   * computers (Settings → Desktop pet, pet.ts), or a phone or desktop app
+   * (Settings → Devices, devices.ts). It calls Perry with a key of its own,
+   * made for it as it paired, which opens only what its kind may
+   * (server/devices.ts); removing it here is what takes that away. Only the
+   * key's hash is kept: the key itself is on that device alone.
    */
   petDevices: defineTable({
     name: v.string(),
+    /** What it is; missing on rows paired before phones and desktop apps, which are all pets. */
+    kind: v.optional(v.union(v.literal("pet"), v.literal("phone"), v.literal("desktop"))),
+    /** "ios", "android", "darwin", "win32", "linux": as the device reports it. */
     platform: v.optional(v.string()),
+    /** The app's version, as it last reported it. */
+    appVersion: v.optional(v.string()),
+    /** The app's own id for this install: pairing again with the same one replaces this row instead of adding another. */
+    installId: v.optional(v.string()),
     keyHash: v.string(),
     pairedAt: v.number(),
+    /** When it last called in (devices:checkIn), for the list in Settings. */
+    lastSeenAt: v.optional(v.number()),
+    /** Which notifications this device takes (convex/push.ts); a missing field means the default, on. */
+    notify: v.optional(v.object({
+      approvals: v.optional(v.boolean()),
+      questions: v.optional(v.boolean()),
+      replies: v.optional(v.boolean()),
+      todos: v.optional(v.boolean()),
+      meetings: v.optional(v.boolean()),
+      /** Show what was said in the notification; off shows only that something happened. */
+      previews: v.optional(v.boolean()),
+      /** Keep escalating to Telegram and WhatsApp as well, instead of the phone alone. */
+      alsoChannels: v.optional(v.boolean()),
+    })),
     /** The pet on a synced computer itself (server/sync): that computer's id. It has no key and cannot be removed. */
     host: v.optional(v.string()),
-  }).index("by_key_hash", ["keyHash"]),
+  }).index("by_key_hash", ["keyHash"]).index("by_install", ["installId"]),
+
+  /**
+   * Where to send a paired phone's notifications: its Expo push token
+   * (server/push.ts). Kept on the computer the phone registered with only
+   * (server/sync/core.ts, LOCAL_TABLES), so synced computers never push the same
+   * thing twice; a token whose device is gone is never sent to, and removing
+   * the device deletes its tokens.
+   */
+  pushTokens: defineTable({
+    device: v.id("petDevices"),
+    provider: v.literal("expo"),
+    token: v.string(),
+    platform: v.string(),
+    createdAt: v.number(),
+    /** When Expo last accepted a push for it. */
+    lastOkAt: v.optional(v.number()),
+    /** Failed sends in a row; reset when one gets through. */
+    failures: v.number(),
+  }).index("by_device", ["device"]).index("by_token", ["token"]),
 
   /**
    * One row: the pairing code last made in Settings → Desktop pet, good once

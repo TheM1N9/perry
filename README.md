@@ -108,6 +108,7 @@ Run `perry pet` to enable the desktop companion. Meetings and voice settings liv
 
 Recent changes on `main` include:
 
+- **Update synced computers together.** Paired phones and desktop apps add new fields to Perry's data, so computers that sync with each other pause syncing (Settings → Computers shows **Update Perry**) until every one of them is updated. Nothing is lost; sync catches up once they match.
 - **Perry on several computers.** Pair computers in Settings → Computers → Sync: each keeps all of Perry and works on its own, changes go both ways, and Perry can move a chat to another computer when you ask ("do this on my PC").
 - **Scroll a topic.** Ask what people are posting about something in the last 6 hours to a week. Perry searches the platforms it can reach, remembers what it already showed you, and says which platforms are not set up.
 - **Approved work continues after outside reads.** Reading a webpage or account result no longer forces another approval for an already authorized account workflow. Outside content remains untrusted, and consequential-action confirmations remain.

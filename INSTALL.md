@@ -153,15 +153,32 @@ remember that I drink coffee black
 what do you know about me
 ```
 
-### Coming from a Convex install
+### Updating an install from before October 2026
 
-Perry used to keep its data in a Convex deployment. On an install that still
-names one in `.env.local`, `perry setup` offers to bring it over, and
-`perry migrate` does it any time: it exports the deployment (chats, messages,
-memory, USER.md, tasks, jobs and files, with `npx convex export`) and imports
-it into `~/.perry`, keeping every id. `perry migrate --from <export.zip>`
-imports an export you already have. The deployment is only read; delete it at
-dashboard.convex.dev when you are happy.
+Perry moves its data forward on its own as it starts, but two old moves are no
+longer in it. An install that has not run them takes one stop on the way, on
+commit `431d433`, the last Perry that has them:
+
+- **Last started before 3 October 2026** (before commit `46f3c4f`): memories
+  from before Brain's pages, people's pages and projects' journal days move into
+  Brain when `431d433` starts. Perry still loads and recalls memories that never
+  moved, but Brain only shows them once they have.
+- **Coming from a Convex install** (before 26 September 2026, with a
+  `CONVEX_DEPLOYMENT` in `.env.local`): `perry migrate` on `431d433` exports the
+  deployment (chats, messages, memory, USER.md, tasks, jobs and files) and
+  imports it into `~/.perry`, keeping every id. The deployment is only read;
+  delete it at dashboard.convex.dev when you are happy.
+
+In Perry's folder:
+
+```bash
+perry stop
+git fetch origin && git checkout 431d433
+pnpm install --frozen-lockfile && pnpm build
+perry start          # makes the moves; `perry logs` says what moved and where the backups are
+perry migrate        # only for an install still on Convex
+git checkout main && perry update
+```
 
 ## Changing keys later
 
@@ -499,7 +516,6 @@ line again with a new code pairs him again and updates him.
 | `pnpm run service <command>` | The runner as a background service: `install`, `uninstall`, `start`, `stop`, `status`, `logs`. `--dry-run` shows what it would do. |
 | `pnpm run smoke` | The runner's parts on this OS, with no server or engine. CI runs it on all three, along with a `perry setup` that has no one to ask. |
 | `pnpm run pair` | Fresh pairing code, for an expired one or a new chat. |
-| `perry migrate` | Bring chats, memory and files over from a Convex install. |
 | `pnpm run codegen` | After adding or removing a file in `convex/`: its types and the server's list of functions. |
 
 `pnpm run doctor` is the first thing to run when something seems wrong. It
