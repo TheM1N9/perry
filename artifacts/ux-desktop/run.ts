@@ -140,7 +140,7 @@ const usable = async (app_: DesktopApp) => {
  * `shownAt` resolves to that moment (epoch ms), or 0 if no window showed.
  */
 const watchFirstWindow = async () => {
-  const child = spawn("python3", [join(import.meta.dir, "first-window.py")], { stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn("python3", [join(REPO, "artifacts", "ux-desktop", "first-window.py")], { stdio: ["ignore", "pipe", "inherit"] });
   const lines = createInterface({ input: child.stdout! })[Symbol.asyncIterator]();
   const next = async () => String((await lines.next()).value ?? "");
   const ready = await next();
