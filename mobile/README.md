@@ -54,12 +54,15 @@ pnpm --dir mobile export    # bundles for iOS and Android
 |---|---|
 | `src/app/` | The screens (Expo Router): pairing, then the four tabs |
 | `src/perry/` | `usePerry()`, pairing, finding the server's address, the connection, where the key is kept |
+| `src/chats/` | The Chats tab's parts: list pages, the outbox that sends each message once, uploads, voice notes, the composer and message rows |
 | `src/ui/` | The shared building blocks |
 | `src/theme.ts` | Colours, fonts, radius and spacing from the dashboard |
-| `metro.config.js` | Lets the app import `../client` and `../convex/_generated` |
+| `metro.config.js` | Lets the app import `../client`, `../lib`, `../convex/_generated` and `../convex/lib` |
 
 `src/perry/store.web.ts` keeps the key in `localStorage` so the app can be
-checked in a browser. The web target is not shipped.
+checked in a browser. The web target is not shipped. In a browser, photos in
+messages do not load: React Native Web's `Image` sends no `Authorization`
+header, which Perry's `/api/media` needs. iOS and Android send it.
 
 In a development or store build (not Expo Go), `app.json` allows plain HTTP on
 the local network: `NSAllowsLocalNetworking` on iOS, cleartext traffic on
