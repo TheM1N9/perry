@@ -215,6 +215,36 @@ export const forJob = internalQuery({
   },
 });
 
+/** What a built-in job says while no engine has been chosen. */
+const NO_ENGINE_YET = "It runs once an engine is installed and signed in, in Settings → Engines.";
+
+/**
+ * Why a built-in job can't run now, or null when it can: it needs its engine
+ * (its own pick, else the default) installed, signed in and recent enough on
+ * a computer that is online, and the heartbeat one of those that can work
+ * without native tools. Asked before routing, which would send it on to a
+ * signed-out engine to be refused there.
+ */
+export const jobBlocked = internalQuery({
+  args: { id: v.id("jobs") },
+  returns: v.union(v.null(), v.string()),
+  handler: async (ctx, args) => {
+    const job = await ctx.db.get(args.id);
+    if (!job) return null;
+    const ask = await jobAsk(ctx, job);
+    const online = (await liveRunners(ctx)).filter(isOnline);
+    const usable = (engine: EngineKind) => online.some((runner) => engineUsable(runner, engine));
+    // No engine chosen at all: routing has nowhere to send it, whatever is signed in (a lockable Codex included).
+    const home = ask.owner?.engine ?? ask.perry?.engine ?? await defaultEngine(ctx);
+    if (!home) return NO_ENGINE_YET;
+    if (ask.lockdown) {
+      return online.some((runner) => ENGINES.some((engine) => engineUsable(runner, engine) && engineLockable(runner, engine))) ? null
+        : "It reads your accounts without shell or file access, which only Codex and Claude Code can do. Sign in to Codex or Claude Code and it runs at its next time.";
+    }
+    return usable(home) ? null : `It runs once ${ENGINE_LABELS[home]} is installed and signed in on a computer that is online.`;
+  },
+});
+
 export const forTask = internalQuery({
   args: { id: v.id("tasks"), avoid: v.optional(v.array(vEngine)) },
   handler: async (ctx, args): Promise<Choice | null> => {

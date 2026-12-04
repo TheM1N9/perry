@@ -406,6 +406,7 @@ function jobFields(job: JobView, timezone: string, now: number, { models, prefer
       </Select>
     </Row>,
     ...(job.waiting ? [<Row key="waiting" label="waiting"><span className="text-warning">{job.waiting.why}</span></Row>] : []),
+    ...(job.noEngine && job.enabled && !job.waiting ? [<Row key="engine" label="waiting"><span className="text-muted-foreground">{job.noEngine}</span></Row>] : []),
     ...(moved && !job.stay && !job.waiting ? [
       <Row key="moved" label="moved">
         <span className="text-warning">To {ENGINE_LABELS[job.route!.engine]}: {moved.why}. </span>
