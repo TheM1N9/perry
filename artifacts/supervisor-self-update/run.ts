@@ -50,7 +50,10 @@ script(join(bin, "grok"), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_AGENT}"
 writeFileSync(join(acp, "grok-signed-in"), "yes");
 const PATH = `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`;
 const runIn = (cwd: string, argv: string[], timeout = 900_000) => {
-  const ran = spawnSync(argv[0], argv.slice(1), { cwd, encoding: "utf8", timeout, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, NODE_ENV: "production" } });
+  // No NODE_ENV, as the login service has none (scripts/service.ts): with it pnpm installs another tree.
+  const env = { ...process.env };
+  delete env.NODE_ENV;
+  const ran = spawnSync(argv[0], argv.slice(1), { cwd, encoding: "utf8", timeout, maxBuffer: 256 * 1024 * 1024, env });
   if (ran.status !== 0) throw new Error(`${argv.join(" ")}: ${ran.stdout.slice(-3000)}${ran.stderr.slice(-3000)}`);
 };
 console.log(`checkout on ${OLD.slice(0, 7)}: installing and building`);
@@ -68,7 +71,7 @@ writeFileSync(join(checkout, ".env.local"), `DASHBOARD_KEY=${KEY}\nPERRY_PORT=${
 
 /** The `perry` command `perry setup` writes, which the desktop app runs: `start` and `stop` the real supervisor, as the service would. */
 const supervisorEnv: Record<string, string> = {
-  PATH, HOME: home, PERRY_HOME: app.home, PERRY_PORT: String(PORT), NODE_ENV: "production", PERRY_ENGINE: "grok", PERRY_WAKE_DISABLED: "1",
+  PATH, HOME: home, PERRY_HOME: app.home, PERRY_PORT: String(PORT), PERRY_ENGINE: "grok", PERRY_WAKE_DISABLED: "1",
   CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude"), FAKE_ACP_HOME: acp, PERRY_GROK_COMMAND: `${process.execPath} ${FAKE_AGENT} --profile grok`,
   PERRY_NPM_REGISTRY: "http://127.0.0.1:9", NO_COLOR: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "",
 };
