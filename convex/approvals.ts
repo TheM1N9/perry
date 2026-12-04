@@ -34,7 +34,7 @@ export const APPROVAL_TTL_MS = 10 * 60_000;
 export const BRAIN_TTL_MS = 30 * 86_400_000;
 const ttlOf = (row: Pick<Doc<"approvals">, "kind">) => (row.kind === "brain" ? BRAIN_TTL_MS : APPROVAL_TTL_MS);
 /** With no pet to say whether the owner is at the computer, how long a web request waits before it goes to the phone too. */
-const ESCALATE_MS = 2 * 60_000;
+export const ESCALATE_MS = 2 * 60_000;
 
 const vKind = v.union(v.literal("command"), v.literal("file"), v.literal("write"), v.literal("tool"), v.literal("permission"));
 type Kind = "command" | "file" | "write" | "tool" | "permission";
@@ -322,6 +322,7 @@ async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { appr
     await ctx.scheduler.runAfter(0, internal.contacts.decided, { contactId: row.contactId, kind: row.kind, approved: answer.approved && answer.by !== "timeout", ...(answer.by === "timeout" ? { expired: true } : {}) });
   }
   if (row.telegramMessageId) await ctx.scheduler.runAfter(0, internal.approvals.showOutcomeOnTelegram, { id: row._id });
+  if (answer.by === "timeout") await ctx.scheduler.runAfter(0, internal.notify.appExpired, { id: row._id });
 }
 
 /**
@@ -559,6 +560,8 @@ async function ask(ctx: MutationCtx, id: Id<"approvals">) {
   await ctx.scheduler.runAfter(0, internal.approvals.promptOnTelegram, { id });
   await ctx.scheduler.runAfter(0, internal.approvals.promptOnWhatsApp, { id });
   await ctx.scheduler.runAfter(0, internal.approvals.escalate, { id });
+  // The phone app, which says when it may go itself (notify.ts).
+  await ctx.scheduler.runAfter(0, internal.notify.app, { kind: "approval", id, askedAt: Date.now() });
 }
 
 /** The deadline survives an offline runner; a late answer can only request a fresh recheck. */
@@ -601,9 +604,9 @@ export const escalate = internalMutation({
 
 // --- Telegram ------------------------------------------------------------
 
-const ASK = { command: "run", file: "change files", write: "write a file", browser: "do this in its browser", contact: "talk with someone new", message: "message someone", brain: "tidy Brain", tool: "confirm a tool request", permission: "use additional computer access" } as const;
+export const ASK = { command: "run", file: "change files", write: "write a file", browser: "do this in its browser", contact: "talk with someone new", message: "message someone", brain: "tidy Brain", tool: "confirm a tool request", permission: "use additional computer access" } as const;
 /** Who is asking: the computer for what runs on it, Perry itself for talking with people. */
-const asker = async (ctx: QueryCtx, row: Doc<"approvals">) =>
+export const asker = async (ctx: QueryCtx, row: Doc<"approvals">) =>
   row.kind === "contact" || row.kind === "message" || row.kind === "brain" ? (await readPersona(ctx)).name : (await ctx.db.get(row.runnerId))?.name;
 
 type View = Doc<"approvals"> & { runner: string; chat?: string };
@@ -680,6 +683,8 @@ export const promptOnTelegram = internalAction({
     if (row?.status !== "pending" || row.telegramMessageId) return null;
     const target: Target | null = await ctx.runQuery(internal.channels.target, { conversationId: args.home ? undefined : row.conversationId });
     if (target?.channel !== "telegram" || target.externalId !== install.ownerExternalId) return null;
+    // No chat of its own there: Telegram would stand in for the owner's phone, which push is instead (C11).
+    if (!target.conversationId && await ctx.runQuery(internal.push.replaces, { kind: "approval" })) return null;
     try {
       const token: string | null = await ctx.runQuery(internal.secrets.get, { name: "TELEGRAM_BOT_TOKEN" });
       const chunks = chunkMessage(promptText(row), 3000);
@@ -768,6 +773,7 @@ export const promptOnWhatsApp = internalAction({
     if (row?.status !== "pending" || row.whatsappChatId) return null;
     const target: Target | null = await ctx.runQuery(internal.channels.target, { conversationId: args.home ? undefined : row.conversationId });
     if (target?.channel !== "whatsapp") return null;
+    if (!target.conversationId && await ctx.runQuery(internal.push.replaces, { kind: "approval" })) return null;
     const fence = "```";
     const ask = [
       `🔐 **${row.runner} wants to ${ASK[row.kind]}**${row.chat ? ` · _${row.chat}_` : ""}`,

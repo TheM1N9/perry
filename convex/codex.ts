@@ -1403,6 +1403,10 @@ export const getTurn = internalQuery({
 /** What the run of a turn the owner stopped ends with; the chat's fold says "You stopped after…" for it (dashboard.getChatRuns). */
 export const STOPPED = "Stopped before it finished.";
 
+/** A reply that took longer than this is worth a notification; and how long a page open on the chat has to say it saw it. */
+const SLOW_REPLY_MS = 20_000;
+const SEEN_GRACE_MS = 5_000;
+
 export const markFinalized = internalMutation({
   args: { id: v.id("codexTurns") },
   returns: v.null(),
@@ -1437,11 +1441,19 @@ export const markFinalized = internalMutation({
     // A compaction is not a message: the chat was never marked busy for it.
     // A checkpoint is not a message either: the web chat never counted it as one it sent.
     const conversation = job.kind === "compact" || job.checkpoint ? null : await ctx.db.get(job.conversationId);
+    const now = Date.now();
     if (conversation) await ctx.db.patch(conversation._id, {
-      lastMessageAt: Date.now(),
+      lastMessageAt: now,
       pendingTurns: conversation.channel === "web" ? Math.max(0, (conversation.pendingTurns ?? 0) - 1 - steers.length) : conversation.pendingTurns,
     });
     await settleTrackedTasks(ctx, job._id);
+    // A slow reply in a web chat may be one the owner stopped watching: pushed to their phone unless a page has
+    // shown it a moment later (C11, notify.app). Other chats already reach them, or are not theirs.
+    if (conversation?.channel === "web" && !conversation.jobId && !conversation.taskId && !conversation.contactId
+      && !job.flush && !job.hidden && !job.stopped && !job.reactionOnly
+      && finishedAt - ((await ctx.db.get(job.runId))?.startedAt ?? job.createdAt) > SLOW_REPLY_MS) {
+      await ctx.scheduler.runAfter(SEEN_GRACE_MS, internal.notify.app, { kind: "reply", id: conversation._id, askedAt: now });
+    }
     // Finish the task in the same transaction: a retry cannot slip between finalization and its task callback.
     if (conversation?.taskId && !job.flush && !job.reactionOnly) {
       const result = await completionResult(ctx, job);

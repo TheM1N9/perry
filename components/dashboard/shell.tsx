@@ -18,6 +18,7 @@ import { trackDashboardEvent } from "@/lib/analytics";
 
 /** How long a hidden tab waits before claiming a page the pet asked for, so a tab in view gets it first. */
 const HIDDEN_TAB_WAITS_MS = 400;
+const DESK_EVERY_MS = 30_000;
 
 /** While Perry's server can't be reached as the page opens (it is restarting, say), how often it is asked again. */
 const SESSION_RETRY_MS = 2000;
@@ -105,6 +106,21 @@ function Unlocked({ children }: { children: ReactNode }) {
   useEffect(() => {
     void setTimezone({ key: dashboardKey, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => {});
   }, [dashboardKey, setTimezone]);
+
+  // That someone is here, so nothing is pushed to their phone meanwhile (convex/push.ts): said at their first
+  // move, then at most every half minute while they go on.
+  const active = useMutation(api.push.active);
+  useEffect(() => {
+    let said = 0;
+    const moved = () => {
+      if (document.visibilityState !== "visible" || Date.now() - said < DESK_EVERY_MS) return;
+      said = Date.now();
+      void active({ key: dashboardKey }).catch(() => {});
+    };
+    const events = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
+    for (const name of events) window.addEventListener(name, moved, { passive: true });
+    return () => { for (const name of events) window.removeEventListener(name, moved); };
+  }, [dashboardKey, active]);
 
   // Search and New chat, on the keys chosen in Settings (⌘K and ⌘⇧O unless changed; ⌘N belongs to the browser).
   const { shortcuts, mac } = useShortcuts();
