@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  BrainIcon, EyeIcon, GlobeIcon, HammerIcon, HourglassIcon, ImageIcon, SearchIcon, SquarePenIcon, TerminalIcon, XIcon, type LucideIcon,
+  BrainIcon, EyeIcon, GlobeIcon, HammerIcon, HourglassIcon, ImageIcon, RefreshCwIcon, SearchIcon, SquareIcon, SquarePenIcon, TerminalIcon, XIcon, type LucideIcon,
 } from "lucide-react";
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { useInView } from "motion/react";
@@ -10,6 +10,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { Work, WorkStep } from "@/convex/dashboard";
 import { tickText } from "@/lib/format";
+import { Button } from "@/components/ui/button";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -186,10 +187,12 @@ export function WorkSummary({ work, state = "done", omitText, from, children }: 
   </div>;
 }
 
-export function Interrupted({ detail }: { detail?: string }) {
-  return <div role="status" className="flex items-center gap-3 py-3 text-sm text-destructive" data-run-interrupted>
+/** A reply you stopped: said quietly (it is not a failure), with Retry to have it written again. */
+export function Interrupted({ detail, onRetry, busy = false }: { detail?: string; onRetry?: () => void; busy?: boolean }) {
+  return <div role="status" className="flex items-center gap-3 py-3 text-sm text-muted-foreground" data-run-interrupted>
     <span className="h-px min-w-4 flex-1 bg-border/60" aria-hidden />
-    <span className="flex min-w-0 items-center gap-2"><XIcon className="size-4 shrink-0" aria-hidden /><span>Run interrupted{detail && <span className="text-destructive/80"> · {detail}</span>}</span></span>
+    <span className="flex min-w-0 items-center gap-2"><SquareIcon className="size-3.5 shrink-0" aria-hidden /><span>Stopped{detail && <span> · {detail}</span>}</span>
+      {onRetry && <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={onRetry}><RefreshCwIcon />Retry</Button>}</span>
     <span className="h-px min-w-4 flex-1 bg-border/60" aria-hidden />
   </div>;
 }

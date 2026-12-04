@@ -1,9 +1,36 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-/** Native anchoring keeps history steady; this only owns the intent to follow. */
-export function useChatScroll(scope: string | null) {
+/** Where the reader left a chat: following its end, or a row (data-key) and how far below the top it sat. */
+type Place = { following: boolean; key?: string; offset: number; fromBottom: number };
+const PLACES = "perry.chat.scroll";
+const MAX_PLACES = 50;
+
+function readPlaces(): Record<string, Place> {
+  try {
+    const parsed: unknown = JSON.parse(sessionStorage.getItem(PLACES) ?? "{}");
+    return parsed && typeof parsed === "object" ? parsed as Record<string, Place> : {};
+  } catch { return {}; }
+}
+
+function writePlace(scope: string, place: Place) {
+  try {
+    const places = readPlaces();
+    delete places[scope];
+    places[scope] = place;
+    const keys = Object.keys(places);
+    for (const old of keys.slice(0, Math.max(0, keys.length - MAX_PLACES))) delete places[old];
+    sessionStorage.setItem(PLACES, JSON.stringify(places));
+  } catch { /* storage full or blocked: the chat opens at its end next time */ }
+}
+
+/**
+ * Native anchoring keeps history steady; this only owns the intent to follow, and where each chat was left: coming
+ * back to a chat (or reloading it) finds it where it was read, or at its end if the reader was following it.
+ * `ready`: the chat's first page is on screen, so a remembered row can be found.
+ */
+export function useChatScroll(scope: string | null, ready = true) {
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const readerScrolling = useRef(false);
@@ -30,6 +57,28 @@ export function useChatScroll(scope: string | null) {
     previousTop.current = element.scrollTop;
   }, []);
 
+  const restored = useRef<string | null>(null);
+  // Where the reader is, noted at most once a frame while they scroll, and once more on the way out.
+  const noting = useRef(0);
+  const followingNoted = useRef<string | null>(null);
+  const note = useCallback(() => {
+    noting.current = 0;
+    const element = scroller.current;
+    if (!element || !scope || restored.current !== scope) return;
+    // Following, there is nothing more to say than that: a streaming reply scrolls every frame.
+    if (following.current) {
+      if (followingNoted.current !== scope) writePlace(scope, { following: true, offset: 0, fromBottom: 0 });
+      followingNoted.current = scope;
+      return;
+    }
+    followingNoted.current = null;
+    const top = element.getBoundingClientRect().top;
+    const row = [...element.querySelectorAll("[data-key]")].find((item) => item.getBoundingClientRect().bottom > top);
+    writePlace(scope, {
+      following: following.current, key: row?.getAttribute("data-key") ?? undefined,
+      offset: row ? row.getBoundingClientRect().top - top : 0, fromBottom: element.scrollHeight - element.clientHeight - element.scrollTop,
+    });
+  }, [scope]);
   const onScroll = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
@@ -42,7 +91,8 @@ export function useChatScroll(scope: string | null) {
     }
     previousTop.current = element.scrollTop;
     setAtBottom(following.current && bottom);
-  }, []);
+    if (!noting.current) noting.current = requestAnimationFrame(note);
+  }, [note]);
 
   const jumpToLatest = useCallback(() => {
     pagination.current = null;
@@ -84,6 +134,30 @@ export function useChatScroll(scope: string | null) {
     previousTop.current = 0;
     setAtBottom(true);
   }, [scope]);
+
+  // Back in a chat left mid-history, the row read last is put back where it was, once the chat is on screen.
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!scope || !ready || !element || restored.current === scope) return;
+    restored.current = scope;
+    const place = readPlaces()[scope];
+    if (!place || place.following) return;
+    const row = place.key ? element.querySelector(`[data-key="${CSS.escape(place.key)}"]`) : null;
+    following.current = false;
+    if (row) element.scrollTop += row.getBoundingClientRect().top - element.getBoundingClientRect().top - place.offset;
+    else element.scrollTop = element.scrollHeight - element.clientHeight - place.fromBottom;
+    previousTop.current = element.scrollTop;
+    setAtBottom(element.scrollHeight - element.clientHeight - element.scrollTop <= 2);
+  }, [scope, ready]);
+
+  useEffect(() => {
+    window.addEventListener("pagehide", note);
+    return () => {
+      window.removeEventListener("pagehide", note);
+      if (noting.current) cancelAnimationFrame(noting.current);
+      noting.current = 0;
+    };
+  }, [note]);
 
   useLayoutEffect(() => {
     const element = scroller.current;

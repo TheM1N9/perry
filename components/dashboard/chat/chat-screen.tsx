@@ -15,7 +15,8 @@ import {
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useAction, useConnection, useMutation, useOptionalQuery, usePaginatedQuery, useQuery, useConvex } from "@/client/react";
-import { WriteOutcomeUnknownError } from "@/client/backend";
+import { BackendError, WriteOutcomeUnknownError } from "@/client/backend";
+import { loadOutbox, removeOutboxJob, saveOutboxJob, writeDraft, type OutboxJob } from "./chat-store";
 import { useFileDrafts } from "./use-file-drafts";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -28,7 +29,7 @@ import { ENGINE_LABELS, type EngineKind } from "@/convex/lib/engines";
 import { noteHref } from "@/convex/lib/notes";
 import { describeUsage, limitWarning } from "@/convex/lib/usage";
 import { useTypewriter } from "@/hooks/use-typewriter";
-import { copyText, errorText, useNow } from "@/lib/format";
+import { copyText, errorText, timeOf, useNow } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ACTIVE_CHAT, useSession } from "@/lib/session";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -69,17 +70,21 @@ const messageKey = (message: ChatMessage) => message.id;
 const workKey = (work: Turn) => work.runId;
 
 type ChatId = Id<"conversations">;
-type PendingAttachment = Attachment & { id: Id<"chatAttachments"> };
 /**
  * A message shown immediately, until the server lists it in preparation or history.
  * `queued`: sent with Queue, so it waits under Up next, not in the conversation.
  */
-type Pending = { id: ChatId | null; scope: string; requestId: string; correlated?: true; text: string; attachments: Attachment[]; baselineCount: number; duringReply: boolean; queued?: boolean; delivery: NonNullable<ChatMessage["delivery"]> };
+type Pending = { id: ChatId | null; scope: string; requestId: string; correlated?: true; text: string; attachments: Attachment[]; baselineCount: number; duringReply: boolean; queued?: boolean; delivery: NonNullable<ChatMessage["delivery"]>;
+  /** Not sent: why, and whether it goes again by itself once Perry is reachable. */
+  failed?: { error: string; retryable: boolean } };
 /** A queued message being edited in the composer, and the draft the composer had before, given back after. */
 type QueueEdit = { id: Id<"codexTurns">; conversationId: ChatId; stash: string };
 
 /** No files yet, the same list each time so the replies do not draw again for nothing. */
 const NO_FILES: ReadonlyArray<{ path: string; url: string }> = [];
+
+/** How long a message waits in Perry's queue before the chat says it is waiting for a free slot, not working. */
+const SLOT_NOTICE_MS = 1_500;
 
 const STARTERS = [
   "Remind me to take a break in an hour",
@@ -120,6 +125,9 @@ export function ChatScreen() {
   const paramId = (params.id ?? null) as ChatId | null;
   const search = useSearchParams()!;
   const draftScope = paramId ?? `new:${search.get("project") ?? ""}`;
+  // Which chat's composer is showing, for a send that settles after the owner moved on.
+  const draftScopeNow = useRef(draftScope);
+  useLayoutEffect(() => { draftScopeNow.current = draftScope; }, [draftScope]);
   const selectedId = paramId;
   const inProject = paramId ? null : search.get("project");
   const newIn = useQuery(api.projects.get, inProject ? { key: dashboardKey, id: inProject } : "skip");
@@ -129,10 +137,14 @@ export function ChatScreen() {
   const status = useQuery(api.dashboard.getStatus, { key: dashboardKey });
   // A blink of the connection is nothing; a few seconds out of reach is worth saying.
   const connection = useConnection();
-  const [offline, setOffline] = useState(false);
+  const connectionNow = useRef(connection);
+  useLayoutEffect(() => { connectionNow.current = connection; }, [connection]);
+  // When it was last in touch, said with "Offline": what is on screen is what Perry had then.
+  const [offline, setOffline] = useState<number | null>(null);
   useEffect(() => {
-    if (connection === "connected") { setOffline(false); return; }
-    const timer = window.setTimeout(() => setOffline(true), 4_000);
+    if (connection === "connected") { setOffline(null); return; }
+    const lost = Date.now();
+    const timer = window.setTimeout(() => setOffline(lost), 4_000);
     return () => window.clearTimeout(timer);
   }, [connection]);
   const assistant = status?.assistantName ?? "Perry";
@@ -163,18 +175,26 @@ export function ChatScreen() {
   const answerQuery = useOptionalQuery(api.interactive.list, selectedId && ownerChatReady ? { key: dashboardKey, conversationId: selectedId } : "skip");
   const workQuery = runQuery.value;
   const artifacts = answerQuery.value;
+  // Sent, but no run has started: held in Perry's queue, behind a computer whose slots are all taken. Said as
+  // "Waiting for a free slot" once it has waited long enough to notice, and the working time starts from 0 when it runs.
+  const queuedSince = chat?.isRunning && !(workQuery ?? []).some((run) => run.status === "running")
+    ? messages.find((message) => message.role === "user" && message.pending && message.delivery?.stage === "queued" && (!message.queued || message.queued.now))?.createdAt
+    : undefined;
   const deadlineRevision = useChatDeadline([
+    queuedSince === undefined ? undefined : queuedSince + SLOT_NOTICE_MS,
     ...(approvals ?? []).filter((item) => item.chat?.id === selectedId).map((item) => item.expiresAt),
     ...(workQuery ?? []).filter((run) => run.status === "ok" && run.finishedAt !== undefined).map((run) => run.finishedAt! + LANDING_MS),
     ...(planLimits?.engines.flatMap((item) => item.usage?.limits?.windows.map((window) => window.resetsAt) ?? []) ?? []),
   ]);
   const now = Date.now();
   const here = (approvals ?? []).filter((item) => item.chat?.id === selectedId && item.expiresAt > now);
+  const waitingForSlot = queuedSince !== undefined && now - queuedSince >= SLOT_NOTICE_MS;
 
   const createChat = useMutation(api.dashboard.createChat);
   const sendChat = useMutation(api.dashboard.sendChat);
   const backendClient = useConvex();
-  const retrySend = useRef(new Map<string, { signature: string; args: Parameters<typeof sendChat>[0]; files: WeakRef<File>[] }>());
+  /** Messages not confirmed sent yet, by request id (chat-store.ts keeps them on disk too); each leaves once listed or discarded. */
+  const outbox = useRef(new Map<string, OutboxJob>());
   const newChatRequest = useRef(new Map<string, string>());
   const { setPaused } = usePause();
   const stopChat = useMutation(api.dashboard.stopChat);
@@ -289,6 +309,11 @@ export function ChatScreen() {
   // A message you sent stops being shown from here once the server lists it (as pending, or in the history).
   // Delivery is reconciled against the server's messages, never just a change in the running flag.
   useEffect(() => {
+    // Listed by the server, an unsent message is sent: it leaves the outbox too.
+    for (const message of messages) if (message.role === "user" && message.attachmentKey && outbox.current.has(message.attachmentKey)) {
+      outbox.current.delete(message.attachmentKey);
+      void removeOutboxJob(message.attachmentKey);
+    }
     setPending((items) => {
       const counts = new Map<string, number>();
       for (const message of messages) if (message.role === "user") counts.set(message.text, (counts.get(message.text) ?? 0) + 1);
@@ -331,13 +356,14 @@ export function ChatScreen() {
   }, [compactionStatus]);
 
   const shownPending = useMemo(() => pending.filter((item) => selectedId ? item.id === selectedId : item.scope === draftScope), [pending, selectedId, draftScope]);
-  const waiting = shownPending.length > 0 || Boolean(chat?.isRunning);
+  // A message that could not be sent waits for the owner (Retry), not for a reply.
+  const waiting = shownPending.some((item) => !item.failed) || Boolean(chat?.isRunning);
   // What waits its turn, in the order it will go, after what is going on now (up-next.tsx); a message that
   // waits behind nothing (it joins the reply running, or starts next) stays with the conversation.
   const upNext = useMemo((): UpNextItem[] => [
     ...messages.flatMap((message) => message.queued && !message.queued.now ? [{ key: message.queued.id, text: message.text, attachments: message.attachments, queued: message.queued, delivery: message.delivery }] : [])
       .sort((a, b) => a.queued.position - b.queued.position),
-    ...shownPending.flatMap((item) => item.queued ? [{ key: `sending-${item.requestId}`, text: item.text, attachments: item.attachments, delivery: item.delivery }] : []),
+    ...shownPending.flatMap((item) => item.queued && !item.failed ? [{ key: `sending-${item.requestId}`, text: item.text, attachments: item.attachments, delivery: item.delivery }] : []),
   ], [messages, shownPending]);
   const conversation = useMemo(() => messages.filter((message) => !message.queued || message.queued.now), [messages]);
   // A queued message edited in the composer that started meanwhile: the words stay in the composer, unsaved.
@@ -352,7 +378,7 @@ export function ChatScreen() {
   useEffect(() => () => {
     const left = queueEditNow.current;
     if (!left) return;
-    try { if (left.stash) sessionStorage.setItem(`perry.prompt.${left.conversationId}`, left.stash); else sessionStorage.removeItem(`perry.prompt.${left.conversationId}`); } catch { /* storage full or blocked: the queued draft is not kept */ }
+    writeDraft(`perry.prompt.${left.conversationId}`, left.stash);
     setQueueEdit(null);
   }, [selectedId]);
   // Every step Perry takes: listed as they come while a reply is on its way, and kept with the reply after.
@@ -431,7 +457,7 @@ export function ChatScreen() {
       for (const artifact of byMessage.get(message.id) ?? []) entries.push({ key: `interactive:${artifact.id}`, artifact });
     }
     for (const pending of shownPending) {
-      if (pending.queued) continue;
+      if (pending.queued && !pending.failed) continue;
       if (pending.duringReply) insertReply();
       entries.push({ key: `pending:${pending.requestId}`, pending });
     }
@@ -440,7 +466,7 @@ export function ChatScreen() {
     return entries;
   }, [conversation, rowWork, artifacts, shownPending, liveWork, failedWork, replying, selectedId]);
 
-  const { scroller, atBottom, onScroll, followLiveReply, jumpToLatest, release: releaseScroll, readerRevision, beginPagination, restorePagination } = useChatScroll(selectedId);
+  const { scroller, atBottom, onScroll, followLiveReply, jumpToLatest, release: releaseScroll, readerRevision, beginPagination, restorePagination } = useChatScroll(selectedId, Boolean(selectedId) && chat !== undefined && messageStatus !== "LoadingFirstPage");
   // Text commits stay in the live leaf; structural changes only follow while
   // the reader has opted in. Pagination restores its visible message instead.
   useLayoutEffect(() => {
@@ -647,65 +673,84 @@ export function ChatScreen() {
     if (!citations.length && message.startsWith("/") && files.length === 0 && await runCommand(message)) return;
     // Sent while a reply is running, the message joins that reply (it steers it).
     if ((!message && files.length === 0) || busy || changingComputer || uploading || submitting.current) return;
-    const submission = { id: selectedId, scope: draftScope, controller: new AbortController() };
-    submitting.current = submission;
     const fresh = !selectedId;
-    let id = selectedId;
-    const sending = files;
-    const scope = draftScope;
-    const storageKey = `perry.prompt.${paramId ?? (inProject ? `project.${inProject}` : "new")}`;
-    const signature = JSON.stringify([message, mode, sending.map(file => [file.name, file.size, file.lastModified]), draftTarget]);
-    const previous = retrySend.current.get(scope);
-    const retry = previous?.signature === signature && previous.files.every((file, index) => file.deref() === sending[index]) ? previous.args : null;
-    if (retry) id = retry.id;
-    const requestId = retry?.requestId ?? randomUUID();
-    let cleared = false;
-    const uploaded: PendingAttachment[] = [];
-    const optimisticFiles = sending.map(file => ({ url: URL.createObjectURL(file), fileName: file.name, contentType: file.type || "application/octet-stream" }));
-    setBusy(true);
+    if (fresh && !newChatRequest.current.has(draftScope)) newChatRequest.current.set(draftScope, randomUUID());
+    if (newChatRequest.current.size > 8) newChatRequest.current.delete(newChatRequest.current.keys().next().value!);
+    const job: OutboxJob = {
+      requestId: randomUUID(), scope: draftScope, chatId: selectedId, text: message, draftText: text, citations, mode, files,
+      duringReply: !fresh && replying, createdAt: Date.now(),
+      ...(fresh ? {
+        createRequestId: newChatRequest.current.get(draftScope), ...(newIn ? { projectId: newIn.id } : {}),
+        picks: { model, engine, effort: pickedEffort ?? "", access: draftAccess, ...(draftTarget ? { runnerId: draftTarget } : {}) },
+      } : {}),
+    };
+    // The message shows at once, and the composer is empty for the next one; a failure keeps it in the chat, with Retry.
     setDraft(""); draftControl.current?.writeCitations([]); setFiles([]); setError(""); setNotice("");
-    cleared = true;
-    setPending(items => [...items, {
-      id, scope, requestId, correlated: true, text: message, attachments: optimisticFiles,
-      baselineCount: fresh ? 0 : messages.filter(item => item.role === "user" && item.text === message).length,
-      duringReply: !fresh && replying, ...(mode === "queue" ? { queued: true } : {}),
-      delivery: !retry && sending.length ? { stage: "uploading", upload: { index: 1, total: sending.length } } : { stage: "sending" },
-    }]);
+    await deliver(job);
+  }
+
+  /**
+   * Send a message, or send it again: the same request id each time, so the server takes it once however many times
+   * it arrives (a double press, a retry, a reconnect, a reload). Until the server lists it, it is kept on this
+   * computer (chat-store.ts, the outbox) and shown in the chat; a failure leaves it there with Retry, Edit and Discard.
+   */
+  async function deliver(job: OutboxJob) {
+    if (submitting.current) return false;
+    const submission = { id: job.chatId as ChatId | null, scope: job.scope, controller: new AbortController() };
+    submitting.current = submission;
+    outbox.current.set(job.requestId, job);
+    void saveOutboxJob({ ...job, error: undefined });
+    const { requestId } = job;
+    const optimisticFiles = job.files.map(file => ({ url: URL.createObjectURL(file), fileName: file.name, contentType: file.type || "application/octet-stream" }));
+    const row: Pending = {
+      id: job.chatId as ChatId | null, scope: job.scope, requestId, correlated: true, text: job.text, attachments: optimisticFiles, baselineCount: 0,
+      duringReply: job.duringReply, ...(job.mode === "queue" ? { queued: true } : {}),
+      delivery: !job.args && job.files.length ? { stage: "uploading", upload: { index: 1, total: job.files.length } } : { stage: "sending" },
+    };
+    setPending(items => items.some(item => item.requestId === requestId) ? items.map(item => item.requestId === requestId ? row : item) : [...items, row]);
+    // Out of reach, it waits in the chat and goes the moment Perry is back, rather than hang on "Sending…".
+    if (connectionNow.current !== "connected") {
+      submitting.current = null;
+      Object.assign(job, { error: "Perry isn't reachable.", retryable: true });
+      void saveOutboxJob(job);
+      setPending(items => items.map(item => item.requestId !== requestId ? item : { ...item, delivery: { stage: "failed" }, failed: { error: job.error!, retryable: true } }));
+      return false;
+    }
+    setBusy(true);
     try {
-      const messageKey = requestId;
+      let id = job.chatId as ChatId | null;
       if (!id) {
-        if (!newChatRequest.current.has(scope)) newChatRequest.current.set(scope, randomUUID());
-        if (newChatRequest.current.size > 8) newChatRequest.current.delete(newChatRequest.current.keys().next().value!);
-        id = await createChat({ key: dashboardKey, requestId: newChatRequest.current.get(scope), ...(newIn ? { projectId: newIn.id } : {}) });
+        id = await createChat({ key: dashboardKey, requestId: job.createRequestId, ...(job.projectId ? { projectId: job.projectId as Id<"projects"> } : {}) });
+        job.chatId = id;
         submission.id = id;
+        void saveOutboxJob(job);
       }
       setPending(items => items.map(item => item.requestId === requestId ? { ...item, id } : item));
       submission.controller.signal.throwIfAborted();
-      for (const [index, file] of (retry ? [] : sending).entries()) {
-        setUploading({ index: index + 1, total: sending.length });
-        setPending(items => items.map(item => item.requestId === requestId ? { ...item, delivery: { stage: "uploading", upload: { index: index + 1, total: sending.length } } } : item));
-        const contentType = file.type || "application/octet-stream";
-        const attachmentId = await registerAttachment({ key: dashboardKey, conversationId: id, messageKey: messageKey!, ...await store(file, `${requestId}-${index}`, submission.controller.signal), fileName: file.name, contentType, size: file.size });
-        uploaded.push({ id: attachmentId, ...optimisticFiles[index], fileName: file.name, contentType });
+      if (!job.args) {
+        const uploaded: Id<"chatAttachments">[] = [];
+        for (const [index, file] of job.files.entries()) {
+          setUploading({ index: index + 1, total: job.files.length });
+          setPending(items => items.map(item => item.requestId === requestId ? { ...item, delivery: { stage: "uploading", upload: { index: index + 1, total: job.files.length } } } : item));
+          // The same upload id and message key each try, so a file sent again is the same attachment.
+          uploaded.push(await registerAttachment({ key: dashboardKey, conversationId: id, messageKey: requestId, ...await store(file, `${requestId}-${index}`, submission.controller.signal),
+            fileName: file.name, contentType: file.type || "application/octet-stream", size: file.size }));
+        }
+        setUploading(null);
+        submission.controller.signal.throwIfAborted();
+        const fresh = Boolean(job.picks);
+        const current = !fresh && job.files.length && job.mode !== "queue"
+          ? (await backendClient.call<NonNullable<typeof chat>>(api.dashboard.getChat, { key: dashboardKey, id }, { signal: submission.controller.signal })).value
+          : null;
+        if (current) job.duringReply = current.isRunning && !current.waiting;
+        // A new chat takes what was picked before it existed; an existing one already has its own. The dashboard key
+        // is added at each send, never kept with the message on disk.
+        job.args = { id, text: job.text, attachmentIds: uploaded, messageKey: requestId, mode: job.mode, requestId, ...(job.picks ?? {}) };
+        void saveOutboxJob(job);
       }
-      setUploading(null);
       submission.controller.signal.throwIfAborted();
-      const current = !fresh && sending.length && mode !== "queue"
-        ? (await backendClient.call<NonNullable<typeof chat>>(api.dashboard.getChat, { key: dashboardKey, id }, { signal: submission.controller.signal })).value
-        : null;
-      submission.controller.signal.throwIfAborted();
-      setPending(items => items.map(item => item.requestId !== requestId ? item : { ...item,
-        duringReply: !fresh && (current ? current.isRunning && !current.waiting : replying), ...(mode === "queue" ? { queued: true } : {}),
-        delivery: { stage: "sending" },
-      }));
-      // A new chat takes what was picked before it existed; an existing one already has its own.
-      const args = retry ?? {
-        key: dashboardKey, id, text: message, attachmentIds: uploaded.map((item) => item.id), messageKey, mode,
-        requestId,
-        ...(fresh ? { model, engine, effort: pickedEffort ?? "", access: draftAccess, ...(draftTarget ? { runnerId: draftTarget } : {}) } : {}),
-      };
-      retrySend.current.set(scope, { signature, args, files: sending.map(file => new WeakRef(file)) });
-      if (retrySend.current.size > 8) retrySend.current.delete(retrySend.current.keys().next().value!);
+      setPending(items => items.map(item => item.requestId !== requestId ? item : { ...item, duringReply: job.duringReply, delivery: { stage: "sending" } }));
+      const args = { ...job.args, key: dashboardKey } as Parameters<typeof sendChat>[0];
       try { await sendChat(args); }
       catch (cause) {
         if (!(cause instanceof WriteOutcomeUnknownError)) throw cause;
@@ -714,40 +759,108 @@ export function ChatScreen() {
           if (!await backendClient.query(api.dashboard.sendReceipt, { key: dashboardKey, id, requestId }).catch(() => false)) throw second;
         }
       }
-      retrySend.current.delete(scope);
-      newChatRequest.current.delete(scope);
-      if (draftControl.current?.storageKey !== storageKey) setPending(items => items.filter(item => item.requestId !== requestId));
-      // Changing the draft's storage key before a failed upload restores it would erase it.
-      if (!paramId && window.location.pathname === "/chat" && new URL(window.location.href).searchParams.get("project") === inProject) router.replace(`/chat/${id}`);
+      outbox.current.delete(requestId);
+      void removeOutboxJob(requestId);
+      if (job.picks) newChatRequest.current.delete(job.scope);
+      // Nobody here to see the server list it: the chat it went to shows it from its history.
+      if (job.scope !== draftScopeNow.current) setPending(items => items.filter(item => item.requestId !== requestId));
+      const project = job.scope.startsWith("new:") ? job.scope.slice(4) || null : undefined;
+      if (job.picks && window.location.pathname === "/chat" && new URL(window.location.href).searchParams.get("project") === project) router.replace(`/chat/${id}`);
       // A send already crossing the network must acknowledge before Stop can cover it.
       if (submission.controller.signal.reason === "stop") await stopChat({ key: dashboardKey, id }).catch(fail);
       // Full access is chosen for a chat, never carried into the next new one.
-      if (fresh && draftControl.current?.storageKey === storageKey) {
+      if (job.picks && job.scope === draftScopeNow.current) {
         setDraftAccess(undefined);
         setDraftComputer(undefined);
       }
+      return true;
     } catch (cause) {
       setUploading(null);
-      setPending((items) => items.filter((item) => item.requestId !== requestId));
-      for (const attachment of optimisticFiles) URL.revokeObjectURL(attachment.url);
-      if (cleared) {
-        setFiles(items => [...sending, ...items]);
-        if (draftControl.current?.storageKey === storageKey) {
-          setDraft([text, draftControl.current.read()].filter(Boolean).join("\n\n"));
-          draftControl.current.writeCitations([...citations, ...draftControl.current.citations()]);
-        } else try {
-          sessionStorage.setItem(storageKey, [text, sessionStorage.getItem(storageKey)].filter(Boolean).join("\n\n"));
-          const saved = JSON.parse(sessionStorage.getItem(`${storageKey}.citations`) ?? "[]");
-          sessionStorage.setItem(`${storageKey}.citations`, JSON.stringify([...citations, ...(Array.isArray(saved) ? saved : [])]));
-        } catch { /* storage full or blocked: the draft is not kept */ }
+      if (submission.controller.signal.aborted && job.scope === draftScopeNow.current) {
+        // Stopped while sending: the words go back in the composer, as they were.
+        unsend(requestId);
+        setError("Sending cancelled. Check the chat before sending again.");
+        return false;
       }
-      if (draftControl.current?.storageKey === storageKey) setError(submission.controller.signal.aborted ? "Sending cancelled. Check the chat before sending again." : cause instanceof WriteOutcomeUnknownError ? "Could not confirm delivery. Sending this same draft again safely checks the original send." : `Your message wasn't sent: ${errorText(cause)}`);
+      // Lost on the way, refused for load, or Perry's own fault: sending again may work. Anything else Perry said no to.
+      const retryable = !submission.controller.signal.aborted
+        && (!(cause instanceof BackendError) || cause instanceof WriteOutcomeUnknownError || cause.status === 429 || cause.status >= 500);
+      const error = submission.controller.signal.aborted ? "Sending cancelled." : cause instanceof WriteOutcomeUnknownError ? "Perry couldn't confirm it arrived." : errorText(cause);
+      Object.assign(job, { error, retryable });
+      void saveOutboxJob(job);
+      setPending(items => items.map(item => item.requestId !== requestId ? item : { ...item, delivery: { stage: "failed" }, failed: { error, retryable } }));
+      return false;
     } finally {
       setUploading(null);
       submitting.current = null;
       setBusy(false);
     }
   }
+
+  /** Take an unsent message out of the chat and the outbox; with `edit`, its words and files go back in the composer. */
+  function unsend(requestId: string, edit = true) {
+    const job = outbox.current.get(requestId);
+    outbox.current.delete(requestId);
+    void removeOutboxJob(requestId);
+    setPending(items => items.filter(item => item.requestId !== requestId));
+    if (!job || !edit) return job;
+    if (job.scope === draftScopeNow.current && draftControl.current) {
+      setFiles(items => [...job.files, ...items].slice(0, MAX_FILES));
+      setDraft([job.draftText, draftControl.current.read()].filter(Boolean).join("\n\n"));
+      draftControl.current.writeCitations([...job.citations, ...draftControl.current.citations()]);
+      window.setTimeout(() => composer.current?.focus(), 0);
+    }
+    return job;
+  }
+  const retryUnsent = useChatEvent((requestId: string) => {
+    const job = outbox.current.get(requestId);
+    if (job) void deliver(job);
+  });
+  const editUnsent = useChatEvent((requestId: string) => { unsend(requestId); });
+  /** Discarding is undone from the toast, not confirmed first. */
+  const discardUnsent = useChatEvent((requestId: string) => {
+    const job = unsend(requestId, false);
+    if (!job) return;
+    toast("Message discarded.", { action: { label: "Undo", onClick: () => restoreUnsent(job) } });
+  });
+  const unsentActions = (item: Pending) => item.failed ? {
+    failed: { ...item.failed, offline: connection !== "connected" }, requestId: item.requestId, onRetry: retryUnsent, onEdit: editUnsent, onDiscard: discardUnsent,
+  } : {};
+  function restoreUnsent(job: OutboxJob) {
+    outbox.current.set(job.requestId, job);
+    void saveOutboxJob(job);
+    setPending(items => items.some(item => item.requestId === job.requestId) ? items : [...items, {
+      id: job.chatId as ChatId | null, scope: job.scope, requestId: job.requestId, correlated: true, text: job.text, baselineCount: 0,
+      attachments: job.files.map(file => ({ url: URL.createObjectURL(file), fileName: file.name, contentType: file.type || "application/octet-stream" })),
+      duringReply: false, ...(job.mode === "queue" ? { queued: true } : {}), delivery: { stage: "failed" },
+      failed: { error: job.error ?? "Not sent: the page closed before Perry confirmed it.", retryable: job.retryable ?? true },
+    }]);
+  }
+  // What was not sent when the page last closed comes back into its chat, and goes again once Perry is reachable.
+  const outboxLoaded = useRef(false);
+  const [outboxRevision, setOutboxRevision] = useState(0);
+  useEffect(() => {
+    let live = true;
+    void loadOutbox().then((jobs) => {
+      if (!live) return;
+      outboxLoaded.current = true;
+      for (const job of jobs.sort((a, b) => a.createdAt - b.createdAt)) if (!outbox.current.has(job.requestId)) restoreUnsent({ ...job, retryable: job.retryable ?? true });
+      setOutboxRevision(value => value + 1);
+    });
+    return () => { live = false; };
+  }, []);
+  // Back online (or loaded with unsent messages), each that may go by itself goes again, one at a time, oldest first.
+  useEffect(() => {
+    if (connection !== "connected" || !outboxLoaded.current) return;
+    let live = true;
+    void (async () => {
+      for (const job of [...outbox.current.values()].sort((a, b) => a.createdAt - b.createdAt)) {
+        if (!live || !job.error || !job.retryable) continue;
+        if (!await deliver(job)) break;
+      }
+    })();
+    return () => { live = false; };
+  }, [connection, outboxRevision]);
 
   /** Regenerate from an assistant reply, or resend one of your messages with new text. */
   async function rewind(messageId: string, edit?: MessageEdit) {
@@ -803,6 +916,18 @@ export function ChatScreen() {
     const id = selectedId ?? submission?.id;
     if (id) void stopChat({ key: dashboardKey, id }).catch(fail);
   };
+  // Escape stops the reply from anywhere in the chat that is not typing or inside a menu or dialog (the composer
+  // takes its own Escape first: composer.tsx).
+  const stopOnEscape = useChatEvent((event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented || !selectedId || !waiting || editing) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=dialog], [role=menu], [role=listbox], [data-popup-open]")) return;
+    stop();
+  });
+  useEffect(() => {
+    document.addEventListener("keydown", stopOnEscape);
+    return () => document.removeEventListener("keydown", stopOnEscape);
+  }, [stopOnEscape]);
   /** A queued message's words, into the composer to be changed; what was being written there comes back after. */
   const startQueueEdit = (item: UpNextItem & { queued: NonNullable<UpNextItem["queued"]> }) => {
     if (!selectedId) return;
@@ -845,7 +970,7 @@ export function ChatScreen() {
       id: "compaction", icon: <Minimize2Icon />, data: { "data-compaction": compacting.status },
       ...(compacting.status === "running" ? { title: "Compacting context", live: true }
         : compacting.status === "ok" ? { title: "Context compacted", detail: `${assistant} works from a summary of this chat now; the messages are unchanged` }
-          : { title: "Couldn't compact the context", detail: "The messages are still here.", tone: "error" as const, announce: true, actions: <NowAction onClick={() => void runCommand("/compact")}>Try again</NowAction> }),
+          : { title: "Couldn't compact the context", detail: "The messages are still here.", tone: "error" as const, announce: true, actions: <NowAction onClick={() => void runCommand("/compact")}>Retry</NowAction> }),
     }] : []),
   ];
   // Only what is in the history can be regenerated, edited or branched from.
@@ -862,6 +987,19 @@ export function ChatScreen() {
     return { last, prompt };
   }, [messages]);
   const loading = Boolean(selectedId) && (chat === undefined || messageStatus === "LoadingFirstPage");
+  // New rows ease in; what was there when the chat opened, a message turning from sent to saved, and the reply turning
+  // from streamed to saved do not, and nothing moves per streamed word. Decided once per row, so it never restarts.
+  const rowMotion = useRef<{ scope: string | null; ready: boolean; live: boolean; known: Map<string, boolean> }>({ scope: null, ready: false, live: false, known: new Map() });
+  if (rowMotion.current.scope !== selectedId) rowMotion.current = { scope: selectedId, ready: false, live: false, known: new Map() };
+  const hadLive = rowMotion.current.live;
+  rowMotion.current.live = timeline.some((entry) => "live" in entry);
+  const enters = (key: string, quiet = false) => {
+    const motion = rowMotion.current;
+    let value = motion.known.get(key);
+    if (value === undefined) { value = motion.ready && !quiet; motion.known.set(key, value); }
+    return value;
+  };
+  useEffect(() => { if (!loading) rowMotion.current.ready = true; });
   const detailsUnavailable = agentQuery.unavailable || limitQuery.unavailable || runQuery.unavailable || answerQuery.unavailable
     || computerQuery.unavailable || modelQuery.unavailable || fileQuery.unavailable;
   const title = summary?.title ?? (selectedId ? chat?.title ?? "" : "New chat");
@@ -918,7 +1056,7 @@ export function ChatScreen() {
         </>}
         {chat && (summary?.isAgent ? <ProviderIcon engine={summary.engine ?? chat.engine} aria-hidden /> : <ChannelIcon channel={chat.channel} />)}
         <h1 className={cn("min-w-0 truncate text-sm font-medium", summary?.naming && "shimmer motion-reduce:shimmer-none")} aria-busy={summary?.naming || undefined}>{title}</h1>
-        {summary && <StatusIndicator status={summary.status} since={summary.workingSince} className="shrink-0" />}
+        {summary && <StatusIndicator status={summary.status} since={summary.workingSince} queued={waitingForSlot} className="shrink-0" />}
         {parent && !summary?.isAgent && (
           <Link href={`/chat/${parent.id}`} className="hidden min-w-0 items-center gap-1 truncate text-xs text-muted-foreground hover:text-foreground sm:flex">
             <GitBranchIcon className="size-3 shrink-0" />from {parent.title}
@@ -947,7 +1085,8 @@ export function ChatScreen() {
 
           {!selectedId ? shownPending.length > 0 ? (
             <div className="flex flex-col gap-4 py-6">
-              {shownPending.filter(item => !item.queued).map(item => <PendingRow key={item.requestId} text={item.text} attachments={item.attachments} skills={skillNames} delivery={item.delivery} />)}
+              {shownPending.filter(item => !item.queued || item.failed).map(item => <PendingRow key={item.requestId} text={item.text} attachments={item.attachments} skills={skillNames} delivery={item.delivery}
+                {...unsentActions(item)} />)}
             </div>
           ) : (
             <div className="flex flex-col items-center gap-2 py-6 text-center">
@@ -958,12 +1097,7 @@ export function ChatScreen() {
             <ChatFiles.Provider value={chatFiles ?? NO_FILES}>
             <div className="flex flex-col gap-4 pt-6 pb-10" aria-busy={loading || undefined}>
               {parent && summary?.isAgent && <div className="flex items-center gap-3 text-xs text-muted-foreground"><span className="h-px flex-1 bg-border/50" /><Link className="flex min-h-11 min-w-0 touch-manipulation items-center gap-2 rounded-full border border-border/50 px-3 py-1.5 hover:text-foreground" href={`/chat/${parent.id}`}><BotIcon className="size-3.5 shrink-0" /><span className="truncate">Subagent of {"\u00b7"} {parent.title}</span></Link><span className="h-px flex-1 bg-border/50" /></div>}
-              {loading && (
-                <div className="flex flex-col gap-4" role="status" aria-label="Loading the conversation">
-                  <Skeleton className="ml-auto h-10 w-1/2 rounded-3xl" />
-                  <div className="space-y-2"><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-11/12" /><Skeleton className="h-4 w-2/3" /></div>
-                </div>
-              )}
+              {loading && <ConversationSkeleton />}
               {messageStatus === "CanLoadMore" && (
                 <div className="flex justify-center">
                   <Button variant="outline" size="sm" onClick={() => { beginPagination(); loadMore(50); }}>
@@ -973,18 +1107,21 @@ export function ChatScreen() {
               )}
               {messageStatus === "LoadingMore" && <p className="text-center text-sm text-muted-foreground" role="status">Loading earlier messages…</p>}
               {timeline.map((entry) => {
-                if ("live" in entry) return <Fragment key={entry.key}>
+                if ("live" in entry) return <Enter key={entry.key} on={enters(entry.key)}>
                   {chat?.taskPlan && chat.taskPlan.plan.length > 0 && <PlanChecklist steps={chat.taskPlan.plan} active={["queued", "running", "blocked"].includes(chat.taskPlan.status)} running={chat.isRunning && chat.taskPlan.status === "running"} />}
                   <LiveReply conversationId={selectedId} onContentChange={followLiveReply} workFrom={entry.from}
-                    work={liveWork} agents={agentsForWork(agents, liveWork)} approving={here.length > 0} unresponsive={chat?.unresponsive} />
+                    work={liveWork} agents={agentsForWork(agents, liveWork)} approving={here.length > 0} unresponsive={chat?.unresponsive} waitingForSlot={waitingForSlot} />
                   {here.map((approval) => <LiveApproval key={approval.id} approval={approval} />)}
-                </Fragment>;
+                </Enter>;
                 if ("work" in entry) return <RunSteps key={entry.key} runIds={entry.work.runIds} live={entry.work.status === "running"}
                   held={here.length > 0} unresponsive={Boolean(chat?.unresponsive)} from={entry.from} before={entry.before} />;
                 if ("artifact" in entry) return <InteractiveAnswer key={entry.key} artifact={entry.artifact} />;
-                if ("pending" in entry) return <PendingRow key={entry.key} text={entry.pending.text} attachments={entry.pending.attachments} skills={skillNames} delivery={entry.pending.delivery} />;
+                if ("pending" in entry) return <Enter key={entry.key} on={enters(entry.key)}><PendingRow text={entry.pending.text} attachments={entry.pending.attachments} skills={skillNames} delivery={entry.pending.delivery}
+                  {...unsentActions(entry.pending)} /></Enter>;
                 const { message } = entry;
+                const quiet = message.role === "assistant" ? hadLive : Boolean(message.attachmentKey && rowMotion.current.known.has(`pending:${message.attachmentKey}`));
                 return <Fragment key={entry.key}>
+                <Enter on={enters(entry.key, quiet)}>
                 <MessageRow
                   key={message.id}
                   message={message}
@@ -1003,7 +1140,9 @@ export function ChatScreen() {
                   onSaveNote={noteRow}
                   onReact={!app ? reactRow : undefined}
                 />
-                {message.failure?.error === "Stopped before it finished." && (message.role === "assistant" || message.runId !== chat?.lastErrorRunId) && runRows.last.get(message.runId!) === message.id && <Interrupted />}
+                </Enter>
+                {message.failure?.error === "Stopped before it finished." && (message.role === "assistant" || message.runId !== chat?.lastErrorRunId) && runRows.last.get(message.runId!) === message.id && <Interrupted busy={busy || waiting}
+                  onRetry={!app && !waiting && runRows.prompt.get(message.runId!) ? () => { const prompt = runRows.prompt.get(message.runId!); if (prompt) void rewind(prompt); } : undefined} />}
                 {message.failure && message.failure.error !== "Stopped before it finished." && runRows.last.get(message.runId!) === message.id && <TurnError
                   {...message.failure}
                   busy={busy || waiting}
@@ -1016,7 +1155,8 @@ export function ChatScreen() {
               {!replying && chat?.taskPlan && chat.taskPlan.plan.length > 0 && <PlanChecklist steps={chat.taskPlan.plan} active={["queued", "running", "blocked"].includes(chat.taskPlan.status)} running={chat.isRunning && chat.taskPlan.status === "running"} />}
               {!replying && here.map((approval) => <LiveApproval key={approval.id} approval={approval} />)}
               {failedWork && (failedWork.stepCount > 0 || !failedWork.stopped) && !waiting && !liveWork && <div data-role="assistant"><WorkSummary work={failedWork} state="failed"><AgentRows agents={agentsForWork(agents, failedWork) ?? []} /></WorkSummary></div>}
-              {chat?.lastError === "Stopped before it finished." && !chat.isRunning && !waiting && !messages.some((message) => message.role === "assistant" && message.failure?.error === chat.lastError && message.runId === chat.lastErrorRunId) && <Interrupted detail={failedWork?.stepCount ? undefined : "Stopped before any work finished"} />}
+              {chat?.lastError === "Stopped before it finished." && !chat.isRunning && !waiting && !messages.some((message) => message.role === "assistant" && message.failure?.error === chat.lastError && message.runId === chat.lastErrorRunId) && <Interrupted detail={failedWork?.stepCount ? undefined : "before any work finished"} busy={busy}
+                onRetry={lastUser && !app ? () => void rewind(lastUser.id) : undefined} />}
               {chat?.lastError && chat.lastError !== "Stopped before it finished." && !chat.isRunning && !waiting && !messages.some((message) => message.failure && message.runId === chat.lastErrorRunId) && (
                 <TurnError error={chat.lastError} errorCode={chat.lastErrorCode} busy={busy}
                   onRetry={lastUser && !app ? () => void rewind(lastUser.id) : undefined} />
@@ -1121,6 +1261,7 @@ export function ChatScreen() {
             onQueue={() => void submit(draft, "queue")}
             editingQueued={queueEdit ? { onCancel: endQueueEdit } : undefined}
             onStop={selectedId ? stop : undefined}
+            onEditLast={selectedId && lastUser && !app && !summary?.isAgent && !waiting && !busy ? () => setEditing(lastUser) : undefined}
             waiting={waiting || Boolean(uploading)}
             busy={busy || changingComputer || Boolean(selectedId && chat === undefined)}
             uploading={uploading}
@@ -1150,7 +1291,7 @@ export function ChatScreen() {
                   {chat.moved.to ? `It goes back to ${ENGINE_LABELS[chat.moved.from]} once that has room.` : `Pick a ${ENGINE_LABELS[chat.moved.from]} model to move it back.`}
                 </ComposerNote>
               )}
-              {offline && <ComposerNote tone="warning">Can&apos;t reach Perry&apos;s server. Trying again…</ComposerNote>}
+              {offline !== null && <ComposerNote tone="warning"><span data-offline><span className="font-medium">Offline.</span> Showing what {assistant} had at {timeOf(offline)}. Messages you send now go when {assistant} is back.</span></ComposerNote>}
               {limit && limitSeen !== limitMark && (
                 <ComposerNote tone={limit.level === "out" ? "error" : "warning"} onDismiss={() => setLimitSeen(limitMark)}>
                   <span className="font-medium">{limit.title}.</span> {limit.detail}{" "}
@@ -1222,6 +1363,32 @@ function ChatMenu({ pinned, onPin, onRename, onCopyId, activityHref, onDelete, o
         </DropdownMenuContent>
       </DropdownMenu>
     </>
+  );
+}
+
+/**
+ * A row that eases in as it arrives (ease-out, a short rise and fade), or stays still where motion is reduced. `on`
+ * never changes for a row, so the wrapper is there from its first render or never.
+ */
+function Enter({ on, children }: { on: boolean; children: ReactNode }) {
+  if (!on) return <>{children}</>;
+  return <div data-enter className="flex min-w-0 flex-col gap-4 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2 motion-safe:duration-200 motion-safe:ease-out">{children}</div>;
+}
+
+/**
+ * The conversation while its first page loads: your messages and replies as they will sit, a bubble on the right and
+ * lines across the column, at the timeline's own spacing, so nothing moves when they arrive.
+ */
+function ConversationSkeleton() {
+  return (
+    <div className="flex flex-col gap-4" role="status" aria-label="Loading the conversation" data-skeleton>
+      {[["w-2/5", ["w-full", "w-11/12", "w-3/5"]], ["w-1/3", ["w-full", "w-4/5"]], ["w-1/2", ["w-full", "w-10/12", "w-full", "w-2/3"]]].map(([bubble, lines], index) => (
+        <Fragment key={index}>
+          <div className="flex justify-end"><Skeleton className={cn("h-11 max-w-[85%] rounded-3xl", bubble as string)} /></div>
+          <div className="space-y-2.5 py-1">{(lines as string[]).map((width, line) => <Skeleton key={line} className={cn("h-4", width)} />)}</div>
+        </Fragment>
+      ))}
+    </div>
   );
 }
 

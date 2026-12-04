@@ -1,0 +1,183 @@
+"use client";
+
+/**
+ * What the chat keeps on this computer so a reload, a crash or closing the window never loses work: each chat's
+ * draft (localStorage, small and read at once), and the files attached to a draft and the messages not yet sent
+ * (IndexedDB, which keeps a File as it is). Every store is bounded: the oldest drafts and unsent messages go first.
+ */
+
+const DRAFT_PREFIX = "perry.prompt.";
+const DRAFT_INDEX = "perry.prompt.index";
+/** Drafts kept at most; the least recently written go first. */
+const MAX_DRAFTS = 100;
+/** File drafts (up to 100 MB each) and unsent messages kept at most, and how long. */
+const MAX_ROWS: Record<"files" | "outbox", number> = { files: 10, outbox: 50 };
+const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+// --- Text drafts -------------------------------------------------------------------------------------------------
+
+function draftIndex(): Record<string, number> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(DRAFT_INDEX) ?? "{}");
+    return parsed && typeof parsed === "object" ? parsed as Record<string, number> : {};
+  } catch { return {}; }
+}
+
+/** A draft's text, or "": localStorage first, then a draft this tab kept before drafts outlived the tab. */
+export function readDraft(key: string): string {
+  try { return localStorage.getItem(key) ?? sessionStorage.getItem(key) ?? ""; } catch { return ""; }
+}
+
+/** Write a draft ("" removes it), and drop the least recently written past MAX_DRAFTS. */
+export function writeDraft(key: string, text: string) {
+  try {
+    const index = draftIndex();
+    if (text) { localStorage.setItem(key, text); index[key] = Date.now(); }
+    else { localStorage.removeItem(key); delete index[key]; }
+    try { sessionStorage.removeItem(key); } catch { /* the old copy only shadows nothing once localStorage has it */ }
+    const keys = Object.keys(index).sort((a, b) => index[b] - index[a]);
+    for (const old of keys.slice(MAX_DRAFTS)) {
+      localStorage.removeItem(old); localStorage.removeItem(`${old}.citations`); delete index[old];
+    }
+    localStorage.setItem(DRAFT_INDEX, JSON.stringify(index));
+  } catch { /* storage full or blocked: the draft lives for this visit only */ }
+}
+
+/** A draft's JSON side value (its citations), read the same way. */
+export function readDraftJson(key: string): unknown {
+  try { return JSON.parse(localStorage.getItem(key) ?? sessionStorage.getItem(key) ?? "null"); } catch { return null; }
+}
+
+export function writeDraftJson(key: string, value: unknown | null) {
+  try {
+    if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, JSON.stringify(value));
+    try { sessionStorage.removeItem(key); } catch { /* as above */ }
+  } catch { /* storage full or blocked: kept for this visit only */ }
+}
+
+export const draftKey = (scope: string) => `${DRAFT_PREFIX}${scope}`;
+
+// --- IndexedDB ---------------------------------------------------------------------------------------------------
+
+type Store = "files" | "outbox";
+let opening: Promise<IDBDatabase | null> | null = null;
+
+function database(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === "undefined") return Promise.resolve(null);
+  opening ??= new Promise<IDBDatabase | null>((resolve) => {
+    let request: IDBOpenDBRequest;
+    try { request = indexedDB.open("perry-chat", 1); } catch { resolve(null); return; }
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      for (const name of ["files", "outbox"]) if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      // Another tab upgrading closes this one; the next use opens it again.
+      db.onversionchange = () => { db.close(); opening = null; };
+      db.onclose = () => { opening = null; };
+      resolve(db);
+    };
+    // Private windows and blocked site data: nothing is kept past this visit, and the chat still works.
+    request.onerror = () => { opening = null; resolve(null); };
+    request.onblocked = () => resolve(null);
+  });
+  return opening;
+}
+
+async function run<T>(store: Store, mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> {
+  const db = await database();
+  if (!db) return undefined;
+  return await new Promise<T | undefined>((resolve) => {
+    try {
+      const transaction = db.transaction(store, mode);
+      const request = work(transaction.objectStore(store));
+      transaction.oncomplete = () => resolve(request ? request.result : undefined);
+      transaction.onerror = transaction.onabort = () => resolve(undefined);
+    } catch { resolve(undefined); }
+  });
+}
+
+type Row<T> = { at: number; value: T };
+
+async function put<T>(store: Store, key: string, value: T) {
+  await run(store, "readwrite", (s) => s.put({ at: Date.now(), value } satisfies Row<T>, key));
+  await prune(store);
+}
+
+async function remove(store: Store, key: string) {
+  await run(store, "readwrite", (s) => s.delete(key));
+}
+
+async function get<T>(store: Store, key: string): Promise<T | undefined> {
+  const row = await run<Row<T> | undefined>(store, "readonly", (s) => s.get(key));
+  return row && Date.now() - row.at < MAX_AGE_MS ? row.value : undefined;
+}
+
+async function all<T>(store: Store): Promise<Array<{ key: string; value: T; at: number }>> {
+  const db = await database();
+  if (!db) return [];
+  return await new Promise((resolve) => {
+    const rows: Array<{ key: string; value: T; at: number }> = [];
+    try {
+      const transaction = db.transaction(store, "readonly");
+      const cursor = transaction.objectStore(store).openCursor();
+      cursor.onsuccess = () => {
+        const at = cursor.result;
+        if (!at) return;
+        const row = at.value as Row<T>;
+        rows.push({ key: String(at.key), value: row.value, at: row.at });
+        at.continue();
+      };
+      transaction.oncomplete = () => resolve(rows);
+      transaction.onerror = transaction.onabort = () => resolve(rows);
+    } catch { resolve(rows); }
+  });
+}
+
+/** Keep the newest MAX_ROWS[store] rows younger than MAX_AGE_MS. */
+async function prune(store: Store) {
+  const rows = (await all<unknown>(store)).sort((a, b) => b.at - a.at);
+  const stale = rows.filter((row, index) => index >= MAX_ROWS[store] || Date.now() - row.at >= MAX_AGE_MS);
+  if (stale.length) await run(store, "readwrite", (s) => { for (const row of stale) s.delete(row.key); });
+}
+
+// --- File drafts -------------------------------------------------------------------------------------------------
+
+export const loadFileDraft = (scope: string) => get<File[]>("files", scope);
+export const saveFileDraft = (scope: string, files: File[]) => files.length ? put("files", scope, files) : remove("files", scope);
+
+// --- Unsent messages ---------------------------------------------------------------------------------------------
+
+/** A message that has not been confirmed sent: kept until the server lists it or the owner discards it. */
+export type OutboxJob = {
+  requestId: string;
+  /** The draft scope it was written in: the chat's id, or "new:<project>". */
+  scope: string;
+  chatId: string | null;
+  /** The new chat's own request id, so sending again never makes a second chat. */
+  createRequestId?: string;
+  projectId?: string;
+  /** What is sent: the words with any quoted passages. */
+  text: string;
+  /** What goes back in the composer to edit it. */
+  draftText: string;
+  citations: Array<{ id: string; text: string; comment: string }>;
+  mode: "auto" | "queue";
+  files: File[];
+  /** Once its files are uploaded, the exact arguments sent, so the server matches a resend to the first. */
+  args?: Record<string, unknown>;
+  /** What was picked for a chat not made yet. */
+  picks?: Record<string, unknown>;
+  duringReply: boolean;
+  /** Why the last try failed, and whether trying again by itself is safe and may help. */
+  error?: string;
+  retryable?: boolean;
+  createdAt: number;
+};
+
+export const saveOutboxJob = (job: OutboxJob) => put("outbox", job.requestId, job);
+export const removeOutboxJob = (requestId: string) => remove("outbox", requestId);
+export async function loadOutbox(): Promise<OutboxJob[]> {
+  return (await all<OutboxJob>("outbox")).filter((row) => Date.now() - row.at < MAX_AGE_MS).map((row) => row.value);
+}

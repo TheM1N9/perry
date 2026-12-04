@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { randomUUID } from "@/lib/uuid";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Kbd } from "@/components/ui/kbd";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -15,6 +16,7 @@ import { AttachmentList, PickedFiles, type Attachment } from "./attachments";
 import { PromptEditor, type PromptHandle } from "./prompt-editor";
 import { ACCESS_ICONS } from "../access-icons";
 import { CitationChips, type Citation } from "./citations";
+import { readDraft, readDraftJson, writeDraft, writeDraftJson } from "./chat-store";
 
 export const MAX_FILES = 10;
 export const MAX_BYTES = 50 * 1024 * 1024;
@@ -33,20 +35,19 @@ export function ComposerDraft({ ref, refreshSkills, storageKey, children }: {
 }) {
   const [draft, setDraftState] = useState("");
   const [citations, setCitationState] = useState<Citation[]>([]);
+  // Each chat's draft is saved as it is typed (chat-store.ts), so switching chats, reloading or closing the window keeps it.
   const setCitations = useCallback((items: Citation[]) => {
     setCitationState(items);
-    try { if (items.length) sessionStorage.setItem(`${storageKey}.citations`, JSON.stringify(items)); else sessionStorage.removeItem(`${storageKey}.citations`); } catch { /* storage full or blocked: kept for this visit only */ }
+    writeDraftJson(`${storageKey}.citations`, items.length ? items : null);
   }, [storageKey]);
   const setDraft = useCallback((text: string) => {
     setDraftState(text);
-    try { if (text) sessionStorage.setItem(storageKey, text); else sessionStorage.removeItem(storageKey); } catch { /* storage full or blocked: kept for this visit only */ }
+    writeDraft(storageKey, text);
   }, [storageKey]);
   useEffect(() => {
-    try { setDraftState(sessionStorage.getItem(storageKey) ?? ""); } catch { setDraftState(""); }
-    try {
-      const saved: unknown = JSON.parse(sessionStorage.getItem(`${storageKey}.citations`) ?? "[]");
-      setCitationState(Array.isArray(saved) ? saved.filter((item): item is Citation => Boolean(item) && typeof item.id === "string" && typeof item.text === "string" && typeof item.comment === "string") : []);
-    } catch { setCitationState([]); }
+    setDraftState(readDraft(storageKey));
+    const saved = readDraftJson(`${storageKey}.citations`);
+    setCitationState(Array.isArray(saved) ? saved.filter((item): item is Citation => Boolean(item) && typeof item.id === "string" && typeof item.text === "string" && typeof item.comment === "string") : []);
   }, [storageKey]);
   const [before, setBefore] = useState<string>();
   useImperativeHandle(ref, () => ({ storageKey, read: () => draft, write: setDraft, citations: () => citations, writeCitations: setCitations,
@@ -85,8 +86,10 @@ type Pickers = {
 
 export function Composer({
   ref, assistant, draft, onDraftChange, onCaret, onSubmit, onQueue, onStop, waiting, busy, uploading, files, onAddFiles, onRemoveFile,
-  suggestions, suggesting = "Commands", completing, pickers, above, editing, editingQueued, citations = [], onCitationsChange,
+  suggestions, suggesting = "Commands", completing, pickers, above, editing, editingQueued, citations = [], onCitationsChange, onEditLast,
 }: {
+  /** Up arrow in an empty box: edit your last message. */
+  onEditLast?: () => void;
   ref?: Ref<ComposerHandle>;
   assistant: string;
   draft: string;
@@ -133,6 +136,11 @@ export function Composer({
   function onKey(event: KeyboardEvent) {
     if (editing && event.key === "Escape" && !uploading) { editing.onCancel(); return true; }
     if (editingQueued && event.key === "Escape" && !shown.length) { editingQueued.onCancel(); return true; }
+    if (!shown.length && !editing && !editingQueued) {
+      // Escape stops the reply being written; Up in an empty box edits your last message, as in other chat apps.
+      if (event.key === "Escape" && waiting && onStop) { onStop(); return true; }
+      if (event.key === "ArrowUp" && !event.shiftKey && empty && onEditLast) { onEditLast(); return true; }
+    }
     if (!shown.length) return false;
     if (event.key === "ArrowDown") { setArrowed(true); setHighlight((index + 1) % shown.length); return true; }
     if (event.key === "ArrowUp") { setArrowed(true); setHighlight((index - 1 + shown.length) % shown.length); return true; }
@@ -217,8 +225,8 @@ export function Composer({
           <span className="ml-auto" />
           {uploading && <span className="nums mr-1 flex items-center gap-1.5 text-xs text-muted-foreground" role="status"><Spinner className="size-3" />Uploading {uploading.index} of {uploading.total}</span>}
           {!editing && !editingQueued && waiting && !empty && <>
-            {onStop && <Button type="button" size="icon" variant="secondary" className="size-9 shrink-0 rounded-full" aria-label="Stop the reply" onClick={onStop}><SquareIcon className="size-3.5 fill-current" /></Button>}
-            {onQueue && <Button type="button" size="sm" variant="secondary" className="shrink-0 rounded-full" aria-label="Queue message after the reply" onClick={onQueue} disabled={busy || Boolean(uploading)}>Queue</Button>}
+            {onStop && <Hint label="Stop the reply" keys="Esc"><Button type="button" size="icon" variant="secondary" className="size-9 shrink-0 rounded-full" aria-label="Stop the reply" onClick={onStop}><SquareIcon className="size-3.5 fill-current" /></Button></Hint>}
+            {onQueue && <Hint label="Send after this reply finishes"><Button type="button" size="sm" variant="secondary" className="shrink-0 rounded-full" aria-label="Queue message after the reply" onClick={onQueue} disabled={busy || Boolean(uploading)}>Queue</Button></Hint>}
           </>}
           {editing ? <>
             <Button type="button" variant="ghost" size="sm" onClick={editing.onCancel} disabled={busy || Boolean(uploading)}>Cancel</Button>
@@ -228,19 +236,33 @@ export function Composer({
             <Button type="button" variant="ghost" size="sm" className="rounded-full" onClick={editingQueued.onCancel} disabled={busy}>Cancel</Button>
             <Button type="button" size="sm" className="rounded-full" aria-label="Save the queued message" onClick={onSubmit} disabled={busy}>Save</Button>
           </> : stopping ? (
-            <Button type="button" size="icon" className="size-9 rounded-full" aria-label="Stop the reply" onClick={onStop}>
-              <SquareIcon className="size-3.5 fill-current" />
-            </Button>
+            <Hint label="Stop the reply" keys="Esc">
+              <Button type="button" size="icon" className="size-9 rounded-full" aria-label="Stop the reply" onClick={onStop}>
+                <SquareIcon className="size-3.5 fill-current" />
+              </Button>
+            </Hint>
           ) : (
             // Nothing to send yet: a quiet grey circle, not a greyed-out teal one.
-            <Button type="button" size="icon" variant={empty ? "secondary" : "default"} className={cn("size-9 rounded-full", empty && "text-muted-foreground disabled:opacity-100")} aria-label={waiting ? "Send into the reply" : "Send message"}
-              onClick={onSubmit} disabled={empty || busy || Boolean(uploading)}>
-              {uploading ? <Spinner /> : <ArrowUpIcon className="size-[18px]" />}
-            </Button>
+            <Hint label={waiting ? "Add to the reply" : "Send"} keys="Enter">
+              <Button type="button" size="icon" variant={empty ? "secondary" : "default"} className={cn("size-9 rounded-full", empty && "text-muted-foreground disabled:opacity-100")} aria-label={waiting ? "Send into the reply" : "Send message"}
+                onClick={onSubmit} disabled={empty || busy || Boolean(uploading)}>
+                {uploading ? <Spinner /> : <ArrowUpIcon className="size-[18px]" />}
+              </Button>
+            </Hint>
           )}
         </div>
       </div>
     </div>
+  );
+}
+
+/** A control's tooltip: what it does, and its key. A disabled button still shows it (the wrapper takes the pointer). */
+function Hint({ label, keys, children }: { label: string; keys?: string; children: ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="inline-flex shrink-0" />}>{children}</TooltipTrigger>
+      <TooltipContent>{label}{keys && <Kbd className="ml-1.5">{keys}</Kbd>}</TooltipContent>
+    </Tooltip>
   );
 }
 
