@@ -78,7 +78,8 @@ The exit code is 0 only when every check passed.
 **State primitives**
 
 - **Undo is slow, wrong, or runs twice.** The check presses Archive, then Undo:
-  - the toast with Undo must appear within 400 ms, plus slack for the DevTools round trips;
+  - the toast with Undo must appear within 400 ms of the press, timed in the page (a `MutationObserver` from
+    `pointerdown`), so polling and DevTools round trips don't count;
   - the count must go back;
   - a second press must change nothing.
 - **A failed action is silent.** An action that fails must turn the toast into "Couldn't archive …" with Retry.

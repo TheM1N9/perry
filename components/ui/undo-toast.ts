@@ -60,7 +60,8 @@ export async function doWithUndo<T>(
     }
   }
 
-  toast(label, {
+  // `message`, not `toast()`: it resets the type, so a Retry in place of an error toast loses the error look.
+  toast.message(label, {
     id,
     description: options.description,
     duration: options.duration ?? UNDO_MS,

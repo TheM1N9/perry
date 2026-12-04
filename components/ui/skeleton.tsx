@@ -31,7 +31,7 @@ function Skeleton({
   return (
     <div
       data-slot="skeleton"
-      aria-hidden={props.role || props["aria-label"] ? undefined : true}
+      aria-hidden={props.role || props["aria-label"] || props["aria-labelledby"] ? undefined : true}
       className={cn(skeletonVariants({ shape }), className)}
       {...props}
     />

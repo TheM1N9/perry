@@ -89,7 +89,7 @@ function ErrorState({
                 disabled={retrying}
                 aria-busy={retrying || undefined}
               >
-                {retrying ? <Spinner data-icon="inline-start" /> : <RotateCwIcon data-icon="inline-start" aria-hidden />}
+                {retrying ? <Spinner data-icon="inline-start" className="size-3.5" /> : <RotateCwIcon data-icon="inline-start" aria-hidden />}
                 {retryLabel}
               </Button>
             )}

@@ -127,20 +127,21 @@ const app = await perry({ name: "ux-foundations", outDir: output, engine: null, 
   env: { PERRY_WAKE_DISABLED: "1", PERRY_UX_GALLERY: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "" } });
 const { BASE, KEY, check, notes, call, until } = app;
 
-const source = scanSource();
-const build = scanBuild();
-notes.sourceStrays = { byArea: source.byArea, foundations: source.foundations, all: source.found };
-notes.build = build;
-check("components/ui and globals.css carry no stray colour, duration, easing, radius or shadow", source.foundations.length === 0, source.foundations);
-const strayDurations = Object.keys(build.durations).filter((d) => !TOKEN_DURATIONS.has(d) && !LIBRARY_DURATIONS.has(d) && !(d in HANDED_OFF_DURATIONS));
-check("every duration in the built CSS is a token, a library default, or handed off", strayDurations.length === 0,
-  { strayDurations, handedOff: Object.fromEntries(Object.entries(HANDED_OFF_DURATIONS).filter(([d]) => d in build.durations)), all: build.durations });
-check("the built CSS defines the motion tokens", build.tokens.easeOut && build.tokens.easeIn, build.tokens);
-check("the built CSS carries no class from the landing page, the film or the pet's own pages", build.foreignClasses.length === 0, build.foreignClasses);
-
 app.start("server");
 let passed = false;
 try {
+  // Inside the try, so a missing build is recorded and finish() still removes the temporary home.
+  const source = scanSource();
+  const build = scanBuild();
+  notes.sourceStrays = { byArea: source.byArea, foundations: source.foundations, all: source.found };
+  notes.build = build;
+  check("components/ui and globals.css carry no stray colour, duration, easing, radius or shadow", source.foundations.length === 0, source.foundations);
+  const strayDurations = Object.keys(build.durations).filter((d) => !TOKEN_DURATIONS.has(d) && !LIBRARY_DURATIONS.has(d) && !(d in HANDED_OFF_DURATIONS));
+  check("every duration in the built CSS is a token, a library default, or handed off", strayDurations.length === 0,
+    { strayDurations, handedOff: Object.fromEntries(Object.entries(HANDED_OFF_DURATIONS).filter(([d]) => d in build.durations)), all: build.durations });
+  check("the built CSS defines the motion tokens", build.tokens.easeOut && build.tokens.easeIn, build.tokens);
+  check("the built CSS carries no class from the landing page, the film or the pet's own pages", build.foreignClasses.length === 0, build.foreignClasses);
+
   await until(() => fetch(`${BASE}/api/backend/http/health`).then((r) => r.ok), "production server");
   await call("dashboard:skipOnboarding", { key: KEY });
   const chat = await call<string>("dashboard:createChat", { key: KEY });
@@ -320,10 +321,20 @@ try {
 
   // -- Undo toast and Retry --------------------------------------------------------------------------------------
   const toastText = () => evaluate(`[...document.querySelectorAll("[data-sonner-toast]")].map((t) => t.innerText.replace(/\\s+/g, " ").trim())`);
-  const clickedAt = Date.now();
+  // Timed in the page, from the press to the toast with Undo appearing, so polling and DevTools round trips don't count.
+  await evaluate(`(() => {
+    const timing = window.__undoTiming = { pressed: 0, shown: 0 };
+    document.querySelector("[data-gallery-part=undo-ok]").addEventListener("pointerdown", () => { timing.pressed = performance.now(); }, { once: true });
+    const seen = new MutationObserver(() => {
+      const shown = [...document.querySelectorAll("[data-sonner-toast]")].some((t) => t.textContent.includes("Archived “Trip plan”") && t.textContent.includes("Undo"));
+      if (shown && timing.pressed) { timing.shown = performance.now(); seen.disconnect(); }
+    });
+    seen.observe(document.body, { childList: true, subtree: true, characterData: true });
+    return true;
+  })()`);
   await click("[data-gallery-part=undo-ok]");
-  await until(async () => (await toastText()).some((t: string) => t.includes("Archived “Trip plan”") && t.includes("Undo")), "the undo toast", 5);
-  const toastAfterMs = Date.now() - clickedAt;
+  await until(() => evaluate(`window.__undoTiming.shown > 0`), "the undo toast", 5);
+  const toastAfterMs = Math.round(await evaluate(`window.__undoTiming.shown - window.__undoTiming.pressed`));
   await until(() => evaluate(`document.querySelector("[data-gallery-part=archived]").innerText.startsWith("1 archived")`), "the archive to land", 5);
   await shot("gallery-undo-toast-light");
   const toastTiming = await evaluate(`(() => { const t = getComputedStyle(document.querySelector("[data-sonner-toast]")); return { duration: t.transitionDuration, easing: t.transitionTimingFunction }; })()`);
@@ -336,7 +347,7 @@ try {
   await sleep(500);
   const countAfterSecondPress = await evaluate(`document.querySelector("[data-gallery-part=archived]").innerText`);
   notes.undo = { toastAfterMs, countAfterUndo, countAfterSecondPress };
-  check("Undo is offered at once (within 400 ms), takes the change back, and runs once", toastAfterMs <= 400 + 250 /* CDP round trips */
+  check("Undo is offered at once (within 400 ms), takes the change back, and runs once", toastAfterMs <= 400
     && countAfterUndo.startsWith("0 archived") && countAfterSecondPress.startsWith("0 archived"), notes.undo);
   await click("[data-gallery-part=undo-fail]");
   await until(async () => (await toastText()).some((t: string) => t.includes("Couldn't archive “Old notes”") && t.includes("Retry")), "the failure toast", 5);
