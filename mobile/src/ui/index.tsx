@@ -12,7 +12,7 @@ export function Text({ variant = "body", style, ...props }: TextProps & { varian
   const styles = {
     title: { ...font("semibold"), fontSize: size.xl, color: colors.foreground },
     heading: { ...font("semibold"), fontSize: size.base, color: colors.foreground },
-    body: { ...font("regular"), fontSize: size.md, color: colors.foreground },
+    body: { ...font("regular"), fontSize: size.base, color: colors.foreground },
     muted: { ...font("regular"), fontSize: size.sm, color: colors.mutedForeground },
     mono: { ...font("mono"), fontSize: size.sm, color: colors.foreground },
     error: { ...font("medium"), fontSize: size.sm, color: colors.destructive },

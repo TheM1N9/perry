@@ -58,7 +58,7 @@ export function ModelMenu({ models, model, onModel, modelInfo, effort, onEffort 
               const on = (effort ?? undefined) === level.value;
               return (
                 <Radio.Root key={level.label} value={level.value ?? "default"} title={level.title} data-effort={level.value ?? "default"}
-                  className={cn("min-h-11 truncate rounded-full border px-2 text-sm outline-none md:text-[0.8125rem] transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring md:min-h-8",
+                  className={cn("min-h-11 truncate rounded-full border px-2 text-sm outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring md:min-h-8",
                     on ? "border-foreground bg-foreground text-background" : "text-muted-foreground hover:bg-accent hover:text-foreground")}>
                   {level.label}
                 </Radio.Root>

@@ -35,7 +35,7 @@ import { GoalDialog, ScheduleDialog, TaskDialog, TaskDependenciesDialog, WatchDi
  * reviewing an approval and dismissing an update where they show. The forms are Work's own (work-forms.tsx).
  */
 
-const MENU = "w-52 text-[13px]";
+const MENU = "w-52 text-sm";
 
 /** A thread's raw id: "job:abc" is "abc". */
 const rawId = (thread: string) => thread.slice(thread.indexOf(":") + 1);
@@ -102,8 +102,8 @@ export function ChannelActions({ channel, updates, notices, compact, onCreated }
           onCheckedChange={(enabled) => void attempt(() => setWake({ key: dashboardKey, enabled: Boolean(enabled) }), { success: enabled ? "Perry wakes this computer for what is due." : "Perry no longer wakes this computer." })}>
           Wake this computer for them
         </DropdownMenuCheckboxItem>
-        <DropdownMenuLabel className={cn("text-[12px] font-normal text-pretty", wake.enabled && wake.error ? "text-warning" : "text-muted-foreground")}>{status}</DropdownMenuLabel>
-        {jobs && <DropdownMenuLabel className="text-[12px] font-normal text-muted-foreground">Times are in {jobs.timezone}</DropdownMenuLabel>}
+        <DropdownMenuLabel className={cn("text-xs font-normal text-pretty", wake.enabled && wake.error ? "text-warning" : "text-muted-foreground")}>{status}</DropdownMenuLabel>
+        {jobs && <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Times are in {jobs.timezone}</DropdownMenuLabel>}
       </DropdownMenuGroup>,
     );
   }
@@ -123,7 +123,7 @@ export function ChannelActions({ channel, updates, notices, compact, onCreated }
         </DropdownMenu>
       )}
       {label && (
-        <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2 text-[12px]" aria-label={label} onClick={() => setMaking(creation)} data-new={creation}>
+        <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2 text-xs" aria-label={label} onClick={() => setMaking(creation)} data-new={creation}>
           <PlusIcon />{!compact && label}
         </Button>
       )}
@@ -225,25 +225,25 @@ export function ThreadActions({ thread, task, question, approval, notice, shown 
 
   const kindFields: ReactNode[] = [];
   if (job) kindFields.push(...jobFields(job, jobs!.timezone, now, { models: models ?? [], preferred, dashboardKey, setModel, keepOn }));
-  if (monitor) kindFields.push(<Row key="page" label="page"><a href={monitor.url} target="_blank" rel="noopener noreferrer" className="font-mono text-[12px] underline-offset-2 hover:underline">{monitor.url}</a></Row>);
+  if (monitor) kindFields.push(<Row key="page" label="page"><a href={monitor.url} target="_blank" rel="noopener noreferrer" className="font-mono text-xs underline-offset-2 hover:underline">{monitor.url}</a></Row>);
   if (monitor?.lastCheckedAt) kindFields.push(<Row key="checked" label="checked"><span>{ago(monitor.lastCheckedAt, now)}, then every {every(monitor.intervalMinutes)}</span></Row>);
   const same = (text: string) => text.trim().replace(/\s+/g, " ");
   if (notice && !shown.some((text) => text && same(text) === same(notice.text))) kindFields.push(<Row key="notice" label="for you"><span className="whitespace-pre-wrap">{notice.text}</span></Row>);
 
   return (
     <>
-      <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[12px]">
-        {question && <Row label="question">{task?.decision && question.startsWith("The approval expired without an answer:") ? <div className="space-y-2 text-[13px]">
+      <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
+        {question && <Row label="question">{task?.decision && question.startsWith("The approval expired without an answer:") ? <div className="space-y-2 text-sm">
           <p>The previous approval expired. Choose whether to recheck this request, wait until tomorrow, or drop the follow-up.</p>
           <details><summary className="min-h-11 cursor-pointer py-3 underline underline-offset-4">Original request</summary><p className="whitespace-pre-wrap">{question}</p></details>
-        </div> : <span className="whitespace-pre-wrap text-[13px]">{question}</span>}</Row>}
+        </div> : <span className="whitespace-pre-wrap text-sm">{question}</span>}</Row>}
         {fields}
         {kindFields}
       </dl>
       {/* An approval is answered where it is read; one that has expired since says so. */}
       {approval && (pending
-        ? <div className="rounded-lg border border-warning/35 py-1 text-[13px] [&_pre]:px-2.5 [&_pre]:py-2 [&_pre]:text-[13px] [&_pre]:[overflow-wrap:normal]" data-approval-card><ApprovalCard approval={pending} now={now} showChat={false} bare /></div>
-        : selectedApproval === undefined ? <p role="status" className="text-[12px] text-muted-foreground">Loading approval…</p> : <p className="text-[12px] text-muted-foreground">That approval was answered or has expired.</p>)}
+        ? <div className="rounded-lg border border-warning/35 py-1 text-sm [&_pre]:px-2.5 [&_pre]:py-2 [&_pre]:text-[13px] [&_pre]:[overflow-wrap:normal]" data-approval-card><ApprovalCard approval={pending} now={now} showChat={false} bare /></div>
+        : selectedApproval === undefined ? <p role="status" className="text-xs text-muted-foreground">Loading approval…</p> : <p className="text-xs text-muted-foreground">That approval was answered or has expired.</p>)}
       {question && task?.status === "blocked" && <Answer key={task.decision?.version ?? task._id} task={task} />}
       {task?.completion && task.status === "blocked" && <CompletionActions key={task.completion.version} task={task} />}
       {notice && <MarkUpdateRead notice={notice} className="w-fit" />}
@@ -314,7 +314,7 @@ function CompletionActions({ task }: { task: Doc<"tasks"> }) {
     finally { pending.current = false; setSending(false); }
   };
   return <div className="space-y-2" data-completion-actions>
-    <p className="text-[12px] text-muted-foreground">The result is saved. Perry stopped here because the checklist was not fully updated. Nothing is running, and the work will not repeat automatically.</p>
+    <p className="text-xs text-muted-foreground">The result is saved. Perry stopped here because the checklist was not fully updated. Nothing is running, and the work will not repeat automatically.</p>
     <div className="flex flex-wrap gap-2">
       <ActionButton variant="outline" disabled={sending} action={() => perform("complete")}
         confirm={{ title: "Mark this task complete?", body: "Confirm the saved result fulfills this task. Its recorded checklist is kept, and any dependent tasks may start.", label: "Mark complete" }}
@@ -362,7 +362,7 @@ function Answer({ task }: { task: Doc<"tasks"> }) {
         .then((ok) => { if (ok) setAnswer(current => current.trim() === text ? "" : current); });
     }}>
       <InputGroup className="h-9">
-        <InputGroupInput aria-label={`Answer for ${task.title}`} placeholder="Or write a different answer" value={answer} readOnly={sending} onChange={(event) => setAnswer(event.target.value)} className="text-[13px]" />
+        <InputGroupInput aria-label={`Answer for ${task.title}`} placeholder="Or write a different answer" value={answer} readOnly={sending} onChange={(event) => setAnswer(event.target.value)} className="text-sm" />
         <InputGroupAddon align="inline-end">
           <InputGroupButton type="submit" size="xs" className="text-primary hover:text-primary" disabled={!answer.trim() || sending} aria-busy={sending || undefined}>answer</InputGroupButton>
         </InputGroupAddon>
@@ -401,7 +401,7 @@ function jobFields(job: JobView, timezone: string, now: number, { models, prefer
       <Select items={items} value={picked ?? "default"} disabled={!models.length}
         onValueChange={(value) => void attempt(() => setModel({ key: dashboardKey, id: job.id, ...(!value || value === "default" ? {} : { model: parseModelKey(value).id, engine: parseModelKey(value).engine }) }),
           { success: !value || value === "default" ? "Perry picks its model from the next run." : "Model changed. It applies from the next run." })}>
-        <SelectTrigger size="sm" aria-label={`Model for ${job.name}`} className="-my-1 h-6 max-w-56 text-[12px]" data-job-model><SelectValue /></SelectTrigger>
+        <SelectTrigger size="sm" aria-label={`Model for ${job.name}`} className="-my-1 h-6 max-w-56 text-xs" data-job-model><SelectValue /></SelectTrigger>
         <SelectContent>{items.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
       </Select>
     </Row>,

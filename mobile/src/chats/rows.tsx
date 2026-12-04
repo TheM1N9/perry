@@ -73,7 +73,7 @@ export const MessageRow = memo(function MessageRow({ message, server, summary }:
       <Copyable text={message.text} label={`${mine ? "You" : "Perry"}: ${message.text}`}>
         {message.text ? (
           <View style={mine ? [styles.bubble, { backgroundColor: colors.secondary }] : null}>
-            <Text selectable style={{ lineHeight: 22 }}>{message.text}</Text>
+            <Text selectable style={{ lineHeight: 23 }}>{message.text}</Text>
           </View>
         ) : null}
       </Copyable>
@@ -93,7 +93,7 @@ export function OutgoingRow({ item, server, onRetry, onDiscard }: { item: Outgoi
     <View style={[styles.message, styles.mine]} testID="message-outgoing">
       {item.text ? (
         <View style={[styles.bubble, { backgroundColor: colors.secondary, opacity: failed ? 0.6 : 1 }]}>
-          <Text selectable style={{ lineHeight: 22 }}>{item.text}</Text>
+          <Text selectable style={{ lineHeight: 23 }}>{item.text}</Text>
         </View>
       ) : null}
       <Attachments server={server} mine items={item.files.map((file) => ({ url: file.uri, fileName: file.name, contentType: file.mime, local: true as const, voice: file.voice }))} />
@@ -142,7 +142,7 @@ export function LiveReply({ server, id }: { server: Server; id: Id<"conversation
         <ActivityIndicator size="small" color={colors.primary} />
         <Text variant="muted" testID="live-step">{step ?? (text ? "Writing" : "Thinking")}</Text>
       </View>
-      {text ? <Text selectable style={{ lineHeight: 22 }} testID="live-text">{text}</Text> : null}
+      {text ? <Text selectable style={{ lineHeight: 23 }} testID="live-text">{text}</Text> : null}
       {capped ? <Text variant="muted">This reply is too long to show as it is written. It appears in full when it is done.</Text> : null}
     </View>
   );

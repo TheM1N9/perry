@@ -138,7 +138,7 @@ function Files({ conversationId, scope, scopeId }: { conversationId: Id<"convers
             <Button variant="ghost" className="block h-auto w-full overflow-hidden p-0 text-left hover:bg-transparent" onClick={() => select(item)}>
               <div className="overflow-hidden rounded-lg"><Thumbnail item={item} /></div>
               <p className="mt-2 truncate pr-6 text-xs font-medium">{item.name}</p>
-              <p className="mt-0.5 truncate text-2xs font-normal text-muted-foreground">{item.versionLabel ?? roleLabel(item.role)} · {item.status === "ready" ? bytes(item.size) : "Unavailable"}{item.pinned ? " · Pinned" : ""}</p>
+              <p className="mt-0.5 truncate text-xs font-normal text-muted-foreground">{item.versionLabel ?? roleLabel(item.role)} · {item.status === "ready" ? bytes(item.size) : "Unavailable"}{item.pinned ? " · Pinned" : ""}</p>
             </Button>
             <div className="absolute top-1 right-1 rounded-md bg-background/90"><FileActions item={item} onChange={(patch) => metadata(item, patch)} /></div>
           </div>)}</div>

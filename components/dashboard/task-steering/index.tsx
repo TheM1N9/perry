@@ -67,7 +67,7 @@ export function TaskSteering({ task, compact = false }: { task: Doc<"tasks">; co
         <label htmlFor={inputId} className={compact ? "sr-only" : "block text-sm font-medium"}>Update instructions</label>
         {compact ? (
           <InputGroup className="h-9">
-            <InputGroupInput id={inputId} value={text} maxLength={4000} disabled={sending} className="text-[13px]"
+            <InputGroupInput id={inputId} value={text} maxLength={4000} disabled={sending} className="text-sm"
               aria-describedby={error ? `${inputId}-error` : undefined} aria-invalid={Boolean(error)}
               onChange={(event) => setText(event.target.value)} placeholder="Tell Perry something as it works…" />
             {text.trim() && (
@@ -81,7 +81,7 @@ export function TaskSteering({ task, compact = false }: { task: Doc<"tasks">; co
             aria-describedby={error ? `${inputId}-error` : undefined} aria-invalid={Boolean(error)}
             onChange={(event) => setText(event.target.value)} placeholder="What should Perry change as it works?" />
         )}
-        {error && <p id={`${inputId}-error`} className={compact ? "text-[12px] text-destructive" : "text-sm text-destructive"} role="alert">{error}</p>}
+        {error && <p id={`${inputId}-error`} className={compact ? "text-xs text-destructive" : "text-sm text-destructive"} role="alert">{error}</p>}
         {!compact && <Button size="sm" type="submit" disabled={sending || !text.trim()}>{sending ? "Sending…" : "Send update"}</Button>}
       </form>}
     </div>
