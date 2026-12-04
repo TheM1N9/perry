@@ -223,7 +223,7 @@ function Unlocked({ children }: { children: ReactNode }) {
         </a>
         <AppSidebar />
         <SidebarInset className="min-w-0">
-          {!pathname.startsWith("/chat") && <OfflineNotice />}
+          <OfflineNotice banner={!pathname.startsWith("/chat")} />
           <PageErrorBoundary onLock={lock}>{children}</PageErrorBoundary>
         </SidebarInset>
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />

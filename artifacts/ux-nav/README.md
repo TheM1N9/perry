@@ -37,8 +37,10 @@ check passed. `UX_NAV_CHATS` changes the chat count.
   the server after the Undo window); ⌘Z / Ctrl+Z undoes too; left alone, it is deleted on the server; a project
   deleted, then Undo.
 - Every screen loaded (they are empty in this Perry, so these are the empty states), loading (1.5 s round trip),
-  failed (its main query answered 400, so the page's error boundary with Try again), offline, and each Settings
+  failed (its main query answered 400, so the page's error boundary with Try again), and each Settings
   section; Settings search finds "quiet" → Notifications by Enter.
+- Offline, last since it stops the server: the screen keeps what it had, the banner says so, and a link clicked
+  meanwhile leaves the page where it is (no browser offline page).
 
 ## Ways it could fail, written before the code
 

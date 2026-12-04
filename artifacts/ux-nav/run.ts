@@ -76,7 +76,13 @@ const HOOK = `(() => {
     },
   };
   window.__uxnavShift = 0;
-  try { new PerformanceObserver((list) => { for (const entry of list.getEntries()) if (!entry.hadRecentInput) window.__uxnavShift += entry.value; }).observe({ type: "layout-shift", buffered: true }); } catch {}
+  try { new PerformanceObserver((list) => { for (const entry of list.getEntries()) if (!entry.hadRecentInput) {
+    window.__uxnavShift += entry.value;
+    // What moved, for the bigger shifts: the element and how far.
+    if (entry.value > 0.01) (window.__uxnavMoved ??= []).push({ at: location.pathname, value: Number(entry.value.toFixed(4)), sources: (entry.sources ?? []).slice(0, 3).map((s) => ({
+      node: s.node instanceof Element ? s.node.tagName.toLowerCase() + [...s.node.attributes].filter((a) => a.name.startsWith("data-") || a.name === "aria-label").map((a) => "[" + a.name + (a.value ? "=" + a.value.slice(0, 30) : "") + "]").join("") + "." + String(s.node.className).slice(0, 60) : String(s.node?.nodeName),
+      from: [s.previousRect.y, s.previousRect.height].map(Math.round), to: [s.currentRect.y, s.currentRect.height].map(Math.round) })) });
+  } }).observe({ type: "layout-shift", buffered: true }); } catch {}
 })();`;
 
 /** Screens, the query each opens with (to fail it on purpose), and how to tell it has its content. */
@@ -90,6 +96,8 @@ const SCREENS = [
   { href: "/apps/connectors", query: null },
   { href: "/apps/skills", query: null },
 ] as const;
+/** A chat's row in the sidebar (any build: by its link), or any chat row. */
+const ROW = (id?: string) => id ? `[data-sidebar="sidebar"] a[href="/chat/${id}"]` : `[data-sidebar="sidebar"] a[href^="/chat/"]`;
 const SETTINGS = ["general", "engines", "usage", "computers", "devices", "notifications", "desktop-pet", "telegram", "whatsapp", "people", "access", "logins", "security", "internet", "activity"];
 
 let browser: Awaited<ReturnType<typeof app.openBrowser>> | undefined;
@@ -127,6 +135,14 @@ const settle = async (ms = 1500) => {
     await sleep(400);
   }
 };
+/** One part of the run: a failure is recorded with a picture, and the parts after it still run. */
+const stage = async (name: string, work: () => Promise<void>) => {
+  try { await work(); } catch (error) {
+    check(`stage:${name}`, false, String(error instanceof Error ? error.message : error).slice(0, 2000));
+    try { await page.screenshot({ path: join(out, `${label}-failed-${name}.png`) }); } catch { /* the page is gone; the error says why */ }
+    try { await latency(0); await page.unroute("**/api/backend/call"); } catch { /* nothing to undo */ }
+  }
+};
 const latency = async (ms: number) => cdp.send("Network.emulateNetworkConditions", { offline: false, latency: ms, downloadThroughput: -1, uploadThroughput: -1 });
 
 let completed = false;
@@ -134,7 +150,7 @@ try {
   // --- A Perry with 5,000 chats ----------------------------------------------------------------------------------
   const seeded = spawnSync("bun", [join(REPO, "artifacts/ux-nav/seed.ts"), app.home, String(CHATS)], { cwd: REPO, env: { ...process.env, PERRY_HOME: app.home }, encoding: "utf8" });
   if (seeded.status !== 0) throw new Error(`seed failed: ${seeded.stderr}`);
-  app.start("server");
+  const server = app.start("server");
   await app.until(() => fetch(`${BASE}/api/backend/http/health`).then((r) => r.ok), "production server", 120);
   const chats = (await app.call<Chat[]>("dashboard:listChats", { key: KEY })).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastMessageAt - a.lastMessageAt);
   check("seeded", chats.length >= CHATS, { chats: chats.length });
@@ -155,7 +171,7 @@ try {
 
   const open = unpinned[0];
   await page.goto(`${BASE}/chat/${open.id}`);
-  await page.locator("[data-chat-row]").first().waitFor({ timeout: 60_000 });
+  await page.locator(ROW()).first().waitFor({ timeout: 60_000 });
   await settle(3000);
   await shot("01-chat-5000");
 
@@ -183,9 +199,10 @@ try {
   for (let i = 0; i < 7; i++) visible.push(await change(unpinned[5], `Visible rename ${i}`));
   metrics.sidebarPerChange = { offscreen: summarize(offscreen), visible: summarize(visible), runs: { offscreen, visible } };
   check("sidebarMeasured", offscreen.length === 7 && visible.length === 7, metrics.sidebarPerChange);
-  const shown = await page.locator(`[data-chat-row="${unpinned[5].id}"]`).innerText().catch(() => "");
+  const shown = await page.locator(ROW(unpinned[5].id)).innerText().catch(() => "");
   check("visibleRenameShown", shown.includes("Visible rename 6"), { shown });
 
+  await stage("prefetch", async () => {
   // --- Prefetch on intent and stale-while-revalidate, at 150 ms of round trip --------------------------------------
   const timing: Record<string, Record<string, number>> = {};
   await latency(150);
@@ -197,14 +214,14 @@ try {
       timing[screen.href] = row;
       continue;
     }
-    await page.goto(`${BASE}/chat/${open.id}`); await page.locator("[data-chat-row]").first().waitFor(); await settle(2000);
+    await page.goto(`${BASE}/chat/${open.id}`); await page.locator(ROW()).first().waitFor(); await settle(2000);
     await clickLink(link); row.cold = await page.evaluate(CONTENT(screen.href));
-    await page.goto(`${BASE}/chat/${open.id}`); await page.locator("[data-chat-row]").first().waitFor(); await settle(2000);
+    await page.goto(`${BASE}/chat/${open.id}`); await page.locator(ROW()).first().waitFor(); await settle(2000);
     await page.hover(link); await sleep(300);
     await clickLink(link); row.afterHover = await page.evaluate(CONTENT(screen.href));
     // Back to a chat, then to the screen again 10 s later.
     await page.mouse.move(900, 400);
-    await clickLink(`[data-chat-row="${unpinned[1].id}"]`); await sleep(10_000);
+    await clickLink(ROW(unpinned[1].id)); await sleep(10_000);
     await clickLink(link); row.back10s = await page.evaluate(CONTENT(screen.href));
     timing[screen.href] = row;
   }
@@ -212,38 +229,44 @@ try {
   {
     const target = unpinned[10];
     const row: Record<string, number> = {};
-    const ready = `new Promise((done) => { const start = window.__uxnavClick; const tick = () => { if (document.body.innerText.includes("Answer 29 in chat 10")) return done(Math.round(performance.now() - start)); if (performance.now() - start > 15000) return done(-1); requestAnimationFrame(tick); }; tick(); })`;
-    await page.goto(`${BASE}/todos`); await page.locator("[data-chat-row]").first().waitFor(); await settle(2000);
-    await clickLink(`[data-chat-row="${target.id}"]`); row.cold = await page.evaluate(ready);
-    await page.goto(`${BASE}/todos`); await page.locator("[data-chat-row]").first().waitFor(); await settle(2000);
-    await page.hover(`[data-chat-row="${target.id}"]`); await sleep(300);
-    await clickLink(`[data-chat-row="${target.id}"]`); row.afterHover = await page.evaluate(ready);
+    const said = `Answer 29 in chat ${Number(target.title.slice(-4))}`;
+    const ready = `new Promise((done) => { const start = window.__uxnavClick; const tick = () => { if (document.body.innerText.includes(${JSON.stringify(said)})) return done(Math.round(performance.now() - start)); if (performance.now() - start > 15000) return done(-1); requestAnimationFrame(tick); }; tick(); })`;
+    await page.goto(`${BASE}/todos`); await page.locator(ROW()).first().waitFor(); await settle(2000);
+    await clickLink(ROW(target.id)); row.cold = await page.evaluate(ready);
+    await page.goto(`${BASE}/todos`); await page.locator(ROW()).first().waitFor(); await settle(2000);
+    await page.hover(ROW(target.id)); await sleep(300);
+    await clickLink(ROW(target.id)); row.afterHover = await page.evaluate(ready);
     timing.chat = row;
   }
   await latency(0);
   metrics.timeToContentMs = timing;
   check("prefetchMeasured", Object.values(timing).some((row) => row.cold > 0), timing);
 
+  });
+  await stage("cls", async () => {
   // --- Layout shift per navigation -----------------------------------------------------------------------------------
   {
-    await page.goto(`${BASE}/chat/${open.id}`); await page.locator("[data-chat-row]").first().waitFor(); await settle(2000);
+    await page.goto(`${BASE}/chat/${open.id}`); await page.locator(ROW()).first().waitFor(); await settle(2000);
     const shifts: Record<string, number> = {};
     for (const href of ["/board", "/todos", "/live", "/meetings", "/library", `/chat/${unpinned[2].id}`, "/todos"]) {
       const before = await page.evaluate(() => (window as any).__uxnavShift);
-      const selector = href.startsWith("/chat/") ? `[data-chat-row="${href.slice(6)}"]` : `[data-sidebar="sidebar"] a[href="${href}"]`;
+      const selector = href.startsWith("/chat/") ? ROW(href.slice(6)) : `[data-sidebar="sidebar"] a[href="${href}"]`;
       await clickLink(selector); await sleep(2000);
       shifts[href.startsWith("/chat/") ? "/chat/:id" : href] = Number(((await page.evaluate(() => (window as any).__uxnavShift)) - before).toFixed(4));
     }
     metrics.clsPerNavigation = shifts;
+    metrics.clsMoved = await page.evaluate(() => (window as any).__uxnavMoved ?? []);
     check("clsUnderPointOne", Object.values(shifts).every((value) => value < 0.1), shifts);
   }
+  });
 
   if (!perfOnly) {
+    await stage("palette", async () => {
     // --- The palette, keyboard only --------------------------------------------------------------------------------
-    await page.goto(`${BASE}/chat/${open.id}`); await page.locator("[data-chat-row]").first().waitFor(); await settle(1500);
+    await page.goto(`${BASE}/chat/${open.id}`); await page.locator(ROW()).first().waitFor(); await settle(1500);
     const dialog = page.locator('[role="dialog"]');
     const palette = async (text: string) => {
-      await page.keyboard.press("Control+k");
+      await page.keyboard.press("ControlOrMeta+k");
       await dialog.waitFor();
       if (text) await page.keyboard.type(text, { delay: 20 });
       await sleep(400);
@@ -288,16 +311,18 @@ try {
     check("paletteRecentHasWhereYouWent", recent.includes(projectUrl) && recent.includes("/settings/security"), { recent });
     await page.keyboard.press("Escape");
 
-    await page.goto(`${BASE}/chat/${unpinned[0].id}`); await page.locator("[data-chat-row]").first().waitFor(); await settle(1000);
+    await page.goto(`${BASE}/chat/${unpinned[0].id}`); await page.locator(ROW()).first().waitFor(); await settle(1000);
     await page.locator("body").click({ position: { x: 900, y: 300 } }).catch(() => {});
     await page.keyboard.press("Alt+ArrowDown");
     await page.waitForURL(new RegExp(`/chat/${unpinned[1].id}`), { timeout: 5_000 }).then(() => check("altDownOpensNextChat", true), () => check("altDownOpensNextChat", false, { url: page.url() }));
 
+    });
+    await stage("undo", async () => {
     // --- Undo over confirm ----------------------------------------------------------------------------------------
     const victim = unpinned[12];
-    const row = page.locator(`[data-chat-row="${victim.id}"]`);
+    const row = page.locator(ROW(victim.id));
     const deleteFromMenu = async (chat: Chat) => {
-      await page.locator(`[data-chat-row="${chat.id}"]`).hover();
+      await page.locator(ROW(chat.id)).hover();
       await page.getByRole("button", { name: `Options for ${chat.title}` }).click();
       await page.getByRole("menuitem", { name: "Delete" }).click();
     };
@@ -314,10 +339,10 @@ try {
 
     const second = unpinned[13];
     await deleteFromMenu(second);
-    await page.locator(`[data-chat-row="${second.id}"]`).waitFor({ state: "detached", timeout: 2_000 });
+    await page.locator(ROW(second.id)).waitFor({ state: "detached", timeout: 2_000 });
     await page.locator("body").click({ position: { x: 900, y: 300 } }).catch(() => {});
     await page.keyboard.press("Control+z");
-    await page.locator(`[data-chat-row="${second.id}"]`).waitFor({ timeout: 2_000 }).then(() => check("ctrlZUndoesDelete", true), () => check("ctrlZUndoesDelete", false));
+    await page.locator(ROW(second.id)).waitFor({ timeout: 2_000 }).then(() => check("ctrlZUndoesDelete", true), () => check("ctrlZUndoesDelete", false));
 
     await deleteFromMenu(victim);
     await sleep(8_000);
@@ -331,6 +356,8 @@ try {
     await page.getByRole("button", { name: "Undo" }).last().click();
     await folder.waitFor({ timeout: 2_000 }).then(() => check("deleteProjectThenUndoRestores", true), () => check("deleteProjectThenUndoRestores", false));
 
+    });
+    await stage("screens", async () => {
     // --- Every screen: loaded (empty in this Perry), loading, failed, offline -----------------------------------
     const states: Record<string, Record<string, boolean>> = {};
     for (const screen of SCREENS) {
@@ -342,7 +369,7 @@ try {
       // Loading: the screen's own skeleton, seen through 1.5 s of round trip.
       const link = `[data-sidebar="sidebar"] a[href="${screen.href}"]`;
       if (await page.locator(link).count()) {
-        await page.goto(`${BASE}/chat/${open.id}`); await page.locator("[data-chat-row]").first().waitFor();
+        await page.goto(`${BASE}/chat/${open.id}`); await page.locator(ROW()).first().waitFor();
         await latency(1500);
         await clickLink(link);
         await sleep(700);
@@ -366,14 +393,6 @@ try {
       }
       states[screen.href] = state;
     }
-    // Offline: Perry out of reach while a screen is open. What it had stays on screen.
-    await page.goto(`${BASE}/todos`); await page.evaluate(CONTENT("/todos").replace("window.__uxnavClick ?? ", ""));
-    await cdp.send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
-    await clickLink(`[data-sidebar="sidebar"] a[href="/board"]`).catch(() => {});
-    await sleep(6_000);
-    await shot("33-offline");
-    states.offline = { stillShowsSidebar: await page.locator("[data-chat-row]").first().isVisible() };
-    await latency(0);
     for (const slug of SETTINGS) {
       await page.goto(`${BASE}/settings/${slug}`);
       await page.waitForLoadState("networkidle").catch(() => {});
@@ -391,7 +410,20 @@ try {
     metrics.screenStates = states;
     check("everyScreenLoads", Object.entries(states).filter(([key]) => key !== "offline").every(([, state]) => state.loaded), states);
     check("everyScreenFailsWithRecovery", Object.values(states).every((state) => state.failedShowsRecovery !== false), states);
-    check("offlineKeepsWhatItHad", states.offline.stillShowsSidebar);
+    });
+
+    await stage("offline", async () => {
+    // Offline, last since it stops Perry: the server goes away while a screen is open. What it had stays on screen,
+    // the banner says so, and a link clicked meanwhile keeps the page instead of the browser's offline page.
+    await page.goto(`${BASE}/todos`); await page.evaluate(CONTENT("/todos").replace("window.__uxnavClick ?? ", ""));
+    server.kill("SIGTERM");
+    const said = await page.locator("[data-offline-notice]").waitFor({ timeout: 20_000 }).then(() => true, () => false);
+    await page.locator(`[data-sidebar="sidebar"] a[href="/board"]`).click();
+    await sleep(2_000);
+    await shot("33-offline");
+    const kept = { notice: said, url: new URL(page.url()).pathname, sidebar: await page.locator(ROW()).first().isVisible().catch(() => false) };
+    check("offlineKeepsWhatItHad", kept.notice && kept.url === "/todos" && kept.sidebar, kept);
+    });
   }
   completed = true;
 } catch (error) {
