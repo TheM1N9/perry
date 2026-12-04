@@ -246,20 +246,22 @@ try {
       await recover("dashboard:listChats", "immediateShellRetryFetchesOnce");
 
       fault = { path: "dashboard:listChats", status: 401, error: "The dashboard key does not match DASHBOARD_KEY" };
-      await gotoBrain(); await page.getByRole("heading", { name: "That key was rejected", exact: true }).waitFor();
+      await gotoBrain(); await page.getByRole("heading", { name: "This browser was signed out", exact: true }).waitFor();
       assert.equal(await noteLink().count(), 0); assert.equal(await library().count(), 0);
       check("rejectedSharedKeyHidesPrivateContent", true);
       await page.getByRole("button", { name: "Unlock again", exact: true }).click();
       await page.getByRole("heading", { name: "Unlock Perry", exact: true }).waitFor();
       assert.equal(await page.evaluate(() => localStorage.getItem("perry.dashboard.key")), null);
-      check("unlockAgainRemovesRememberedKey", true);
+      await app.until(() => page.evaluate(() => fetch("/api/session").then(r => r.json()).then(b => b.unlocked === false)), "session ended");
+      check("unlockAgainEndsSession", true);
       fault = undefined;
       await page.getByLabel("Dashboard key", { exact: true }).fill("wrong-fixture-key");
-      const rejected = page.waitForResponse((reply: any) => reply.url().endsWith("/api/backend/call") && reply.request().postDataJSON()?.path === "dashboard:getStatus");
+      const rejected = page.waitForResponse((reply: any) => reply.url().endsWith("/api/session") && reply.request().method() === "POST");
       await page.getByRole("button", { name: "Continue", exact: true }).click();
       assert.equal((await rejected).status(), 401);
       await page.getByText("That key doesn't match this Perry. Copy it again and try once more.", { exact: true }).waitFor();
       assert.equal(await page.evaluate(() => localStorage.getItem("perry.dashboard.key")), null);
+      assert.equal(await page.evaluate(() => fetch("/api/session").then(r => r.json()).then(b => b.unlocked)), false);
       assert.equal(await noteLink().count(), 0);
       check("wrongReplacementKeyIsRefusedWithoutUnlocking", true);
       const beforeUnlock = count("dashboard:getStatus");
@@ -268,10 +270,14 @@ try {
       await page.getByRole("button", { name: "Continue", exact: true }).click();
       await noteLink().waitFor();
       assert.ok(count("dashboard:getStatus") > beforeUnlock);
-      assert.equal(await page.evaluate(() => localStorage.getItem("perry.dashboard.key")), KEY);
+      // The key is handed to the server, never kept by the page (issue #404).
+      assert.equal(await page.evaluate(() => localStorage.getItem("perry.dashboard.key")), null);
+      assert.equal(await page.evaluate(() => fetch("/api/session").then(r => r.json()).then(b => b.unlocked)), true);
       check("correctReplacementKeyFetchesAndRestoresContent", true);
       assert.equal(fault.remaining, 0);
-      assert.ok(count("dashboard:getStatus") - beforeUnlock >= 2);
+      // The key is checked by POST /api/session now, so the page opens before the failed status read is retried.
+      await app.until(() => count("dashboard:getStatus") - beforeUnlock >= 2, "status read retried after its transient failure", 15);
+      assert.equal(await boundary().count(), 0);
       check("unlockQueryRecoversFromTransientServerFailure", true);
 
       fault = { path: "notes:create", status: 500, error: "Synthetic failed owner write" };

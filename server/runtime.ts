@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { getFunctionName } from "convex/server";
 import { Store, type Doc, type TableDef, type VectorQuery } from "./db";
+import { signedStoragePath } from "./storage-url";
 import { ArgumentError, validateArgs } from "./validate";
 import { LOCAL_TABLES, localPathsOf, merge, SCHEDULED, senderHasAll, SINGLETON_TABLES, singletonId, STORAGE, type Meta, type WireRow } from "./sync/core";
 import { Tracker } from "./sync/tracker";
@@ -545,14 +546,17 @@ export class Runtime {
   // --- Files -----------------------------------------------------------------------
 
   private filePath(id: string) {
-    // Ids made here are 32 hex characters; ones imported from Convex keep their own form.
+    // Ids made here are 32 hex characters, 128 random bits (storeFile); ones imported from Convex keep their own form.
     if (!/^[A-Za-z0-9_-]{8,80}$/.test(id)) throw new Error("Not a file id.");
     return join(this.options.storageDir, id);
   }
 
-  /** Where a stored file is fetched from: this server, relative, so it works from any address the dashboard is open on. */
+  /**
+   * Where a stored file is fetched from: this server, relative, so it works from any address the dashboard is open
+   * on, and signed for a while, since the id alone no longer opens it (server/storage-url.ts).
+   */
   urlFor(id: string): string {
-    return `/api/backend/storage/${id}`;
+    return signedStoragePath(id);
   }
 
   async storeFile(blob: Blob): Promise<string> {

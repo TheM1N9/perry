@@ -1,6 +1,6 @@
 "use node";
 
-import { AuthSchemeEnum, Composio, ConnectionDataSchema, ToolRouterSession, type AuthConfigRetrieveResponse } from "@composio/core";
+import type { AuthConfigRetrieveResponse, Composio } from "@composio/core";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
@@ -39,18 +39,34 @@ import { encryptCredential, decryptCredential } from "./lib/credential-encryptio
  */
 const USER_ID = "owner";
 
-function client(apiKey: string | null): Composio {
+/**
+ * Composio's SDK, loaded the first time it is used rather than as the server starts (issue #401): it is
+ * over 10 MB of the server's heap, and an install with no Composio key never needs it.
+ */
+const sdk = () => import("@composio/core");
+let InternetClient: (new (apiKey: string) => Composio) | undefined;
+
+async function client(apiKey: string | null): Promise<Composio> {
   if (!apiKey) {
     throw new Error(
       "COMPOSIO_API_KEY is not set, so no accounts are connected. Get a key " +
         "at composio.dev, then save it under Apps & skills → Connectors.",
     );
   }
-  return new InternetClient(apiKey);
+  const { Composio } = await sdk();
+  const Client = InternetClient ??= class extends Composio {
+    constructor(key: string) {
+      super({ apiKey: key, allowTracking: false, disableVersionCheck: true });
+      this.client.maxRetries = 0;
+      this.client.timeout = DEADLINE_MS;
+      this.client.logLevel = "off";
+    }
+  };
+  return new Client(apiKey);
 }
 
 async function session(apiKey: string | null, toolkits?: string[]) {
-  return await client(apiKey).sessions.create(USER_ID, {
+  return await (await client(apiKey)).sessions.create(USER_ID, {
     manageConnections: true,
     ...(toolkits && toolkits.length > 0 ? { toolkits } : {}),
   });
@@ -136,7 +152,7 @@ function blurb(description?: string): string | undefined {
 
 async function catalogOf(apiKey: string): Promise<CatalogApp[]> {
   if (catalogCache && Date.now() - catalogCache.at < CATALOG_TTL_MS) return catalogCache.apps;
-  const toolkits = await client(apiKey).toolkits.get({ limit: 5000 } as never) as unknown as Array<{
+  const toolkits = await (await client(apiKey)).toolkits.get({ limit: 5000 } as never) as unknown as Array<{
     slug: string; name: string; meta?: { logo?: string; description?: string; categories?: Array<{ name?: string }> };
   }>;
   const apps = toolkits.map((toolkit) => ({
@@ -254,7 +270,7 @@ export const accounts = internalAction({
     // No key yet is not a failure: the page shows how to set one up, with the key field under it.
     if (!apiKey) return { configured: false, accounts: [] };
     try {
-      const composio = client(apiKey);
+      const composio = await client(apiKey);
       const items: Array<{ id: string; status: string; createdAt?: string; alias?: string | null; toolkit: { slug: string } }> = [];
       let cursor: string | undefined;
       do {
@@ -314,7 +330,7 @@ export const disconnect = internalAction({
   handler: async (ctx, args): Promise<{ error?: string }> => {
     try {
       const apiKey: string | null = await ctx.runQuery(internal.secrets.get, { name: "COMPOSIO_API_KEY" });
-      const composio = client(apiKey);
+      const composio = await client(apiKey);
       const account = await composio.connectedAccounts.get(args.accountId);
       await composio.connectedAccounts.delete(args.accountId);
       await ctx.runMutation(internal.connectorHealth.forget, { accountId: args.accountId, toolkit: account.toolkit.slug });
@@ -346,7 +362,7 @@ export const authorize = internalAction({
       });
       if (args.accountId) {
         const startedAt = Date.now();
-        const composio = client(apiKey);
+        const composio = await client(apiKey);
         // Listing by owner prevents refreshing an unrelated account ID.
         let cursor: string | undefined;
         let owned = false;
@@ -439,7 +455,7 @@ export const tokenAuthOptions = internalAction({
       const apiKey: string | null = await ctx.runQuery(internal.secrets.get, {
         name: "COMPOSIO_API_KEY",
       });
-      const toolkit = await client(apiKey).toolkits.get(slug, { signal: AbortSignal.timeout(15_000) });
+      const toolkit = await (await client(apiKey)).toolkits.get(slug, { signal: AbortSignal.timeout(15_000) });
       const options: TokenAuthOption[] = (toolkit.authConfigDetails ?? [])
         .filter((detail) => ["API_KEY", "BASIC", "BEARER_TOKEN"].includes(detail.mode))
         .map((detail) => ({
@@ -483,13 +499,14 @@ export const connectWithToken = internalAction({
       if (Object.keys(args.credentials).some((name) => !option.fields.some((field) => field.name === name))) return { error: "Only the requested credential fields can be supplied." };
       if (option.fields.some((field) => field.required && !credentials[field.name])) return { error: "Fill in each required credential field." };
       if (Object.values(args.credentials).some((value) => value.length > 4_096)) return { error: "A credential field is too long." };
+      const { AuthSchemeEnum, ConnectionDataSchema } = await sdk();
       const mode = AuthSchemeEnum.parse(option.mode);
       const config = ConnectionDataSchema.safeParse({ authScheme: mode, val: { ...credentials, status: "ACTIVE" } });
       if (!config.success) return { error: "The token credential fields are incomplete or invalid." };
       apiKey = await ctx.runQuery(internal.secrets.get, {
         name: "COMPOSIO_API_KEY",
       });
-      const composio = client(apiKey);
+      const composio = await client(apiKey);
       const requestOptions = { signal: AbortSignal.timeout(25_000) };
 
       // Matched on name too, not just authScheme: otherwise an unrelated auth
@@ -627,7 +644,7 @@ export const execute = internalAction({
       if (!input.turnId || !await ctx.runQuery(internal.codex.internetMayRead, { turnId: input.turnId })) return { ok: false, error: "This operation requires an active turn." };
       const apiKey: string | null = await ctx.runQuery(internal.secrets.get, { name: "COMPOSIO_API_KEY" });
       // A lost acknowledgement must never cause the SDK to repeat an account write.
-      const composio = client(apiKey);
+      const composio = await client(apiKey);
       stage = "tool_metadata";
       // Resolve metadata from the SDK, never infer the toolkit from a slug prefix.
       const tool = await composio.tools.getRawComposioToolBySlug(input.slug).catch(() => null);
@@ -722,15 +739,6 @@ const accountCache = new Map<string, { at: number; accounts: ConnectedRead["acco
 export function recheckInternetConnections() { accountCache.clear(); }
 
 /** SDK models share this native client; internet reads own retries, deadlines and sanitized diagnostics. */
-class InternetClient extends Composio {
-  constructor(apiKey: string) {
-    super({ apiKey, allowTracking: false, disableVersionCheck: true });
-    this.client.maxRetries = 0;
-    this.client.timeout = DEADLINE_MS;
-    this.client.logLevel = "off";
-  }
-}
-
 /** SDK errors may wrap the HTTP error; classify it without exposing provider messages or headers. */
 function internetFailure(error: unknown): InternetFailure {
   if (error instanceof InternetError) return error.failure;
@@ -758,7 +766,7 @@ export async function internetRead(ctx: ToolCtx, request: InternetRequest, platf
   if (!apiKey) return empty;
   let executionStartedAt: number | undefined;
   try {
-    const composio = new InternetClient(apiKey);
+    const composio = await client(apiKey);
     let cached = accountCache.get(toolkit);
     if (!cached || Date.now() - cached.at > 60_000 || request.connector) {
       const accounts: ConnectedRead["accounts"] = [];
@@ -785,7 +793,7 @@ export async function internetRead(ctx: ToolCtx, request: InternetRequest, platf
       ...(request.connector ? { connectedAccounts: { [toolkit]: request.connector.accountId } } : {}),
     }, { signal });
     // The SDK's Session interface omits trailing cancellation options; its concrete public class supports them.
-    if (!(s instanceof ToolRouterSession)) throw new Error("Unsupported connected session implementation.");
+    if (!(s instanceof (await sdk()).ToolRouterSession)) throw new Error("Unsupported connected session implementation.");
     const query = `Read-only ${request.operation}: ${"query" in request ? request.query : request.url}`;
     const found = await s.search({ query, toolkits: [toolkit] }, { signal });
     if (!found.success || found.error) {
@@ -856,7 +864,7 @@ export const triggerTypes = internalAction({
   handler: async (ctx, args): Promise<{ triggers: TriggerOption[]; error?: string }> => {
     try {
       const apiKey: string | null = await ctx.runQuery(internal.secrets.get, { name: "COMPOSIO_API_KEY" });
-      const listed = await client(apiKey).triggers.listTypes({ toolkits: [args.toolkit.toLowerCase()], limit: 50 });
+      const listed = await (await client(apiKey)).triggers.listTypes({ toolkits: [args.toolkit.toLowerCase()], limit: 50 });
       const words = (args.query ?? "").toLowerCase().split(/\W+/).filter((word) => word.length > 2);
       const triggers = listed.items
         .map((item) => ({ slug: item.slug, name: item.name, description: item.description.slice(0, 300), config: item.config, ...(item.instructions ? { instructions: item.instructions.slice(0, 400) } : {}) }))
@@ -874,7 +882,7 @@ export const createTrigger = internalAction({
   handler: async (ctx, args): Promise<{ instanceId?: string; name?: string; toolkit?: string; error?: string }> => {
     try {
       const apiKey: string | null = await ctx.runQuery(internal.secrets.get, { name: "COMPOSIO_API_KEY" });
-      const composio = client(apiKey);
+      const composio = await client(apiKey);
       const type = await composio.triggers.getType(args.slug);
       const made = await composio.triggers.create(USER_ID, args.slug, { triggerConfig: (args.config ?? {}) as Record<string, unknown> });
       return { instanceId: made.triggerId, name: type.name, toolkit: type.toolkit.slug };
@@ -891,7 +899,7 @@ export const deleteTrigger = internalAction({
   handler: async (ctx, args) => {
     try {
       const apiKey: string | null = await ctx.runQuery(internal.secrets.get, { name: "COMPOSIO_API_KEY" });
-      await client(apiKey).triggers.delete(args.instanceId);
+      await (await client(apiKey)).triggers.delete(args.instanceId);
     } catch (error) {
       console.error(`could not delete the Composio trigger ${args.instanceId}: ${message(error)}`);
     }

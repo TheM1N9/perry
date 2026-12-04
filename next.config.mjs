@@ -1,8 +1,11 @@
+// @ts-check
+// JavaScript, not TypeScript: `next start` compiles a next.config.ts with SWC, which keeps SWC's native
+// library (over 20 MB) resident in the server for as long as it runs (issue #401).
 import { randomUUID } from "node:crypto";
-import { PHASE_PRODUCTION_BUILD } from "next/constants";
-import type { NextConfig } from "next";
+import { PHASE_PRODUCTION_BUILD } from "next/constants.js";
 
-const config: NextConfig = {
+/** @type {import("next").NextConfig} */
+const config = {
   // Next.js 16 blocks dev resources, hot reload among them, for any origin
   // other than localhost unless it is listed here. The dashboard is also opened
   // at 127.0.0.1, and from other devices over Tailscale by its 100.x address or
@@ -11,6 +14,9 @@ const config: NextConfig = {
   // WhatsApp's client (server/whatsapp.ts) is loaded by Node as it ships, not bundled.
   serverExternalPackages: ["baileys", "qrcode"],
   poweredByHeader: false,
+  // Pages' modules load when a page is first opened, not all of them as the server starts (issue #401): one
+  // person's dashboard opens a few of its pages, and the server keeps running for days.
+  experimental: { preloadEntriesOnStart: false },
   async headers() {
     return [
       {
@@ -20,6 +26,11 @@ const config: NextConfig = {
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
         ],
+      },
+      {
+        // A stored file's signed URL (issue #405) must not leak through Referer. Later rules win for the same header.
+        source: "/api/backend/storage/:path*",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
       {
         // Media/PDF API responses must remain embeddable by Perry's own file viewer.
@@ -56,7 +67,11 @@ const config: NextConfig = {
   },
 };
 
-export default function nextConfig(phase: string): NextConfig {
+/**
+ * @param {string} phase
+ * @returns {import("next").NextConfig}
+ */
+export default function nextConfig(phase) {
   // One identity compiled into both sides of this build. At next start the
   // compiled modules keep their inlined value; this config must not invent a
   // runtime version or inspect a replacement build sitting on disk.

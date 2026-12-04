@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { PlatypusArt } from "@/components/dashboard/platypus";
+import { PlatypusArt } from "@/components/dashboard/platypus-art";
 import { cn } from "@/lib/utils";
 
 /** A tab with nothing in it yet: him, napping, and what would go here. */

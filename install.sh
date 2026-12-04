@@ -20,6 +20,12 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | sh -s -- --engine claude
 #
+# The dashboard listens on this computer alone unless you let your phone and
+# other computers in; perry setup asks. --lan (or PERRY_LAN=1) lets them in
+# without asking, --no-lan (PERRY_LAN=0) keeps it to this computer, and with
+# no one to ask it stays on this computer. PERRY_HOST=0.0.0.0 in Perry's
+# .env.local turns it on later.
+#
 # PERRY_NO_SETUP=1 stops after installing, with the perry command linked.
 #
 # Just the desktop pet, on another computer, for the Perry on your main one
@@ -30,14 +36,17 @@
 #
 # That needs only Git, Node.js and pnpm, gets only the pet's folder of Perry
 # into ~/perry-pet, installs Electron there, and pairs it (pet/connect.js).
+# The Perry it pairs with must let other computers in (PERRY_HOST=0.0.0.0).
 
 set -eu
 
-# --engine <name> is PERRY_ENGINE, which perry setup reads.
+# --engine <name> is PERRY_ENGINE, and --lan or --no-lan PERRY_LAN, which perry setup reads.
 while [ $# -gt 0 ]; do
   case "$1" in
     --engine) [ $# -ge 2 ] || { printf '  --engine needs a name: codex, claude, grok or antigravity.\n'; exit 1; }; PERRY_ENGINE=$2; export PERRY_ENGINE; shift 2 ;;
     --engine=*) PERRY_ENGINE=${1#--engine=}; export PERRY_ENGINE; shift ;;
+    --lan) PERRY_LAN=1; export PERRY_LAN; shift ;;
+    --no-lan) PERRY_LAN=0; export PERRY_LAN; shift ;;
     *) printf '  Unknown option: %s\n' "$1"; exit 1 ;;
   esac
 done
@@ -51,17 +60,15 @@ PERRY_HOME="${PERRY_HOME:-$HOME/.perry}"
 LOCAL_NODE="$PERRY_HOME/node"
 LOCAL_NPM="$PERRY_HOME/npm"
 
-# One line per step that went well; a tool's own output only when it fails.
 ok() { printf '  \033[32m%s\033[0m\n' "$*"; }
 TOOLS=""
 found() { TOOLS="${TOOLS:+$TOOLS, }$*"; }
 added() { found "$* (new)"; }
 note() { printf '  \033[2m%s\033[0m\n' "$*"; }
-# Runs a step with its output held back, shown only if it fails.
-quietly() {
-  what=$1; shift
-  printf '  \033[2m%s...\033[0m' "$what"
-  if out=$("$@" 2>&1); then printf '\r\033[K'; else printf '\r\033[K%s\n' "$out" | tail -n 20; return 1; fi
+run_step() {
+  note "$1..."
+  shift
+  "$@"
 }
 fail() { printf '\n  \033[31m%s\033[0m\n  \033[2mFix that, then run the installer again; it picks up where it stopped.\033[0m\n\n' "$*"; exit 1; }
 has() { command -v "$1" >/dev/null 2>&1; }
@@ -98,13 +105,34 @@ install_node() {
   line=$(curl -fsSL "$base/SHASUMS256.txt" | grep " node-v.*-$os-$arch.tar.gz\$") || fail "Could not find Node.js for $os-$arch."
   sum=${line%% *}; file=${line##* }
   tmp=$(mktemp -d)
-  curl -fsSL "$base/$file" -o "$tmp/$file" || fail "Could not download Node.js."
+  if [ -t 2 ]; then set -- --progress-bar; else set -- --silent; fi
+  curl -fSL "$@" "$base/$file" -o "$tmp/$file" || fail "Could not download Node.js."
   if has sha256sum; then got=$(sha256sum "$tmp/$file" | cut -d' ' -f1); else got=$(shasum -a 256 "$tmp/$file" | cut -d' ' -f1); fi
   [ "$got" = "$sum" ] || fail "The Node.js download did not match its checksum."
   rm -rf "$LOCAL_NODE"; mkdir -p "$LOCAL_NODE"
   tar -xzf "$tmp/$file" -C "$LOCAL_NODE" --strip-components=1
   rm -rf "$tmp"
 }
+
+# The pnpm Perry's lockfiles are written with: packageManager in the folder's package.json. Asked from inside that
+# folder, Corepack and pnpm 10 switch to it themselves; asked from anywhere else, Corepack fetches its own newest pnpm
+# instead (a fresh install once got pnpm 12 that way). A pnpm that still answers otherwise, or none at all, gets the
+# pinned one in Perry's npm folder, used for the rest of this script; yours stays the one your terminal runs.
+use_pinned_pnpm() {
+  want=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).packageManager.replace(/^pnpm@/, "")' "$1/package.json" 2>/dev/null) \
+    || fail "Could not read the pnpm version in $1/package.json."
+  [ -n "$want" ] || fail "Could not read the pnpm version in $1/package.json."
+  have=$(cd "$1" && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version </dev/null 2>/dev/null) || have=""
+  if [ "$have" = "$want" ]; then ok "pnpm $have"; return; fi
+  pnpm() { "$LOCAL_NPM/bin/pnpm" "$@"; }
+  have=$(cd "$1" && pnpm --version </dev/null 2>/dev/null) || have=""
+  if [ "$have" != "$want" ]; then
+    run_step "installing pnpm $want" npm install -g --prefix "$LOCAL_NPM" "pnpm@$want" || fail "Installing pnpm failed."
+  fi
+  ok "pnpm $want, Perry's own"
+}
+# Runs a command inside a folder, for what reads its settings from where it runs (Corepack's pnpm version).
+in_dir() { (cd "$1" && shift && "$@"); }
 
 # This terminal's own device, such as /dev/ttys003 or /dev/pts/0, for setup to read from. Not /dev/tty:
 # macOS cannot poll a file opened through that alias, and Bun, which runs setup, polls its stdin
@@ -145,6 +173,7 @@ if [ -n "$PET" ]; then
 else
   printf '\n\033[1mInstalling Perry\033[0m\n'
 fi
+note "checking prerequisites..."
 find_existing
 # What an earlier run installed for Perry, again after everything you have.
 add_path "$LOCAL_NPM/bin"; add_path "$HOME/.bun/bin"; export PATH
@@ -177,25 +206,21 @@ else
   added "node $(node --version)"
 fi
 
-if has pnpm; then found "pnpm $(pnpm --version)"
-else
-  printf '  installing pnpm\n'; npm install -g --prefix "$LOCAL_NPM" pnpm@10 >/dev/null || fail "Installing pnpm failed."
-  added "pnpm $(pnpm --version)"
-fi
 if [ -n "$PET" ]; then
   # The pet alone needs neither Bun nor an engine: Perry thinks and works on its own computer.
   remember_path
   ok "$TOOLS"
   # Only pet/ of Perry's files (and the few at the top), and only their latest version: the pet is all this computer runs.
   if [ -d "$DIR/.git" ]; then
-    quietly "updating the pet" git -C "$DIR" pull --ff-only || fail "Updating the pet failed."
+    run_step "updating the pet" git -C "$DIR" pull --progress --ff-only || fail "Updating the pet failed."
   elif [ -d "$DIR" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
     fail "$DIR exists and is not the pet's folder. Move it, or set PERRY_DIR to another folder."
   else
-    quietly "downloading the pet" git clone --depth 1 --filter=blob:none --sparse --branch "$BRANCH" "$REPO" "$DIR" || fail "Downloading the pet failed."
-    quietly "picking out his folder" git -C "$DIR" sparse-checkout set pet || fail "Downloading the pet failed."
+    run_step "downloading the pet" git clone --progress --depth 1 --filter=blob:none --sparse --branch "$BRANCH" "$REPO" "$DIR" || fail "Downloading the pet failed."
+    run_step "picking out his folder" git -C "$DIR" sparse-checkout set pet || fail "Downloading the pet failed."
   fi
-  quietly "installing his window and his ears (Electron and ONNX Runtime, under 1 GB)" pnpm install --dir "$DIR/pet" --frozen-lockfile || fail "Installing the pet failed."
+  use_pinned_pnpm "$DIR/pet"
+  run_step "installing pet dependencies (Electron and ONNX Runtime)" in_dir "$DIR/pet" pnpm install --frozen-lockfile || fail "Installing the pet failed."
   ok "the pet in $DIR"
   node "$DIR/pet/connect.js" "$PET_SERVER" "$PET_CODE" || fail "Pairing failed."
   exit 0
@@ -204,8 +229,8 @@ if has bun; then found "bun $(bun --version)"
 else
   printf '  installing Bun\n'
   # Bun's own installer needs unzip, which a fresh Linux often lacks; its npm package does not.
-  if has unzip; then curl -fsSL https://bun.sh/install | bash >/dev/null 2>&1 || fail "Installing Bun failed."
-  else npm install -g --prefix "$LOCAL_NPM" bun >/dev/null || fail "Installing Bun failed."; fi
+  if has unzip; then curl -fsSL https://bun.sh/install | bash || fail "Installing Bun failed."
+  else npm install -g --prefix "$LOCAL_NPM" bun || fail "Installing Bun failed."; fi
   added "bun $(bun --version)"
 fi
 # No engine here: perry setup asks which one Perry should think with, and installs that one.
@@ -213,14 +238,15 @@ remember_path
 ok "$TOOLS"
 
 if [ -d "$DIR/.git" ]; then
-  quietly "updating Perry" git -C "$DIR" pull --ff-only || fail "Updating Perry failed."
+  run_step "updating Perry" git -C "$DIR" pull --progress --ff-only || fail "Updating Perry failed."
 elif [ -d "$DIR" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
   fail "$DIR exists and is not a Perry checkout. Move it, or set PERRY_DIR to another folder."
 else
-  quietly "downloading Perry" git clone --branch "$BRANCH" "$REPO" "$DIR" || fail "Downloading Perry failed."
+  run_step "downloading Perry" git clone --progress --branch "$BRANCH" "$REPO" "$DIR" || fail "Downloading Perry failed."
 fi
+use_pinned_pnpm "$DIR"
 cd "$DIR"
-quietly "installing packages" pnpm install --frozen-lockfile || fail "Installing packages failed."
+run_step "installing Perry dependencies" pnpm install --frozen-lockfile || fail "Installing packages failed."
 ok "Perry in $DIR"
 
 if [ "${PERRY_NO_SETUP:-}" = 1 ]; then

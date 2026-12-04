@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -30,8 +30,12 @@ export const PORT = Number(process.env.PERRY_PORT ?? process.env.PORT ?? 7377);
 /** This server as the runner on this machine reaches it. */
 export const LOCAL_URL = `http://127.0.0.1:${PORT}`;
 
-type Global = { __perry?: { runtime: Runtime; started: boolean; sync?: SyncEngine; stopDuties?: () => Promise<void> } };
+type Global = { __perry?: { runtime: Runtime; started: boolean; sync?: SyncEngine; stopDuties?: () => Promise<void>; shutdown?: AbortSignal } };
 const box = globalThis as Global;
+
+export function dashboardShutdownSignal(): AbortSignal | undefined {
+  return box.__perry?.shutdown;
+}
 
 export function backend(): Runtime {
   if (!box.__perry) {
@@ -81,97 +85,6 @@ async function pairThisMachine(runtime: Runtime) {
   await runtime.runMutation("runner:createToken", { name, token }, { internal: true });
   writeRunnerConfig({ ...config, url: LOCAL_URL, token, name, dir });
   console.log(`[perry] connected this computer (${name}) to the local backend`);
-}
-
-/**
- * Memories from before pages are moved into them (pages.migrate, issue #210):
- * first every row of memory, USER.md's versions and every page are written to
- * ~/.perry/backups/memories-before-pages-<time>.json, then each memory waiting
- * for its page gets one. Nothing is deleted, and `perry brain move-back`
- * undoes the move. Does nothing once done, or after the owner moved them back.
- * A failure is said and leaves memory as it was, still loaded and recalled.
- */
-export async function moveMemoriesIntoPages(runtime: Runtime): Promise<void> {
-  try {
-    const waiting = await runtime.exclusive(() => {
-      const undone = runtime.store.all("installation").some((row) => row.memoriesInPages === "undone");
-      const loose = runtime.store.all("memories").filter((row) => !row.pageId && !row.supersededBy && row.kind !== "page");
-      return undone ? [] : loose;
-    });
-    if (!waiting.length) return;
-    const backup = await runtime.exclusive(() => ({
-      at: new Date().toISOString(),
-      waiting: waiting.length,
-      memories: runtime.store.all("memories"),
-      persona: runtime.store.all("persona"),
-      notes: runtime.store.all("notes"),
-    }));
-    const dir = join(HOME, "backups");
-    mkdirSync(dir, { recursive: true });
-    const file = join(dir, `memories-before-pages-${backup.at.replace(/[:.]/g, "-")}.json`);
-    writeFileSync(file, JSON.stringify(backup));
-    const done = await runtime.runMutation("pages:migrate", {}, { internal: true }) as { moved: number; kept: number; pages: number };
-    console.log(`[perry] moved ${done.moved} memories into pages${done.kept ? ` (${done.kept} kept as they were)` : ""}; backup in ${file}`);
-  } catch (error) {
-    console.error(`[perry] could not move memories into pages; they stay as they were: ${String(error)}`);
-  }
-}
-
-/**
- * Everyone a memory names gets a page in People (pages.fixPeople, issue #218),
- * on installs moved into pages before that: first the memories, the pages and
- * the contacts are written to ~/.perry/backups/people-before-pages-<time>.json,
- * then the missing pages are made. It only adds pages. Nothing once done.
- */
-export async function givePeoplePages(runtime: Runtime): Promise<void> {
-  try {
-    const missing = (await runtime.runQuery("pages:peopleMissing", {}, { internal: true })).value as number;
-    if (!missing) return;
-    const backup = await runtime.exclusive(() => ({
-      at: new Date().toISOString(),
-      missing,
-      memories: runtime.store.all("memories"),
-      notes: runtime.store.all("notes"),
-      contacts: runtime.store.all("contacts"),
-    }));
-    const dir = join(HOME, "backups");
-    mkdirSync(dir, { recursive: true });
-    const file = join(dir, `people-before-pages-${backup.at.replace(/[:.]/g, "-")}.json`);
-    writeFileSync(file, JSON.stringify(backup));
-    const done = await runtime.runMutation("pages:fixPeople", {}, { internal: true }) as { made: number };
-    console.log(`[perry] gave ${done.made} people a page in Brain; backup in ${file}`);
-  } catch (error) {
-    console.error(`[perry] could not give people their pages; nothing changed: ${String(error)}`);
-  }
-}
-
-/**
- * Projects' journal days go into their Journeys (pages.moveJournals, issue
- * #227): first every row of memory and every page are written to
- * ~/.perry/backups/journals-before-journeys-<time>.json, then each project's
- * days become dated entries of its one Journey, keeping every line's row.
- * `perry brain move-back` undoes it. Nothing once done, or after the owner
- * moved memory back out. A failure is said and leaves the days as they were.
- */
-export async function moveJournalsIntoJourneys(runtime: Runtime): Promise<void> {
-  try {
-    const waiting = (await runtime.runQuery("pages:journalsWaiting", {}, { internal: true })).value as number;
-    if (!waiting) return;
-    const backup = await runtime.exclusive(() => ({
-      at: new Date().toISOString(),
-      waiting,
-      memories: runtime.store.all("memories"),
-      notes: runtime.store.all("notes"),
-    }));
-    const dir = join(HOME, "backups");
-    mkdirSync(dir, { recursive: true });
-    const file = join(dir, `journals-before-journeys-${backup.at.replace(/[:.]/g, "-")}.json`);
-    writeFileSync(file, JSON.stringify(backup));
-    const done = await runtime.runMutation("pages:moveJournals", {}, { internal: true }) as { lines: number; pages: number };
-    console.log(`[perry] moved ${done.pages} project journal days (${done.lines} lines) into their projects' Journeys; backup in ${file}`);
-  } catch (error) {
-    console.error(`[perry] could not move project journal days into Journeys; they stay as they were: ${String(error)}`);
-  }
 }
 
 /**
@@ -248,10 +161,6 @@ async function upkeep(runtime: Runtime) {
   // Every note's paragraphs as lines that search finds with the memories (pages.ts); nothing once done.
   await runtime.runMutation("pages:indexAll", {}, { internal: true });
   await runtime.runMutation("compaction:applyPendingUpkeep", {}, { internal: true });
-  // Memories from before pages move into them, after a backup.
-  await moveMemoriesIntoPages(runtime);
-  await givePeoplePages(runtime);
-  await moveJournalsIntoJourneys(runtime);
   // The Library (issue #216): every chat file from before it; nothing once done.
   // Its failure does not hold up the steps after it, and upkeep is tried again for it.
   const library = await runtime.runMutation("library:backfill", {}, { internal: true }).then(() => null, (error: unknown) => error);
@@ -362,8 +271,22 @@ export async function startBackend() {
     box.__perry!.started = false;
     throw error;
   }
-  // The sentence model starts loading at once, so the first search is by meaning too.
-  void import("../convex/lib/embed").then((embedding) => embedding.warmUp());
+  if (process.env.NODE_ENV === "production") {
+    // Next stops accepting requests before waiting for the responses already in progress.
+    // Event streams have no natural end, so close them as soon as the signal arrives.
+    const shutdown = new AbortController();
+    box.__perry!.shutdown = shutdown.signal;
+    const drain = (signal: NodeJS.Signals) => {
+      process.off("SIGINT", drain);
+      process.off("SIGTERM", drain);
+      console.error(`[perry] Dashboard draining (${signal}).`);
+      shutdown.abort();
+    };
+    process.once("SIGINT", drain);
+    process.once("SIGTERM", drain);
+  }
+  // The sentence model is not loaded here: it costs hundreds of MB, so it loads with the first search or line to
+  // embed (convex/lib/embed.ts), and that first search waits the few seconds it takes (memories.byMeaning).
   box.__perry!.stopDuties = superviseDuties(runtime, engine);
   console.log(`[perry] backend ready: ${runtime.functions().length} functions, data in ${HOME}${runtime.sync.enabled ? `, syncing as ${engine.device}` : ""}`);
 }

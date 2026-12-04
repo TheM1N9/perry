@@ -132,11 +132,11 @@ function ToolGroup({ steps, live, held, unresponsive }: { steps: WorkStep[]; liv
 
 /** A run's timeline as the chat shows it: steps grouped, updates as text, the step going on live. Also a Board thread's turns (screens/board.tsx). */
 /** `agent`: one sub-agent's steps of these runs (a Board sub-agent's pane); without it, the turn's own. */
-export function RunSteps({ runIds, live = false, held = false, unresponsive = false, omitText, agent }: { runIds: Id<"runs">[]; live?: boolean; held?: boolean; unresponsive?: boolean; omitText?: string; agent?: string }) {
+export function RunSteps({ runIds, live = false, held = false, unresponsive = false, omitText, agent, from, before }: { runIds: Id<"runs">[]; live?: boolean; held?: boolean; unresponsive?: boolean; omitText?: string; agent?: string; from?: number; before?: number }) {
   const { dashboardKey } = useSession();
   const container = useRef<HTMLDivElement>(null);
   const visible = useInView(container, { margin: "600px 0px" });
-  const { value: fetched, unavailable } = useOptionalQuery(api.dashboard.getRunSteps, visible || live ? { key: dashboardKey, runIds, ...(agent ? { agent } : {}) } : "skip");
+  const { value: fetched, unavailable } = useOptionalQuery(api.dashboard.getRunSteps, visible || (live && before === undefined) ? { key: dashboardKey, runIds, ...(agent ? { agent } : {}) } : "skip");
   const identity = `${runIds.join(":")}${agent ? `@${agent}` : ""}`;
   const cached = useRef<{ identity: string; steps: WorkStep[] } | undefined>(undefined);
   if (fetched !== undefined) cached.current = { identity, steps: fetched };
@@ -149,6 +149,7 @@ export function RunSteps({ runIds, live = false, held = false, unresponsive = fa
   const omitted = omitText?.trim() ? [...steps].reverse().find((step) => step.kind === "commentary" && step.text?.trim() === omitText.trim())?.id : undefined;
   let previous: { id: string; steps: WorkStep[] } | undefined;
   for (const step of steps) {
+    if ((from !== undefined && step.startedAt < from) || (before !== undefined && step.startedAt >= before)) continue;
     if (step.kind === "plan") {
       previous = undefined;
       if (step.id === latestPlan && step.text?.trim()) groups.push({ id: "native-plan", plan: step });
@@ -177,10 +178,10 @@ export function workLabel(work: Turn, state: "done" | "failed"): string {
   return `Worked for ${time}`;
 }
 
-export function WorkSummary({ work, state = "done", omitText, children }: { work: Turn; state?: "done" | "failed"; omitText?: string; children?: ReactNode }) {
+export function WorkSummary({ work, state = "done", omitText, from, children }: { work: Turn; state?: "done" | "failed"; omitText?: string; from?: number; children?: ReactNode }) {
   return <div className="mb-4" data-work data-work-state={state} data-run={work.runId}>
     <p className="nums border-b border-border/60 px-1 pb-2 pt-1 text-sm leading-relaxed text-muted-foreground">{workLabel(work, state)}</p>
-    <RunSteps runIds={work.runIds} omitText={omitText} />
+    <RunSteps runIds={work.runIds} omitText={omitText} from={from} />
     {children}
   </div>;
 }
@@ -193,12 +194,12 @@ export function Interrupted({ detail }: { detail?: string }) {
   </div>;
 }
 
-export function LiveWork({ work, state, omitText, children }: { work: Turn; state: "working" | "waiting" | "unresponsive"; omitText?: string; children?: ReactNode }) {
+export function LiveWork({ work, state, omitText, from, children }: { work: Turn; state: "working" | "waiting" | "unresponsive"; omitText?: string; from?: number; children?: ReactNode }) {
   return <div className="mb-4" data-work data-work-state={state} data-run={work.runId}>
     <p className="nums border-b border-border/60 px-1 pb-2 pt-1 text-sm leading-relaxed text-muted-foreground">
       {state === "unresponsive" ? "Computer unresponsive" : state === "waiting" ? "Waiting for your approval" : <>Working for <Ticking since={work.startedAt} /></>}
     </p>
-    <RunSteps runIds={work.runIds} live held={state === "waiting"} unresponsive={state === "unresponsive"} omitText={omitText} />
+    <RunSteps runIds={work.runIds} live held={state === "waiting"} unresponsive={state === "unresponsive"} omitText={omitText} from={from} />
     {children}
   </div>;
 }

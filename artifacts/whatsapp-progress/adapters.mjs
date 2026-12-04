@@ -52,7 +52,7 @@ registerHooks({
     return next(specifier, context);
   },
   load(url, context, next) {
-    if (url === "fixture:progress-sdk") return { format: "module", shortCircuit: true, source: "export const query = input => globalThis.__progressSdk.query(input);" };
+    if (url === "fixture:progress-sdk") return { format: "module", shortCircuit: true, source: "export const query = input => globalThis.__progressSdk.query(input);\n// A retry reads the session to drop its failed turn (runner/engines/claude.ts); none happens here.\nexport const getSessionMessages = async () => [];" };
     if (url === claudeUrl) {
       const source = readFileSync(new URL(url), "utf8");
       const parsed = ts.createSourceFile("claude.ts", source, ts.ScriptTarget.Latest, true);

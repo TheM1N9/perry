@@ -1,10 +1,11 @@
-import { syncEngine } from "@/server/index";
+import { syncEngine } from "@/server/live";
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { Readable } from "node:stream";
 import type { NextRequest } from "next/server";
 import { ensureHome } from "@/runner/home";
 import { isInlineMedia } from "@/lib/media-content";
+import { deviceSessionToken, ownerKey } from "@/server/session";
 
 /**
  * Local media: chat files that stay on this machine.
@@ -20,18 +21,22 @@ export function uploadDir(): string {
 }
 export const MAX_BYTES = 50 * 1024 * 1024;
 
-/** Media requests carry the dashboard key in a path-scoped cookie, never in the URL. */
+/**
+ * The desktop pet's page sends its key (the dashboard key on this computer, its own elsewhere) in a cookie scoped
+ * to /api/media, never in a URL. The dashboard sends nothing of the kind: its HttpOnly session (server/session.ts).
+ */
 export const MEDIA_COOKIE = "perry_media";
 
 export function dashboardKey(request: NextRequest): string | null {
-  return request.cookies.get(MEDIA_COOKIE)?.value || null;
+  // A phone's or desktop app's dashboard view has a device session instead, checked and scoped like its key (server/devices.ts).
+  return ownerKey(request) ?? deviceSessionToken(request) ?? (request.cookies.get(MEDIA_COOKIE)?.value || null);
 }
 
-/** Call a public backend function, as the browser would, in this same process; a desktop pet elsewhere, with its own key, too (server/devices.ts). */
+/** Call a public backend function, as the browser would, in this same process; a paired device, with its own key or session, too (server/devices.ts). */
 export async function query<T>(path: string, args: Record<string, unknown>): Promise<T> {
-  const { backend } = await import("@/server/index");
-  const { asPet } = await import("@/server/devices");
-  return (await backend().runQuery(path, await asPet(path, args))).value as T;
+  const { backend } = await import("@/server/live");
+  const { asDevice } = await import("@/server/devices");
+  return (await backend().runQuery(path, await asDevice(path, args))).value as T;
 }
 
 /**
@@ -58,6 +63,8 @@ export async function serveFile(request: NextRequest, file: { path: string; file
     "Content-Disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodedName}`,
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "private, max-age=3600",
+    // A copy cached for the dashboard must not answer another port of this host, or this browser after it signs out.
+    Vary: "Cookie, Sec-Fetch-Site",
     "Accept-Ranges": "bytes",
   });
 
