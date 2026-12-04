@@ -25,7 +25,7 @@ check passed. `UX_NAV_CHATS` changes the chat count.
   JS `click()`, no pointer over the link), after a 300 ms hover (prefetch on intent), and going back to the
   screen 10 s later (stale-while-revalidate). "Content" is the address reached, no skeleton or loading status in
   the page, and some text.
-- **Layout shift** per client-side navigation (`layout-shift` entries without recent input).
+- **Layout shift** per client-side navigation by a real click (`layout-shift` entries without recent input).
 
 ## What it checks (`--perf-only` skips these, since main doesn't have them)
 

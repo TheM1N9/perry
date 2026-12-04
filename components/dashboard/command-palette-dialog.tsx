@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
-  ActivityIcon, ArrowDownIcon, ArrowUpIcon, BookUserIcon, BrainIcon, LibraryIcon, CableIcon, CalendarClockIcon, CheckCircle2Icon, ClockIcon, EyeIcon, FolderIcon, FolderPlusIcon, TargetIcon, CpuIcon, FilePlusIcon, FileTextIcon, GaugeIcon, InboxIcon, KeyboardIcon, KeyRoundIcon, LayoutDashboardIcon, ListChecksIcon, LockIcon, HeadphonesIcon,
+  ActivityIcon, ArrowDownIcon, ArrowUpIcon, BookUserIcon, BrainIcon, LibraryIcon, CableIcon, CalendarClockIcon, CheckCircle2Icon, EyeIcon, FolderIcon, FolderPlusIcon, TargetIcon, CpuIcon, FilePlusIcon, FileTextIcon, GaugeIcon, InboxIcon, KeyboardIcon, KeyRoundIcon, LayoutDashboardIcon, ListChecksIcon, LockIcon, HeadphonesIcon,
   MessageSquareIcon, MonitorIcon, MoonIcon, PanelLeftIcon, PuzzleIcon, SettingsIcon, ShieldCheckIcon, SmartphoneIcon, SquarePenIcon, SunIcon, TextSearchIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -193,7 +193,7 @@ export function CommandPaletteDialog({ open, onOpenChange }: { open: boolean; on
 
   return (
     <>
-    <CommandDialog open={open} onOpenChange={onOpenChange} title="Search Perry" description="Chats, memory, notes, settings, pages and actions" className="sm:max-w-xl">
+    <CommandDialog open={open} onOpenChange={onOpenChange} title="Search Perry" description="Chats, memory, notes, settings, pages and actions" className="top-[12vh] origin-top translate-y-0 sm:max-w-xl">
       <Command loop shouldFilter={false}>
         <CommandInput placeholder={actionsOnly ? "Run an action…" : "Search chats, notes, settings… or > for actions"} value={search} onValueChange={setSearch} />
         <CommandList className="max-h-[min(60vh,440px)]">
@@ -204,7 +204,6 @@ export function CommandPaletteDialog({ open, onOpenChange }: { open: boolean; on
                 <CommandItem key={item.href} value={`recent-${item.href}`} data-recent={item.href} onSelect={() => run(() => router.push(item.href))}>
                   <item.icon />
                   <span className="truncate">{item.label}</span>
-                  <ClockIcon aria-hidden className="ml-auto size-3.5 text-muted-foreground" />
                 </CommandItem>
               ))}
             </CommandGroup>
