@@ -113,7 +113,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     { id: "new", label: "New chat", icon: SquarePenIcon, shortcut: shortcutLabel("newChat"), run: () => router.push("/chat") },
     { id: "note", label: "New page", icon: FilePlusIcon, run: () => void createNote({ key: dashboardKey }).then((id) => router.push(noteHref(id))) },
     { id: "theme", label: themeLabel, icon: resolvedTheme === "dark" ? SunIcon : MoonIcon, run: () => setTheme(resolvedTheme === "dark" ? "light" : "dark") },
-    { id: "lock", label: "Lock dashboard", icon: LockIcon, run: lock },
+    { id: "lock", label: "Sign out", icon: LockIcon, run: lock },
   ].filter((action) => matches(action.label, action.id === "theme" ? "theme dark light" : ""));
   const chatHits = ranked((chats ?? []).filter((chat) => matches(chat.title))).slice(0, needle ? 30 : 8);
   const pages = PAGES.filter((page) => matches(page.label));

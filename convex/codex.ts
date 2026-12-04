@@ -1,6 +1,6 @@
 import { deliverTurnInOrder } from "./lib/turn-delivery";
 import { thisDevice } from "./lib/sync";
-import { queueProgress } from "./whatsapp";
+import { queueProgress, queueText } from "./whatsapp";
 import { createHash, randomBytes } from "node:crypto";
 import { ArgumentError } from "../server/validate";
 import { REACTION_ONLY } from "./reactions";
@@ -731,6 +731,47 @@ export const setCodexTurn = mutation({
     const job = await ctx.db.get(args.id);
     if (!job || job.runnerId !== runner._id || job.status !== "running") return null;
     await ctx.db.patch(job._id, { codexTurnId: args.codexTurnId });
+    return null;
+  },
+});
+
+/**
+ * The engine couldn't reach its service and will try the turn again (issue
+ * #395): the chat hears once that the reply comes later. The web chat shows it
+ * among the turn's steps; the owner's Telegram or WhatsApp chat gets it as a
+ * message of its own, ahead of the reply. The step is what makes it once a turn.
+ */
+export const noticeTurn = mutation({
+  args: { token: v.string(), id: v.id("codexTurns"), notice: v.literal("unreachable") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const runner = await authenticate(ctx, args.token);
+    const job = await ctx.db.get(args.id);
+    if (!job || job.runnerId !== runner._id || job.status !== "running" || job.stopRequested) return null;
+    const run = await ctx.db.get(job.runId);
+    if (!run || run.status !== "running") return null;
+    const callId = `${job._id}:notice:${args.notice}`;
+    if (await ctx.db.query("runSpans").withIndex("by_run", (q) => q.eq("runId", run._id).eq("callId", callId)).first()) return null;
+    const engine = !job.engine ? "the engine" : job.engine === "claude" ? "Claude" : ENGINE_LABELS[job.engine];
+    const text = `Can't reach ${engine} right now — I'll reply as soon as the connection is back.`;
+    const now = Date.now();
+    await ctx.db.insert("runSpans", { runId: run._id, callId, kind: "commentary", name: "Assistant update", status: "ok", startedAt: now, endedAt: now, durationMs: 0, output: text });
+    const chat = await ctx.db.get(job.conversationId);
+    // The owner's own chats only: not someone else's, a job's or task's, nor a turn nobody reads.
+    if (!chat || chat.contactId || chat.jobId || chat.taskId || job.guest || job.preparation || job.flush || job.checkpoint || job.kind === "compact" || await pausedAt(ctx)) return null;
+    if (chat.channel === "whatsapp") await queueText(ctx, chat.externalId, text);
+    else if (chat.channel === "telegram") await ctx.scheduler.runAfter(0, internal.codex.tellChat, { id: chat._id, text });
+    return null;
+  },
+});
+
+/** A short note to a Telegram or WhatsApp chat, from a mutation (noticeTurn). */
+export const tellChat = internalAction({
+  args: { id: v.id("conversations"), text: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const chat: Doc<"conversations"> | null = await ctx.runQuery(internal.conversations.getById, { id: args.id });
+    if (chat) await tell(ctx, chat, args.text).catch((error) => console.error(`Could not send a note to the chat: ${String(error)}`));
     return null;
   },
 });

@@ -5,6 +5,7 @@ import { backend } from "./index";
 import { ArgumentError, NotFound } from "./runtime";
 import { AuthenticationError } from "../convex/lib/auth";
 import { busyResponse, requestBytes, requestOriginAllowed, requestSlot, RequestLimitError } from "./request-limits";
+import { withSessionKey } from "./session";
 
 /**
  * What /api/backend's route handlers share: running a function by name and
@@ -24,8 +25,9 @@ export async function runCall(request: Request, options: { internal: boolean }) 
     }
     if (!body || typeof body.path !== "string" || body.path.length > 200) return Response.json({ error: "Name the function to call as path." }, { status: 400 });
     try {
-      // A desktop pet on another computer, with its own key: only what its page does (server/devices.ts).
-      const args = await asPet(body.path, body.args ?? {});
+      // The dashboard's session cookie stands in for the key it never holds (server/session.ts); a desktop pet on
+      // another computer, with its own key, gets only what its page does (server/devices.ts).
+      const args = await asPet(body.path, withSessionKey(request, body.args ?? {}));
       const result = await backend().call(body.path, args, options);
       return Response.json({ value: result.value ?? null, ...(result.reads ? { reads: result.reads } : {}), ...(result.writes ? { writes: result.writes } : {}) });
     } catch (error) {
@@ -57,7 +59,7 @@ function statusOf(error: unknown): number {
   return 500;
 }
 
-/** The CLI's calls carry the dashboard key; with it, internal functions can be called too. */
+/** The CLI's calls carry the dashboard key; with it, internal functions can be called too. A browser session cannot. */
 export function isAdmin(request: Request): boolean {
   const expected = process.env.DASHBOARD_KEY;
   const provided = request.headers.get("x-perry-key");

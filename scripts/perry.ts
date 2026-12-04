@@ -36,7 +36,7 @@ import { fileURLToPath } from "node:url";
 import type { Readable } from "node:stream";
 import { z } from "zod";
 import { standing, type UpdateRequest, type UpdateResult } from "../convex/lib/checkout";
-import { reachableAddresses } from "../convex/lib/devices";
+import { listensOnNetwork, NETWORK_ACCESS_HINT, reachableAddresses } from "../convex/lib/devices";
 import { HOME, PATHS, readRunnerConfig, writeRunnerConfig } from "../runner/home";
 import { bold, dim, done, green, red, run, spinner, tail, yellow } from "./lib";
 
@@ -136,26 +136,24 @@ export function readEnvFile(): Record<string, string> {
 }
 
 /**
- * Where the dashboard listens. By default on every address this computer
- * has, as Next.js does, so a phone, and another computer's runner or desktop
- * pet, can reach it over the local network or Tailscale, each with its own
- * key. PERRY_HOST (in .env.local, or the environment) narrows it:
- * 127.0.0.1 for this computer alone. Perry's own runner and pet reach it at
- * 127.0.0.1, so that, or 0.0.0.0, are the two that make sense.
+ * Where the dashboard listens. By default on this computer alone (127.0.0.1),
+ * where Perry's own runner and pet reach it. PERRY_HOST (in .env.local, or the
+ * environment) widens it: 0.0.0.0 lets a phone, and another computer's runner,
+ * desktop pet or synced Perry, reach it over the local network or Tailscale,
+ * each with its own key. `perry setup` asks once which it should be.
  */
-const HOST = process.env.PERRY_HOST ?? readEnvFile().PERRY_HOST;
-const loopbackOnly = () => /^(127\.0\.0\.1|localhost|::1)$/.test(HOST ?? "");
+const HOST = process.env.PERRY_HOST?.trim() || readEnvFile().PERRY_HOST?.trim() || "127.0.0.1";
+const onNetwork = () => listensOnNetwork(HOST);
 
 const dashboardUrl = (host = "localhost") => `http://${host}:${PORT}`;
 
 /**
  * The dashboard on this machine's other addresses, for opening it from a phone
  * or another computer: its Tailscale one (100.64.0.0/10) marked as such, and
- * its LAN addresses. The dashboard listens on all of them, unless PERRY_HOST
- * has it listen on this computer alone.
+ * its LAN addresses. None while it listens on this computer alone.
  */
 function networkUrls(): string[] {
-  if (loopbackOnly()) return [];
+  if (!onNetwork()) return [];
   return reachableAddresses().map(({ address, tailscale }) => `${dashboardUrl(address)}${tailscale ? dim(" (Tailscale)") : ""}`);
 }
 
@@ -165,9 +163,16 @@ function sayWhere(label: string) {
   sayAlso(" ".repeat(label.replace(/\x1b\[[0-9;]*m/g, "").length + 2));
 }
 
+/** Its other addresses, or, on this computer alone, how to let a phone in. */
 function sayAlso(indent: string) {
   const others = networkUrls();
   if (others.length) say(`  ${indent}${dim("also")} ${others.join(dim(", "))}`);
+  else if (!onNetwork()) say(`  ${indent}${dim(`this computer only. ${NETWORK_ACCESS_HINT}`)}`);
+}
+
+/** One line whenever the dashboard is open to the network: anyone on it can reach the page and try the key. */
+function warnOnNetwork() {
+  if (onNetwork()) say(yellow(`  The dashboard listens on your network (PERRY_HOST=${HOST}): anyone on it can reach the page and try the key. PERRY_HOST=127.0.0.1 keeps it to this computer.`));
 }
 
 export async function dashboardUp(): Promise<boolean> {
@@ -329,8 +334,8 @@ async function runForeground(background = false) {
   // PERRY_SUPERVISOR: this process, which does the updates the dashboard asks for (convex/updates.ts).
   // Next's router headers and browser cookies share Node's request-header budget.
   const dashboard: Managed = {
-    name: "dashboard", argv: [node, "--max-http-header-size=65536", NEXT_CLI, "start", "-p", String(PORT), ...(HOST ? ["-H", HOST] : [])],
-    env: { ...childEnv, NODE_ENV: "production", PERRY_PORT: String(PORT), PERRY_BUN: process.execPath, PERRY_SUPERVISOR: String(process.pid) }, failures: 0, startedAt: 0,
+    name: "dashboard", argv: [node, "--max-http-header-size=65536", NEXT_CLI, "start", "-p", String(PORT), "-H", HOST],
+    env: { ...childEnv, NODE_ENV: "production", PERRY_HOST: HOST, PERRY_PORT: String(PORT), PERRY_BUN: process.execPath, PERRY_SUPERVISOR: String(process.pid) }, failures: 0, startedAt: 0,
   };
   const children: Managed[] = [
     { name: "runner", argv: [process.execPath, join(REPO, "runner", "index.ts")], env: childEnv, failures: 0, startedAt: 0 },
@@ -808,7 +813,7 @@ async function uninstall(args: string[]): Promise<boolean> {
 
 // --- Opening the dashboard ----------------------------------------------------
 
-/** Open the dashboard with its key in the fragment, which the page stores and removes; a fragment is never sent to a server. */
+/** Open the dashboard with its key in the fragment, which is never sent to a server: the page gives it to Perry once, for an HttpOnly session cookie, and removes it. */
 async function open(): Promise<boolean> {
   const key = readEnvFile().DASHBOARD_KEY;
   if (!key) {
@@ -823,6 +828,7 @@ async function open(): Promise<boolean> {
   } else {
     await done("dashboard opened");
   }
+  warnOnNetwork();
   return true;
 }
 
@@ -840,8 +846,10 @@ async function status() {
   const up = await dashboardUp();
   say(`\n${bold("Perry")}  ${dim(REPO)}`);
   say(`  service    ${state.running ? green("running") : state.installed ? yellow("stopped") : dim("not installed")}${state.installed ? dim(`  ${state.detail}`) : ""}`);
-  if (up) sayWhere(`dashboard`);
-  else say(`  dashboard  ${yellow(`not answering on ${dashboardUrl()}`)}`);
+  if (up) {
+    sayWhere(`dashboard`);
+    warnOnNetwork();
+  } else say(`  dashboard  ${yellow(`not answering on ${dashboardUrl()}`)}`);
   const config = readRunnerConfig();
   say(`  computer   ${config.token ? `${config.name ?? hostname()}${dim(`, working in ${config.dir ?? "?"}`)}` : yellow("not connected")}`);
   say(dim(`  logs       ${servicePlan(ctx).logs ? "perry logs" : ctx.logFile}\n`));
@@ -952,7 +960,7 @@ async function pairTelegram() {
   say(`\n      ${bold(green(code))}\n`);
 }
 
-/** `args` go on to setup.ts: `--engine <kind>` names the default engine without asking. */
+/** `args` go on to setup.ts: `--engine <kind>` names the default engine, `--lan` or `--no-lan` where the dashboard listens, without asking. */
 async function setup(args: string[]) {
   const configured = exec(bunScript("setup.ts", ["--from-perry", ...args]));
   if (configured.code !== 0) process.exit(configured.code);
@@ -1013,7 +1021,8 @@ const HELP = `
   ${bold("perry")} setup | start | stop | status | logs [--no-follow] | open | update | doctor | pair | pet | notify | worker | run | uninstall
 
   ${bold("setup")}      set Perry up (or check it), start it in the background, open the dashboard;
-             ${bold("--engine")} codex|claude|grok|antigravity picks the default engine without asking
+             ${bold("--engine")} codex|claude|grok|antigravity picks the default engine without asking;
+             ${bold("--lan")} lets your phone and other computers open the dashboard, ${bold("--no-lan")} keeps it to this one
   ${bold("start")}      start Perry in the background, from now on at every login
   ${bold("stop")}       stop it
   ${bold("status")}     whether it is running, and where

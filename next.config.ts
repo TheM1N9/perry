@@ -22,6 +22,11 @@ const config: NextConfig = {
         ],
       },
       {
+        // A stored file's signed URL (issue #405) must not leak through Referer. Later rules win for the same header.
+        source: "/api/backend/storage/:path*",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      {
         // Media/PDF API responses must remain embeddable by Perry's own file viewer.
         source: "/((?!api/).*)",
         headers: [
