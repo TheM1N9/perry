@@ -1,0 +1,55 @@
+# The phone app's Chats tab, end to end
+
+An on-demand check of `mobile/`'s Chats tab. It runs the app's Expo web export in
+headless Chrome, which has a fake microphone, against a fresh production Perry
+(temporary `PERRY_HOME`, a spare port). Perry's real runner drives the fake Grok
+agent, and `fake-voice-worker.mjs` stands in for the voice-note worker (no
+ffmpeg, no Whisper, five seconds slow, so "Transcribing…" can be seen). No model
+is called.
+
+```bash
+pnpm build
+pnpm --dir mobile install
+bun artifacts/mobile-chats/run.ts node_modules/.cache/mobile-chats
+```
+
+The server needs `dashboard:listChatsPage`, `dashboard:attachStorage` and
+voice-note transcription (PR #431). To test against another checkout's build,
+set `PERRY_E2E_SERVER=<that checkout>`. A small proxy puts the app and Perry on
+one origin. When Perry has no `GET /api/version` yet, the proxy stands in for
+it. `PERRY_E2E_WEB` reuses an existing web export, and `PERRY_E2E_BROWSER` picks
+the Chrome binary. The result is `result.json` plus screenshots in the output
+folder. The exit code is 0 only when every check passed.
+
+The web target can't show photos inside messages, because React Native Web's
+`Image` sends no `Authorization` header. iOS and Android do send it, so this
+check reads attachments from Perry's tables instead.
+
+## What could go wrong, and the check for it
+
+- The list loads everything at once, skips or repeats chats between pages, or
+  search finds nothing → `listFirstPageIs30` (the first `listChatsPage` asks
+  for 30), `listPagesInOnScrollWithoutGapsOrRepeats` (71 chats, the oldest at
+  the end, no title twice), `searchFindsByTitle`.
+- A reply only shows when it is finished → `replyStreamsLive`.
+- A message sent during a reply waits silently, or starts a new turn →
+  `sendingWhileReplyingSteers` (it joins the running reply).
+- Stop doesn't stop, or leaves the live reply on screen → `stopEndsTheReply`.
+- A failed turn shows nothing, or a raw error → `turnErrorShownWithCopy`.
+- Files go through the old upload path, or don't reach the message →
+  `photoAndFileAttachedFromStorage` (generateUploadUrl, then attachStorage with
+  the message's key).
+- A voice note never stops recording, shows no "Transcribing…", or its
+  transcript never reaches the turn → `voiceNoteShowsTranscribing`,
+  `voiceNoteTranscribedThenTurn`; sliding left sends anyway →
+  `slideLeftCancelsVoiceNote`.
+- The answer to a send is lost, and the app sends the message again or drops
+  it → `lostAnswerSendsOnceByRequestId` (the proxy cuts the answer mid-body:
+  one `sendChat`, then `sendReceipt`), `noDuplicateOnScreen` (a double tap
+  too).
+- Going to the background mid-reply doubles the text or the message →
+  `backgroundRecoveryNoDuplicates`.
+- A long chat loads all at once or can't reach older messages, or there is no
+  way back down → `longChatPagesOlderMessages`, `jumpToLatestShownWhenScrolledUp`.
+- Opening the app without Perry shows nothing → `offlineColdStartShowsLastList`.
+- Any uncaught error in the page → `noUncaughtPageErrors`.
