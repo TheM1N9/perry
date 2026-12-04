@@ -38,7 +38,7 @@ export default function NeedsYou() {
   const showFocus = focused && outcome?.about !== focused;
   const others = approvals?.filter((approval) => approval.id !== focus.approval) ?? [];
   const otherTasks = tasks?.filter((item) => item.id !== focus.question) ?? [];
-  const nothing = !loading && !focused && !approvals.length && !questionCount && !tasks.length;
+  const nothing = !loading && !showFocus && !approvals.length && !questionCount && !tasks.length;
   const close = () => { say(null); router.setParams({ approval: undefined, question: undefined, chat: undefined, todo: undefined }); };
 
   return (

@@ -54,8 +54,9 @@ notification open the app, which sends the answer once Perry is connected.
 
 An approval notification uses the category `perry_approval` with the actions
 `approve` and `deny`, and `data` `{kind, chatId?, approvalId?, questionId?,
-todoId?, meetingId?}` (`src/push/payload.ts`, `convex/notify.ts`). Links:
-`perry://approval/<id>` and `perry://chat/<id>`.
+todoId?, meetingId?}` (`src/push/payload.ts`, `convex/notify.ts`). An
+approval, question or to-do opens on Needs you; a reply opens `/chat/<id>`, the
+Chats tab's screen. `perry://approval/<id>` opens that approval.
 
 | Where the app runs | Push |
 |---|---|
