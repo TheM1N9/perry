@@ -1,22 +1,36 @@
 # Perry for iPhone and Android
 
 An Expo (React Native) app that talks to the Perry on your computer. It has its
-own lockfile, as `site/`, `pet/` and `film/` do, and uses only Expo SDK modules
-(and `react-native-webview`), so it runs in Expo Go during development.
+own lockfile, as `site/`, `pet/` and `film/` do. Its screens are built from
+[T3 Code](https://github.com/pingdotgg/t3code)'s mobile components (MIT, see
+`licenses/t3code-LICENSE`), ported under `src/t3/` with the same file layout and
+styled with Tailwind classes through [uniwind](https://uniwind.dev) (`global.css`,
+colours in `src/t3/theme/perry-theme.json`, `pnpm --dir mobile theme` writes
+`theme.css` from it). Those components need native modules Expo Go doesn't
+include (keyboard-controller, reanimated, gesture-handler, native menus), so the
+app runs as a **development build**: Perry's own app, built once with Xcode or
+Android Studio, then loading its JavaScript from Metro.
 
-## Run it in Expo Go
+## Build and run it
 
-You need Expo Go from the App Store or Play Store (SDK 58), and the phone on
-the same network as this computer.
+On a Mac with Xcode and CocoaPods (`brew install cocoapods`):
 
 ```bash
-pnpm install                       # at the repository root: the backend's types
+pnpm install                                   # at the repository root: the backend's types
 pnpm --dir mobile install
-pnpm --dir mobile exec expo login  # an iPhone only opens projects of the account Expo Go is signed in to
-pnpm --dir mobile start            # scan the QR code with the iPhone camera
+cd mobile
+pnpm exec expo prebuild --platform ios --clean # writes ios/ (not committed)
+pnpm exec expo run:ios                         # builds, installs on the simulator, starts Metro
 ```
 
-On Android, scan the code from inside Expo Go.
+`expo run:ios --device` builds for an iPhone plugged into the Mac. Xcode signs it
+with the Apple ID signed in under Xcode → Settings → Accounts; the iPhone needs
+Developer Mode on (Settings → Privacy & Security). With a free Apple ID the app
+stays installed for 7 days and can't have push (see below: `PERRY_IOS_PUSH=off`).
+Android: `pnpm exec expo run:android` with Android Studio's SDK.
+
+Once installed, `pnpm --dir mobile start` serves the JavaScript to it; native
+changes (a new native module, `app.json`) need the build again.
 
 ### Pairing with Perry
 
@@ -60,12 +74,9 @@ Chats tab's screen. `perry://approval/<id>` opens that approval.
 
 | Where the app runs | Push |
 |---|---|
-| Expo Go on Android | None: Expo removed it in SDK 53. The app says so. |
-| Expo Go on iPhone | The library allows it with a warning, given a project id. Not tried on a device. |
 | Development build, Android | Needs a project id and Firebase (FCM). |
 | Development build, iPhone | Needs a project id and a paid Apple Developer account. |
 
-Expo Go also cannot open `perry://` links; a development build can.
 
 For a push token:
 
@@ -117,6 +128,7 @@ pnpm --dir mobile export    # bundles for iOS and Android
 | Path | What is there |
 |---|---|
 | `src/app/` | The screens (Expo Router): pairing, then the four tabs |
+| `src/t3/` | T3 Code's mobile components, ported with its file layout; `src/t3/lib/gt.tsx` and the appearance and layout stand-ins replace T3-only modules |
 | `src/perry/` | `usePerry()`, pairing, finding the server's address, the connection, where the key is kept |
 | `src/dashboard/` | The dashboard's web view, its links and downloads |
 | `src/settings/` | Pause and the notification switches |
