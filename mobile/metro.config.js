@@ -1,13 +1,13 @@
 // Metro, plus the code this app shares with the rest of the repository: Perry's
-// backend client (../client, which imports ../lib) and the typed function names
-// (../convex/_generated).
+// backend client (../client, which imports ../lib), the typed function names
+// (../convex/_generated) and the backend's plain helpers (../convex/lib).
 const path = require("node:path");
 const { getDefaultConfig } = require("expo/metro-config");
 
 const config = getDefaultConfig(__dirname);
 const own = __dirname + path.sep;
 
-config.watchFolders = ["client", "lib", "convex/_generated"].map((folder) => path.resolve(__dirname, "..", folder));
+config.watchFolders = ["client", "lib", "convex/_generated", "convex/lib"].map((folder) => path.resolve(__dirname, "..", folder));
 
 // Shared files take their packages (react, convex) from this app, not from the
 // root install: one copy of React, and CI bundles with this lockfile.
