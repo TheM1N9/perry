@@ -30,15 +30,15 @@ const DESKTOP = process.platform === "linux" && process.env.PERRY_E2E_DESKTOP !=
  * the supervisor's own during the update, link from it, built packages included, as they would at home.
  */
 const DATA = process.env.XDG_DATA_HOME || join(homedir(), ".local", "share");
+// The owner's disk, as the store is: pnpm links from it, built packages included, and three dashboard builds stay off
+// a RAM-backed /tmp. Not under a node_modules folder, where TypeScript (and so `next build`) skips JavaScript files.
+const worldDir = process.env.PERRY_E2E_WORLD ?? join(homedir(), ".cache");
 const room = DESKTOP ? await (await import("../desktop-app/room")).openRoom() : null;
 const lan = Object.values(networkInterfaces()).flat().find((a) => a && !a.internal && a.family === "IPv4")?.address;
 if (!lan) throw new Error("No network address besides loopback, so there is nothing to let other devices in on.");
 
 // --- A remote, a checkout of it on the commit before this one, and Perry's world --------------------------------------
 
-// On this checkout's disk, beside its node_modules: pnpm links packages from the same store, built ones included,
-// and three dashboard builds stay off a RAM-backed /tmp.
-const worldDir = process.env.PERRY_E2E_WORLD ?? join(REPO, "node_modules", ".cache");
 mkdirSync(worldDir, { recursive: true });
 const world = mkdtempSync(join(worldDir, "perry-supervisor-update-"));
 const [origin, checkout, author, bin, acp, home] = ["origin.git", "perry", "author", "bin", "acp", "home"].map((dir) => join(world, dir));

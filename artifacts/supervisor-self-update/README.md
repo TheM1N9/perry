@@ -15,8 +15,8 @@ Commit first: the check updates to this checkout's `HEAD`, from the commit where
 it leaves `origin/main` (`PERRY_E2E_OLD` names another). It builds the dashboard
 three times (the old commit, `HEAD`, and `HEAD` with `perry run` changed), so run
 it where there is memory for `next build`. The throwaway remote and checkout go in
-`node_modules/.cache` (`PERRY_E2E_WORLD` moves them), on this checkout's disk, so
-pnpm links the same store, and are removed when it ends. The output folder gets `result.json`
+`~/.cache` (`PERRY_E2E_WORLD` moves them), on the disk pnpm's store is on, and
+are removed when it ends. The output folder gets `result.json`
 (each check, what it saw, the supervisor's log lines), `update-result.json` and
 screenshots of "Restart Perry to finish updating" on Settings → Devices and
 Settings → General. The exit code is 0 only when every check passed.
