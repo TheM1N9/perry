@@ -1,3 +1,4 @@
+// From T3 Code's apps/mobile/src/lib/nativeTheme.ts, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 import type { MaterialColors } from "@expo/ui/jetpack-compose";
 import { flattenThemeColor, type MobileThemeVariables } from "./mobileTheme";
 

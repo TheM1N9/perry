@@ -1,3 +1,4 @@
+// From T3 Code's apps/mobile/src/components/ui/ControlPill.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 import { type ComponentProps, type ReactNode } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { cn } from "../../lib/cn";

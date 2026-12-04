@@ -1,3 +1,4 @@
+// From T3 Code's apps/mobile/src/native/native-glass.ts, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 import { isGlassEffectAPIAvailable } from "expo-glass-effect";
 import { Platform } from "react-native";
 

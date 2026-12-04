@@ -1,3 +1,4 @@
+// From T3 Code's apps/mobile/src/features/settings/appearance/useScaledTextRole.ts, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 import { Platform, useWindowDimensions } from "react-native";
 
 import { resolveComposerTextRole, resolveScaledTextRole } from "../../../lib/appearancePreferences";

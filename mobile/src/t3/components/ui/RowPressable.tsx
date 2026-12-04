@@ -1,3 +1,4 @@
+// From T3 Code's apps/mobile/src/components/ui/RowPressable.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 import type { ComponentProps, ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";

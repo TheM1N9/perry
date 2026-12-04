@@ -1,3 +1,4 @@
+// From T3 Code's apps/mobile/src/lib/menu-action-colors.ts, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 import type { MenuAction } from "@react-native-menu/menu";
 
 // MenuView's iOS bridge treats an omitted imageColor as transparent.

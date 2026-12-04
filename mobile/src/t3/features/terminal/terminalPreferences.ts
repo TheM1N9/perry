@@ -1,3 +1,4 @@
+// From T3 Code's apps/mobile/src/features/terminal/terminalPreferences.ts, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 export const DEFAULT_TERMINAL_FONT_SIZE = 10.5;
 export const TERMINAL_FONT_SIZE_STEP = 0.5;
 export const MIN_TERMINAL_FONT_SIZE = 6;

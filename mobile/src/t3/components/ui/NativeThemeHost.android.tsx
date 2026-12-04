@@ -1,3 +1,4 @@
+// From T3 Code's apps/mobile/src/components/ui/NativeThemeHost.android.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 import { Host } from "@expo/ui/jetpack-compose";
 import { type ComponentProps } from "react";
 import { createNativeThemeColors } from "../../lib/nativeTheme";

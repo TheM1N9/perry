@@ -1,3 +1,4 @@
+// From T3 Code's apps/mobile/src/components/ui/IconButton.android.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 import type { IconButtonProps } from "./IconButton.types";
 import { NativeThemeHost } from "./NativeThemeHost.android";
 import {

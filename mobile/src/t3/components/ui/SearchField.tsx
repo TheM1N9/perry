@@ -1,3 +1,4 @@
+// From T3 Code's apps/mobile/src/components/ui/SearchField.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 import { useState, type RefObject } from "react";
 import { Pressable, TextInput, type TextInputInstance, View } from "react-native";
 

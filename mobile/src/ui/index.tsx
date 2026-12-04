@@ -92,7 +92,7 @@ export function Screen({ children, banner = true }: { children: ReactNode; banne
 
 /** Nothing to show yet: T3 Code's empty state (src/t3), what to do about it below. */
 export function Empty({ title, message, children }: { title: string; message: string; children?: ReactNode }) {
-  return <View style={styles.empty}><EmptyState variant="plain" title={title} detail={message} action={children} /></View>;
+  return <View style={styles.empty}><EmptyState variant="plain" title={title} detail={message} action={children ? <View style={styles.actions}>{children}</View> : undefined} /></View>;
 }
 
 export function Loading({ label }: { label: string }) {
@@ -137,6 +137,6 @@ const styles = StyleSheet.create({
   // Wide screens (an iPad running the phone app, the web check) keep a phone's measure.
   screen: { flexGrow: 1, width: "100%", maxWidth: 640, alignSelf: "center", padding: space[4], gap: space[4] },
   empty: { flexGrow: 1, alignItems: "center", justifyContent: "center", gap: space[2], paddingVertical: space[8] },
-  center: { textAlign: "center" },
+  actions: { gap: space[2] },
   row: { minHeight: TARGET, justifyContent: "center", gap: space[1], paddingVertical: space[3], borderBottomWidth: StyleSheet.hairlineWidth },
 });

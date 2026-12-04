@@ -1,3 +1,4 @@
+// From T3 Code's apps/mobile/src/lib/designTokens.ts, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 export const MOBILE_SHAPE = {
   group: { ios: 24, android: 28 },
   toast: 26,

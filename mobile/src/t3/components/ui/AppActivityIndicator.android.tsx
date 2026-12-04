@@ -1,3 +1,4 @@
+// From T3 Code's apps/mobile/src/components/ui/AppActivityIndicator.android.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 import { NativeThemeHost } from "./NativeThemeHost.android";
 import { LoadingIndicator } from "@expo/ui/jetpack-compose";
 import { size as composeSize } from "@expo/ui/jetpack-compose/modifiers";

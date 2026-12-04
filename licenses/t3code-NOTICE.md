@@ -16,6 +16,8 @@ The phone app's UI kit in `mobile/src/t3/` is copied from T3 Code's
 `apps/mobile/src` (commit f12f15315505db23a5d1404c69f36075a6820aa6) under the same
 MIT license, along with `mobile/global.css`, its theme variables and the
 `@react-native-menu/menu` 2.0.0 patch in `mobile/patches/` (from T3 Code's
-`patches/`). `@react-native-menu/menu` is itself MIT licensed. Perry's stand-ins for
-T3 modules it does not ship say so at the top of each file, and the theme
-colours are recoloured to Perry's teal.
+`patches/`). `@react-native-menu/menu` is itself MIT licensed. Each copied file names its
+source on its first line. Perry's only edits to them are the translation import
+(`lib/gt`) and a header role on `EmptyState`'s title. Perry's stand-ins for T3
+modules it does not ship say so at the top of each file, and the theme colours
+are recoloured to Perry's teal.

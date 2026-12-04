@@ -1,3 +1,4 @@
+// From T3 Code's apps/mobile/src/features/development/perf-probe-hooks.ts, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 /** Input points for mobile:metrics' perf windows; null unless the env-gated behavior probe loaded. */
 export interface PerfProbe {
   readonly touchStart: () => void;
