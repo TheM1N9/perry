@@ -450,9 +450,8 @@ try {
     for (const theme of ["light", "dark"] as const) {
       for (const [label, width, height] of [["1440", 1440, 900], ["desktop-app-1280x840", 1280, 840]] as const) {
         await viewport(width, height);
-        await openChatPage(ids.forty, 40);
         await setTheme(theme);
-        await until(() => js<boolean>(`Boolean(${RAIL_BUTTON})`), "the rail", 30);
+        await openChatPage(ids.forty, 40);
         await sleep(500);
         const s = await state();
         const point = railPoint(s.rail!, 20, 40);
