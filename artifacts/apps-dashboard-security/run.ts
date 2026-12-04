@@ -234,6 +234,7 @@ try {
   const toasts = () => p.js(`[...document.querySelectorAll('[data-sonner-toast]')].map(t => t.innerText.trim()).filter(Boolean)`) as Promise<string[]>;
   const dismissToasts = () => p.js(`document.querySelectorAll('[data-sonner-toast]').forEach(t => t.remove()), true`);
   const signIn = async (key: string, path = "/") => {
+    await p.send("Page.navigate", { url: "about:blank" });
     await p.send("Page.navigate", { url: `${BASE}${path}#key=${encodeURIComponent(key)}` });
     await until(async () => (await p.js(`location.hash`)) === "" && (await p.text()).length > 100, "the dashboard, signed in", 60);
   };
@@ -401,6 +402,8 @@ try {
     await p.send("Page.navigate", { url: `${BASE}/` });
     await until(async () => (await p.text()).includes("This device was removed from Perry"), "the removed notice on reload", 30);
     assert.equal(await p.js(`Boolean(document.querySelector("#dashboard-key"))`), false);
+    // A fresh load, as the web view makes one: from the same page, a change of fragment alone would not reload it.
+    await p.send("Page.navigate", { url: "about:blank" });
     await p.send("Page.navigate", { url: `${BASE}/#key=${encodeURIComponent(phoneDevice.key)}` });
     await until(async () => (await p.js(`location.hash`)) === "" && (await p.text()).includes("This device was removed from Perry"), "the removed notice from the old key", 30);
     assert.equal(await p.js(`Boolean(document.querySelector("#dashboard-key"))`), false);
