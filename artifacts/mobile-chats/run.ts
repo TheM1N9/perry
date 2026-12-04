@@ -51,7 +51,9 @@ const app = await perry({
     PERRY_VOICE_MODEL: "fake",
   },
 });
-const { BASE, KEY, check, call, until, notes, rows } = app;
+const { BASE, KEY, check, until, notes, rows } = app;
+/** The harness is imported from another checkout at run time, so its call is typed here. */
+const call = app.call as <T = unknown>(path: string, args: Record<string, unknown>) => Promise<T>;
 const procs: ChildProcess[] = [];
 let chrome: ChildProcess | undefined;
 let diagnose: () => Promise<void> = async () => {};
