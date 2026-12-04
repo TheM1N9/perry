@@ -12,7 +12,7 @@ table records, for each one, where the code handling it is and whether it is don
 | **DI** | `artifacts/desktop-installers/run.ts`, plus `pet/installer/smoke.mjs` in CI |
 | **DS** | `artifacts/dashboard-session/run.ts` |
 
-All three check the web export of the phone app in Chrome, never a native build.
+AI and MC run the phone app's web export in headless Chrome, never a native build.
 
 What each status means:
 
@@ -24,8 +24,8 @@ What each status means:
 | needs real device | Only a physical phone, Apple's or Google's push service, the native camera, or a real login session can show it. The code is there. |
 | blocked | It needs files another open PR owns. The row names the PR. |
 
-Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless they start with `mobile/`. `[id].tsx` is
-`mobile/src/app/(tabs)/(chats)/chat/[id].tsx`.
+Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless they start with `mobile/`. `(chats)/index.tsx` is
+`mobile/src/app/(tabs)/(chats)/index.tsx`, and `[id].tsx` is `mobile/src/app/(tabs)/(chats)/chat/[id].tsx`.
 
 ## Phone app, v1 features
 
@@ -254,7 +254,7 @@ S1–S5 are the plan's latency streams, not the apps. They are listed so the tab
 | Edge cases (78) | 60 | 14 | 1 | 1 | 2 |
 
 Rows marked "done (… needs real device)" are counted as done; only the part named in brackets waits for a device. The
-partial or missing items, and who has them:
+partial or missing items, grouped by the agent that owns each area in the current split of the work:
 
 - **Pairing and network (E1–E22):** E2, E3, E5, E15, E18.
 - **Replies, sending and voice (E23–E39, E49–E54):** E32, E50, E51, E53, P-dynamic-type, P-voiceover.
