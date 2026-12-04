@@ -15,7 +15,7 @@ import type { PetTheme } from "@/convex/pet";
 import type { SecretName } from "@/convex/secrets";
 import type { SettingsSection } from "@/lib/settings";
 import { ago, errorText, useNow } from "@/lib/format";
-import { useSession } from "@/lib/session";
+import { DEVICE_REFUSAL, useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -689,7 +689,7 @@ export function KeyRow({ name, className }: { name: SecretName; className?: stri
  * itself is never shown here: this page doesn't hold it (server/session.ts).
  */
 function Security() {
-  const { lock } = useSession();
+  const { lock, device } = useSession();
   const rotate = async () => {
     const response = await fetch("/api/session/rotate", { method: "POST", cache: "no-store" });
     if (!response.ok) {
@@ -697,14 +697,25 @@ function Security() {
       throw new Error(typeof body?.error === "string" ? body.error : `Perry's server answered ${response.status}.`);
     }
   };
+  // A paired phone or desktop app never rotates the owner's key, nor signs in with it (E70, E78).
+  if (device) {
+    return (
+      <Section title="Dashboard key" icon={<KeyRoundIcon />}>
+        <p className="text-sm text-pretty text-muted-foreground" data-device-refused>
+          {DEVICE_REFUSAL} This {device.kind === "desktop" ? "computer" : "phone"} signs in with a key of its own, never the dashboard key.
+          To sign it out, unpair it in the app, or remove it in Settings → Devices on Perry&apos;s computer.
+        </p>
+      </Section>
+    );
+  }
   return (
     <>
       <Section title="Rotate key" icon={<KeyRoundIcon />}
-        description="Makes a new dashboard key. This browser stays signed in; every other browser signed in with the old key is signed out."
-        tip="The Perry app and the desktop pet on this computer pick up the new key by themselves. Connected computers, phones and pets with keys of their own keep working.">
+        description="Makes a new dashboard key. This browser stays signed in; every other browser is signed out. Paired phones and desktop apps have keys of their own and stay signed in."
+        tip="The Perry app and the desktop pet on this computer pick up the new key by themselves. Connected computers, paired phones and desktop apps, and pets on other computers have keys of their own and keep working.">
         <div className="space-y-3">
           <ActionButton variant="outline" action={rotate} success="New dashboard key saved. Other browsers are signed out." error="Couldn't rotate the dashboard key"
-            confirm={{ title: "Rotate the dashboard key?", body: "Every other browser signed in with the dashboard key is signed out. To sign this computer's browser in again, choose Open in browser from the Perry app's menu. Paired phones and computers keep their own keys.", label: "Rotate key" }}>
+            confirm={{ title: "Rotate the dashboard key?", body: "Every other browser signed in to Perry is signed out. To sign this computer's browser in again, choose Open in browser from the Perry app's menu. Paired phones and desktop apps stay signed in.", label: "Rotate key" }}>
             <RefreshCwIcon />Rotate key
           </ActionButton>
           <p className="text-sm text-muted-foreground">To open the dashboard in a browser on this computer afterwards, choose Open in browser from the Perry app&apos;s menu. For a phone or another computer, pair it in Settings → Devices.</p>
