@@ -30,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -436,7 +437,8 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
     const down = (event: KeyboardEvent) => {
       const k = keys.current;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); void controller.flush(true); return; }
-      if (matches(event, shortcuts.riffTalk, mac)) {
+      // In a dialog (sending to someone, deleting), the keys are the dialog's.
+      if (matches(event, shortcuts.riffTalk, mac) && !(event.target as HTMLElement | null)?.closest("[role='dialog'][aria-modal='true'], [role='alertdialog']")) {
         event.preventDefault();
         if (event.repeat || held) return;
         held = { at: Date.now(), code: event.code, started: !k.listening };
@@ -540,7 +542,7 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
       <Button size="sm" variant="ghost" disabled={sending || listening} onClick={() => { batch.current = null; keepPending(""); setError(""); }}>Discard</Button>
       <Button size="sm" variant="outline" disabled={sending} onClick={() => { automatic.current = true; void latest.current(); }}>Retry</Button>
     </> : storageError && instruction ? <Button size="sm" variant="outline" onClick={() => void copyText(instruction).then(() => toast.success("Instruction copied."), cause => toast.error(errorText(cause)))}>Copy instruction</Button>
-      : <Button size="sm" variant="ghost" onClick={() => setError("")}>Dismiss</Button>}>{error || speech.error || storageError}</DockRow>;
+      : <Button size="sm" variant="ghost" onClick={() => { setError(""); speech.clearError(); }}>Dismiss</Button>}>{error || speech.error || storageError}</DockRow>;
   } else if (lastError && lastErrorRun && !working && dismissedError !== lastErrorRun) {
     const failure = turnErrorCopy(chat?.lastErrorCode);
     row = <DockRow key={`engine-${lastErrorRun}`} tone="error" actions={<>
@@ -712,7 +714,7 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
 }
 
 function HistoryList({ versions, preview, onPick }: { versions: RiffVersion[] | undefined; preview: RiffVersion | null; onPick: (version: RiffVersion) => void }) {
-  if (versions === undefined) return <p className="px-2.5 py-2 text-sm text-muted-foreground">Loading…</p>;
+  if (versions === undefined) return <div aria-busy aria-label="Loading versions" className="grid gap-1 p-1">{[0, 1, 2].map((row) => <Skeleton key={row} className="h-9 rounded-md" />)}</div>;
   if (!versions.length) return <p className="px-2.5 py-2 text-sm text-muted-foreground">Each change you and Perry make is kept here.</p>;
   return (
     <ol aria-label="Versions" className="max-h-[min(26rem,60vh)] overflow-y-auto">

@@ -345,5 +345,5 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     setError("");
   };
 
-  return { supported, phase, interim: "", writing: writing > 0, error, model, failed, start, stop, download, retry, discard, clearModel: () => setModel(null) };
+  return { supported, phase, interim: "", writing: writing > 0, error, model, failed, start, stop, download, retry, discard, clearModel: () => setModel(null), clearError: () => setError("") };
 }
