@@ -40,7 +40,7 @@ const app = await perry({
     NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(join(REPO, "artifacts", "choose-engine", "embedding.mjs")).href}`,
   },
 });
-const { BASE, KEY, check, until, notes } = app;
+const { BASE, KEY, check, until } = app;
 const call = app.call as <T = unknown>(path: string, args?: Record<string, unknown>) => Promise<T>;
 type Message = { id: string; role: string; text: string; attachmentKey?: string };
 const messages = (id: string) => app.messagesOf(id) as unknown as Promise<Message[]>;
@@ -226,11 +226,15 @@ try {
   await step("loadingSkeletonShapedLikeMessages", async () => {
     await browser.send("Network.enable");
     await browser.send("Network.emulateNetworkConditions", { offline: false, latency: 1500, downloadThroughput: -1, uploadThroughput: -1 });
-    await browser.send("Page.navigate", { url: `${BASE}/chat/${perfChat}` });
-    await until(() => js<boolean>(`Boolean(document.querySelector('[data-skeleton]'))`), "the skeleton", 30);
-    const shape = await js<{ bubbles: number; lines: number }>(`(() => { const s = document.querySelector('[data-skeleton]'); return { bubbles: s.querySelectorAll('.rounded-3xl').length, lines: s.querySelectorAll('.h-4').length }; })()`);
-    await shot("state-loading-skeleton.png");
-    await browser.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    let shape: { bubbles: number; lines: number };
+    try {
+      await browser.send("Page.navigate", { url: `${BASE}/chat/${perfChat}` });
+      await until(() => js<boolean>(`Boolean(document.querySelector('[data-skeleton]'))`), "the skeleton", 30);
+      shape = await js<{ bubbles: number; lines: number }>(`(() => { const s = document.querySelector('[data-skeleton]'); return { bubbles: s.querySelectorAll('.rounded-3xl').length, lines: s.querySelectorAll('.h-4').length }; })()`);
+      await shot("state-loading-skeleton.png");
+    } finally {
+      await browser.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    }
     await until(() => js<boolean>(`!document.querySelector('[data-skeleton]') && Boolean(document.querySelector('[data-role="assistant"]'))`), "the chat after the skeleton", 60);
     if (shape.bubbles < 3 || shape.lines < 6) throw new Error(JSON.stringify(shape));
     return shape;
@@ -263,22 +267,26 @@ try {
     const { root } = await browser.send("DOM.getDocument") as { root: { nodeId: number } };
     const { nodeId } = await browser.send("DOM.querySelector", { nodeId: root.nodeId, selector: 'input[type="file"]' }) as { nodeId: number };
     await browser.send("DOM.setFileInputFiles", { nodeId, files: [file] });
-    await until(() => js<boolean>(`document.body.innerText.includes("notes.txt")`), "the attached file", 10);
-    await openChat(chatB);
-    const elsewhere = await composerText();
-    await openChat(chatA);
-    const afterSwitch = await composerText();
-    await sleep(500);
-    await browser.send("Page.reload");
-    await until(() => js<boolean>(`Boolean(document.querySelector('#composer')) && document.querySelector('#composer').innerText.includes("a draft that must survive")`), "the draft after a reload", 30);
-    await until(() => js<boolean>(`document.body.innerText.includes("notes.txt")`), "the file after a reload", 15);
-    await shot("draft-after-reload.png");
-    const afterReload = await composerText();
-    if (elsewhere.includes("must survive") || !afterSwitch.includes("must survive")) throw new Error(JSON.stringify({ elsewhere, afterSwitch }));
-    // Leave the composer empty for what follows.
-    await type("");
-    await js(`(() => { for (const b of document.querySelectorAll('button[aria-label^="Remove notes.txt"]')) b.click(); return true; })()`);
-    return { afterSwitch, afterReload, file: "notes.txt" };
+    try {
+      await until(() => js<boolean>(`document.body.innerText.includes("notes.txt")`), "the attached file", 10);
+      await openChat(chatB);
+      const elsewhere = await composerText();
+      await openChat(chatA);
+      const afterSwitch = await composerText();
+      await sleep(500);
+      await browser.send("Page.reload");
+      await until(() => js<boolean>(`Boolean(document.querySelector('#composer')) && document.querySelector('#composer').innerText.includes("a draft that must survive")`), "the draft after a reload", 30);
+      await until(() => js<boolean>(`document.body.innerText.includes("notes.txt")`), "the file after a reload", 15);
+      await shot("draft-after-reload.png");
+      const afterReload = await composerText();
+      if (elsewhere.includes("must survive") || !afterSwitch.includes("must survive")) throw new Error(JSON.stringify({ elsewhere, afterSwitch }));
+      return { afterSwitch, afterReload, file: "notes.txt" };
+    } finally {
+      // Leave chat A's composer empty for what follows, whatever happened above.
+      await openChat(chatA).catch(() => { /* the next step reports a page that does not load */ });
+      await type("").catch(() => { /* as above */ });
+      await js(`(() => { for (const b of document.querySelectorAll('button[aria-label^="Remove notes.txt"]')) b.click(); return true; })()`).catch(() => { /* as above */ });
+    }
   });
 
   // 6. Up arrow in the empty composer edits your last message.
@@ -376,12 +384,15 @@ try {
     await openChat(chatA);
     await type("RUN echo ux-chat-e2e");
     await press("Enter");
-    await until(() => js<boolean>(`document.body.innerText.includes("needs your review") || document.body.innerText.includes("Waiting for your approval")`), "the approval", 60);
-    await shot("state-approval-wait.png");
-    const approval = (await call<Array<{ id: string }>>("approvals:pending", { key: KEY }))[0];
-    if (approval) await call("approvals:resolve", { key: KEY, id: approval.id, approved: false }).catch(() => { /* resolving is cleanup only */ });
-    await call("dashboard:stopChat", { key: KEY, id: chatA }).catch(() => { /* already stopped */ });
-    await until(() => idle(chatA), "the approval chat to settle", 60);
+    try {
+      await until(() => js<boolean>(`document.body.innerText.includes("needs your review") || document.body.innerText.includes("Waiting for your approval")`), "the approval", 60);
+      await shot("state-approval-wait.png");
+    } finally {
+      const approval = (await call<Array<{ id: string }>>("approvals:pending", { key: KEY }).catch(() => []))[0];
+      if (approval) await call("approvals:resolve", { key: KEY, id: approval.id, approved: false }).catch(() => { /* resolving is cleanup only */ });
+      await call("dashboard:stopChat", { key: KEY, id: chatA }).catch(() => { /* already stopped */ });
+      await until(() => idle(chatA), "the approval chat to settle", 60);
+    }
     return true;
   });
 
@@ -390,15 +401,20 @@ try {
     const busy = await newChat("Holding the only slot");
     const queued = await newChat("Waiting its turn");
     await call("dashboard:sendChat", { key: KEY, id: busy, text: "LINGER 60" });
-    await until(async () => app.turnsOf(busy).some((turn) => turn.status === "running"), "the first chat running", 60);
-    await openChat(queued);
-    await type("hello after the queue");
-    await press("Enter");
-    await until(() => js<boolean>(`Boolean(${headerStatus("queued")}) && Boolean(document.querySelector('[data-step="waiting-for-slot"]'))`), "Waiting for a free slot", 30);
-    const header = await js<string>(`${headerStatus("queued")}.innerText`);
-    await shot("state-waiting-for-slot.png");
-    await sleep(4000);
-    await call("dashboard:stopChat", { key: KEY, id: busy });
+    let header: string;
+    try {
+      await until(async () => app.turnsOf(busy).some((turn) => turn.status === "running"), "the first chat running", 60);
+      await openChat(queued);
+      await type("hello after the queue");
+      await press("Enter");
+      await until(() => js<boolean>(`Boolean(${headerStatus("queued")}) && Boolean(document.querySelector('[data-step="waiting-for-slot"]'))`), "Waiting for a free slot", 30);
+      header = await js<string>(`${headerStatus("queued")}.innerText`);
+      await shot("state-waiting-for-slot.png");
+      await sleep(4000);
+    } finally {
+      // The only slot is given back whatever happened, so the steps after this one are not queued too.
+      await call("dashboard:stopChat", { key: KEY, id: busy }).catch(() => { /* already stopped */ });
+    }
     await until(() => js<boolean>(`Boolean(${headerStatus("running")})`), "the queued chat starting", 60);
     const first = await js<string>(`${headerStatus("running")}.innerText`);
     await until(() => idle(queued), "the queued chat's reply", 60);
@@ -476,6 +492,7 @@ try {
 } catch (error) {
   if (error !== "perf only") check("completed", false, String(error instanceof Error ? error.stack : error).slice(0, 1500));
 } finally {
-  rmSync(world, { recursive: true, force: true });
+  // The runner is stopped first, so nothing still writes inside the world while it is deleted.
   await app.finish(results);
+  rmSync(world, { recursive: true, force: true });
 }

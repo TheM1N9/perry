@@ -28,18 +28,23 @@ export function readDraft(key: string): string {
   try { return localStorage.getItem(key) ?? sessionStorage.getItem(key) ?? ""; } catch { return ""; }
 }
 
-/** Write a draft ("" removes it), and drop the least recently written past MAX_DRAFTS. */
+/** Note a key written (or removed) in the draft index, and drop the least recently written past MAX_DRAFTS. */
+function indexDraft(key: string, present: boolean) {
+  const index = draftIndex();
+  if (present) index[key] = Date.now(); else delete index[key];
+  const keys = Object.keys(index).sort((a, b) => index[b] - index[a]);
+  for (const old of keys.slice(MAX_DRAFTS)) {
+    localStorage.removeItem(old); localStorage.removeItem(`${old}.citations`); delete index[old];
+  }
+  localStorage.setItem(DRAFT_INDEX, JSON.stringify(index));
+}
+
+/** Write a draft ("" removes it). */
 export function writeDraft(key: string, text: string) {
   try {
-    const index = draftIndex();
-    if (text) { localStorage.setItem(key, text); index[key] = Date.now(); }
-    else { localStorage.removeItem(key); delete index[key]; }
+    if (text) localStorage.setItem(key, text); else localStorage.removeItem(key);
     try { sessionStorage.removeItem(key); } catch { /* the old copy only shadows nothing once localStorage has it */ }
-    const keys = Object.keys(index).sort((a, b) => index[b] - index[a]);
-    for (const old of keys.slice(MAX_DRAFTS)) {
-      localStorage.removeItem(old); localStorage.removeItem(`${old}.citations`); delete index[old];
-    }
-    localStorage.setItem(DRAFT_INDEX, JSON.stringify(index));
+    indexDraft(key, Boolean(text));
   } catch { /* storage full or blocked: the draft lives for this visit only */ }
 }
 
@@ -52,6 +57,8 @@ export function writeDraftJson(key: string, value: unknown | null) {
   try {
     if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, JSON.stringify(value));
     try { sessionStorage.removeItem(key); } catch { /* as above */ }
+    // Indexed too, so quoted passages left without words are dropped with the oldest drafts.
+    indexDraft(key, value !== null);
   } catch { /* storage full or blocked: kept for this visit only */ }
 }
 
@@ -100,9 +107,11 @@ async function run<T>(store: Store, mode: IDBTransactionMode, work: (store: IDBO
 
 type Row<T> = { at: number; value: T };
 
+/** Write a row; false when it was not kept (no IndexedDB here, or storage full). */
 async function put<T>(store: Store, key: string, value: T) {
-  await run(store, "readwrite", (s) => s.put({ at: Date.now(), value } satisfies Row<T>, key));
+  const written = await run(store, "readwrite", (s) => s.put({ at: Date.now(), value } satisfies Row<T>, key));
   await prune(store);
+  return written !== undefined;
 }
 
 async function remove(store: Store, key: string) {
@@ -145,7 +154,8 @@ async function prune(store: Store) {
 // --- File drafts -------------------------------------------------------------------------------------------------
 
 export const loadFileDraft = (scope: string) => get<File[]>("files", scope);
-export const saveFileDraft = (scope: string, files: File[]) => files.length ? put("files", scope, files) : remove("files", scope);
+/** Resolves true once the files are on disk (or, with none, removed). */
+export const saveFileDraft = (scope: string, files: File[]) => files.length ? put("files", scope, files) : remove("files", scope).then(() => true);
 
 // --- Unsent messages ---------------------------------------------------------------------------------------------
 

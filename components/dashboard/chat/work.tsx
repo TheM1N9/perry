@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  BrainIcon, EyeIcon, GlobeIcon, HammerIcon, HourglassIcon, ImageIcon, RefreshCwIcon, SearchIcon, SquareIcon, SquarePenIcon, TerminalIcon, XIcon, type LucideIcon,
+  BrainIcon, EyeIcon, GlobeIcon, HammerIcon, HourglassIcon, ImageIcon, RefreshCwIcon, SearchIcon, SquareIcon, SquarePenIcon, TerminalIcon, type LucideIcon,
 } from "lucide-react";
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { useInView } from "motion/react";

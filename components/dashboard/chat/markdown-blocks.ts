@@ -33,7 +33,8 @@ export function splitMarkdownBlocks(text: string): string[] | null {
     } else if (BLANK.test(line)) {
       afterBlank = true;
     } else {
-      if (afterBlank && lineStart > blockStart && !CONTINUATION.test(line)) {
+      // A last line still arriving ("1" before ". item") may yet turn out to continue the block, so it is not cut at.
+      if (afterBlank && lineStart > blockStart && lineStart + line.length < text.length && !CONTINUATION.test(line)) {
         blocks.push(text.slice(blockStart, lineStart));
         blockStart = lineStart;
       }

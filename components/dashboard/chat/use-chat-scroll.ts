@@ -174,7 +174,10 @@ export function useChatScroll(scope: string | null, ready = true) {
     if (anchor) element.scrollTop += anchor.getBoundingClientRect().top - element.getBoundingClientRect().top - place.offset;
     else element.scrollTop = element.scrollHeight - element.clientHeight - place.fromBottom;
     previousTop.current = element.scrollTop;
-    setAtBottom(element.scrollHeight - element.clientHeight - element.scrollTop <= 2);
+    // Put back at the very end (nothing new since), the chat follows again, as if never left.
+    const bottom = element.scrollHeight - element.clientHeight - element.scrollTop <= 2;
+    following.current = bottom;
+    setAtBottom(bottom);
   }, [scope, ready]);
 
   useEffect(() => {

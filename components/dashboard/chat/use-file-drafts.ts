@@ -12,6 +12,8 @@ export function useFileDrafts(scope: string) {
   const drafts = useRef(new Map<string, File[]>());
   /** Scopes whose saved files were read, so a late read never replaces files attached since. */
   const loaded = useRef(new Set<string>());
+  /** Scopes whose files in memory are also on disk, so letting go of them in memory loses nothing. */
+  const saved = useRef(new Set<string>());
   const [, redraw] = useReducer(value => value + 1, 0);
   useEffect(() => {
     if (loaded.current.has(scope)) return;
@@ -19,7 +21,7 @@ export function useFileDrafts(scope: string) {
     void loadFileDraft(scope).then((files) => {
       if (!live || loaded.current.has(scope)) return;
       loaded.current.add(scope);
-      if (files?.length && !drafts.current.get(scope)?.length) { drafts.current.set(scope, files); redraw(); }
+      if (files?.length && !drafts.current.get(scope)?.length) { drafts.current.set(scope, files); saved.current.add(scope); redraw(); }
     });
     return () => { live = false; };
   }, [scope]);
@@ -30,14 +32,19 @@ export function useFileDrafts(scope: string) {
     if (next.reduce((total, file) => total + file.size, 0) > 100 * 1024 ** 2) { toast.error("Keep unsent attachments under 100 MB per chat."); return; }
     drafts.current.delete(scope);
     if (next.length) drafts.current.set(scope, next);
-    void saveFileDraft(scope, next);
+    saved.current.delete(scope);
+    void saveFileDraft(scope, next).then((kept) => { if (kept && drafts.current.get(scope) === next) saved.current.add(scope); });
     const bytes = () => [...drafts.current.values()].flat().reduce((total, file) => total + file.size, 0);
     // Memory holds the chats visited lately; the rest stay saved on disk and come back when their chat is opened.
+    let lost = false;
     for (const key of drafts.current.keys()) {
       if (drafts.current.size <= 8 && bytes() <= 100 * 1024 ** 2) break;
       if (key === scope) continue;
-      drafts.current.delete(key); loaded.current.delete(key);
+      if (!saved.current.has(key)) lost = true;
+      drafts.current.delete(key); loaded.current.delete(key); saved.current.delete(key);
     }
+    // Where this browser keeps nothing on disk (a private window, storage full), say what was let go.
+    if (lost) toast.info("Older unsent attachments were released to save memory. Attach those files again when you return.");
     if (loaded.current.size > 64) loaded.current.delete(loaded.current.values().next().value!);
     redraw();
   }, [scope]);

@@ -767,14 +767,16 @@ export class BackendClient {
         } finally { release(); }
         this.setConnection(false);
         if (controller.signal.aborted || this.closed) break;
+        // The next wait doubles now, so the network coming back mid-wait (online) resets it for good.
+        const wait = Math.max(delay, retryAfter);
+        delay = Math.min(delay * 2, 10_000);
         await new Promise<void>((resolve) => {
           const done = () => { clearTimeout(timer); wake = undefined; controller.signal.removeEventListener("abort", done); resolve(); };
-          const timer = setTimeout(done, Math.max(delay, retryAfter));
+          const timer = setTimeout(done, wait);
           wake = done;
           controller.signal.addEventListener("abort", done, { once: true });
           if (controller.signal.aborted) done();
         });
-        delay = Math.min(delay * 2, 10_000);
       } } finally {
         if (browser) { window.removeEventListener("offline", offline); window.removeEventListener("online", online); }
       }

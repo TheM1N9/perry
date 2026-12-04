@@ -119,7 +119,8 @@ function greeting(name?: string) {
 async function store(file: File, uploadId?: string, signal?: AbortSignal): Promise<{ localPath: string }> {
   const local = await fetch("/api/media", { method: "POST", headers: { "x-file-name": encodeURIComponent(file.name), ...(uploadId ? { "x-upload-id": uploadId } : {}) }, body: file, signal });
   if (local.ok) return { localPath: (await local.json() as { path: string }).path };
-  throw new Error((await local.json().catch(() => null) as { error?: string } | null)?.error ?? `Could not save ${file.name}.`);
+  // The status goes with it, so a refusal (too large, not allowed) is not sent again by itself, and a busy server is.
+  throw new BackendError((await local.json().catch(() => null) as { error?: string } | null)?.error ?? `Could not save ${file.name}.`, local.status);
 }
 
 export function ChatScreen() {
@@ -856,7 +857,7 @@ export function ChatScreen() {
     void loadOutbox().then((jobs) => {
       if (!live) return;
       outboxLoaded.current = true;
-      for (const job of jobs.sort((a, b) => a.createdAt - b.createdAt)) if (!outbox.current.has(job.requestId)) restoreUnsent({ ...job, retryable: job.retryable ?? true });
+      for (const job of jobs.sort((a, b) => a.createdAt - b.createdAt)) if (!outbox.current.has(job.requestId)) restoreUnsent({ ...job, error: job.error ?? "Not sent: the page closed before Perry confirmed it.", retryable: job.retryable ?? true });
       setOutboxRevision(value => value + 1);
     });
     return () => { live = false; };
@@ -868,7 +869,8 @@ export function ChatScreen() {
     void (async () => {
       for (const job of [...outbox.current.values()].sort((a, b) => a.createdAt - b.createdAt)) {
         if (!live || !job.error || !job.retryable) continue;
-        if (!await deliver(job)) break;
+        // Perry out of reach again stops the round; one message refused for itself does not hold back the rest.
+        if (!await deliver(job) && job.retryable) break;
       }
     })();
     return () => { live = false; };
