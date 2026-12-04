@@ -61,6 +61,27 @@ const stopServer = async () => { await stopped(server); server = null; };
 const { launch, again, appEnv, output, running, processes, left, filesHolding, notification } = desktopApps(desktopRoom, app, outDir);
 type App = DesktopApp;
 
+/** A press and release of the left button at a point of the screen, through the X server (XTest), as from a mouse. */
+const X_PRESS = `import ctypes, sys, time
+x11, xtest = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libXtst.so.6")
+x11.XOpenDisplay.restype = ctypes.c_void_p
+display = ctypes.c_void_p(x11.XOpenDisplay(None))
+xtest.XTestFakeMotionEvent(display, -1, int(sys.argv[1]), int(sys.argv[2]), 0); x11.XFlush(display); time.sleep(0.1)
+for down in (1, 0): xtest.XTestFakeButtonEvent(display, 1, down, 0); x11.XFlush(display); time.sleep(0.05)
+x11.XCloseDisplay(display)`;
+/** A part of the screen, saved as a PNG. */
+const X_SHOT = `import sys, gi
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk
+x, y, width, height = map(int, sys.argv[1:5])
+Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), x, y, width, height).savev(sys.argv[5], "png", [], [])`;
+/** The window as the screen shows it, with what the window draws over the page (capturePage has only the page). */
+async function xShot(one: App, name: string) {
+  const at = await one.main<{ x: number; y: number; width: number; height: number }>(`return d.window().getBounds();`);
+  const run = spawnSync("python3", ["-I", "-c", X_SHOT, String(at.x), String(at.y), String(at.width), String(at.height), join(outDir, name)], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+}
+
 // --- Things that wait on the owner --------------------------------------------------
 
 type Approval = { id: string; chat?: { id: string; title: string } };
@@ -103,6 +124,209 @@ try {
     assert.ok(!now.url.includes("key=") && !now.url.includes(KEY), "the key left the address");
     await one.shot("signed-in.png");
     return { path: new URL(now.url).pathname, bounds: now.bounds };
+  });
+
+  await step("theWindowDrawsNoTitleBarForThisDashboard", async () => {
+    // What each platform's window is made with: macOS can't be drawn here, so its options are read from window.js.
+    const options = await one.main<Record<string, unknown>>(`const { frameOptions } = d;
+      return { darwin: frameOptions("darwin", false), win32: frameOptions("win32", false), win32Dark: frameOptions("win32", true), linux: frameOptions("linux", false) };`);
+    const overlay = (symbolColor: string) => ({ titleBarStyle: "hidden", titleBarOverlay: { color: "#01000000", symbolColor, height: 48 } });
+    assert.deepEqual(options, {
+      darwin: { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 17 } },
+      win32: overlay("#1d1d1f"), win32Dark: overlay("#f2f2f4"), linux: overlay("#1d1d1f"),
+    });
+    // This Perry says its dashboard makes room, so the window has none (it was made again before it was shown), and remembers it.
+    assert.equal((await fetch(`${BASE}/api/version`).then((r) => r.json()) as { desktopFrame?: number }).desktopFrame, 1);
+    assert.equal(JSON.parse(readFileSync(join(app.home, "desktop.json"), "utf8")).ownFrame, true);
+    const marks = await one.page<{ desktop: string | null; overlay: { visible: boolean; height: number } | null }>(`({
+      desktop: document.documentElement.dataset.desktop ?? null,
+      overlay: navigator.windowControlsOverlay ? { visible: navigator.windowControlsOverlay.visible, height: navigator.windowControlsOverlay.getTitlebarAreaRect().height } : null })`);
+    assert.deepEqual(marks, { desktop: "linux", overlay: { visible: true, height: 48 } });
+    // A page with no top bar (a new Perry opens on its welcome) is dragged by the window's top.
+    assert.equal(await one.page<string>(`getComputedStyle(document.body, "::before").getPropertyValue("-webkit-app-region")`), "drag");
+    await xShot(one, "welcome.png");
+    await one.main(`await d.window().loadURL(${JSON.stringify(`${BASE}/chat`)}); return true;`);
+    await app.until(() => one.page<boolean>(`Boolean(document.querySelector("header[data-desktop-bar]"))`), "New chat's top bar", 30);
+    return { options, marks };
+  });
+
+  await step("theTopBarsAreWhereTheWindowIsDraggedFrom", async () => {
+    // Each top bar drags the window, its buttons and links excepted, and keeps clear of the caption buttons.
+    const bars = () => one.page<Array<{ bar: string; region: string; right: number; clear: number; controls: Array<{ what: string; region: string }> }>>(`(() => {
+      const region = (el, pseudo) => getComputedStyle(el, pseudo).getPropertyValue("-webkit-app-region");
+      const area = navigator.windowControlsOverlay.getTitlebarAreaRect();
+      return [["body", document.body], ...[...document.querySelectorAll("[data-desktop-bar]")].map((el) => [el.dataset.desktopBar || el.tagName.toLowerCase(), el])].map(([bar, el]) => ({
+        bar, region: bar === "body" ? region(el, "::before") : region(el),
+        right: Math.round(el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight)), clear: Math.round(area.right),
+        controls: bar === "body" ? [] : [...el.querySelectorAll("a, button, input")].map((c) => ({ what: c.getAttribute("aria-label") || c.textContent.trim().slice(0, 20) || c.tagName, region: region(c) })),
+      }));
+    })()`);
+    const check = (seen: Awaited<ReturnType<typeof bars>>, expected: string[]) => {
+      assert.deepEqual(seen.map((row) => row.bar), expected);
+      for (const row of seen) {
+        assert.equal(row.region, "drag", `${row.bar} drags the window`);
+        assert.ok(row.controls.every((control) => control.region === "no-drag"), `${row.bar}'s buttons: ${JSON.stringify(row.controls)}`);
+        // The main area's bars end where the caption buttons start.
+        if (row.bar === "header") assert.ok(row.right <= row.clear, `${row.bar} reaches ${row.right}, past ${row.clear}`);
+      }
+    };
+    const chat = await bars();
+    check(chat, ["body", "sidebar", "header"]);
+    await one.page(`document.querySelector('a[href="/board"]').click()`);
+    await app.until(() => one.page<boolean>(`location.pathname === "/board" && Boolean(document.querySelector("header[data-desktop-bar] h1"))`), "the Board", 30);
+    const board = await bars();
+    check(board, ["body", "sidebar", "header"]);
+    await one.page(`document.querySelector('a[href="/chat"]').click()`);
+    await app.until(() => one.page<boolean>(`location.pathname === "/chat"`), "back on New chat", 30);
+
+    // A real press through the X server: on the bar's empty middle it goes to the window, not the page; on the
+    // sidebar toggle, to the button, which folds the sidebar.
+    await one.page(`window.pressed = []; addEventListener("pointerdown", (event) => window.pressed.push(event.target.closest("button")?.dataset.slot ?? event.target.tagName), true); true`);
+    const at = await one.main<{ x: number; y: number }>(`const b = d.window().getContentBounds(); return { x: b.x, y: b.y };`);
+    const spot = await one.page<{ empty: [number, number]; toggle: [number, number] }>(`(() => {
+      const bar = document.querySelector("header[data-desktop-bar]").getBoundingClientRect();
+      const toggle = document.querySelector('header [data-slot="sidebar-trigger"]').getBoundingClientRect();
+      return { empty: [Math.round(bar.left + bar.width / 2), Math.round(bar.top + bar.height / 2)], toggle: [Math.round(toggle.left + toggle.width / 2), Math.round(toggle.top + toggle.height / 2)] };
+    })()`);
+    const press = async ([x, y]: [number, number]) => {
+      const run = spawnSync("python3", ["-I", "-c", X_PRESS, String(at.x + x), String(at.y + y)], { encoding: "utf8" });
+      assert.equal(run.status, 0, run.stderr);
+      await sleep(400);
+      return one.page<string[]>(`window.pressed.splice(0)`);
+    };
+    const folded = () => one.page<string>(`document.querySelector('[data-slot="sidebar"]').dataset.state`);
+    assert.deepEqual(await press(spot.empty), [], "the bar's middle went to the page");
+    assert.equal(await folded(), "expanded");
+    assert.deepEqual(await press(spot.toggle), ["sidebar-trigger"]);
+    await app.until(async () => (await folded()) === "collapsed", "the sidebar folded", 5);
+    assert.deepEqual(await press(spot.toggle), ["sidebar-trigger"]);
+    await app.until(async () => (await folded()) === "expanded", "the sidebar open again", 5);
+    return { chat, board };
+  });
+
+  await step("theCaptionButtonsFollowTheTheme", async () => {
+    // What the window is asked to draw, as the dashboard turns dark and light again.
+    await one.main(`globalThis.overlays = []; const w = d.window(); const set = w.setTitleBarOverlay.bind(w); w.setTitleBarOverlay = (o) => { globalThis.overlays.push(o.symbolColor); set(o); }; return true;`);
+    const theme = async (name: string | null) => {
+      await one.page(`${name ? `localStorage.setItem("perry.theme", "${name}")` : `localStorage.removeItem("perry.theme")`}; location.reload(); true`);
+      await app.until(() => one.signedIn(), "the page again", 30);
+      await app.until(() => one.page<boolean>(`Boolean(document.querySelector("header[data-desktop-bar]"))`), "its top bar", 30);
+      await sleep(800);
+    };
+    await theme("dark");
+    await xShot(one, "window-dark.png");
+    const dark = await one.main<{ symbols: string[]; background: string }>(`return { symbols: globalThis.overlays.splice(0), background: d.window().getBackgroundColor() };`);
+    await theme("light");
+    await xShot(one, "window-light.png");
+    const light = await one.main<{ symbols: string[]; background: string }>(`return { symbols: globalThis.overlays.splice(0), background: d.window().getBackgroundColor() };`);
+    await theme(null);
+    assert.equal(dark.symbols.at(-1), "#f2f2f4");
+    assert.equal(dark.background.toLowerCase(), "#0c0c0e");
+    assert.equal(light.symbols.at(-1), "#1d1d1f");
+    assert.equal(light.background.toLowerCase(), "#ffffff");
+    return { dark, light };
+  });
+
+  await step("macOSMakesRoomForTheTrafficLights", async () => {
+    // Drawn here on a window without a frame, marked as the preload marks it on a Mac: the top bars clear of
+    // the traffic lights (16 to 70 points), none of that in full screen, and the sidebar's row at the bars' height.
+    const room = await one.main<Record<string, unknown>>(`
+      const w = new electron.BrowserWindow({ x: 0, y: 0, width: 1100, height: 700, frame: false, webPreferences: { partition: "persist:perry-desktop" } });
+      try {
+        await w.loadURL(${JSON.stringify(`${BASE}/chat`)});
+        const page = (script) => w.webContents.executeJavaScript(script);
+        for (let i = 0; i < 100 && !(await page('Boolean(document.querySelector("header[data-desktop-bar]"))')); i++) await new Promise((done) => setTimeout(done, 200));
+        const measure = () => page(\`(() => {
+          const bar = document.querySelector('[data-desktop-bar="sidebar"]'), top = document.querySelector("header[data-desktop-bar]");
+          const name = bar.querySelector("a").getBoundingClientRect(), barBox = bar.getBoundingClientRect();
+          return { name: Math.round(name.left), nameMiddle: Math.round(name.top + name.height / 2), row: Math.round(barBox.height), topBar: Math.round(top.getBoundingClientRect().left + parseFloat(getComputedStyle(top).paddingLeft)) };
+        })()\`);
+        const shot = async (name) => (await w.webContents.capturePage()).toPNG().toString("base64");
+        await page('localStorage.setItem("perry.theme", "light"); location.reload(); true');
+        for (let i = 0; i < 100 && !(await page('Boolean(document.querySelector("header[data-desktop-bar]"))')); i++) await new Promise((done) => setTimeout(done, 200));
+        await page('document.documentElement.dataset.desktop = "mac"; true');
+        await new Promise((done) => setTimeout(done, 800));
+        const open = await measure();
+        const pictures = { light: await shot() };
+        await page('document.querySelector("header [data-slot=sidebar-trigger]").click(); true');
+        await new Promise((done) => setTimeout(done, 500));
+        const folded = await measure();
+        await page('document.documentElement.toggleAttribute("data-desktop-fullscreen", true); true');
+        await new Promise((done) => setTimeout(done, 300));
+        const fullscreen = await measure();
+        await page('document.documentElement.removeAttribute("data-desktop-fullscreen"); document.querySelector("header [data-slot=sidebar-trigger]").click(); localStorage.setItem("perry.theme", "dark"); location.reload(); true');
+        for (let i = 0; i < 100 && !(await page('Boolean(document.querySelector("header[data-desktop-bar]"))')); i++) await new Promise((done) => setTimeout(done, 200));
+        await page('document.documentElement.dataset.desktop = "mac"; localStorage.removeItem("perry.theme"); true');
+        await new Promise((done) => setTimeout(done, 800));
+        pictures.dark = await shot();
+        return { open, folded, fullscreen, pictures };
+      } finally { w.destroy(); }`);
+    const pictures = room.pictures as { light: string; dark: string };
+    writeFileSync(join(outDir, "mac-layout-light.png"), Buffer.from(pictures.light, "base64"));
+    writeFileSync(join(outDir, "mac-layout-dark.png"), Buffer.from(pictures.dark, "base64"));
+    const { open, folded, fullscreen } = room as Record<"open" | "folded" | "fullscreen", { name: number; nameMiddle: number; row: number; topBar: number }>;
+    assert.ok(open.name >= 72, `the name starts at ${open.name}, under the traffic lights`);
+    assert.equal(open.row, 48);
+    assert.equal(open.nameMiddle, 24, "the name sits level with the traffic lights");
+    // Folded to icons, the sidebar's icons start below the traffic lights and the top bar after them.
+    assert.ok(folded.nameMiddle > 48 && folded.topBar >= 72, JSON.stringify(folded));
+    assert.ok(fullscreen.topBar < 72 && fullscreen.nameMiddle < 48, JSON.stringify(fullscreen));
+    return { open, folded, fullscreen };
+  });
+
+  await step("aBrowserSeesTheDashboardAsBefore", async () => {
+    // The same dashboard in a window without the app's preload, as in a browser: no marks, no drag, today's spacing.
+    const seen = await one.main<Record<string, string | boolean>>(`
+      const w = new electron.BrowserWindow({ width: 1100, height: 700, show: false, webPreferences: { partition: "persist:perry-desktop" } });
+      try {
+        await w.loadURL(${JSON.stringify(`${BASE}/chat`)});
+        const page = (script) => w.webContents.executeJavaScript(script);
+        for (let i = 0; i < 100 && !(await page('Boolean(document.querySelector("header[data-desktop-bar]"))')); i++) await new Promise((done) => setTimeout(done, 200));
+        return await page(\`(() => {
+          const top = getComputedStyle(document.querySelector("header[data-desktop-bar]")), side = getComputedStyle(document.querySelector('[data-desktop-bar="sidebar"]'));
+          return { marked: document.documentElement.hasAttribute("data-desktop"), strip: getComputedStyle(document.body, "::before").content,
+            topBar: top.padding, topBarRegion: top.getPropertyValue("-webkit-app-region"), sidebar: side.padding, sidebarRegion: side.getPropertyValue("-webkit-app-region") };
+        })()\`);
+      } finally { w.destroy(); }`);
+    assert.deepEqual(seen, { marked: false, strip: "none", topBar: "0px 12px", topBarRegion: "none", sidebar: "8px 8px 0px", sidebarRegion: "none" });
+    return seen;
+  });
+
+  await step("anOlderPerryKeepsTheTitleBar", async () => {
+    // An older Perry says nothing of the frame in /api/version: the window is made again with its title bar,
+    // its page unmarked; once it says so again, without. Each is remembered, so the next window is made right.
+    const made = () => one.main<number>(`return globalThis.windowsMade;`);
+    await one.main(`globalThis.windowsMade = 0; electron.app.on("browser-window-created", () => globalThis.windowsMade++);
+      globalThis.realNetFetch = electron.net.fetch;
+      electron.net.fetch = async (url, options) => {
+        const answer = await globalThis.realNetFetch.call(electron.net, url, options);
+        if (!globalThis.olderPerry || !String(url).endsWith("/api/version")) return answer;
+        const { desktopFrame, ...body } = await answer.json();
+        return new Response(JSON.stringify(body), { status: answer.status, headers: { "content-type": "application/json" } });
+      };
+      return true;`);
+    const framed = () => one.page<{ desktop: string | null; overlay: boolean }>(`({ desktop: document.documentElement.dataset.desktop ?? null, overlay: navigator.windowControlsOverlay.visible })`);
+    try {
+      await one.main(`globalThis.olderPerry = true; globalThis.perryDesktop.reload(); return true;`);
+      await app.until(async () => (await made()) === 1 && await one.signedIn(), "the window made again", 30);
+      await app.until(async () => (await one.state())?.visible === true, "shown", 15);
+      assert.deepEqual(await framed(), { desktop: null, overlay: false });
+      assert.equal(JSON.parse(readFileSync(join(app.home, "desktop.json"), "utf8")).ownFrame, false);
+      await xShot(one, "older-perry.png");
+      // Closed and opened again: made with its title bar straight away.
+      await one.close();
+      await app.until(async () => (await one.state()) === null, "closed", 10);
+      await one.click("Open Perry");
+      await app.until(() => one.signedIn(), "open again", 30);
+      assert.equal(await made(), 2);
+      assert.deepEqual(await framed(), { desktop: null, overlay: false });
+    } finally {
+      await one.main(`globalThis.olderPerry = false; electron.net.fetch = globalThis.realNetFetch; return true;`);
+    }
+    await one.main(`globalThis.perryDesktop.reload(); return true;`);
+    await app.until(async () => (await made()) === 3 && await one.signedIn(), "the window made again without one", 30);
+    assert.deepEqual(await framed(), { desktop: "linux", overlay: true });
+    assert.equal(JSON.parse(readFileSync(join(app.home, "desktop.json"), "utf8")).ownFrame, true);
   });
 
   await step("trayHasItsItemsAndTheCount", async () => {
@@ -370,7 +594,7 @@ try {
   });
 
   await step("openingAndClosingPilesNothingUp", async () => {
-    const count = () => one.main<Record<string, number>>(`return { displayRemoved: electron.screen.listenerCount("display-removed"), activate: electron.app.listenerCount("activate"), windows: electron.BrowserWindow.getAllWindows().length };`);
+    const count = () => one.main<Record<string, number>>(`return { displayRemoved: electron.screen.listenerCount("display-removed"), activate: electron.app.listenerCount("activate"), look: electron.ipcMain.listenerCount("desktop:look"), windows: electron.BrowserWindow.getAllWindows().length };`);
     await one.close();
     await app.until(async () => (await one.state()) === null, "closed", 10);
     const before = await count();
@@ -543,6 +767,10 @@ try {
     await app.until(async () => Boolean((await one.state())?.visible), "a window although started hidden", 30);
     assert.equal(await one.main<boolean>(`return d.hasTray();`), false);
     assert.equal(await one.main<boolean>(`return Boolean(d.tray());`), false);
+    // Its menu is in a title bar, which the window keeps for a dashboard that makes room for none.
+    await app.until(() => one.signedIn(), "signed in", 60);
+    assert.equal(await one.main<boolean>(`return d.window().isMenuBarVisible();`), true);
+    assert.deepEqual(await one.page(`[document.documentElement.dataset.desktop ?? null, navigator.windowControlsOverlay.visible]`), [null, false]);
     await one.close();
     await one.gone();
     desktop = null;

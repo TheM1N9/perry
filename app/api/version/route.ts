@@ -13,6 +13,12 @@ import { backend } from "@/server/live";
  * no addresses.
  */
 const API_VERSION = 1;
+/**
+ * The dashboard makes room for the desktop app's window buttons and marks where it is dragged from, once the app
+ * marks it (`html[data-desktop]` in app/globals.css): the app then draws no title bar (pet/desktop/window.js). An
+ * older Perry says nothing, and keeps the app's title bar.
+ */
+const DESKTOP_FRAME = 1;
 
 /** The commit this server started on, read once: an update restarts it. */
 let commit: Promise<string | null> | null = null;
@@ -21,7 +27,7 @@ const commitOf = () => commit ??= git(process.cwd(), ["rev-parse", "HEAD"], 5_00
 export async function GET() {
   backend(); // Opens the database, whose computer id the server id comes from.
   return Response.json(
-    { apiVersion: API_VERSION, perryVersion: packageJson.version, commit: await commitOf(), serverId: serverId(), name: hostname(), now: Date.now() },
+    { apiVersion: API_VERSION, desktopFrame: DESKTOP_FRAME, perryVersion: packageJson.version, commit: await commitOf(), serverId: serverId(), name: hostname(), now: Date.now() },
     { headers: { "cache-control": "no-store" } },
   );
 }
