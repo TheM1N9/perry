@@ -17,10 +17,8 @@ process.env.PERRY_HOME = scratch;
 process.env.DASHBOARD_KEY = "synthetic-job-files-key";
 process.env.PERRY_CREDENTIAL_KEY = "38".repeat(32);
 process.env.TELEGRAM_BOT_TOKEN = "999:synthetic";
-// Memory search forks the sentence model's process (convex/lib/embed.ts), which would download the model from
-// Hugging Face: outside network, minutes on a slow runner. Here it has no model, so search goes by words.
-process.env.PERRY_EMBED_WORKER = join(scratch, "embed-worker.mjs");
-writeFileSync(process.env.PERRY_EMBED_WORKER, `process.on("message", m => process.send({ id: m.id, error: "No sentence model in this replay." }));\nprocess.on("disconnect", () => process.exit(0));\n`);
+// No sentence model, so memory search goes by words and nothing is downloaded (scripts/no-sentence-model.mjs).
+process.env.PERRY_EMBED_WORKER ??= fileURLToPath(new URL("../../scripts/no-sentence-model.mjs", import.meta.url));
 let rejectFile;
 let rejectText = false;
 const originalFetch = globalThis.fetch;
