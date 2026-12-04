@@ -1411,7 +1411,7 @@ function LiveReply({ conversationId, onContentChange, work, workFrom, ...props }
   // the page showing the runner's shorter snapshot of them in between. Only the same run's words, never a last reply's.
   const run = work?.runId;
   const [held, setHeld] = useState<{ run?: string; text: string } | null>(null);
-  if (latest && (held?.run !== run || held.text !== latest)) setHeld({ run, text: latest });
+  if (latest && (!held || held.run !== run || held.text !== latest)) setHeld({ run, text: latest });
   const stream = latest ?? (held && run !== undefined && held.run === run ? held.text : latest);
   const steps = useOptionalQuery(api.dashboard.getRunSteps, workFrom !== undefined && work && stream ? { key: dashboardKey, runIds: work.runIds } : "skip").value;
   // The runner exposes the current text both as a stream and as commentary.
