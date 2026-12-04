@@ -141,15 +141,16 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
     else if (undoing) {
       prompt = { id: `undo:${undoing}`, undoing, title: "Recording discarded", detail: "Its notes won't be written.", closable: true,
         primary: { name: "undo", label: "Undo" } };
-    } else if (ended) {
-      prompt = { id: `mistake:${ended.id}`, ended: ended.id, title: "Started by mistake?", closable: true, timeoutMs: MISTAKE_MS, timeoutAction: "keep",
-        detail: ended.words === 0 ? "Nothing was heard." : `Only ${ended.words} word${ended.words === 1 ? "" : "s"} were heard.`,
-        primary: { name: "keep", label: "Keep" }, secondary: { name: "discard", label: "Discard" } };
     } else if (failure) {
+      // Before the short-recording question: a failure says why, with Try again; that question can follow it.
       const fixing = fixButton(failure.fix);
       prompt = { id: `failed:${failure.error}`, failed: true, title: failure.ended ? "Notetaker stopped" : "Notetaker couldn't start", detail: failure.error, closable: true,
         timeoutMs: FAILED_MS, timeoutAction: "dismiss", warning: true, primary: fixing ? { ...fixing, label: "Open Settings" } : { name: "retry", label: "Try again" },
         ...(fixing ? { secondary: { name: "retry", label: "Try again" } } : {}) };
+    } else if (ended) {
+      prompt = { id: `mistake:${ended.id}`, ended: ended.id, title: "Started by mistake?", closable: true, timeoutMs: MISTAKE_MS, timeoutAction: "keep",
+        detail: ended.words === 0 ? "Nothing was heard." : `Only ${ended.words} word${ended.words === 1 ? "" : "s"} were heard.`,
+        primary: { name: "keep", label: "Keep" }, secondary: { name: "discard", label: "Discard" } };
     } else if (ready && !config?.paused) {
       prompt = { id: `ready:${ready.id}`, meeting: ready.id, title: "Your notes are ready", detail: ready.title, closable: true,
         timeoutMs: READY_MS, timeoutAction: "dismiss", primary: { name: "view", label: "View notes" } };

@@ -466,6 +466,7 @@ export function listener({ here, models, call, tell, onError, level, microphone,
       if (status.mic === "live") session.micError = null;
     }
     if (typeof status.device === "string") session.micDevice = status.device;
+    if (typeof status.fallback === "boolean") session.micFallback = status.fallback;
     if (typeof status.muted === "boolean") session.micMuted = status.muted ? session.micMuted || Date.now() : 0;
     if (status.system) session.system = status.system;
     if (status.heard) session.heard = { mic: status.heard.mic, system: status.heard.system };

@@ -52,10 +52,20 @@ type Host = {
 export async function talkSteps(host: Host) {
   const { step, app, outDir, key, room, left } = host;
   const helper = spawn("python3", ["-I", join(REPO, "artifacts", "desktop-app", "keys.py")], { stdio: ["pipe", "pipe", "inherit"] });
-  const answers: Array<(line: string) => void> = [];
-  createInterface({ input: helper.stdout! }).on("line", (line) => answers.shift()?.(line));
+  const answers: Array<{ done: (line: string) => void; fail: (error: Error) => void }> = [];
+  createInterface({ input: helper.stdout! }).on("line", (line) => answers.shift()?.done(line));
+  // A helper that stops (a missing libXtst, say) fails what it was asked rather than leaving the run waiting.
+  let stopped: Error | null = null;
+  const stop = (error: Error) => { stopped ??= error; for (const answer of answers.splice(0)) answer.fail(error); };
+  helper.on("error", stop);
+  helper.on("exit", (code, signal) => stop(new Error(`keys.py stopped (${signal ?? code})`)));
   const x = async (command: string, name: string) => {
-    const answered = new Promise<string>((done) => answers.push(done));
+    if (stopped) throw stopped;
+    let timer: NodeJS.Timeout | undefined;
+    const answered = new Promise<string>((done, fail) => {
+      answers.push({ done, fail });
+      timer = setTimeout(() => fail(new Error(`keys.py did not answer ${command} ${name}`)), 10_000);
+    }).finally(() => clearTimeout(timer));
     helper.stdin!.write(`${command} ${name}\n`);
     assert.equal(await answered, "ok", `${command} ${name}`);
   };
@@ -301,13 +311,17 @@ export async function talkSteps(host: Host) {
     await press();
     await phase("listening");
     await host.stopServer();
-    await sleep(2_000);
-    await release();
-    const error = await phase("error", 120);
-    assert.match(error.text, /Perry isn't running/);
-    assert.ok(error.buttons.includes("retry"));
-    await shot("talk-retry.png");
-    await host.startServer();
+    // However the checks below end, the server is back for the steps after.
+    try {
+      await sleep(2_000);
+      await release();
+      const error = await phase("error", 120);
+      assert.match(error.text, /Perry isn't running/);
+      assert.ok(error.buttons.includes("retry"));
+      await shot("talk-retry.png");
+    } finally {
+      await host.startServer();
+    }
     await pill(`document.getElementById("retry").click(), true`);
     await phase("sent", 120);
     const messages = await userMessages(await newChat(before));

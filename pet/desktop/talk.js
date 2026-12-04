@@ -227,6 +227,8 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
     clearTimeout(stuckTimer);
     if (done) error ? done.reject(error) : done.resolve(text);
     pump();
+    // Nothing left to write down: the worker goes after a while, even if the timer ran out while it was busy.
+    if (worker && !job && !disposed) idleLater();
   }
   function heardBack(message) {
     if (!job) return;
@@ -259,6 +261,8 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
   }
   async function transcribe(session, samples) {
     const speech = await session.speech;
+    // Disposed or over while the settings were asked: nothing would ever take it from the queue.
+    if (disposed || session.over) return "";
     return await new Promise((resolve, reject) => {
       queue.push({ session, samples, speech, seq: ++counter, resolve, reject });
       pump();
@@ -323,6 +327,8 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
     reach(session);
     const target = await session.target;
     session.chatId ??= target?.id ?? await ask(session, "dashboard:createChat", { requestId: session.requestId });
+    // Ended while the chat was made (another Perry or key): what was said is not sent there.
+    if (session.over) return;
     await ask(session, "dashboard:sendChat", { id: session.chatId, text: session.said, requestId: session.requestId });
   }
 
@@ -558,7 +564,10 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
   };
   const act = (event, name) => {
     const session = from(event);
-    if (!session) return;
+    if (session) perform(session, name);
+  };
+  function perform(session, name) {
+    if (session.over) return;
     if (name === "cancel") cancel();
     else if (name === "close") end(session);
     else if (name === "send") void finish();
@@ -574,7 +583,7 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
       open(`/chat/${encodeURIComponent(session.chatId)}`);
       end(session);
     }
-  };
+  }
   const size = (event, width, height) => {
     const session = from(event);
     if (session && Number.isFinite(width) && Number.isFinite(height)) place(session, Math.round(Math.min(Math.max(width, 80), 480)), Math.round(Math.min(Math.max(height, 40), 240)));
@@ -605,7 +614,12 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
   function setHotkey(wanted) {
     if (!keys || disposed || typeof wanted !== "string" || wanted === asked) return;
     asked = wanted;
-    if (state.read().talkHotkey !== wanted) state.save({ talkHotkey: wanted });
+    // Kept for the next launch; a desktop.json that can't be written still gets the keys now.
+    try {
+      if (state.read().talkHotkey !== wanted) state.save({ talkHotkey: wanted });
+    } catch (error) {
+      reportError("Could not save the talk keys", error);
+    }
     taken = Boolean(keys.change(wanted).error);
     if (!keys.current()) FALLBACK_HOTKEYS.find((other) => keys.change(other).hotkey);
     onChange();
@@ -642,11 +656,18 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
       return [{ label: "Send what you said", click: () => void finish() }, { label: "Cancel talking", click: cancel }];
     }
     if (current?.phase === "transcribing" || current?.phase === "sending") return [{ label: "Talk to Perry: sending…", enabled: false }];
+    // The pill takes no focus, so what it offers after a failure is here too, for the keyboard.
+    const session = current;
+    const recover = session?.phase === "error" ? [
+      ...(session.buttons.includes("retry") ? [{ label: "Try sending again", click: () => perform(session, "retry") }] : []),
+      ...(session.buttons.includes("copy") ? [{ label: "Copy what you said", click: () => perform(session, "copy") }] : []),
+    ] : [];
     const on = keys?.current();
     const why = trouble();
     return [
       { label: `Talk to Perry${on ? ` (${keys.hold() ? "tap" : "hold"} ${keysName(on)})` : ""}`, enabled: connection().mode !== "unpaired", click },
       ...(why ? [{ label: why, enabled: false }] : []),
+      ...recover,
     ];
   }
 
@@ -680,7 +701,8 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
     dispose,
     /** Another Perry or key: what was being said was for the one before. */
     reset: () => {
-      cancel();
+      // Unlike Esc, also one on its way: what it has not yet asked of the old Perry is not asked.
+      if (current) end(current);
       if (spare && !spare.win.isDestroyed()) spare.win.destroy();
       spare = null;
       prepare();

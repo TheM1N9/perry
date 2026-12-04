@@ -13,7 +13,8 @@
   body { font: 13px/1.35 system-ui, sans-serif; color: var(--foreground); }
   #pill { box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: max-content; max-width: 464px; min-height: 44px; margin: 8px; padding: 6px 8px; background: var(--popover); border: 1px solid var(--border); border-radius: 22px; box-shadow: 0 6px 18px -6px rgb(0 0 0 / .55); }
   #words { display: grid; min-width: 0; padding: 0 4px; }
-  #title { font-weight: 600; max-width: 300px; overflow-wrap: anywhere; }
+  /* Five lines at most, so a long error never pushes its buttons out of the 240px window; the rest is in its tooltip. */
+  #title { font-weight: 600; max-width: 300px; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
   #pill.error #words { min-width: 200px; }
   #detail { color: var(--muted); max-width: 240px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   #wave { display: flex; align-items: center; gap: 2px; height: 28px; }
@@ -75,6 +76,7 @@
     }[phase] ?? [state.text, state.detail];
     el("pill").className = [phase, state.silent ? "silent" : "", state.nudged ? "nudged" : ""].join(" ");
     el("title").textContent = title;
+    el("title").title = title;
     el("title").hidden = !title;
     el("detail").textContent = detail;
     el("detail").hidden = !detail;

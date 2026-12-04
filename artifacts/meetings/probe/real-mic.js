@@ -31,14 +31,21 @@ export function realMicrophone({ dir, wav }) {
   const timer = setInterval(() => {
     if (fd === null) return;
     let chunk = silence;
+    let speech = 0;
     if (pending.length) {
       chunk = pending[0].subarray(0, bytesPerTick);
-      pending[0] = pending[0].subarray(chunk.length);
-      if (!pending[0].length) pending.shift();
+      speech = chunk.length;
       if (chunk.length < bytesPerTick) chunk = Buffer.concat([chunk, silence.subarray(chunk.length)]);
     }
-    try { written += writeSync(fd, chunk); }
+    // Speech leaves the queue only once the pipe has taken it; what it refused goes again on the next tick.
+    let wrote = 0;
+    try { wrote = writeSync(fd, chunk); }
     catch (error) { if (error.code === "EAGAIN") dropped += chunk.length; else throw error; }
+    written += wrote;
+    if (speech) {
+      pending[0] = pending[0].subarray(Math.min(wrote, speech));
+      if (!pending[0].length) pending.shift();
+    }
     if (!pending.length && waiters.length) { for (const resolve of waiters) resolve(); waiters = []; }
   }, tick);
   const api = {

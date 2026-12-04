@@ -98,6 +98,10 @@ export function hotkeys(send, { holdMs = HOLD_MS, tap = "listen", fakeName = "pe
   let pressedAt = 0;
   /** Whether the press that started listening is still down: its key coming up, after a hold, sends. */
   let holding = false;
+  /** That press's key, by the hook's name: new keys from Settings mid-hold apply to the next press, not this release. */
+  let holdKey = null;
+  /** Whether this one has Esc: with two of these and one Esc, only the one that got it gives it back. */
+  let ownsEscape = false;
   /** Why holding does not work, or null (hold() above); the hook's names for keys, once it runs; the hotkey's last key, by that name. */
   let hold = null;
   let names = null;
@@ -114,6 +118,10 @@ export function hotkeys(send, { holdMs = HOLD_MS, tap = "listen", fakeName = "pe
   const escape = fake
     ? { on: (cancel) => { fake.controls.escape = cancel; }, off: () => { fake.controls.escape = () => {}; } }
     : { on: (cancel) => globalShortcut.register("Escape", cancel), off: () => globalShortcut.unregister("Escape") };
+  const releaseEscape = () => {
+    if (ownsEscape) escape.off();
+    ownsEscape = false;
+  };
 
   const cancel = () => { if (listening) finish("cancel"); };
   const finish = (type) => {
@@ -122,15 +130,16 @@ export function hotkeys(send, { holdMs = HOLD_MS, tap = "listen", fakeName = "pe
     // A press still waiting to be heard would start listening again after this.
     clearTimeout(waiting);
     waiting = null;
-    escape.off();
+    releaseEscape();
     send(type);
   };
   const begin = (held) => {
     listening = true;
     pressedAt = Date.now();
     holding = held;
-    // Esc is Perry's while he listens, and everyone's again after.
-    escape.on(cancel);
+    holdKey = key;
+    // Esc is Perry's while he listens, and everyone's again after; the other one may already have it.
+    if (!ownsEscape) ownsEscape = escape.on(cancel) !== false;
     send("start");
   };
   /** One press of the hotkey: it starts listening, or, listening, sends. */
@@ -165,8 +174,10 @@ export function hotkeys(send, { holdMs = HOLD_MS, tap = "listen", fakeName = "pe
     }
   };
   const keyUp = (event) => {
-    if (key === null || event.keycode !== key) return;
-    if (stroke) Object.assign(stroke, { down: false, upAt: Date.now() });
+    // The hold's own key coming up ends it, also when Settings changed the keys during it.
+    const ownRelease = holding && holdKey !== null && event.keycode === holdKey;
+    if (!ownRelease && (key === null || event.keycode !== key)) return;
+    if (stroke && event.keycode === key) Object.assign(stroke, { down: false, upAt: Date.now() });
     if (!holding) return;
     holding = false;
     if (!listening) return;
@@ -180,6 +191,11 @@ export function hotkeys(send, { holdMs = HOLD_MS, tap = "listen", fakeName = "pe
     // Heard going down a moment ago, the usual order; already used, it is the key repeating.
     if (stroke?.down && now - stroke.heardAt < HEAR_MS) {
       if (!stroke.used) use();
+      return;
+    }
+    // Heard going down and already up before the shortcut came: where a tap cancels, that press starts nothing.
+    if (tap === "cancel" && stroke && !stroke.down && !stroke.used && now - stroke.upAt < HEAR_MS) {
+      stroke.used = true;
       return;
     }
     if (waiting) return;
@@ -241,8 +257,8 @@ export function hotkeys(send, { holdMs = HOLD_MS, tap = "listen", fakeName = "pe
     return { hotkey };
   };
   const done = () => {
-    // Only the one listening gives Esc back: there are two of these (the pet's, and hold-to-talk's), and one Esc.
-    if (listening) escape.off();
+    // Only the one that got Esc gives it back: there are two of these (the pet's, and hold-to-talk's), and one Esc.
+    releaseEscape();
     listening = false;
     holding = false;
     clearTimeout(waiting);

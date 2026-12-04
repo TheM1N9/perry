@@ -176,8 +176,14 @@
     }
     const node = context.createMediaStreamSource(stream);
     node.connect(mixer, 0, 0);
+    const label = await defaultLabel();
+    // Read after that wait: another open may have finished meanwhile, and its source is the one this replaces.
     const previous = mic;
-    mic = { stream, node, track, device: nameOf(track), chosen: Boolean(deviceId), defaultLabel: await defaultLabel() };
+    if (stopped) {
+      drop({ stream, node, track });
+      throw new DOMException("Listening stopped.", "AbortError");
+    }
+    mic = { stream, node, track, device: nameOf(track), chosen: Boolean(deviceId), defaultLabel: label };
     // The old one goes only once the new one is feeding the mixer, so a switch loses as little as it can.
     if (previous) drop(previous);
     track.addEventListener("ended", onMicEnded);
@@ -199,7 +205,7 @@
     return (await microphones()).find((device) => device.deviceId === "default")?.label ?? "";
   }
 
-  const micStatus = () => mic ? { mic: mic.track.readyState === "live" ? "live" : "ended", device: mic.device, muted: mic.track.muted } : { mic: "off" };
+  const micStatus = () => mic ? { mic: mic.track.readyState === "live" ? "live" : "ended", device: mic.device, muted: mic.track.muted, fallback: Boolean(preferred) && !mic.chosen } : { mic: "off" };
   function reportMic() { if (!stopped) bridge.status(micStatus()); }
 
   /** The microphone went (unplugged, or the system took it back): open one again, the chosen one or the default. */
@@ -253,9 +259,13 @@
   /** What the computer plays. The picture Chromium insists on comes with it, and goes at once. */
   const openSystem = async () => {
     let timer = 0;
+    let late = false;
+    const capture = navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+    // One that arrives after the timeout is stopped, as nothing else would ever hold it.
+    capture.then((stream) => { if (late) for (const track of stream.getTracks()) track.stop(); }, () => { /* The race below reports it. */ });
     const stream = await Promise.race([
-      navigator.mediaDevices.getDisplayMedia({ video: true, audio: true }),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new DOMException("The computer's sound didn't start in time.", "TimeoutError")), SYSTEM_TIMEOUT_MS); }),
+      capture,
+      new Promise((_, reject) => { timer = setTimeout(() => { late = true; reject(new DOMException("The computer's sound didn't start in time.", "TimeoutError")); }, SYSTEM_TIMEOUT_MS); }),
     ]).finally(() => clearTimeout(timer));
     for (const track of stream.getVideoTracks()) {
       track.stop();
