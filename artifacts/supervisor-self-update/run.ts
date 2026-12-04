@@ -34,9 +34,11 @@ if (!lan) throw new Error("No network address besides loopback, so there is noth
 const world = mkdtempSync(join(process.env.PERRY_E2E_DIR ?? tmpdir(), "perry-supervisor-update-"));
 const [origin, checkout, author, bin, acp, home] = ["origin.git", "perry", "author", "bin", "acp", "home"].map((dir) => join(world, dir));
 for (const dir of [bin, acp, home, join(home, ".codex"), join(home, ".claude")]) mkdirSync(dir, { recursive: true });
-git(world, "init", "--quiet", "--bare", origin);
+// However this ends, setup failing too, nothing of it is left.
+process.on("exit", () => rmSync(world, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }));
+git(world, "init", "--quiet", "--bare", "--initial-branch=main", origin);
 git(REPO, "push", "--quiet", origin, `${OLD}:refs/heads/main`);
-git(world, "clone", "--quiet", origin, checkout);
+git(world, "clone", "--quiet", "--branch", "main", origin, checkout);
 git(checkout, "config", "user.email", "e2e@example.com");
 git(checkout, "config", "user.name", "e2e");
 const script = (file: string, body: string) => { writeFileSync(file, body); chmodSync(file, 0o755); };
@@ -219,7 +221,7 @@ try {
   // --- 2. An up-to-date supervisor, updated to a commit that changes it ----------------------------------------------
   let marked = "";
   await step("an update that changes perry run waits for the reply in flight, then replaces the supervisor", async () => {
-    git(world, "clone", "--quiet", origin, author);
+    git(world, "clone", "--quiet", "--branch", "main", origin, author);
     git(author, "config", "user.email", "e2e@example.com");
     git(author, "config", "user.name", "e2e");
     const file = join(author, "scripts", "perry.ts");
