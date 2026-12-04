@@ -76,7 +76,7 @@ const DEVICE_DENIED: ReadonlySet<string> = new Set([
   "engines:requestAuth",
   "whatsapp:startLinking", "whatsapp:unlink", "whatsapp:newPairingCode",
   // Updates: Perry's own and the engines'.
-  "updates:update", "updates:download", "updates:check", "updates:setAuto", "engineUpdates:request",
+  "updates:update", "updates:download", "updates:check", "updates:setAuto", "engineUpdates:request", "engineUpdates:install",
   // Who can reach Perry: opening it to the network, or to the tailnet over Tailscale (convex/network.ts).
   "network:setAccess", "network:setRemote",
   // Admin: who owns Perry on Telegram, and handing it to another chat.
@@ -84,7 +84,9 @@ const DEVICE_DENIED: ReadonlySet<string> = new Set([
 ]);
 
 /** Functions that ask which device is calling: a device's calls name it, and no other. */
-const WHICH_DEVICE = (path: string) => PET_CALLS[path] === "which pet" || path === "devices:list" || path === "pet:openRequest" || path === "approvals:decide" || path.startsWith("push:");
+const WHICH_DEVICE = (path: string) => PET_CALLS[path] === "which pet" || path === "devices:list" || path === "pet:openRequest" || path === "approvals:decide" || path.startsWith("push:")
+  // Settled by the owner on which app (settle.ts, settledBy).
+  || path === "settle:settleChat" || path === "settle:unsettleChat";
 
 /** Refused: the server answers 403 with this as the reason. */
 export class Refused extends Error { override name = "Refused"; }

@@ -572,6 +572,30 @@ const read_chat_attachment = createTool({
   execute: async (ctx, input): Promise<{ fileName: string; contentType: string; base64: string; nextOffset?: number }> => await ctx.runAction(internal.history.attachment, { ...input, ...(ctx.conversationId ? { from: ctx.conversationId } : {}) }),
 });
 
+// --- Settling chats (settle.ts) -------------------------------------------
+
+const settle_chat = createTool({
+  description:
+    "Settle a chat: it folds under Settled in the owner's chat lists because its work is done, and any new message brings it back. " +
+    "Settle this chat when the owner's request is done and nothing is pending (no open question for them, no approval waiting, no work still running); " +
+    "omit chatId for this chat, which settles once this reply ends. Another chat's id (from search_chats) works only from the owner's own chat with you, " +
+    "within the same project, and only when nothing is open there. A settled chat may be deleted for good after the days the owner set in Settings, so do not settle one they still need.",
+  inputSchema: z.object({ chatId: z.string().min(1).optional().describe("Another chat's id; leave it out for this chat.") }),
+  execute: async (ctx, input): Promise<unknown> => {
+    if (!ctx.turnId || ctx.fromJob) return { refused: true, error: "Settling is available only in an active chat." };
+    return await ctx.runMutation(internal.settle.fromAgent, { turnId: ctx.turnId, action: "settle", ...(input.chatId ? { chatId: input.chatId } : {}) });
+  },
+});
+
+const unsettle_chat = createTool({
+  description: "Bring a settled chat back into the owner's open chats. Omit chatId for this chat; another chat's id works within the same reach as settle_chat.",
+  inputSchema: z.object({ chatId: z.string().min(1).optional().describe("Another chat's id; leave it out for this chat.") }),
+  execute: async (ctx, input): Promise<unknown> => {
+    if (!ctx.turnId) return { refused: true, error: "Unsettling is available only in an active chat." };
+    return await ctx.runMutation(internal.settle.fromAgent, { turnId: ctx.turnId, action: "unsettle", ...(input.chatId ? { chatId: input.chatId } : {}) });
+  },
+});
+
 // --- Scheduled jobs ------------------------------------------------------
 
 const schedule = z.string().min(9).describe("For repeating work: a cron expression in the owner's timezone, minute hour day-of-month month day-of-week, e.g. '0 8 * * 1-5' for 8am on weekdays.");
@@ -2027,6 +2051,8 @@ export const ALL_TOOLS = {
   search_chats,
   read_chat,
   read_chat_attachment,
+  settle_chat,
+  unsettle_chat,
   create_job,
   list_engines,
   find_triggers,

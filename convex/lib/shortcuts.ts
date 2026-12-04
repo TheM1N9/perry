@@ -51,6 +51,13 @@ export const SHORTCUTS = {
     default: "CommandOrControl+Shift+O",
     global: false,
   },
+  // T3 Code's thread.settle key: settle the open chat and go to the next one, or bring a settled one back.
+  settle: {
+    label: "Settle chat",
+    description: "Settle the open chat and go to the next, or unsettle a settled one.",
+    default: "CommandOrControl+Shift+S",
+    global: false,
+  },
   // T3 Code's panel keys, less the ones a browser keeps for itself (⌘T, ⌘W, ⌘⇧B).
   chatPanel: {
     label: "Chat panel",
