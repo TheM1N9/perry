@@ -5,7 +5,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { networkInterfaces, tmpdir } from "node:os";
+import { networkInterfaces } from "node:os";
 import { join, resolve } from "node:path";
 import { openChat } from "../browser";
 import { FAKE_AGENT, perry, REPO, sleep } from "../engine-acp/harness";
@@ -31,7 +31,11 @@ if (!lan) throw new Error("No network address besides loopback, so there is noth
 
 // --- A remote, a checkout of it on the commit before this one, and Perry's world --------------------------------------
 
-const world = mkdtempSync(join(process.env.PERRY_E2E_DIR ?? tmpdir(), "perry-supervisor-update-"));
+// On this checkout's disk, beside its node_modules: pnpm links packages from the same store, built ones included,
+// and three dashboard builds stay off a RAM-backed /tmp.
+const worldDir = process.env.PERRY_E2E_WORLD ?? join(REPO, "node_modules", ".cache");
+mkdirSync(worldDir, { recursive: true });
+const world = mkdtempSync(join(worldDir, "perry-supervisor-update-"));
 const [origin, checkout, author, bin, acp, home] = ["origin.git", "perry", "author", "bin", "acp", "home"].map((dir) => join(world, dir));
 for (const dir of [bin, acp, home, join(home, ".codex"), join(home, ".claude")]) mkdirSync(dir, { recursive: true });
 // However this ends, setup failing too, nothing of it is left.
@@ -129,8 +133,9 @@ const step = async (name: string, body: () => Promise<unknown>) => {
   }
 };
 
-let browser: Awaited<ReturnType<typeof openChat>> | null = null;
-let desktop: Awaited<ReturnType<ReturnType<typeof import("../desktop-app/room").desktopApps>["launch"]>> | null = null;
+// Set inside the steps, read in `finally`: typed wide, so TypeScript doesn't narrow them to their first value.
+let browser = null as Awaited<ReturnType<typeof openChat>> | null;
+let desktop = null as Awaited<ReturnType<ReturnType<typeof import("../desktop-app/room").desktopApps>["launch"]>> | null;
 const ENV_IN_REPO = join(REPO, ".env.local");
 const MARK = "# written by artifacts/supervisor-self-update/run.ts, deleted when it ends";
 let wroteRepoEnv = false;
