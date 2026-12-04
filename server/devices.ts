@@ -1,11 +1,12 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { resolve, sep } from "node:path";
 import type { Doc } from "../convex/_generated/dataModel";
 import { AuthenticationError } from "../convex/lib/auth";
-import { DEVICE_KEY_PREFIX, hashOf, PET_KEY_PREFIX } from "../convex/lib/devices";
+import { DEVICE_KEY_PREFIX, PET_KEY_PREFIX } from "../convex/lib/devices";
 import { DEVICE_REFUSAL, DEVICE_REMOVED } from "../lib/session-key";
 import { PATHS } from "../runner/home";
 import { backend } from "./live";
+import type { Runtime } from "./runtime";
 import { DEVICE_SESSION_PREFIX, deviceOfSession } from "./session";
 
 /**
@@ -76,7 +77,7 @@ const DEVICE_DENIED: ReadonlySet<string> = new Set([
   "engines:requestAuth",
   "whatsapp:startLinking", "whatsapp:unlink", "whatsapp:newPairingCode",
   // Updates: Perry's own and the engines'.
-  "updates:update", "updates:download", "updates:check", "updates:setAuto", "engineUpdates:request",
+  "updates:update", "updates:download", "updates:check", "updates:setAuto", "engineUpdates:request", "engineUpdates:install",
   // Who can reach Perry: opening it to the network, or to the tailnet over Tailscale (convex/network.ts).
   "network:setAccess", "network:setRemote",
   // Admin: who owns Perry on Telegram, and handing it to another chat.
@@ -84,7 +85,9 @@ const DEVICE_DENIED: ReadonlySet<string> = new Set([
 ]);
 
 /** Functions that ask which device is calling: a device's calls name it, and no other. */
-const WHICH_DEVICE = (path: string) => PET_CALLS[path] === "which pet" || path === "devices:list" || path === "pet:openRequest" || path === "approvals:decide" || path.startsWith("push:");
+const WHICH_DEVICE = (path: string) => PET_CALLS[path] === "which pet" || path === "devices:list" || path === "pet:openRequest" || path === "approvals:decide" || path === "questions:answer" || path.startsWith("push:")
+  // Settled by the owner on which app (settle.ts, settledBy).
+  || path === "settle:settleChat" || path === "settle:unsettleChat";
 
 /** Refused: the server answers 403 with this as the reason. */
 export class Refused extends Error { override name = "Refused"; }
@@ -96,6 +99,40 @@ function isDashboardKey(key: string): boolean {
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
 }
+
+/**
+ * The devices keys were last found to name, so a burst of calls from one phone looks its key up once rather than
+ * queueing a database turn per call behind every query. Any write to petDevices (pairing, removing, a check-in)
+ * empties it in the same turn as the commit, so a removed device is refused from its very next call. Kept on the
+ * runtime (one per backend, whichever bundled copy of this file asks) and capped.
+ */
+const KEYS = Symbol.for("perry.deviceKeys");
+const KEY_CACHE = 256;
+type Found = Doc<"petDevices"> | null;
+
+function keyCache(runtime: Runtime): Map<string, Found> {
+  const holder = runtime as unknown as { [KEYS]?: Map<string, Found> };
+  if (holder[KEYS]) return holder[KEYS];
+  const cache = new Map<string, Found>();
+  runtime.events.on("change", (tables: string[]) => { if (tables.includes("petDevices")) cache.clear(); });
+  return holder[KEYS] = cache;
+}
+
+async function lookUp(runtime: Runtime, cacheKey: string, find: () => Found | Promise<Found>): Promise<Found> {
+  const cache = keyCache(runtime);
+  if (cache.has(cacheKey)) return cache.get(cacheKey)!;
+  // Read and kept in the database's own turn, so no write to petDevices can fall between the two.
+  const found = await runtime.exclusive(async () => {
+    const device = await find();
+    if (cache.size >= KEY_CACHE) cache.delete(cache.keys().next().value!);
+    cache.set(cacheKey, device);
+    return device;
+  });
+  return found;
+}
+
+/** The SHA-256 a device key is stored by (convex/lib/devices.ts hashOf, the same hex), without an async crypto.subtle call. */
+const keyHashOf = (key: string) => createHash("sha256").update(key).digest("hex");
 
 /**
  * The paired device a key belongs to: a pet's or an app's own key, or a device
@@ -110,12 +147,14 @@ export async function authorizeDeviceKey(key: string): Promise<Doc<"petDevices">
   if (key.startsWith(DEVICE_SESSION_PREFIX)) {
     const id = deviceOfSession(key);
     if (!id) return undefined;
-    const device = await runtime.exclusive(() => runtime.store.get(id));
-    return device && runtime.store.tableOf(id) === "petDevices" ? device as Doc<"petDevices"> : null;
+    return await lookUp(runtime, `id:${id}`, () => {
+      const device = runtime.store.get(id);
+      return device && runtime.store.tableOf(id) === "petDevices" ? device as Doc<"petDevices"> : null;
+    });
   }
   if (!key.startsWith(PET_KEY_PREFIX) && !key.startsWith(DEVICE_KEY_PREFIX)) return undefined;
-  const keyHash = await hashOf(key);
-  return await runtime.exclusive(() => runtime.store.query("petDevices").withIndex("by_key_hash", (q) => q.eq("keyHash", keyHash)).first()) as Doc<"petDevices"> | null;
+  const keyHash = keyHashOf(key);
+  return await lookUp(runtime, `key:${keyHash}`, () => runtime.store.query("petDevices").withIndex("by_key_hash", (q) => q.eq("keyHash", keyHash)).first() as Promise<Found>);
 }
 
 /**

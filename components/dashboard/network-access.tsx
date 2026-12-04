@@ -12,6 +12,7 @@ import { useSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
+import { CommandLine } from "./common";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
@@ -21,7 +22,7 @@ const RESTART_POLL_MS = 1500;
 /** A restart not picked up after this: `perry run` is older than this page, and is restarted from the desktop app instead. */
 const RESTART_STUCK_MS = 20_000;
 
-type Problem = { problem: string; fix?: string; detail?: string };
+type Problem = { problem: string; fix?: string; detail?: string; command?: string };
 
 /**
  * Who can reach Perry, in place of .env.local and commands (convex/network.ts):
@@ -194,6 +195,13 @@ function RemoteAccess() {
           <div className="grid gap-1">
             <p>{problem.problem}</p>
             {problem.fix && <p className="text-muted-foreground">{problem.fix}</p>}
+            {problem.command && (
+              <div className="mt-1 grid max-w-md gap-2">
+                <CommandLine>{problem.command}</CommandLine>
+                {/* Done there, it is asked again here: the same Set up, which now goes through. */}
+                <Button size="sm" className="justify-self-start" disabled={busy} onClick={() => void turn(true)} data-remote-recheck>{busy && <Spinner />}I&apos;ve done it</Button>
+              </div>
+            )}
             {problem.detail && <pre className="max-h-32 overflow-auto whitespace-pre-wrap text-xs text-muted-foreground">{problem.detail}</pre>}
           </div>
         </div>

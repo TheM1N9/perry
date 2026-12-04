@@ -222,6 +222,13 @@ export default defineSchema({
     /** When the owner last asked from the Usage page for every plan's limits to be read again (usage.requestRefresh). */
     usageRefreshAt: v.optional(v.number()),
     /**
+     * Settled chats (settle.ts): after how many idle days a chat settles by itself (unset: 7, T3 Code's default; null: never),
+     * after how many days settled it is deleted for good (unset or null: never), and what the last clean-up deleted.
+     */
+    autoSettleDays: v.optional(v.union(v.number(), v.null())),
+    deleteSettledDays: v.optional(v.union(v.number(), v.null())),
+    settledCleanup: v.optional(v.object({ at: v.number(), chats: v.number(), bytes: v.number() })),
+    /**
      * "undone" once the owner moved memories back out of pages (pages.undoMigration, `perry brain move-back`):
      * Perry then no longer moves them in when it starts, until `perry brain move-in`.
      */
@@ -564,6 +571,8 @@ export default defineSchema({
     appVersion: v.optional(v.string()),
     /** The app's own id for this install: pairing again with the same one replaces this row instead of adding another. */
     installId: v.optional(v.string()),
+    /** The pairing's request id with its code, hashed: the same pairing asked again (its answer lost) gets a key, not "code used" (devices.ts). */
+    pairRequest: v.optional(v.string()),
     keyHash: v.string(),
     pairedAt: v.number(),
     /** When it last called in (devices:checkIn), for the list in Settings. */
@@ -804,6 +813,8 @@ export default defineSchema({
     requestedAt: v.number(),
     startedAt: v.optional(v.number()),
     finishedAt: v.optional(v.number()),
+    /** Installing a CLI that isn't on that computer, into Perry's own folder for it (runner/versions.ts, installPlan). */
+    install: v.optional(v.boolean()),
   }).index("by_runner_engine", ["runnerId", "engine"]),
 
   /**
@@ -922,6 +933,8 @@ export default defineSchema({
     questions: v.array(v.object({ id: v.string(), header: v.string(), question: v.string(), options: v.array(v.object({ label: v.string(), description: v.string() })), multiple: v.optional(v.boolean()) })),
     answers: v.optional(v.record(v.string(), v.array(v.string()))),
     status: v.union(v.literal("pending"), v.literal("answered")), createdAt: v.number(),
+    /** Who answered, when it was a person in an app: where, which device and its name then (lib/idempotency.ts). */
+    answeredBy: v.optional(v.object({ by: v.string(), device: v.optional(v.id("petDevices")), name: v.optional(v.string()), at: v.number() })),
     phone: v.optional(v.object({
       channel: v.union(v.literal("telegram"), v.literal("whatsapp")), externalId: v.string(), code: v.string(),
       whatsapp: v.optional(v.array(v.object({ index: v.number(), messageIds: v.array(v.string()), sentIds: v.array(v.string()) }))),
@@ -1199,12 +1212,35 @@ export default defineSchema({
      * is saved, so without this a message vanishes on reload until then.
      */
     outbox: v.optional(v.array(v.object({ text: v.string(), at: v.number() }))),
+    /**
+     * Settled (settle.ts, after T3 Code's settled threads): done with, so the lists fold it under Settled. It counts
+     * only while nothing newer happened in the chat: a message after it (lastMessageAt past settledAt) unsettles it
+     * without anything having to clear this. `settledBy` says who: the owner (and on which device), an agent from a
+     * chat, or Perry itself after the chat sat idle.
+     */
+    settledAt: v.optional(v.number()),
+    settledBy: v.optional(v.object({
+      by: v.union(v.literal("owner"), v.literal("agent"), v.literal("auto")),
+      device: v.optional(v.id("petDevices")),
+      name: v.optional(v.string()),
+      chatId: v.optional(v.id("conversations")),
+    })),
+    /** When the owner last unsettled it by hand. */
+    unsettledAt: v.optional(v.number()),
+    /** Kept out of settling by itself after days idle, since then (T3's autoSettleDisabledAt). */
+    autoSettleOff: v.optional(v.number()),
+    /** An agent settled its own chat mid-reply: it settles when that reply ends well and nothing else waits (codex.markFinalized). */
+    settleAtTurnEnd: v.optional(v.object({ at: v.number(), chatId: v.optional(v.id("conversations")), name: v.optional(v.string()) })),
   })
     .index("by_create_request", ["createRequestId"])
     .index("by_channel_external", ["channel", "externalId"])
     .index("by_channel_last", ["channel", "lastMessageAt"])
     .index("by_project", ["projectId", "lastMessageAt"])
-    .index("by_parent", ["parentConversationId", "lastMessageAt"]),
+    .index("by_parent", ["parentConversationId", "lastMessageAt"])
+    // The pinned few, at the top of the chat list, without reading every chat (dashboard.ts, listedPage).
+    .index("by_pinned", ["pinnedAt"])
+    // Settled chats oldest first, for deleting those settled longer than the owner keeps them (settle.ts).
+    .index("by_settled", ["settledAt"]),
 
   /**
    * Files attached to a chat turn. The bytes live either in the server's file
@@ -1810,6 +1846,9 @@ export default defineSchema({
     whatsappChatId: v.optional(v.string()),
     createdAt: v.number(),
     decidedAt: v.optional(v.number()),
+    /** Which paired phone or desktop app answered, and its name then, for "Answered on Mani's iPhone" (lib/idempotency.ts). */
+    decidedDevice: v.optional(v.id("petDevices")),
+    decidedByName: v.optional(v.string()),
   }).index("by_status", ["status", "createdAt"]).index("by_connected_request", ["conversationId", "connectedAction.requestId"]),
 
   /**
@@ -1932,6 +1971,11 @@ export default defineSchema({
     unresponsiveAt: v.optional(v.number()),
     /** The reply so far, while Codex is still writing it. */
     partial: v.optional(v.string()),
+    /**
+     * When its streamed reply first had text (lib/turn-stream.ts), set once: what the chat and its activity read for
+     * "writing" instead of turnStreams, which every chunk rewrites, so a chunk refetches only the stream itself.
+     */
+    streamingAt: v.optional(v.number()),
     /** Telegram: the message that shows the reply as it streams, edited as it grows. */
     telegramMessageId: v.optional(v.number()),
     telegramEditedAt: v.optional(v.number()),

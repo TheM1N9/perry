@@ -51,7 +51,7 @@ export function within(path: string, dir: string): boolean {
 }
 
 /** Perry's own folders: a file in them is his to delete. */
-const ours = (path: string) => within(path, PATHS.uploads) || within(path, PATHS.files);
+export const ours = (path: string) => within(path, PATHS.uploads) || within(path, PATHS.files);
 
 /** The file's size on this computer, or null when it is not here. */
 function sizeHere(path: string): number | null {
@@ -637,6 +637,31 @@ export async function chatDeleted(ctx: MutationCtx, conversationId: Id<"conversa
       await ctx.db.delete(item._id);
     }
   }
+}
+
+/**
+ * A settled chat is being deleted for good to free space (settle.ts): the files only it had, that are Perry's to
+ * delete (in his storage, or in his uploads or files folder), go with it, Library rows and all. What another chat
+ * still shows, and the owner's own files elsewhere on this computer, stay in the Library as chatDeleted leaves them.
+ * Returns the files on disk for the caller to delete once this commits, and the bytes freed.
+ */
+export async function chatPurged(ctx: MutationCtx, conversationId: Id<"conversations">): Promise<{ paths: string[]; bytes: number }> {
+  const paths: string[] = [];
+  let bytes = 0;
+  for (const item of await ctx.db.query("library").withIndex("by_conversation", (q) => q.eq("conversationId", conversationId)).collect()) {
+    const elsewhere = (await attachmentsOf(ctx, item)).some((row) => row.conversationId !== conversationId && !row.removedAt);
+    const perrys = item.localPath ? ours(item.localPath) : Boolean(item.storageId);
+    if (elsewhere || !perrys) continue;
+    if (item.storageId && !(await ctx.db.query("chatAttachments").withIndex("by_storage", (q) => q.eq("storageId", item.storageId)).collect()).some((row) => row.conversationId !== conversationId)
+      && !(await ctx.db.query("library").withIndex("by_storage", (q) => q.eq("storageId", item.storageId)).collect()).some((other) => other._id !== item._id)) {
+      await ctx.storage.delete(item.storageId);
+    }
+    if (item.localPath) paths.push(item.localPath);
+    bytes += item.size;
+    await ctx.db.delete(item._id);
+  }
+  await chatDeleted(ctx, conversationId);
+  return { paths, bytes };
 }
 
 /** Whether a stored file is still shown in a chat other than this one, so deleting this chat must keep it. */

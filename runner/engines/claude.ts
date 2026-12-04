@@ -532,7 +532,7 @@ export class ClaudeEngine implements Engine {
     if (!binary) {
       return {
         kind: "claude", installed: false, signedIn: false, auth: {}, models: [],
-        message: "Install Claude Code on this computer (https://code.claude.com), then run “claude auth login” there.",
+        message: "Install Claude Code on this computer with the Install button, then sign in here.",
       };
     }
     try {

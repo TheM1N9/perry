@@ -43,7 +43,13 @@ const FAILING = 5;
 const RETRY_MS = [30_000, 2 * 60_000, 10 * 60_000];
 /** Expo's advice: ask for a receipt 15 minutes after sending. */
 const RECEIPT_MS = () => Number(process.env.PERRY_EXPO_RECEIPT_MS) || 15 * 60_000;
+/**
+ * Synced with other computers, a later step is scheduled at most this far ahead, so it stays on this computer, which
+ * has the tokens (server/runtime.ts, SHORT_SCHEDULE_MS). Alone, it is scheduled for when it is due: one wakeup for a
+ * receipt 15 minutes out, not a chain of fifteen.
+ */
 const STEP_MS = 60_000;
+const step = (ms: number) => (globalThis as { __perrySync?: { enabled(): boolean } }).__perrySync?.enabled() ? Math.min(ms, STEP_MS) : ms;
 /** Without this, a desk is idle: no input in the dashboard or at a pet's computer for this long (E48). */
 export const DESK_ACTIVE_MS = 2 * 60_000;
 
@@ -209,7 +215,7 @@ export const send = internalAction({
   handler: async (ctx, args): Promise<null> => {
     const wait = (args.notBefore ?? 0) - Date.now();
     if (wait > 0) {
-      await ctx.scheduler.runAfter(Math.min(wait, STEP_MS), internal.push.send, args);
+      await ctx.scheduler.runAfter(step(wait), internal.push.send, args);
       return null;
     }
     // Answered or seen while it waited to be tried again: say nothing.
@@ -222,13 +228,13 @@ export const send = internalAction({
       results: results.map((result, index) => ({ token: messages[index].to, result: result.status === "ok" ? "ok" as const : resultFor(result.error) })),
     });
     const tickets = results.flatMap((result, index) => result.status === "ok" && result.id ? [{ id: result.id, token: messages[index].to }] : []);
-    if (tickets.length) await ctx.scheduler.runAfter(Math.min(RECEIPT_MS(), STEP_MS), internal.push.receipts, { tickets, notBefore: Date.now() + RECEIPT_MS(), attempt: 0 });
+    if (tickets.length) await ctx.scheduler.runAfter(step(RECEIPT_MS()), internal.push.receipts, { tickets, notBefore: Date.now() + RECEIPT_MS(), attempt: 0 });
     const failed = results.find((result) => result.status !== "ok");
     if (failed) console.warn(`[perry] push: ${failed.error}`);
     const again = messages.filter((_, index) => results[index].status === "retry");
     if (again.length && args.attempt < RETRY_MS.length) {
       const delay = RETRY_MS[args.attempt];
-      await ctx.scheduler.runAfter(Math.min(delay, STEP_MS), internal.push.send, { ...args, messages: again, attempt: args.attempt + 1, notBefore: Date.now() + delay });
+      await ctx.scheduler.runAfter(step(delay), internal.push.send, { ...args, messages: again, attempt: args.attempt + 1, notBefore: Date.now() + delay });
     }
     return null;
   },
@@ -240,7 +246,7 @@ export const receipts = internalAction({
   handler: async (ctx, args): Promise<null> => {
     const wait = args.notBefore - Date.now();
     if (wait > 0) {
-      await ctx.scheduler.runAfter(Math.min(wait, STEP_MS), internal.push.receipts, args);
+      await ctx.scheduler.runAfter(step(wait), internal.push.receipts, args);
       return null;
     }
     const found = await pushReceipts(args.tickets.map((ticket) => ticket.id));
@@ -257,7 +263,7 @@ export const receipts = internalAction({
     const missing = args.tickets.filter((ticket) => !found?.[ticket.id]);
     if (missing.length && args.attempt < RETRY_MS.length) {
       const delay = Math.min(RECEIPT_MS(), RETRY_MS[args.attempt]);
-      await ctx.scheduler.runAfter(Math.min(delay, STEP_MS), internal.push.receipts, { tickets: missing, notBefore: Date.now() + delay, attempt: args.attempt + 1 });
+      await ctx.scheduler.runAfter(step(delay), internal.push.receipts, { tickets: missing, notBefore: Date.now() + delay, attempt: args.attempt + 1 });
     }
     return null;
   },

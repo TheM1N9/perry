@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { streamState } from "./lib/turn-stream";
+import { streaming } from "./lib/turn-stream";
 import { turnErrorCode, type TurnFailure, type TurnErrorCode } from "../lib/turn-errors";
 import { hide, savedValues } from "./vault";
 import { createThread, deleteMessages, deleteThread, listMessages, saveMessages, searchMessages } from "./lib/agent";
@@ -44,6 +44,7 @@ import { turnForRun } from "./lib/run-turn";
 import { pausedAt } from "./pause";
 import { chooseComputer } from "./computers";
 import { isVoiceNote, VOICE_HEARD } from "../lib/voice-note";
+import { deletesAt, isSettled, purgeChat, retention } from "./settle";
 
 /**
  * Everything the web dashboard is allowed to do.
@@ -211,6 +212,15 @@ export type ChatSummary = {
   projectId?: Id<"projects">;
   /** Perry's chat with someone else (contacts.ts), which the owner only reads; `group` when it is a group's. */
   contact?: { group: boolean };
+  /** Settled (settle.ts): when, and by whom; the lists fold it under Settled. */
+  settledAt?: number;
+  settledBy?: "owner" | "agent" | "auto";
+  /** When a settled chat is deleted for good, when the owner has Perry delete them (Settings → Chats). */
+  deletesAt?: number;
+  /** Kept from settling by itself after days idle. */
+  autoSettleOff?: boolean;
+  /** Its agent settled it; it settles when the reply ends. */
+  settling?: boolean;
 };
 
 /** A reply after the owner last looked. A job's quiet NOTHING is not one; a chat never opened only counts for jobs. */
@@ -226,14 +236,74 @@ async function listedChats(ctx: QueryCtx): Promise<Doc<"conversations">[]> {
     .withIndex("by_channel_last", (q) => q.eq("channel", channel))
     .order("desc")
     .collect()))).flat();
-  // A Riff document's editing chat belongs to its document (Riff), not to the list of chats.
-  const riffChats = new Set<Id<"conversations">>();
+  const riff = await riffChats(ctx);
+  return chats.filter((chat) => !riff.has(chat._id));
+}
+
+/** A Riff document's editing chat belongs to its document (Riff), not to the list of chats. */
+async function riffChats(ctx: QueryCtx): Promise<Set<Id<"conversations">>> {
+  const chats = new Set<Id<"conversations">>();
   // Linked chats sort ahead of notes without one in this descending index.
   for await (const note of ctx.db.query("notes").withIndex("by_live_chat").order("desc")) {
     if (note.liveChatId === undefined) break;
-    riffChats.add(note.liveChatId);
+    chats.add(note.liveChatId);
   }
-  return chats.filter((chat) => !riffChats.has(chat._id));
+  return chats;
+}
+
+/**
+ * The listed chats that come after `after` in list order (pinned first, then newest first), at most `limit`,
+ * reading about as many rows as it gives: the pinned few, then a merge of each channel's newest-first index that
+ * stops once the page is full. listChats' order, without collecting every chat. `wanted` narrows it (settled or not).
+ */
+async function listedPage(ctx: QueryCtx, after: ChatPlace | undefined, limit: number, wanted: (chat: Doc<"conversations">) => boolean = () => true): Promise<Doc<"conversations">[]> {
+  const riff = await riffChats(ctx);
+  const listed = (chat: Doc<"conversations">) => (LISTED as readonly string[]).includes(chat.channel) && !riff.has(chat._id) && wanted(chat);
+  const later = (chat: Doc<"conversations">) => !after || byPlace(placeOf(chat), after) > 0;
+  const page: Doc<"conversations">[] = [];
+  if (!after || after[0] > 0) {
+    const pinned = (await ctx.db.query("conversations").withIndex("by_pinned", (q) => q.gt("pinnedAt", 0)).order("desc").collect())
+      .filter((chat) => listed(chat) && later(chat)).sort((a, b) => byPlace(placeOf(a), placeOf(b)));
+    page.push(...pinned.slice(0, limit));
+    if (page.length >= limit) return page;
+  }
+  // Past the pinned ones the cursor's lastMessageAt bounds each index; equal times are put in list order below.
+  const from = after && after[0] === 0 ? after[1] : undefined;
+  const sources = LISTED.map((channel) => runsOf(ctx.db.query("conversations")
+    .withIndex("by_channel_last", (q) => from === undefined ? q.eq("channel", channel) : q.eq("channel", channel).lte("lastMessageAt", from))
+    .order("desc")[Symbol.asyncIterator](), (chat) => chat.pinnedAt === undefined && listed(chat) && later(chat)));
+  try {
+    const heads = await Promise.all(sources.map((source) => source.next()));
+    while (page.length < limit) {
+      let best = -1;
+      for (const [index, head] of heads.entries()) {
+        if (!head.done && (best < 0 || byPlace(placeOf(head.value), placeOf(heads[best].value as Doc<"conversations">)) < 0)) best = index;
+      }
+      if (best < 0) break;
+      page.push(heads[best].value as Doc<"conversations">);
+      heads[best] = await sources[best].next();
+    }
+  } finally {
+    // An unfinished statement holds a read snapshot open (server/db.ts, first()).
+    for (const source of sources) await source.return(undefined);
+  }
+  return page;
+}
+
+/** One channel's chats newest first, those with the same lastMessageAt put in list order (the index has them by id descending). */
+async function* runsOf(rows: AsyncIterator<Doc<"conversations">>, keep: (chat: Doc<"conversations">) => boolean): AsyncGenerator<Doc<"conversations">, void, undefined> {
+  let run: Doc<"conversations">[] = [];
+  try {
+    for (;;) {
+      const step = await rows.next();
+      if (step.done || (run.length && step.value.lastMessageAt !== run[0].lastMessageAt)) {
+        yield* run.sort((a, b) => byPlace(placeOf(a), placeOf(b)));
+        run = [];
+      }
+      if (step.done) return;
+      if (keep(step.value)) run.push(step.value);
+    }
+  } finally { await rows.return?.(); }
 }
 
 /** What the list says about each of these chats, in the order given. */
@@ -241,11 +311,15 @@ async function chatSummaries(ctx: QueryCtx, listed: Doc<"conversations">[]): Pro
   const asking = new Set((await ctx.db.query("approvals")
     .withIndex("by_status", (q) => q.eq("status", "pending").gt("createdAt", Date.now() - APPROVAL_TTL_MS))
     .collect()).map((row) => row.conversationId));
-  const jobs = new Map((await ctx.db.query("jobs").collect()).map((job) => [job._id, job]));
+  // Only the jobs and tasks these chats name, by id: a page of the list reads a page's worth.
+  const jobs = new Map<Id<"jobs">, Doc<"jobs">>();
+  const tasks = new Map<Id<"tasks">, Doc<"tasks">>();
+  for (const id of new Set(listed.flatMap((chat) => chat.jobId ? [chat.jobId] : []))) { const job = await ctx.db.get(id); if (job) jobs.set(id, job); }
+  for (const id of new Set(listed.flatMap((chat) => chat.taskId ? [chat.taskId] : []))) { const task = await ctx.db.get(id); if (task) tasks.set(id, task); }
   const naming = await beingNamed(ctx);
-  const tasks = new Map((await ctx.db.query("tasks").collect()).map((task) => [task._id, task]));
   const groups = new Set<Id<"contacts">>();
   for (const id of new Set(listed.flatMap((chat) => chat.contactId ? [chat.contactId] : []))) if ((await ctx.db.get(id))?.kind === "group") groups.add(id);
+  const { deleteSettledDays } = await retention(ctx);
   return await Promise.all(listed.map(async (chat): Promise<ChatSummary> => {
     const running = await isBusy(ctx, chat);
     const latestRun = running || asking.has(chat._id) ? null : await ctx.db.query("runs")
@@ -278,6 +352,10 @@ async function chatSummaries(ctx: QueryCtx, listed: Doc<"conversations">[]): Pro
       naming: naming.has(chat._id),
       ...(chat.projectId ? { projectId: chat.projectId } : {}),
       ...(chat.contactId ? { contact: { group: groups.has(chat.contactId) } } : {}),
+      // A chat working or asking is open whatever settledAt says.
+      ...(isSettled(chat) && !running && !asking.has(chat._id) ? { settledAt: chat.settledAt, settledBy: chat.settledBy?.by, ...(deletesAt(chat, deleteSettledDays) ? { deletesAt: deletesAt(chat, deleteSettledDays) } : {}) } : {}),
+      ...(chat.autoSettleOff !== undefined ? { autoSettleOff: true } : {}),
+      ...(chat.settleAtTurnEnd ? { settling: true } : {}),
     };
   }));
 }
@@ -301,7 +379,8 @@ export const listChats = query({
  * between two pages is neither given twice nor pushes another off the next one.
  */
 export const listChatsPage = query({
-  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()) },
+  /** `settled`: only the settled chats (true), or only the rest (false); unset, all of them, as apps from before settling read it. */
+  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()), settled: v.optional(v.boolean()) },
   handler: async (ctx, args): Promise<{ page: Array<ChatSummary & { snippet?: string }>; isDone: boolean; continueCursor: string }> => {
     assertDashboardKey(args.key);
     if (!Number.isInteger(args.numItems) || args.numItems < 1 || args.numItems > 100) throw new ArgumentError("Ask for 1 to 100 chats at a time.");
@@ -311,10 +390,17 @@ export const listChatsPage = query({
       after = [Number(pinnedAt), Number(lastMessageAt), id ?? ""];
       if (!id || !Number.isFinite(after[0]) || !Number.isFinite(after[1])) throw new ArgumentError("This list moved on. Load it again from the start.");
     }
-    let chats = (await listedChats(ctx)).sort((a, b) => byPlace(placeOf(a), placeOf(b)));
+    const wanted = (chat: Doc<"conversations">) => args.settled === undefined || isSettled(chat) === args.settled;
     const search = args.search?.trim().slice(0, 200) ?? "";
-    let snippets = new Map<Id<"conversations">, string>();
-    if (search) ({ chats, snippets } = await matching((query) => ctx.runQuery(internal.agentStore.searchThreads, query), chats, search));
+    if (!search) {
+      // One more than asked says whether another page follows.
+      const found = await listedPage(ctx, after, args.numItems + 1, wanted);
+      const shown = found.slice(0, args.numItems);
+      return { page: await chatSummaries(ctx, shown), isDone: found.length <= args.numItems, continueCursor: shown.length ? placeOf(shown[shown.length - 1]).join(":") : args.cursor ?? "" };
+    }
+    // Search looks through every chat's title and messages, so it starts from all of them.
+    const { chats, snippets } = await matching((query) => ctx.runQuery(internal.agentStore.searchThreads, query),
+      (await listedChats(ctx)).filter(wanted).sort((a, b) => byPlace(placeOf(a), placeOf(b))), search);
     const rest = after ? chats.filter((chat) => byPlace(placeOf(chat), after) > 0) : chats;
     const shown = rest.slice(0, args.numItems);
     const page = (await chatSummaries(ctx, shown)).map((chat) => snippets.has(chat.id) ? { ...chat, snippet: snippets.get(chat.id) } : chat);
@@ -419,7 +505,9 @@ export const setChatPinned = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
-    ownerChat(await ctx.db.get(args.id));
+    const chat = ownerChat(await ctx.db.get(args.id));
+    // Pinning a pinned chat again (a retry) keeps its place at the top.
+    if (args.pinned === (chat.pinnedAt !== undefined)) return null;
     await ctx.db.patch(args.id, { pinnedAt: args.pinned ? Date.now() : undefined });
     return null;
   },
@@ -466,13 +554,19 @@ export const createChat = mutation({
 });
 
 export const renameChat = mutation({
-  args: { key: vKey, id: v.id("conversations"), title: v.string() },
+  /**
+   * `previous`: the title this device showed. Renamed meanwhile (on another device, or by Perry naming it), the rename
+   * is refused with the current title rather than silently replacing it; without it, the last rename stands.
+   */
+  args: { key: vKey, id: v.id("conversations"), title: v.string(), previous: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
-    ownerChat(await ctx.db.get(args.id));
+    const chat = ownerChat(await ctx.db.get(args.id));
     const title = args.title.trim().slice(0, 100);
     if (!title) throw new Error("Enter a chat name.");
+    if (chat.title === title) return null;
+    if (args.previous !== undefined && args.previous !== chat.title) throw new ArgumentError(`This chat was renamed to “${titleOf(chat)}” meanwhile.`);
     await ctx.db.patch(args.id, { title });
     await cancelTitle(ctx, args.id);
     return null;
@@ -480,58 +574,32 @@ export const renameChat = mutation({
 });
 
 export const deleteChat = mutation({
-  args: { key: vKey, id: v.id("conversations") },
+  /** A string, not only a live chat's id: deleting one already gone succeeds (lib/idempotency.ts). */
+  args: { key: vKey, id: v.union(v.id("conversations"), v.string()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
-    const chat = webChat(await ctx.db.get(args.id));
-    if ((await ctx.db.query("terminalSessions").withIndex("by_chat", q => q.eq("conversationId", args.id)).collect()).some(session => session.status === "running")) throw new ArgumentError("Close this chat's terminal before deleting the chat.");
-    const document = await ctx.db.query("notes").withIndex("by_live_chat", (q) => q.eq("liveChatId", args.id)).first();
+    const id = ctx.db.normalizeId("conversations", args.id);
+    const found = id ? await ctx.db.get(id) : null;
+    // Already deleted (a retry, or deleted on another device): what was asked for is done.
+    if (!id || !found) return null;
+    const chat = webChat(found);
+    if ((await ctx.db.query("terminalSessions").withIndex("by_chat", q => q.eq("conversationId", id)).collect()).some(session => session.status === "running")) throw new ArgumentError("Close this chat's terminal before deleting the chat.");
+    const document = await ctx.db.query("notes").withIndex("by_live_chat", (q) => q.eq("liveChatId", id)).first();
     if (document) throw new Error("This chat belongs to a Riff document. Delete the document in Riff before deleting its editing chat.");
     if ((chat.pendingTurns ?? 0) > 0) {
       throw new Error("Wait for this chat to finish before deleting it.");
     }
     const runs = await ctx.db.query("runs")
-      .withIndex("by_conversation", (q) => q.eq("conversationId", args.id))
+      .withIndex("by_conversation", (q) => q.eq("conversationId", id))
       .collect();
     if (runs.some((run) => run.status === "running")) {
       throw new Error("Wait for this chat to finish before deleting it.");
     }
-    const task = chat.taskId ? await ctx.db.get(chat.taskId) : null;
-    if (task && ["queued", "running", "blocked"].includes(task.status)) {
-      await ctx.db.patch(task._id, { status: "cancelled", question: undefined, waiting: undefined, updatedAt: Date.now() });
-    }
-    for (const run of runs) {
-      const spans = await ctx.db.query("runSpans").withIndex("by_run", (q) => q.eq("runId", run._id)).collect();
-      for (const span of spans) await ctx.db.delete(span._id);
-      await ctx.db.delete(run._id);
-    }
-    const attachments = await ctx.db.query("chatAttachments")
-      .withIndex("by_conversation", (q) => q.eq("conversationId", args.id))
-      .collect();
-    // Its files stay in the Library, with another chat that has them or none (library.chatDeleted).
-    await chatDeleted(ctx, args.id);
-    for (const attachment of attachments) {
-      // Local files stay where they are on the owner's machine, in the Library. A stored one goes with the
-      // chat, unless a branch of it still shows it.
-      if (attachment.storageId && !await storedElsewhere(ctx, attachment.storageId, args.id)) await ctx.storage.delete(attachment.storageId);
-      await ctx.db.delete(attachment._id);
-    }
-    await ctx.runMutation(internal.codex.pruneOrphans, { conversationId: args.id });
-    await cancelTitle(ctx, args.id);
-    for (const artifact of await ctx.db.query("interactiveAnswers").withIndex("by_conversation", (q) => q.eq("conversationId", args.id)).collect()) await ctx.db.delete(artifact._id);
-    for (const source of await ctx.db.query("interactiveSources").withIndex("by_conversation", (q) => q.eq("conversationId", args.id)).collect()) await ctx.db.delete(source._id);
-    for (const receipt of await ctx.db.query("chatSends").withIndex("by_request", q => q.eq("conversationId", args.id)).collect()) await ctx.db.delete(receipt._id);
-    for (const question of await ctx.db.query("userQuestions").withIndex("by_chat", q => q.eq("conversationId", args.id)).collect()) await ctx.db.delete(question._id);
-    const computerRequests = await ctx.db.query("machineRequests").withIndex("by_chat", q => q.eq("conversationId", args.id)).collect();
+    const computerRequests = await ctx.db.query("machineRequests").withIndex("by_chat", q => q.eq("conversationId", id)).collect();
     if (computerRequests.some(request => request.status === "running")) throw new Error("Wait for this chat's computer operation to finish before deleting it.");
-    for (const request of computerRequests) {
-      if (request.projectId && (await ctx.db.get(request.projectId))?.workspaceRequestId === request._id) await ctx.db.patch(request.projectId, { workspaceRequestId: undefined });
-      await ctx.db.delete(request._id);
-    }
-    for (const terminal of await ctx.db.query("terminalSessions").withIndex("by_chat", q => q.eq("conversationId", args.id)).collect()) await ctx.db.delete(terminal._id);
-    await ctx.db.delete(args.id);
-    await deleteThread(ctx, chat.threadId);
+    // Everything the chat owns goes with it; its files stay in the Library (settle.ts, purgeChat).
+    await purgeChat(ctx, chat, "library");
     return null;
   },
 });
@@ -621,7 +689,7 @@ export const getChat = query({
   handler: async (
     ctx,
     args,
-  ): Promise<{ channel: ChatSummary["channel"]; engine?: EngineKind; moved?: Doc<"conversations">["moved"]; waiting?: { until: number; why: string }; project?: { id: Id<"projects">; name: string }; model?: string; effort?: string; access: Access; title: string; isRunning: boolean; unresponsive?: boolean; lastAliveAt?: number; lastError?: string; lastErrorCode?: TurnErrorCode; lastErrorRunId?: Id<"runs">; contact?: { name: string; group: boolean }; context?: { fill: number; window: number }; taskPlan?: Pick<Doc<"tasks">, "status" | "plan"> } | null> => {
+  ): Promise<{ channel: ChatSummary["channel"]; engine?: EngineKind; moved?: Doc<"conversations">["moved"]; waiting?: { until: number; why: string }; project?: { id: Id<"projects">; name: string }; model?: string; effort?: string; access: Access; title: string; isRunning: boolean; unresponsive?: boolean; lastAliveAt?: number; lastError?: string; lastErrorCode?: TurnErrorCode; lastErrorRunId?: Id<"runs">; contact?: { name: string; group: boolean }; context?: { fill: number; window: number }; taskPlan?: Pick<Doc<"tasks">, "status" | "plan">; settledAt?: number; deletesAt?: number } | null> => {
     assertDashboardKey(args.key);
     const id = ctx.db.normalizeId("conversations", args.id);
     const conversation = id ? await ctx.db.get(id) : null;
@@ -668,6 +736,8 @@ export const getChat = query({
       ...(conversation.contactId ? { contact: { name: contact?.name ?? titleOf(conversation), group: contact?.kind === "group" } } : {}),
       // How full its engine's context is, as its last turn said (codex.ts, recordTrace): unset until one has.
       ...(conversation.contextWindow && conversation.contextFill !== undefined ? { context: { fill: conversation.contextFill, window: conversation.contextWindow } } : {}),
+      // Settled (settle.ts): the phone's chat says so, and when it goes.
+      ...(isSettled(conversation) && !isRunning ? { settledAt: conversation.settledAt, deletesAt: deletesAt(conversation, (await retention(ctx)).deleteSettledDays) } : {}),
     };
   },
 });
@@ -723,7 +793,7 @@ export const getActivity = query({
       if (health?.unresponsive) step = { label: "Computer unresponsive", pose: "waiting", since: health.lastAliveAt, live: false };
       else if (asking) step = { ...WAITING, since: asking.createdAt, live: true };
       else if (live) step = { ...describeStep(live), since: live.startedAt, live: true };
-      else step = { ...(turn && (turn.partial || (await streamState(ctx, turn._id))?.length) ? WRITING : STARTING), since: ended, live: false };
+      else step = { ...(turn && streaming(turn) ? WRITING : STARTING), since: ended, live: false };
       if (last && last.status !== "running" && last.kind !== "reasoning") recent = { ...describeStep(last), since: last.startedAt, endedAt: ended };
     }
     const chat = args.id ? null : await ctx.db.get(run.conversationId);
@@ -985,7 +1055,7 @@ export const getChatMessages = query({
     // a message never shows twice or blinks out between the outbox, its turn and the history.
     const activeOutput = new Set<string>();
     if (args.paginationOpts.cursor === null) for (const turn of codexTurns) {
-      if (turn.status === "running" && !turn.codexTurnId && (turn.partial || (await streamState(ctx, turn._id))?.length)) activeOutput.add(turn._id);
+      if (turn.status === "running" && !turn.codexTurnId && streaming(turn)) activeOutput.add(turn._id);
     }
     const pending = args.paginationOpts.cursor === null ? inFlight(conversation, codexTurns, await steersOf(ctx, codexTurns), activeOutput) : [];
     const saved = history.filter((message) => message.role === "user");

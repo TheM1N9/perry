@@ -258,13 +258,34 @@ html[data-desktop="mac"] [data-desktop-bar="sidebar"] {
   padding-block: 0;
   padding-left: max(0.5rem, var(--desktop-lights, 0px));
 }
-html[data-desktop="mac"] [data-desktop-bar="sidebar"] [data-sidebar="menu-button"] {
+html[data-desktop="mac"] [data-slot="sidebar"]:not([data-peek]) [data-desktop-bar="sidebar"] [data-sidebar="menu-button"] {
   height: 2.25rem;
   padding-block: 0;
 }
-html[data-desktop="mac"] [data-collapsible="icon"] [data-desktop-bar="sidebar"] {
+/* Folded to icons, and peeking open over the Board from there (where nothing may move under the pointer): the
+   name's row below the lights', or centred on the bar's line in full screen, where macOS hides them. */
+html[data-desktop="mac"] :is([data-collapsible="icon"], [data-peek]) [data-desktop-bar="sidebar"] {
   padding-top: calc(var(--desktop-lights-row, 0px) + 0.5rem);
   padding-left: 0.5rem;
+}
+html[data-desktop="mac"][data-desktop-fullscreen] :is([data-collapsible="icon"], [data-peek]) [data-desktop-bar="sidebar"] {
+  padding-top: 0;
+}
+/* Folded to icons, the rail is narrower than the traffic lights. Its top is then the top bar's, in the page's colour
+   with no divider, so the bar runs the whole width above the rail and the lights sit on one surface (T3 Code has
+   no rail there at all). The divider, and the rail's edge you can drag, start below the bar. */
+@media (width >= 48rem) {
+  html[data-desktop="mac"]:not([data-desktop-fullscreen]) [data-slot="sidebar"][data-collapsible="icon"] {
+    [data-slot="sidebar-container"] {
+      border-image: linear-gradient(transparent var(--desktop-bar), var(--border) var(--desktop-bar)) 1;
+    }
+    [data-slot="sidebar-inner"] {
+      background: linear-gradient(var(--background) var(--desktop-bar), var(--sidebar) var(--desktop-bar));
+    }
+    [data-slot="sidebar-rail"] {
+      top: var(--desktop-bar);
+    }
+  }
 }
 /* Toasts come in below the caption buttons. */
 html:is([data-desktop="windows"], [data-desktop="linux"]) [data-sonner-toaster] {

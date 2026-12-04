@@ -141,6 +141,8 @@ function phoneFetch(key: string) {
 }
 
 async function scenario(chatCount: number) {
+  // The phones of the scenario before made calls this file did not count; each scenario starts on a fresh minute.
+  freshMinute();
   const scratch = join(scratchRoot, `chats-${chatCount}`);
   mkdirSync(scratch, { recursive: true });
   process.env.PERRY_HOME = join(scratch, "home");
@@ -222,24 +224,33 @@ async function scenario(chatCount: number) {
       const warm = await post(call.path, args);
       if (warm.status !== 200) throw new Error(`${call.name}: ${warm.status} ${warm.text.slice(0, 300)}`);
     }
+    // Each call runs the function: what a change costs. Every table is named changed first, so a branch that shares
+    // answers between devices (server/query-share.ts) cannot answer from its cache; main has nothing to drop.
+    const allTables = Object.keys((schema as unknown as { tables: Record<string, unknown> }).tables);
     const times: number[] = [];
-    let statements = 0, rows = 0, bytes = 0;
-    const cpuStart = process.cpuUsage();
+    let statements = 0, rows = 0, bytes = 0, cpuMicros = 0;
     const wallStart = performance.now();
     while ((times.length < 20 || performance.now() - wallStart < budgetMs) && times.length < 2000) {
+      if (!call.path.startsWith("devices:") && !call.path.startsWith("push:")) rt.events.emit("change", allTables);
       const before = { ...counters };
+      const cpuStart = process.cpuUsage();
       const started = performance.now();
       const result = await post(call.path, args);
       times.push(performance.now() - started);
+      const cpu = process.cpuUsage(cpuStart);
+      cpuMicros += cpu.user + cpu.system;
       statements += counters.statements - before.statements;
       rows += counters.rows - before.rows;
       bytes += result.text.length;
     }
-    const cpu = process.cpuUsage(cpuStart);
+    // The same call again with nothing changed: what the second and later devices asking get.
+    const again: number[] = [];
+    for (let i = 0; i < 200; i++) { const started = performance.now(); await post(call.path, args); again.push(performance.now() - started); }
     const n = times.length;
     perCall[call.name] = {
       n, p50Ms: round(quantile(times, 0.5)), p99Ms: round(quantile(times, 0.99)),
-      cpuMsPerCall: round((cpu.user + cpu.system) / 1000 / n), statementsPerCall: round(statements / n, 1), rowsPerCall: round(rows / n, 1), bytesPerCall: Math.round(bytes / n),
+      cpuMsPerCall: round(cpuMicros / 1000 / n), statementsPerCall: round(statements / n, 1), rowsPerCall: round(rows / n, 1), bytesPerCall: Math.round(bytes / n),
+      unchangedP50Ms: round(quantile(again, 0.5)), unchangedP99Ms: round(quantile(again, 0.99)),
     };
   }
 
@@ -281,13 +292,19 @@ async function scenario(chatCount: number) {
     freshMinute();
     resetTraffic();
     const before = { ...counters };
+    // Answers shared between devices (server/query-share.ts), where the server has it: found on the runtime, so this
+    // file runs unchanged on a main that does not.
+    const share = () => ({ ...((rt as unknown as Record<symbol, { stats?: Record<string, number> } | undefined>)[Symbol.for("perry.queryShare")]?.stats ?? {}) });
+    const shareBefore = share();
     const cpuStart = process.cpuUsage();
     const wall = performance.now();
     await work();
     await settle();
     const cpu = process.cpuUsage(cpuStart);
     return {
-      serverCalls: traffic.calls, refused429: traffic.refused, byPath: traffic.byPath, statements: counters.statements - before.statements, rows: counters.rows - before.rows,
+      serverCalls: traffic.calls, refused429: traffic.refused, byPath: { ...traffic.byPath }, statements: counters.statements - before.statements, rows: counters.rows - before.rows,
+      responseBytesPerPhone: Math.round(traffic.bytes / clients.length),
+      shared: Object.fromEntries(Object.entries(share()).map(([name, count]) => [name, count - (shareBefore[name] ?? 0)])),
       responseBytes: traffic.bytes, sseBytes: traffic.sseBytes, handlerMs: round(traffic.handlerMs, 1),
       processCpuMs: round((cpu.user + cpu.system) / 1000, 1), wallMs: round(performance.now() - wall, 0),
     };

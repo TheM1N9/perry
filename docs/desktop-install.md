@@ -1,10 +1,21 @@
 # Installing the Perry desktop app
 
-The desktop app is the Electron app in `pet/`, packaged. It does not include
-Perry's server: it connects to a Perry you already run (see
-[INSTALL.md](../INSTALL.md)). It does not update itself; to update, install a
-newer build over the old one. `perry pet`, which runs the same app from source,
-works as before.
+The desktop app is the Electron app in `pet/`, packaged. It connects to a
+Perry you already run (see [INSTALL.md](../INSTALL.md)), on this computer or,
+paired by code, on another; or, on a computer with nothing on it, its first
+screen sets Perry up here: **Set up Perry on this computer** downloads Node.js,
+Bun and pnpm (pinned versions, checked against their checksums) into
+`~/.perry/runtime`, Perry's source at the commit the app was built from into
+`~/.perry/app`, installs and builds him, and starts him in the background, with
+progress, plain words when a step fails, and Try again. No terminal, no git and
+no administrator. The one exception is Linux without a C++ compiler, which one
+of Perry's packages needs as it installs: the app shows the command to copy
+(it needs your password) and an "I've done it" button. The dashboard's first
+page then installs an engine (Settings → Engines, **Install**) and signs in to
+it.
+
+It does not update itself; to update, install a newer build over the old one.
+`perry pet`, which runs the same app from source, works as before.
 
 The installers are **not signed** with a paid certificate, so macOS and Windows
 ask you to confirm the first run. Only open one you downloaded from this

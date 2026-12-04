@@ -25,7 +25,7 @@ import { ActionButton, EmptyState, List, ListSkeleton, Page, RelativeTime, Statu
 import { useNoteSaves } from "./notes";
 import { useChatDeadline } from "../chat/render-isolation";
 
-const labels = { asked: "Waiting for the pet", listening: "Listening", writing: "Writing notes", done: "Ready", failed: "Needs attention" } as const;
+const labels = { asked: "Waiting for your computer", listening: "Listening", writing: "Writing notes", done: "Ready", failed: "Needs attention" } as const;
 
 function MeetingStatus({ meeting }: { meeting: MeetingSummary }) {
   const live = meeting.endedAt === undefined && (meeting.status === "asked" || meeting.status === "listening");
@@ -99,7 +99,7 @@ export function MeetingScreen() {
   const { id } = useParams<{ id: string }>()!;
   const meeting = useQuery(api.meetings.get, { key, id });
   if (meeting === undefined) return <Page title="Meeting"><ListSkeleton rows={4} /></Page>;
-  if (!meeting) return <Page title="Meeting"><EmptyState title="This meeting isn’t here" action={<Button render={<Link href="/meetings" />}>Meetings</Button>}>It may have been deleted, or the desktop pet didn’t answer the listening request.</EmptyState></Page>;
+  if (!meeting) return <Page title="Meeting"><EmptyState title="This meeting isn’t here" action={<Button render={<Link href="/meetings" />}>Meetings</Button>}>It may have been deleted, or no computer answered the listening request. Check that the Perry desktop app is open.</EmptyState></Page>;
   return <MeetingDetail key={meeting.id} meeting={meeting} />;
 }
 
@@ -189,7 +189,7 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
         <div className="mb-6 flex items-center gap-3"><div className="relative flex-1"><SearchIcon aria-hidden className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground" /><Input aria-label="Search transcript" placeholder="Search transcript" value={search} onChange={(event) => setSearch(event.target.value)} className="pl-9 text-base" /></div><ActionButton variant="ghost" size="sm" disabled={!segments?.length} action={() => navigator.clipboard.writeText(transcriptText((segments ?? []).filter((segment) => matches(segment.text))))}><CopyIcon />{search ? "Copy matches" : "Copy"}</ActionButton></div>
         <div ref={transcriptBox} onScroll={(event) => { const box = event.currentTarget; following.current = box.scrollHeight - box.clientHeight - box.scrollTop < 40; }} className="max-h-[65dvh] space-y-7 overflow-y-auto px-1 pb-8" tabIndex={0} aria-label="Meeting transcript">
           {segments && segments.length > visibleSegments && <Button variant="ghost" size="sm" onClick={() => { following.current = false; setVisibleSegments((count) => count + 200); }}>Show earlier speech</Button>}
-          {segments === undefined ? <ListSkeleton rows={3} /> : !segments.length ? <EmptyState title={live ? "Listening for the conversation" : "No speech transcribed"}>{meeting.status === "asked" ? "Keep the desktop pet running on your computer." : live ? "The first words appear after a phrase is transcribed. The local model downloads once on first use." : "Check your microphone and system audio before the next recording."}</EmptyState>
+          {segments === undefined ? <ListSkeleton rows={3} /> : !segments.length ? <EmptyState title={live ? "Listening for the conversation" : "No speech transcribed"}>{meeting.status === "asked" ? "Keep the Perry desktop app open on your computer." : live ? "The first words appear after a phrase is transcribed. The local model downloads once on first use." : "Check your microphone and system audio before the next recording."}</EmptyState>
             : segments.filter((segment) => segment.text && matches(segment.text)).slice(-visibleSegments).map((segment) => <div key={segment.seq} className="flex gap-4">
               <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium">{segment.source === "you" ? "Y" : "O"}</span><div className="min-w-0"><p className="mb-1.5 flex items-baseline gap-3 text-xs"><span className="font-medium">{segment.source === "you" ? "You" : "Others"}</span><span className="tabular-nums text-muted-foreground">{clockOf(segment.startMs)}</span></p><p className="max-w-prose whitespace-pre-wrap text-base leading-7"><Highlighted text={segment.text} search={search} /></p></div>
             </div>)}

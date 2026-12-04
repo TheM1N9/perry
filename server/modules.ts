@@ -47,6 +47,7 @@ import * as lib_embed from "../convex/lib/embed";
 import * as lib_engines from "../convex/lib/engines";
 import * as lib_errors from "../convex/lib/errors";
 import * as lib_graph from "../convex/lib/graph";
+import * as lib_idempotency from "../convex/lib/idempotency";
 import * as lib_internet from "../convex/lib/internet";
 import * as lib_library from "../convex/lib/library";
 import * as lib_meetings from "../convex/lib/meetings";
@@ -117,6 +118,7 @@ import * as runs from "../convex/runs";
 import * as screen from "../convex/screen";
 import * as scroll from "../convex/scroll";
 import * as secrets from "../convex/secrets";
+import * as settle from "../convex/settle";
 import * as skills from "../convex/skills";
 import * as speech from "../convex/speech";
 import * as sync from "../convex/sync";
@@ -183,6 +185,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/engines": lib_engines,
   "lib/errors": lib_errors,
   "lib/graph": lib_graph,
+  "lib/idempotency": lib_idempotency,
   "lib/internet": lib_internet,
   "lib/library": lib_library,
   "lib/meetings": lib_meetings,
@@ -253,6 +256,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "screen": screen,
   "scroll": scroll,
   "secrets": secrets,
+  "settle": settle,
   "skills": skills,
   "speech": speech,
   "sync": sync,

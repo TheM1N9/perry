@@ -327,11 +327,12 @@ try {
     const before = rt.events.listenerCount('change'); const connections = [];
     try {
       for (let n = 0; n < 40; n++) connections.push(await eventsRoute.GET(new Request(base + '/api/backend/events', { headers: { authorization: `Bearer ${key}` } })));
-      assert.equal(connections.filter(r => r.status === 200).length, 32 - before);
-      assert(connections.some(r => r.status === 429)); assert.equal(rt.events.listenerCount('change'), 32);
+      // 32 streams whatever else listens for changes; they share one change listener.
+      assert.equal(connections.filter(r => r.status === 200).length, 32);
+      assert(connections.some(r => r.status === 429)); assert.equal(rt.events.listenerCount('change'), before + 1);
     } finally { await Promise.all(connections.map(r => r.body.cancel())); }
     assert.equal(rt.events.listenerCount('change'), before);
-    return { protectionPassed: true, maximumListeners: 32, ordinaryCancelCleanupPassed: true };
+    return { protectionPassed: true, maximumStreams: 32, sharedListeners: 1, ordinaryCancelCleanupPassed: true };
   });
   await check('An already-aborted SSE request attaches no resources', async () => {
     const before = rt.events.listenerCount('change'); const abort = new AbortController(); abort.abort();
