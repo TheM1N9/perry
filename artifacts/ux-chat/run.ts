@@ -44,7 +44,7 @@ const app = await perry({
 const { BASE, KEY, check, until, notes } = app;
 const call = app.call as <T = unknown>(path: string, args?: Record<string, unknown>) => Promise<T>;
 type Message = { id: string; role: string; text: string; attachmentKey?: string };
-const messages = (id: string) => app.messagesOf(id) as Promise<Message[]>;
+const messages = (id: string) => app.messagesOf(id) as unknown as Promise<Message[]>;
 const userCount = async (id: string, text: string) => (await messages(id)).filter((message) => message.role === "user" && message.text.trim() === text).length;
 const idle = async (id: string) => !(await app.getChat(id)).isRunning;
 

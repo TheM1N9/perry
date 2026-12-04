@@ -40,16 +40,19 @@ const TRICKY = [
   "text with trailing spaces  \nnext line\n\n# Heading\n\npara",
 ];
 
-const html = (node: React.ReactElement) => renderToStaticMarkup(node).replace(/>\s+</g, "><").trim();
+// React's generated ids (a checkbox's) count up per render, so they differ between any two renders.
+const html = (node: React.ReactElement) => renderToStaticMarkup(node).replace(/>\s+</g, "><").replace(/(id="[^"]*?)_R_[^"]*"/g, '$1"').trim();
 
 export function parity() {
   const failures: Array<{ text: string; whole: string; blocks: string }> = [];
   let compared = 0;
+  let mismatches = 0;
   const compare = (text: string) => {
     compared++;
     // The streamed render, cut into blocks, against one parse of the same text with the same streaming repair.
     const blocks = html(<Markdown text={text} streaming />);
     const whole = html(<div className="prose-chat"><MarkdownSource text={text} streaming /></div>);
+    if (blocks !== whole) mismatches++;
     if (blocks !== whole && failures.length < 5) failures.push({ text: text.slice(-400), whole: whole.slice(-600), blocks: blocks.slice(-600) });
   };
   for (const text of TRICKY) for (let cut = 1; cut <= text.length; cut++) compare(text.slice(0, cut));
@@ -63,7 +66,7 @@ export function parity() {
     cache = growMarkdownBlocks(cache, long.slice(0, cut));
     if (JSON.stringify(cache.blocks) !== JSON.stringify(splitMarkdownBlocks(long.slice(0, cut)))) cacheMismatches++;
   }
-  return { compared, mismatches: failures.length, failures, cacheMismatches };
+  return { compared, mismatches, failures, cacheMismatches };
 }
 
 /** One tick's parse and render at 100,000 characters: the whole reply (before) and the incremental path (after). */
