@@ -32,21 +32,23 @@ const { KEY, BASE } = app;
 writeFileSync(ENV_FILE, `# written by artifacts/ux-friction/walk.ts, deleted when it ends\nDASHBOARD_KEY=${KEY}\nPERRY_PORT=${new URL(BASE).port}\n`, { mode: 0o600 });
 const apps = desktopApps(room, app, outDir);
 const log: Array<{ step: string; shot?: string; ms?: number; text?: string; note?: string }> = [];
-const step = (entry: (typeof log)[number]) => { log.push(entry); console.log(JSON.stringify(entry)); writeFileSync(join(outDir, "walk.json"), `${JSON.stringify(log, null, 2)}\n`); };
+const step = (entry: (typeof log)[number]) => { log.push(entry); console.log(JSON.stringify(entry)); writeFileSync(join(outDir, "walk.json"), `${literal(log, null, 2)}\n`); };
 
 let one: DesktopApp | null = null;
+/** A value as a JavaScript literal inside code the page or the app runs: JSON, with the characters that could end a script or a line escaped. */
+const literal = (value: unknown) => JSON.stringify(value).replace(/[<>\/\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 const text = () => one!.page<string>(`document.body.innerText`).catch(() => "");
 const shot = async (name: string, what: string) => { await sleep(500); await one!.shot(`${name}.png`); step({ step: what, shot: `${name}.png`, text: (await text()).slice(0, 600) }); };
 const until = (test: () => Promise<boolean>, what: string, seconds = 60) => app.until(test, what, seconds);
 const go = async (path: string) => {
-  await one!.page(`(() => { const a = [...document.querySelectorAll("a[href]")].find((a) => a.getAttribute("href") === ${JSON.stringify(path)}); if (a) { a.click(); return true; } location.assign(${JSON.stringify(path)}); return false; })()`);
+  await one!.page(`(() => { const a = [...document.querySelectorAll("a[href]")].find((a) => a.getAttribute("href") === ${literal(path)}); if (a) { a.click(); return true; } location.assign(${literal(path)}); return false; })()`);
   await until(async () => new URL((await one!.state())!.url).pathname === path.split("?")[0], `the page ${path}`, 30);
   await sleep(1200);
 };
-const clickText = (pattern: string) => one!.page<boolean>(`(() => { const b = [...document.querySelectorAll("button, a, [role=button], [role=menuitem]")].find((e) => new RegExp(${JSON.stringify(pattern)}, "i").test(e.innerText.trim()) && e.getBoundingClientRect().height > 0 && !e.disabled); if (!b) return false; b.click(); return true; })()`);
+const clickText = (pattern: string) => one!.page<boolean>(`(() => { const b = [...document.querySelectorAll("button, a, [role=button], [role=menuitem]")].find((e) => new RegExp(${literal(pattern)}, "i").test(e.innerText.trim()) && e.getBoundingClientRect().height > 0 && !e.disabled); if (!b) return false; b.click(); return true; })()`);
 /** Type into the composer and send, as a person: the message box, then Enter. */
 async function send(words: string) {
-  await one!.page(`(() => { const t = document.querySelector('[contenteditable="true"][aria-label^="Message"], textarea'); t.focus(); document.execCommand("insertText", false, ${JSON.stringify(words)}); return true; })()`);
+  await one!.page(`(() => { const t = document.querySelector('[contenteditable="true"][aria-label^="Message"], textarea'); t.focus(); document.execCommand("insertText", false, ${literal(words)}); return true; })()`);
   await one!.main(`for (const type of ["keyDown", "char", "keyUp"]) d.window().webContents.sendInputEvent({ type, keyCode: type === "char" ? "\\r" : "Return" }); return true;`);
 }
 
@@ -90,7 +92,7 @@ try {
   await one.main(`const w = d.window().webContents; if (!w.debugger.isAttached()) w.debugger.attach("1.3");
     const { root } = await w.debugger.sendCommand("DOM.getDocument", {});
     const { nodeId } = await w.debugger.sendCommand("DOM.querySelector", { nodeId: root.nodeId, selector: 'input[type="file"]' });
-    await w.debugger.sendCommand("DOM.setFileInputFiles", { nodeId, files: [${JSON.stringify(file)}] }); w.debugger.detach(); return true;`);
+    await w.debugger.sendCommand("DOM.setFileInputFiles", { nodeId, files: [${literal(file)}] }); w.debugger.detach(); return true;`);
   await sleep(1500);
   await shot("new-08-attached", "a file attached, before sending");
   await send("Here is a file.");
