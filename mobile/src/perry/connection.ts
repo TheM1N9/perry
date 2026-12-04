@@ -25,7 +25,7 @@ export type Connection =
    * `server`: no address answers.
    */
   | { status: "offline"; reason: string; cause: "phone" | "network" | "tailscale" | "server" }
-  /** The key may not be sent: another Perry answers at this address (E10). */
+  /** The key may not be sent: another Perry answers at this address (E10). Looked at again every minute. */
   | { status: "unauthorized"; reason: string }
   | { status: "outdated"; reason: string; update: "perry" | "app" };
 
@@ -122,8 +122,10 @@ export async function watchConnection(options: {
         report({ status: "outdated", reason: probe.reason, update: probe.update });
         delay = OUTDATED_RECHECK_MS;
       } else if (probe.kind === "other") {
+        // The key is not sent there (the gate stays shut). Looked at again now and then: the paired Perry may only
+        // be out of reach for now (another network, Tailscale off), while something else answers at an address.
         report({ status: "unauthorized", reason: probe.reason });
-        return;
+        delay = OUTDATED_RECHECK_MS;
       } else if (probe.kind === "restarting") {
         report(restarting() ? { status: "restarting" } : { status: "offline", cause: "server", reason: "Perry isn't answering on your computer. Check that it is running." });
         delay = probe.retryAfterMs ?? delay;

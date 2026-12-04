@@ -16,7 +16,7 @@ import { join, sep } from "node:path";
 import { alertTracker, needsYouCount, routes } from "./alerts.js";
 import { watchPerry } from "./live.js";
 import { opensAtLogin, setOpenAtLogin } from "./login.js";
-import { call, checkoutOf, desktopState, healthy, launcherFile, pair, perryCommand, reachable, resolveConnection, serverVersion, startPerry, unpair } from "./server.js";
+import { call, checkoutOf, desktopState, healthy, launcherFile, locate, moveTo, pair, perryCommand, resolveConnection, serverVersion, startPerry, unencrypted, unpair } from "./server.js";
 import { frameOptions, mainWindow, SCREEN_FILE } from "./window.js";
 
 /** The most notifications kept clickable; the oldest is taken down for a newer one. */
@@ -56,6 +56,8 @@ export function createDesktop(host) {
   let tracker = alertTracker();
   let snapshot = {};
   let status = null;
+  /** Why Perry can't be reached, when the last look could tell (DNS, a sign-in page, Tailscale off). */
+  let downReason = undefined;
   let atLogin = false;
   let menuShown = "";
   let screenState = null;
@@ -110,9 +112,10 @@ export function createDesktop(host) {
     // What the pairing screen was told while the window was closed (why this computer was unpaired, the address
     // it had) still shows when the window opens.
     if (connection.mode === "unpaired") return showScreen("pair", screenState?.view === "pair" ? { notice: screenState.notice, address: screenState.address } : {});
-    const found = await reachable(fetch, connection);
+    const found = await locate(fetch, connection);
     if (ask !== loads || window.isDestroyed()) return;
-    if (found !== "ok") return showScreen(found);
+    if (found.state === "ok" && found.base !== connection.base) return moved(found.base);
+    if (found.state !== "ok") return showScreen(found.state, found.reason ? { error: found.reason } : {});
     // No title bar of its own when this Perry's dashboard makes room for the window's buttons (an older one does
     // not). Window-only, its menu is in the title bar, which keeps it.
     const own = hasTray !== false && (await serverVersion(fetch, connection.base))?.desktopFrame === 1;
@@ -225,8 +228,13 @@ export function createDesktop(host) {
     refreshMenu();
   }
 
-  function onStatus(next) {
+  function onStatus(next, reason) {
     status = next;
+    downReason = next === "down" ? reason : undefined;
+    // The screen saying Perry can't be reached says why, as that changes.
+    if (next === "down" && screenState?.view === "down" && !starting && screenState.error !== reason && win?.window() && !onDashboard()) {
+      showScreen("down", reason ? { error: reason } : {});
+    }
     // His page, if it is up on a key for the Perry that was there, goes too.
     if (next === "other") host.otherPerry();
     if (next === "connected" && screenState && ["down", "other"].includes(screenState.view) && win.window() && !onDashboard() && !starting) void load(wantedRoute);
@@ -242,7 +250,7 @@ export function createDesktop(host) {
     status = null;
     clearNotifications();
     if (connection.mode !== "unpaired") {
-      watcher = watchPerry({ fetch, connection, onData, onStatus, onRefused, onError: reportError });
+      watcher = watchPerry({ fetch, connection, onData, onStatus, onRefused, onMoved: moved, onError: reportError });
     }
     refreshMenu();
   }
@@ -283,6 +291,13 @@ export function createDesktop(host) {
     const next = resolveConnection({ repo, home });
     if (changed(next)) use(next);
   };
+
+  /** A paired Perry answers at another of its addresses: kept as the one to try first, and everything goes on over it (E4). */
+  function moved(base) {
+    if (connection.mode !== "paired" || base === connection.base) return;
+    moveTo(home, base);
+    use(resolveConnection({ repo, home }));
+  }
 
   /** Perry no longer takes the key. */
   function onRefused() {
@@ -350,10 +365,13 @@ export function createDesktop(host) {
       : status === "other" ? "A different Perry answers"
       : status === "down" ? (connection.mode === "paired" ? "Can't reach Perry" : "Perry isn't running")
       : null;
+    // Plain HTTP across a local network: said where it stays in view (E21).
+    const plain = connection.mode === "paired" && unencrypted(connection.base) ? "Not encrypted: local network (http)" : null;
     return [
       { label: "Open Perry", click: () => open() },
       { label: count ? `Needs you (${count})` : "Nothing needs you", enabled: connected, click: () => open(routes.needsYou) },
-      ...(trouble ? [{ label: trouble, enabled: false }] : []),
+      ...(trouble ? [{ label: downReason && status === "down" ? `${trouble}: ${downReason}`.slice(0, 120) : trouble, enabled: false }] : []),
+      ...(plain ? [{ label: plain, enabled: false }] : []),
       { type: "separator" },
       { label: snapshot.paused ? "Resume Perry" : "Pause Perry", enabled: connected && snapshot.paused !== undefined, click: togglePause },
       // Hold-to-talk gives the host a `talk`; until then the item says where it will be.

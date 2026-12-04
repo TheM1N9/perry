@@ -5,7 +5,7 @@
  * JavaScript of its own, as a paired computer has only the pet's folder.
  */
 
-import { call, reachable } from "./server.js";
+import { call, locate } from "./server.js";
 
 /** How often a paired app says it is still here. */
 const CHECK_IN_MS = 5 * 60_000;
@@ -27,15 +27,21 @@ const WATCHED = {
   pause: "pause:status",
 };
 
+/** The longest a busy server's Retry-After is waited out before trying again. */
+const RETRY_AFTER_MAX_MS = 5 * 60_000;
+
 /**
- * `onData(snapshot)` after each refetch; `onStatus(status)` with "connected",
- * "down" or "other" (another Perry at a paired address); `onRefused()` when
- * the server no longer takes the key. `close()` ends everything.
+ * `onData(snapshot)` after each refetch; `onStatus(status, reason)` with
+ * "connected", "down" (with why, when known) or "other" (another Perry at a
+ * paired address); `onRefused()` when the server no longer takes the key;
+ * `onMoved(base)` when another of a paired Perry's addresses answers instead,
+ * for the caller to connect over it. `close()` ends everything.
  */
-export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onError }) {
+export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onError, onMoved = () => {} }) {
   const lifetime = new AbortController();
   const results = new Map();
   let status = null;
+  let reason = undefined;
   let timer = null;
   let running = false;
   /** Names of the queries still to run again. */
@@ -44,10 +50,11 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
   /** Reads that failed in a row, for how long to wait before the next. */
   let retries = 0;
 
-  const say = (next) => {
-    if (closed || next === status) return;
+  const say = (next, why) => {
+    if (closed || (next === status && why === reason)) return;
     status = next;
-    onStatus(next);
+    reason = why;
+    onStatus(next, why);
   };
 
   const refused = (error) => {
@@ -146,9 +153,17 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
       const attempt = new AbortController();
       let stall = null;
       let since = null;
+      /** A busy server's Retry-After on the stream, honoured over the backoff (E17). */
+      let retryAfter = 0;
       const alive = () => { clearTimeout(stall); stall = setTimeout(() => attempt.abort(), STALL_MS); };
       try {
-        const state = await reachable(fetch, connection, lifetime.signal);
+        const found = await locate(fetch, connection, lifetime.signal);
+        const state = found.state;
+        if (state === "ok" && found.base !== connection.base) {
+          // The same Perry over another of its addresses (this computer left that network): the caller starts over on it.
+          if (!closed) onMoved(found.base);
+          break;
+        }
         if (state === "ok") {
           alive();
           const response = await fetch(`${connection.base}/api/backend/events`, {
@@ -157,6 +172,7 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
             redirect: "error",
           });
           if (!response.ok || !response.body) {
+            if (response.status === 429) retryAfter = Math.min((Number(response.headers.get("retry-after")) || 0) * 1000, RETRY_AFTER_MAX_MS);
             await response.body?.cancel();
             const error = new Error(`events: ${response.status}`);
             error.status = response.status;
@@ -193,10 +209,10 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
             await reader.cancel().catch(() => { /* Already ended or aborted. */ });
           }
           say("down");
-        } else say(state);
+        } else say(state, found.reason);
       } catch (error) {
         if (closed || refused(error)) break;
-        say("down");
+        say("down", retryAfter ? `Perry is busy. Trying again in ${Math.ceil(retryAfter / 1000)} s.` : undefined);
       } finally {
         clearTimeout(stall);
       }
@@ -204,7 +220,7 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
       // Headers alone do not count: a stream that ends right after them is waited on longer each time.
       if (since !== null && Date.now() - since >= STEADY_MS) failures = 0;
       const base = BACKOFF_MS[Math.min(failures++, BACKOFF_MS.length - 1)];
-      await pause(base * (0.8 + Math.random() * 0.4));
+      await pause(Math.max(retryAfter, base * (0.8 + Math.random() * 0.4)));
     }
   }
   void listen();

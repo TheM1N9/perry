@@ -1,3 +1,4 @@
+import { DEVICE_REMOVED } from "@/lib/session-key";
 import { authorizeDeviceKey } from "@/server/devices";
 import { requestBytes, RequestLimitError } from "@/server/request-limits";
 import { clearLegacyCookie, clearSessionCookie, deviceSessionToken, hasSession, sameSecret, sessionRequestAllowed, setDeviceSessionCookie, setSessionCookie } from "@/server/session";
@@ -45,7 +46,7 @@ export async function POST(request: Request) {
   }
   // A device's own key, never a session's token: that one is only ever the cookie itself.
   const device = key.trim().startsWith("d1.") ? undefined : await authorizeDeviceKey(key.trim());
-  if (device === null) return Response.json({ error: "This device was removed from Perry. Pair it again from Settings → Devices on Perry's computer." }, { status: 401, headers });
+  if (device === null) return Response.json({ error: DEVICE_REMOVED }, { status: 401, headers });
   // A desktop pet's key opens only its own page, never a dashboard.
   if (!device || (device.kind !== "phone" && device.kind !== "desktop")) return Response.json({ error: "Wrong dashboard key." }, { status: 401, headers });
   setDeviceSessionCookie(request, headers, device._id);
