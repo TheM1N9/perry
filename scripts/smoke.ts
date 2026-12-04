@@ -22,17 +22,26 @@
  *   - The `perry` command does not load here, or `perry run` starts
  *     with no connection instead of saying to run `perry setup`      → perry command
  *
+ *   - With --memory (opt-in: it needs `pnpm build` first, so CI's smoke
+ *     run leaves it out): Perry's server, started as `perry run` starts
+ *     it on a fresh home, holds more than --memory-limit MB (300 by
+ *     default) at idle, after pages and API calls an open dashboard
+ *     makes (issue #401)                                              → idle memory
+ *
  * Not covered here: Codex itself, its sandbox and sign-in (`pnpm run doctor
  * -- --machine`), and a real chat turn.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { dim, green, red } from "./lib";
 
 const register = process.argv.includes("--register");
+const memory = process.argv.includes("--memory");
+const memoryLimit = Number(process.argv.find((arg) => arg.startsWith("--memory-limit="))?.split("=")[1] ?? 300);
 const scratch = mkdtempSync(join(tmpdir(), "perry-smoke-"));
 // Set before anything reads it: runner/home.ts fixes its paths on import.
 process.env.PERRY_HOME = join(scratch, "perry home ü");
@@ -207,6 +216,54 @@ await check("perry command", () => {
   const ran = exec([process.execPath, resolve("scripts", "perry.ts"), "run"]);
   expect(ran.code === 1 && ran.output.includes("perry setup"), `perry run with no connection: exit ${ran.code}: ${ran.output}`);
   return "help lists the commands; run without a connection points at perry setup";
+});
+
+if (memory) await check("idle memory", async () => {
+  expect(existsSync(resolve(".next", "BUILD_ID")), "no dashboard build: run pnpm build first");
+  const port = await new Promise<number>((done, fail) => {
+    const probe = createServer().once("error", fail);
+    probe.listen(0, "127.0.0.1", () => { const { port } = probe.address() as AddressInfo; probe.close(() => done(port)); });
+  });
+  const key = `smoke-${process.pid}`;
+  const base = `http://127.0.0.1:${port}`;
+  // As perry run starts it (scripts/perry.ts), on the scratch home, without a heap cap inherited from this shell.
+  const server = spawn("node", ["--max-http-header-size=65536", resolve("node_modules", "next", "dist", "bin", "next"), "start", "-p", String(port)],
+    { env: { ...process.env, NODE_ENV: "production", PERRY_PORT: String(port), DASHBOARD_KEY: key, NODE_OPTIONS: "" }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  let log = "";
+  server.stdout!.on("data", (chunk) => (log += chunk));
+  server.stderr!.on("data", (chunk) => (log += chunk));
+  const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  try {
+    for (const started = Date.now(); !log.includes("backend ready");) {
+      expect(server.exitCode === null, `the server exited: ${log.slice(-2000)}`);
+      expect(Date.now() - started < 120_000, `the server did not start in two minutes: ${log.slice(-2000)}`);
+      await sleep(250);
+    }
+    const call = (route: string, path: string, args: unknown) => fetch(`${base}/api/backend/${route}`, { method: "POST", headers: { "content-type": "application/json", "x-perry-key": key }, body: JSON.stringify({ path, args }) });
+    // What an open dashboard does: its pages, a query, the change stream.
+    for (const page of ["/", "/brain", "/settings/general"]) await (await fetch(`${base}${page}`, { redirect: "manual" })).arrayBuffer();
+    await (await call("call", "pet:status", { key })).arrayBuffer();
+    const events = new AbortController();
+    await fetch(`${base}/api/backend/events`, { signal: events.signal }).then(() => sleep(1000)).catch(() => {}).finally(() => events.abort());
+    await sleep(30_000);
+    const samples: Array<{ rss: number; heapUsed: number; anon?: number }> = [];
+    for (let i = 0; i < 10; i++) {
+      const read = await call("admin", "installation:memory", {});
+      const body = await read.text();
+      expect(read.ok, `installation:memory: ${read.status} ${body}`);
+      samples.push((JSON.parse(body) as { value: { rss: number; heapUsed: number; anon?: number } }).value);
+      await sleep(1000);
+    }
+    const median = (pick: (sample: typeof samples[number]) => number) => samples.map(pick).sort((a, b) => a - b)[samples.length >> 1];
+    const mb = (bytes: number) => Math.round(bytes / 2 ** 20);
+    const detail = { rssMB: mb(median((sample) => sample.rss)), heapUsedMB: mb(median((sample) => sample.heapUsed)), ...(samples[0].anon === undefined ? {} : { anonMB: mb(median((sample) => sample.anon!)) }), limitMB: memoryLimit };
+    expect(detail.rssMB <= memoryLimit, `the server holds ${detail.rssMB} MB at idle, over the ${memoryLimit} MB limit: ${JSON.stringify(detail)}`);
+    return detail;
+  } finally {
+    server.kill("SIGTERM");
+    for (let i = 0; i < 40 && server.exitCode === null && server.signalCode === null; i++) await sleep(250);
+    if (server.exitCode === null && server.signalCode === null) server.kill("SIGKILL");
+  }
 });
 
 rmSync(scratch, { recursive: true, force: true });

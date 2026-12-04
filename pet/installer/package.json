@@ -1,0 +1,15 @@
+{
+  "name": "perry-installer",
+  "private": true,
+  "description": "Builds the Perry desktop app's installers from pet/. A folder of its own, so `perry pet` installs none of it.",
+  "type": "module",
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "dist": "node build.mjs",
+    "smoke": "node smoke.mjs"
+  },
+  "devDependencies": {
+    "electron-builder": "26.18.0",
+    "sharp": "0.35.5"
+  }
+}

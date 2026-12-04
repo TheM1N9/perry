@@ -1,4 +1,4 @@
-import { backend, dashboardShutdownSignal } from "@/server/index";
+import { backend, dashboardShutdownSignal } from "@/server/live";
 import { requestOriginAllowed } from "@/server/request-limits";
 
 /**

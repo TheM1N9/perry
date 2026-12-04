@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { fork, type ChildProcess } from "node:child_process";
+import { join, resolve } from "node:path";
 import { HOME } from "../../runner/home";
 
 /**
@@ -7,7 +8,10 @@ import { HOME } from "../../runner/home";
  * shares with the question.
  *
  * A small multilingual sentence model, 8-bit, run by transformers.js on ONNX
- * Runtime in the server process, as the pet runs Whisper (pet/voice.js). It
+ * Runtime, as the pet runs Whisper (pet/voice.js), in a process of its own
+ * (server/embed-worker.mjs): started with the first search or line to embed,
+ * and ended once nothing has been asked of it for IDLE_MS, so the GB or so
+ * the model holds once it has run goes back to the computer (issue #401). It
  * is downloaded from Hugging Face the first time into ~/.perry/models; after
  * that nothing leaves the computer. Until it is ready, and if it cannot load,
  * memory search is by words alone.
@@ -48,41 +52,94 @@ export const modelInfo = (id: string): EmbedModel => KNOWN.find((model) => model
 /** Which model; PERRY_EMBED_MODEL picks another feature-extraction model on Hugging Face. */
 export const EMBED_MODEL = process.env.PERRY_EMBED_MODEL ?? KNOWN[0].id;
 
-/** Unit-length vectors for texts, prefixes already on them. */
-type Extractor = ((texts: string[]) => Promise<number[][]>) & { dispose?: () => Promise<void> };
-type Global = { __perryEmbedders?: Map<string, Promise<Extractor>>; __perryEmbeddersReady?: Set<string>; __perryEmbedderError?: string };
-// Next can load this module more than once; each model is loaded once per process.
+/** The model's process, while it runs: what has been asked of it and not answered yet, and its idle timer. */
+type Worker = { child: ChildProcess; pending: Map<number, { done: (vectors?: number[][]) => void; fail: (error: Error) => void }>; next: number; timer?: ReturnType<typeof setTimeout> };
+type Global = { __perryEmbedWorker?: Worker; __perryEmbedders?: Map<string, Promise<void>>; __perryEmbeddersReady?: Set<string>; __perryEmbedderError?: string };
+// Next can load this module more than once; one model process, and each model loaded once in it.
 const box = globalThis as Global;
 box.__perryEmbedders ??= new Map();
 box.__perryEmbeddersReady ??= new Set();
 
-function load(model: string): Promise<Extractor> {
+/**
+ * How long the model's process is kept after it was last asked anything (issue #401). It holds ONNX Runtime and
+ * the model, over a GB once it has embedded, which only ending it gives back; it starts again in a few seconds,
+ * which the next search waits for (readyWithin).
+ */
+const IDLE_MS = Number(process.env.PERRY_EMBED_IDLE_MS) || 10 * 60_000;
+
+/** The model's process (server/embed-worker.mjs), started if it is not running. */
+function worker(): Worker {
+  if (box.__perryEmbedWorker) return box.__perryEmbedWorker;
+  // Run as it ships, from the checkout Perry's server starts in, as the WhatsApp voice worker is.
+  const child = fork(/*turbopackIgnore: true*/ process.env.PERRY_EMBED_WORKER ?? resolve("server/embed-worker.mjs"), [], { windowsHide: true, stdio: ["ignore", "inherit", "inherit", "ipc"], serialization: "json" });
+  const state: Worker = { child, pending: new Map(), next: 0 };
+  box.__perryEmbedWorker = state;
+  child.on("message", (message: { id: number; vectors?: number[][]; error?: string }) => {
+    const waiting = state.pending.get(message.id);
+    if (!waiting) return;
+    state.pending.delete(message.id);
+    if (message.error !== undefined) waiting.fail(new Error(message.error));
+    else waiting.done(message.vectors);
+    idle(state);
+  });
+  const gone = (error: Error) => {
+    retire(state);
+    for (const waiting of state.pending.values()) waiting.fail(error);
+    state.pending.clear();
+  };
+  child.once("error", gone);
+  child.once("exit", (code, signal) => gone(new Error(`the sentence model's process ended (${signal ?? `code ${code}`})`)));
+  return state;
+}
+
+/**
+ * The process is no longer the one asked: the next request starts another, with no model loaded. Disconnected,
+ * it ends itself (embed-worker.mjs), as it does when this server ends however it ends.
+ */
+function retire(state: Worker) {
+  clearTimeout(state.timer);
+  if (box.__perryEmbedWorker === state) {
+    box.__perryEmbedWorker = undefined;
+    box.__perryEmbedders!.clear();
+    box.__perryEmbeddersReady!.clear();
+  }
+  if (state.child.connected) state.child.disconnect();
+}
+
+/** Asked nothing now: it ends IDLE_MS from now unless asked again, and meanwhile does not keep this process up. */
+function idle(state: Worker) {
+  if (state.pending.size) return;
+  clearTimeout(state.timer);
+  state.timer = setTimeout(() => { if (!state.pending.size) retire(state); }, IDLE_MS);
+  state.timer.unref();
+  state.child.unref();
+  (state.child.channel as { unref?: () => void } | null | undefined)?.unref?.();
+}
+
+/** Send the model's process a request; its vectors, if texts were sent. */
+function ask(request: { model: string; texts?: string[]; drop?: boolean }): Promise<number[][] | undefined> {
+  const state = worker();
+  clearTimeout(state.timer);
+  state.child.ref();
+  (state.child.channel as { ref?: () => void } | null | undefined)?.ref?.();
+  const id = ++state.next;
+  return new Promise((done, fail) => {
+    state.pending.set(id, { done, fail });
+    state.child.send({ id, ...request, pooling: modelInfo(request.model).pooling, cacheDir: join(HOME, "models") }, (error) => {
+      if (error && state.pending.delete(id)) { fail(error); idle(state); }
+    });
+  });
+}
+
+function load(model: string): Promise<void> {
   const loaded = box.__perryEmbedders!.get(model);
   if (loaded) return loaded;
-  const loading = (async (): Promise<Extractor> => {
-    const { AutoModel, AutoTokenizer, pipeline, env } = await import("@huggingface/transformers");
-    env.cacheDir = join(HOME, "models");
-    const info = modelInfo(model);
-    let extractor: Extractor;
-    if (info.pooling === "model") {
-      // Its ONNX has the pooling and projection in it: the sentence embedding comes out as it is.
-      const tokenizer = await AutoTokenizer.from_pretrained(model);
-      const network = await AutoModel.from_pretrained(model, { dtype: "q8" });
-      extractor = Object.assign(async (texts: string[]) => {
-        const { sentence_embedding } = await network(await tokenizer(texts, { padding: true, truncation: true }));
-        return (sentence_embedding.tolist() as number[][]).map((vector) => { const norm = Math.hypot(...vector) || 1; return vector.map((x) => x / norm); });
-      }, { dispose: async () => { await network.dispose(); } });
-    } else {
-      const pipe = await pipeline("feature-extraction", model, { dtype: "q8" });
-      const pooling = info.pooling;
-      extractor = Object.assign(async (texts: string[]) => (await pipe(texts, { pooling, normalize: true })).tolist() as number[][], { dispose: () => pipe.dispose() });
-    }
+  const loading = ask({ model }).then(() => {
     box.__perryEmbeddersReady!.add(model);
     box.__perryEmbedderError = undefined;
-    return extractor;
-  })().catch((error) => {
-    box.__perryEmbedders!.delete(model);
-    box.__perryEmbedderError = error instanceof Error ? error.message : String(error);
+  }, (error: Error) => {
+    if (box.__perryEmbedders!.get(model) === loading) box.__perryEmbedders!.delete(model);
+    box.__perryEmbedderError = error.message;
     throw error;
   });
   box.__perryEmbedders!.set(model, loading);
@@ -99,18 +156,17 @@ export const embedderError = () => box.__perryEmbedderError;
 export async function embed(texts: string[], as: "query" | "passage" = "passage", model = EMBED_MODEL): Promise<number[][]> {
   if (texts.length === 0) return [];
   const info = modelInfo(model);
-  const extractor = await load(model);
+  await load(model);
   const prefix = as === "query" ? info.query : info.passage;
-  return await extractor(texts.map((text) => prefix + text));
+  return (await ask({ model, texts: texts.map((text) => prefix + text) }))!;
 }
 
 /** A model no longer needed (the one before, once every line has the new one's vectors) leaves memory. */
 export async function unload(model: string) {
-  const loading = box.__perryEmbedders!.get(model);
-  if (!loading || model === EMBED_MODEL) return;
+  if (!box.__perryEmbedders!.has(model) || model === EMBED_MODEL) return;
   box.__perryEmbedders!.delete(model);
   box.__perryEmbeddersReady!.delete(model);
-  await (await loading.catch(() => null))?.dispose?.().catch(() => {});
+  await ask({ model, drop: true }).catch(() => {});
 }
 
 /** Vectors are unit length, so their dot product is the cosine. */

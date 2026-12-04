@@ -4,7 +4,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
-import { chunkWhatsApp, toWhatsApp } from "./lib/whatsappFormat";
+import { chunkWhatsApp, toWhatsApp, WHATSAPP_MESSAGE_LIMIT } from "./lib/whatsappFormat";
 import { callsBy, fullAccessSend, whatsappHandle } from "./contacts";
 import { readPersona } from "./persona";
 import type { GuestTarget } from "./reactions";
@@ -255,8 +255,9 @@ async function progressRecipient(ctx: QueryCtx, turn: Doc<"codexTurns">): Promis
 function progressText(text: string): string {
   const clean = text.trim().replace(/(?:^|\n)[ \t]*(?:<!--[ \t]*)?memories:[^\n]*$/i, "").trim();
   if (!clean || /^NO_REPLY\b/.test(clean)) return "";
+  // As long as one message: an answer written ahead of its saves goes whole, and the final reply then matches it (queueTurn).
   const characters = Array.from(clean);
-  return characters.length > 600 ? characters.slice(0, 599).join("") + "…" : characters.join("");
+  return characters.length > WHATSAPP_MESSAGE_LIMIT ? characters.slice(0, WHATSAPP_MESSAGE_LIMIT - 1).join("") + "…" : characters.join("");
 }
 
 /** Completed commentary only: keep one pending update and bound chatter durably per turn. */
@@ -414,7 +415,7 @@ export const queueTurn = internalMutation({
 });
 
 export const react = internalMutation({
-  args: { turnId: v.id("codexTurns"), to: v.string(), reaction: v.object({ id: v.string(), fromMe: v.boolean(), remoteJid: v.optional(v.string()), participant: v.optional(v.string()), emoji: v.string() }) },
+  args: { turnId: v.id("codexTurns"), settle: v.optional(v.boolean()), to: v.string(), reaction: v.object({ id: v.string(), fromMe: v.boolean(), remoteJid: v.optional(v.string()), participant: v.optional(v.string()), emoji: v.string() }) },
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const owner = await install(ctx);
@@ -431,7 +432,7 @@ export const react = internalMutation({
       await ctx.db.patch(args.turnId, { reactionAt: Date.now() });
       return true;
     }
-    const message = await ctx.runQuery(internal.reactions.target, { turnId: args.turnId, messageId: args.reaction.id });
+    const message = await ctx.runQuery(internal.reactions.target, { turnId: args.turnId, messageId: args.reaction.id, ...(args.settle ? { settle: true } : {}) });
     if (!message || message.channel !== "whatsapp" || message.externalId !== args.to) return false;
     const old = await ctx.db.query("whatsappOutbox").withIndex("by_state", q => q.eq("state", "pending"))
       .filter(q => q.and(q.eq(q.field("to"), args.to), q.eq(q.field("reaction.id"), args.reaction.id))).collect();

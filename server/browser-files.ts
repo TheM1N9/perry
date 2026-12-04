@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { PATHS } from "../runner/home";
-import { backend } from "./index";
+import { backend } from "./live";
 
 /** CDP names downloads by GUID, so website filenames cannot escape the chat's download folder. */
 export function browserDownloadPath(scope: string, id: string) {
