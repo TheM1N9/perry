@@ -6,7 +6,7 @@ import * as browser from "@/convex/lib/browser";
 import { PATHS } from "@/runner/home";
 import { authorizeBrowser, browserFailure } from "@/server/browser-api";
 import { browserStatus } from "@/server/browser-host";
-import { backend } from "@/server/index";
+import { backend } from "@/server/live";
 
 export async function POST(request: Request, peerAddress?: string) {
   try {

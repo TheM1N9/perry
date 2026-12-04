@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { Browser, BrowserTag, detectBrowserPlatform, getInstalledBrowsers, install, resolveBuildId } from "@puppeteer/browsers";
 import { HOME } from "../runner/home";
 import { findBrowser } from "../convex/lib/browser";
 
@@ -18,6 +17,8 @@ export async function browserExecutable() {
   const native = findBrowser();
   if (native) return native;
   installing ??= (async () => {
+    // Loaded only to find or download the engine, not with the server (issue #401).
+    const { Browser, BrowserTag, detectBrowserPlatform, getInstalledBrowsers, install, resolveBuildId } = await import("@puppeteer/browsers");
     const installed = (await getInstalledBrowsers({ cacheDir })).filter(item => item.browser === Browser.CHROME && existsSync(item.executablePath)).sort((a, b) => b.buildId.localeCompare(a.buildId, undefined, { numeric: true }));
     mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
     const platform = detectBrowserPlatform();

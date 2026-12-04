@@ -42,7 +42,7 @@ import { StatusIndicator, statusLabel } from "./status-indicator";
 import { useNeedsYouCount } from "./needs-you-count";
 import { UpdateControl } from "./updates";
 import { PauseMenuItem, PauseNotice, usePause } from "./pause";
-import { PlatypusArt } from "./platypus";
+import { PlatypusArt } from "./platypus-art";
 import { MoveToProject, NewProjectDialog, ProjectFolders } from "./projects";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";

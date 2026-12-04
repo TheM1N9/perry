@@ -264,7 +264,8 @@ export async function resume() {
  */
 export function changedSince(from: string | undefined): boolean {
   if (!from) return true;
-  return exec(tool("git", ["diff", "--quiet", from, "HEAD", "--", "pet"]), { quiet: true }).code !== 0;
+  // pet/installer only packages him (docs/desktop-install.md): nothing a running pet loads.
+  return exec(tool("git", ["diff", "--quiet", from, "HEAD", "--", "pet", ":!pet/installer"]), { quiet: true }).code !== 0;
 }
 
 /**

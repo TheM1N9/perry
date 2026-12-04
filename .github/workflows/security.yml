@@ -1,6 +1,6 @@
 # Known-vulnerable dependencies and committed secrets (issue #407). Needs no secrets of its own.
 #
-# The audit fails on a high or critical advisory in any of the four lockfiles (a moderate one is printed and passes),
+# The audit fails on a high or critical advisory in any of the five lockfiles (a moderate one is printed and passes),
 # and checks every folder pins the pnpm the root does, which the installers read (install.sh, install.ps1).
 # The secret scan reads the commits a push or pull request adds; the weekly run reads the whole history.
 # Findings checked and found harmless are listed by fingerprint in .gitleaksignore.
@@ -31,6 +31,8 @@ jobs:
           - { name: root, dir: . }
           - { name: site, dir: site }
           - { name: pet, dir: pet }
+          # Build tools only, all dev dependencies: here for the pnpm pin, and for any it comes to ship.
+          - { name: installer, dir: pet/installer }
           - { name: film, dir: film }
     runs-on: ubuntu-latest
     timeout-minutes: 5

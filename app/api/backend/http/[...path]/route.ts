@@ -1,4 +1,4 @@
-import { backend } from "@/server/index";
+import { backend } from "@/server/live";
 
 /** The routes in convex/http.ts: Codex's MCP tools and the health check. */
 async function handle(request: Request, context: { params: Promise<{ path: string[] }> }) {

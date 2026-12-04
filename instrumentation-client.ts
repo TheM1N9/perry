@@ -1,12 +1,12 @@
-import posthog from "posthog-js";
-import { analyticsPath, dashboardAnalyticsAllowed, scrubDashboardMetadata, trackDashboardEvent } from "./lib/analytics";
+import { analyticsPath, dashboardAnalyticsAllowed, scrubDashboardMetadata, startDashboardAnalytics, trackDashboardEvent } from "./lib/analytics";
 
 // This is a public ingestion key, not a personal API key. Overrides are baked in at build time.
 const key = process.env.NEXT_PUBLIC_POSTHOG_KEY ?? "phc_qeCkb5s5b6x4T5adoyZWdCKsmwK27dKq3RginMwWAwqn";
 const enabled = dashboardAnalyticsAllowed();
 
 if (enabled && key) {
-  try {
+  // Downloaded only when diagnostics are on; events from the first moments wait for it (lib/analytics.ts).
+  startDashboardAnalytics(import("posthog-js").then(({ default: posthog }) => {
     posthog.init(key, {
       api_host: "https://us.i.posthog.com",
       ui_host: "https://us.posthog.com",
@@ -43,16 +43,15 @@ if (enabled && key) {
         return event;
       },
     });
-    // Keep error frequency and category without private exception messages/stacks.
-    const onError = () => trackDashboardEvent("Dashboard error", { kind: "uncaught_error" });
-    const onRejection = () => trackDashboardEvent("Dashboard error", { kind: "unhandled_rejection" });
-    window.addEventListener("error", onError);
-    window.addEventListener("unhandledrejection", onRejection);
-    window.addEventListener("pagehide", () => {
-      window.removeEventListener("error", onError);
-      window.removeEventListener("unhandledrejection", onRejection);
-    }, { once: true });
-  } catch {
-    // Perry still starts when analytics is unavailable.
-  }
+    return posthog;
+  }));
+  // Keep error frequency and category without private exception messages/stacks.
+  const onError = () => trackDashboardEvent("Dashboard error", { kind: "uncaught_error" });
+  const onRejection = () => trackDashboardEvent("Dashboard error", { kind: "unhandled_rejection" });
+  window.addEventListener("error", onError);
+  window.addEventListener("unhandledrejection", onRejection);
+  window.addEventListener("pagehide", () => {
+    window.removeEventListener("error", onError);
+    window.removeEventListener("unhandledrejection", onRejection);
+  }, { once: true });
 }
