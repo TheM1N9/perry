@@ -1,4 +1,4 @@
-import { backend } from "./index";
+import { backend } from "./live";
 import { ownerKey } from "./session";
 import { z } from "zod";
 
