@@ -44,6 +44,7 @@ import { turnForRun } from "./lib/run-turn";
 import { pausedAt } from "./pause";
 import { chooseComputer } from "./computers";
 import { isVoiceNote, VOICE_HEARD } from "../lib/voice-note";
+import { deletesAt, isSettled, purgeChat, retention } from "./settle";
 
 /**
  * Everything the web dashboard is allowed to do.
@@ -211,6 +212,15 @@ export type ChatSummary = {
   projectId?: Id<"projects">;
   /** Perry's chat with someone else (contacts.ts), which the owner only reads; `group` when it is a group's. */
   contact?: { group: boolean };
+  /** Settled (settle.ts): when, and by whom; the lists fold it under Settled. */
+  settledAt?: number;
+  settledBy?: "owner" | "agent" | "auto";
+  /** When a settled chat is deleted for good, when the owner has Perry delete them (Settings → Chats). */
+  deletesAt?: number;
+  /** Kept from settling by itself after days idle. */
+  autoSettleOff?: boolean;
+  /** Its agent settled it; it settles when the reply ends. */
+  settling?: boolean;
 };
 
 /** A reply after the owner last looked. A job's quiet NOTHING is not one; a chat never opened only counts for jobs. */
@@ -244,11 +254,11 @@ async function riffChats(ctx: QueryCtx): Promise<Set<Id<"conversations">>> {
 /**
  * The listed chats that come after `after` in list order (pinned first, then newest first), at most `limit`,
  * reading about as many rows as it gives: the pinned few, then a merge of each channel's newest-first index that
- * stops once the page is full. listChats' order, without collecting every chat.
+ * stops once the page is full. listChats' order, without collecting every chat. `wanted` narrows it (settled or not).
  */
-async function listedPage(ctx: QueryCtx, after: ChatPlace | undefined, limit: number): Promise<Doc<"conversations">[]> {
+async function listedPage(ctx: QueryCtx, after: ChatPlace | undefined, limit: number, wanted: (chat: Doc<"conversations">) => boolean = () => true): Promise<Doc<"conversations">[]> {
   const riff = await riffChats(ctx);
-  const listed = (chat: Doc<"conversations">) => (LISTED as readonly string[]).includes(chat.channel) && !riff.has(chat._id);
+  const listed = (chat: Doc<"conversations">) => (LISTED as readonly string[]).includes(chat.channel) && !riff.has(chat._id) && wanted(chat);
   const later = (chat: Doc<"conversations">) => !after || byPlace(placeOf(chat), after) > 0;
   const page: Doc<"conversations">[] = [];
   if (!after || after[0] > 0) {
@@ -309,6 +319,7 @@ async function chatSummaries(ctx: QueryCtx, listed: Doc<"conversations">[]): Pro
   const naming = await beingNamed(ctx);
   const groups = new Set<Id<"contacts">>();
   for (const id of new Set(listed.flatMap((chat) => chat.contactId ? [chat.contactId] : []))) if ((await ctx.db.get(id))?.kind === "group") groups.add(id);
+  const { deleteSettledDays } = await retention(ctx);
   return await Promise.all(listed.map(async (chat): Promise<ChatSummary> => {
     const running = await isBusy(ctx, chat);
     const latestRun = running || asking.has(chat._id) ? null : await ctx.db.query("runs")
@@ -341,6 +352,10 @@ async function chatSummaries(ctx: QueryCtx, listed: Doc<"conversations">[]): Pro
       naming: naming.has(chat._id),
       ...(chat.projectId ? { projectId: chat.projectId } : {}),
       ...(chat.contactId ? { contact: { group: groups.has(chat.contactId) } } : {}),
+      // A chat working or asking is open whatever settledAt says.
+      ...(isSettled(chat) && !running && !asking.has(chat._id) ? { settledAt: chat.settledAt, settledBy: chat.settledBy?.by, ...(deletesAt(chat, deleteSettledDays) ? { deletesAt: deletesAt(chat, deleteSettledDays) } : {}) } : {}),
+      ...(chat.autoSettleOff !== undefined ? { autoSettleOff: true } : {}),
+      ...(chat.settleAtTurnEnd ? { settling: true } : {}),
     };
   }));
 }
@@ -364,7 +379,8 @@ export const listChats = query({
  * between two pages is neither given twice nor pushes another off the next one.
  */
 export const listChatsPage = query({
-  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()) },
+  /** `settled`: only the settled chats (true), or only the rest (false); unset, all of them, as apps from before settling read it. */
+  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()), settled: v.optional(v.boolean()) },
   handler: async (ctx, args): Promise<{ page: Array<ChatSummary & { snippet?: string }>; isDone: boolean; continueCursor: string }> => {
     assertDashboardKey(args.key);
     if (!Number.isInteger(args.numItems) || args.numItems < 1 || args.numItems > 100) throw new ArgumentError("Ask for 1 to 100 chats at a time.");
@@ -374,16 +390,17 @@ export const listChatsPage = query({
       after = [Number(pinnedAt), Number(lastMessageAt), id ?? ""];
       if (!id || !Number.isFinite(after[0]) || !Number.isFinite(after[1])) throw new ArgumentError("This list moved on. Load it again from the start.");
     }
+    const wanted = (chat: Doc<"conversations">) => args.settled === undefined || isSettled(chat) === args.settled;
     const search = args.search?.trim().slice(0, 200) ?? "";
     if (!search) {
       // One more than asked says whether another page follows.
-      const found = await listedPage(ctx, after, args.numItems + 1);
+      const found = await listedPage(ctx, after, args.numItems + 1, wanted);
       const shown = found.slice(0, args.numItems);
       return { page: await chatSummaries(ctx, shown), isDone: found.length <= args.numItems, continueCursor: shown.length ? placeOf(shown[shown.length - 1]).join(":") : args.cursor ?? "" };
     }
     // Search looks through every chat's title and messages, so it starts from all of them.
     const { chats, snippets } = await matching((query) => ctx.runQuery(internal.agentStore.searchThreads, query),
-      (await listedChats(ctx)).sort((a, b) => byPlace(placeOf(a), placeOf(b))), search);
+      (await listedChats(ctx)).filter(wanted).sort((a, b) => byPlace(placeOf(a), placeOf(b))), search);
     const rest = after ? chats.filter((chat) => byPlace(placeOf(chat), after) > 0) : chats;
     const shown = rest.slice(0, args.numItems);
     const page = (await chatSummaries(ctx, shown)).map((chat) => snippets.has(chat.id) ? { ...chat, snippet: snippets.get(chat.id) } : chat);
@@ -579,41 +596,10 @@ export const deleteChat = mutation({
     if (runs.some((run) => run.status === "running")) {
       throw new Error("Wait for this chat to finish before deleting it.");
     }
-    const task = chat.taskId ? await ctx.db.get(chat.taskId) : null;
-    if (task && ["queued", "running", "blocked"].includes(task.status)) {
-      await ctx.db.patch(task._id, { status: "cancelled", question: undefined, waiting: undefined, updatedAt: Date.now() });
-    }
-    for (const run of runs) {
-      const spans = await ctx.db.query("runSpans").withIndex("by_run", (q) => q.eq("runId", run._id)).collect();
-      for (const span of spans) await ctx.db.delete(span._id);
-      await ctx.db.delete(run._id);
-    }
-    const attachments = await ctx.db.query("chatAttachments")
-      .withIndex("by_conversation", (q) => q.eq("conversationId", id))
-      .collect();
-    // Its files stay in the Library, with another chat that has them or none (library.chatDeleted).
-    await chatDeleted(ctx, id);
-    for (const attachment of attachments) {
-      // Local files stay where they are on the owner's machine, in the Library. A stored one goes with the
-      // chat, unless a branch of it still shows it.
-      if (attachment.storageId && !await storedElsewhere(ctx, attachment.storageId, id)) await ctx.storage.delete(attachment.storageId);
-      await ctx.db.delete(attachment._id);
-    }
-    await ctx.runMutation(internal.codex.pruneOrphans, { conversationId: id });
-    await cancelTitle(ctx, id);
-    for (const artifact of await ctx.db.query("interactiveAnswers").withIndex("by_conversation", (q) => q.eq("conversationId", id)).collect()) await ctx.db.delete(artifact._id);
-    for (const source of await ctx.db.query("interactiveSources").withIndex("by_conversation", (q) => q.eq("conversationId", id)).collect()) await ctx.db.delete(source._id);
-    for (const receipt of await ctx.db.query("chatSends").withIndex("by_request", q => q.eq("conversationId", id)).collect()) await ctx.db.delete(receipt._id);
-    for (const question of await ctx.db.query("userQuestions").withIndex("by_chat", q => q.eq("conversationId", id)).collect()) await ctx.db.delete(question._id);
     const computerRequests = await ctx.db.query("machineRequests").withIndex("by_chat", q => q.eq("conversationId", id)).collect();
     if (computerRequests.some(request => request.status === "running")) throw new Error("Wait for this chat's computer operation to finish before deleting it.");
-    for (const request of computerRequests) {
-      if (request.projectId && (await ctx.db.get(request.projectId))?.workspaceRequestId === request._id) await ctx.db.patch(request.projectId, { workspaceRequestId: undefined });
-      await ctx.db.delete(request._id);
-    }
-    for (const terminal of await ctx.db.query("terminalSessions").withIndex("by_chat", q => q.eq("conversationId", id)).collect()) await ctx.db.delete(terminal._id);
-    await ctx.db.delete(id);
-    await deleteThread(ctx, chat.threadId);
+    // Everything the chat owns goes with it; its files stay in the Library (settle.ts, purgeChat).
+    await purgeChat(ctx, chat, "library");
     return null;
   },
 });
@@ -703,7 +689,7 @@ export const getChat = query({
   handler: async (
     ctx,
     args,
-  ): Promise<{ channel: ChatSummary["channel"]; engine?: EngineKind; moved?: Doc<"conversations">["moved"]; waiting?: { until: number; why: string }; project?: { id: Id<"projects">; name: string }; model?: string; effort?: string; access: Access; title: string; isRunning: boolean; unresponsive?: boolean; lastAliveAt?: number; lastError?: string; lastErrorCode?: TurnErrorCode; lastErrorRunId?: Id<"runs">; contact?: { name: string; group: boolean }; context?: { fill: number; window: number }; taskPlan?: Pick<Doc<"tasks">, "status" | "plan"> } | null> => {
+  ): Promise<{ channel: ChatSummary["channel"]; engine?: EngineKind; moved?: Doc<"conversations">["moved"]; waiting?: { until: number; why: string }; project?: { id: Id<"projects">; name: string }; model?: string; effort?: string; access: Access; title: string; isRunning: boolean; unresponsive?: boolean; lastAliveAt?: number; lastError?: string; lastErrorCode?: TurnErrorCode; lastErrorRunId?: Id<"runs">; contact?: { name: string; group: boolean }; context?: { fill: number; window: number }; taskPlan?: Pick<Doc<"tasks">, "status" | "plan">; settledAt?: number; deletesAt?: number } | null> => {
     assertDashboardKey(args.key);
     const id = ctx.db.normalizeId("conversations", args.id);
     const conversation = id ? await ctx.db.get(id) : null;
@@ -750,6 +736,8 @@ export const getChat = query({
       ...(conversation.contactId ? { contact: { name: contact?.name ?? titleOf(conversation), group: contact?.kind === "group" } } : {}),
       // How full its engine's context is, as its last turn said (codex.ts, recordTrace): unset until one has.
       ...(conversation.contextWindow && conversation.contextFill !== undefined ? { context: { fill: conversation.contextFill, window: conversation.contextWindow } } : {}),
+      // Settled (settle.ts): the phone's chat says so, and when it goes.
+      ...(isSettled(conversation) && !isRunning ? { settledAt: conversation.settledAt, deletesAt: deletesAt(conversation, (await retention(ctx)).deleteSettledDays) } : {}),
     };
   },
 });

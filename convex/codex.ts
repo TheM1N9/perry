@@ -1,4 +1,5 @@
 import { deliverTurnInOrder } from "./lib/turn-delivery";
+import { settleAfterTurn } from "./settle";
 import { thisDevice } from "./lib/sync";
 import { queueProgress, queueText } from "./whatsapp";
 import { createHash, randomBytes } from "node:crypto";
@@ -1515,6 +1516,8 @@ export const markFinalized = internalMutation({
       lastMessageAt: now,
       pendingTurns: conversation.channel === "web" ? Math.max(0, (conversation.pendingTurns ?? 0) - 1 - steers.length) : conversation.pendingTurns,
     });
+    // Its agent settled the chat during this reply (settle_chat): it settles now, if the reply ended well and nothing waits.
+    if (conversation?.settleAtTurnEnd) await settleAfterTurn(ctx, conversation._id, job);
     await settleTrackedTasks(ctx, job._id);
     // A slow reply in a web chat may be one the owner stopped watching: pushed to their phone unless a page has
     // shown it a moment later (C11, notify.app). Other chats already reach them, or are not theirs.

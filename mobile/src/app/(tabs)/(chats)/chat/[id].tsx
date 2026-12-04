@@ -11,6 +11,7 @@ import type { ChatMessage } from "@/convex/dashboard";
 import { Composer } from "~/chats/composer";
 import { outboxFor, useOutbox, type Outgoing } from "~/chats/outbox";
 import { LiveReply, MessageRow, OutgoingRow, TurnErrorRow, type Server } from "~/chats/rows";
+import { SettleControl, SettledLine } from "~/chats/settle";
 import { usePerry } from "~/perry/provider";
 import { font, radius, size, space, useColors } from "~/theme";
 import { ConnectionBanner, Empty, Loading, Text } from "~/ui";
@@ -125,8 +126,8 @@ export default function Thread() {
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === "ios" ? "padding" : undefined} keyboardVerticalOffset={Platform.OS === "ios" ? headerHeight : 0}>
-      <Stack.Screen options={{ title, headerBackTitle: "Chats" }} />
-      <View style={styles.banner}><ConnectionBanner /></View>
+      <Stack.Screen options={{ title, headerBackTitle: "Chats", ...(id && chat ? { headerRight: () => <SettleControl id={id} title={title} settled={chat.settledAt !== undefined} running={chat.isRunning} offline={offline} /> } : {}) }} />
+      <View style={styles.banner}><ConnectionBanner />{id && chat?.settledAt !== undefined ? <SettledLine id={id} title={title} settledAt={chat.settledAt} deletesAt={chat.deletesAt} offline={offline} /> : null}</View>
       <FlatList
         ref={listRef}
         inverted

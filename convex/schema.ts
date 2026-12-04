@@ -222,6 +222,13 @@ export default defineSchema({
     /** When the owner last asked from the Usage page for every plan's limits to be read again (usage.requestRefresh). */
     usageRefreshAt: v.optional(v.number()),
     /**
+     * Settled chats (settle.ts): after how many idle days a chat settles by itself (unset: 7, T3 Code's default; null: never),
+     * after how many days settled it is deleted for good (unset or null: never), and what the last clean-up deleted.
+     */
+    autoSettleDays: v.optional(v.union(v.number(), v.null())),
+    deleteSettledDays: v.optional(v.union(v.number(), v.null())),
+    settledCleanup: v.optional(v.object({ at: v.number(), chats: v.number(), bytes: v.number() })),
+    /**
      * "undone" once the owner moved memories back out of pages (pages.undoMigration, `perry brain move-back`):
      * Perry then no longer moves them in when it starts, until `perry brain move-in`.
      */
@@ -806,6 +813,8 @@ export default defineSchema({
     requestedAt: v.number(),
     startedAt: v.optional(v.number()),
     finishedAt: v.optional(v.number()),
+    /** Installing a CLI that isn't on that computer, into Perry's own folder for it (runner/versions.ts, installPlan). */
+    install: v.optional(v.boolean()),
   }).index("by_runner_engine", ["runnerId", "engine"]),
 
   /**
@@ -1203,6 +1212,25 @@ export default defineSchema({
      * is saved, so without this a message vanishes on reload until then.
      */
     outbox: v.optional(v.array(v.object({ text: v.string(), at: v.number() }))),
+    /**
+     * Settled (settle.ts, after T3 Code's settled threads): done with, so the lists fold it under Settled. It counts
+     * only while nothing newer happened in the chat: a message after it (lastMessageAt past settledAt) unsettles it
+     * without anything having to clear this. `settledBy` says who: the owner (and on which device), an agent from a
+     * chat, or Perry itself after the chat sat idle.
+     */
+    settledAt: v.optional(v.number()),
+    settledBy: v.optional(v.object({
+      by: v.union(v.literal("owner"), v.literal("agent"), v.literal("auto")),
+      device: v.optional(v.id("petDevices")),
+      name: v.optional(v.string()),
+      chatId: v.optional(v.id("conversations")),
+    })),
+    /** When the owner last unsettled it by hand. */
+    unsettledAt: v.optional(v.number()),
+    /** Kept out of settling by itself after days idle, since then (T3's autoSettleDisabledAt). */
+    autoSettleOff: v.optional(v.number()),
+    /** An agent settled its own chat mid-reply: it settles when that reply ends well and nothing else waits (codex.markFinalized). */
+    settleAtTurnEnd: v.optional(v.object({ at: v.number(), chatId: v.optional(v.id("conversations")), name: v.optional(v.string()) })),
   })
     .index("by_create_request", ["createRequestId"])
     .index("by_channel_external", ["channel", "externalId"])
@@ -1210,7 +1238,9 @@ export default defineSchema({
     .index("by_project", ["projectId", "lastMessageAt"])
     .index("by_parent", ["parentConversationId", "lastMessageAt"])
     // The pinned few, at the top of the chat list, without reading every chat (dashboard.ts, listedPage).
-    .index("by_pinned", ["pinnedAt"]),
+    .index("by_pinned", ["pinnedAt"])
+    // Settled chats oldest first, for deleting those settled longer than the owner keeps them (settle.ts).
+    .index("by_settled", ["settledAt"]),
 
   /**
    * Files attached to a chat turn. The bytes live either in the server's file
