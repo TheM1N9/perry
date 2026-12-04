@@ -16,6 +16,8 @@ import { createHash, randomBytes } from "node:crypto";
 /** Tables that describe one computer only, never synced (see failure-cases.md, 11). */
 export const LOCAL_TABLES: ReadonlySet<string> = new Set([
   "updates", "petSetup", "petOpen", "petPairing", "scheduledFailures", "whatsappInbox", "whatsappProtocol", "syncLinks",
+  // Push tokens: a phone registers with one computer, and only that one pushes to it.
+  "pushTokens",
 ]);
 
 /** Tables of one row: inserted with one fixed id, so the same row made on two computers is one document. */
