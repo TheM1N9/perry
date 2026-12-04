@@ -30,8 +30,12 @@ export const PORT = Number(process.env.PERRY_PORT ?? process.env.PORT ?? 7377);
 /** This server as the runner on this machine reaches it. */
 export const LOCAL_URL = `http://127.0.0.1:${PORT}`;
 
-type Global = { __perry?: { runtime: Runtime; started: boolean; sync?: SyncEngine; stopDuties?: () => Promise<void> } };
+type Global = { __perry?: { runtime: Runtime; started: boolean; sync?: SyncEngine; stopDuties?: () => Promise<void>; shutdown?: AbortSignal } };
 const box = globalThis as Global;
+
+export function dashboardShutdownSignal(): AbortSignal | undefined {
+  return box.__perry?.shutdown;
+}
 
 export function backend(): Runtime {
   if (!box.__perry) {
@@ -361,6 +365,20 @@ export async function startBackend() {
     runtime.missingFile = undefined;
     box.__perry!.started = false;
     throw error;
+  }
+  if (process.env.NODE_ENV === "production") {
+    // Next stops accepting requests before waiting for the responses already in progress.
+    // Event streams have no natural end, so close them as soon as the signal arrives.
+    const shutdown = new AbortController();
+    box.__perry!.shutdown = shutdown.signal;
+    const drain = (signal: NodeJS.Signals) => {
+      process.off("SIGINT", drain);
+      process.off("SIGTERM", drain);
+      console.error(`[perry] Dashboard draining (${signal}).`);
+      shutdown.abort();
+    };
+    process.once("SIGINT", drain);
+    process.once("SIGTERM", drain);
   }
   // The sentence model is not loaded here: it costs hundreds of MB, so it loads with the first search or line to
   // embed (convex/lib/embed.ts), and that first search waits the few seconds it takes (memories.byMeaning).

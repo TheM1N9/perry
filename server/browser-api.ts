@@ -1,14 +1,15 @@
-import { isAdmin } from "./api";
 import { backend } from "./live";
+import { ownerKey } from "./session";
 import { z } from "zod";
 
 export class BrowserDenied extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 const loopback = (url: URL) => ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-/** Owner bearer key + same-origin protected transport. Pet keys and arbitrary pages cannot call this. */
+/** Owner bearer key or dashboard session + same-origin protected transport. Pet keys and arbitrary pages cannot call this. */
 export async function authorizeBrowser(request: Request, conversationId: string, peerAddress?: string) {
-  if (!isAdmin(request)) throw new BrowserDenied("Unlock the owner dashboard first.", 401);
+  const key = ownerKey(request);
+  if (!key) throw new BrowserDenied("Unlock the owner dashboard first.", 401);
   const url = new URL(request.url);
   const origin = request.headers.get("origin");
   let dashboard: URL;
@@ -19,7 +20,7 @@ export async function authorizeBrowser(request: Request, conversationId: string,
   if (dashboard.host !== host || dashboard.pathname !== "/" || dashboard.search || dashboard.hash || request.headers.get("sec-fetch-site") === "cross-site") throw new BrowserDenied("Browser controls require a same-origin dashboard request.", 403);
   const tls = dashboard.protocol === "https:" && (url.protocol === "https:" || request.headers.get("x-forwarded-proto") === "https");
   if (!loopback(dashboard) && !tls) throw new BrowserDenied("Remote browser viewing requires HTTPS. Open Perry locally or through an HTTPS connection.", 403);
-  const chat = z.object({ contact: z.unknown().optional() }).nullable().parse((await backend().runQuery("dashboard:getChat", { key: request.headers.get("x-perry-key"), id: conversationId })).value);
+  const chat = z.object({ contact: z.unknown().optional() }).nullable().parse((await backend().runQuery("dashboard:getChat", { key, id: conversationId })).value);
   if (!chat) throw new BrowserDenied("Chat not found.", 404);
   if (chat.contact) throw new BrowserDenied("The owner's browser is unavailable in contact chats.", 403);
   const forwarded = request.headers.get("x-forwarded-for")?.split(",").map((value) => value.trim()) ?? [];

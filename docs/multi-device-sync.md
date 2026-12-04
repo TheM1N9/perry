@@ -23,7 +23,9 @@ is first copied to `~/.perry/sync-backups/before-sync-<time>/` (database, stored
 files, credential key and older backups) and is not merged in.
 
 Both computers must reach each other: the same home network, or Tailscale from
-anywhere. Nothing needs to be reachable from the internet. Everything the
+anywhere. Perry listens on each computer alone until you let other computers in,
+so each needs `PERRY_HOST=0.0.0.0` in its `.env.local` (`perry setup` asks;
+then `perry stop` and `perry start`). Nothing needs to be reachable from the internet. Everything the
 computers send each other, including files, is encrypted with a key only the two
 of them hold, so a plain home network is fine too.
 

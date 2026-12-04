@@ -1,0 +1,133 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { AuthenticationError } from "../convex/lib/auth";
+import { SESSION_KEY } from "../lib/session-key";
+import { requestOriginAllowed } from "./request-limits";
+
+/**
+ * The dashboard's browser session (issue #404). The dashboard key is given to
+ * the server once, by `perry open`'s link or the unlock form, and the server
+ * answers with an HttpOnly, SameSite=Strict cookie, so no script on the
+ * origin ever holds the key. Calls from the browser pass SESSION_KEY where a
+ * function takes the key, and a valid session puts the real one in its place.
+ *
+ * The cookie is a signed issue time, `v1.<seconds>.<HMAC>`, under a key
+ * derived from DASHBOARD_KEY: rotating the key ends every session, and a
+ * sign-out clears this browser's cookie. Nothing is stored server-side.
+ *
+ * Non-browser clients (the runner, the pet, the CLI, scripts and evals) carry
+ * their key in the call's arguments or headers as before.
+ */
+export const SESSION_COOKIE = "perry_session";
+/** Chrome caps a cookie's life at 400 days; the dashboard stays unlocked about as long as it did with localStorage. */
+const MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
+/** Every authenticated route is under /api, so the cookie goes nowhere else. */
+const COOKIE_PATH = "/api";
+/** The cookie the dashboard used to set from script for /api/media, with the key itself in it. */
+const LEGACY_MEDIA_COOKIE = "perry_media";
+
+function sessionSecret(): Buffer | null {
+  const key = process.env.DASHBOARD_KEY;
+  return key ? createHmac("sha256", key).update("perry dashboard session v1").digest() : null;
+}
+
+const sign = (secret: Buffer, issued: number) => createHmac("sha256", secret).update(`session\n${issued}`).digest("base64url");
+
+function sameText(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+function cookieValue(request: Request, name: string): string | null {
+  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+    const eq = part.indexOf("=");
+    if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
+  }
+  return null;
+}
+
+function tokenValid(token: string | null, now = Date.now()): boolean {
+  const secret = sessionSecret();
+  const match = token?.match(/^v1\.(\d{1,12})\.([A-Za-z0-9_-]{43})$/);
+  if (!secret || !match) return false;
+  const issued = Number(match[1]);
+  const seconds = Math.floor(now / 1000);
+  if (issued > seconds + 60 || seconds - issued > MAX_AGE_SECONDS) return false;
+  return sameText(match[2], sign(secret, issued));
+}
+
+/**
+ * Whether a request may be authenticated by the cookie: from the dashboard's
+ * own pages, never another site or another port of the same host (SameSite
+ * counts ports as one site). Writes must name their origin, which browsers do
+ * for every POST, so a missing Origin is refused there.
+ */
+export function sessionRequestAllowed(request: Request): boolean {
+  const site = request.headers.get("sec-fetch-site");
+  if (site && site !== "same-origin" && site !== "none") return false;
+  if (!requestOriginAllowed(request)) return false;
+  const method = request.method.toUpperCase();
+  return method === "GET" || method === "HEAD" || Boolean(request.headers.get("origin"));
+}
+
+/** Whether the request carries a valid session, from a place allowed to use it. */
+export function hasSession(request: Request): boolean {
+  return sessionRequestAllowed(request) && tokenValid(cookieValue(request, SESSION_COOKIE));
+}
+
+/**
+ * The dashboard key a request is owed, or null: the key itself, sent as
+ * `Authorization: Bearer` or `x-perry-key` (scripts, the CLI), or the session
+ * cookie. Never a pet's key: those go through server/devices.ts.
+ */
+export function ownerKey(request: Request): string | null {
+  const expected = process.env.DASHBOARD_KEY;
+  if (!expected) return null;
+  const bearer = request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
+  for (const provided of [bearer, request.headers.get("x-perry-key")]) {
+    if (provided && provided !== SESSION_KEY && sameText(provided, expected)) return expected;
+  }
+  return hasSession(request) ? expected : null;
+}
+
+/**
+ * A call's arguments with the session's key in place of SESSION_KEY. Anything
+ * else is left for the function to check, as before.
+ */
+export function withSessionKey(request: Request, args: unknown): unknown {
+  if (!args || typeof args !== "object" || (args as { key?: unknown }).key !== SESSION_KEY) return args;
+  const key = process.env.DASHBOARD_KEY;
+  if (!key) throw new AuthenticationError("DASHBOARD_KEY is not set on this deployment, so the dashboard is closed. Run: perry setup", 503);
+  if (!hasSession(request)) throw new AuthenticationError("This browser is signed out: unlock it again with the dashboard key.");
+  return { ...(args as Record<string, unknown>), key };
+}
+
+const https = (request: Request) => new URL(request.url).protocol === "https:"
+  || request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() === "https";
+
+function cookie(request: Request, name: string, value: string, maxAge: number, path = COOKIE_PATH): string {
+  // Secure only over HTTPS: Perry is also opened over plain HTTP on this computer and the LAN.
+  return `${name}=${value}; Path=${path}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${https(request) ? "; Secure" : ""}`;
+}
+
+/** Start a session for this browser. */
+export function setSessionCookie(request: Request, headers: Headers, now = Date.now()): void {
+  const secret = sessionSecret();
+  if (!secret) return;
+  const issued = Math.floor(now / 1000);
+  headers.append("set-cookie", cookie(request, SESSION_COOKIE, `v1.${issued}.${sign(secret, issued)}`, MAX_AGE_SECONDS));
+  clearLegacyCookie(request, headers);
+}
+
+/** End this browser's session. */
+export function clearSessionCookie(request: Request, headers: Headers): void {
+  headers.append("set-cookie", cookie(request, SESSION_COOKIE, "", 0));
+  clearLegacyCookie(request, headers);
+}
+
+/** The old script-set media cookie held the key itself; it goes whenever the session is looked at. */
+export function clearLegacyCookie(request: Request, headers: Headers): void {
+  if (cookieValue(request, LEGACY_MEDIA_COOKIE) !== null) headers.append("set-cookie", `${LEGACY_MEDIA_COOKIE}=; Path=/api/media; SameSite=Strict; Max-Age=0`);
+}
+
+export { sameText as sameSecret };

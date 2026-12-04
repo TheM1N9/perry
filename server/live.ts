@@ -10,7 +10,7 @@ import type { SyncEngine } from "./sync/engine";
  * running is on globalThis (server/index.ts); this reads it. Next finishes
  * instrumentation's register() before it serves a request, so it is there.
  */
-type Live = { __perry?: { runtime: Runtime; sync?: SyncEngine } };
+type Live = { __perry?: { runtime: Runtime; sync?: SyncEngine; shutdown?: AbortSignal } };
 
 export function backend(): Runtime {
   const live = (globalThis as Live).__perry;
@@ -21,4 +21,9 @@ export function backend(): Runtime {
 /** The sync engine, once the backend has started; null before. */
 export function syncEngine(): SyncEngine | null {
   return (globalThis as Live).__perry?.sync ?? null;
+}
+
+/** Aborted when the production dashboard starts draining (SIGINT or SIGTERM), so event streams end; see server/index.ts. */
+export function dashboardShutdownSignal(): AbortSignal | undefined {
+  return (globalThis as Live).__perry?.shutdown;
 }

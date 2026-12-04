@@ -197,8 +197,8 @@ async function claimAll(channel, externalId) {
   }
   return claimed;
 }
-/** What the runner's localise does: a stored file, on this disk. */
-const localised = (attachments = []) => attachments.map((file) => file.url ? { ...file, localPath: join(storageDir, file.url.split("/").pop()) } : file);
+/** What the runner's localise does: a stored file, on this disk. Its URL is signed (issue #405); the id is the path's last part. */
+const localised = (attachments = []) => attachments.map((file) => file.url ? { ...file, localPath: join(storageDir, new URL(file.url, "http://perry.local").pathname.split("/").pop()) } : file);
 /** A claimed turn as its engine gets it: the runner's readable(), then Codex's userInput(). */
 async function asEngineGets(job) {
   const files = await readable(localised(job.attachments), job.guest ? GUEST : UPLOADS, { guest: job.guest, soffice: null });

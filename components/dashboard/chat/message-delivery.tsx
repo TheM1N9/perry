@@ -13,7 +13,7 @@ export function MessageDeliveryStatus({ delivery }: { delivery?: MessageDelivery
     queued: ["Queued for a reply", "This message is saved in Perry's queue and has not started in the engine."],
     starting: [`Starting ${engine}`, "The runner has picked up this message and is starting the engine."],
     waiting: [`Queued for ${engine}`, "This update is waiting to join the current reply. The engine may finish its current step first."],
-    sent: [`Sent to ${engine}`, delivery.following ? "Handed to the engine for the current reply. This is not a read receipt." : "Handed to the engine for this reply."],
+    sent: delivery.following ? ["Added to the reply", `Handed to ${engine} for the current reply.`] : [`Sent to ${engine}`, "Handed to the engine for this reply."],
     held: ["Waiting for usage reset", "This message is saved. It will continue after the engine's usage limit resets."],
     stopped: ["Stopped", "The reply was stopped. Your message is preserved."],
     failed: ["Reply failed", "The reply could not finish. Your message is preserved; see the error below."],

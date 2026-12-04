@@ -38,9 +38,9 @@ if (typeof window !== "undefined") {
 }
 
 /** The theme follows the system until the owner picks one, which this browser remembers. */
-export function Providers({ children }: { children: ReactNode }) {
+export function Providers({ children, nonce }: { children: ReactNode; nonce?: string }) {
   return (
-    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange storageKey="perry.theme">
+    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange storageKey="perry.theme" nonce={nonce}>
       <BackendProvider client={backend}>
         <TooltipProvider delay={400}>
           {children}
