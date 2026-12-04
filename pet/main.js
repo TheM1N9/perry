@@ -15,7 +15,12 @@
  * another computer which server and its key for him.
  *
  * Run again while running, it acts on the one already there: --quit quits it,
- * --reload reloads its page (after `perry update`), anything else shows it.
+ * --reload reloads its page (after `perry update`; with --new-key, after the
+ * dashboard key changed), anything else shows it.
+ *
+ * With --desktop (`perry desktop`) this is also the Perry desktop app
+ * (pet/desktop): the dashboard in a window, a tray and notifications, with
+ * him as a mode of it.
  */
 
 import { app, BrowserWindow, Menu, Notification, Tray, ipcMain, nativeImage, nativeTheme, net, powerMonitor, screen, shell } from "electron";
@@ -28,6 +33,8 @@ import { DEFAULT_HOTKEY, hotkeys, transcribe, warmUp } from "./voice.js";
 import { listener } from "./listen.js";
 import { noticeCalls } from "./notice-calls.js";
 import { meetingNotice } from "./meeting-notice.js";
+import { createDesktop } from "./desktop/index.js";
+import { checkoutOf, desktopState } from "./desktop/server.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..");
@@ -91,7 +98,7 @@ body.armed #ring{transform:scale(1.2);background:var(--destructive);color:var(--
 /** The checkout's .env.local, where the dashboard key and any PERRY_PORT live. */
 function envFile() {
   const values = {};
-  const file = join(REPO, ".env.local");
+  const file = join(checkoutOf({ repo: REPO, home: HOME }), ".env.local");
   if (!existsSync(file)) return values;
   for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
     const eq = line.indexOf("=");
@@ -115,6 +122,9 @@ function connection() {
   const env = envFile();
   const { server, token } = readState();
   if (!process.env.DASHBOARD_KEY && typeof server === "string" && typeof token === "string") return { base: server.replace(/\/+$/, ""), key: token, paired: true };
+  // A computer paired by the desktop app and not as a pet: he uses its key.
+  const device = desktopState(HOME).read();
+  if (!process.env.DASHBOARD_KEY && !env.DASHBOARD_KEY && typeof device.server === "string" && typeof device.key === "string") return { base: device.server, key: device.key, paired: true };
   return {
     base: process.env.PERRY_URL ?? `http://127.0.0.1:${process.env.PERRY_PORT ?? env.PERRY_PORT ?? 7377}`,
     // The file first: Settings can rotate the key while he runs, and `perry pet reload` has him read it again.
@@ -213,6 +223,10 @@ if (!app.requestSingleInstanceLock({ argv })) {
   let win = null;
   let tray = null;
   let quitting = false;
+  /** The desktop app (pet/desktop), made below; and whether, as a mode of it, he is off: no window at all. */
+  let desktop = null;
+  let petAway = false;
+  const desktopFile = desktopState(HOME);
   const liveWindow = () => win && !win.isDestroyed() ? win : null;
   const petPage = () => {
     const contents = liveWindow()?.webContents;
@@ -451,7 +465,7 @@ if (!app.requestSingleInstanceLock({ argv })) {
    */
   async function load() {
     clearTimeout(loadTimer);
-    if (quitting) return;
+    if (quitting || petAway) return;
     const ask = ++loads;
     loadRequest?.abort();
     const request = loadRequest = new AbortController();
@@ -476,17 +490,38 @@ if (!app.requestSingleInstanceLock({ argv })) {
    */
   const openDashboard = (path) => {
     const page = typeof path === "string" && path.startsWith("/") && !path.startsWith("//") ? path : "/";
+    if (desktop.enabled()) return desktop.open(page);
     openExternal(PAIRED ? `${BASE}${page}` : `${BASE}${page}#key=${encodeURIComponent(KEY)}`);
   };
 
   const show = () => {
     wanted = true;
+    if (petAway) {
+      petAway = false;
+      desktopFile.save({ pet: true });
+      dismiss ??= dismissWindow();
+    }
     const window = liveWindow();
     if (!window || !petPage()) void load();
     else if (!window.isVisible()) { window.showInactive(); applyMouse(); }
     refreshMenu();
   };
   const hide = () => { wanted = false; liveWindow()?.hide(); refreshMenu(); };
+  /** Off, from the desktop app: his windows go, rather than staying loaded out of sight. */
+  const sendHome = () => {
+    wanted = false;
+    petAway = true;
+    ++loads;
+    loadRequest?.abort();
+    clearTimeout(loadTimer);
+    clearDrag();
+    const gone = win;
+    win = null;
+    solid = false;
+    gone?.destroy();
+    dismiss?.destroy();
+    dismiss = null;
+  };
 
   function dismissWindow() {
     const area = screen.getPrimaryDisplay().workArea;
@@ -506,13 +541,9 @@ if (!app.requestSingleInstanceLock({ argv })) {
     return target;
   }
 
-  function refreshMenu() {
-    if (!tray) return;
-    tray.setToolTip(PAIRED ? "Perry Pet" : healthLabel);
-    tray.setContextMenu(Menu.buildFromTemplate([
-      { label: PAIRED ? "Perry Pet" : healthLabel, enabled: false },
-      { type: "separator" },
-      wanted ? { label: "Hide", click: hide } : { label: "Show", click: show },
+  /** His own items, in his tray's menu, and in the desktop app's under Pet (which has its own Open Perry and Quit). */
+  function petItems(openPerry = []) {
+    return [
       { label: "Let clicks through him", type: "checkbox", checked: ghost, click: (item) => {
         ghost = item.checked;
         saveState({ ghost });
@@ -531,7 +562,7 @@ if (!app.requestSingleInstanceLock({ argv })) {
       { label: "Meeting notes", click: () => openDashboard("/meetings") },
       { label: "Keyboard shortcuts…", click: () => openDashboard("/settings/desktop-pet#shortcuts") },
       { label: "Report a problem…", click: () => openExternal(ISSUE_URL) },
-      { label: "Open Perry", click: () => openDashboard("/") },
+      ...openPerry,
       { label: "Open logs", click: async () => {
         try {
           mkdirSync(LOG_DIR, { recursive: true });
@@ -545,21 +576,67 @@ if (!app.requestSingleInstanceLock({ argv })) {
       } },
       { type: "separator" },
       // Starting again is what a permission given on a Mac (Screen Recording, for looking at the screen) needs.
-      { label: "Restart", click: () => startAgain(1) },
+      { label: "Restart", click: () => {
+        if (desktop.enabled()) desktopFile.save({ resume: true });
+        startAgain(1);
+      } },
+    ];
+  }
+
+  function refreshMenu() {
+    // As the desktop app, its tray is the only one, and his items are in it.
+    if (desktop?.enabled()) return desktop.refreshMenu();
+    if (!tray) return;
+    tray.setToolTip(PAIRED ? "Perry Pet" : healthLabel);
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: PAIRED ? "Perry Pet" : healthLabel, enabled: false },
+      { type: "separator" },
+      wanted ? { label: "Hide", click: hide } : { label: "Show", click: show },
+      ...petItems([{ label: "Open Perry", click: () => openDashboard("/") }]),
       { label: "Quit", click: () => app.quit() },
     ]));
   }
 
-  app.on("second-instance", (_event, _commandLine, _cwd, data) => {
-    const args = data?.argv ?? [];
-    if (args.includes("--quit")) return app.quit();
-    // Paired again (connect.js starts him): another server or key, and his page from it.
+  /** Paired again (connect.js, or the desktop app): another server or key, and his page from it. Whether it changed. */
+  const reconnect = () => {
     const now = connection();
     const changed = now.base !== BASE || now.key !== KEY;
     if (changed) meetings?.quit();
     ({ base: BASE, key: KEY, paired: PAIRED } = now);
+    return changed;
+  };
+
+  desktop = createDesktop({
+    petDir: HERE, repo: REPO, home: HOME, reportError: reportPetError, quit: () => app.quit(),
+    connectionChanged: () => { if (reconnect()) void load(); },
+    pet: {
+      isOn: () => wanted,
+      setOn: (on) => {
+        desktopFile.save({ pet: on });
+        if (on) { show(); warmUp(MODELS); }
+        else sendHome();
+      },
+      menu: () => petItems(),
+    },
+  });
+  // For the end-to-end check (artifacts/desktop-app), which asks for DevTools.
+  if (process.env.PERRY_PET_DEVTOOLS_PORT) globalThis.perryDesktop = desktop;
+
+  app.on("second-instance", (_event, _commandLine, _cwd, data) => {
+    const args = data?.argv ?? [];
+    if (args.includes("--quit")) {
+      // Taking over (`perry update`): the one that replaces this is the desktop app too.
+      if (args.includes("--restart") && desktop.enabled()) desktopFile.save({ resume: true });
+      return app.quit();
+    }
+    const changed = reconnect();
     if (args.includes("--reload") || changed) void load();
-    if (!args.includes("--reload")) show();
+    if (args.includes("--desktop")) {
+      if (!desktop.enabled()) { tray?.destroy(); tray = null; }
+      return void desktop.enable({ hidden: args.includes("--hidden") }).catch(error => reportPetError("Could not start the desktop app", error));
+    }
+    if (args.includes("--reload")) desktop.reload({ newKey: args.includes("--new-key") });
+    else show();
   });
 
   app.whenReady().then(() => {
@@ -577,6 +654,15 @@ if (!app.requestSingleInstanceLock({ argv })) {
     };
     applyTheme();
     watchFile(STATE, { interval: 1000 }, applyTheme);
+
+    // Started as the desktop app, or taking over from one: he is on if he was last left on there.
+    const resumed = takeover > 0 && desktopFile.read().resume === true;
+    if (desktopFile.read().resume) desktopFile.save({ resume: undefined });
+    const asDesktop = argv.includes("--desktop") || resumed;
+    if (asDesktop) {
+      petAway = desktopFile.read().pet !== true;
+      wanted = !petAway;
+    }
 
     spot = startingPlace();
     framed = frame(spot);
@@ -695,7 +781,7 @@ if (!app.requestSingleInstanceLock({ argv })) {
     ipcMain.handle("pet:set-hotkey", (_event, accelerator) => typeof accelerator === "string" ? take(accelerator) : standing());
     const saved = readState().hotkey ?? process.env.PERRY_PET_HOTKEY ?? DEFAULT_HOTKEY;
     if (take(saved).error && saved !== DEFAULT_HOTKEY) take(DEFAULT_HOTKEY);
-    warmUp(MODELS);
+    if (!petAway) warmUp(MODELS);
     ipcMain.on("pet:open", (_event, path) => openDashboard(path));
     meetings = listener({ here: HERE, models: MODELS, call: callMeeting, onError: reportPetError, tell: (state) => {
       sendToPet("pet:meeting", state);
@@ -762,11 +848,13 @@ if (!app.requestSingleInstanceLock({ argv })) {
 
     // icon.png is 16 points; Electron takes icon@2x.png beside it on a scaled screen.
     // The circle that hides him, made now and always there, see-through, until he is dragged.
-    dismiss = dismissWindow();
-    tray = new Tray(nativeImage.createFromPath(join(HERE, "icon.png")));
-    tray.setToolTip("Perry Pet");
-    tray.on("click", () => (wanted ? hide() : show()));
-    refreshMenu();
+    if (!petAway) dismiss = dismissWindow();
+    if (!asDesktop) {
+      tray = new Tray(nativeImage.createFromPath(join(HERE, "icon.png")));
+      tray.setToolTip("Perry Pet");
+      tray.on("click", () => (wanted ? hide() : show()));
+      refreshMenu();
+    }
 
     refreshHealth();
     const healthTimer = setInterval(refreshHealth, 3000);
@@ -789,7 +877,9 @@ if (!app.requestSingleInstanceLock({ argv })) {
       stopNoticing?.();
       meetingPrompt.dispose();
       meetings.dispose();
+      desktop.dispose();
     });
+    if (asDesktop) void desktop.enable({ hidden: resumed || argv.includes("--hidden") }).catch(error => reportPetError("Could not start the desktop app", error));
     void load();
   }).catch(fatalPetError);
 
