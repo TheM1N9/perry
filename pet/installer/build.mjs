@@ -88,7 +88,11 @@ function stage(arch) {
       }
     }
     // Without its library, listening would fail on the owner's computer, long after a build that looked fine.
-    if (!existsSync(join(onnx, api, platform, arch))) throw new Error(`ONNX Runtime has no library for ${platform} ${arch}.`);
+    // ONNX Runtime no longer ships one for Intel Macs, so that app has no transcription on the computer itself
+    // (docs/desktop-install.md), as `perry pet` has none there.
+    if (!existsSync(join(onnx, api, platform, arch)) && !(platform === "darwin" && arch === "x64")) {
+      throw new Error(`ONNX Runtime has no library for ${platform} ${arch}.`);
+    }
   }
 
   // electron-builder takes Electron as the runtime to wrap, never as a package to carry.

@@ -26,6 +26,11 @@ zip with the installer in it. **Run workflow** on that page builds a fresh one.
 
 ## macOS
 
+**On an Intel Mac, Perry cannot transcribe on the computer itself**: ONNX
+Runtime, which runs Whisper, no longer ships an Intel Mac library. Talking to
+him fails with an error there, and meeting notes need the cloud transcription
+option. `perry pet` from source has the same limit.
+
 Open the dmg and drag **Perry** to Applications. Opening it the first time,
 macOS says it is from an unidentified developer, or that Apple could not verify
 it.

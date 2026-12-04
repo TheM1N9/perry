@@ -3,7 +3,8 @@
  * dist/out, its own program, run as plain Node, loads the hotkey hook, ONNX
  * Runtime, sharp and transformers.js from inside the package. A library left in
  * app.asar, built for another processor or left out fails here instead of on
- * the owner's computer. No window, no network, no Perry.
+ * the owner's computer. No window, no network, no Perry. ONNX Runtime ships no
+ * Intel Mac library, so that app is checked without it and transformers.js.
  *
  *   pnpm --dir pet/installer run smoke     (after run dist)
  */
@@ -31,12 +32,16 @@ const { createRequire } = require("node:module");
 const { pathToFileURL } = require("node:url");
 const load = createRequire(require("node:path").join(process.env.PERRY_ASAR, "main.js"));
 (async () => {
+  const loaded = ["uiohook-napi", "sharp"];
   load("uiohook-napi");
-  load("onnxruntime-node").listSupportedBackends();
   await load("sharp")({ create: { width: 2, height: 2, channels: 3, background: "#000" } }).png().toBuffer();
-  const transformers = await import(pathToFileURL(load.resolve("@huggingface/transformers")).href);
-  if (typeof transformers.pipeline !== "function") throw new Error("transformers.js has no pipeline");
-  console.log("loaded uiohook-napi, onnxruntime-node, sharp, transformers.js on " + process.platform + " " + process.arch);
+  if (process.platform !== "darwin" || process.arch !== "x64") {
+    load("onnxruntime-node").listSupportedBackends();
+    const transformers = await import(pathToFileURL(load.resolve("@huggingface/transformers")).href);
+    if (typeof transformers.pipeline !== "function") throw new Error("transformers.js has no pipeline");
+    loaded.push("onnxruntime-node", "transformers.js");
+  }
+  console.log("loaded " + loaded.join(", ") + " on " + process.platform + " " + process.arch);
 })().catch((error) => { console.error(error); process.exit(1); });
 `;
 
