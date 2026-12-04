@@ -7,6 +7,6 @@ export function killTree(child: { pid?: number; kill(signal?: NodeJS.Signals): b
     if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
     else process.kill(-child.pid, signal);
   } catch {
-    try { child.kill(signal); } catch {}
+    try { child.kill(signal); } catch { /* already exited */ }
   }
 }

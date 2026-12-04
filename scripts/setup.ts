@@ -234,7 +234,7 @@ async function chooseEngine(): Promise<{ engine: EngineKind; chosen: boolean; li
   // What is chosen already: on the running server, else what an earlier setup left for it.
   const status = await callPerry<{ defaultEngine?: EngineKind }>("installation:status");
   let pending: EngineKind | undefined;
-  try { pending = existsSync(PATHS.engineChoice) ? engineNamed(String(JSON.parse(readFileSync(PATHS.engineChoice, "utf8")).engine ?? "")) : undefined; } catch {}
+  try { pending = existsSync(PATHS.engineChoice) ? engineNamed(String(JSON.parse(readFileSync(PATHS.engineChoice, "utf8")).engine ?? "")) : undefined; } catch { /* unreadable: ask again */ }
   const current = status?.value.defaultEngine ?? pending;
 
   const looking = await spinner("Looking for engines on this computer…");

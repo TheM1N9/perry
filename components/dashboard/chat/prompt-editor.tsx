@@ -149,7 +149,7 @@ export function PromptEditor({
         const vscode = data.types.includes("vscode-editor-data");
         if (vscode && text.includes("\n")) {
           let language: string | null = null;
-          try { language = (JSON.parse(data.getData("vscode-editor-data")) as { mode?: string }).mode ?? null; } catch {}
+          try { language = (JSON.parse(data.getData("vscode-editor-data")) as { mode?: string }).mode ?? null; } catch { /* unreadable editor metadata: pasted without a language */ }
           const node = view.state.schema.nodes.codeBlock.create({ language: language === "plaintext" ? null : language }, view.state.schema.text(text));
           view.dispatch(view.state.tr.replaceSelectionWith(node).scrollIntoView());
           return true;

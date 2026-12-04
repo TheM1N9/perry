@@ -49,9 +49,9 @@ async function fileView(ctx: QueryCtx, item: Doc<"library">, association: Doc<"w
   const source = await ctx.db.get(association.sourceConversationId);
   const task = association.taskId ? await ctx.db.get(association.taskId) : null;
   let available = false;
-  if (item.localPath) { try { available = statSync(item.localPath).isFile(); } catch {} }
+  if (item.localPath) { try { available = statSync(item.localPath).isFile(); } catch { /* the file is gone: not available */ } }
   else if (item.storageId && await ctx.storage.getMetadata(item.storageId)) {
-    try { available = statSync(join(HOME, "storage", item.storageId)).isFile(); } catch {}
+    try { available = statSync(join(HOME, "storage", item.storageId)).isFile(); } catch { /* the file is gone: not available */ }
   }
   const next = await ctx.db.query("library").withIndex("by_version", (q) => q.eq("versionOf", item._id)).first();
   const params = new URLSearchParams({ conversation: args.conversationId, scope: args.scope });

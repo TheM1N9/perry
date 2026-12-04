@@ -77,7 +77,7 @@ function watchFolder(path: string, onFile: (file: string) => Promise<void>, onCl
       settling.delete(name);
       const file = join(path, name);
       let isFile = false;
-      try { isFile = statSync(file).isFile(); } catch {}
+      try { isFile = statSync(file).isFile(); } catch { /* gone again: handled below */ }
       // Gone again: if it comes back, it is new again.
       if (!isFile) { known.delete(name); return; }
       if (known.has(name)) return;

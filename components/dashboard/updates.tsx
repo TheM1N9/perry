@@ -39,10 +39,10 @@ export function useUpdates() {
     let pending = pendingReload.current;
     if (!pending) {
       try { pending = JSON.parse(sessionStorage.getItem(RELOAD) ?? "null"); }
-      catch { try { sessionStorage.removeItem(RELOAD); } catch {} }
+      catch { try { sessionStorage.removeItem(RELOAD); } catch { /* storage blocked: nothing to forget */ } }
     }
     if (!pending) return;
-    const clear = () => { pendingReload.current = null; try { sessionStorage.removeItem(RELOAD); } catch {} };
+    const clear = () => { pendingReload.current = null; try { sessionStorage.removeItem(RELOAD); } catch { /* storage blocked: nothing to clear */ } };
     if (reloadRequired) { clear(); window.location.reload(); return; }
     if (!view?.last || view.last.id === pending.previous) return;
     if (!view.last.ok) { clear(); return; }
@@ -68,12 +68,12 @@ export function useUpdates() {
     installing.current = true;
     try {
       pendingReload.current = { sha, previous: view?.last?.id };
-      try { sessionStorage.setItem(RELOAD, JSON.stringify(pendingReload.current)); } catch {}
+      try { sessionStorage.setItem(RELOAD, JSON.stringify(pendingReload.current)); } catch { /* storage blocked: the reload is still tracked in memory */ }
       const { waitingFor } = await request({ key, expectedSha: sha });
       return waitingFor ? "Perry will install the update when the current work finishes." : "Installing the update. This page will reload when it’s ready.";
     } catch (error) {
       pendingReload.current = null;
-      try { sessionStorage.removeItem(RELOAD); } catch {}
+      try { sessionStorage.removeItem(RELOAD); } catch { /* storage blocked: nothing to clear */ }
       throw error;
     } finally { installing.current = false; }
   }, [key, request, reloadRequired, view?.downloaded?.sha, view?.last?.id]);
