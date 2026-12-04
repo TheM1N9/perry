@@ -1,9 +1,11 @@
 /**
  * The desktop app, end to end: see README.md for what is checked and what it needs.
- *   bun artifacts/desktop-app/run.ts <outDir>
+ *   bun artifacts/desktop-app/run.ts <outDir> [talk]
+ * `talk` runs only hold-to-talk's checks (the steps whose names start with it).
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request as forward, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
@@ -13,8 +15,10 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { FAKE_AGENT, perry, REPO, sleep } from "../engine-acp/harness";
+import { talkSteps } from "./talk";
 
 const outDir = process.argv[2];
+const only = process.argv[3];
 if (!outDir) throw new Error("usage: bun artifacts/desktop-app/run.ts <outDir>");
 if (process.platform !== "linux") throw new Error("This check is Linux only (see README.md).");
 const ENV_FILE = join(REPO, ".env.local");
@@ -34,6 +38,14 @@ chmodSync(dirs.run, 0o700);
 for (const name of ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "PULSE_SERVER", "XDG_CURRENT_DESKTOP", "DESKTOP_SESSION", "DASHBOARD_KEY", "PERRY_URL"]) delete process.env[name];
 Object.assign(process.env, { HOME: dirs.home, XDG_CONFIG_HOME: dirs.config, XDG_DATA_HOME: dirs.data, XDG_CACHE_HOME: dirs.cache, XDG_RUNTIME_DIR: dirs.run, XDG_SESSION_TYPE: "x11" });
 
+// What every app started here hears in place of a microphone: a public-domain recording of speech, pinned by
+// checksum (as artifacts/meetings uses). Never the computer's own microphone.
+const SPEECH = { url: "https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav", sha256: "aa81c2552465568567e670f3823117e633900d16bd6202346a72f3c8464c74c8" };
+const speechFile = join(room, "speech.wav");
+const speech = Buffer.from(await (await fetch(SPEECH.url, { signal: AbortSignal.timeout(60_000) })).arrayBuffer());
+assert.equal(createHash("sha256").update(speech).digest("hex"), SPEECH.sha256, "the speech sample changed");
+writeFileSync(speechFile, speech);
+
 const helpers: ChildProcess[] = [];
 const firstLine = (child: ChildProcess, stream: NodeJS.ReadableStream, what: string) => new Promise<string>((done, fail) => {
   const timer = setTimeout(() => fail(new Error(`${what} did not start`)), 15_000);
@@ -41,7 +53,7 @@ const firstLine = (child: ChildProcess, stream: NodeJS.ReadableStream, what: str
   child.once("error", (error) => { clearTimeout(timer); fail(error); });
 });
 
-const xvfb = spawn(process.env.PERRY_E2E_XVFB ?? "Xvfb", ["-displayfd", "3", "-screen", "0", `${SCREEN.width}x${SCREEN.height}x24`, "-nolisten", "tcp"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
+const xvfb = spawn(process.env.PERRY_E2E_XVFB ?? "Xvfb", ["-displayfd", "3", "-screen", "0", `${SCREEN.width}x${SCREEN.height}x24`, "-nolisten", "tcp", "+extension", "RECORD"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
 helpers.push(xvfb);
 process.env.DISPLAY = `:${await firstLine(xvfb, xvfb.stdio[3] as NodeJS.ReadableStream, "Xvfb")}`;
 
@@ -99,8 +111,11 @@ const appEnv = (more: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   PATH: process.env.PATH, LANG: "C.UTF-8", HOME: dirs.home, XDG_CONFIG_HOME: dirs.config, XDG_DATA_HOME: dirs.data, XDG_CACHE_HOME: dirs.cache, XDG_RUNTIME_DIR: dirs.run, XDG_SESSION_TYPE: "x11",
   DISPLAY: process.env.DISPLAY, DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS, PERRY_HOME: app.home, PERRY_PORT: PORT,
   // No key hook, and no speech model to download.
-  PERRY_PET_FAKE_KEYS: "1", PERRY_VOICE_MODEL: "/nonexistent/perry-e2e-model", PERRY_MODELS_DIR: dirs.models, ...more,
+  PERRY_PET_FAKE_KEYS: "1", PERRY_PET_FAKE_MIC: speechFile, PERRY_VOICE_MODEL: "/nonexistent/perry-e2e-model", PERRY_MODELS_DIR: dirs.models, ...more,
 });
+
+/** The app's windows but hold-to-talk's pill, which is kept ready and hidden. */
+const WINDOWS = `electron.BrowserWindow.getAllWindows().filter((w) => w.getTitle() !== "Perry: talk")`;
 
 type State = { url: string; visible: boolean; focused: boolean; loading: boolean; bounds: { x: number; y: number; width: number; height: number } } | null;
 type Item = { label: string | null; type: string | null; enabled: boolean; checked: boolean; sub: string[] | null };
@@ -215,6 +230,7 @@ const decide = (approval: Approval) => app.call("approvals:decide", { key: KEY, 
 const paused = async () => Boolean((await app.call<unknown>("pause:status", { key: KEY }) as { paused?: unknown }).paused);
 
 const step = async (name: string, run: () => Promise<unknown>) => {
+  if (only && !name.startsWith(only)) return;
   try { app.check(name, true, await run()); }
   catch (error) { app.check(name, false, String(error instanceof Error ? error.stack ?? error.message : error).slice(0, 1500)); }
 };
@@ -245,7 +261,8 @@ try {
   await step("trayHasItsItemsAndTheCount", async () => {
     await app.until(async () => (await one.titles()).includes("Needs you (1)"), "Needs you (1)", 30);
     const titles = await one.titles();
-    for (const label of ["Open Perry", "Needs you (1)", "Pause Perry", "Talk to Perry", "Desktop pet", "Open at login", "Quit Perry"]) assert.ok(titles.includes(label), `missing: ${label}`);
+    for (const label of ["Open Perry", "Needs you (1)", "Pause Perry", "Desktop pet", "Open at login", "Quit Perry"]) assert.ok(titles.includes(label), `missing: ${label}`);
+    assert.ok(titles.some((title) => title.startsWith("Talk to Perry")), "missing: Talk to Perry");
     assert.equal(await one.main<boolean>(`return Boolean(d.tray()) && !d.tray().isDestroyed() && d.hasTray();`), true);
     return titles;
   });
@@ -278,7 +295,7 @@ try {
     await app.until(async () => (await one.state()) === null, "the window gone", 10);
     await sleep(500);
     assert.equal(one.child.exitCode, null);
-    assert.deepEqual(await one.main<string[]>(`return electron.BrowserWindow.getAllWindows().map((w) => w.webContents.getURL());`), []);
+    assert.deepEqual(await one.main<string[]>(`return ${WINDOWS}.map((w) => w.webContents.getURL());`), []);
   });
 
   let clicked: { chat: string; approval: Approval } | null = null;
@@ -357,7 +374,7 @@ try {
   });
 
   await step("thePetIsAModeOfIt", async () => {
-    const urls = () => one.main<string[]>(`return electron.BrowserWindow.getAllWindows().map((w) => w.webContents.getURL().split("#")[0]);`);
+    const urls = () => one.main<string[]>(`return ${WINDOWS}.map((w) => w.webContents.getURL().split("#")[0]);`);
     assert.equal((await urls()).length, 1);
     await one.click("Desktop pet");
     await app.until(async () => (await urls()).includes(`${BASE}/pet`), "the pet's window", 45);
@@ -408,7 +425,7 @@ try {
     await one.main(`d.window().minimize(); return true;`);
     assert.equal(await again(), 0);
     await app.until(async () => { const now = await one.state(); return Boolean(now?.visible); }, "the window back", 15);
-    assert.equal(await one.main<number>(`return electron.BrowserWindow.getAllWindows().length;`), 1);
+    assert.equal(await one.main<number>(`return ${WINDOWS}.length;`), 1);
   });
 
   const wanted = { x: 140, y: 90, width: 900, height: 640 };
@@ -494,20 +511,24 @@ try {
 
   await step("rotatingFromSettingsKeepsThisWindowSignedIn", async () => {
     const keyInFile = () => /^DASHBOARD_KEY=(.*)$/m.exec(readFileSync(ENV_FILE, "utf8"))![1];
-    await one.main(`d.window().loadURL(${JSON.stringify(`${BASE}/settings/security`)}); return true;`);
-    await app.until(async () => one.signedIn(), "Settings", 60);
-    await one.page(`window.notReloaded = true`);
-    assert.equal(await one.page<number>(`fetch("/api/session/rotate", { method: "POST" }).then((r) => r.status)`), 200);
-    assert.notEqual(keyInFile(), KEY);
-    // The tray's own reads move to the new key; the page, signed in by the rotation, is left as it is.
-    await sleep(5_000);
-    await app.until(async () => one.main<boolean>(`return d.status() === "connected";`), "connected with the new key", 60);
-    assert.ok(await one.page<boolean>(`window.notReloaded === true`), "the page was reloaded");
-    assert.ok(await one.signedIn());
-    // Back to the first key: this window's session ends with the restart, and the app signs it in again.
-    await stopServer();
-    writeEnv(KEY);
-    await startServer();
+    try {
+      await one.main(`d.window().loadURL(${JSON.stringify(`${BASE}/settings/security`)}); return true;`);
+      await app.until(async () => one.signedIn(), "Settings", 60);
+      await one.page(`window.notReloaded = true`);
+      assert.equal(await one.page<number>(`fetch("/api/session/rotate", { method: "POST" }).then((r) => r.status)`), 200);
+      assert.notEqual(keyInFile(), KEY);
+      // The tray's own reads move to the new key; the page, signed in by the rotation, is left as it is.
+      await sleep(5_000);
+      await app.until(async () => one.main<boolean>(`return d.status() === "connected";`), "connected with the new key", 60);
+      assert.ok(await one.page<boolean>(`window.notReloaded === true`), "the page was reloaded");
+      assert.ok(await one.signedIn());
+    } finally {
+      // Back to the first key, also after a failure, as every later check uses it: this window's session
+      // ends with the restart, and the app signs it in again.
+      await stopServer();
+      writeEnv(KEY);
+      await startServer();
+    }
     await app.until(async () => one.signedIn(), "signed in again", 120);
   });
 
@@ -521,6 +542,15 @@ try {
     await one.gone();
     desktop = null;
     await app.until(() => !left(app.home), "no process left once the window closed", 15);
+  });
+
+  // --- Hold-to-talk -------------------------------------------------------------------
+
+  await talkSteps({
+    step, app, outDir, key: KEY, room, left, stopServer, startServer,
+    launch: (env) => launch([], env),
+    quitCurrent: async () => { await desktop?.quit().catch(() => {}); desktop = null; },
+    use: (next) => { desktop = next as App | null; },
   });
 
   // --- Another computer ---------------------------------------------------------------
@@ -601,7 +631,11 @@ try {
     await one.click("Open Perry");
     await app.until(async () => (await text()).includes("A different Perry answers here"), "the screen saying so", 30);
     await sleep(5_000);
+    // Talking, too: nothing is asked of it, and no key is sent.
+    await one.click("Talk to Perry");
+    await sleep(2_500);
     assert.equal(carried, 0, "requests that carried the key to the other Perry");
+    await one.click("Cancel talking");
 
     // The device is removed: the key is wiped and it asks to pair again.
     serverId = "synthetic-server-one";

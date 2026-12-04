@@ -14,15 +14,24 @@ checkout that has one, and writes a throwaway one).
 
 ```bash
 pnpm build
-bun artifacts/desktop-app/run.ts /tmp/perry-desktop-e2e     # PERRY_E2E_XVFB=/path/to/Xvfb if it is not on PATH
+bun artifacts/desktop-app/run.ts /tmp/perry-desktop-e2e        # PERRY_E2E_XVFB=/path/to/Xvfb if it is not on PATH
+bun artifacts/desktop-app/run.ts /tmp/perry-desktop-e2e talk   # only hold-to-talk
 ```
+
+Every app it starts hears a public-domain recording (`jfk.wav`, pinned by
+SHA-256) in place of a microphone, never the computer's own. Hold-to-talk's
+checks (`talk.ts`) press real keys on the private display (`keys.py`, XTest)
+and have real Whisper (the tiny model) write the recording down. The recording
+and the model are downloaded; `PERRY_E2E_MODELS=<dir>` keeps the model between
+runs.
 
 The output directory gets `result.json` (each check and what it saw) and
 screenshots of the window.
 
 ## How it could fail
 
-Written before the harness; each line is a check in `run.ts` unless marked.
+Each line is a check unless marked. 1 to 28 were written before the harness;
+hold-to-talk's, 29 to 40, alongside its checks.
 
 Signing in
 1. The window shows the locked screen, or a blank page, instead of the dashboard.
@@ -64,7 +73,28 @@ in for by a proxy here, as they are another change)
 27. A different Perry at the same address is sent the key.
 28. A removed device keeps its key instead of going back to pairing.
 
-Not checked here: how a real tray draws and is clicked (Xvfb has none), the
-macOS notification permission prompt, Windows toasts and their app id, opening
-at an actual login, macOS and Windows login items, and pairing across a real
-network.
+Hold-to-talk (`talk…` checks)
+29. The keys are not registered, or the tray does not say which they are.
+30. Holding them records nothing, the pill does not show or takes the focus,
+    its waveform does not move, or letting go does not send the words.
+31. What is said goes to a new chat although one is open, or to the wrong one.
+32. A tap sends something, or Esc does not cancel (with the keys still held).
+33. A second press while the last is on its way starts another recording or is
+    silently dropped.
+34. With no hold (the tray, the pill's tick) there is no way to send.
+35. A refused, missing or silent microphone sends something, or says nothing
+    that helps.
+36. Words are lost when Perry is not running as they are sent.
+37. Keys changed in Settings are not taken, or the old ones are kept as well.
+38. Keys another app holds leave no way to talk; on Wayland nothing says why
+    there is no hotkey.
+39. Talking many times piles up windows or listeners; quitting mid-recording
+    leaves a process.
+40. A different Perry at a paired address is sent the key when talking (checked
+    in the pairing step).
+
+Not checked here: holding the keys on macOS and Windows, the macOS microphone
+prompt, a real Wayland session, a real microphone, how a real tray draws and is
+clicked (Xvfb has none), the macOS notification permission prompt, Windows
+toasts and their app id, opening at an actual login, macOS and Windows login
+items, and pairing across a real network.

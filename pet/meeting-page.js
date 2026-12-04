@@ -65,6 +65,8 @@
   let reopenTries = 0;
   let deviceTimer = 0;
   let clock = 0;
+  /** Hold-to-talk (desktop/talk.js) keeps a shorter word than a call's chunks need: "yes" is one. */
+  let fewestSpoken = FEWEST_SPOKEN;
 
   const rms = (samples) => {
     let squares = 0;
@@ -81,7 +83,7 @@
 
     const cut = () => {
       const blocks = open.blocks.slice(0, open.blocks.length - Math.min(Math.max(0, quiet - 2), open.blocks.length));
-      if (open.spoken >= FEWEST_SPOKEN && blocks.length) {
+      if (open.spoken >= fewestSpoken && blocks.length) {
         const samples = new Float32Array(blocks.length * blocks[0].length);
         blocks.forEach((block, index) => samples.set(block, index * block.length));
         bridge.chunk({ seq: seq++, source, startMs: open.startMs, endMs: open.startMs + blocks.length * BLOCK_MS, samples });
@@ -272,7 +274,8 @@
      * the reports start at once. `microphone` is the name of the one the owner chose, if any; `blocked`, that the
      * system has already said no, so asking again would only give silence.
      */
-    async start({ microphone, blocked } = {}) {
+    async start({ microphone, blocked, shortest } = {}) {
+      if (Number.isInteger(shortest) && shortest > 0) fewestSpoken = shortest;
       preferred = typeof microphone === "string" ? microphone : "";
       context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: "playback" });
       await context.audioWorklet.addModule("meeting-worklet.js");

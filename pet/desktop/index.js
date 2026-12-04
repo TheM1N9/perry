@@ -1,11 +1,11 @@
 /**
  * The Perry desktop app: the pet's Electron process (pet/main.js), grown a
- * main window with the dashboard, a tray, and notifications for what waits on
- * the owner. Turned on by `--desktop` (`perry desktop`); the pet is then a
+ * main window with the dashboard, a tray, notifications for what waits on
+ * the owner, and hold-to-talk (talk.js). Turned on by `--desktop` (`perry desktop`); the pet is then a
  * mode of it, on or off from the tray.
  *
- * `host` is what pet/main.js lends it: where things are, the pet (isOn, setOn,
- * menu), quit, error reporting, and a callback for a changed connection.
+ * `host` is what pet/main.js lends it: where things are, the speech models and
+ * the chosen microphone, the pet (isOn, setOn, menu), quit, error reporting, and a callback for a changed connection.
  * Everything made here is taken down by dispose().
  */
 
@@ -17,6 +17,7 @@ import { alertTracker, needsYouCount, routes } from "./alerts.js";
 import { watchPerry } from "./live.js";
 import { opensAtLogin, setOpenAtLogin } from "./login.js";
 import { call, desktopState, healthy, pair, perryCommand, reachable, resolveConnection, startPerry, unpair } from "./server.js";
+import { createTalk } from "./talk.js";
 import { mainWindow, SCREEN_FILE } from "./window.js";
 
 /** The most notifications kept clickable; the oldest is taken down for a newer one. */
@@ -46,6 +47,7 @@ export function createDesktop(host) {
   let connection = null;
   let win = null;
   let tray = null;
+  let talk = null;
   /** Null until known; false is window-only mode, with the menu in the window. */
   let hasTray = null;
   let watcher = null;
@@ -187,6 +189,7 @@ export function createDesktop(host) {
 
   function onData(next) {
     snapshot = next;
+    if (next.talkHotkey) talk?.setHotkey(next.talkHotkey);
     if (wasRefused) {
       wasRefused = false;
       void signInAgain();
@@ -225,6 +228,7 @@ export function createDesktop(host) {
     connection = next;
     screenState = null;
     connect();
+    talk?.reset();
     host.connectionChanged();
     if (!win.window()) signedIn = false;
     else if (samePlace) void signInAgain();
@@ -308,8 +312,7 @@ export function createDesktop(host) {
       ...(trouble ? [{ label: trouble, enabled: false }] : []),
       { type: "separator" },
       { label: snapshot.paused ? "Resume Perry" : "Pause Perry", enabled: connected && snapshot.paused !== undefined, click: togglePause },
-      // Hold-to-talk gives the host a `talk`; until then the item says where it will be.
-      { label: "Talk to Perry", enabled: Boolean(host.talk), click: () => host.talk?.() },
+      ...(talk?.menu() ?? []),
       { label: "Desktop pet", type: "checkbox", checked: host.pet.isOn(), click: (item) => { host.pet.setOn(item.checked); refreshMenu(); } },
       ...(host.pet.isOn() ? [{ label: "Pet", submenu: host.pet.menu() }] : []),
       { type: "separator" },
@@ -431,6 +434,15 @@ export function createDesktop(host) {
       notify({ id: "welcome", title: "Perry", body: "Approvals, questions and finished replies will show up here.", route: "/" });
     }
     connect();
+    talk = createTalk({
+      petDir, models: host.models, state, fetch, microphone: host.microphone, reportError, onChange: refreshMenu, open,
+      connection: () => connection,
+      // The dashboard page on screen: what is said while it shows a chat goes into that chat.
+      openRoute: () => {
+        const window = win?.window();
+        return window?.isVisible() && !window.isMinimized() && onDashboard() ? currentRoute() : null;
+      },
+    });
     const available = await trayAvailable();
     if (!enabled) return;
     hasTray = available;
@@ -454,6 +466,8 @@ export function createDesktop(host) {
     watcher?.close();
     watcher = null;
     clearNotifications();
+    talk?.dispose();
+    talk = null;
     unwatchFile(envPath, readAgain);
     app.off("activate", onActivate);
     for (const channel of Object.keys(handlers)) ipcMain.removeHandler(channel);
@@ -480,6 +494,7 @@ export function createDesktop(host) {
     inspect: () => ({
       menu: menuItems, notifications, window: () => win?.window(), tray: () => tray, hasTray: () => hasTray,
       status: () => status, screen: () => screenState, connection: () => ({ mode: connection.mode, base: connection.base }),
+      talk: () => talk?.inspect() ?? null,
     }),
   };
 }

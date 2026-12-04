@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The listening page and its audio worklet are the meetings' own, one folder up. -->
+<base href="../">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src file: 'unsafe-inline'">
+<title>Perry: talk</title>
+<style>
+  /* Perry's dark colours (app/globals.css): a dark pill reads on any wallpaper. */
+  :root { color-scheme: dark; --popover: #18181b; --foreground: #f2f2f4; --muted: #a1a1a6; --border: rgb(255 255 255 / .14); --destructive: #ff7a70; --success: #5fd28c; --warning: #f5b94c; }
+  html, body { margin: 0; overflow: hidden; background: transparent; user-select: none; }
+  body { font: 13px/1.35 system-ui, sans-serif; color: var(--foreground); }
+  #pill { box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: max-content; max-width: 464px; min-height: 44px; margin: 8px; padding: 6px 8px; background: var(--popover); border: 1px solid var(--border); border-radius: 22px; box-shadow: 0 6px 18px -6px rgb(0 0 0 / .55); }
+  #words { display: grid; min-width: 0; padding: 0 4px; }
+  #title { font-weight: 600; max-width: 300px; overflow-wrap: anywhere; }
+  #pill.error #words { min-width: 200px; }
+  #detail { color: var(--muted); max-width: 240px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #wave { display: flex; align-items: center; gap: 2px; height: 28px; }
+  #wave i { width: 3px; height: 28px; border-radius: 2px; background: var(--foreground); transform: scaleY(.1); transition: transform .1s linear; }
+  #pill.silent #wave i { background: var(--warning); }
+  #spinner { width: 16px; height: 16px; margin-left: 6px; border: 2px solid var(--border); border-top-color: var(--foreground); border-radius: 50%; animation: spin .8s linear infinite; }
+  #mark { width: 28px; height: 28px; flex: none; display: grid; place-items: center; font-weight: 700; }
+  #pill.sent #mark { color: var(--success); }
+  #pill.error #mark, #pill.nudged #title { color: var(--warning); }
+  button { flex: none; font: inherit; font-weight: 600; height: 28px; min-width: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 14px; background: transparent; color: inherit; cursor: pointer; }
+  button.round { padding: 0; }
+  button.primary { background: var(--foreground); color: var(--popover); border-color: transparent; }
+  button:hover { filter: brightness(1.2); }
+  [hidden] { display: none !important; }
+  @keyframes spin { to { transform: rotate(1turn); } }
+  @media (prefers-reduced-motion: reduce) { #spinner { animation: none; } #wave i { transition: none; } }
+</style>
+<script src="meeting-page.js"></script>
+</head>
+<body>
+<div id="pill">
+  <button class="round" id="cancel" aria-label="Cancel" title="Cancel" hidden>✕</button>
+  <div id="spinner" aria-hidden="true" hidden></div>
+  <div id="mark" aria-hidden="true" hidden></div>
+  <div id="wave" aria-hidden="true" hidden></div>
+  <div id="words" role="status" aria-live="polite"><span id="title"></span><span id="detail"></span></div>
+  <button id="fix" hidden>Open settings</button>
+  <button class="primary" id="retry" hidden>Try again</button>
+  <button id="copy" hidden>Copy</button>
+  <button id="open" hidden>Open</button>
+  <button class="round primary" id="send" aria-label="Send" title="Send" hidden>✓</button>
+  <button class="round" id="close" aria-label="Close" title="Close" hidden>✕</button>
+</div>
+<script>
+  const el = (id) => document.getElementById(id);
+  const bridge = window.perryTalk;
+  const BARS = 22;
+  const levels = new Array(BARS).fill(0);
+  const bars = Array.from({ length: BARS }, () => el("wave").appendChild(document.createElement("i")));
+  bridge.onLevel((level) => {
+    levels.push(level);
+    levels.shift();
+    // Speech is quiet as numbers go: the root makes it visible.
+    levels.forEach((value, index) => { bars[index].style.transform = `scaleY(${Math.min(1, .1 + Math.sqrt(value) * 1.8)})`; });
+  });
+
+  function render(state) {
+    if (!state) return;
+    const { phase } = state;
+    const live = phase === "opening" || phase === "listening";
+    const busy = phase === "transcribing" || phase === "sending";
+    const to = state.target ? `To ${state.target}` : "";
+    const [title, detail] = {
+      opening: ["", state.detail || to || "Listening"],
+      listening: [state.reconnecting ? "Reconnecting the microphone…" : state.silent ? "No sound from the microphone" : "",
+        state.mode === "toggle" ? `${to || "Listening"} · ✓ sends` : to || "Listening"],
+      transcribing: [state.nudged ? "One moment: still transcribing" : state.progress === null ? "Transcribing…" : `Downloading the voice model… ${Math.round(state.progress * 100)}%`, to],
+      sending: [state.nudged ? "One moment: still sending" : "Sending…", to],
+    }[phase] ?? [state.text, state.detail];
+    el("pill").className = [phase, state.silent ? "silent" : "", state.nudged ? "nudged" : ""].join(" ");
+    el("title").textContent = title;
+    el("title").hidden = !title;
+    el("detail").textContent = detail;
+    el("detail").hidden = !detail;
+    el("wave").hidden = !live;
+    el("spinner").hidden = !busy;
+    el("mark").hidden = !(phase === "sent" || phase === "error");
+    el("mark").textContent = phase === "sent" ? "✓" : "!";
+    for (const name of ["cancel", "send", "open", "fix", "retry", "copy", "close"]) el(name).hidden = !state.buttons.includes(name);
+    const box = el("pill").getBoundingClientRect();
+    bridge.size(Math.ceil(box.width) + 16, Math.ceil(box.height) + 16);
+  }
+  for (const name of ["cancel", "send", "open", "fix", "retry", "copy", "close"]) el(name).addEventListener("click", () => bridge.act(name));
+  const off = bridge.onState(render);
+  addEventListener("pagehide", off, { once: true });
+  void bridge.state().then(render);
+</script>
+</body>
+</html>

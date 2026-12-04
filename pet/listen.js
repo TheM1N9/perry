@@ -101,6 +101,24 @@ export function micTrouble(raw, platform = process.platform) {
 }
 
 /**
+ * Whether the system lets Perry use the microphone. A Mac asks the owner the first time, with its own prompt, which
+ * `asking(true)` says is up; Windows has one switch for every desktop app. Elsewhere there is nothing to ask.
+ */
+export async function microphoneAllowed(asking = () => {}) {
+  if (process.platform === "darwin") {
+    let status = systemPreferences.getMediaAccessStatus("microphone");
+    if (status === "not-determined") {
+      asking(true);
+      status = await systemPreferences.askForMediaAccess("microphone").then((granted) => granted ? "granted" : "denied", () => "denied");
+      asking(false);
+    }
+    return status === "granted" || status === "unknown";
+  }
+  if (process.platform === "win32") return systemPreferences.getMediaAccessStatus("microphone") !== "denied";
+  return true;
+}
+
+/**
  * `call(path, args)` calls Perry's server as his page does. `tell(state)` hears
  * each change: { phase: "off" | "starting" | "listening" | "stopping", id, title,
  * startedAt, mic, system, behindMs, droppedMs, progress, error }.
@@ -388,25 +406,6 @@ export function listener({ here, models, call, tell, onError, level, microphone,
     return await win.webContents.executeJavaScript(`window.perryListen.start(${JSON.stringify(options)})`, true);
   }
 
-  /**
-   * Whether the system lets Perry use the microphone. A Mac asks the owner the first time, with its own prompt, which
-   * the card explains while it is up; Windows has one switch for every desktop app. Elsewhere there is nothing to ask.
-   */
-  async function micAllowed(session) {
-    if (process.platform === "darwin") {
-      let status = systemPreferences.getMediaAccessStatus("microphone");
-      if (status === "not-determined") {
-        session.asking = "microphone";
-        report();
-        status = await systemPreferences.askForMediaAccess("microphone").then((granted) => granted ? "granted" : "denied", () => "denied");
-        session.asking = null;
-      }
-      return status === "granted" || status === "unknown";
-    }
-    if (process.platform === "win32") return systemPreferences.getMediaAccessStatus("microphone") !== "denied";
-    return true;
-  }
-
   /** What the computer plays, once the microphone is going: its own time, never the microphone's. */
   async function listenToComputer(session) {
     const win = session.window;
@@ -560,7 +559,10 @@ export function listener({ here, models, call, tell, onError, level, microphone,
       lastEnded = null;
       report();
       try {
-        const allowed = await micAllowed(session);
+        const allowed = await microphoneAllowed((asking) => {
+          session.asking = asking ? "microphone" : null;
+          if (asking) report();
+        });
         if (current !== session || session.released) return view();
         // The microphone opens while Perry's server makes the meeting: neither waits for the other.
         const [made, opened] = await Promise.allSettled([call("meetings:start", ask), openWindow(session, allowed)]);

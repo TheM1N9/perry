@@ -18,8 +18,8 @@
  * --reload reloads its page (after `perry update`), anything else shows it.
  *
  * With --desktop (`perry desktop`) this is also the Perry desktop app
- * (pet/desktop): the dashboard in a window, a tray and notifications, with
- * him as a mode of it.
+ * (pet/desktop): the dashboard in a window, a tray, notifications and
+ * hold-to-talk, with him as a mode of it.
  */
 
 import { app, BrowserWindow, Menu, Notification, Tray, ipcMain, nativeImage, nativeTheme, net, powerMonitor, screen, shell } from "electron";
@@ -607,6 +607,8 @@ if (!app.requestSingleInstanceLock({ argv })) {
 
   desktop = createDesktop({
     petDir: HERE, repo: REPO, home: HOME, reportError: reportPetError, quit: () => app.quit(),
+    // For hold-to-talk: the same speech models, and the microphone chosen for him and for meetings.
+    models: MODELS, microphone: () => readState().meetingMicrophone ?? "",
     connectionChanged: () => { if (reconnect()) void load(); },
     pet: {
       isOn: () => wanted,
