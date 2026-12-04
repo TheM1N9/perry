@@ -11,7 +11,7 @@
 export const SHORTCUTS = {
   listen: {
     label: "Start or stop Notetaker",
-    description: "Start or stop meeting notes with the desktop pet.",
+    description: "Start or stop meeting notes from the Perry desktop app, with or without the pet.",
     default: "CommandOrControl+Shift+L",
     global: true,
   },
