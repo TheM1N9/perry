@@ -1,0 +1,62 @@
+# The Perry desktop app's installers (docs/desktop-install.md): a dmg for each Mac processor, a Windows
+# installer, and a Linux AppImage and deb, built by pet/installer from pet/ and kept as workflow artifacts.
+# Unsigned, so it needs no secrets.
+name: Desktop installers
+
+on:
+  pull_request:
+    paths:
+      - 'pet/**'
+      - 'app/icon.svg'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-installers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: installers (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-latest }
+          - { name: Windows, os: windows-latest }
+          - { name: Linux, os: ubuntu-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # electron-builder skips all Mac signing on a pull request, the ad hoc one too, and an Apple Silicon Mac
+      # calls an app without it damaged. There is no certificate here for a pull request to reach.
+      CSC_FOR_PULL_REQUEST: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            pet/pnpm-lock.yaml
+            pet/installer/pnpm-lock.yaml
+      - run: pnpm install --dir pet/installer --frozen-lockfile
+      - run: pnpm --dir pet/installer run dist
+      # Each packaged app's own program loads its native libraries (the Intel one under Rosetta on an Apple Silicon runner).
+      - run: pnpm --dir pet/installer run smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          retention-days: 14
+          name: perry-desktop-${{ matrix.name }}
+          path: |
+            pet/installer/dist/out/*.dmg
+            pet/installer/dist/out/*.exe
+            pet/installer/dist/out/*.AppImage
+            pet/installer/dist/out/*.deb
+          if-no-files-found: error
+          # Installers are compressed already.
+          compression-level: 0
