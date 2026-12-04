@@ -44,9 +44,9 @@ const go = async (path: string) => {
   await sleep(1200);
 };
 const clickText = (pattern: string) => one!.page<boolean>(`(() => { const b = [...document.querySelectorAll("button, a, [role=button], [role=menuitem]")].find((e) => new RegExp(${JSON.stringify(pattern)}, "i").test(e.innerText.trim()) && e.getBoundingClientRect().height > 0 && !e.disabled); if (!b) return false; b.click(); return true; })()`);
-/** Type into the composer and send, as a person: the textarea, then Enter. */
+/** Type into the composer and send, as a person: the message box, then Enter. */
 async function send(words: string) {
-  await one!.page(`(() => { const t = document.querySelector("textarea"); t.focus(); document.execCommand("insertText", false, ${JSON.stringify(words)}); return true; })()`);
+  await one!.page(`(() => { const t = document.querySelector('[contenteditable="true"][aria-label^="Message"], textarea'); t.focus(); document.execCommand("insertText", false, ${JSON.stringify(words)}); return true; })()`);
   await one!.main(`for (const type of ["keyDown", "char", "keyUp"]) d.window().webContents.sendInputEvent({ type, keyCode: type === "char" ? "\\r" : "Return" }); return true;`);
 }
 
@@ -127,8 +127,8 @@ try {
   const chat = await app.call<string>("dashboard:createChat", { key: KEY });
   const mark = room.notes.length;
   await app.call("dashboard:sendChat", { key: KEY, id: chat, text: "RUN echo daily approval" });
-  await until(async () => room.shown().slice(mark).some((n) => n.title === "Perry needs your approval"), "the notification", 60);
-  const note = room.shown().slice(mark).find((n) => n.title === "Perry needs your approval")!;
+  await until(async () => room.notes.slice(mark).filter((n) => n.event === "shown").some((n) => n.title === "Perry needs your approval"), "the notification", 60);
+  const note = room.notes.slice(mark).filter((n) => n.event === "shown").find((n) => n.title === "Perry needs your approval")!;
   step({ step: "notification", text: `${note.title}: ${note.body}`, note: `buttons: ${(note.actions ?? []).filter((_, i) => i % 2).join(", ") || "none"}` });
   room.press(note);
   await until(async () => (await one!.state())?.url.includes(`/chat/${chat}`) === true && (await one!.signedIn()), "the chat from the notification", 60);

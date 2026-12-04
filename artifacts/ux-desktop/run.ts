@@ -124,6 +124,8 @@ let one: DesktopApp | null = null;
 const launch = async (version: Version, args: string[] = []) => (one = await apps.launch(args, {}, VERSIONS[version]));
 const quit = async () => { if (one) await one.quit().catch(() => one?.child.kill("SIGKILL")); one = null; await sleep(800); };
 
+/** Something of the dashboard's own drawn, as pet/desktop/cover.js looks for it. */
+const PAINTED = `Boolean(document.querySelector('[data-sidebar="sidebar"], main, h1, h2, form'))`;
 const usable = async (app_: DesktopApp) => {
   for (const until = Date.now() + 90_000; Date.now() < until; await sleep(25)) {
     if (await app_.signedIn().catch(() => false) && await app_.page<boolean>(`Boolean(document.querySelector('[data-sidebar="sidebar"]'))`).catch(() => false)) return Date.now();
@@ -141,7 +143,20 @@ async function ask(text: string) {
   return { chat, approval: approval! };
 }
 const decide = (approval: Approval) => app.call("approvals:decide", { key: KEY, id: approval.id, approved: true }).catch(() => false);
-const notesSince = (after: number, title: string) => desktopRoom.shown().slice(after).filter((note) => note.title === title);
+/** Shown since `after`, an index into all the daemon's events (closes too), as `desktopRoom.notes.length` gives it. */
+const notesSince = (after: number, title: string) => desktopRoom.notes.slice(after).filter((note) => note.event === "shown" && note.title === title);
+/** Waits for a notification; when none comes, what the app knew then is in result.json before the run stops. */
+async function untilNote(app_: DesktopApp, after: number, title: string, what: string, seconds: number) {
+  try {
+    await app.until(() => notesSince(after, title).length > 0, what, seconds);
+  } catch (error) {
+    record("noNotification", {
+      what, status: await app_.main(`return d.status();`).catch(String), atDesk: await app_.main(`return d.atDesk();`).catch(String),
+      tray: await app_.titles().catch(String), notesSince: desktopRoom.notes.slice(after), pending: await pending().catch(String),
+    });
+    throw error;
+  }
+}
 /** Input, through the X server, as a person moving the mouse: the computer is not idle. */
 const X_MOVE = `import ctypes, sys
 x11, xtest = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libXtst.so.6")
@@ -184,7 +199,13 @@ try {
       let firstScreen = "";
       for (const until = Date.now() + 60_000; Date.now() < until && !shown; await sleep(10)) {
         const state = await app_.state().catch(() => null);
-        if (state?.visible) { shown = Date.now(); firstScreen = state.url.startsWith("file:") ? "app screen" : "dashboard"; }
+        if (!state?.visible) continue;
+        shown = Date.now();
+        // What is on screen as it appears: the app's own screen, the skeleton laid over the loading dashboard
+        // (pet/desktop/cover.js), the dashboard drawn, or nothing yet.
+        firstScreen = await app_.main<string>(`const w = d.window(); if (w.webContents.getURL().startsWith("file:")) return "app screen";
+          if (w.contentView.children.length > 0) return "skeleton over the dashboard";
+          return (await w.webContents.executeJavaScript(${JSON.stringify(PAINTED)}).catch(() => false)) ? "dashboard" : "blank";`).catch(() => "unknown");
       }
       const ready = await usable(app_);
       starts[version].push({ windowShownMs: shown - spawned, usableMs: ready - spawned, firstScreen });
@@ -199,8 +220,12 @@ try {
   }
   const coldStart = Object.fromEntries((["before", "after"] as const).map((v) => [v, { runs: starts[v], medianWindowShownMs: median(starts[v].map((r) => r.windowShownMs)), medianUsableMs: median(starts[v].map((r) => r.usableMs)) }]));
   record("coldStart", coldStart);
-  check("coldStart:windowShowsSooner", (coldStart.after as { medianWindowShownMs: number }).medianWindowShownMs < (coldStart.before as { medianWindowShownMs: number }).medianWindowShownMs, coldStart);
-  check("coldStart:opensOnSkeletonNotBlank", starts.after.every((r) => r.firstScreen === "app screen" || r.firstScreen === "dashboard"));
+  // With Perry already up, both versions load the dashboard straight away, so the times should match: what changed
+  // is what shows while Perry is looked for (the skeleton). Not slower: within a tenth, or 50 ms, of before.
+  const medians = (v: Version) => coldStart[v] as { medianWindowShownMs: number; medianUsableMs: number };
+  const within = (after: number, before: number) => after <= before + Math.max(50, before / 10);
+  check("coldStart:noSlower", within(medians("after").medianWindowShownMs, medians("before").medianWindowShownMs) && within(medians("after").medianUsableMs, medians("before").medianUsableMs), coldStart);
+  check("coldStart:opensOnSkeletonNotBlank", starts.after.every((r) => r.firstScreen !== "blank" && r.firstScreen !== "unknown"), starts.after.map((r) => r.firstScreen));
 
   // --- Idle: the window closed to the tray (how it spends days), then open ----------------------
   const idleResult: Record<string, unknown> = {};
@@ -256,7 +281,7 @@ try {
     // One approval, one notification, whatever else changes meanwhile.
     let mark = desktopRoom.notes.length;
     const command = await ask("RUN echo ux-desktop-one");
-    await app.until(() => notesSince(mark, "Perry needs your approval").length > 0, "the approval's notification", 45);
+    await untilNote(app_, mark, "Perry needs your approval", "the approval's notification", 45);
     const busy = await app.call<string>("dashboard:createChat", { key: KEY });
     await app.call("dashboard:renameChat", { key: KEY, id: busy, title: "Something else changing" }).catch(() => null);
     await sleep(4000);
@@ -269,7 +294,7 @@ try {
     // An approval that says what it is has Approve; pressed twice, it is approved once, and ends on a quiet "Approved".
     mark = desktopRoom.notes.length;
     const tool = await ask("REMEMBER ux-desktop likes quiet notifications");
-    await app.until(() => notesSince(mark, "Perry needs your approval").length > 0, "the tool approval's notification", 45);
+    await untilNote(app_, mark, "Perry needs your approval", "the tool approval's notification", 45);
     const toolNote = notesSince(mark, "Perry needs your approval")[0] as Note;
     const actions = toolNote.actions ?? [];
     const approveKey = actions[actions.findIndex((label, index) => index % 2 === 1 && /approve/i.test(label)) - 1];
@@ -288,7 +313,7 @@ try {
     mark = desktopRoom.notes.length;
     const replyChat = await app.call<string>("dashboard:createChat", { key: KEY });
     await app.call("dashboard:sendChat", { key: KEY, id: replyChat, text: `SAY ${JSON.stringify("All done here.")}` });
-    await app.until(() => notesSince(mark, "Perry replied").length > 0, "the reply's notification", 60);
+    await untilNote(app_, mark, "Perry replied", "the reply's notification", 60);
     await sleep(3000);
     check("notifications:oneForOneReply", notesSince(mark, "Perry replied").length === 1, notesSince(mark, "Perry replied"));
 

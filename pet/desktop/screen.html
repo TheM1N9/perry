@@ -127,9 +127,13 @@
     el("details").open = false;
     el("details-text").textContent = state.details ?? "";
   }
-  const off = bridge.onState(render);
-  addEventListener("pagehide", off, { once: true });
-  void bridge.state().then(render);
+  // Laid over the loading dashboard (cover.js), with no bridge: the skeleton, and nothing to press.
+  if (!bridge) render({ view: "loading" });
+  else {
+    const off = bridge.onState(render);
+    addEventListener("pagehide", off, { once: true });
+    void bridge.state().then(render);
+  }
   el("start").addEventListener("click", () => void bridge.start());
   el("retry").addEventListener("click", () => void bridge.retry());
   el("pair-again").addEventListener("click", () => void bridge.pairAgain());

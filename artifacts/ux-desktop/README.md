@@ -43,8 +43,10 @@ runs), and never touches your display, `~/.perry` or the owner's Perry.
   the window open. Passes when the main process wakes less than half as often,
   with no file poller and no 250 ms or 3 s timer.
 - `coldStart`: spawn to the window visible, and to the dashboard usable (signed
-  in, the sidebar drawn). Median of `UX_STARTS`. Passes when the window shows
-  sooner.
+  in, the sidebar drawn). Median of `UX_STARTS`. Perry is up, so both versions
+  load the dashboard at once and should match: passes when neither time is
+  slower by more than a tenth (or 50 ms), and the window opens on the
+  skeleton, never blank.
 - `windowState`: bounds set and Ctrl+3 (To-dos) pressed, the app quit and
   started again: the same bounds and page.
 - `notifications`: one approval gives one notification while other chats

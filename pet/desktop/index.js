@@ -19,7 +19,8 @@ import { dashboardPages } from "./pages.js";
 import { reports } from "./report.js";
 import { call, checkoutOf, desktopState, healthy, launcherFile, locate, moveTo, pair, perryCommand, resolveConnection, runPerry, serverVersion, startPerry, unencrypted, unpair } from "./server.js";
 import { watchPath } from "./watch.js";
-import { frameOptions, mainWindow, SCREEN_FILE } from "./window.js";
+import { coverWhileLoading } from "./cover.js";
+import { frameOptions, mainWindow, SCREEN_FILE, windowBackground } from "./window.js";
 
 /** The most notifications kept clickable; the oldest is taken down for a newer one. */
 const NOTIFICATIONS_KEPT = 20;
@@ -131,6 +132,8 @@ export function createDesktop(host) {
   };
 
   /** A page of the dashboard, signed in; or the screen saying why not. The latest ask wins. */
+  /** Takes the skeleton laid over the loading dashboard off (cover.js). */
+  let uncover = null;
   async function load(route) {
     wantedRoute = route;
     const ask = ++loads;
@@ -169,6 +172,9 @@ export function createDesktop(host) {
         await window.loadURL("about:blank");
         if (ask !== loads || window.isDestroyed()) return;
       }
+      // The dashboard is empty until it has signed in and read its first data: the skeleton stays over it till then.
+      uncover?.();
+      uncover = coverWhileLoading(window, SCREEN_FILE, windowBackground());
       await window.loadURL(url);
       if (ask === loads) signedIn = true;
     } catch (error) {
@@ -882,6 +888,8 @@ export function createDesktop(host) {
     clearTimeout(crashTimer);
     clearTimeout(retryTimer);
     clearTimeout(signInTimer);
+    uncover?.();
+    uncover = null;
     watcher?.close();
     watcher = null;
     clearNotifications();
