@@ -77,7 +77,9 @@ try {
       requests.push({ path, ...(injected ? { fault: injected.status } : {}) });
       if (injected?.remaining !== undefined) injected.remaining--;
       if (injected) {
-        await Promise.race([streamOpened, new Promise(done => setTimeout(done, 5_000))]);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([streamOpened, new Promise(done => { timer = setTimeout(done, 5_000); })]);
+        clearTimeout(timer);
         await beforeFaultResponse?.();
         const headers = {
           ...(injected.retryAfter ? { "retry-after": injected.retryAfter } : {}),

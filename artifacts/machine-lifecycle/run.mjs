@@ -108,7 +108,7 @@ finally {
   heldClaim=undefined;heldRecovery=undefined;host?.stop();client?.close();
   service?.closeAllConnections();if(service?.listening)await new Promise(done=>service.close(done));
   await runtime?.stop();sql?.close();
-  if(terminalExited&&!await Promise.race([terminalExited.then(()=>true),sleep(15000).then(()=>false)]))evidence.terminalStillRunning=true;
+  if(terminalExited){let timer;const gone=await Promise.race([terminalExited.then(()=>true),new Promise(done=>{timer=setTimeout(done,15000,false);})]);clearTimeout(timer);if(!gone)evidence.terminalStillRunning=true;}
   try{rmSync(scratch,{recursive:true,force:true,maxRetries:5,retryDelay:100});}catch(error){evidence.cleanupError=String(error);process.exitCode=1;}
   const report={passed:!evidence.error&&Object.values(checks).every(Boolean),checks,evidence,scratchRemoved:!existsSync(scratch),scope:'Real HTTP client, SQLite handlers, MachineHost, Git, and node-pty; no live account/model/device'};
   writeFileSync(join(output,'result.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
