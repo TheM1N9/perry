@@ -3,11 +3,22 @@
   "compilerOptions": {
     "strict": true,
     "noEmit": true,
-    "types": ["node"],
+    "types": [
+      "node"
+    ],
     "paths": {
-      "~/*": ["./src/*"],
-      "@/*": ["../*"]
+      "~/*": [
+        "./src/*"
+      ],
+      "@/*": [
+        "../*"
+      ]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "expo-env.d.ts"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "expo-env.d.ts",
+    "uniwind-types.d.ts"
+  ]
 }

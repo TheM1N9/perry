@@ -3,6 +3,7 @@
 // (../convex/_generated) and the backend's plain helpers (../convex/lib).
 const path = require("node:path");
 const { getDefaultConfig } = require("expo/metro-config");
+const { withUniwindConfig } = require("uniwind/metro");
 
 const config = getDefaultConfig(__dirname);
 const own = __dirname + path.sep;
@@ -17,4 +18,5 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   return context.resolveRequest(shared && bare ? { ...context, originModulePath: path.join(__dirname, "package.json") } : context, moduleName, platform);
 };
 
-module.exports = config;
+// The Tailwind classes T3 Code's kit (src/t3) is styled with, compiled to native styles from global.css.
+module.exports = withUniwindConfig(config, { cssEntryFile: "./global.css", dtsFile: "./uniwind-types.d.ts", polyfills: { rem: 14 } });

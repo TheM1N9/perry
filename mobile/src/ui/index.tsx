@@ -3,6 +3,7 @@ import { useRouter, type ErrorBoundaryProps } from "expo-router";
 import { useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View, type TextInputProps, type TextProps } from "react-native";
 import { usePerry } from "~/perry/provider";
+import { EmptyState } from "~/t3/components/ui/EmptyState";
 import { font, radius, size, space, TARGET, useColors } from "~/theme";
 
 type Variant = "title" | "heading" | "body" | "muted" | "mono" | "error";
@@ -89,14 +90,9 @@ export function Screen({ children, banner = true }: { children: ReactNode; banne
   );
 }
 
+/** Nothing to show yet: T3 Code's empty state (src/t3), what to do about it below. */
 export function Empty({ title, message, children }: { title: string; message: string; children?: ReactNode }) {
-  return (
-    <View style={styles.empty}>
-      <Text variant="heading" style={styles.center}>{title}</Text>
-      <Text variant="muted" style={styles.center}>{message}</Text>
-      {children}
-    </View>
-  );
+  return <View style={styles.empty}><EmptyState variant="plain" title={title} detail={message} action={children} /></View>;
 }
 
 export function Loading({ label }: { label: string }) {
