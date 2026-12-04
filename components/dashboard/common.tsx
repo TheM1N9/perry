@@ -16,7 +16,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { PlatypusArt } from "./platypus";
+import { PlatypusArt } from "./platypus-art";
 
 /** Perry's face: the logo, and the mark on empty states. */
 export function PerryMark({ className }: { className?: string }) {
