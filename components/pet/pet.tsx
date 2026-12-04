@@ -342,6 +342,9 @@ function Pet() {
   /** The reply whose bubble the pointer is on, which holds it up. */
   const [pointerOn, setPointerOn] = useState<string | null>(null);
   const [cheer, setCheer] = useState(0);
+  /** The Notetaker's pill at the top of the screen asked something (he looks up at it) or has the notes ready (he nods). */
+  const [glance, setGlance] = useState(false);
+  const [nod, setNod] = useState(0);
   const lastBusy = useRef(Date.now());
   const cheerSeen = useRef(0);
   // Touched (a click, a drag), he wakes, and stays up a while after.
@@ -704,6 +707,17 @@ function Pet() {
       void presence({ key, idleSeconds: idleNow.current, talking: busy.current, ...reported(hotkeyNow.current, lookKeyNow.current, listenKeyNow.current, result) }).catch(() => {});
     }, () => {});
   }, [pasteKeys, key, presence]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = window.perryPet?.onMeetingNotice?.((kind) => {
+      if (kind === "ready") setNod((count) => count + 1);
+      if (kind !== "ask") return;
+      clearTimeout(timer);
+      setGlance(true);
+      timer = setTimeout(() => setGlance(false), 1200);
+    });
+    return () => { off?.(); clearTimeout(timer); };
+  }, []);
   useEffect(() => window.perryPet?.onPasted?.((how) => {
     if (how === "pasted") say("Pasted", undefined, 1500);
     else if (how === "copied") say("Copied", "Paste it where you want it.", 3500);
@@ -823,7 +837,7 @@ function Pet() {
     const warning = meeting.state.droppedMs ? "Some audio could not be transcribed." : meeting.state.system !== "live" ? /permission/i.test(meeting.state.system ?? "") ? meeting.state.system : "Microphone only. I can't hear the other side yet." : meeting.state.mic !== "live" ? "Computer sound only. I can't hear your microphone." : "Hearing you and the call. Only text is saved.";
     bubble = <Bubble id="meeting" title={listening ? `Listening · ${clockOf(now - (meeting.state.startedAt ?? now))}` : meeting.state.phase === "starting" ? "Opening my ears…" : "Finishing the transcript…"}
       detail={meeting.state.progress !== undefined ? `Downloading speech model: ${Math.round(meeting.state.progress * 100)}%` : warning}>
-      {listening && <BubbleButton primary onClick={meeting.stop}>Stop Notetaker</BubbleButton>}
+      {listening && <BubbleButton primary onClick={meeting.stop}>Stop</BubbleButton>}
       {meeting.state.phase === "starting" && <BubbleButton onClick={meeting.stop}>Cancel</BubbleButton>}
       {meeting.state.id && <BubbleButton onClick={() => openPath(`/meetings/${meeting.state.id}`)}>Notes</BubbleButton>}
     </Bubble>;
@@ -832,8 +846,8 @@ function Pet() {
   } else if (meeting.upcoming || meeting.notice) {
     const event = meeting.upcoming;
     bubble = <Bubble id="meeting-upcoming" title={event ? `Starting soon: ${event.title}` : "On a call?"} detail="I can listen and write your notes." onClose={meeting.dismiss}>
-      {event?.joinUrl && <BubbleButton primary onClick={() => void meeting.start({ title: event.title, eventId: event.eventId, joinUrl: event.joinUrl })}>Join &amp; start Notetaker</BubbleButton>}
-      <BubbleButton primary={!event?.joinUrl} onClick={() => void meeting.start(event ? { title: event.title, eventId: event.eventId } : {})}>Start Notetaker</BubbleButton>
+      {event?.joinUrl && <BubbleButton primary onClick={() => void meeting.start({ title: event.title, eventId: event.eventId, joinUrl: event.joinUrl })}>Join and take notes</BubbleButton>}
+      <BubbleButton primary={!event?.joinUrl} onClick={() => void meeting.start(event ? { title: event.title, eventId: event.eventId } : {})}>Take notes</BubbleButton>
       <BubbleButton onClick={meeting.dismiss}>Not now</BubbleButton>
     </Bubble>;
   } else if (said && said.until > now) {
@@ -988,7 +1002,7 @@ function Pet() {
       status={meeting.state.phase === "listening" ? <Button variant="link" className="h-auto p-0 text-xs" onClick={meeting.stop}>Listening · {clockOf(now - (meeting.state.startedAt ?? now))} · Stop</Button> : status}
       mode={meeting.state.phase === "listening" ? "call" : voice.state === "listening" ? "you" : petChat?.isRunning || voice.state === "transcribing" ? "busy" : "idle"}
       menu={window.perryPet ? <PetMenu voice={localVoice} onVoice={changeVoice} quiet={quiet} onQuiet={() => quietFor(quiet ? 0 : Date.now() + QUIET_MS)} /> : undefined}>
-      {window.perryPet?.startMeeting && meeting.state.phase === "off" && <div className="flex justify-end px-3 pt-2"><Button variant="ghost" size="sm" onClick={() => void meeting.start()}>Start Notetaker</Button></div>}
+      {window.perryPet?.startMeeting && meeting.state.phase === "off" && <div className="flex justify-end px-3 pt-2"><Button variant="ghost" size="sm" onClick={() => void meeting.start()}>Take notes</Button></div>}
       {tab === "chat" ? (
         <PetChat chatId={chatId} onChatId={setChatId} draft={draft} onDraft={setDraft} open={openPath}
           voice={window.perryPet ? voice : undefined} hotkey={hotkey.hotkey} hold={hotkey.hold ?? null} byHotkey={talkSends.current} sendSignal={sendSignal}
@@ -1004,7 +1018,7 @@ function Pet() {
   return (
     <Stage bubble={open ? panel : bubble}>
       <Body mood={meeting.state.phase === "listening" || voice.state === "listening" ? "listening" : urgent ? "urgent" : petChat?.isRunning || voice.state === "transcribing" ? "thinking" : "idle"}
-        asleep={asleep} cheer={cheer} badge={open ? 0 : needs} onTouch={wake}
+        asleep={asleep} cheer={cheer} glance={glance} nod={nod} badge={open ? 0 : needs} onTouch={wake}
         pose={voice.state === "idle" ? (step ?? awayStep)?.pose : undefined}
         onClick={() => setOpen((value) => !value)} />
     </Stage>
@@ -1150,7 +1164,7 @@ function BubbleButton({ primary, onClick, children }: { primary?: boolean; onCli
  * drag moves him, and dropped on the circle that shows at the bottom middle
  * of the screen while he is dragged, he hides.
  */
-function Body({ mood, pose, level = 0, asleep, cheer = 0, badge = 0, onClick, onTouch }: {
+function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 0, badge = 0, onClick, onTouch }: {
   mood: "idle" | "urgent" | "thinking" | "listening";
   /** What he is doing, shown by the prop beside him. */
   pose?: Pose;
@@ -1158,6 +1172,8 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, badge = 0, onClick, on
   /** Off duty: hat off, napping. */
   asleep: boolean;
   cheer?: number; badge?: number; onClick: () => void;
+  /** Looking up at the Notetaker's pill; a nod when its notes are ready. */
+  glance?: boolean; nod?: number;
   /** Pressed on: he wakes. */
   onTouch?: () => void;
 }) {
@@ -1234,6 +1250,12 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, badge = 0, onClick, on
     return () => clearTimeout(timer);
   }, [cheer, controls]);
 
+  // Notes ready: a small nod, smaller than the cheer's hop.
+  useEffect(() => {
+    if (!nod) return;
+    void controls.start({ y: [0, 4, 0, 3, 0], transition: { duration: 0.6, ease: "easeOut" } });
+  }, [nod, controls]);
+
   const down = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0 || !event.isPrimary) return;
     dragEvents.current?.abort();
@@ -1306,7 +1328,7 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, badge = 0, onClick, on
         style={{ transformOrigin: "50% 100%" }}
       >
         <PlatypusArt
-          look={armed ? { x: 0, y: 1 } : mood === "urgent" ? { x: -0.4, y: place.below ? 0.8 : -0.8 } : mood === "thinking" ? { x: 0.5, y: -0.9 } : mood === "listening" ? { x: -0.2, y: 0.1 } : look}
+          look={armed ? { x: 0, y: 1 } : glance ? { x: 0, y: -1 } : mood === "urgent" ? { x: -0.4, y: place.below ? 0.8 : -0.8 } : mood === "thinking" ? { x: 0.5, y: -0.9 } : mood === "listening" ? { x: -0.2, y: 0.1 } : look}
           lid={blink ? 1 : armed || mood === "urgent" || mood === "listening" ? 0.05 : 0.32}
           hatLift={tip ? 16 : mood === "listening" ? 6 + level * 12 : 0}
           asleep={asleep}
