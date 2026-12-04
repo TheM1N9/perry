@@ -1,0 +1,55 @@
+# GitHub sometimes has no runner to give a job, lately its macOS arm64 ones ("The job was not acquired by Runner
+# of type hosted even after multiple attempts"). The job is cancelled before its first step, which says nothing
+# about the change. When CI finishes, this re-runs only those jobs, and waits for each new attempt, up to four
+# attempts in all. Jobs that ran and failed are left alone: that is the change, or a flaky test to fix.
+#
+# workflow_run runs from the default branch with this repository's token; it checks nothing out and runs no code
+# from the pull request.
+name: Re-run jobs GitHub never started
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+# A re-run attempt finishing starts this again for the same run; that one waits, then finds nothing to do.
+concurrency:
+  group: rerun-unstarted-${{ github.event.workflow_run.id }}
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: Re-run jobs that never got a runner
+        run: |
+          set -euo pipefail
+          latest_jobs() { gh api "repos/$REPO/actions/runs/$RUN/jobs?filter=latest&per_page=100" --jq "$1"; }
+          run_field() { gh api "repos/$REPO/actions/runs/$RUN" --jq "$1"; }
+          while :; do
+            attempt=$(run_field .run_attempt)
+            unstarted=$(latest_jobs '.jobs[] | select(.conclusion == "cancelled") | .id' | while read -r id; do
+              if gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message' | grep 'was not acquired by Runner' > /dev/null; then echo "$id"; fi
+            done | xargs)
+            if [ -z "$unstarted" ]; then echo "Every job of attempt $attempt got a runner."; exit 0; fi
+            if [ "$attempt" -ge 4 ]; then echo "::warning::Still no runner for jobs $unstarted after $attempt attempts."; exit 0; fi
+            echo "Attempt $attempt: GitHub never started jobs $unstarted. Re-running them."
+            # All of them in one attempt when they are the only jobs that did not succeed; otherwise one at a time,
+            # so a job that really failed is not run again.
+            if [ "$(latest_jobs '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")] | length')" -eq "$(wc -w <<< "$unstarted")" ]; then
+              gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs" > /dev/null
+            else
+              gh api -X POST "repos/$REPO/actions/jobs/${unstarted%% *}/rerun" > /dev/null
+            fi
+            until [ "$(run_field .run_attempt)" -gt "$attempt" ]; do sleep 5; done
+            until [ "$(run_field .status)" = completed ]; do sleep 60; done
+          done
