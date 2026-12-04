@@ -152,7 +152,7 @@ try {
   const media = async (scheme: "light" | "dark", reduce = false) => send("Emulation.setEmulatedMedia", { features: [
     { name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }] });
   /** Runs a function in the page with values passed as arguments, never spliced into the code. */
-  const call = async (fn: string, ...args: unknown[]): Promise<any> => {
+  const inPage = async (fn: string, ...args: unknown[]): Promise<any> => {
     const { result: page } = await send("Runtime.evaluate", { expression: "globalThis" });
     const { result, exceptionDetails } = await send("Runtime.callFunctionOn", { objectId: page.objectId, functionDeclaration: fn,
       arguments: args.map((value) => ({ value })), awaitPromise: true, returnByValue: true });
@@ -161,9 +161,9 @@ try {
   };
   const go = async (path: string, ready: string) => {
     await send("Page.navigate", { url: `${BASE}${path}` });
-    await until(() => call(`(ready) => document.readyState === "complete" && Boolean(document.querySelector(ready))`, ready), `${path} ready`, 30);
+    await until(() => inPage(`(ready) => document.readyState === "complete" && Boolean(document.querySelector(ready))`, ready), `${path} ready`, 30);
   };
-  const rect = (selector: string) => call(`(selector) => { const el = document.querySelector(selector); if (!el) return null; el.scrollIntoView({ block: "nearest" }); const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; }`, selector);
+  const rect = (selector: string) => inPage(`(selector) => { const el = document.querySelector(selector); if (!el) return null; el.scrollIntoView({ block: "nearest" }); const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; }`, selector);
   const click = async (selector: string) => {
     const r = await rect(selector);
     if (!r) throw new Error(`not found: ${selector}`);
@@ -192,11 +192,11 @@ try {
     writeFileSync(join(output, `${name}.png`), Buffer.from(image.data, "base64"));
   };
   /** Where a popup's transform-origin falls on the screen, once it has settled. */
-  const originOnScreen = (popup: string) => call(`(popup) => { const el = document.querySelector(popup); if (!el) return null;
+  const originOnScreen = (popup: string) => inPage(`(popup) => { const el = document.querySelector(popup); if (!el) return null;
     const [x, y] = getComputedStyle(el).transformOrigin.split(" ").map(parseFloat); const r = el.getBoundingClientRect();
     return { x: r.left + x, y: r.top + y, origin: getComputedStyle(el).transformOrigin }; }`, popup);
   /** The animations running on a popup, and whether each is a CSS transition (which reverses when interrupted) or a keyframe animation (which doesn't). */
-  const animationsOf = (selector: string) => call(`(selector) => { const el = document.querySelector(selector); if (!el) return null;
+  const animationsOf = (selector: string) => inPage(`(selector) => { const el = document.querySelector(selector); if (!el) return null;
     return el.getAnimations().map((a) => { const t = a.effect.getTiming(); const k = a.effect.getKeyframes()[0];
       return { kind: a.constructor.name, property: a.transitionProperty ?? a.animationName, easing: t.easing !== "linear" ? t.easing : (k && k.easing) || t.easing, duration: t.duration }; }); }`, selector);
 
@@ -241,7 +241,7 @@ try {
   // Closed halfway through opening: it turns round from where it is (a transition), rather than finishing first.
   // The page waits, frame by frame, until the menu is partway in (the starting style lands a frame or two after the click).
   await click("[data-gallery-part=menu-trigger]");
-  const opacityMidOpen = Number(await call(`(menu) => new Promise((done) => {
+  const opacityMidOpen = Number(await inPage(`(menu) => new Promise((done) => {
     const until = performance.now() + 400;
     const tick = () => {
       const el = document.querySelector(menu);
@@ -253,7 +253,7 @@ try {
   await clickAt(1100, 60);
   // The close lands a render later, so the page waits for the ending style, then samples the next frames: they must
   // start below fully open (it didn't finish opening first), above 0 (it didn't snap shut), and only go down.
-  const closing = await call(`(menu) => new Promise((done) => {
+  const closing = await inPage(`(menu) => new Promise((done) => {
     const until = performance.now() + 500, samples = [];
     const tick = () => {
       const el = document.querySelector(menu);
@@ -390,7 +390,7 @@ try {
   for (const scheme of ["light", "dark"] as const) {
     await media(scheme);
     await go("/ux-gallery", "[data-gallery]");
-    await call(`(scheme) => { localStorage.setItem("perry.theme", scheme); return true; }`, scheme);
+    await inPage(`(scheme) => { localStorage.setItem("perry.theme", scheme); return true; }`, scheme);
     await go("/ux-gallery", "[data-gallery]");
     await sleep(800);
     await shot(`gallery-${scheme}`, true);
