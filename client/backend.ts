@@ -261,7 +261,9 @@ export class BackendClient {
           continue;
         }
         if (!(error instanceof BackendError) || (!serverRetry && !busy)) throw error;
-        const delay = jittered(error.retryAfterMs ?? (serverRetry ? 500 * 2 ** attempt : Math.min(1000 * 2 ** attempt, 5_000)));
+        // A server's own Retry-After on a failure is kept as given; a busy wait, and our own backoff, are spread out.
+        const own = error.retryAfterMs ?? (serverRetry ? 500 * 2 ** attempt : Math.min(1000 * 2 ** attempt, 5_000));
+        const delay = busy || error.retryAfterMs === undefined ? jittered(own) : own;
         if (this.closed || Date.now() + delay >= until) throw error;
         await this.pause(delay, error);
       }
@@ -545,10 +547,12 @@ export class BackendClient {
           if (controller.signal.aborted) continue;
           const serverRetry = retryableReadError(error) && (sub.serverFailures ?? 0) < 2;
           if ((error instanceof Error && error.name === "TimeoutError" || error instanceof ConnectionLostError || error instanceof BackendError && error.status === 429 || serverRetry) && sub.listeners.size) {
-            // Spread out: ten phones told "1 s" must not all come back in the same millisecond.
-            const base = error instanceof BackendError && error.retryAfterMs !== undefined ? error.retryAfterMs
-              : serverRetry ? 500 * 2 ** (sub.serverFailures ?? 0) : sub.retryDelay ?? 500;
-            const delay = Number.isFinite(base) ? jittered(base) : base;
+            // Spread out: ten phones told "1 s" must not all come back in the same millisecond. A failure's own
+            // Retry-After is kept as the server gave it.
+            const given = error instanceof BackendError ? error.retryAfterMs : undefined;
+            const base = given ?? (serverRetry ? 500 * 2 ** (sub.serverFailures ?? 0) : sub.retryDelay ?? 500);
+            const spread = given === undefined || error instanceof BackendError && error.status === 429;
+            const delay = Number.isFinite(base) && spread ? jittered(base) : base;
             if (!Number.isFinite(delay)) { sub.error = error; sub.loaded = true; this.notify(sub); break; }
             if (serverRetry) sub.serverFailures = (sub.serverFailures ?? 0) + 1;
             sub.retryDelay = Math.min(delay * 2, 10_000);
