@@ -85,13 +85,24 @@ function scanBuild() {
   const js = jsFiles.map((f) => readFileSync(f, "utf8")).join("\n");
   const jsBeziers: Record<string, number> = {};
   for (const [b] of js.matchAll(/cubic-bezier\([^)]*\)/g)) count(jsBeziers, b.replace(/\s+/g, ""));
-  return { cssFiles: cssFiles.length, jsFiles: jsFiles.length, durations, easings, radii, colours, jsBeziers };
+  const tokens = {
+    easeOut: /--ease-out:\s*cubic-bezier\(0?\.23,\s*1,\s*0?\.32,\s*1\)/.test(css),
+    easeIn: /--ease-in:\s*cubic-bezier\(0?\.55,\s*0,\s*1,\s*0?\.45\)/.test(css),
+  };
+  // Classes only the landing page (site/), the film or the pet's standalone pages use: Tailwind must not be reading them.
+  const foreignClasses = ["bg-\\[\\#1b1c1e\\]", "text-\\[\\#7cc4ff\\]", "text-\\[\\#ff8ab8\\]", "hover\\:bg-\\[\\#0a6a61\\]"].filter((cls) => css.includes(`.${cls}`));
+  return { cssFiles: cssFiles.length, jsFiles: jsFiles.length, durations, easings, radii, colours, jsBeziers, tokens, foreignClasses };
 }
 
 /** Durations that are tokens (or a token's 1ms stand-in for scroll-driven animations, or no time at all). */
 const TOKEN_DURATIONS = new Set(["0s", "0ms", "1ms", ".1s", "0.1s", "100ms", ".15s", "0.15s", "150ms", ".2s", "0.2s", "200ms", ".3s", "0.3s", "300ms"]);
-/** Durations a library ships that Perry doesn't set: tw-animate's and Tailwind's defaults, the spinner's and pulse's loops. */
-const LIBRARY_DURATIONS = new Set(["1s", "2s", ".5s", "0.5s", "500ms", "250ms", ".25s", "0.25s"]);
+/** Durations a library ships that Perry doesn't set: Tailwind's spin, ping and pulse loops, and xterm's scrollbar fade. */
+const LIBRARY_DURATIONS = new Set(["1s", "2s", ".8s", "0.8s"]);
+/** Durations still written raw in files other agents own, each handed off in the PR. A new one fails the check. */
+const HANDED_OFF_DURATIONS: Record<string, string> = {
+  ".5s": "components/dashboard/chat/panel/details.tsx duration-500 (chat, B)",
+  "75ms": "components/pet/voice.tsx duration-75 (desktop, F)",
+};
 
 // ---------------------------------------------------------------------------------------------------------------
 // 2. The dashboard in headless Chrome.
@@ -106,9 +117,11 @@ const build = scanBuild();
 notes.sourceStrays = { byArea: source.byArea, foundations: source.foundations, all: source.found };
 notes.build = build;
 check("components/ui and globals.css carry no stray colour, duration, easing, radius or shadow", source.foundations.length === 0, source.foundations);
-const strayDurations = Object.keys(build.durations).filter((d) => !TOKEN_DURATIONS.has(d) && !LIBRARY_DURATIONS.has(d));
-check("every duration in the built CSS is a token or a library default", strayDurations.length === 0, { strayDurations, all: build.durations });
-check("the built CSS carries the motion tokens", ["cubic-bezier(0.23,1,0.32,1)", "cubic-bezier(0.55,0,1,0.45)"].every((e) => e in build.easings), build.easings);
+const strayDurations = Object.keys(build.durations).filter((d) => !TOKEN_DURATIONS.has(d) && !LIBRARY_DURATIONS.has(d) && !(d in HANDED_OFF_DURATIONS));
+check("every duration in the built CSS is a token, a library default, or handed off", strayDurations.length === 0,
+  { strayDurations, handedOff: Object.fromEntries(Object.entries(HANDED_OFF_DURATIONS).filter(([d]) => d in build.durations)), all: build.durations });
+check("the built CSS defines the motion tokens", build.tokens.easeOut && build.tokens.easeIn, build.tokens);
+check("the built CSS carries no class from the landing page, the film or the pet's own pages", build.foreignClasses.length === 0, build.foreignClasses);
 
 app.start("server");
 let passed = false;

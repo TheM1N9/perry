@@ -1,6 +1,13 @@
-@import "tailwindcss";
+/* Classes come from the dashboard's own code only. Left to find them itself, Tailwind also reads the landing page
+   (site/), the film and the desktop pet's standalone pages, which have their own styles, and the dashboard would
+   ship their classes, hex colours and all. */
+@import "tailwindcss" source(none);
 @import "tw-animate-css";
 @import "./control-utilities.css";
+@source "../app";
+@source "../components";
+@source "../hooks";
+@source "../lib";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -493,7 +500,7 @@ html:is([data-desktop="windows"], [data-desktop="linux"]) [data-sonner-toaster] 
   .prose-chat blockquote { @apply border-l-2 pl-4 text-muted-foreground; }
   .prose-chat hr { @apply my-5 border-border; }
   .prose-chat :not(pre) > code {
-    @apply rounded-[5px] bg-muted px-[0.35em] py-[0.1em] font-mono text-[0.86em];
+    @apply rounded-sm bg-muted px-[0.35em] py-[0.1em] font-mono text-[0.86em];
   }
   .prose-chat img { @apply max-h-96 rounded-lg; }
 }
@@ -522,7 +529,7 @@ html:is([data-desktop="windows"], [data-desktop="linux"]) [data-sonner-toaster] 
   .prose-note strong { @apply font-semibold; }
   .prose-note blockquote { @apply border-l-2 pl-4 text-muted-foreground; }
   .prose-note hr { @apply my-6 border-border; }
-  .prose-note :not(pre) > code { @apply rounded-[5px] bg-muted px-[0.35em] py-[0.1em] font-mono text-[0.86em]; }
+  .prose-note :not(pre) > code { @apply rounded-sm bg-muted px-[0.35em] py-[0.1em] font-mono text-[0.86em]; }
   .prose-note pre { @apply overflow-x-auto rounded-xl border bg-muted/50 p-4 font-mono text-sm leading-relaxed; }
   .prose-note ul[data-type="taskList"] { @apply list-none pl-0; }
   .prose-note ul[data-type="taskList"] li { @apply flex items-start gap-2; }
@@ -557,7 +564,7 @@ html:is([data-desktop="windows"], [data-desktop="linux"]) [data-sonner-toaster] 
   .prose-prompt strong { @apply font-semibold; }
   .prose-prompt blockquote { @apply border-l-2 pl-3 text-muted-foreground; }
   .prose-prompt hr { @apply my-3 border-border; }
-  .prose-prompt :not(pre) > code { @apply rounded-[5px] bg-muted px-[0.35em] py-[0.1em] font-mono text-[0.86em]; }
+  .prose-prompt :not(pre) > code { @apply rounded-sm bg-muted px-[0.35em] py-[0.1em] font-mono text-[0.86em]; }
   .prose-prompt pre { @apply overflow-x-auto rounded-lg bg-muted p-3 font-mono text-sm leading-relaxed; }
   .prose-prompt p.is-editor-empty:first-child::before {
     content: attr(data-placeholder);
