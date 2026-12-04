@@ -9,6 +9,7 @@ import { hide, savedValues } from "./vault";
 import { sendMessage } from "./lib/telegram";
 import { authenticate } from "./runner";
 import { assertDashboardKey } from "./lib/auth";
+import { pushReplaces } from "./push";
 import { saveMessages } from "./lib/agent";
 
 const question = v.object({ id: v.string(), header: v.string(), question: v.string(), options: v.array(v.object({ label: v.string(), description: v.string() })), multiple: v.optional(v.boolean()) });
@@ -20,6 +21,11 @@ function answerValues(answers: Record<string, string[]> | undefined, id: string)
 async function active(ctx: QueryCtx, request: Doc<"userQuestions">): Promise<boolean> {
   const turn = await ctx.db.get(request.turnId);
   return Boolean(turn?.status === "running" && !turn.stopRequested && !turn.guest && !turn.preparation && !turn.flush && !turn.checkpoint && turn.kind !== "compact" && !(await ctx.db.query("installation").first())?.paused);
+}
+
+/** Still asked, by a reply still waiting for the answer. */
+export async function questionWaiting(ctx: QueryCtx, request: Doc<"userQuestions">): Promise<boolean> {
+  return request.status === "pending" && await active(ctx, request);
 }
 
 async function phoneTarget(ctx: QueryCtx, conversationId: Id<"conversations">) {
@@ -70,12 +76,15 @@ export const request = mutation({
     const older = await ctx.db.query("userQuestions").withIndex("by_chat", q => q.eq("conversationId", turn.conversationId)).collect();
     for (const row of older.sort((a, b) => b.createdAt - a.createdAt).slice(20)) if (row.turnId !== turn._id) await ctx.db.delete(row._id);
     if (older.filter(row => row.turnId === turn._id).length >= 100) throw new ArgumentError("This turn has asked too many questions. Start a new reply.");
-    const target = !turn.flush && !turn.checkpoint && turn.kind !== "compact" ? await phoneTarget(ctx, turn.conversationId) : null;
+    const messenger = !turn.flush && !turn.checkpoint && turn.kind !== "compact" ? await phoneTarget(ctx, turn.conversationId) : null;
+    // No chat of its own there: the messaging app would stand in for the owner's phone, which push is instead (C11).
+    const target = messenger && !messenger.conversationId && await pushReplaces(ctx, "question") ? null : messenger;
     const id = await ctx.db.insert("userQuestions", { conversationId: turn.conversationId, turnId: turn._id, nativeId: args.nativeId, questions: args.questions, status: "pending", createdAt: Date.now(), ...(target ? { phone: { channel: target.channel, externalId: target.externalId, code: randomBytes(6).toString("hex") } } : {}) });
     if (target) for (let index = 0; index < args.questions.length; index++) {
       if (target.channel === "whatsapp") await ctx.runMutation(internal.whatsapp.sendQuestion, { id, index });
       else await ctx.scheduler.runAfter(0, internal.questions.promptOnTelegram, { id, index });
     }
+    await ctx.scheduler.runAfter(0, internal.notify.app, { kind: "question", id, askedAt: Date.now() });
     return id;
   },
 });

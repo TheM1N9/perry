@@ -3,8 +3,14 @@ import { readFile, stat } from "node:fs/promises";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { APPROVAL_TTL_MS, asker, ASK, BRAIN_TTL_MS, ESCALATE_MS, isPendingForOwner } from "./approvals";
+import { DESK_ACTIVE_MS, deskUsedAt, recipientsFor, vPushKind, type PushKind, type Recipient } from "./push";
+import { questionWaiting } from "./questions";
+import { runningPets } from "./todos";
+import { hide, savedValues } from "./vault";
+import type { PushMessage } from "../server/push";
 import { loadConversation } from "./brain";
-import type { Target } from "./channels";
+import { targetOf, type Target } from "./channels";
 import { ownerClock, timezoneOf } from "./jobs";
 import { saveMessages } from "./lib/agent";
 import { sendButtons, sendFile, sendMessage, TelegramError, UPLOAD_LIMIT } from "./lib/telegram";
@@ -29,6 +35,9 @@ import { isLocalAttachment } from "./library";
  *     Due reminders always go; a web chat buzzes nothing, so it never waits.
  *   - A job or watch the owner keeps ignoring (three of its messages since
  *     they last wrote) gets one offer to pause it, which the next turn knows.
+ *
+ * The phone app is a target too, by push (at the end of this file): what
+ * waits on the owner or finished while they were not looking.
  */
 
 type Buttons = Array<Array<{ text: string; data: string }>>;
@@ -68,6 +77,11 @@ export const deliver = internalAction({
   },
   returns: v.boolean(),
   handler: async (ctx, args): Promise<boolean> => {
+    // A due to-do goes to the phone app too; where push stands in for Telegram and WhatsApp, to it alone (C11).
+    if (args.from?.kind === "reminder" && args.from.id) {
+      await ctx.runMutation(internal.notify.app, { kind: "todo", id: args.from.id, askedAt: Date.now() });
+      if (await ctx.runQuery(internal.push.replaces, { kind: "todo" })) return true;
+    }
     const target: Target | null = await ctx.runQuery(internal.channels.target, { conversationId: args.origin });
     // A web-only owner reads it on the dashboard, in the job's own chat.
     if (!target) return false;
@@ -254,7 +268,8 @@ async function sentToday(ctx: QueryCtx, timezone: string): Promise<number> {
     ctx.db.query("sent").withIndex("by_sent", q => q.gte("sentAt", midnight)).collect(),
     ctx.db.query("sent").withIndex("by_reserved", q => q.gte("reservedAt", midnight)).collect(),
   ]);
-  return new Set([...sent, ...reserved].filter(row => row.channel !== "web" && row.from !== "reminder" && (row.deliveryState !== "failed" || row.sentAt !== undefined)).map(row => row.batchId ?? row.sentAt ?? row._id)).size;
+  // A push to the phone app is kept as a "web" row, there being no app channel to name; its fromId says it was one.
+  return new Set([...sent, ...reserved].filter(row => (row.channel !== "web" || row.fromId?.startsWith(PUSH)) && row.from !== "reminder" && (row.deliveryState !== "failed" || row.sentAt !== undefined)).map(row => row.batchId ?? row.sentAt ?? row._id)).size;
 }
 
 /** Why a message for the phone must wait now, if it must. */
@@ -268,6 +283,13 @@ async function holdReasonOf(ctx: QueryCtx): Promise<"quiet" | "limit" | null> {
 
 export const holdReason = internalQuery({ args: {}, handler: async (ctx): Promise<"quiet" | "limit" | null> => await holdReasonOf(ctx) });
 
+
+/** Only what the rules need is kept: the last two weeks. */
+async function forgetOld(ctx: MutationCtx) {
+  for (const old of await ctx.db.query("sent").withIndex("by_sent", (q) => q.gt("sentAt", 0).lt("sentAt", Date.now() - 14 * 86_400_000)).take(50)) {
+    await ctx.db.delete(old._id);
+  }
+}
 
 /**
  * A message asks to go: held if the rules say wait (and it keeps them), else
@@ -284,10 +306,7 @@ export const admit = internalMutation({
     const wait = keepsRules ? await holdReasonOf(ctx) : null;
     const id = await ctx.db.insert("sent", { ...row, createdAt: Date.now(), deliveryState: wait ? "held" : "sending", ...(wait ? { heldFor: wait } : { reservedAt: Date.now() }) });
     if (!wait) await ctx.db.patch(id, { batchId: id });
-    // Only what the rules need is kept: the last two weeks.
-    for (const old of await ctx.db.query("sent").withIndex("by_sent", (q) => q.gt("sentAt", 0).lt("sentAt", Date.now() - 14 * 86_400_000)).take(50)) {
-      await ctx.db.delete(old._id);
-    }
+    await forgetOld(ctx);
     return { id, held: Boolean(wait) };
   },
 });
@@ -530,6 +549,211 @@ export const releaseHeld = internalAction({
       if (!(await ctx.runMutation(internal.notify.claimHeld, { ids, text }))) continue;
       await send(ctx, target, text, rows.length === 1 ? rows[0].buttons : undefined, ids);
     }
+    return null;
+  },
+});
+
+// --- The phone app --------------------------------------------------------------------------------
+
+/**
+ * Push, one for each item (C11): an approval or a question waiting, a slow
+ * reply nobody saw, a due to-do, meeting notes. The manners are the ones
+ * above: quiet hours and the day's limit hold it (a due to-do always goes).
+ * While the owner is at a desk it waits (E48): an approval for two minutes, a
+ * question or to-do until they leave; a reply or notes are not pushed at all.
+ * What waits is looked at again each minute and dropped once there is nothing
+ * left to say. A later push about the same thing replaces the earlier one.
+ */
+
+/** The notification category the app registers for Approve and Deny on the notification itself, with actions "approve" and "deny". */
+const APPROVAL_CATEGORY = "perry_approval";
+/** Marks a push's row in `sent`: `push:<what it replaces>`. */
+const PUSH = "push:";
+/** A push that has waited this long is let go. */
+const WAIT_MOST_MS = 24 * 3_600_000;
+const PREVIEW_CHARS = 140;
+
+type PushItem = {
+  /** What a later push replaces. */
+  collapse: string;
+  /** What the phone groups it with. */
+  thread: string;
+  data: Record<string, string>;
+  /** With previews off, `title` and `hidden` alone are shown, and neither says anything of the content. */
+  title: string;
+  hidden: string;
+  shown: { title: string; body: string };
+  /** A messaging chat is already telling the owner: then only a phone asking for both is pushed to. */
+  onMessenger?: boolean;
+  categoryId?: string;
+  urgent?: boolean;
+  ttl: number;
+};
+
+/** The start of something, on one line, without saved secrets. */
+function preview(text: string, secrets: string[]): string {
+  const line = hide(text, secrets).replace(/<!--[\s\S]*?-->/g, " ").replace(/```[^\n]*|[*_`#>]+/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
+  return line.length > PREVIEW_CHARS ? `${line.slice(0, PREVIEW_CHARS - 1).trimEnd()}…` : line;
+}
+
+/** Whether a conversation speaks on Telegram or WhatsApp itself, so the owner is told there anyway. */
+async function messengerChat(ctx: QueryCtx, conversationId: Id<"conversations"> | undefined): Promise<"telegram" | "whatsapp" | null> {
+  const target = await targetOf(ctx, conversationId);
+  return target && target.channel !== "web" && target.conversationId ? target.channel : null;
+}
+
+/** What there is to say about an item now; null once there is nothing (answered, seen, done, gone). */
+async function pushItem(ctx: QueryCtx, kind: PushKind, id: string, askedAt: number): Promise<PushItem | null> {
+  const secrets = await savedValues(ctx);
+  const day = 86_400;
+  if (kind === "approval") {
+    const rowId = ctx.db.normalizeId("approvals", id);
+    const row = rowId ? await ctx.db.get(rowId) : null;
+    if (!row || !await isPendingForOwner(ctx, row)) return null;
+    const on = await messengerChat(ctx, row.conversationId);
+    const owner = await ctx.db.query("installation").first();
+    const who = await asker(ctx, row) ?? "Perry";
+    // Never the command, its folder or its details (E47).
+    return {
+      collapse: `approval-${row._id}`, thread: row.conversationId ? `chat-${row.conversationId}` : `approval-${row._id}`,
+      data: { kind, approvalId: row._id, ...(row.conversationId ? { chatId: row.conversationId } : {}) },
+      title: "Approval needed", hidden: "Open Perry to review it.",
+      shown: { title: "Approval needed", body: preview(`${who} wants to ${row.kind === "command" ? "run a command" : ASK[row.kind]}.`, secrets) },
+      onMessenger: on === "whatsapp" || on === "telegram" && owner?.telegramApprovals !== false,
+      // A connected app's write too long to read on a phone is reviewed in the app first, as on Telegram.
+      ...(row.connectedAction && (row.detail?.length ?? 0) > 800 ? {} : { categoryId: APPROVAL_CATEGORY }),
+      urgent: true, ttl: Math.max(1, Math.round((row.createdAt + (row.kind === "brain" ? BRAIN_TTL_MS : APPROVAL_TTL_MS) - Date.now()) / 1000)),
+    };
+  }
+  if (kind === "question") {
+    const rowId = ctx.db.normalizeId("userQuestions", id);
+    const row = rowId ? await ctx.db.get(rowId) : null;
+    if (!row || !await questionWaiting(ctx, row)) return null;
+    const first = row.questions[0];
+    return {
+      collapse: `question-${row._id}`, thread: `chat-${row.conversationId}`, data: { kind, questionId: row._id, chatId: row.conversationId },
+      title: "Perry has a question", hidden: "Open Perry to answer it.",
+      shown: { title: "Perry has a question", body: preview(first.question, secrets) },
+      onMessenger: Boolean(row.phone), urgent: true, ttl: day,
+    };
+  }
+  if (kind === "reply") {
+    const chatId = ctx.db.normalizeId("conversations", id);
+    const chat = chatId ? await ctx.db.get(chatId) : null;
+    // Seen: the dashboard, the pet and the apps mark a chat as they show it (dashboard.markChatSeen).
+    if (!chat || (chat.seenAt ?? 0) >= askedAt) return null;
+    // A Riff document's editing chat belongs to its document, and no list of chats shows it.
+    if (await ctx.db.query("notes").withIndex("by_live_chat", (q) => q.eq("liveChatId", chat._id)).first()) return null;
+    // The newest reply, should more than one have finished while this waited.
+    const finished = (await Promise.all((["done", "error"] as const).map((status) => ctx.db.query("codexTurns")
+      .withIndex("by_conversation_status", (q) => q.eq("conversationId", chat._id).eq("status", status)).order("desc").take(5))))
+      .flat().filter((turn) => !turn.flush && !turn.checkpoint && !turn.hidden && !turn.stopped && !turn.retrying && turn.kind !== "compact")
+      .sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))[0];
+    if (!finished) return null;
+    const title = preview(chat.title ?? "Perry", secrets).slice(0, 60);
+    return {
+      collapse: `chat-${chat._id}`, thread: `chat-${chat._id}`, data: { kind, chatId: chat._id },
+      title: "Reply ready", hidden: "Open Perry to read it.",
+      shown: { title, body: preview(finished.response ?? "", secrets) || "The reply didn't finish. Open Perry to see why." },
+      ttl: day,
+    };
+  }
+  if (kind === "todo") {
+    const rowId = ctx.db.normalizeId("todos", id);
+    const todo = rowId ? await ctx.db.get(rowId) : null;
+    // Done, or pushed back to later.
+    if (!todo || todo.doneAt || !todo.dueAt || todo.dueAt > Date.now() + 60_000) return null;
+    return {
+      collapse: `todo-${todo._id}`, thread: `todo-${todo._id}`, data: { kind, todoId: todo._id },
+      title: "To-do due", hidden: "Open Perry to see it.",
+      shown: { title: "To-do due", body: preview(todo.title, secrets) },
+      urgent: true, ttl: day,
+    };
+  }
+  const rowId = ctx.db.normalizeId("meetings", id);
+  const meeting = rowId ? await ctx.db.get(rowId) : null;
+  if (meeting?.status !== "done") return null;
+  return {
+    collapse: `meeting-${meeting._id}`, thread: `meeting-${meeting._id}`, data: { kind, meetingId: meeting._id },
+    title: "Meeting notes ready", hidden: "Open Perry to read them.",
+    shown: { title: "Meeting notes ready", body: preview(meeting.title, secrets) },
+    ttl: day,
+  };
+}
+
+/** One phone's message, saying as much as that phone lets it. */
+function messageFor(item: PushItem, to: Recipient): PushMessage {
+  const said = to.prefs.previews ? item.shown : { title: item.title, body: item.hidden };
+  return {
+    to: to.token, title: said.title, body: said.body, data: item.data,
+    collapseId: item.collapse, tag: item.collapse, threadId: item.thread,
+    ...(item.categoryId ? { categoryId: item.categoryId } : {}),
+    priority: item.urgent ? "high" : "default", sound: "default", ttl: item.ttl,
+  };
+}
+
+/** Whether a push still waiting to be tried again has anything left to say. */
+export const stillToSay = internalQuery({
+  args: { kind: vPushKind, id: v.string(), askedAt: v.number() },
+  returns: v.boolean(),
+  handler: async (ctx, args): Promise<boolean> => Boolean(await pushItem(ctx, args.kind, args.id, args.askedAt)),
+});
+
+/** The app target: push an item to the owner's phones, now or once it may go. `askedAt` is when it first wanted to. */
+export const app = internalMutation({
+  args: { kind: vPushKind, id: v.string(), askedAt: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const now = Date.now();
+    // No phone takes this: nothing to read or wait for.
+    const recipients = await recipientsFor(ctx, args.kind);
+    if (!recipients.length || now - args.askedAt > WAIT_MOST_MS) return null;
+    const item = await pushItem(ctx, args.kind, args.id, args.askedAt);
+    if (!item) return null;
+    const to = recipients.filter((recipient) => !item.onMessenger || recipient.prefs.alsoChannels);
+    if (!to.length) return null;
+    const key = `${PUSH}${item.collapse}`;
+    // Said already, by an earlier wait for the same thing.
+    if (await ctx.db.query("sent").withIndex("by_from", (q) => q.eq("fromId", key).gte("createdAt", args.askedAt)).first()) return null;
+    // At most a minute ahead, so it stays on this computer, which has the tokens.
+    const later = async (ms = 60_000) => { await ctx.scheduler.runAfter(Math.max(1_000, Math.min(ms, 60_000)), internal.notify.app, args); return null; };
+    const [pet] = await runningPets(ctx, now);
+    const escalating = args.kind === "approval" && now - args.askedAt >= ESCALATE_MS;
+    if (!escalating && now - Math.max(deskUsedAt(), pet?.activeAt ?? 0) < DESK_ACTIVE_MS) {
+      if (args.kind === "reply" || args.kind === "meeting") return null;
+      return await later(args.kind === "approval" ? args.askedAt + ESCALATE_MS - now : undefined);
+    }
+    // A due to-do always goes, as a reminder does anywhere.
+    if (args.kind !== "todo" && await holdReasonOf(ctx)) return await later();
+    // Its place taken as it is decided, so pushes ready at once each count toward the day's limit. No content is kept.
+    const row = await ctx.db.insert("sent", { from: args.kind === "todo" ? "reminder" : "other", fromId: key, text: item.title, channel: "web", createdAt: now, reservedAt: now, sentAt: now, seenAt: now, deliveryState: "delivered" });
+    await ctx.db.patch(row, { batchId: row });
+    await forgetOld(ctx);
+    await ctx.scheduler.runAfter(0, internal.push.send, { messages: to.map((recipient) => messageFor(item, recipient)), item: args, attempt: 0 });
+    return null;
+  },
+});
+
+/** An approval that was pushed and ran out unanswered: its notification is replaced, quietly and without buttons (E46). */
+export const appExpired = internalMutation({
+  args: { id: v.id("approvals") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const collapse = `approval-${args.id}`;
+    const row = await ctx.db.get(args.id);
+    if (row?.status !== "expired" || !await ctx.db.query("sent").withIndex("by_from", (q) => q.eq("fromId", `${PUSH}${collapse}`)).first()) return null;
+    const on = await messengerChat(ctx, row.conversationId);
+    const to = (await recipientsFor(ctx, "approval")).filter((recipient) => !on || recipient.prefs.alsoChannels);
+    if (!to.length) return null;
+    await ctx.scheduler.runAfter(0, internal.push.send, {
+      attempt: 0,
+      messages: to.map((recipient) => ({
+        to: recipient.token, title: "Approval expired", body: "This request is no longer waiting.",
+        data: { kind: "approval", approvalId: row._id, ...(row.conversationId ? { chatId: row.conversationId } : {}) },
+        collapseId: collapse, tag: collapse, threadId: row.conversationId ? `chat-${row.conversationId}` : collapse,
+        priority: "normal" as const, interruptionLevel: "passive" as const,
+      })),
+    });
     return null;
   },
 });
