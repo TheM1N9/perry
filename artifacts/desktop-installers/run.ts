@@ -51,7 +51,13 @@ async function devtools(url: string) {
   await new Promise((done, fail) => { socket.onopen = done; socket.onerror = () => fail(new Error("DevTools would not connect")); });
   let next = 0;
   const waiting = new Map<number, (message: Message) => void>();
-  socket.onmessage = ({ data }) => { const message = JSON.parse(String(data)) as Message; waiting.get(message.id)?.(message); waiting.delete(message.id); };
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(String(data)) as Message;
+    const answer = waiting.get(message.id);
+    if (typeof answer !== "function") return; // DevTools events carry no id of ours.
+    waiting.delete(message.id);
+    answer(message);
+  };
   const send = (method: string, params: object = {}, seconds = 600) => new Promise<Answer>((done, fail) => {
     const id = ++next;
     const timer = setTimeout(() => fail(new Error(`${method} timed out`)), seconds * 1000);
