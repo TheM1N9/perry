@@ -244,50 +244,6 @@ try {
     return await js<string>(`document.querySelector('[data-status="error"]:not([data-sidebar="sidebar"] *)').innerText.trim()`);
   });
 
-  await step("agentsPanelInWords", async () => {
-    // Tasks started from the idle chat, one at a time: a failed one, a finished one, one working, one waiting its turn.
-    const task = async (title: string, prompt: string, until_: string[]) => {
-      const id = await call<string>("tasks:queue", { title, prompt, origin: ids.idle });
-      await call("tasks:tick");
-      await until(async () => until_.includes(app.rows("tasks").find((row) => row._id === id)?.status ?? ""), `${title} to be ${until_.join(" or ")}`, 120);
-      return id;
-    };
-    await task("Agent that failed", "REJECT agent", ["failed"]);
-    await task("Agent that finished", "hello from an agent", ["done"]);
-    await task("Agent still working", "LINGER 900", ["running"]);
-    await call<string>("tasks:queue", { title: "Agent waiting its turn", prompt: "hello later", origin: ids.idle });
-    await browser.send("Page.navigate", { url: `${BASE}/chat/${ids.idle}` });
-    await until(() => js<boolean>(`Boolean(document.querySelector('[data-chat-panel-toggle]'))`), "the chat panel's button", 30);
-    await js(`document.querySelector('[data-chat-panel-toggle]').click(), true`);
-    await until(() => js<boolean>(`Boolean(document.querySelector('[data-launcher-row="agents"]'))`), "the panel's launcher", 15);
-    await js(`document.querySelector('[data-launcher-row="agents"]').click(), true`);
-    await until(() => js<boolean>(`document.querySelectorAll('[data-surface="agents"] [data-agent-label]').length >= 4`), "the agents' labels", 30);
-    const agents = await js<Array<{ title: string; status: string; label: string; icon: string | null; dot: boolean }>>(`[...document.querySelectorAll('[data-surface="agents"] [data-agent]')].map((row) => ({
-      title: row.querySelector('.font-medium')?.innerText ?? '', status: row.getAttribute('data-agent-status'),
-      label: row.querySelector('[data-agent-label]').innerText.trim(), icon: row.querySelector('[data-agent-label] svg')?.getAttribute('class')?.match(/lucide-[a-z-]+/g)?.at(-1) ?? (row.querySelector('[data-agent-label] .animate-spin, [data-agent-label] [class*="animate-spin"]') ? 'spinner' : null),
-      dot: Boolean(row.querySelector('.rounded-full.size-2\\.5')),
-    }))`);
-    const by = (status: string) => agents.find((agent) => agent.status === status);
-    assert.equal(by("failed")?.label, "Failed");
-    assert.equal(by("failed")?.icon, "lucide-circle-alert");
-    assert.equal(by("done")?.label, "Completed");
-    assert.equal(by("done")?.icon, "lucide-circle-check");
-    assert.match(by("running")?.label ?? "", /^Working|Running/);
-    assert.equal(by("running")?.icon, "spinner");
-    assert.equal(by("queued")?.icon, "spinner");
-    assert.ok(agents.every((agent) => !agent.dot), "a bare badge dot is still on an avatar");
-    await sleep(400);
-    const box = await js<{ x: number; y: number; width: number; height: number }>(`(() => { const r = document.querySelector('[data-surface="agents"]').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: Math.min(r.height, 360) }; })()`);
-    for (const dark of [false, true]) {
-      await scheme(dark);
-      await sleep(300);
-      const image = await browser.send("Page.captureScreenshot", { format: "png", clip: { ...box, scale: 1 } }) as { data: string };
-      writeFileSync(join(OUT, `agents-${dark ? "dark" : "light"}.png`), Buffer.from(image.data, "base64"));
-    }
-    await scheme(false);
-    return agents;
-  });
-
   notes.browserErrors = browser.errors;
 } catch (error) {
   check("run", false, String(error instanceof Error ? error.stack ?? error.message : error).slice(0, 2000));

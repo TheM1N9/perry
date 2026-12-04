@@ -51,7 +51,7 @@ export function AgentRow({ agent }: { agent: ChatAgent }) {
   const taskLink = !agent.conversationId && agent.execution ? boardLink({ channel: "tasks", thread: `task:${agent.id}` }) : undefined;
   const href = agent.conversationId ? `/chat/${agent.conversationId}` : taskLink;
   const content = <>
-    <span className="relative grid size-8 shrink-0 place-items-center rounded-full border border-border/60">
+    <span className="grid size-8 shrink-0 place-items-center rounded-full border border-border/60">
       <ProviderIcon engine={agent.engine} aria-label={agent.engine ? ENGINE_LABELS[agent.engine] : "Agent"} role="img" />
     </span>
     {/* Its state as an icon and a word, as the sidebar labels chats, then what it last said. */}
