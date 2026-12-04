@@ -622,7 +622,8 @@ export class BackendClient {
       let wake: (() => void) | undefined;
       const offline = () => attempt?.abort();
       const online = () => { delay = 1_000; wake?.(); };
-      const browser = typeof window !== "undefined";
+      // React Native (the phone app shares this client) has a window without its events.
+      const browser = typeof window !== "undefined" && typeof window.addEventListener === "function";
       if (browser) { window.addEventListener("offline", offline); window.addEventListener("online", online); }
       try { while (!controller.signal.aborted) {
         let retryAfter = 0;
