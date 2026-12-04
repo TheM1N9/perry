@@ -614,6 +614,11 @@ export type Standing = {
   condensed: Array<{ pageId: Id<"notes">; title: string; section?: string; lines: number }>;
   /** Their names, for the dashboard ("Things to remember: Work"). */
   left: string[];
+  /**
+   * `standing` section by section, in its order: each as it is sent, with the
+   * heading of its part, so a turn can send only those that changed (memories.context).
+   */
+  pieces: Array<{ key: string; part: string; text: string }>;
 };
 
 type Entry = { text: string; id?: string; at?: number; outside?: boolean };
@@ -652,8 +657,8 @@ function condensedText(part: Part, section: Section, pointerOnly: boolean, room 
 }
 
 /**
- * What a chat's every turn starts with (memories.context): About me for the
- * instructions, whole; then as data the rest of what is pinned, in a fixed
+ * What a chat's every turn starts with (memories.context): About me, whole,
+ * as the owner's own word; then as data the rest of what is pinned, in a fixed
  * order (so an engine's prompt cache keeps it): the Lately page, Things to
  * remember, this chat's page, today's and yesterday's journal, memories not
  * yet in a page, and what the owner pinned, oldest pin first.
@@ -669,7 +674,7 @@ function condensedText(part: Part, section: Section, pointerOnly: boolean, room 
  */
 export async function standingFor(ctx: Reader, chatId?: Id<"conversations">, budget = pinnedBudget()): Promise<Standing> {
   const chat = chatId ? await ctx.db.get(chatId) : null;
-  const none: Standing = { about: "", standing: "", shown: [], used: 0, budget, condensed: [], left: [] };
+  const none: Standing = { about: "", standing: "", shown: [], used: 0, budget, condensed: [], left: [], pieces: [] };
   if (chat?.contactId) return none;
   const project = chat?.projectId;
   // A Journey is tagged with its project but read by every chat of the owner's (issue #227).
@@ -709,8 +714,8 @@ export async function standingFor(ctx: Reader, chatId?: Id<"conversations">, bud
     return sections;
   };
 
-  // About me goes with the instructions, whole: it is the owner's own account of themselves. A line of it saved
-  // from outside is not the owner's, so it never goes with the instructions: it comes first in the data instead (#136).
+  // About me goes whole, as the owner's own word: it is their own account of themselves. A line of it saved from
+  // outside is not the owner's, so it never goes with it: it comes first in the data instead (#136).
   const aboutPage = (await ofKind("about")).find((page) => !page.projectId);
   const aboutParts: Part[] = [];
   const aboutOutside: Entry[] = [];
@@ -796,8 +801,9 @@ export async function standingFor(ctx: Reader, chatId?: Id<"conversations">, bud
   const room = summarized.length ? Math.max(0, Math.floor((budget - total()) / summarized.length)) : 0;
   const shown: string[] = [];
   const condensed: Standing["condensed"] = [];
-  const render = (part: Part, modeOf: (section: Section) => Choice["mode"]) => {
-    const body = part.sections.map((section) => {
+  const pieces: Standing["pieces"] = [];
+  const render = (part: Part, modeOf: (section: Section) => Choice["mode"], piece = false) => {
+    const texts = part.sections.map((section) => {
       const mode = modeOf(section);
       const heading = section.name ? `### ${section.name}${mode === "whole" ? "" : " (condensed)"}\n` : mode === "whole" ? "" : "(condensed)\n";
       if (mode === "whole") {
@@ -806,14 +812,23 @@ export async function standingFor(ctx: Reader, chatId?: Id<"conversations">, bud
       }
       if (part.page) condensed.push({ pageId: part.page._id, title: part.page.title, ...(section.name ? { section: section.name } : {}), lines: section.entries.length });
       return `${heading}${condensedText(part, section, mode === "pointer", mode === "summary" ? room : 0)}`;
-    }).filter(Boolean).join("\n");
+    });
+    // A part's sections each go under its heading, so one that changed can go by itself; two of the same name stay apart.
+    const seen = new Map<string, number>();
+    if (piece) texts.forEach((text, index) => {
+      const name = part.sections[index].name ?? "";
+      const nth = seen.get(name) ?? 0;
+      seen.set(name, nth + 1);
+      if (text) pieces.push({ key: `${part.title}${name ? ` › ${name}` : ""}${nth ? ` (${nth + 1})` : ""}`, part: `## ${part.title}`, text });
+    });
+    const body = texts.filter(Boolean).join("\n");
     return body ? `## ${part.title}\n${body}` : "";
   };
   const about = aboutParts.map((part) => render(part, () => "whole")).filter(Boolean).join("\n\n");
   const modes = new Map(choices.map((choice) => [choice.section, choice.mode]));
-  const standing = parts.map((part) => render(part, (section) => modes.get(section) ?? "whole")).filter(Boolean).join("\n\n");
+  const standing = parts.map((part) => render(part, (section) => modes.get(section) ?? "whole", true)).filter(Boolean).join("\n\n");
   const left = [...new Set(condensed.map((item) => (item.section ? `${item.title}: ${item.section}` : item.title)))];
-  return { about, standing, shown, used: about.length + standing.length, budget, condensed, left };
+  return { about, standing, shown, used: about.length + standing.length, budget, condensed, left, pieces };
 }
 
 export const standing = internalQuery({

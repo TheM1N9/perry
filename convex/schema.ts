@@ -1160,7 +1160,7 @@ export default defineSchema({
     })),
     branchedFromMessageId: v.optional(v.string()),
     pendingTurns: v.optional(v.number()),
-    /** Digest of the recalled memory this chat's Codex thread last saw, so an unchanged block is not sent again. */
+    /** What this chat's engine session has been told of About me and each pinned section, by digest, so only what changed is sent again (lib/told.ts). */
     recallDigest: v.optional(v.string()),
     /** The project it is in (projects.ts). Only the owner's own web chats, and the chats of jobs and tasks set up in them. */
     projectId: v.optional(v.id("projects")),
@@ -1859,7 +1859,7 @@ export default defineSchema({
      * rather than as instructions. Never saved to the chat.
      */
     recalled: v.optional(v.string()),
-    /** Digest of the long-term and recent memory this turn carried; see conversations.recallDigest. */
+    /** What this turn tells its session of About me and the pinned sections, and the session it was prepared against; see conversations.recallDigest. */
     recallDigest: v.optional(v.string()),
     /** Digest of what this turn told the chat about its project; see conversations.projectDigest. */
     projectDigest: v.optional(v.string()),

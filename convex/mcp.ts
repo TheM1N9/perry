@@ -5,7 +5,7 @@ import { internal } from "./_generated/api";
 import { httpAction, type ActionCtx } from "./_generated/server";
 import { describeError, errorText } from "./lib/errors";
 import { PAUSED_ERROR } from "./lib/commands";
-import { GUEST_TOOLS as GUEST_TOOL_NAMES, PREPARATION_TOOLS } from "./lib/engines";
+import { ALWAYS_LOADED_TOOLS, GUEST_TOOLS as GUEST_TOOL_NAMES, PREPARATION_TOOLS } from "./lib/engines";
 import { HELD_FOR_OWNER } from "./lib/provenance";
 import { LOOK_WAIT_MS } from "./screen";
 import { TAKE_LONGER_MAX_MIN, TURN_IDLE_MIN, TURN_MAX_MIN } from "./lib/turnLimits";
@@ -190,6 +190,9 @@ export const handle = httpAction(async (ctx, request) => {
   } finally { release(); }
 });
 
+/** A core tool, kept loaded by an engine with tool search instead of found by a search first (lib/engines.ts). */
+const alwaysLoaded = (name: string) => (ALWAYS_LOADED_TOOLS as readonly string[]).includes(name) ? { _meta: { "anthropic/alwaysLoad": true } } : {};
+
 async function handleRpc(ctx: ActionCtx, request: Request): Promise<Response> {
   const token = request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
   const credentials = { token: token ?? "", turn: request.headers.get("x-perry-turn") ?? "", grant: request.headers.get("x-perry-grant") ?? "" };
@@ -233,10 +236,10 @@ async function handleRpc(ctx: ActionCtx, request: Request): Promise<Response> {
         tools: [
           ...tools.map((name) => {
             const tool = ALL_TOOLS[name] as unknown as Bindable;
-            return { name, description: tool.description ?? name, inputSchema: z.toJSONSchema(tool.inputSchema) };
+            return { name, description: tool.description ?? name, inputSchema: z.toJSONSchema(tool.inputSchema), ...alwaysLoaded(name) };
           }),
           ...(access.guest || bounded ? [] : [
-            { name: SHARE_FILE.name, description: SHARE_FILE.description, inputSchema: z.toJSONSchema(SHARE_FILE.inputSchema) },
+            { name: SHARE_FILE.name, description: SHARE_FILE.description, inputSchema: z.toJSONSchema(SHARE_FILE.inputSchema), ...alwaysLoaded(SHARE_FILE.name) },
             { name: TAKE_LONGER.name, description: TAKE_LONGER.description, inputSchema: z.toJSONSchema(TAKE_LONGER.inputSchema) },
             { name: LOOK_AT_SCREEN.name, description: LOOK_AT_SCREEN.description, inputSchema: z.toJSONSchema(LOOK_AT_SCREEN.inputSchema) },
           ]),

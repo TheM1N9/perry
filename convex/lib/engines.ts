@@ -33,6 +33,19 @@ export const LOCKED_DOWN_BEFORE: EngineKind = "codex";
 /** Perry's tools a chat with someone else gets (convex/mcp.ts), and nothing else: by name, for the runner too. */
 export const GUEST_TOOLS = ["remember", "recall", "read_memory", "forget", "tell_owner", "react_to_message"] as const;
 
+/**
+ * Perry's tools an engine with tool search (Claude Code) keeps loaded from the
+ * start instead of deferring them behind a search (convex/mcp.ts marks them
+ * `anthropic/alwaysLoad`): those most turns use, so using one never waits for
+ * a ToolSearch round-trip first. The rest stay deferred, to keep the prompt small.
+ */
+export const ALWAYS_LOADED_TOOLS = [
+  "remember", "recall", "forget", "brain_read", "brain_search", "brain_write",
+  "add_todo", "list_todos", "update_todo", "create_job", "internet_search", "internet_read", "share_file",
+  // A chat with someone else lists only its own few tools (GUEST_TOOLS).
+  "read_memory", "tell_owner",
+] as const;
+
 /** Preparation writes its own plan/result and verified milestones only; MCP checks the linked task and goal. */
 export const PREPARATION_TOOLS = [
   "brain_search", "brain_read", "brain_list", "brain_neighbors", "recall", "search_chats", "read_chat", "read_chat_attachment", "read_page",

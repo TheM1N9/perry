@@ -35,6 +35,7 @@ import { vAccess, vCodexModel, vEngine, vGuestMessage, vRoute, vSpanKind, vSpanS
 import type { Doc, Id } from "./_generated/dataModel";
 import { isInteractiveInput } from "../lib/interactive";
 import { citedMemories } from "../lib/reply-text";
+import { keptDigest } from "./lib/told";
 
 const ATTACHMENTS_MARKER = /\s*<!-- attachments:[^>]+ -->\s*$/;
 
@@ -1210,7 +1211,8 @@ export const finishTurn = mutation({
     if ((args.compacted || !args.error) && await ctx.db.get(job.conversationId)) {
       // Compacted, the thread starts filling afresh, and the next time it is nearly full is worth a checkpoint again.
       await ctx.db.patch(job.conversationId, {
-        recallDigest: args.compacted ? undefined : job.recallDigest,
+        // Kept only for the session the turn ran in, if it was the one it was prepared for (lib/told.ts).
+        recallDigest: args.compacted ? undefined : keptDigest(job.recallDigest, job.sessionCursor),
         projectDigest: args.compacted ? undefined : job.projectDigest,
         ...(args.compacted ? { checkpointedAt: undefined, contextFill: undefined } : {}),
       });
