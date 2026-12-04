@@ -27,12 +27,15 @@ export async function transcribeWhatsAppVoice(audio: Buffer, signal: AbortSignal
     const child = fork(/*turbopackIgnore: true*/ process.env.PERRY_WHATSAPP_VOICE_WORKER ?? resolve("server/whatsapp-voice-worker.mjs"), [join(HOME, "models"), options.language, options.model, output], { windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "ignore", "ignore", "ipc"], serialization: "json" });
     let result: string | undefined, failure: Error | undefined;
     const abort = () => { failure = new Error("Voice transcription was stopped."); killTree(child); };
-    const timer = setTimeout(() => { failure = new Error("Local transcription timed out; the original voice note remains attached."); killTree(child); }, 90_000);
+    const timeout = () => { failure = new Error("Local transcription timed out; the original voice note remains attached."); killTree(child); };
+    let timer = setTimeout(timeout, 90_000);
     const cleanup = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); };
     signal.addEventListener("abort", abort, { once: true });
     child.once("error", error => { failure = error; cleanup(); fail(error); });
-    child.on("message", (message: { text?: unknown; error?: unknown }) => {
-      if (typeof message.text === "string") result = message.text;
+    child.on("message", (message: { text?: unknown; error?: unknown; seconds?: unknown }) => {
+      // Decoded: a long note gets a second more for each second of it.
+      if (typeof message.seconds === "number") { clearTimeout(timer); timer = setTimeout(timeout, 90_000 + message.seconds * 1000); }
+      else if (typeof message.text === "string") result = message.text;
       else if (typeof message.error === "string") failure = new Error(message.error);
     });
     child.once("exit", () => { cleanup(); if (failure) fail(failure); else if (result === undefined) fail(new Error("Local transcription ended without a transcript.")); else done(result); });

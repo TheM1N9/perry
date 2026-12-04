@@ -5,7 +5,7 @@ import { hide, savedValues } from "./vault";
 import { createThread, deleteMessages, deleteThread, listMessages, saveMessages, searchMessages } from "./lib/agent";
 import { v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
@@ -43,6 +43,7 @@ import { findBrowser } from "./lib/browser";
 import { turnForRun } from "./lib/run-turn";
 import { pausedAt } from "./pause";
 import { chooseComputer } from "./computers";
+import { isVoiceNote, VOICE_HEARD } from "../lib/voice-note";
 
 /**
  * Everything the web dashboard is allowed to do.
@@ -82,7 +83,7 @@ export type ChatMessage = {
 
 /** A delivery projection, not a provider read receipt. Saved history needs no transient label. */
 export type MessageDelivery = {
-  stage: "uploading" | "sending" | "preparing" | "queued" | "starting" | "waiting" | "sent" | "held" | "stopped" | "failed";
+  stage: "uploading" | "sending" | "preparing" | "transcribing" | "queued" | "starting" | "waiting" | "sent" | "held" | "stopped" | "failed";
   engine?: EngineKind;
   following?: true;
   upload?: { index: number; total: number };
@@ -203,66 +204,118 @@ function isUnseen(chat: Doc<"conversations">, job: Doc<"jobs"> | undefined | nul
   return chat.seenAt !== undefined && chat.lastMessageAt > chat.seenAt;
 }
 
+/** Every chat the list shows, in no particular order. */
+async function listedChats(ctx: QueryCtx): Promise<Doc<"conversations">[]> {
+  const chats = (await Promise.all(LISTED.map((channel) => ctx.db.query("conversations")
+    .withIndex("by_channel_last", (q) => q.eq("channel", channel))
+    .order("desc")
+    .collect()))).flat();
+  // A Riff document's editing chat belongs to its document (Riff), not to the list of chats.
+  const riffChats = new Set<Id<"conversations">>();
+  // Linked chats sort ahead of notes without one in this descending index.
+  for await (const note of ctx.db.query("notes").withIndex("by_live_chat").order("desc")) {
+    if (note.liveChatId === undefined) break;
+    riffChats.add(note.liveChatId);
+  }
+  return chats.filter((chat) => !riffChats.has(chat._id));
+}
+
+/** What the list says about each of these chats, in the order given. */
+async function chatSummaries(ctx: QueryCtx, listed: Doc<"conversations">[]): Promise<ChatSummary[]> {
+  const asking = new Set((await ctx.db.query("approvals")
+    .withIndex("by_status", (q) => q.eq("status", "pending").gt("createdAt", Date.now() - APPROVAL_TTL_MS))
+    .collect()).map((row) => row.conversationId));
+  const jobs = new Map((await ctx.db.query("jobs").collect()).map((job) => [job._id, job]));
+  const naming = await beingNamed(ctx);
+  const tasks = new Map((await ctx.db.query("tasks").collect()).map((task) => [task._id, task]));
+  return await Promise.all(listed.map(async (chat): Promise<ChatSummary> => {
+    const running = await isBusy(ctx, chat);
+    const latestRun = running || asking.has(chat._id) ? null : await ctx.db.query("runs")
+      .withIndex("by_conversation", (q) => q.eq("conversationId", chat._id))
+      .order("desc")
+      .first();
+    return {
+      id: chat._id,
+      channel: chat.channel,
+      title: titleOf(chat),
+      lastMessageAt: chat.lastMessageAt,
+      parentConversationId: chat.parentConversationId ?? (chat.taskId ? tasks.get(chat.taskId)?.origin : undefined),
+      branchedFromMessageId: chat.branchedFromMessageId,
+      status: chat.providerAgent ? (chat.providerAgent.status === "running" ? "running" : chat.providerAgent.status === "failed" ? "error" : "idle") : asking.has(chat._id) ? "needs-approval" : running ? "running" : latestRun?.status === "error" && latestRun.error !== STOPPED ? "error" : "idle",
+      replyCompleted: chat.providerAgent ? chat.providerAgent.status === "done" : latestRun?.status === "ok",
+      pinned: chat.pinnedAt !== undefined,
+      jobId: chat.jobId,
+      systemJob: Boolean(chat.jobId && jobs.get(chat.jobId)?.builtin),
+      taskId: chat.taskId,
+      isAgent: Boolean(chat.taskId || chat.providerAgent),
+      engine: (chat.taskId ? tasks.get(chat.taskId)?.route?.engine : undefined) ?? chat.engine,
+      ...(chat.providerAgent ? { agent: { status: chat.providerAgent.status, startedAt: chat.providerAgent.startedAt, finishedAt: chat.providerAgent.finishedAt } }
+        : chat.taskId && tasks.has(chat.taskId) ? { agent: { status: tasks.get(chat.taskId)!.status, startedAt: tasks.get(chat.taskId)!.createdAt,
+          execution: await taskExecution(ctx, tasks.get(chat.taskId)!),
+          ...(["done", "failed", "cancelled"].includes(tasks.get(chat.taskId)!.status) ? { finishedAt: tasks.get(chat.taskId)!.updatedAt } : {}) } } : {}),
+      unseen: isUnseen(chat, chat.jobId ? jobs.get(chat.jobId) : undefined),
+      naming: naming.has(chat._id),
+      ...(chat.projectId ? { projectId: chat.projectId } : {}),
+    };
+  }));
+}
+
+/** Where a chat stands in the list: pinned first, most recently pinned on top, then newest first. */
+type ChatPlace = [pinnedAt: number, lastMessageAt: number, id: string];
+const placeOf = (chat: Doc<"conversations">): ChatPlace => [chat.pinnedAt ?? 0, chat.lastMessageAt, chat._id];
+const byPlace = (a: ChatPlace, b: ChatPlace) => b[0] - a[0] || b[1] - a[1] || (a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0);
+
 export const listChats = query({
   args: { key: vKey },
   handler: async (ctx, args): Promise<ChatSummary[]> => {
     assertDashboardKey(args.key);
-    const chats = (await Promise.all(LISTED.map((channel) => ctx.db.query("conversations")
-      .withIndex("by_channel_last", (q) => q.eq("channel", channel))
-      .order("desc")
-      .collect()))).flat().sort((a, b) => b.lastMessageAt - a.lastMessageAt);
-    // A Riff document's editing chat belongs to its document (Riff), not to the list of chats.
-    const riffChats = new Set<Id<"conversations">>();
-    // Linked chats sort ahead of notes without one in this descending index.
-    for await (const note of ctx.db.query("notes").withIndex("by_live_chat").order("desc")) {
-      if (note.liveChatId === undefined) break;
-      riffChats.add(note.liveChatId);
-    }
-    const listed = chats.filter((chat) => !riffChats.has(chat._id));
-    const asking = new Set((await ctx.db.query("approvals")
-      .withIndex("by_status", (q) => q.eq("status", "pending").gt("createdAt", Date.now() - APPROVAL_TTL_MS))
-      .collect()).map((row) => row.conversationId));
-    const jobs = new Map((await ctx.db.query("jobs").collect()).map((job) => [job._id, job]));
-    const naming = await beingNamed(ctx);
-    const tasks = new Map((await ctx.db.query("tasks").collect()).map((task) => [task._id, task]));
-    const summaries = await Promise.all(listed.map(async (chat): Promise<ChatSummary> => {
-      const running = await isBusy(ctx, chat);
-      const latestRun = running || asking.has(chat._id) ? null : await ctx.db.query("runs")
-        .withIndex("by_conversation", (q) => q.eq("conversationId", chat._id))
-        .order("desc")
-        .first();
-      return {
-        id: chat._id,
-        channel: chat.channel,
-        title: titleOf(chat),
-        lastMessageAt: chat.lastMessageAt,
-        parentConversationId: chat.parentConversationId ?? (chat.taskId ? tasks.get(chat.taskId)?.origin : undefined),
-        branchedFromMessageId: chat.branchedFromMessageId,
-        status: chat.providerAgent ? (chat.providerAgent.status === "running" ? "running" : chat.providerAgent.status === "failed" ? "error" : "idle") : asking.has(chat._id) ? "needs-approval" : running ? "running" : latestRun?.status === "error" && latestRun.error !== STOPPED ? "error" : "idle",
-        replyCompleted: chat.providerAgent ? chat.providerAgent.status === "done" : latestRun?.status === "ok",
-        pinned: chat.pinnedAt !== undefined,
-        jobId: chat.jobId,
-        systemJob: Boolean(chat.jobId && jobs.get(chat.jobId)?.builtin),
-        taskId: chat.taskId,
-        isAgent: Boolean(chat.taskId || chat.providerAgent),
-        engine: (chat.taskId ? tasks.get(chat.taskId)?.route?.engine : undefined) ?? chat.engine,
-        ...(chat.providerAgent ? { agent: { status: chat.providerAgent.status, startedAt: chat.providerAgent.startedAt, finishedAt: chat.providerAgent.finishedAt } }
-          : chat.taskId && tasks.has(chat.taskId) ? { agent: { status: tasks.get(chat.taskId)!.status, startedAt: tasks.get(chat.taskId)!.createdAt,
-            execution: await taskExecution(ctx, tasks.get(chat.taskId)!),
-            ...(["done", "failed", "cancelled"].includes(tasks.get(chat.taskId)!.status) ? { finishedAt: tasks.get(chat.taskId)!.updatedAt } : {}) } } : {}),
-        unseen: isUnseen(chat, chat.jobId ? jobs.get(chat.jobId) : undefined),
-        naming: naming.has(chat._id),
-        ...(chat.projectId ? { projectId: chat.projectId } : {}),
-      };
-    }));
-    // Pinned first, most recently pinned on top; the rest stay newest first.
-    const pinnedAt = new Map(chats.map((chat) => [chat._id, chat.pinnedAt ?? 0]));
-    return [
-      ...summaries.filter((chat) => chat.pinned).sort((a, b) => pinnedAt.get(b.id)! - pinnedAt.get(a.id)!),
-      ...summaries.filter((chat) => !chat.pinned),
-    ];
+    return await chatSummaries(ctx, (await listedChats(ctx)).sort((a, b) => byPlace(placeOf(a), placeOf(b))));
   },
 });
+
+/**
+ * listChats a page at a time, for the apps, with `search` narrowing it to chats whose title or messages hold
+ * those words. The cursor is the place of the last chat given, not a count, so a chat that moves to the top
+ * between two pages is neither given twice nor pushes another off the next one.
+ */
+export const listChatsPage = query({
+  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()) },
+  handler: async (ctx, args): Promise<{ page: Array<ChatSummary & { snippet?: string }>; isDone: boolean; continueCursor: string }> => {
+    assertDashboardKey(args.key);
+    if (!Number.isInteger(args.numItems) || args.numItems < 1 || args.numItems > 100) throw new ArgumentError("Ask for 1 to 100 chats at a time.");
+    let after: ChatPlace | undefined;
+    if (args.cursor) {
+      const [pinnedAt, lastMessageAt, id] = args.cursor.split(":");
+      after = [Number(pinnedAt), Number(lastMessageAt), id ?? ""];
+      if (!id || !Number.isFinite(after[0]) || !Number.isFinite(after[1])) throw new ArgumentError("This list moved on. Load it again from the start.");
+    }
+    let chats = (await listedChats(ctx)).sort((a, b) => byPlace(placeOf(a), placeOf(b)));
+    const search = args.search?.trim().slice(0, 200) ?? "";
+    let snippets = new Map<Id<"conversations">, string>();
+    if (search) ({ chats, snippets } = await matching((query) => ctx.runQuery(internal.agentStore.searchThreads, query), chats, search));
+    const rest = after ? chats.filter((chat) => byPlace(placeOf(chat), after) > 0) : chats;
+    const shown = rest.slice(0, args.numItems);
+    const page = (await chatSummaries(ctx, shown)).map((chat) => snippets.has(chat.id) ? { ...chat, snippet: snippets.get(chat.id) } : chat);
+    return { page, isDone: shown.length === rest.length, continueCursor: shown.length ? placeOf(shown[shown.length - 1]).join(":") : args.cursor ?? "" };
+  },
+});
+
+/** The chats whose title or messages hold these words, with the words around them where a message does. */
+async function matching(searchThreads: (args: { text: string; threadIds: string[] }) => Promise<import("./agentStore").StoredMessage[]>, chats: Doc<"conversations">[], search: string) {
+  const needle = search.toLocaleLowerCase();
+  // Each channel's chats keep their messages under their own user id (agentStore.ts).
+  const messages = await searchThreads({ text: search, threadIds: chats.map(chat => chat.threadId) });
+  const found = new Map<string, string>(messages.map((message) => [message.threadId, message.text ?? ""]));
+  const matched = chats.filter((chat) => titleOf(chat).toLocaleLowerCase().includes(needle) || found.has(chat.threadId));
+  return {
+    chats: matched,
+    snippets: new Map(matched.map((chat) => {
+      const text = questionAnswerText(found.get(chat.threadId) ?? "");
+      const start = Math.max(0, text.toLocaleLowerCase().indexOf(needle) - 50);
+      return [chat._id, text.slice(start, start + 160)];
+    })),
+  };
+}
 
 export type ChatAgent = {
   id: string; runId?: Id<"runs">; conversationId?: Id<"conversations">; parentId: Id<"conversations">; title: string;
@@ -530,19 +583,10 @@ export const searchChats = action({
   args: { key: vKey, search: v.string() },
   handler: async (ctx, args): Promise<Array<{ id: Id<"conversations">; title: string; snippet: string; lastMessageAt: number }>> => {
     assertDashboardKey(args.key);
-    const needle = args.search.trim().toLocaleLowerCase();
-    if (!needle) return [];
+    if (!args.search.trim()) return [];
     const chats: Doc<"conversations">[] = await ctx.runQuery(internal.conversations.listDashboard, {});
-    // Each channel's chats keep their messages under their own user id (agentStore.ts).
-    const messages: import("./agentStore").StoredMessage[] = await ctx.runQuery(internal.agentStore.searchThreads, { text: args.search.trim(), threadIds: chats.map(chat => chat.threadId) });
-    const snippets = new Map<string, string>(messages.map((message) => [message.threadId, message.text ?? ""]));
-    return chats.filter((chat) =>
-      titleOf(chat).toLocaleLowerCase().includes(needle) || snippets.has(chat.threadId),
-    ).slice(0, 30).map((chat) => {
-      const text = questionAnswerText(snippets.get(chat.threadId) ?? "");
-      const start = Math.max(0, text.toLocaleLowerCase().indexOf(needle) - 50);
-      return { id: chat._id, title: titleOf(chat), snippet: text.slice(start, start + 160), lastMessageAt: chat.lastMessageAt };
-    });
+    const { chats: matched, snippets } = await matching((query) => ctx.runQuery(internal.agentStore.searchThreads, query), chats, args.search.trim());
+    return matched.slice(0, 30).map((chat) => ({ id: chat._id, title: titleOf(chat), snippet: snippets.get(chat._id)!, lastMessageAt: chat.lastMessageAt }));
   },
 });
 
@@ -916,15 +960,18 @@ export const getChatMessages = query({
         ? message.attachmentKey === marker[1].trim()
         : message.text === entry.text && message.createdAt >= entry.at);
       if (copy >= 0) { saved.splice(copy, 1); return []; }
+      const attached = marker?.[1] ? attachmentMap.get(marker[1].trim()) ?? [] : [];
+      // Still being prepared with a voice note nothing has been heard of yet: it is being transcribed.
+      const transcribing = entry.runId && entry.delivery?.stage === "preparing" && !VOICE_HEARD.test(entry.text) && attached.some(isVoiceNote);
       return [{
         id: entry.runId ? `pending-${entry.runId}` : `pending-${entry.at}-${index}`,
         role: "user",
         text: entry.text,
         createdAt: entry.at,
-        attachments: marker?.[1] ? attachmentMap.get(marker[1].trim()) ?? [] : [],
+        attachments: attached,
         ...(marker?.[1] ? { attachmentKey: marker[1].trim() } : {}),
         pending: true,
-        delivery: entry.delivery,
+        delivery: transcribing ? { ...entry.delivery!, stage: "transcribing" } : entry.delivery,
         ...(entry.runId ? { runId: entry.runId } : {}),
         ...(entry.steer ? { steer: entry.steer } : {}),
         ...(entry.reaction ? { reactions: { perry: entry.reaction } } : {}),
@@ -1052,6 +1099,31 @@ export const registerAttachment = mutation({
     });
     await indexInLibrary(ctx, id, args.from ? { from: args.from } : {});
     return id;
+  },
+});
+
+/**
+ * A file an app sent to an address from generateUploadUrl, attached for a message about to be sent: pass the id
+ * and `messageKey` to sendChat. Asked again for the same upload, as after a lost answer, it gives the same id.
+ */
+export const attachStorage = mutation({
+  args: { key: vKey, conversationId: v.id("conversations"), messageKey: v.string(), storageId: v.id("_storage"), name: v.string(), mime: v.string() },
+  returns: v.id("chatAttachments"),
+  handler: async (ctx, args): Promise<Id<"chatAttachments">> => {
+    assertDashboardKey(args.key);
+    if (ownerChat(await ctx.db.get(args.conversationId)).contactId) throw new ArgumentError("This is Perry's chat with someone else, which you only read.");
+    // It goes into the message as a marker, so it holds nothing that would end one.
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(args.messageKey)) throw new ArgumentError("Invalid message key.");
+    const stored = await ctx.storage.getMetadata(args.storageId);
+    if (!stored) throw new ArgumentError("The upload could not be found. Upload the file again.");
+    const existing = (await ctx.db.query("chatAttachments")
+      .withIndex("by_message", (q) => q.eq("conversationId", args.conversationId).eq("messageKey", args.messageKey)).collect())
+      .find((item) => item.storageId === args.storageId);
+    if (existing) return existing._id;
+    return await ctx.runMutation(api.dashboard.registerAttachment, {
+      key: args.key, conversationId: args.conversationId, messageKey: args.messageKey,
+      storageId: args.storageId, fileName: args.name, contentType: args.mime, size: stored.size,
+    });
   },
 });
 
@@ -1224,8 +1296,13 @@ export const rewindChat = mutation({
       ...(args.requestId ? { lastRewindRequest: args.requestId } : {}),
       outbox: [{ text: prompt, at: Date.now() }],
     });
+    // A voice note not yet heard (one added by this edit) is transcribed before the turn, which needs the
+    // turn reserved first, as sendChat does; one resent with its transcript keeps it (brain.handleTurn).
+    const unheard = !VOICE_HEARD.test(text) && files.some((file) => file && !file.removedAt && isVoiceNote(file));
+    const preparingId = unheard ? await ctx.runMutation(internal.codex.prepareTurn, { conversationId: chat._id, prompt }) : undefined;
     await ctx.scheduler.runAfter(0, internal.brain.handleTurn, {
       channel: WEB_CHANNEL, externalId: chat.externalId, text: prompt, title: chat.title, attachmentIds,
+      ...(preparingId ? { preparingId } : {}),
     });
     return null;
   },
