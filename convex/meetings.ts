@@ -567,6 +567,7 @@ export const finishNotes = mutation({
       // A new write-up's actions are new, but what is already on the to-do list stays marked.
       actions: (args.actions ?? []).slice(0, 50).map((action) => ({ text: action.text.slice(0, 300), ...(action.owner ? { owner: action.owner.slice(0, 80) } : {}), ...(meeting.actions?.find((old) => old.text === action.text)?.todoId ? { todoId: meeting.actions.find((old) => old.text === action.text)!.todoId } : {}) })),
     });
+    await ctx.scheduler.runAfter(0, internal.notify.app, { kind: "meeting", id: args.id, askedAt: Date.now() });
     return null;
   },
 });

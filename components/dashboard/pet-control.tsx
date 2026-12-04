@@ -9,7 +9,7 @@ import { useSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { PlatypusArt } from "./platypus";
+import { PlatypusArt } from "./platypus-art";
 
 /**
  * The desktop pet, from the dashboard: whether he is on the screen of the

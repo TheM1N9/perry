@@ -7,6 +7,7 @@ import { targetOf, type Target } from "./channels";
 import { nextRun, ownerClock, timezoneOf } from "./jobs";
 import { assertDashboardKey } from "./lib/auth";
 import { editButtons } from "./lib/telegram";
+import { recipientsFor } from "./push";
 import { previousDay, startOfDay } from "./lib/calendar";
 import { followTodo, linkNotes, notesOf, onClock } from "./memories";
 
@@ -193,8 +194,10 @@ export const tick = internalMutation({
     if (!due.length) return null;
     const present = await atComputer(ctx, now);
     const phone = await targetOf(ctx);
+    // Somewhere to reach them: a messaging app, or the phone app by push.
+    const reachable = Boolean(phone && phone.channel !== "web") || (await recipientsFor(ctx, "todo")).length > 0;
     for (const todo of due) {
-      if (todo.doneAt || !todo.dueAt || now - todo.dueAt > NAG_FOR_MS || !phone || phone.channel === "web") {
+      if (todo.doneAt || !todo.dueAt || now - todo.dueAt > NAG_FOR_MS || !reachable) {
         await ctx.db.patch(todo._id, { nextNagAt: undefined });
         continue;
       }

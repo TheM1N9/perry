@@ -146,9 +146,12 @@ export function PetScreen() {
     } finally {
       if (fromLink) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
     }
+    // The change stream takes the key as a header: this window has no dashboard session.
+    client.authorize(unlocked ?? undefined);
     setKey(unlocked);
     setReady(true);
     return () => {
+      client.authorize();
       client.clearChatCache();
       for (const { element, color, priority } of backgrounds) element.style.setProperty("background-color", color, priority);
       document.documentElement.style.setProperty("color-scheme", colorScheme, schemePriority);
@@ -161,6 +164,7 @@ export function PetScreen() {
   }, [ready, key]);
 
   const lock = useCallback(() => {
+    client.authorize();
     client.clearChatCache();
     try { window.localStorage.removeItem(KEY_STORAGE); }
     catch { toast.error("This tab is locked, but the browser could not remove its remembered key. Clear this site's browser data before sharing it."); }
@@ -266,10 +270,11 @@ function Pet() {
   }, []);
   /**
    * On another of the owner's computers, paired with a key of its own (its prefix,
-   * PET_KEY_PREFIX in convex/lib/devices.ts), never the dashboard key. The server
-   * lets that key call only what such a pet needs (server/devices.ts).
+   * PET_KEY_PREFIX in convex/lib/devices.ts, or DEVICE_KEY_PREFIX for the desktop
+   * app's pet), never the dashboard key. The server scopes that key to its kind
+   * (server/devices.ts).
    */
-  const paired = key.startsWith("pet_");
+  const paired = key.startsWith("pet_") || key.startsWith("dev_");
   const board = useQuery(api.todos.board, { key });
   const approvals = useQuery(api.approvals.pending, { key });
   const needs = useNeedsYouCount();

@@ -12,11 +12,11 @@
 import { app, ipcMain, Menu, nativeImage, net, Notification, shell, Tray } from "electron";
 import { execFile } from "node:child_process";
 import { unwatchFile, watchFile } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { alertTracker, needsYouCount, routes } from "./alerts.js";
 import { watchPerry } from "./live.js";
 import { opensAtLogin, setOpenAtLogin } from "./login.js";
-import { call, desktopState, healthy, pair, perryCommand, reachable, resolveConnection, startPerry, unpair } from "./server.js";
+import { call, checkoutOf, desktopState, healthy, launcherFile, pair, perryCommand, reachable, resolveConnection, startPerry, unpair } from "./server.js";
 import { createTalk } from "./talk.js";
 import { mainWindow, SCREEN_FILE } from "./window.js";
 
@@ -24,6 +24,8 @@ import { mainWindow, SCREEN_FILE } from "./window.js";
 const NOTIFICATIONS_KEPT = 20;
 /** How long after `perry start` returns Perry is waited for. */
 const UP_WAIT_MS = 60_000;
+/** A signed-out page is asked again after this: Rotate key may be mid-way, the server on the new key and the page's new cookie not yet in. */
+const SIGNED_OUT_AGAIN_MS = 2000;
 /** On Perry's computer, how long after its key is refused it is tried again: the server may not have restarted yet. */
 const REFUSED_RETRY_MS = 30_000;
 
@@ -41,7 +43,9 @@ export function createDesktop(host) {
   const state = desktopState(home);
   const icon = join(petDir, "icon@2x.png");
   const fetch = (url, options) => net.fetch(url, options);
-  const envPath = join(repo, ".env.local");
+  const launcher = launcherFile(home);
+  /** The .env.local being watched: the checkout's, which an installed app learns from the launcher. */
+  let envPath = null;
 
   let enabled = false;
   let connection = null;
@@ -61,8 +65,11 @@ export function createDesktop(host) {
   let signedIn = false;
   let loads = 0;
   let starting = null;
+  /** A pairing asked for and not answered yet: kept here, as the window it was asked in can close and open again. */
+  let pairing = false;
   let crashTimer = null;
   let retryTimer = null;
+  let signInTimer = null;
   /** The key was refused, so the window may be signed out once it works again. */
   let wasRefused = false;
   /** By what it is about, so a newer one replaces it; capped, so days of them do not pile up. */
@@ -85,6 +92,7 @@ export function createDesktop(host) {
     screenState = {
       view, mode: connection.mode, address: connection.base,
       canStart: connection.mode === "local" && Boolean(perryCommand({ repo, home })),
+      busy: view === "pair" && pairing,
       ...extra,
     };
     const window = win?.window();
@@ -174,8 +182,12 @@ export function createDesktop(host) {
     notification.show();
   }
 
-  /** Sign the window in again if the page on it no longer is: Settings' Rotate key keeps its own browser signed in. */
-  async function signInAgain() {
+  /**
+   * Sign the window in again, only once the page on it is signed out and stays so: Settings' Rotate key keeps its
+   * own browser signed in, and its page is never loaded again under the owner.
+   */
+  async function signInAgain(askedBefore = false) {
+    clearTimeout(signInTimer);
     const window = win?.window();
     if (!window || !onDashboard()) return;
     const still = await window.webContents
@@ -183,6 +195,11 @@ export function createDesktop(host) {
       // An older Perry has no sessions: its page is loaded again with the key.
       .catch(() => false);
     if (still || win?.window() !== window || !onDashboard()) return;
+    if (!askedBefore) {
+      clearTimeout(signInTimer);
+      signInTimer = setTimeout(() => void signInAgain(true), SIGNED_OUT_AGAIN_MS);
+      return;
+    }
     signedIn = false;
     void load(currentRoute());
   }
@@ -203,6 +220,8 @@ export function createDesktop(host) {
 
   function onStatus(next) {
     status = next;
+    // His page, if it is up on a key for the Perry that was there, goes too.
+    if (next === "other") host.otherPerry();
     if (next === "connected" && screenState && ["down", "other"].includes(screenState.view) && win.window() && !onDashboard() && !starting) void load(wantedRoute);
     refreshMenu();
   }
@@ -221,8 +240,13 @@ export function createDesktop(host) {
     refreshMenu();
   }
 
-  /** Another key or server: everything starts over on it, the pet too. */
-  function use(next) {
+  /** Another key or server: everything starts over on it, the pet too. `reload` loads its page even if signed in. */
+  function use(next, { reload = false } = {}) {
+    // A `perry start` is for the Perry connected to when it was asked for: for another, it is given up.
+    if (starting && (next.mode !== "local" || next.base !== connection.base)) {
+      starting.abort();
+      starting = null;
+    }
     const route = currentRoute();
     const samePlace = next.mode === connection.mode && next.base === connection.base && onDashboard();
     connection = next;
@@ -231,7 +255,7 @@ export function createDesktop(host) {
     talk?.reset();
     host.connectionChanged();
     if (!win.window()) signedIn = false;
-    else if (samePlace) void signInAgain();
+    else if (samePlace && !reload) void signInAgain();
     else {
       signedIn = false;
       void load(route);
@@ -239,8 +263,17 @@ export function createDesktop(host) {
   }
 
   const changed = (next) => next.mode !== connection.mode || next.base !== connection.base || next.key !== connection.key;
-  /** .env.local changed: the key was rotated, or Perry was set up or moved. */
+  const watchEnv = () => {
+    const file = join(checkoutOf({ repo, home }), ".env.local");
+    if (file === envPath) return;
+    if (envPath) unwatchFile(envPath, readAgain);
+    envPath = file;
+    watchFile(envPath, { interval: 2000 }, readAgain);
+  };
+  /** .env.local or the launcher changed: the key was rotated, or Perry was set up or moved. */
   const readAgain = () => {
+    if (!enabled) return;
+    watchEnv();
     const next = resolveConnection({ repo, home });
     if (changed(next)) use(next);
   };
@@ -296,7 +329,11 @@ export function createDesktop(host) {
   };
 
   function loginCommand() {
-    return [process.execPath, ...(app.isPackaged ? [] : [petDir]), "--desktop", "--hidden"];
+    // An AppImage runs from a mount that goes when it quits, so the file itself is what opens at login. Only for
+    // this app's own AppImage (APPDIR is its mount): one inherited from whatever started it is another program.
+    const { APPIMAGE, APPDIR } = process.env;
+    const program = APPIMAGE && APPDIR && process.execPath.startsWith(join(APPDIR, sep)) ? APPIMAGE : process.execPath;
+    return [program, ...(app.isPackaged ? [] : [petDir]), "--desktop", "--hidden"];
   }
 
   function menuItems() {
@@ -374,14 +411,17 @@ export function createDesktop(host) {
       if (connection.mode === "unpaired") showScreen("pair", { address });
     },
     "desktop:pair": async (address, code) => {
-      if (connection.mode !== "unpaired" || screenState?.busy) return;
-      showScreen("pair", { busy: true });
+      if (connection.mode !== "unpaired" || pairing) return;
+      pairing = true;
+      showScreen("pair");
       try {
         await pair(fetch, home, { address, code, appVersion: app.getVersion() });
       } catch (error) {
+        pairing = false;
         if (enabled) showScreen("pair", { error: error instanceof Error ? error.message : "Pairing failed." });
         return;
       }
+      pairing = false;
       if (!enabled) return;
       wantedRoute = "/";
       use(resolveConnection({ repo, home }));
@@ -411,6 +451,16 @@ export function createDesktop(host) {
       return;
     }
     enabled = true;
+    try {
+      await bringUp(hidden);
+    } catch (error) {
+      // Left half up, the next `perry desktop` would take it for running: taken down, so that one starts over.
+      dispose();
+      throw error;
+    }
+  }
+
+  async function bringUp(hidden) {
     connection = resolveConnection({ repo, home });
     atLogin = opensAtLogin();
     win = mainWindow({
@@ -426,7 +476,8 @@ export function createDesktop(host) {
       ipcMain.handle(channel, (event, ...args) => fromScreen(event) ? handler(...args) ?? null : null);
     }
     app.on("activate", onActivate);
-    watchFile(envPath, { interval: 2000 }, readAgain);
+    watchEnv();
+    watchFile(launcher, { interval: 2000 }, readAgain);
     windowsShortcut();
     // macOS asks about notifications as the first one is shown: once, now, rather than at the first approval.
     if (process.platform === "darwin" && !state.read().notificationsAsked && Notification.isSupported()) {
@@ -463,17 +514,22 @@ export function createDesktop(host) {
     starting = null;
     clearTimeout(crashTimer);
     clearTimeout(retryTimer);
+    clearTimeout(signInTimer);
     watcher?.close();
     watcher = null;
     clearNotifications();
     talk?.dispose();
     talk = null;
-    unwatchFile(envPath, readAgain);
+    if (envPath) unwatchFile(envPath, readAgain);
+    envPath = null;
+    unwatchFile(launcher, readAgain);
     app.off("activate", onActivate);
     for (const channel of Object.keys(handlers)) ipcMain.removeHandler(channel);
     tray?.destroy();
     tray = null;
-    win.dispose();
+    hasTray = null;
+    menuShown = "";
+    win?.dispose();
     win = null;
   }
 
@@ -483,11 +539,18 @@ export function createDesktop(host) {
     open,
     refreshMenu,
     enabled: () => enabled,
-    /** `--reload`: after `perry update`, or Settings' Rotate key (`perry pet reload`), which is a new key to read first. */
-    reload: () => {
+    /** Whether its window shows the Perry at this address. */
+    serves: (base) => enabled && connection.mode !== "unpaired" && originOf(base) === originOf(connection.base),
+    /**
+     * `--reload`, after `perry update`: the page is loaded again, on the new build, a new key or not. With `newKey` (`perry pet reload`,
+     * which Settings' Rotate key runs) it is left alone while its session works, whether this or the watch of
+     * .env.local saw the key first.
+     */
+    reload: ({ newKey = false } = {}) => {
       if (!enabled) return;
       const next = resolveConnection({ repo, home });
-      if (changed(next)) use(next);
+      if (changed(next)) use(next, { reload: !newKey });
+      else if (newKey) void signInAgain();
       else if (win.window()) void load(currentRoute());
     },
     /** For the end-to-end check (artifacts/desktop-app): what the tray offers and what is up, as the owner would see them. */

@@ -8,7 +8,8 @@ process.on("disconnect", () => { decoder?.kill(); process.exit(1); });
 process.once("message", async ({ audio }) => {
   try {
     const samples = await new Promise((done, fail) => {
-      const ffmpeg = spawn(process.env.PERRY_FFMPEG ?? "ffmpeg", ["-v", "error", "-i", "pipe:0", "-t", "601", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+      // Read through ffmpeg's cache, reading ahead as far as it takes: a phone's m4a keeps its index at the end.
+      const ffmpeg = spawn(process.env.PERRY_FFMPEG ?? "ffmpeg", ["-v", "error", "-read_ahead_limit", "-1", "-i", "cache:pipe:0", "-t", "601", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1"], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
       decoder = ffmpeg;
       const chunks = [];
       let size = 0;
@@ -27,6 +28,7 @@ process.once("message", async ({ audio }) => {
       });
       ffmpeg.stdin.end(Buffer.from(audio, "base64"));
     });
+    process.send?.({ seconds: samples.length / 16000 });
     const { env } = await import("@huggingface/transformers");
     env.allowRemoteModels = false;
     const { transcribe } = await import("../pet/whisper.js");

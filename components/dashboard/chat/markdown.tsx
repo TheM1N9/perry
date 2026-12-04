@@ -99,7 +99,7 @@ function filePath(href: string): string | null {
   // A scheme has two letters or more; one letter and a colon is a Windows drive.
   else if (/^[a-zA-Z][\w+.-]+:/.test(href) || href.startsWith("#") || href.startsWith("//")) return null;
   else if (href.startsWith("/") && PAGES.has(href.slice(1).split(/[/?#]/)[0]!)) return null;
-  try { href = decodeURI(href); } catch {}
+  try { href = decodeURI(href); } catch { /* a malformed escape: keep the link as written */ }
   return href.replace(/#L?\d+(?:-L?\d+)?$/, "").replace(/:\d+(?::\d+)?$/, "") || null;
 }
 

@@ -1,0 +1,55 @@
+/**
+ * What a Perry push notification carries, and where tapping it goes.
+ *
+ * The server's half is convex/notify.ts: `data` as below, and an approval's
+ * `categoryId` is APPROVAL_CATEGORY, whose buttons answer with the action ids
+ * APPROVE and DENY. The category id has no "-" or ":", which expo-notifications
+ * does not allow in one.
+ */
+import type { Href } from "expo-router";
+
+export const APPROVAL_CATEGORY = "perry_approval";
+export const APPROVE = "approve";
+export const DENY = "deny";
+
+const KINDS = ["approval", "question", "reply", "todo", "meeting"] as const;
+
+export type Payload = {
+  kind: (typeof KINDS)[number];
+  chatId?: string;
+  approvalId?: string;
+  questionId?: string;
+  todoId?: string;
+  meetingId?: string;
+};
+
+/** The `data` of a notification, or null for one that is not Perry's. */
+export function payloadOf(data: unknown): Payload | null {
+  if (!data || typeof data !== "object") return null;
+  const raw = data as Record<string, unknown>;
+  const kind = KINDS.find((known) => known === raw.kind);
+  if (!kind) return null;
+  const payload: Payload = { kind };
+  for (const name of ["chatId", "approvalId", "questionId", "todoId", "meetingId"] as const) {
+    // Ids go into a route: nothing that could name another one.
+    const value = raw[name];
+    if (typeof value === "string" && /^[\w-]{1,100}$/.test(value)) payload[name] = value;
+  }
+  return payload;
+}
+
+/** The screen for a notification. `/chat/<id>` is the chats tab's own route. */
+export function hrefFor({ kind, chatId, approvalId, questionId, todoId, meetingId }: Payload): Href {
+  switch (kind) {
+    case "approval":
+      return { pathname: "/needs-you", params: { approval: approvalId ?? "" } };
+    case "question":
+      return { pathname: "/needs-you", params: { question: questionId ?? "", chat: chatId ?? "" } };
+    case "todo":
+      return { pathname: "/needs-you", params: { todo: todoId ?? "" } };
+    case "reply":
+      return (chatId ? `/chat/${chatId}` : "/") as Href;
+    case "meeting":
+      return { pathname: "/dashboard", params: { meeting: meetingId ?? "" } };
+  }
+}

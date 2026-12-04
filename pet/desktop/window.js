@@ -31,7 +31,8 @@ const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
 export function fitBounds(saved, areas, primary) {
   const valid = saved && ["x", "y", "width", "height"].every((side) => Number.isFinite(saved[side]));
   const home = valid ? areas.find((area) => {
-    const across = Math.min(saved.x + saved.width, area.x + area.width) - Math.max(saved.x, area.x);
+    // The width it will have there: a wider one is shrunk to the screen, keeping its left edge.
+    const across = Math.min(saved.x + Math.min(saved.width, area.width), area.x + area.width) - Math.max(saved.x, area.x);
     return across >= 100 && saved.y >= area.y - 8 && saved.y <= area.y + area.height - 40;
   }) : null;
   const area = home ?? primary;
@@ -70,7 +71,12 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
     const window = live();
     if (!window || window.isMinimized()) return;
     const maximized = window.isMaximized();
-    state.save({ bounds: maximized || window.isFullScreen() ? window.getNormalBounds() : window.getBounds(), maximized });
+    try {
+      state.save({ bounds: maximized || window.isFullScreen() ? window.getNormalBounds() : window.getBounds(), maximized });
+    } catch (error) {
+      // A full or read-only disk must not stop the app, or the rest of dispose().
+      onError("Could not save where the window was", error);
+    }
   };
   const saveLater = () => {
     clearTimeout(saveTimer);

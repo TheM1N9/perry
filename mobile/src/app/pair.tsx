@@ -1,0 +1,149 @@
+import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
+import { useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Linking, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { parsePairLink, pairPayload, plainCode, shownCode, type PairPayload } from "~/perry/pairing";
+import { PairError, usePerry } from "~/perry/provider";
+import { serverUrl, unencrypted, UNENCRYPTED_WARNING } from "~/perry/server";
+import { radius, space, useColors } from "~/theme";
+import { Button, Field, Notice, Screen, Text } from "~/ui";
+
+const HEADINGS = { offline: "Can't connect", restarting: "Perry is restarting", unauthorized: "Wrong Perry", outdated: "Update needed", code: "That code didn't work" };
+const CODE_LENGTH = 8;
+
+/**
+ * Pairing: scan the QR code from Perry's Settings → Devices, open its link, or
+ * type the code and Perry's address. Each way ends in the same pair().
+ */
+export default function Pair() {
+  const { pair, notice } = usePerry();
+  const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams();
+  const [scanning, setScanning] = useState(false);
+  const [code, setCode] = useState("");
+  const [address, setAddress] = useState(notice?.url ?? "");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<PairError | null>(null);
+  const last = useRef<PairPayload | null>(null);
+  const url = serverUrl(address);
+
+  const start = useCallback(async (payload: PairPayload | Error) => {
+    setScanning(false);
+    if (payload instanceof Error) return setProblem(new PairError(payload.message, "code"));
+    last.current = payload;
+    setBusy(true);
+    setProblem(null);
+    try {
+      await pair(payload);
+    } catch (error) {
+      setProblem(error instanceof PairError ? error : new PairError(error instanceof Error ? error.message : String(error), "offline"));
+      setBusy(false);
+    }
+  }, [pair]);
+
+  // perry://pair?… opened from the camera app or another app lands here with its fields as parameters.
+  const linked = useRef(false);
+  useEffect(() => {
+    if (linked.current || params.c === undefined) return;
+    linked.current = true;
+    void start(pairPayload(params));
+  }, [params, start]);
+
+  /** The scanner's handler; a pasted link takes the same way. */
+  const scanned = useCallback((data: string) => {
+    const payload = parsePairLink(data);
+    void start(payload ?? new Error("That QR code isn't a Perry pairing code. Scan the one in Perry's Settings → Devices."));
+  }, [start]);
+
+  const typed = (text: string) => {
+    if (/^perry:\/\//i.test(text.trim())) return scanned(text);
+    setCode(shownCode(text));
+  };
+
+  const submit = () => {
+    if (!url || plainCode(code).length !== CODE_LENGTH || busy) return;
+    void start({ code, urls: [url] });
+  };
+
+  if (problem?.status === "outdated") {
+    return (
+      <Frame insets={insets}>
+        <View style={{ gap: space[2] }}>
+          <Text variant="title">{problem.update === "app" ? "Update the app" : "Update Perry"}</Text>
+          <Text>{problem.message}</Text>
+          {problem.update === "app" ? null : <Text variant="muted">In a terminal on your computer, run <Text variant="mono">perry update</Text>. When Perry is back, try again.</Text>}
+        </View>
+        <Button label={busy ? "Checking…" : "Try again"} busy={busy} onPress={() => { if (last.current) void start(last.current); else setProblem(null); }} />
+        <Button variant="secondary" label="Back" onPress={() => setProblem(null)} />
+      </Frame>
+    );
+  }
+
+  return (
+    <Frame insets={insets}>
+      <View style={{ gap: space[2] }}>
+        <Text variant="title">Pair with Perry</Text>
+        <Text variant="muted">On your computer, open Perry's Settings → Devices and make a pairing code. Then scan it here, or type it with Perry's address.</Text>
+      </View>
+      {notice ? <Notice message={notice.message} /> : null}
+      {problem ? <Notice message={`${HEADINGS[problem.status]}. ${problem.message}`} /> : null}
+      {scanning ? <Scanner onScanned={scanned} onCancel={() => setScanning(false)} /> : (
+        <Button label={busy ? "Pairing…" : "Scan the QR code"} busy={busy} onPress={() => { setProblem(null); setScanning(true); }} />
+      )}
+      <View style={{ gap: space[4] }}>
+        <Text variant="heading">Or type it</Text>
+        <Field label="Pairing code" value={code} onChangeText={typed} placeholder="XXXX-XXXX" autoCapitalize="characters" returnKeyType="next" maxLength={200} />
+        <Field label="Perry's address" value={address} onChangeText={setAddress} placeholder="https://my-computer.tailnet.ts.net" keyboardType="url" textContentType="URL" returnKeyType="go" onSubmitEditing={submit} />
+      </View>
+      {url && unencrypted(url) ? <Notice message={UNENCRYPTED_WARNING} /> : null}
+      <Button variant="secondary" label={busy ? "Pairing…" : "Pair"} busy={busy} disabled={!url || plainCode(code).length !== CODE_LENGTH} onPress={submit} />
+      <Text variant="muted">Codes work once, for 10 minutes. Perry gives this phone a key of its own, which you can remove in Settings → Devices.</Text>
+    </Frame>
+  );
+}
+
+function Frame({ insets, children }: { insets: { top: number; bottom: number; left: number; right: number }; children: ReactNode }) {
+  return (
+    <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }}>
+      <Screen banner={false}>{children}</Screen>
+    </View>
+  );
+}
+
+/** The camera, reading QR codes only, until one is read or it is cancelled. */
+function Scanner({ onScanned, onCancel }: { onScanned: (data: string) => void; onCancel: () => void }) {
+  const colors = useColors();
+  const [permission, request] = useCameraPermissions();
+  const done = useRef(false);
+  const read = useCallback(({ data }: BarcodeScanningResult) => {
+    // The camera reports the same code many times a second.
+    if (done.current) return;
+    done.current = true;
+    onScanned(data);
+  }, [onScanned]);
+
+  if (!permission) return null;
+  if (!permission.granted) {
+    return (
+      <Notice tone="quiet" message="Perry needs the camera to scan the pairing code. You can type the code instead.">
+        {permission.canAskAgain
+          ? <Button label="Allow the camera" onPress={() => void request()} />
+          : <Button label="Open Settings" onPress={() => void Linking.openSettings()} />}
+        <Button variant="secondary" label="Cancel" onPress={onCancel} />
+      </Notice>
+    );
+  }
+  return (
+    <View style={{ gap: space[2] }}>
+      <View style={[styles.camera, { borderColor: colors.border }]}>
+        <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={read} />
+      </View>
+      <Button variant="secondary" label="Cancel" onPress={onCancel} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  camera: { aspectRatio: 1, width: "100%", overflow: "hidden", borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth },
+});

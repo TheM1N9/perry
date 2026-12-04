@@ -235,7 +235,7 @@ async function main() {
   // The policy can change from the dashboard at any time, so the terminal is always ready to ask.
   const rl = createInterface({ input: process.stdin, output: process.stdout });
 
-  const client = new BackendClient(url);
+  const client = new BackendClient(url, { key: token });
   const machineHost = new MachineHost(client, token, workdir);
   await machineHost.start();
   process.on("exit", () => machineHost.stop());
@@ -1489,7 +1489,7 @@ function holdLock(token: string) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       writeFileSync(lock, String(process.pid), { flag: "wx" });
-      process.on("exit", () => { try { if (readFileSync(lock, "utf8") === String(process.pid)) unlinkSync(lock); } catch {} });
+      process.on("exit", () => { try { if (readFileSync(lock, "utf8") === String(process.pid)) unlinkSync(lock); } catch { /* already removed, or another runner's now */ } });
       return;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;

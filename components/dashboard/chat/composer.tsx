@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpIcon, BrainIcon, CpuIcon, MonitorIcon, PaperclipIcon, ShieldAlertIcon, ShieldCheckIcon, SlidersHorizontalIcon, SparklesIcon, SquareIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, BrainIcon, CpuIcon, MonitorIcon, PaperclipIcon, SlidersHorizontalIcon, SquareIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, enginesOf, modelKey, modelsOf, typingSkill, type Access, type ModelOption } from "@/convex/lib/commands";
 import { ENGINE_LABELS } from "@/convex/lib/engines";
@@ -13,6 +13,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { AttachmentList, PickedFiles, type Attachment } from "./attachments";
 import { PromptEditor, type PromptHandle } from "./prompt-editor";
+import { ACCESS_ICONS } from "../access-icons";
 import { CitationChips, type Citation } from "./citations";
 
 export const MAX_FILES = 10;
@@ -34,11 +35,11 @@ export function ComposerDraft({ ref, refreshSkills, storageKey, children }: {
   const [citations, setCitationState] = useState<Citation[]>([]);
   const setCitations = useCallback((items: Citation[]) => {
     setCitationState(items);
-    try { if (items.length) sessionStorage.setItem(`${storageKey}.citations`, JSON.stringify(items)); else sessionStorage.removeItem(`${storageKey}.citations`); } catch {}
+    try { if (items.length) sessionStorage.setItem(`${storageKey}.citations`, JSON.stringify(items)); else sessionStorage.removeItem(`${storageKey}.citations`); } catch { /* storage full or blocked: kept for this visit only */ }
   }, [storageKey]);
   const setDraft = useCallback((text: string) => {
     setDraftState(text);
-    try { if (text) sessionStorage.setItem(storageKey, text); else sessionStorage.removeItem(storageKey); } catch {}
+    try { if (text) sessionStorage.setItem(storageKey, text); else sessionStorage.removeItem(storageKey); } catch { /* storage full or blocked: kept for this visit only */ }
   }, [storageKey]);
   useEffect(() => {
     try { setDraftState(sessionStorage.getItem(storageKey) ?? ""); } catch { setDraftState(""); }
@@ -62,9 +63,6 @@ export type Suggestion = { key: string; label: string; hint: string; apply: () =
 
 /** How the composer names a thinking level: Codex's own ids, capitalised. */
 export const levelName = (level: string) => level === "xhigh" ? "Extra high" : `${level[0]?.toUpperCase() ?? ""}${level.slice(1)}`;
-
-/** Each access by its look: Ask shielded, Auto with the reviewer's sparkle, Full access as a warning. */
-export const ACCESS_ICONS: Record<Access, typeof ShieldCheckIcon> = { supervised: ShieldCheckIcon, auto: SparklesIcon, full: ShieldAlertIcon };
 
 type Pickers = {
   models: ModelOption[] | undefined;

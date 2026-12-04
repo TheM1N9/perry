@@ -1,0 +1,187 @@
+/**
+ * usePerry(): the paired server, this phone's key and the connection to it.
+ * Pairing trades a one-time code (scanned, opened as a link or typed) for a
+ * key of this phone's own (pairing.ts).
+ */
+import * as Network from "expo-network";
+import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AppState } from "react-native";
+import { BackendClient } from "@/client/backend";
+import { watchConnection, type Connection, type NetworkState } from "./connection";
+import { redeem, RedeemError, type PairPayload } from "./pairing";
+import { perryFetch, probeAddresses, type Gate } from "./server";
+import { clearStored, readStored, writeStored } from "./store";
+
+/** `url` is the address in use; `urls` all of the server's, in the order they are tried. */
+export type Server = { url: string; urls: string[]; key: string; serverId: string; name: string; deviceId?: string };
+type Session = { server: Server; client: BackendClient; gate: Gate };
+
+/** Why pair() did not pair, as a state the screen can show. `code`: the server turned the code down. */
+export class PairError extends Error {
+  constructor(message: string, readonly status: "offline" | "restarting" | "unauthorized" | "outdated" | "code", readonly update?: "perry" | "app") {
+    super(message);
+  }
+}
+
+type Perry = {
+  /** False until the stored server has been read. */
+  ready: boolean;
+  session: Session | null;
+  connection: Connection;
+  /** Why the app is back at pairing, and the address it had. */
+  notice: { message: string; url: string } | null;
+  pair: (payload: PairPayload) => Promise<void>;
+  unpair: () => Promise<void>;
+  /** Try again now instead of waiting out the backoff. */
+  retry: () => void;
+};
+
+const Context = createContext<Perry | null>(null);
+
+export function usePerry(): Perry {
+  const perry = use(Context);
+  if (!perry) throw new Error("Wrap the app in <PerryProvider>.");
+  return perry;
+}
+
+const REMOVED = "This phone was removed from Perry. To use it again, make a new code in Perry's Settings → Devices.";
+
+function parseServer(stored: string | null): Server | null {
+  if (!stored) return null;
+  try {
+    const value = JSON.parse(stored) as Partial<Server>;
+    // Before pairing by code, one address was kept.
+    const urls = Array.isArray(value.urls) ? value.urls.filter((url): url is string => typeof url === "string") : value.url ? [value.url] : [];
+    if (!urls.length || !value.key || !value.serverId) return null;
+    return { url: urls[0]!, urls, key: value.key, serverId: value.serverId, name: value.name ?? "", ...(value.deviceId ? { deviceId: value.deviceId } : {}) };
+  } catch {
+    return null; // A stored value this app cannot read: pair again.
+  }
+}
+
+/** Unknown counts as connected: only a network the phone reports as gone stops the probing. */
+const connectedOf = (state: Network.NetworkState) => state.isConnected !== false && state.type !== Network.NetworkStateType.NONE;
+
+export function PerryProvider({ children }: { children: ReactNode }) {
+  const [ready, setReady] = useState(false);
+  const [session, setSession] = useState<Session | null>(null);
+  const [connection, setConnection] = useState<Connection>({ status: "connecting" });
+  const [notice, setNotice] = useState<Perry["notice"]>(null);
+  const [active, setActive] = useState(AppState.currentState !== "background");
+  const [attempt, setAttempt] = useState(0);
+  const network = useRef<NetworkState>({ connected: true, changedAt: 0 });
+  /** Per server: when it was last seen working, and which addresses have answered before. */
+  const seen = useRef({ at: -Infinity });
+  const warm = useRef(new Set<string>());
+
+  /** Back to pairing: the key is forgotten, and why is shown there. */
+  const forget = useCallback(async (why: Perry["notice"]) => {
+    setNotice(why);
+    setSession(null);
+    seen.current = { at: -Infinity };
+    warm.current = new Set();
+    await clearStored();
+  }, []);
+
+  const open = useCallback((server: Server) => {
+    const gate: Gate = { calls: false, stream: false };
+    const refused = () => { void forget({ message: REMOVED, url: server.url }); };
+    setNotice(null);
+    setSession({ server, gate, client: new BackendClient(server.url, { fetch: perryFetch(server.key, gate, refused) }) });
+  }, [forget]);
+
+  useEffect(() => {
+    let mounted = true;
+    void readStored()
+      // A Keychain that cannot be read means pairing again, not a blank app.
+      .catch(() => null)
+      .then((stored) => {
+        if (!mounted) return;
+        // A key kept from before (iOS keeps Keychain items over a reinstall) is checked by the connection before anything shows it works (E9).
+        const server = parseServer(stored);
+        if (server) open(server);
+        setReady(true);
+      });
+    return () => { mounted = false; };
+  }, [open]);
+
+  // The client lives as long as its session.
+  useEffect(() => () => session?.client.close(), [session]);
+
+  // One change stream per app, closed while it is in the background; looked for again on the way back (E18).
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => setActive(state !== "background"));
+    return () => subscription.remove();
+  }, []);
+
+  // A changed network (Wi-Fi to cellular, Tailscale on or off) means looking for the server's addresses again (E4, E14).
+  useEffect(() => {
+    let mounted = true;
+    let last: string | null = null;
+    const apply = (state: Network.NetworkState, initial: boolean) => {
+      const connected = connectedOf(state);
+      const kind = `${connected}:${state.type ?? ""}`;
+      if (kind === last || !mounted) return;
+      const first = last === null;
+      last = kind;
+      const back = connected && !network.current.connected;
+      network.current = { connected, changedAt: initial && first ? 0 : Date.now() };
+      if (initial && first) return;
+      if (back) setConnection((current) => current.status === "offline" && current.cause === "phone" ? { status: "connecting" } : current);
+      setAttempt((count) => count + 1);
+    };
+    const subscription = Network.addNetworkStateListener((state) => apply(state, false));
+    void Network.getNetworkStateAsync().then((state) => apply(state, true), () => {});
+    return () => { mounted = false; subscription.remove(); };
+  }, []);
+
+  useEffect(() => {
+    if (!session || !active) return;
+    const controller = new AbortController();
+    const { server, client, gate } = session;
+    void watchConnection({
+      url: server.url, urls: server.urls, serverId: server.serverId, key: server.key, client, gate,
+      signal: controller.signal, network: () => network.current, seen: seen.current, warm: warm.current,
+      report: setConnection,
+      // Another address answers (the phone left the Wi-Fi): the same server over it, with a client of its own.
+      moved: (url) => { if (!controller.signal.aborted) open({ ...server, url }); },
+      refused: () => { void forget({ message: REMOVED, url: server.url }); },
+    });
+    return () => controller.abort();
+  }, [session, active, attempt, open, forget]);
+
+  const pair = useCallback(async (payload: PairPayload) => {
+    if (!network.current.connected) throw new PairError("This phone is offline. Connect to Wi-Fi or cellular data, then try again.", "offline");
+    // A new pairing starts from nothing known about the server.
+    warm.current = new Set();
+    seen.current = { at: -Infinity };
+    const probe = await probeAddresses(payload.urls, { serverId: payload.serverId, warm: warm.current });
+    switch (probe.kind) {
+      case "outdated": throw new PairError(probe.reason, "outdated", probe.update);
+      // The code is not sent to another server (E10).
+      case "other": throw new PairError(`A different Perry answers at ${probe.url}${payload.name ? `, not “${payload.name}”` : ""}. Make a new code on the computer you want to pair with.`, "unauthorized");
+      case "restarting": throw new PairError(`${probe.reason} Try again in a moment.`, "restarting");
+      case "blocked":
+      case "unreachable": throw new PairError(probe.reason, "offline");
+    }
+    let paired;
+    try {
+      paired = await redeem(probe.url, payload.code);
+    } catch (error) {
+      throw new PairError(error instanceof Error ? error.message : String(error), error instanceof RedeemError ? "code" : "offline");
+    }
+    const server: Server = {
+      url: probe.url, urls: payload.urls, key: paired.key, serverId: probe.version.serverId,
+      name: payload.name || probe.version.name, ...(paired.device ? { deviceId: paired.device } : {}),
+    };
+    await writeStored(JSON.stringify({ urls: server.urls, key: server.key, serverId: server.serverId, name: server.name, deviceId: server.deviceId }));
+    setConnection({ status: "connecting" });
+    open(server);
+  }, [open]);
+
+  const unpair = useCallback(() => forget(null), [forget]);
+  const retry = useCallback(() => { setConnection({ status: "connecting" }); setAttempt((count) => count + 1); }, []);
+
+  const value = useMemo(() => ({ ready, session, connection, notice, pair, unpair, retry }), [ready, session, connection, notice, pair, unpair, retry]);
+  return <Context value={value}>{children}</Context>;
+}

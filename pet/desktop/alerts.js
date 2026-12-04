@@ -78,6 +78,8 @@ export function alertTracker() {
         else if (before && ((before.unseen && !chat.unseen) || (chat.status === "running" && before.status !== "running"))) gone.push(id);
         chats.set(chat.id, { status: chat.status, lastMessageAt: chat.lastMessageAt, unseen: chat.unseen });
       }
+      // A chat deleted since: there is nothing left for its notification to open.
+      for (const id of known.chats?.keys() ?? []) if (!chats.has(id)) gone.push(`reply:${id}`);
       known.chats = chats;
     }
     return { fresh, gone };

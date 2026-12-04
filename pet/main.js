@@ -15,7 +15,8 @@
  * another computer which server and its key for him.
  *
  * Run again while running, it acts on the one already there: --quit quits it,
- * --reload reloads its page (after `perry update`), anything else shows it.
+ * --reload reloads its page (after `perry update`; with --new-key, after the
+ * dashboard key changed), anything else shows it.
  *
  * With --desktop (`perry desktop`) this is also the Perry desktop app
  * (pet/desktop): the dashboard in a window, a tray, notifications and
@@ -33,7 +34,7 @@ import { listener, settingsPage } from "./listen.js";
 import { noticeCalls } from "./notice-calls.js";
 import { meetingNotice } from "./meeting-notice.js";
 import { createDesktop } from "./desktop/index.js";
-import { desktopState } from "./desktop/server.js";
+import { checkoutOf, desktopState, reachable } from "./desktop/server.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..");
@@ -42,6 +43,8 @@ const ISSUE_URL = "https://github.com/TheM1N9/perry/issues/new";
 const STATE = join(HOME, "pet.json");
 const LOG_DIR = join(HOME, "logs");
 const ERROR_LOG = join(LOG_DIR, "pet.log");
+/** A talk asked for while he had no page to hear it is started only this soon after: not a microphone out of nowhere. */
+const VOICE_WAIT_MS = 15_000;
 
 function reportPetError(operation, error) {
   try {
@@ -97,7 +100,7 @@ body.armed #ring{transform:scale(1.2);background:var(--destructive);color:var(--
 /** The checkout's .env.local, where the dashboard key and any PERRY_PORT live. */
 function envFile() {
   const values = {};
-  const file = join(REPO, ".env.local");
+  const file = join(checkoutOf({ repo: REPO, home: HOME }), ".env.local");
   if (!existsSync(file)) return values;
   for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
     const eq = line.indexOf("=");
@@ -123,7 +126,7 @@ function connection() {
   if (!process.env.DASHBOARD_KEY && typeof server === "string" && typeof token === "string") return { base: server.replace(/\/+$/, ""), key: token, paired: true };
   // A computer paired by the desktop app and not as a pet: he uses its key.
   const device = desktopState(HOME).read();
-  if (!process.env.DASHBOARD_KEY && !env.DASHBOARD_KEY && typeof device.server === "string" && typeof device.key === "string") return { base: device.server, key: device.key, paired: true };
+  if (!process.env.DASHBOARD_KEY && !env.DASHBOARD_KEY && typeof device.server === "string" && typeof device.key === "string") return { base: device.server, key: device.key, paired: true, serverId: device.serverId };
   return {
     base: process.env.PERRY_URL ?? `http://127.0.0.1:${process.env.PERRY_PORT ?? env.PERRY_PORT ?? 7377}`,
     // The file first: Settings can rotate the key while he runs, and `perry pet reload` has him read it again.
@@ -131,7 +134,16 @@ function connection() {
     paired: false,
   };
 }
-let { base: BASE, key: KEY, paired: PAIRED } = connection();
+let { base: BASE, key: KEY, paired: PAIRED, serverId: SERVER_ID } = connection();
+
+/**
+ * Whether the key may be sent. The desktop app's is for the one Perry it paired
+ * with: another answering at that address is not given it. His own pairing and
+ * this computer's key are not tied to an id. "ok" | "down" | "other"
+ */
+const whoAnswers = async (signal) => SERVER_ID
+  ? reachable((url, options) => net.fetch(url, options), { mode: "paired", base: BASE, serverId: SERVER_ID }, signal)
+  : "ok";
 
 function saveState(patch) {
   try {
@@ -315,6 +327,7 @@ if (!app.requestSingleInstanceLock({ argv })) {
   let stopNoticing = null;
   let meetingPrompt = null;
   const callMeeting = async (path, args) => {
+    if (await whoAnswers() !== "ok") throw new Error("The Perry this computer paired with didn't answer.");
     const response = await net.fetch(`${BASE}/api/backend/call`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path, args: { ...args, key: KEY } }), signal: AbortSignal.timeout(30_000),
@@ -336,9 +349,23 @@ if (!app.requestSingleInstanceLock({ argv })) {
     }
     return meetings.start(ask);
   };
+  /** When a talk was asked for that no page of his heard yet (he was away), or 0; and the page that listens (pet:voice-ready). */
+  let talkAsked = 0;
+  let voicePage = null;
+  const forgetTalk = () => {
+    if (!talkAsked) return;
+    talkAsked = 0;
+    voice?.done();
+  };
   const voiceTo = (type) => {
-    // Talking to him brings him back if he was hidden, without taking the focus from what you are in.
-    if (type === "start" && !liveWindow()?.isVisible()) show();
+    // Let go, or cancelled, before he could hear: nothing is left to start.
+    if (type !== "start" && talkAsked) { talkAsked = 0; return; }
+    if (type === "start") {
+      // Talking to him brings him back if he was hidden, without taking the focus from what you are in.
+      if (!liveWindow()?.isVisible()) show();
+      // His window is still being made: said once its page listens.
+      if (!petPage() || petPage() !== voicePage) { talkAsked = Date.now(); return; }
+    }
     sendToPet("pet:voice", type);
   };
 
@@ -468,9 +495,12 @@ if (!app.requestSingleInstanceLock({ argv })) {
     const ask = ++loads;
     loadRequest?.abort();
     const request = loadRequest = new AbortController();
-    const up = await net.fetch(`${BASE}/pet`, { method: "HEAD", signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]) }).then((response) => response.ok, () => false);
+    const found = await whoAnswers(request.signal);
+    const up = found === "ok" && await net.fetch(`${BASE}/pet`, { method: "HEAD", signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]) }).then((response) => response.ok, () => false);
     if (loadRequest === request) loadRequest = null;
     if (quitting || ask !== loads) return;
+    // Another Perry there: a page of his still up with the key goes.
+    if (found === "other") dropWindow();
     if (!up) return loadLater(3000);
     clearTimeout(loadTimer);
     try {
@@ -489,7 +519,8 @@ if (!app.requestSingleInstanceLock({ argv })) {
    */
   const openDashboard = (path) => {
     const page = typeof path === "string" && path.startsWith("/") && !path.startsWith("//") ? path : "/";
-    if (desktop.enabled()) return desktop.open(page);
+    // Its window only for the Perry he is on (or with no key of his own): paired apart, the page is on his.
+    if (desktop.enabled() && (!KEY || desktop.serves(BASE))) return desktop.open(page);
     openExternal(PAIRED ? `${BASE}${page}` : `${BASE}${page}#key=${encodeURIComponent(KEY)}`);
   };
 
@@ -505,7 +536,14 @@ if (!app.requestSingleInstanceLock({ argv })) {
     else if (!window.isVisible()) { window.showInactive(); applyMouse(); }
     refreshMenu();
   };
-  const hide = () => { wanted = false; liveWindow()?.hide(); refreshMenu(); };
+  const hide = () => { wanted = false; forgetTalk(); liveWindow()?.hide(); refreshMenu(); };
+  const dropWindow = () => {
+    clearDrag();
+    const gone = win;
+    win = null;
+    solid = false;
+    gone?.destroy();
+  };
   /** Off, from the desktop app: his windows go, rather than staying loaded out of sight. */
   const sendHome = () => {
     wanted = false;
@@ -513,11 +551,8 @@ if (!app.requestSingleInstanceLock({ argv })) {
     ++loads;
     loadRequest?.abort();
     clearTimeout(loadTimer);
-    clearDrag();
-    const gone = win;
-    win = null;
-    solid = false;
-    gone?.destroy();
+    forgetTalk();
+    dropWindow();
     dismiss?.destroy();
     dismiss = null;
   };
@@ -601,7 +636,7 @@ if (!app.requestSingleInstanceLock({ argv })) {
     const now = connection();
     const changed = now.base !== BASE || now.key !== KEY;
     if (changed) meetings?.quit();
-    ({ base: BASE, key: KEY, paired: PAIRED } = now);
+    ({ base: BASE, key: KEY, paired: PAIRED, serverId: SERVER_ID } = now);
     return changed;
   };
 
@@ -610,6 +645,7 @@ if (!app.requestSingleInstanceLock({ argv })) {
     // For hold-to-talk: the same speech models, and the microphone chosen for him and for meetings.
     models: MODELS, microphone: () => readState().meetingMicrophone ?? "",
     connectionChanged: () => { if (reconnect()) void load(); },
+    otherPerry: () => { if (SERVER_ID) void load(); },
     pet: {
       isOn: () => wanted,
       setOn: (on) => {
@@ -633,10 +669,13 @@ if (!app.requestSingleInstanceLock({ argv })) {
     const changed = reconnect();
     if (args.includes("--reload") || changed) void load();
     if (args.includes("--desktop")) {
-      if (!desktop.enabled()) { tray?.destroy(); tray = null; }
-      return void desktop.enable({ hidden: args.includes("--hidden") }).catch(error => reportPetError("Could not start the desktop app", error));
+      // His own tray goes once the desktop app is up; one that could not start leaves him it.
+      return void desktop.enable({ hidden: args.includes("--hidden") }).then(
+        () => { tray?.destroy(); tray = null; },
+        (error) => { reportPetError("Could not start the desktop app", error); refreshMenu(); },
+      );
     }
-    if (args.includes("--reload")) desktop.reload();
+    if (args.includes("--reload")) desktop.reload({ newKey: args.includes("--new-key") });
     else show();
   });
 
@@ -768,6 +807,14 @@ if (!app.requestSingleInstanceLock({ argv })) {
       }
     });
     ipcMain.on("pet:voice-done", () => voice?.done());
+    ipcMain.on("pet:voice-ready", (event) => {
+      if (!ownPage(event)) return;
+      voicePage = event.sender;
+      if (!talkAsked) return;
+      if (Date.now() - talkAsked >= VOICE_WAIT_MS) return forgetTalk();
+      talkAsked = 0;
+      event.sender.send("pet:voice", "start");
+    });
     voice = hotkeys(voiceTo);
     const take = (accelerator) => {
       const result = voice.change(accelerator);

@@ -10,7 +10,9 @@ and clicks it the way a desktop would.
 Linux only. It needs `Xvfb`, `dbus-daemon`, `gdbus`, Python's `gi`, and the
 pet's packages (`pnpm install --dir pet --frozen-lockfile`). It never uses your
 display, session bus, `~/.perry` or `.env.local` (it refuses to run in a
-checkout that has one, and writes a throwaway one).
+checkout that has one, and writes a throwaway one). The installed app is
+`pet/` copied away from the checkout and started at the installer's entry, not
+a built package.
 
 ```bash
 pnpm build
@@ -30,22 +32,27 @@ screenshots of the window.
 
 ## How it could fail
 
-Each line is a check unless marked. 1 to 28 were written before the harness;
-hold-to-talk's, 29 to 40, alongside its checks.
+Each line is a check unless marked. 1 to 33 were written before the harness,
+34 to 45 came out of review, and hold-to-talk's, 46 to 57, were written
+alongside its checks.
 
 Signing in
 1. The window shows the locked screen, or a blank page, instead of the dashboard.
 2. The key stays in the address after signing in.
 3. The key appears in the app's output or in Perry's logs.
 4. The owner rotates the key and the app keeps the old one, or Settings' own
-   rotation reloads the page the owner is on.
+   rotation reloads the page the owner is on, including when the server's
+   `perry pet reload` arrives after the app already read the new key. The
+   other way round, `perry update`'s reload no longer loads the page.
 
 Tray
 5. An item is missing, or the Needs you count does not follow approvals as they come and go.
 6. Needs you opens the wrong page, or nothing when the window was closed.
 7. Pause or Resume does not reach Perry, or the label does not follow it (including a pause made elsewhere).
 8. Desktop pet on makes no pet window; off leaves one loaded.
-9. Open at login writes nothing, or leaves it behind when unticked.
+9. Open at login writes nothing, or leaves it behind when unticked. In an
+   AppImage it names the temporary mount instead of the file (`$APPIMAGE`), or
+   takes an `$APPIMAGE` inherited from another program.
 10. Quit leaves a process running.
 
 Notifications
@@ -66,35 +73,68 @@ Lifecycle
 23. With no tray (GNOME without AppIndicator) there is no way to the menu, or closing the window leaves an unreachable app.
 24. Opening and closing the window many times piles up listeners.
 
-A paired computer (the server's `devices:redeem` and `/api/version` are stood
-in for by a proxy here, as they are another change)
-25. No pairing screen; a wrong code says nothing.
-26. The device key is not saved, or the file can be read by others.
-27. A different Perry at the same address is sent the key.
-28. A removed device keeps its key instead of going back to pairing.
+Installed on Perry's computer (`pet/` away from any checkout)
+25. It cannot find the owner key, though `perry setup` wrote the `perry`
+    command naming the checkout; or it only finds it after a restart.
+26. A later change to the checkout's `.env.local` (a rotated key) is not read.
+27. It copies the owner key into Perry's folder or its own profile.
+
+A paired computer (the real `devices:redeem`, `/api/version` and device
+sessions; a pass-through on the laptop's address only records what is sent)
+28. No pairing screen; a wrong code says nothing.
+29. The device key is not saved, or the file can be read by others.
+30. It pairs as something other than a desktop, or the window gets the owner's
+    session or none instead of a device session.
+31. Pairing the same install again leaves two devices.
+32. A different Perry at the same address is sent the key or the session.
+33. A removed device keeps its key instead of going back to pairing.
+
+Raised in review (CodeRabbit on #421)
+34. A deleted chat's reply notification stays up.
+35. Closing and reopening the pairing screen lets a second pairing be sent.
+36. A start that failed half way leaves the app counted as on, so the next
+    `perry desktop` does nothing.
+37. A `perry start` still running when the connection changes writes over the
+    new one's screen.
+38. `perry update`'s reload keeps the old build when it is the first to see a
+    new key.
+39. One failed read, the stream still up, is never asked again; a stream that
+    ends right after its headers is asked again every second.
+40. A `%` in the program's path breaks the Linux login entry.
+41. `perry-box:80` is turned into Perry's own port.
+42. A saved window wider than the screen comes back off it; a save that fails
+    stops the app.
+43. The pet on a device key loads from, or stays up on, another Perry at that
+    address.
+44. The pet's links open in the app's window when the app is on another Perry.
+45. The hotkey that brings the pet back is not heard, or one he was sent home
+    from starts the microphone later.
 
 Hold-to-talk (`talk…` checks)
-29. The keys are not registered, or the tray does not say which they are.
-30. Holding them records nothing, the pill does not show or takes the focus,
+46. The keys are not registered, or the tray does not say which they are.
+47. Holding them records nothing, the pill does not show or takes the focus,
     its waveform does not move, or letting go does not send the words.
-31. What is said goes to a new chat although one is open, or to the wrong one.
-32. A tap sends something, or Esc does not cancel (with the keys still held).
-33. A second press while the last is on its way starts another recording or is
+48. What is said goes to a new chat although one is open, or to the wrong one.
+49. A tap sends something, or Esc does not cancel (with the keys still held).
+50. A second press while the last is on its way starts another recording or is
     silently dropped.
-34. With no hold (the tray, the pill's tick) there is no way to send.
-35. A refused, missing or silent microphone sends something, or says nothing
+51. With no hold (the tray, the pill's tick) there is no way to send.
+52. A refused, missing or silent microphone sends something, or says nothing
     that helps.
-36. Words are lost when Perry is not running as they are sent.
-37. Keys changed in Settings are not taken, or the old ones are kept as well.
-38. Keys another app holds leave no way to talk; on Wayland nothing says why
+53. Words are lost when Perry is not running as they are sent.
+54. Keys changed in Settings are not taken, or the old ones are kept as well.
+55. Keys another app holds leave no way to talk; on Wayland nothing says why
     there is no hotkey.
-39. Talking many times piles up windows or listeners; quitting mid-recording
+56. Talking many times piles up windows or listeners; quitting mid-recording
     leaves a process.
-40. A different Perry at a paired address is sent the key when talking (checked
+57. A different Perry at a paired address is sent the key when talking (checked
     in the pairing step).
 
-Not checked here: holding the keys on macOS and Windows, the macOS microphone
-prompt, a real Wayland session, a real microphone, how a real tray draws and is
-clicked (Xvfb has none), the macOS notification permission prompt, Windows
-toasts and their app id, opening at an actual login, macOS and Windows login
-items, and pairing across a real network.
+Not checked here: the paired app's five-minute check-in (only the one on
+connecting), letting go of the hotkey before the pet's page is there, the 15
+seconds after which a waiting talk is dropped, a device-key pet's meeting
+calls to another Perry, how a real tray draws and is clicked (Xvfb has none),
+holding the keys on macOS and Windows, the macOS microphone prompt, a real
+Wayland session, a real microphone, the macOS notification permission prompt,
+Windows toasts and their app id, opening at an actual login, macOS and Windows
+login items, a built installer or AppImage, and pairing across a real network.

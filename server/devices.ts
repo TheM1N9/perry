@@ -4,7 +4,7 @@ import type { Doc } from "../convex/_generated/dataModel";
 import { AuthenticationError } from "../convex/lib/auth";
 import { DEVICE_KEY_PREFIX, hashOf, PET_KEY_PREFIX } from "../convex/lib/devices";
 import { PATHS } from "../runner/home";
-import { backend } from "./index";
+import { backend } from "./live";
 import { DEVICE_SESSION_PREFIX, deviceOfSession } from "./session";
 
 /**
@@ -81,7 +81,7 @@ const DEVICE_DENIED: ReadonlySet<string> = new Set([
 ]);
 
 /** Functions that ask which device is calling: a device's calls name it, and no other. */
-const WHICH_DEVICE = (path: string) => PET_CALLS[path] === "which pet" || path === "devices:list" || path === "pet:openRequest";
+const WHICH_DEVICE = (path: string) => PET_CALLS[path] === "which pet" || path === "devices:list" || path === "pet:openRequest" || path.startsWith("push:");
 
 /** Refused: the server answers 403 with this as the reason. */
 export class Refused extends Error { override name = "Refused"; }

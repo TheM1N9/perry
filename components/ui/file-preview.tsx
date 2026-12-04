@@ -3,9 +3,8 @@
 import { FileIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { previewOf } from "@/convex/lib/library";
-import { Markdown } from "@/components/dashboard/chat/markdown";
+import { LazyMarkdown, loadMarkdown, MarkdownLoading } from "@/components/dashboard/chat/lazy-markdown";
 import { AudioPlayer, VideoPlayer } from "./media-player";
-import { Spinner } from "./spinner";
 
 const TEXT_LIMIT = 200_000;
 
@@ -15,6 +14,8 @@ export function FilePreview({ item }: { item: { name: string; url: string; previ
   useEffect(() => {
     setText(null); setFailed(false);
     if (item.preview !== "text" && item.preview !== "markdown") return;
+    // Fetched beside the file, so its text rarely waits for the renderer.
+    if (item.preview === "markdown") void loadMarkdown().catch(() => {});
     const controller = new AbortController();
     void fetch(item.url, { headers: { Range: `bytes=0-${TEXT_LIMIT - 1}` }, signal: controller.signal }).then(async response => {
       if (!response.ok || !response.body) throw new Error("File unavailable.");
@@ -50,9 +51,9 @@ export function FilePreview({ item }: { item: { name: string; url: string; previ
     case "markdown":
     case "text":
       if (failed) return none;
-      if (text === null) return <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><Spinner />Loading…</p>;
+      if (text === null) return <MarkdownLoading />;
       return item.preview === "markdown"
-        ? <article className="max-h-[70vh] overflow-auto rounded-xl bg-muted/40 px-5 py-4" data-text-preview><Markdown text={text} /></article>
+        ? <article className="max-h-[70vh] overflow-auto rounded-xl bg-muted/40 px-5 py-4" data-text-preview><LazyMarkdown text={text} /></article>
         : <pre className="max-h-[70vh] overflow-auto rounded-xl bg-muted/40 px-5 py-4 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]" data-text-preview>{text}</pre>;
     default: return none;
   }

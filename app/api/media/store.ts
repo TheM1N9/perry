@@ -1,4 +1,4 @@
-import { syncEngine } from "@/server/index";
+import { syncEngine } from "@/server/live";
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { Readable } from "node:stream";
@@ -34,7 +34,7 @@ export function dashboardKey(request: NextRequest): string | null {
 
 /** Call a public backend function, as the browser would, in this same process; a paired device, with its own key or session, too (server/devices.ts). */
 export async function query<T>(path: string, args: Record<string, unknown>): Promise<T> {
-  const { backend } = await import("@/server/index");
+  const { backend } = await import("@/server/live");
   const { asDevice } = await import("@/server/devices");
   return (await backend().runQuery(path, await asDevice(path, args))).value as T;
 }

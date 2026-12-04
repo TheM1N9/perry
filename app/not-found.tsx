@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { PlatypusArt } from "@/components/dashboard/platypus";
+import { PlatypusArt } from "@/components/dashboard/platypus-art";
 import { Button } from "@/components/ui/button";
 
 export const metadata = { title: "Not found" };

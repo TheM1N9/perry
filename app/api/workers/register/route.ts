@@ -1,4 +1,4 @@
-import { backend } from "@/server/index";
+import { backend } from "@/server/live";
 import { workerRequest } from "@/server/worker-webhook";
 
 export async function POST(request: Request) {

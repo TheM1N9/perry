@@ -197,7 +197,7 @@ async function handleRpc(ctx: ActionCtx, request: Request): Promise<Response> {
   let message: RpcMessage | null = null;
   const bytes = await requestBytes(request, 2 * 1024 * 1024);
   try { message = JSON.parse(new TextDecoder().decode(bytes)) as RpcMessage; }
-  catch {}
+  catch { /* answered as a parse error below */ }
   const chat = request.headers.get("x-perry-chat") ?? undefined;
   const access = await ctx.runQuery(internal.codex.mcpAccess, { ...credentials, threads: message ? codexThreads(message) : [], ...(chat ? { chat } : {}) });
   if (!access) return json({ error: "No Codex turn is running for this runner." }, 401);

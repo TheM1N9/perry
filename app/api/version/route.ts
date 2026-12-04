@@ -2,7 +2,7 @@ import { hostname } from "node:os";
 import packageJson from "@/package.json";
 import { git } from "@/convex/lib/checkout";
 import { serverId } from "@/convex/lib/devices";
-import { backend } from "@/server/index";
+import { backend } from "@/server/live";
 
 /**
  * Which Perry this is, without a key (C5): what an app checks before it talks to a server at an address it was

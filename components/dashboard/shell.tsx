@@ -18,6 +18,7 @@ import { trackDashboardEvent } from "@/lib/analytics";
 
 /** How long a hidden tab waits before claiming a page the pet asked for, so a tab in view gets it first. */
 const HIDDEN_TAB_WAITS_MS = 400;
+const DESK_EVERY_MS = 30_000;
 
 /** While Perry's server can't be reached as the page opens (it is restarting, say), how often it is asked again. */
 const SESSION_RETRY_MS = 2000;
@@ -41,7 +42,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     // this browser's storage is moved to a session the same way, and removed.
     const fromLink = new URLSearchParams(window.location.hash.slice(1)).get("key");
     let stored: string | null = null;
-    try { stored = window.localStorage.getItem(KEY_STORAGE); } catch {}
+    try { stored = window.localStorage.getItem(KEY_STORAGE); } catch { /* storage blocked (a private window, site data off): no old key to move */ }
     const check = async () => {
       try {
         let ok = false;
@@ -55,7 +56,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           const result = ok ? "ok" : await startSession(stored);
           ok ||= result === "ok";
           // Kept only when the server could not say whether it is right; a wrong one is no use either.
-          if (result === "ok" || result === "wrong") { try { window.localStorage.removeItem(KEY_STORAGE); } catch {} }
+          if (result === "ok" || result === "wrong") { try { window.localStorage.removeItem(KEY_STORAGE); } catch { /* storage blocked: nothing was kept there to remove */ } }
         }
         if (!ok) ok = await sessionActive();
         if (!live) return;
@@ -105,6 +106,21 @@ function Unlocked({ children }: { children: ReactNode }) {
   useEffect(() => {
     void setTimezone({ key: dashboardKey, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => {});
   }, [dashboardKey, setTimezone]);
+
+  // That someone is here, so nothing is pushed to their phone meanwhile (convex/push.ts): said at their first
+  // move, then at most every half minute while they go on.
+  const active = useMutation(api.push.active);
+  useEffect(() => {
+    let said = 0;
+    const moved = () => {
+      if (document.visibilityState !== "visible" || Date.now() - said < DESK_EVERY_MS) return;
+      said = Date.now();
+      void active({ key: dashboardKey }).catch(() => {});
+    };
+    const events = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
+    for (const name of events) window.addEventListener(name, moved, { passive: true });
+    return () => { for (const name of events) window.removeEventListener(name, moved); };
+  }, [dashboardKey, active]);
 
   // Search and New chat, on the keys chosen in Settings (⌘K and ⌘⇧O unless changed; ⌘N belongs to the browser).
   const { shortcuts, mac } = useShortcuts();

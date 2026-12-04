@@ -1,0 +1,112 @@
+# Perry for iPhone and Android
+
+An Expo (React Native) app that talks to the Perry on your computer. It has its
+own lockfile, as `site/`, `pet/` and `film/` do, and uses only Expo SDK modules
+(and `react-native-webview`), so it runs in Expo Go during development.
+
+## Run it in Expo Go
+
+You need Expo Go from the App Store or Play Store (SDK 58), and the phone on
+the same network as this computer.
+
+```bash
+pnpm install                       # at the repository root: the backend's types
+pnpm --dir mobile install
+pnpm --dir mobile exec expo login  # an iPhone only opens projects of the account Expo Go is signed in to
+pnpm --dir mobile start            # scan the QR code with the iPhone camera
+```
+
+On Android, scan the code from inside Expo Go.
+
+### Pairing with Perry
+
+On the computer, open Perry's Settings → Devices and make a pairing code. On the
+phone, scan its QR code (in the app, or with the camera app, which opens the
+`perry://pair?…` link in the app), or type the code and Perry's address. The
+code works once, for 10 minutes, and is traded for a key of this phone's own,
+kept in the Keychain or Keystore. It needs a Perry with devices
+(`devices:redeem`) and `GET /api/version`; an older one gets "Update Perry".
+
+The QR code lists every address Perry has, in order: the `https://…ts.net` one
+(`tailscale serve`, see `perry remote`), the Tailscale IP, then the local
+network. The app takes the first that answers with the right server id, and
+looks again when the network changes or the app comes back to the foreground.
+A local-network address is `http://<computer's address>:7377`, which needs
+Perry to listen beyond this computer (`PERRY_HOST=0.0.0.0`) and is not
+encrypted: the app says so.
+
+The banner tells apart this phone being offline, the network being in the way
+(a Wi-Fi sign-in page, DNS), Tailscale being off on the phone, Perry restarting
+and Perry not being reachable. A phone removed in Settings → Devices goes back
+to pairing and says why. Unpairing forgets the key on the phone only; remove
+the phone in Settings → Devices too.
+
+## Needs you and notifications
+
+The Needs you tab answers approvals (allow once, decline, always allow) and
+questions, and adds and ticks off to-dos, through the dashboard's own calls.
+
+Push needs a phone paired with a key of its own (not the dashboard key) and a
+Perry with `push:register`. The app asks for permission only when you press
+"Turn on notifications" on Needs you or in Settings, registers on every
+connection, and unregisters when you unpair. Approve and Deny on a
+notification open the app, which sends the answer once Perry is connected.
+
+An approval notification uses the category `perry_approval` with the actions
+`approve` and `deny`, and `data` `{kind, chatId?, approvalId?, questionId?,
+todoId?, meetingId?}` (`src/push/payload.ts`, `convex/notify.ts`). An
+approval, question or to-do opens on Needs you; a reply opens `/chat/<id>`, the
+Chats tab's screen. `perry://approval/<id>` opens that approval.
+
+| Where the app runs | Push |
+|---|---|
+| Expo Go on Android | None: Expo removed it in SDK 53. The app says so. |
+| Expo Go on iPhone | The library allows it with a warning, given a project id. Not tried on a device. |
+| Development build, Android | Needs a project id and Firebase (FCM). |
+| Development build, iPhone | Needs a project id and a paid Apple Developer account. |
+
+Expo Go also cannot open `perry://` links; a development build can.
+
+For a push token:
+
+1. `pnpm --dir mobile dlx eas-cli init` once, signed in to Expo: it writes
+   `extra.eas.projectId` into `app.json`.
+2. Android: add the Firebase `google-services.json` as `android.googleServicesFile`
+   and give EAS the FCM service account key
+   ([Expo's guide](https://docs.expo.dev/push-notifications/fcm-credentials/)).
+3. iPhone with a paid account: EAS or Xcode creates the push key.
+
+**iPhone without a paid Apple account:** Xcode refuses to sign an app that asks
+for push. Before building, change `"expo-notifications"` in `app.json` to
+`["expo-notifications", { "enableRemoteNotifications": false }]`. The app then
+says in Settings that notifications are off and why; everything else works.
+
+## Checks
+
+```bash
+pnpm --dir mobile typecheck
+pnpm --dir mobile export    # bundles for iOS and Android
+```
+
+## What is where
+
+| Path | What is there |
+|---|---|
+| `src/app/` | The screens (Expo Router): pairing, then the four tabs |
+| `src/perry/` | `usePerry()`, pairing, finding the server's address, the connection, where the key is kept |
+| `src/chats/` | The Chats tab's parts: list pages, the outbox that sends each message once, uploads, voice notes, the composer and message rows |
+| `src/needs-you/` | Approvals, questions and to-dos |
+| `src/push/` | Registering for push, taps and notification buttons |
+| `src/ui/` | The shared building blocks |
+| `src/theme.ts` | Colours, fonts, radius and spacing from the dashboard |
+| `metro.config.js` | Lets the app import `../client`, `../lib`, `../convex/_generated` and `../convex/lib` |
+
+`src/perry/store.web.ts` keeps the key in `localStorage`, and
+`src/push/device.web.ts` stands in for the phone's notifications, so the app can
+be checked in a browser. The web target is not shipped. In a browser, photos in
+messages do not load: React Native Web's `Image` sends no `Authorization`
+header, which Perry's `/api/media` needs. iOS and Android send it.
+
+In a development or store build (not Expo Go), `app.json` allows plain HTTP on
+the local network: `NSAllowsLocalNetworking` on iOS, cleartext traffic on
+Android.

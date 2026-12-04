@@ -7,10 +7,15 @@
 
 import { call, reachable } from "./server.js";
 
+/** How often a paired app says it is still here. */
+const CHECK_IN_MS = 5 * 60_000;
+
 /** Bursts of changes (a reply streaming) become one refetch. */
 const SETTLE_MS = 400;
 /** The server sends a keep-alive every 15 seconds; silent this long, the stream is dead (a network that changed). */
 const STALL_MS = 45_000;
+/** A stream up this long (past a keep-alive) was a working one: only then do the reconnect delays start over. */
+const STEADY_MS = 20_000;
 const BACKOFF_MS = [1000, 2000, 5000, 10_000, 30_000];
 
 const WATCHED = {
@@ -37,6 +42,8 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
   /** Names of the queries still to run again. */
   const due = new Set();
   let closed = false;
+  /** Reads that failed in a row, for how long to wait before the next. */
+  let retries = 0;
 
   const say = (next) => {
     if (closed || next === status) return;
@@ -60,13 +67,29 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
       const reads = results.get(name)?.reads;
       if (!tables || !reads || reads.some((table) => tables.includes(table))) due.add(name);
     }
+    // Removing this device writes only the device tables, which no query here reads: one is asked again, to hear the 401.
+    if (connection.mode === "paired" && tables?.includes("petDevices")) due.add("pause");
     if (due.size) schedule();
   };
 
   const ask = async (path, args) => (await call(fetch, connection, path, args, lifetime.signal));
 
+  /**
+   * A paired computer says it is here, for Settings → Devices (the server writes it at most every few minutes).
+   * On a timer of its own, as a quiet Perry sends only keep-alives; and only while connected, so a Perry that
+   * stopped answering, or another at its address, is not sent the key.
+   */
+  const checkIn = () => {
+    if (closed || connection.mode !== "paired" || status !== "connected") return;
+    void ask("devices:checkIn", { platform: process.platform }).catch((error) => {
+      if (!closed && !refused(error) && error?.status && error.status !== 429) onError("Could not check in with Perry", error);
+    });
+  };
+  const checkInTimer = connection.mode === "paired" ? setInterval(checkIn, CHECK_IN_MS) : null;
+
   async function refresh() {
-    if (closed || running) return;
+    // Not while the stream is down: connecting again reads everything, once it is known who answers.
+    if (closed || running || status !== "connected") return;
     running = true;
     const names = [...due];
     due.clear();
@@ -85,6 +108,7 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
         }
       }
       if (closed) return;
+      retries = 0;
       onData({
         approvals: value("approvals"),
         approvalCount: value("approvalCount"),
@@ -98,12 +122,13 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
       });
     } catch (error) {
       if (closed || refused(error)) return;
+      // Asked again, with whatever changed meanwhile: when a busy server says, else a little later each time.
+      // The stream can stay up through a failed read, and nothing else would ask.
       for (const name of names) due.add(name);
-      // Busy: when it says. Unreachable: the stream's reconnect asks for everything again.
       if (error?.status === 429) wait = (error.retryAfter ?? 5) * 1000;
       else {
-        due.clear();
-        if (error?.status) onError("Could not read from Perry", error);
+        if (error?.status && retries === 0) onError("Could not read from Perry", error);
+        wait = BACKOFF_MS[Math.min(retries++, BACKOFF_MS.length - 1)];
       }
     } finally {
       running = false;
@@ -123,6 +148,7 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
     while (!closed) {
       const attempt = new AbortController();
       let stall = null;
+      let since = null;
       const alive = () => { clearTimeout(stall); stall = setTimeout(() => attempt.abort(), STALL_MS); };
       try {
         const state = await reachable(fetch, connection, lifetime.signal);
@@ -139,9 +165,13 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
             error.status = response.status;
             throw error;
           }
-          failures = 0;
+          since = Date.now();
           say("connected");
-          // What changed while not listening is unknown, so everything is read again.
+          checkIn();
+          // What changed while not listening is unknown, so everything is read again, now rather than at a retry.
+          clearTimeout(timer);
+          timer = null;
+          retries = 0;
           invalidate(null);
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
@@ -174,6 +204,8 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
         clearTimeout(stall);
       }
       if (closed) break;
+      // Headers alone do not count: a stream that ends right after them is waited on longer each time.
+      if (since !== null && Date.now() - since >= STEADY_MS) failures = 0;
       const base = BACKOFF_MS[Math.min(failures++, BACKOFF_MS.length - 1)];
       await pause(base * (0.8 + Math.random() * 0.4));
     }
@@ -183,6 +215,7 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
   return {
     close() {
       closed = true;
+      clearInterval(checkInTimer);
       clearTimeout(timer);
       timer = null;
       due.clear();

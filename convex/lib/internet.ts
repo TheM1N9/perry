@@ -101,7 +101,7 @@ export function diagnostics(connectedConfigured = false, browserAvailable?: bool
       lastProbeAt: probe?.checkedAt ?? null, lastSuccessAt: probe?.lastSuccessAt ?? null, failure: probe?.failure ?? null };
   });
 }
-function disabled(backend: string) { return (process.env.PERRY_INTERNET_DISABLED ?? "").split(",").map((s) => s.trim()).includes(backend); }
+function disabled(backend: string) { return (process.env.PERRY_INTERNET_DISABLED ?? "").split(",").map((s: string) => s.trim()).includes(backend); }
 export function platformOf(raw: string): Platform {
   const host = new URL(raw).hostname.toLowerCase().replace(/^www\./, "");
   if (["github.com", "api.github.com", "raw.githubusercontent.com"].includes(host)) return "github";
