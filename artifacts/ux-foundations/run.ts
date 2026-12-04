@@ -182,7 +182,8 @@ try {
     return { x: r.left + x, y: r.top + y, origin: getComputedStyle(el).transformOrigin }; })()`);
   /** The animations running on a popup, and whether each is a CSS transition (which reverses when interrupted) or a keyframe animation (which doesn't). */
   const animationsOf = (selector: string) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null;
-    return el.getAnimations().map((a) => ({ kind: a.constructor.name, property: a.transitionProperty ?? a.animationName, easing: a.effect.getTiming().easing, duration: a.effect.getTiming().duration })); })()`);
+    return el.getAnimations().map((a) => { const t = a.effect.getTiming(); const k = a.effect.getKeyframes()[0];
+      return { kind: a.constructor.name, property: a.transitionProperty ?? a.animationName, easing: t.easing !== "linear" ? t.easing : (k && k.easing) || t.easing, duration: t.duration }; }); })()`);
 
   // -- Motion: transform-origin, interruptibility, enter and exit curves --------------------------------------------
   await media("light");
@@ -266,6 +267,9 @@ try {
   const toastAfterMs = Date.now() - clickedAt;
   await until(() => evaluate(`document.querySelector("[data-gallery-part=archived]").innerText.startsWith("1 archived")`), "the archive to land", 5);
   await shot("gallery-undo-toast-light");
+  const toastTiming = await evaluate(`(() => { const t = getComputedStyle(document.querySelector("[data-sonner-toast]")); return { duration: t.transitionDuration, easing: t.transitionTimingFunction }; })()`);
+  check("toasts move on the 200 ms drawer token, not sonner's 400 ms", toastTiming.duration.split(",").every((d: string) => d.trim() === "0.2s")
+    && toastTiming.easing.includes("cubic-bezier(0.32, 0.72, 0, 1)"), toastTiming);
   await click("[data-sonner-toast] [data-button][data-action]");
   await until(async () => (await toastText()).some((t: string) => t.includes("Undone")), "Undone", 5);
   const countAfterUndo = await evaluate(`document.querySelector("[data-gallery-part=archived]").innerText`);

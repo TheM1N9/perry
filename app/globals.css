@@ -380,10 +380,6 @@ html:is([data-desktop="windows"], [data-desktop="linux"]) [data-sonner-toaster] 
   .popup-motion[data-align-trigger=true] {
     transition: none;
   }
-  .toaster [data-sonner-toast] {
-    transition-duration: var(--transition-duration-base);
-    transition-timing-function: var(--ease-drawer);
-  }
   /* Content standing in for content that is loading: a slow breath, not a flash. */
   [data-slot="skeleton"] {
     animation: skeleton-breathe 2s var(--ease-in-out) infinite;
@@ -393,11 +389,20 @@ html:is([data-desktop="windows"], [data-desktop="linux"]) [data-sonner-toaster] 
   50% { opacity: 0.55; }
 }
 
+/* Toasts arrive and settle in 200 ms instead of sonner's 400. Outside any layer: sonner injects its own styles
+   unlayered at runtime, which would beat a layered rule whatever its specificity. Its swipe and removal rules are
+   more specific (or come later), so they still apply. */
+.toaster [data-sonner-toast] {
+  transition-duration: var(--transition-duration-base);
+  transition-timing-function: var(--ease-drawer);
+}
+
 /*
  * Reduced motion: nothing moves, but the page still answers. Fades and colour changes stay (they carry meaning, and
  * don't move anything), while anything that slides, grows, spins up or resizes happens at once. Keyframe
  * animations stop, except a spinner (`animate-spin`) or anything marked data-motion="essential", which say that
- * work is still going on, and the scroll-driven fades at a list's edges (`scroll-fade`), which only follow the scroll. The motion library follows the same setting (MotionConfig in app/providers.tsx).
+ * work is still going on, and the scroll-driven fades at a list's edges (`scroll-fade`), which only follow the
+ * scroll. The motion library follows the same setting (MotionConfig in app/providers.tsx).
  */
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after {
