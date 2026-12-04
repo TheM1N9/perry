@@ -1,0 +1,319 @@
+{
+  "label": "after",
+  "runtime": "bun 1.4.5",
+  "at": "2026-12-04T11:02:06.969Z",
+  "results": {
+    "1": {
+      "chats": 1,
+      "perCall": {
+        "listChatsPage (first 30)": {
+          "n": 2000,
+          "p50Ms": 0.467,
+          "p99Ms": 1.215,
+          "cpuMsPerCall": 0.6,
+          "statementsPerCall": 10,
+          "rowsPerCall": 75,
+          "bytesPerCall": 622
+        },
+        "listChatsPage (next 30)": {
+          "n": 2000,
+          "p50Ms": 0.216,
+          "p99Ms": 0.467,
+          "cpuMsPerCall": 0.283,
+          "statementsPerCall": 9,
+          "rowsPerCall": 74,
+          "bytesPerCall": 171
+        },
+        "getChat (long chat)": {
+          "n": 2000,
+          "p50Ms": 0.352,
+          "p99Ms": 0.611,
+          "cpuMsPerCall": 0.407,
+          "statementsPerCall": 8,
+          "rowsPerCall": 6,
+          "bytesPerCall": 166
+        },
+        "getChatMessages (long chat, newest 50)": {
+          "n": 45,
+          "p50Ms": 29.676,
+          "p99Ms": 52.517,
+          "cpuMsPerCall": 33.261,
+          "statementsPerCall": 122,
+          "rowsPerCall": 386,
+          "bytesPerCall": 45478
+        },
+        "getChatMessages (long chat, older 50)": {
+          "n": 50,
+          "p50Ms": 28.031,
+          "p99Ms": 54.515,
+          "cpuMsPerCall": 31.153,
+          "statementsPerCall": 122,
+          "rowsPerCall": 386,
+          "bytesPerCall": 45466
+        },
+        "approvals:pending (50)": {
+          "n": 2000,
+          "p50Ms": 0.118,
+          "p99Ms": 0.195,
+          "cpuMsPerCall": 0.148,
+          "statementsPerCall": 2,
+          "rowsPerCall": 51,
+          "bytesPerCall": 34
+        },
+        "approvals:pendingCount": {
+          "n": 2000,
+          "p50Ms": 0.098,
+          "p99Ms": 0.182,
+          "cpuMsPerCall": 0.116,
+          "statementsPerCall": 2,
+          "rowsPerCall": 51,
+          "bytesPerCall": 33
+        },
+        "questions:pending": {
+          "n": 2000,
+          "p50Ms": 0.057,
+          "p99Ms": 0.122,
+          "cpuMsPerCall": 0.065,
+          "statementsPerCall": 3,
+          "rowsPerCall": 2,
+          "bytesPerCall": 54
+        },
+        "questions:pendingCount": {
+          "n": 2000,
+          "p50Ms": 0.046,
+          "p99Ms": 0.113,
+          "cpuMsPerCall": 0.053,
+          "statementsPerCall": 2,
+          "rowsPerCall": 1,
+          "bytesPerCall": 34
+        },
+        "devices:checkIn": {
+          "n": 2000,
+          "p50Ms": 0.066,
+          "p99Ms": 0.138,
+          "cpuMsPerCall": 0.077,
+          "statementsPerCall": 5,
+          "rowsPerCall": 4,
+          "bytesPerCall": 89
+        },
+        "push:register": {
+          "n": 2000,
+          "p50Ms": 0.091,
+          "p99Ms": 0.168,
+          "cpuMsPerCall": 0.105,
+          "statementsPerCall": 7,
+          "rowsPerCall": 6,
+          "bytesPerCall": 149
+        }
+      }
+    },
+    "100": {
+      "chats": 100,
+      "perCall": {
+        "listChatsPage (first 30)": {
+          "n": 2000,
+          "p50Ms": 0.641,
+          "p99Ms": 1.346,
+          "cpuMsPerCall": 0.713,
+          "statementsPerCall": 12,
+          "rowsPerCall": 193,
+          "bytesPerCall": 7006
+        },
+        "listChatsPage (next 30)": {
+          "n": 1849,
+          "p50Ms": 0.683,
+          "p99Ms": 2.134,
+          "cpuMsPerCall": 0.836,
+          "statementsPerCall": 20,
+          "rowsPerCall": 201,
+          "bytesPerCall": 6929
+        },
+        "getChat (long chat)": {
+          "n": 2000,
+          "p50Ms": 0.355,
+          "p99Ms": 0.804,
+          "cpuMsPerCall": 0.403,
+          "statementsPerCall": 8,
+          "rowsPerCall": 6,
+          "bytesPerCall": 166
+        },
+        "getChatMessages (long chat, newest 50)": {
+          "n": 29,
+          "p50Ms": 46.905,
+          "p99Ms": 104.39,
+          "cpuMsPerCall": 45.173,
+          "statementsPerCall": 122,
+          "rowsPerCall": 386,
+          "bytesPerCall": 45468
+        },
+        "getChatMessages (long chat, older 50)": {
+          "n": 39,
+          "p50Ms": 39.446,
+          "p99Ms": 58.641,
+          "cpuMsPerCall": 37.133,
+          "statementsPerCall": 122,
+          "rowsPerCall": 386,
+          "bytesPerCall": 45462
+        },
+        "approvals:pending (50)": {
+          "n": 2000,
+          "p50Ms": 0.124,
+          "p99Ms": 0.227,
+          "cpuMsPerCall": 0.138,
+          "statementsPerCall": 2,
+          "rowsPerCall": 51,
+          "bytesPerCall": 34
+        },
+        "approvals:pendingCount": {
+          "n": 2000,
+          "p50Ms": 0.106,
+          "p99Ms": 0.243,
+          "cpuMsPerCall": 0.138,
+          "statementsPerCall": 2,
+          "rowsPerCall": 51,
+          "bytesPerCall": 33
+        },
+        "questions:pending": {
+          "n": 2000,
+          "p50Ms": 0.06,
+          "p99Ms": 0.142,
+          "cpuMsPerCall": 0.073,
+          "statementsPerCall": 3,
+          "rowsPerCall": 2,
+          "bytesPerCall": 54
+        },
+        "questions:pendingCount": {
+          "n": 2000,
+          "p50Ms": 0.05,
+          "p99Ms": 0.125,
+          "cpuMsPerCall": 0.058,
+          "statementsPerCall": 2,
+          "rowsPerCall": 1,
+          "bytesPerCall": 34
+        },
+        "devices:checkIn": {
+          "n": 2000,
+          "p50Ms": 0.073,
+          "p99Ms": 0.175,
+          "cpuMsPerCall": 0.09,
+          "statementsPerCall": 5,
+          "rowsPerCall": 4,
+          "bytesPerCall": 89
+        },
+        "push:register": {
+          "n": 2000,
+          "p50Ms": 0.11,
+          "p99Ms": 0.342,
+          "cpuMsPerCall": 0.161,
+          "statementsPerCall": 7,
+          "rowsPerCall": 6,
+          "bytesPerCall": 149
+        }
+      }
+    },
+    "5000": {
+      "chats": 5000,
+      "perCall": {
+        "listChatsPage (first 30)": {
+          "n": 146,
+          "p50Ms": 9.549,
+          "p99Ms": 18.095,
+          "cpuMsPerCall": 10.476,
+          "statementsPerCall": 24,
+          "rowsPerCall": 6085,
+          "bytesPerCall": 6886
+        },
+        "listChatsPage (next 30)": {
+          "n": 149,
+          "p50Ms": 8.987,
+          "p99Ms": 31.282,
+          "cpuMsPerCall": 10.132,
+          "statementsPerCall": 9,
+          "rowsPerCall": 6072,
+          "bytesPerCall": 7001
+        },
+        "getChat (long chat)": {
+          "n": 2000,
+          "p50Ms": 0.358,
+          "p99Ms": 1.074,
+          "cpuMsPerCall": 0.41,
+          "statementsPerCall": 8,
+          "rowsPerCall": 6,
+          "bytesPerCall": 166
+        },
+        "getChatMessages (long chat, newest 50)": {
+          "n": 53,
+          "p50Ms": 27.453,
+          "p99Ms": 48.255,
+          "cpuMsPerCall": 28.935,
+          "statementsPerCall": 122,
+          "rowsPerCall": 386,
+          "bytesPerCall": 45458
+        },
+        "getChatMessages (long chat, older 50)": {
+          "n": 49,
+          "p50Ms": 27.485,
+          "p99Ms": 59.988,
+          "cpuMsPerCall": 30.66,
+          "statementsPerCall": 122,
+          "rowsPerCall": 386,
+          "bytesPerCall": 45459
+        },
+        "approvals:pending (50)": {
+          "n": 2000,
+          "p50Ms": 0.12,
+          "p99Ms": 0.203,
+          "cpuMsPerCall": 0.148,
+          "statementsPerCall": 2,
+          "rowsPerCall": 51,
+          "bytesPerCall": 34
+        },
+        "approvals:pendingCount": {
+          "n": 2000,
+          "p50Ms": 0.102,
+          "p99Ms": 0.199,
+          "cpuMsPerCall": 0.112,
+          "statementsPerCall": 2,
+          "rowsPerCall": 51,
+          "bytesPerCall": 33
+        },
+        "questions:pending": {
+          "n": 2000,
+          "p50Ms": 0.06,
+          "p99Ms": 0.235,
+          "cpuMsPerCall": 0.081,
+          "statementsPerCall": 3,
+          "rowsPerCall": 2,
+          "bytesPerCall": 54
+        },
+        "questions:pendingCount": {
+          "n": 2000,
+          "p50Ms": 0.069,
+          "p99Ms": 0.222,
+          "cpuMsPerCall": 0.071,
+          "statementsPerCall": 2,
+          "rowsPerCall": 1,
+          "bytesPerCall": 34
+        },
+        "devices:checkIn": {
+          "n": 2000,
+          "p50Ms": 0.073,
+          "p99Ms": 0.192,
+          "cpuMsPerCall": 0.091,
+          "statementsPerCall": 5,
+          "rowsPerCall": 4,
+          "bytesPerCall": 89
+        },
+        "push:register": {
+          "n": 2000,
+          "p50Ms": 0.096,
+          "p99Ms": 0.262,
+          "cpuMsPerCall": 0.119,
+          "statementsPerCall": 7,
+          "rowsPerCall": 6,
+          "bytesPerCall": 149
+        }
+      }
+    }
+  }
+}

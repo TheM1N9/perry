@@ -505,6 +505,22 @@ class SearchBuilder {
 
 const SQL_OP = { eq: "IS", gt: ">", gte: ">=", lt: "<", lte: "<=" } as const;
 
+/** SQL that holds for every document `expr` keeps: its equalities of a field and a string, number, boolean, null or undefined. */
+function prefilter(expr: unknown, where: string[], params: SQLInputValue[]) {
+  if (!isExpr(expr) || "field" in expr) return;
+  if (expr.op === "and") { for (const arg of expr.args) prefilter(arg, where, params); return; }
+  if (expr.op !== "eq") return;
+  const [a, b] = expr.args;
+  const field = isExpr(a) && "field" in a ? a.field : isExpr(b) && "field" in b ? b.field : null;
+  const value = field === null ? undefined : isExpr(a) && "field" in a ? b : a;
+  if (field === null || isExpr(value) || (value !== null && value !== undefined && !["string", "number", "boolean"].includes(typeof value))) return;
+  if (typeof value === "number" && !Number.isFinite(value)) return;
+  const column = field === "_creationTime" || field === "_id" ? field : extract(field);
+  if (value === null || value === undefined) { where.push(`${column} IS NULL`); return; }
+  where.push(`${column} = ?`);
+  params.push(param(value));
+}
+
 export class Query implements AsyncIterable<Doc> {
   private indexFields: string[] | null = null;
   private bounds: Bound[] = [];
@@ -557,6 +573,9 @@ export class Query implements AsyncIterable<Doc> {
       where.push(`${column} ${SQL_OP[bound.op]} ?`);
       params.push(param(bound.value));
     }
+    // A filter's plain equalities also go to SQLite, so the rows they rule out are never parsed. It lets through at
+    // least what the filter keeps (a missing field and null are both NULL to it), and the filter still decides.
+    if (!this.search) for (const expr of this.filters) prefilter(expr, where, params);
     const fields = this.indexFields ?? [];
     const dir = this.direction === "desc" ? "DESC" : "ASC";
     // `_id` last: rows two computers made with the same keys and time come in one order on both.

@@ -896,11 +896,21 @@ export const getChatMessages = query({
       list.push({ id: attachment._id, url, fileName: attachment.fileName, contentType: attachment.contentType });
       attachmentMap.set(attachment.messageKey, list);
     }
+    // The chat's turns still to be saved, and every queued or running one, in index order. A long chat's finished
+    // turns, each with its instructions, are not read: none of them is in flight.
+    const codexTurns = (await Promise.all((["done", "error", "queued", "running"] as const).map((status) => {
+      const turns = ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", conversation._id).eq("status", status));
+      return (status === "done" || status === "error" ? turns.filter((q) => q.eq(q.field("savedAt"), undefined)) : turns).collect();
+    }))).flat();
     // Earlier Codex turns could finish before their media was uploaded. When
     // recovered later, their saved assistant message has no attachment marker.
-    const codexTurns = await ctx.db.query("codexTurns")
-      .withIndex("by_conversation_status", (q) => q.eq("conversationId", conversation._id))
-      .collect();
+    // Only turns with media of their own can be one, found by that media's key.
+    const statusOrder = { done: 0, error: 1, queued: 2, running: 3 } as const;
+    const withMedia = (await Promise.all([...attachmentMap.keys()].flatMap((key) => {
+      const turnId = key.startsWith("codex-") ? ctx.db.normalizeId("codexTurns", key.slice(6)) : null;
+      return turnId ? [ctx.db.get(turnId)] : [];
+    }))).filter((turn): turn is Doc<"codexTurns"> => turn?.conversationId === conversation._id)
+      .sort((a, b) => statusOrder[a.status] - statusOrder[b.status] || a._creationTime - b._creationTime || (a._id < b._id ? -1 : a._id > b._id ? 1 : 0));
     // The memories replies relied on, looked up once for the page.
     const cited = new Map<string, { id: string; text: string }>();
     for (const doc of page.page) {
@@ -923,7 +933,7 @@ export const getChatMessages = query({
         const marker = raw.match(/\n?<!-- attachments:([^>]+) -->\s*$/);
         const messageKey = marker?.[1]?.trim();
         const recovered = !messageKey && doc.message?.role === "assistant"
-          ? codexTurns.find((turn) =>
+          ? withMedia.find((turn) =>
               turn.response === raw && turn.finishedAt !== undefined &&
               doc._creationTime >= turn.finishedAt &&
               doc._creationTime <= (turn.finalizedAt ?? turn.finishedAt) + 60_000 &&
