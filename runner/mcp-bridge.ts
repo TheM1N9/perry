@@ -10,7 +10,8 @@
  *   PERRY_MCP_URL=<server>/api/backend/http/mcp PERRY_MCP_TOKEN=<runner token> bun runner/mcp-bridge.ts
  *
  * PERRY_MCP_CHAT names the chat the session is for, as the runner may run
- * several chats' turns at once (runner/engine.ts toolsOfChat).
+ * several chats' turns at once, and PERRY_MCP_GRANT is the chat's grant
+ * (runner/index.ts toolsFor); PERRY_MCP_SESSION, when set, the engine session.
  *
  * The endpoint serves a runner only while it has a turn running, as over HTTP.
  */
@@ -43,8 +44,8 @@ async function relay(line: string) {
         accept: "application/json, text/event-stream",
         authorization: `Bearer ${token}`,
         ...(chat ? { "x-perry-chat": chat } : {}),
-        "x-perry-turn": process.env.PERRY_MCP_TURN ?? "",
         "x-perry-grant": process.env.PERRY_MCP_GRANT ?? "",
+        ...(process.env.PERRY_MCP_SESSION ? { "x-perry-session": process.env.PERRY_MCP_SESSION } : {}),
         ...(session ? { "mcp-session-id": session } : {}),
       },
       body: line,

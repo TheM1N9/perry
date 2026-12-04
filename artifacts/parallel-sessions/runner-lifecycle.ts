@@ -66,7 +66,7 @@ export async function replayRunnerLifecycle({ source, call, db, token, key, runn
       withText: (input: any) => input,
       withSkills: (_engine: any, prompt: string) => ({ prompt }), workdir: ".", toolsFor: () => undefined,
       keepMedia: async () => { mediaEntered.resolve(); return await media.promise; },
-      readLimitsSoon() {}, settleSteers: async () => {}, clearSteers() {},
+      readLimitsSoon() {}, settleSteers: async () => {}, clearSteers() {}, compactWhenIdle() {},
     };
     const runJob = new Function(...Object.keys(dependencies), `${compile(source.slice(start, end))}; return runJob;`)(...Object.values(dependencies));
     const job = runJob({ ...db.get(sibling.turn), resumeCursor: `native-delivery-${mode}` }, turn);
