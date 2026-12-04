@@ -16,8 +16,9 @@ import { singletonId } from "../../server/sync/core";
 const outDir = process.argv[2];
 if (!outDir) throw new Error("usage: node … artifacts/multi-device-sync/run.ts <outDir>");
 const preload = pathToFileURL(join(REPO, "artifacts/connector-details/preload.mjs")).href;
+// PERRY_HOST: each server listens on the network, as the two computers' own do when the owner lets them in.
 const env = {
-  PERRY_EMBED_MODEL: "connector-fixture", PERRY_WAKE_DISABLED: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "", OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", GEMINI_API_KEY: "", GOOGLE_API_KEY: "", GROQ_API_KEY: "",
+  PERRY_HOST: "0.0.0.0", PERRY_EMBED_MODEL: "connector-fixture", PERRY_WAKE_DISABLED: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "", OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", GEMINI_API_KEY: "", GOOGLE_API_KEY: "", GROQ_API_KEY: "",
   NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${preload}`,
 };
 const fake = (home: string) => {

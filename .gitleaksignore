@@ -1,0 +1,78 @@
+# Findings gitleaks reported in the history up to the start of December 2026, checked one by one; none is a live
+# credential. Fingerprints only (commit:file:rule:line), so no value is repeated here.
+# - artifacts/{phone-questions,pr-303,batch-2/238,security-fixes}: synthetic values the e2e harnesses plant to prove
+#   they are redacted.
+# - artifacts/{choose-engine,cli-versions}: dashboard keys `perry setup` printed in throwaway harness homes.
+# - .env.example, site/.env.example: PostHog's public project key, which ships in the page (NEXT_PUBLIC_*).
+# A new finding fails the secret scan (.github/workflows/security.yml); add it here only after checking it the same way.
+09f299240cedc65e338bba8f00e86da5a2866a01:artifacts/pr-303/README.md:generic-api-key:23
+09f299240cedc65e338bba8f00e86da5a2866a01:artifacts/pr-303/e2e.ts:generic-api-key:8
+09f299240cedc65e338bba8f00e86da5a2866a01:artifacts/pr-303/seed-ui.ts:generic-api-key:2
+09f299240cedc65e338bba8f00e86da5a2866a01:artifacts/pr-303/ui-e2e.ts:generic-api-key:4
+0d380a353e5ded68cb450d7904f6bb0a2ddb44ea:artifacts/batch-2/238/e2e.mjs:generic-api-key:191
+0d380a353e5ded68cb450d7904f6bb0a2ddb44ea:artifacts/batch-2/238/e2e.mjs:generic-api-key:366
+0fda6cf6d925727a861c6f58625685c709d8c22b:.env.example:generic-api-key:21
+0fda6cf6d925727a861c6f58625685c709d8c22b:artifacts/site-analytics/run.ts:generic-api-key:287
+0fda6cf6d925727a861c6f58625685c709d8c22b:site/.env.example:generic-api-key:5
+11e8fee40baa55d8fb17cff9995e8eb65b3b67cf:artifacts/choose-engine/result.json:generic-api-key:118
+11e8fee40baa55d8fb17cff9995e8eb65b3b67cf:artifacts/choose-engine/result.json:generic-api-key:124
+11e8fee40baa55d8fb17cff9995e8eb65b3b67cf:artifacts/choose-engine/result.json:generic-api-key:129
+11e8fee40baa55d8fb17cff9995e8eb65b3b67cf:artifacts/choose-engine/result.json:generic-api-key:137
+11e8fee40baa55d8fb17cff9995e8eb65b3b67cf:artifacts/choose-engine/result.json:generic-api-key:75
+11e8fee40baa55d8fb17cff9995e8eb65b3b67cf:artifacts/choose-engine/result.json:generic-api-key:81
+13c74616d09208a05c689eaddaa1b57ab97984fc:artifacts/cli-versions/result.json:generic-api-key:176
+13c74616d09208a05c689eaddaa1b57ab97984fc:artifacts/cli-versions/setup-after.txt:generic-api-key:10
+1e3fa0e990704834ca5efb0adef306324f8b9714:artifacts/batch-2/238/e2e.mjs:generic-api-key:191
+1e3fa0e990704834ca5efb0adef306324f8b9714:artifacts/batch-2/238/e2e.mjs:generic-api-key:345
+225e8080fd7537cb7867791c8c19c4e1ffcd1be2:artifacts/choose-engine/result.json:generic-api-key:118
+225e8080fd7537cb7867791c8c19c4e1ffcd1be2:artifacts/choose-engine/result.json:generic-api-key:124
+225e8080fd7537cb7867791c8c19c4e1ffcd1be2:artifacts/choose-engine/result.json:generic-api-key:129
+225e8080fd7537cb7867791c8c19c4e1ffcd1be2:artifacts/choose-engine/result.json:generic-api-key:137
+225e8080fd7537cb7867791c8c19c4e1ffcd1be2:artifacts/choose-engine/result.json:generic-api-key:75
+225e8080fd7537cb7867791c8c19c4e1ffcd1be2:artifacts/choose-engine/result.json:generic-api-key:81
+25b115b39b7a6d1aa39e00cb41bf0d964ed37d1a:artifacts/choose-engine/result.json:generic-api-key:120
+25b115b39b7a6d1aa39e00cb41bf0d964ed37d1a:artifacts/choose-engine/result.json:generic-api-key:126
+25b115b39b7a6d1aa39e00cb41bf0d964ed37d1a:artifacts/choose-engine/result.json:generic-api-key:131
+25b115b39b7a6d1aa39e00cb41bf0d964ed37d1a:artifacts/choose-engine/result.json:generic-api-key:139
+25b115b39b7a6d1aa39e00cb41bf0d964ed37d1a:artifacts/choose-engine/result.json:generic-api-key:77
+25b115b39b7a6d1aa39e00cb41bf0d964ed37d1a:artifacts/choose-engine/result.json:generic-api-key:83
+3ce52fa44d247cfb77ccf7f3e772f0a87e6309ff:artifacts/cli-versions/result.json:generic-api-key:176
+3ce52fa44d247cfb77ccf7f3e772f0a87e6309ff:artifacts/cli-versions/setup-after.txt:generic-api-key:10
+52808a564c323664a35c854ab877f89b2a72146f:artifacts/phone-questions/run.mjs:generic-api-key:343
+52808a564c323664a35c854ab877f89b2a72146f:artifacts/phone-questions/run.mjs:generic-api-key:353
+52808a564c323664a35c854ab877f89b2a72146f:artifacts/phone-questions/run.mjs:generic-api-key:474
+67b601b42a15e3f943f04720bda1cb78537ef226:artifacts/choose-engine/result.json:generic-api-key:121
+67b601b42a15e3f943f04720bda1cb78537ef226:artifacts/choose-engine/result.json:generic-api-key:127
+67b601b42a15e3f943f04720bda1cb78537ef226:artifacts/choose-engine/result.json:generic-api-key:132
+67b601b42a15e3f943f04720bda1cb78537ef226:artifacts/choose-engine/result.json:generic-api-key:140
+67b601b42a15e3f943f04720bda1cb78537ef226:artifacts/choose-engine/result.json:generic-api-key:78
+67b601b42a15e3f943f04720bda1cb78537ef226:artifacts/choose-engine/result.json:generic-api-key:84
+67b601b42a15e3f943f04720bda1cb78537ef226:artifacts/cli-versions/result.json:generic-api-key:176
+67b601b42a15e3f943f04720bda1cb78537ef226:artifacts/cli-versions/setup-after.txt:generic-api-key:11
+73000c612e13f756f523ba2f453caa9138626aee:artifacts/security-fixes/e2e.ts:jwt:319
+73000c612e13f756f523ba2f453caa9138626aee:artifacts/security-fixes/e2e.ts:private-key:325
+8337cd80bdbd1d599f7a1a3ecf0e35b2fa2be239:artifacts/choose-engine/result.json:generic-api-key:121
+8337cd80bdbd1d599f7a1a3ecf0e35b2fa2be239:artifacts/choose-engine/result.json:generic-api-key:127
+8337cd80bdbd1d599f7a1a3ecf0e35b2fa2be239:artifacts/choose-engine/result.json:generic-api-key:132
+8337cd80bdbd1d599f7a1a3ecf0e35b2fa2be239:artifacts/choose-engine/result.json:generic-api-key:140
+8337cd80bdbd1d599f7a1a3ecf0e35b2fa2be239:artifacts/choose-engine/result.json:generic-api-key:78
+8337cd80bdbd1d599f7a1a3ecf0e35b2fa2be239:artifacts/choose-engine/result.json:generic-api-key:84
+8337cd80bdbd1d599f7a1a3ecf0e35b2fa2be239:artifacts/cli-versions/result.json:generic-api-key:176
+8337cd80bdbd1d599f7a1a3ecf0e35b2fa2be239:artifacts/cli-versions/setup-after.txt:generic-api-key:11
+9d929656c0095866aebc7b187da307d48e8e8532:artifacts/phone-questions/run.mjs:generic-api-key:323
+9d929656c0095866aebc7b187da307d48e8e8532:artifacts/phone-questions/run.mjs:generic-api-key:333
+9d929656c0095866aebc7b187da307d48e8e8532:artifacts/phone-questions/run.mjs:generic-api-key:454
+c4ceb937fdde978ba5a7f859aa44440b2975da00:artifacts/choose-engine/result.json:generic-api-key:121
+c4ceb937fdde978ba5a7f859aa44440b2975da00:artifacts/choose-engine/result.json:generic-api-key:127
+c4ceb937fdde978ba5a7f859aa44440b2975da00:artifacts/choose-engine/result.json:generic-api-key:132
+c4ceb937fdde978ba5a7f859aa44440b2975da00:artifacts/choose-engine/result.json:generic-api-key:140
+c4ceb937fdde978ba5a7f859aa44440b2975da00:artifacts/choose-engine/result.json:generic-api-key:78
+c4ceb937fdde978ba5a7f859aa44440b2975da00:artifacts/choose-engine/result.json:generic-api-key:84
+d69c6f06a56c65f7fa7fba4959997036a87dc9cc:artifacts/choose-engine/result.json:generic-api-key:121
+d69c6f06a56c65f7fa7fba4959997036a87dc9cc:artifacts/choose-engine/result.json:generic-api-key:127
+d69c6f06a56c65f7fa7fba4959997036a87dc9cc:artifacts/choose-engine/result.json:generic-api-key:132
+d69c6f06a56c65f7fa7fba4959997036a87dc9cc:artifacts/choose-engine/result.json:generic-api-key:140
+d69c6f06a56c65f7fa7fba4959997036a87dc9cc:artifacts/choose-engine/result.json:generic-api-key:78
+d69c6f06a56c65f7fa7fba4959997036a87dc9cc:artifacts/choose-engine/result.json:generic-api-key:84
+d69c6f06a56c65f7fa7fba4959997036a87dc9cc:artifacts/cli-versions/result.json:generic-api-key:176
+d69c6f06a56c65f7fa7fba4959997036a87dc9cc:artifacts/cli-versions/setup-after.txt:generic-api-key:11

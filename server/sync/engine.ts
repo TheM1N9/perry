@@ -9,7 +9,7 @@ import { HOME, readRunnerConfig } from "../../runner/home";
 import type { Runtime } from "../runtime";
 import { ArgumentError } from "../validate";
 import type { SyncControl, SyncHandle } from "../../convex/lib/sync";
-import { reachableAddresses } from "../../convex/lib/devices";
+import { listensOnNetwork, reachableAddresses } from "../../convex/lib/devices";
 import { RequestLimitError, requestBytes } from "../request-limits";
 import { joinHome, LOCAL_TABLES, localPathsOf, mapLocalPaths, MIRROR_LIMIT, MIRRORED_FOLDERS, mirroredRelative, STORAGE, type WireRow } from "./core";
 import { keyFrom, newSecret, open, openBytes, seal, sealBytes, SealError } from "./crypto";
@@ -218,7 +218,9 @@ export class SyncEngine implements SyncControl {
     return { device: this.device, name: this.name(), platform: process.platform, home: HOME, schema: this.schemaHash, protocol: PROTOCOL, at: Date.now(), urls: this.addresses() };
   }
 
+  /** Where other computers can reach this one: nowhere while the server listens on this computer alone. */
   private addresses() {
+    if (!listensOnNetwork()) return [];
     const port = Number(process.env.PERRY_PORT ?? process.env.PORT ?? 7377);
     return reachableAddresses().map(({ address }) => `http://${address}:${port}`);
   }

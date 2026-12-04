@@ -2,7 +2,6 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { askAboutBrain } from "./approvals";
 import { assertDashboardKey } from "./lib/auth";
 import { appended, cleanTitle, editSection, noteHref } from "./lib/notes";
 import { blockMarkdown, blocksOf, itemOf, journalTitle, removeLine, replaceLines, sameKey } from "./lib/pages";
@@ -11,7 +10,8 @@ import { seenFrom } from "./memories";
 import { isPinned, linesOf, linesProject, removePage, scrubbed, secretIn, setPinned, writePage, insertPage } from "./pages";
 
 /** Brain upkeep applies immediately and keeps a reversible record of every change.
- * Imported instructions remain proposals so outside content cannot rewrite standing preferences.
+ * Rows of kind "outside" (lines read from outside, kept for the owner's yes) are no longer made since #382; one
+ * still pending waits for the owner's answer (decided), and applies and undoes as an inferred fact's would.
  */
 
 type Proposal = Doc<"brainProposals">;
@@ -21,8 +21,6 @@ const DECLINED_FOR_MS = 90 * DAY_MS;
 export const vProposalKind = v.union(
   v.literal("merge"), v.literal("condense"), v.literal("rollup"), v.literal("infer"),
   v.literal("move"), v.literal("split"), v.literal("mergePages"), v.literal("topic"),
-  // Lines read from outside that would instruct Perry or set a preference (issue #136): Perry never proposes these itself.
-  v.literal("outside"),
 );
 type Kind = Proposal["kind"];
 const VERB: Record<"merge" | "condense" | "rollup" | "infer", string> = { merge: "Merge", condense: "Condense", rollup: "Roll up", infer: "Add what follows from" };
@@ -31,29 +29,6 @@ const MOVES: readonly Kind[] = ["move", "split", "mergePages"];
 
 const keyOf = (kind: Kind, ids: string[], to = "") => `${kind}:${[...ids].sort().join(",")}${to ? `>${to}` : ""}`;
 const plural = (count: number) => `${count} ${count === 1 ? "line" : "lines"}`;
-
-/** What the owner is asked: one line saying what and where, then the lines now and the lines after. */
-function describe(proposal: Pick<Proposal, "kind" | "before" | "after" | "summary" | "title" | "targetSection">, where: string, target?: string): { title: string; detail: string } {
-  const count = proposal.before.length;
-  const list = (lines: string[]) => lines.map((line) => `- ${line.replace(/\s+/g, " ").slice(0, 300)}`).join("\n");
-  const to = `${target ?? ""}${proposal.targetSection ? ` › ${proposal.targetSection}` : ""}`;
-  switch (proposal.kind) {
-    case "move": return { title: `Move ${plural(count)} from ${where} to ${to}`, detail: [proposal.summary, `Lines:\n${list(proposal.before.map((line) => line.text))}`].filter(Boolean).join("\n\n") };
-    case "split": return { title: `Move ${plural(count)} from ${where} to a new page, ${proposal.title}`, detail: [proposal.summary, `Lines:\n${list(proposal.before.map((line) => line.text))}`].filter(Boolean).join("\n\n") };
-    case "mergePages": return { title: `Merge the page ${where} into ${to}`, detail: [proposal.summary, count ? `Its lines:\n${list(proposal.before.map((line) => line.text))}` : ""].filter(Boolean).join("\n\n") };
-    case "topic": return { title: `Make a topic page, ${proposal.title}, from ${plural(count)}`, detail: [proposal.summary, `From:\n${list(proposal.before.map((line) => line.text))}`, `It says:\n${list(proposal.after)}`].filter(Boolean).join("\n\n") };
-    case "outside": return { title: `Save ${plural(proposal.after.length)} from outside to ${where}`, detail: [proposal.summary, `Adds:\n${list(proposal.after)}`].filter(Boolean).join("\n\n") };
-    default: {
-      const title = `${VERB[proposal.kind]} ${plural(count)} in ${where}`;
-      const detail = [
-        proposal.summary,
-        `${proposal.kind === "rollup" || proposal.kind === "infer" ? "From" : "Now"}:\n${list(proposal.before.map((line) => line.text))}`,
-        `${proposal.kind === "rollup" ? "Summary" : proposal.kind === "infer" ? "Adds" : "After"}:\n${list(proposal.after)}`,
-      ].filter(Boolean).join("\n\n");
-      return { title, detail };
-    }
-  }
-}
 
 /** Who reads a line, or a page's lines: a project's chats, one chat, or every chat of the owner's. */
 const scopeOfLine = (line: Pick<Line, "projectId" | "conversationId">) => `${line.projectId ?? ""}|${line.conversationId ?? ""}`;
@@ -120,7 +95,7 @@ async function checkRearrange(ctx: MutationCtx, input: { kind: Kind; targetPageI
  * and is waiting or was declined lately, or when the new words hold a secret.
  */
 export async function propose(ctx: MutationCtx, input: {
-  kind: Kind; pageId: Id<"notes">; section?: string; before: string[]; after: string[]; summary: string; by: Proposal["by"];
+  kind: Exclude<Kind, "outside">; pageId: Id<"notes">; section?: string; before: string[]; after: string[]; summary: string; by: Proposal["by"];
   targetPageId?: Id<"notes">; targetSection?: string; title?: string;
 }): Promise<{ id?: Id<"brainProposals">; error?: string; note?: string }> {
   const page = await ctx.db.get(input.pageId);
@@ -146,16 +121,14 @@ export async function propose(ctx: MutationCtx, input: {
     if (input.kind === "rollup" && (await ctx.db.get(line.pageId!))?.kind !== "journal") return { error: `Line ${raw} is not in the journal.` };
     before.push({ id: line._id, text: line.text });
   }
-  if (before.length < (input.kind === "merge" || input.kind === "topic" ? 2 : input.kind === "mergePages" || input.kind === "outside" ? 0 : 1)) {
+  if (before.length < (input.kind === "merge" || input.kind === "topic" ? 2 : input.kind === "mergePages" ? 0 : 1)) {
     return { error: input.kind === "merge" ? "A merge needs two lines or more." : input.kind === "topic" ? "A topic page gathers two lines or more." : "Name the lines it comes from." };
   }
   const secret = input.title ? await secretIn(ctx, input.title) : null;
   if (secret) return { error: secret };
-  // Lines from outside are told apart by their words, as they have no lines of their own yet.
-  const key = keyOf(input.kind, input.kind === "mergePages" ? [page._id] : input.kind === "outside" ? after.map(sameKey) : before.map((line) => line.id), input.kind === "outside" ? page._id : target?._id ?? input.title?.trim().toLocaleLowerCase());
+  const key = keyOf(input.kind, input.kind === "mergePages" ? [page._id] : before.map((line) => line.id), target?._id ?? input.title?.trim().toLocaleLowerCase());
   for (const other of await ctx.db.query("brainProposals").withIndex("by_key", (q) => q.eq("key", key)).collect()) {
     if (other.status === "pending") {
-      if (other.kind === "outside") return { error: "That is already waiting for the owner." };
       await applyUpkeep(ctx, other);
       return { id: other._id };
     }
@@ -166,27 +139,9 @@ export async function propose(ctx: MutationCtx, input: {
     ...(target ? { targetPageId: target._id } : {}), ...(input.targetSection?.trim() ? { targetSection: input.targetSection.trim() } : {}), ...(input.title?.trim() ? { title: cleanTitle(input.title) } : {}),
   };
   const id = await ctx.db.insert("brainProposals", proposal);
-  if (input.kind === "outside") {
-    const where = `${page.title}${input.section ? ` › ${input.section}` : ""}`;
-    const approvalId = await askAboutBrain(ctx, { proposalId: id, ...describe(proposal, where, target?.title) });
-    if (approvalId) await ctx.db.patch(id, { approvalId });
-  } else {
-    await applyUpkeep(ctx, { _id: id, _creationTime: proposal.createdAt, ...proposal });
-  }
+  await applyUpkeep(ctx, { _id: id, _creationTime: proposal.createdAt, ...proposal });
   const note = cleaned.find((line) => line.note)?.note;
   return { id, ...(note ? { note } : {}) };
-}
-
-/**
- * Lines Perry read from outside (a web page, an app's data, someone else's message) that would instruct it or set
- * a preference (issue #136): never written by Perry, only proposed. The owner's yes makes them the owner's, added
- * where they were meant to go; a no leaves Brain as it was.
- */
-export async function proposeFromOutside(ctx: MutationCtx, input: { pageId: Id<"notes">; section?: string; lines: string[]; by: "assistant" | "job" }): Promise<{ id?: Id<"brainProposals">; error?: string }> {
-  return await propose(ctx, {
-    kind: "outside", pageId: input.pageId, ...(input.section ? { section: input.section } : {}), before: [], after: input.lines, by: input.by,
-    summary: "Perry read this in a web page, an app or someone else's message, not from you. It reads like an instruction or a preference, so it is saved only if you say yes.",
-  });
 }
 
 /** The owner's answer, from wherever they gave it (approvals.settleRow): applied, or left as it was. */
@@ -590,8 +545,6 @@ export const proposeForAgent = internalMutation({
   handler: async (ctx, args): Promise<{ proposed?: string; error?: string; note?: string }> => {
     const chat = args.chat ? await ctx.db.get(args.chat) : null;
     if (chat?.contactId) return { error: "Not from a chat with someone else." };
-    // Lines from outside are proposed by Perry's writes themselves (memories.add, notes.updateForAgent), never by name.
-    if (args.kind === "outside") return { error: "Not a kind you can propose." };
     let pageId: Id<"notes"> | null = null;
     const named = async (raw: string) => {
       const id = ctx.db.normalizeId("notes", raw.trim());

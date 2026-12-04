@@ -1,7 +1,9 @@
 import { v } from "convex/values";
 import { ArgumentError } from "../server/validate";
 import type { Doc } from "./_generated/dataModel";
-import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { anonymousBytes } from "../lib/process-memory";
+import { embedderReady } from "./lib/embed";
 import { isRunnable, RUNNABLE_ENGINES, type EngineKind } from "./lib/engines";
 import { vAccess, vChannel, vEngine } from "./schema";
 
@@ -67,6 +69,18 @@ export const get = internalQuery({
   args: {},
   handler: async (ctx): Promise<Doc<"installation"> | null> => {
     return await read(ctx);
+  },
+});
+
+/**
+ * This server's memory, for perry doctor (issue #401): resident, the anonymous part of it (Linux), V8's heap,
+ * and whether the sentence model's process is up (lib/embed.ts), which holds memory of its own. Bytes.
+ */
+export const memory = internalAction({
+  args: {},
+  handler: async (): Promise<{ pid: number; rss: number; anon?: number; heapUsed: number; heapTotal: number; external: number; embedder: boolean }> => {
+    const { rss, heapUsed, heapTotal, external } = process.memoryUsage();
+    return { pid: process.pid, rss, anon: anonymousBytes(process.pid), heapUsed, heapTotal, external, embedder: embedderReady() };
   },
 });
 

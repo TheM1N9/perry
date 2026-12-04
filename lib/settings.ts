@@ -9,6 +9,7 @@ export const SETTINGS_GROUPS = [
     { slug: "engines", label: "Engines" },
     { slug: "usage", label: "Usage" },
     { slug: "computers", label: "Computers" },
+    { slug: "devices", label: "Devices" },
   ] },
   { label: "Preferences", sections: [
     { slug: "notifications", label: "Notifications" },

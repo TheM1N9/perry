@@ -76,7 +76,7 @@ function PairButton({ view, label }: { view: SyncView; label: string }) {
     return (
       <p className="flex items-start gap-1.5 text-sm text-muted-foreground">
         <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" />
-        Perry listens on this computer alone (PERRY_HOST in .env.local), so no other computer can reach it to sync.
+        Perry listens on this computer alone, so no other computer can reach it to sync. To let them in, put PERRY_HOST=0.0.0.0 in Perry's .env.local, then run perry stop and perry start.
       </p>
     );
   }

@@ -2,11 +2,13 @@
  * Dashboard access control.
  *
  * Assistant is single-owner, so this is a bearer key rather than a login system:
- * the browser holds one secret and sends it with every call, and every public
- * function checks it before touching anything. That is proportionate for one
- * user and honest about what it is.
+ * every call carries the one secret, and every public function checks it before
+ * touching anything. That is proportionate for one user and honest about what
+ * it is. A browser never holds it: its HttpOnly session cookie has the server
+ * put the key in the call (server/session.ts).
  *
- * What it is not: per-user accounts, sessions, or revocation. If Assistant ever
+ * What it is not: per-user accounts, or revoking one session but not the rest
+ * (rotating the key ends them all). If Assistant ever
  * serves more than one person, this is the piece that gets replaced by Convex
  * Auth, and every function already has the check in the right place.
  */

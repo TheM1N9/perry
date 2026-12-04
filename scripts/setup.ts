@@ -16,6 +16,11 @@
  * one ready it is offered first, and still confirmed. Without a terminal to
  * ask in, `--engine <codex|claude|grok|antigravity>` or PERRY_ENGINE says
  * which, and without either it stops rather than guess.
+ *
+ * The dashboard listens on this computer alone unless the owner lets their
+ * phone and other computers in: asked once, and kept in .env.local as
+ * PERRY_HOST. `--lan` or `--no-lan` (PERRY_LAN=1 or 0) answers without asking; with no one to
+ * answer, it stays on this computer and the next setup asks again.
  */
 
 import { randomBytes } from "node:crypto";
@@ -23,6 +28,7 @@ import { trackInstallation } from "./telemetry";
 import { accessSync, chmodSync, constants, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { delimiter, join, resolve } from "node:path";
+import { listensOnNetwork } from "../convex/lib/devices";
 import { ENGINE_LABELS, isRunnable, RUNNABLE_ENGINES, updateOf, type EngineKind } from "../convex/lib/engines";
 import type { Engine, EngineStatus } from "../runner/engine";
 import { createEngines } from "../runner/engines";
@@ -324,6 +330,38 @@ async function chooseEngine(): Promise<{ engine: EngineKind; chosen: boolean; li
   return { engine, chosen: engine !== current, live: status?.value.defaultEngine === engine };
 }
 
+// --- Who can open the dashboard ------------------------------------------------
+
+/** `--lan` (or PERRY_LAN=1) lets other devices in, `--no-lan` (PERRY_LAN=0) keeps the dashboard to this computer; neither, undefined. */
+function lanFlag(): boolean | undefined {
+  const args = process.argv.slice(2);
+  if (args.includes("--lan")) return true;
+  if (args.includes("--no-lan")) return false;
+  const lan = process.env.PERRY_LAN?.trim();
+  return lan === "1" ? true : lan === "0" ? false : undefined;
+}
+
+/**
+ * Where the dashboard listens, for .env.local's PERRY_HOST: 127.0.0.1 for this
+ * computer alone, or 0.0.0.0 so a phone, another computer's runner or pet, or
+ * a synced Perry can reach it over the local network or Tailscale. A flag
+ * decides; else what .env.local already says is kept, and PERRY_HOST set in
+ * the environment is left to decide (undefined: nothing written). Otherwise the
+ * owner is asked, No being the answer for Enter. With no one to answer,
+ * undefined: the default, this computer alone, and the next setup asks.
+ */
+async function chooseHost(current: string | undefined): Promise<string | undefined> {
+  const flag = lanFlag();
+  if (flag !== undefined) return flag ? "0.0.0.0" : "127.0.0.1";
+  if (current) return current;
+  if (process.env.PERRY_HOST?.trim()) return undefined;
+  say(dim("  The dashboard opens on this computer alone unless you let your phone and other computers in, over your"));
+  say(dim("  network or Tailscale. They still need the dashboard key. Tailscale is encrypted; a local network is plain HTTP."));
+  const answer = await ask("  Let your phone and other computers open the dashboard? [y/N] ");
+  if (answer === null) return undefined;
+  return /^\s*y/i.test(answer) ? "0.0.0.0" : "127.0.0.1";
+}
+
 /**
  * Said in as few lines as it takes: one for each thing that went well, and
  * more only where the owner has something to do or something went wrong.
@@ -369,14 +407,19 @@ async function main() {
   const choice = await chooseEngine();
   if (!choice) process.exit(1);
 
+  // --- Who can open the dashboard ------------------------------------------------
+
+  const host = await chooseHost(env.PERRY_HOST);
+  await done(listensOnNetwork(host ?? process.env.PERRY_HOST) ? `dashboard open to your phone and other computers${dim(", with the key")}` : `dashboard on this computer only${dim(", PERRY_HOST=0.0.0.0 in .env.local lets other devices in")}`);
+
   // --- Saving it, without a word unless it fails --------------------------------
 
   const dashboardKey = env.DASHBOARD_KEY || randomBytes(24).toString("base64url");
   // Keep explicit recovery settings. The backend creates a fresh key in Perry's home on first start.
   const credentialKey = env.PERRY_CREDENTIAL_KEY || process.env.PERRY_CREDENTIAL_KEY;
-  // A Convex install's settings stay until `perry migrate` has brought its data over; these three are gone for good.
+  // A Convex install's settings stay, for an older Perry to bring its data over (INSTALL.md); these three are gone for good.
   const { TELEGRAM_WEBHOOK_SECRET: _webhook, NEXT_PUBLIC_CONVEX_URL: _url, CONVEX_SITE_URL: _site, ...kept } = env;
-  writeEnvFile({ ...kept, TELEGRAM_BOT_TOKEN: token, DASHBOARD_KEY: dashboardKey, PERRY_CREDENTIAL_KEY: credentialKey });
+  writeEnvFile({ ...kept, TELEGRAM_BOT_TOKEN: token, DASHBOARD_KEY: dashboardKey, PERRY_CREDENTIAL_KEY: credentialKey, PERRY_HOST: host });
   ensureHome();
   // A new choice goes to the running server, or waits in Perry's home for it to start (server/index.ts).
   // Once the running server has the choice, one left waiting from before would only undo it at the next start.

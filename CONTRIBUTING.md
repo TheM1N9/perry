@@ -67,6 +67,11 @@ bun scripts/smoke.ts
 ignoring the error is safe, on `any` or `@ts-ignore` in the files it lists, and
 on more `any`s elsewhere than its baseline.
 
+After `pnpm build`, `bun scripts/smoke.ts --memory` also starts Perry's
+server on a fresh home and fails when it holds more than 300 MB at idle
+(`--memory-limit=<MB>` for another limit). CI leaves it out, since it needs
+the build. `perry doctor` shows what each of Perry's processes holds.
+
 ### Evals
 
 Evals drive fresh web chats on a live Perry and assert on the replies and on

@@ -20,6 +20,12 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | sh -s -- --engine claude
 #
+# The dashboard listens on this computer alone unless you let your phone and
+# other computers in; perry setup asks. --lan (or PERRY_LAN=1) lets them in
+# without asking, --no-lan (PERRY_LAN=0) keeps it to this computer, and with
+# no one to ask it stays on this computer. PERRY_HOST=0.0.0.0 in Perry's
+# .env.local turns it on later.
+#
 # PERRY_NO_SETUP=1 stops after installing, with the perry command linked.
 #
 # Just the desktop pet, on another computer, for the Perry on your main one
@@ -30,14 +36,17 @@
 #
 # That needs only Git, Node.js and pnpm, gets only the pet's folder of Perry
 # into ~/perry-pet, installs Electron there, and pairs it (pet/connect.js).
+# The Perry it pairs with must let other computers in (PERRY_HOST=0.0.0.0).
 
 set -eu
 
-# --engine <name> is PERRY_ENGINE, which perry setup reads.
+# --engine <name> is PERRY_ENGINE, and --lan or --no-lan PERRY_LAN, which perry setup reads.
 while [ $# -gt 0 ]; do
   case "$1" in
     --engine) [ $# -ge 2 ] || { printf '  --engine needs a name: codex, claude, grok or antigravity.\n'; exit 1; }; PERRY_ENGINE=$2; export PERRY_ENGINE; shift 2 ;;
     --engine=*) PERRY_ENGINE=${1#--engine=}; export PERRY_ENGINE; shift ;;
+    --lan) PERRY_LAN=1; export PERRY_LAN; shift ;;
+    --no-lan) PERRY_LAN=0; export PERRY_LAN; shift ;;
     *) printf '  Unknown option: %s\n' "$1"; exit 1 ;;
   esac
 done
@@ -104,6 +113,26 @@ install_node() {
   tar -xzf "$tmp/$file" -C "$LOCAL_NODE" --strip-components=1
   rm -rf "$tmp"
 }
+
+# The pnpm Perry's lockfiles are written with: packageManager in the folder's package.json. Asked from inside that
+# folder, Corepack and pnpm 10 switch to it themselves; asked from anywhere else, Corepack fetches its own newest pnpm
+# instead (a fresh install once got pnpm 12 that way). A pnpm that still answers otherwise, or none at all, gets the
+# pinned one in Perry's npm folder, used for the rest of this script; yours stays the one your terminal runs.
+use_pinned_pnpm() {
+  want=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).packageManager.replace(/^pnpm@/, "")' "$1/package.json" 2>/dev/null) \
+    || fail "Could not read the pnpm version in $1/package.json."
+  [ -n "$want" ] || fail "Could not read the pnpm version in $1/package.json."
+  have=$(cd "$1" && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version </dev/null 2>/dev/null) || have=""
+  if [ "$have" = "$want" ]; then ok "pnpm $have"; return; fi
+  pnpm() { "$LOCAL_NPM/bin/pnpm" "$@"; }
+  have=$(cd "$1" && pnpm --version </dev/null 2>/dev/null) || have=""
+  if [ "$have" != "$want" ]; then
+    run_step "installing pnpm $want" npm install -g --prefix "$LOCAL_NPM" "pnpm@$want" || fail "Installing pnpm failed."
+  fi
+  ok "pnpm $want, Perry's own"
+}
+# Runs a command inside a folder, for what reads its settings from where it runs (Corepack's pnpm version).
+in_dir() { (cd "$1" && shift && "$@"); }
 
 # This terminal's own device, such as /dev/ttys003 or /dev/pts/0, for setup to read from. Not /dev/tty:
 # macOS cannot poll a file opened through that alias, and Bun, which runs setup, polls its stdin
@@ -177,11 +206,6 @@ else
   added "node $(node --version)"
 fi
 
-if has pnpm; then found "pnpm $(pnpm --version)"
-else
-  run_step "installing pnpm" npm install -g --prefix "$LOCAL_NPM" pnpm@10 || fail "Installing pnpm failed."
-  added "pnpm $(pnpm --version)"
-fi
 if [ -n "$PET" ]; then
   # The pet alone needs neither Bun nor an engine: Perry thinks and works on its own computer.
   remember_path
@@ -195,7 +219,8 @@ if [ -n "$PET" ]; then
     run_step "downloading the pet" git clone --progress --depth 1 --filter=blob:none --sparse --branch "$BRANCH" "$REPO" "$DIR" || fail "Downloading the pet failed."
     run_step "picking out his folder" git -C "$DIR" sparse-checkout set pet || fail "Downloading the pet failed."
   fi
-  run_step "installing pet dependencies (Electron and ONNX Runtime)" pnpm install --dir "$DIR/pet" --frozen-lockfile || fail "Installing the pet failed."
+  use_pinned_pnpm "$DIR/pet"
+  run_step "installing pet dependencies (Electron and ONNX Runtime)" in_dir "$DIR/pet" pnpm install --frozen-lockfile || fail "Installing the pet failed."
   ok "the pet in $DIR"
   node "$DIR/pet/connect.js" "$PET_SERVER" "$PET_CODE" || fail "Pairing failed."
   exit 0
@@ -219,6 +244,7 @@ elif [ -d "$DIR" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
 else
   run_step "downloading Perry" git clone --progress --branch "$BRANCH" "$REPO" "$DIR" || fail "Downloading Perry failed."
 fi
+use_pinned_pnpm "$DIR"
 cd "$DIR"
 run_step "installing Perry dependencies" pnpm install --frozen-lockfile || fail "Installing packages failed."
 ok "Perry in $DIR"

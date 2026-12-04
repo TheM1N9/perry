@@ -120,7 +120,13 @@ requirements. Telegram, WhatsApp and other integrations are optional.
    Engines, where each engine can be signed in too, and pick another
    model, on any engine, for a single chat. An install from before this
    choice existed ran on Codex, and keeps Codex as its chosen default.
-3. **Saving it.** Generates a dashboard key and writes it, with the bot token,
+3. **Your phone and other computers.** The dashboard listens on this computer
+   alone (127.0.0.1) unless you let other devices in. The wizard asks once,
+   No being the default; Yes writes `PERRY_HOST=0.0.0.0` to `.env.local`, so
+   a phone, another computer's runner or desktop pet, or a synced Perry can
+   open it over your network or Tailscale, still with a key. `--lan` or
+   `--no-lan` answers without asking. See [Dashboard](#dashboard).
+4. **Saving it.** Generates a dashboard key and writes it, with the bot token,
    to a gitignored `.env.local`.
 
 Then `perry setup` builds the dashboard and starts Perry in the background. Its
@@ -146,15 +152,32 @@ remember that I drink coffee black
 what do you know about me
 ```
 
-### Coming from a Convex install
+### Updating an install from before October 2026
 
-Perry used to keep its data in a Convex deployment. On an install that still
-names one in `.env.local`, `perry setup` offers to bring it over, and
-`perry migrate` does it any time: it exports the deployment (chats, messages,
-memory, USER.md, tasks, jobs and files, with `npx convex export`) and imports
-it into `~/.perry`, keeping every id. `perry migrate --from <export.zip>`
-imports an export you already have. The deployment is only read; delete it at
-dashboard.convex.dev when you are happy.
+Perry moves its data forward on its own as it starts, but two old moves are no
+longer in it. An install that has not run them takes one stop on the way, on
+commit `431d433`, the last Perry that has them:
+
+- **Last started before 3 October 2026** (before commit `46f3c4f`): memories
+  from before Brain's pages, people's pages and projects' journal days move into
+  Brain when `431d433` starts. Perry still loads and recalls memories that never
+  moved, but Brain only shows them once they have.
+- **Coming from a Convex install** (before 26 September 2026, with a
+  `CONVEX_DEPLOYMENT` in `.env.local`): `perry migrate` on `431d433` exports the
+  deployment (chats, messages, memory, USER.md, tasks, jobs and files) and
+  imports it into `~/.perry`, keeping every id. The deployment is only read;
+  delete it at dashboard.convex.dev when you are happy.
+
+In Perry's folder:
+
+```bash
+perry stop
+git fetch origin && git checkout 431d433
+pnpm install --frozen-lockfile && pnpm build
+perry start          # makes the moves; `perry logs` says what moved and where the backups are
+perry migrate        # only for an install still on Convex
+git checkout main && perry update
+```
 
 ## Changing keys later
 
@@ -169,8 +192,11 @@ there overrides the one in `.env.local`, and clearing it falls back to that one
 if it exists.
 
 `DASHBOARD_KEY` stays in `.env.local` on purpose. It is what guards that page,
-so it cannot be edited from behind it, and a lockout stays recoverable: change
-it in `.env.local`, in Perry's folder, then run `perry stop` followed by `perry start`.
+so it is never typed in or shown there. Settings → Dashboard key → **Rotate key**
+writes a new random one to `.env.local` and signs out every other browser;
+`perry open` then opens the dashboard with it. A lockout stays recoverable:
+change it in `.env.local`, in Perry's folder, then run `perry stop` followed by
+`perry start`.
 
 ## Connecting your machine
 
@@ -183,8 +209,10 @@ computer is on: a message sent while the runner is not running fails with a
 clear error, and one sent on Telegram while the computer is off is answered when
 it wakes.
 
-Another machine can do the work too. On Perry's computer, then on the other one
-(which reaches Perry's server over your network, say by its Tailscale address):
+Another machine can do the work too. Perry's server must let other computers
+in (`PERRY_HOST=0.0.0.0`, see [Dashboard](#dashboard)). On Perry's computer, then
+on the other one (which reaches Perry's server over your network, say by its
+Tailscale address):
 
 ```bash
 pnpm run connect -- --token-only                                   # prints an address and a token
@@ -228,7 +256,7 @@ files and each working on its own, install Perry on each and pair them in
 and join with it on the other. The joining computer takes that computer's data
 (its own is backed up to `~/.perry/sync-backups` first). Changes then go both ways
 whenever the two can reach each other, over your network or Tailscale, encrypted
-either way. One computer is main and runs schedules, reminders and Telegram;
+either way; each must let other computers in (`PERRY_HOST=0.0.0.0`). One computer is main and runs schedules, reminders and Telegram;
 another takes over while it is off. Ask Perry "do this on my PC" and the chat moves
 there. See [docs/multi-device-sync.md](docs/multi-device-sync.md).
 
@@ -370,7 +398,9 @@ Paths work as each OS writes them: `/Users/...` on macOS, `/home/...` on Linux,
 Chat media stays on your machine. Files you attach land in `uploads/`, the
 agent saves what it makes wherever it decides (usually `files/`), and the
 dashboard serves each file from where it is, only to someone holding the
-dashboard key. Files sent to or from Telegram are kept in `storage/`.
+dashboard key. Files sent to or from Telegram are kept in `storage/`, each under
+a random 128-bit id; reading one needs the dashboard session, the key, a
+connected computer's token or a signed link that expires within the hour.
 
 To keep Perry's data safe, back up `~/.perry` (stop Perry first, so the database
 is not copied mid-write). Moving to another computer is the same: copy it over.
@@ -395,7 +425,7 @@ The sidebar holds New chat, Search, Board, To-dos, Riff, Meetings, Library,
 your projects and your chats. Board brings together work, schedules and
 decisions that need you. Open Brain and Apps & skills from your account menu
 or Settings. At the bottom are the desktop pet and your account menu, which
-also opens Usage, the theme, Settings and Lock dashboard. Settings
+also opens Usage, the theme, Settings and Sign out. Settings
 puts everything else in sections down its left: General, Engines, Usage,
 Computers, Access & approvals, Notifications, Telegram, WhatsApp, Desktop pet,
 People, Logins & secrets, Dashboard key, Internet and Activity log. Each key is entered
@@ -406,14 +436,30 @@ tools, tokens, errors, and a link back to each web chat.
 
 The key is a bearer token for one person, not a login system. Localhost does
 not bypass it, because a dashboard that can read your memory should not be open
-to anything else running on your machine.
+to anything else running on your machine. A browser hands the key to Perry once
+(from `perry open`'s link or the unlock form) and gets back an `HttpOnly`,
+`SameSite=Strict` session cookie, so no script on the page can read the key.
+The CLI, the runner and the desktop pet send their keys with each request as
+before.
 
-Perry's server listens on every address the computer has, as Next.js does, so
-a phone or another computer on your network, or on your Tailscale, can open it
-with the key; nothing is opened to the internet, and Perry never forwards a
-port. To keep it to this computer alone, put `PERRY_HOST=127.0.0.1` in
-`.env.local` and restart Perry. Over Tailscale the traffic is encrypted; on a
-local network it is plain HTTP, so use one you trust.
+Perry's server listens on this computer alone (127.0.0.1) by default, so
+nothing else on your network can reach the dashboard, say on public Wi-Fi.
+To open it from a phone or another computer on your network or your
+Tailscale, let them in: answer Yes when `perry setup` asks (or run it with
+`--lan`), or put `PERRY_HOST=0.0.0.0` in `.env.local`, then run `perry stop`
+followed by `perry start`. They still need the dashboard key; nothing is opened
+to the internet, and Perry never forwards a port. While it listens on the
+network, `perry status` and `perry open` say so, and `perry status` lists the
+addresses to use. `PERRY_HOST=127.0.0.1` keeps it to this computer again. Over
+Tailscale the traffic is encrypted; on a local network it is plain HTTP, so use
+one you trust. Perry's own runner and desktop pet on this computer always reach
+it at 127.0.0.1.
+
+**Upgrading from an earlier Perry:** an install with no `PERRY_HOST` used to
+listen on every address and now listens on this computer alone. If a phone,
+another computer's runner or pet, or a synced Perry reached it, put
+`PERRY_HOST=0.0.0.0` in `.env.local` (or run `perry setup`, which asks), then
+`perry stop` and `perry start`. An install that set `PERRY_HOST` keeps it.
 
 ### The desktop pet on another computer
 
@@ -421,8 +467,9 @@ On macOS, installing the pet adds **Perry Pet** to Applications (or to your
 user's Applications folder if the system folder is unavailable). Open it
 from Finder to bring the pet back.
 
-`perry pet` puts him on the computer Perry runs on. For a laptop beside it:
-Settings → Desktop pet → **Add a computer** makes a pairing code, good once and
+`perry pet` puts him on the computer Perry runs on. For a laptop beside it,
+once Perry lets other computers in (above): Settings → Desktop pet → **Add a
+computer** makes a pairing code, good once and
 for ten minutes, and shows a line to paste in a terminal there. It installs
 only the pet (Git, Node.js and pnpm if missing, the `pet/` folder of this repo
 into `~/perry-pet`, and Electron), trades the code for that computer's own key,
@@ -453,7 +500,6 @@ line again with a new code pairs him again and updates him.
 | `pnpm run service <command>` | The runner as a background service: `install`, `uninstall`, `start`, `stop`, `status`, `logs`. `--dry-run` shows what it would do. |
 | `pnpm run smoke` | The runner's parts on this OS, with no server or engine. CI runs it on all three, along with a `perry setup` that has no one to ask. |
 | `pnpm run pair` | Fresh pairing code, for an expired one or a new chat. |
-| `perry migrate` | Bring chats, memory and files over from a Convex install. |
 | `pnpm run codegen` | After adding or removing a file in `convex/`: its types and the server's list of functions. |
 
 `pnpm run doctor` is the first thing to run when something seems wrong. It

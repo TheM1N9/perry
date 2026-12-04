@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { getFunctionName } from "convex/server";
 import { Store, type Doc, type TableDef, type VectorQuery } from "./db";
+import { signedStoragePath } from "./storage-url";
 import { ArgumentError, validateArgs } from "./validate";
 import { LOCAL_TABLES, localPathsOf, merge, SCHEDULED, senderHasAll, SINGLETON_TABLES, singletonId, STORAGE, type Meta, type WireRow } from "./sync/core";
 import { Tracker } from "./sync/tracker";
@@ -93,6 +94,8 @@ export class Runtime {
   private cronTimers: Array<ReturnType<typeof setInterval>> = [];
   private running = new Set<Promise<unknown>>();
   private ticking: Promise<void> | null = null;
+  /** Woken while a drain ran: what woke it may be due already, so the drain runs again as soon as it ends. */
+  private wokenMidDrain = false;
   private stopped = true;
 
   constructor(
@@ -413,6 +416,8 @@ export class Runtime {
 
   private wake() {
     if (this.stopped) return;
+    // A drain that is running would replace this timer with its own wait when it ends (a call scheduled by a scheduled call).
+    if (this.ticking) this.wokenMidDrain = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.tick(), 0);
   }
@@ -441,6 +446,8 @@ export class Runtime {
 
   private async drainScheduled() {
     const cancelled = Symbol("Scheduled call cancelled");
+    // Wakes from here on are after this drain's read of what is due.
+    this.wokenMidDrain = false;
     try {
       // The sweeper must never see tombstones in another mutation's open transaction.
       await this.exclusive(() => this.collectDeletedFiles());
@@ -491,7 +498,7 @@ export class Runtime {
         // Due calls that are another computer's to run are looked at again in a few seconds, not in a tight loop.
         const wait = next === null ? 60_000 : next <= Date.now() ? 5_000 : Math.min(next - Date.now(), 60_000);
         if (this.timer) clearTimeout(this.timer);
-        this.timer = setTimeout(() => void this.tick(), due.length === 100 ? 0 : wait);
+        this.timer = setTimeout(() => void this.tick(), due.length === 100 || this.wokenMidDrain ? 0 : wait);
       }
     } catch (error) {
       console.error(`The scheduler failed: ${String(error)}`);
@@ -539,14 +546,17 @@ export class Runtime {
   // --- Files -----------------------------------------------------------------------
 
   private filePath(id: string) {
-    // Ids made here are 32 hex characters; ones imported from Convex keep their own form.
+    // Ids made here are 32 hex characters, 128 random bits (storeFile); ones imported from Convex keep their own form.
     if (!/^[A-Za-z0-9_-]{8,80}$/.test(id)) throw new Error("Not a file id.");
     return join(this.options.storageDir, id);
   }
 
-  /** Where a stored file is fetched from: this server, relative, so it works from any address the dashboard is open on. */
+  /**
+   * Where a stored file is fetched from: this server, relative, so it works from any address the dashboard is open
+   * on, and signed for a while, since the id alone no longer opens it (server/storage-url.ts).
+   */
   urlFor(id: string): string {
-    return `/api/backend/storage/${id}`;
+    return signedStoragePath(id);
   }
 
   async storeFile(blob: Blob): Promise<string> {

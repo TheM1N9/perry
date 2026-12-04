@@ -20,6 +20,7 @@ import * as contacts from "../convex/contacts";
 import * as conversations from "../convex/conversations";
 import * as crons from "../convex/crons";
 import * as dashboard from "../convex/dashboard";
+import * as devices from "../convex/devices";
 import * as engineUpdates from "../convex/engineUpdates";
 import * as engines from "../convex/engines";
 import * as history from "../convex/history";
@@ -152,6 +153,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "conversations": conversations,
   "crons": crons,
   "dashboard": dashboard,
+  "devices": devices,
   "engineUpdates": engineUpdates,
   "engines": engines,
   "history": history,

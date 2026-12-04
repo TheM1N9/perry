@@ -108,6 +108,16 @@ export const createToken = internalMutation({
   },
 });
 
+/** Whether a token is a connected, unrevoked runner's: it may read stored files (app/api/backend/storage/[id]). */
+export const tokenValid = internalQuery({
+  args: { token: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    try { await authenticate(ctx, args.token); return true; }
+    catch (error) { if (error instanceof Error && error.name === "AuthenticationError") return false; throw error; }
+  },
+});
+
 export const listRunners = internalQuery({
   args: {},
   handler: async (ctx): Promise<Doc<"runners">[]> => {

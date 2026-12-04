@@ -42,7 +42,7 @@ import { StatusIndicator, statusLabel } from "./status-indicator";
 import { useNeedsYouCount } from "./needs-you-count";
 import { UpdateControl } from "./updates";
 import { PauseMenuItem, PauseNotice, usePause } from "./pause";
-import { PlatypusArt } from "./platypus";
+import { PlatypusArt } from "./platypus-art";
 import { MoveToProject, NewProjectDialog, ProjectFolders } from "./projects";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -510,7 +510,7 @@ function AccountMenu() {
             <DropdownMenuItem onClick={() => go("/settings/general")}><SettingsIcon />Settings</DropdownMenuItem>
             <DropdownMenuItem onClick={() => window.open("https://github.com/TheM1N9/perry/issues/new", "_blank", "noopener,noreferrer")}><LifeBuoyIcon />Report a problem</DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={lock}><LockIcon />Lock dashboard</DropdownMenuItem>
+            <DropdownMenuItem onClick={lock}><LockIcon />Sign out</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </SidebarMenuItem>

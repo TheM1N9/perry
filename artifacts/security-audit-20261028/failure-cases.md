@@ -83,3 +83,28 @@ browser errors so a selector failure cannot be mistaken for a passing app.
   must not fetch another scope under the original cache key. Cancel queued reads
   on unsubscribe/invalidation/close; a delayed reconnect batch must not revive them.
 
+
+## Dashboard session and stored-file capability (issues #404, #405)
+
+- The `session` placeholder key must never authorize a call by itself: without
+  a valid cookie it is a 401, never passed through as a wrong-but-tolerated key.
+- A wrong key given to `/api/session` must not set any cookie. A correct one
+  sets an `HttpOnly; SameSite=Strict; Path=/api` cookie that never contains the
+  key, adds `Secure` only behind HTTPS (plain-HTTP LAN must keep working), and
+  clears the legacy script-set `perry_media` cookie.
+- SameSite treats another port on the same host as the same site. The cookie
+  must be refused for `Sec-Fetch-Site: same-site`/`cross-site` and a mismatched
+  Origin, and a cookie-authenticated write without Origin must be refused.
+- A forged, truncated or future-dated token, or one signed under an earlier key,
+  must be refused: rotating DASHBOARD_KEY ends every session and every signed URL.
+- A browser session must not reach `/api/backend/admin` (internal functions).
+- Sign-out must expire the cookie.
+- A stored-file id alone must be a 401, and an unknown id must answer exactly the
+  same, so a guess learns nothing about which ids exist.
+- A signature is bound to one id and one expiry: reusing it for another id,
+  tampering with it, or presenting it after it expires must be a 401.
+- The runner's Bearer token reads stored files even after a signed URL expires;
+  an unknown token does not.
+- Byte ranges (voice notes, video seeking) must still answer 206 with the exact
+  slice under every accepted credential, and every response must carry
+  `Referrer-Policy: no-referrer` so a signed URL cannot leak through Referer.

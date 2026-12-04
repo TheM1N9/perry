@@ -191,9 +191,9 @@ try {
   });
   await check("progress text is bounded without splitting a Unicode character", async () => {
     const turn = newTurn();
-    await publish(turn, "a".repeat(599) + "😀".repeat(20));
+    await publish(turn, "a".repeat(3999) + "😀".repeat(20));
     const text = pending(turn)[0].text;
-    assert.ok(Array.from(text).length <= 600);
+    assert.ok(Array.from(text).length <= 4000);
     assert.equal(text.isWellFormed(), true);
   });
   await check("saved secrets are redacted before enqueue", async () => {

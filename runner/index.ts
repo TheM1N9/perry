@@ -822,7 +822,9 @@ async function main() {
     let localPath: string | undefined;
     try {
       const signal = AbortSignal.timeout(90_000);
-      const response = await fetch(client.resolve(attachment.url), { signal, ...(attachment.url.startsWith("/api/runner/files/") ? { headers: { authorization: `Bearer ${token}` } } : {}) });
+      // Perry's own files go with this computer's token; a stored file's signed address runs out, the token does not.
+      const own = attachment.url.startsWith("/api/runner/files/") || attachment.url.startsWith("/api/backend/storage/");
+      const response = await fetch(client.resolve(attachment.url), { signal, ...(own ? { headers: { authorization: `Bearer ${token}` } } : {}) });
       if (!response.ok) throw new Error(`download failed (${response.status})`);
       if (Number(response.headers.get("content-length")) > FILE_TRANSFER_LIMIT) throw new Error("Attachment exceeds Perry's 128 MB transfer limit.");
       if (!response.body) throw new Error("Attachment was empty.");
@@ -1083,6 +1085,8 @@ ${text}` } : asked;
           result = { response: "Compacted.", compacted: true, model: runLabel(undefined, undefined, undefined, kind) };
         } else {
           const files = await prepared(job.attachments, job.guest || job.preparation);
+          // Until when the engine waits to try the turn again (onRetry): the watchdog lets it, as it does take_longer.
+          let retryingUntil = 0;
           const sink: TurnSink = {
             onHistory: async () => (await client.query(api.codex.sessionHistory, { token, id: job._id })) ?? undefined,
             onSession: (cursor, replaces) => client.mutation(api.codex.setResume, { token, id: job._id, cursor, ...(replaces ? { replaces } : {}) }),
@@ -1121,6 +1125,14 @@ ${text}` } : asked;
               turn.asking += 1;
               return answer(request, job.conversationId, kind, job._id, turn.access).finally(() => { turn.asking -= 1; dog?.active(); });
             },
+            onRetry: ({ attempt, waitMs, error }) => {
+              dog?.active();
+              retryingUntil = Date.now() + waitMs;
+              console.log(yellow(`  ${engine.label} couldn't connect (${error.slice(0, 160)}); trying again in ${Math.round(waitMs / 1000)}s (retry ${attempt})`));
+              // The chat hears once that the reply is coming later (issue #395).
+              if (attempt === 1) void client.mutation(api.codex.noticeTurn, { token, id: job._id, notice: "unreachable" })
+                .catch((error) => console.error(`Could not say the reply is delayed: ${message(error)}`));
+            },
             onQuestions: async (nativeId, questions) => {
               turn.asking += 1;
               try {
@@ -1136,7 +1148,7 @@ ${text}` } : asked;
             },
           };
           dog = watchdog(engine, { idleMs: TURN_IDLE_MS, maxMs: TURN_TIMEOUT_MS }, () => turn.handle, {
-            patient: () => patience[job._id] ?? 0,
+            patient: () => Math.max(patience[job._id] ?? 0, retryingUntil),
             waiting: () => turn.asking > 0,
             end: () => endTurn(job._id),
           });
