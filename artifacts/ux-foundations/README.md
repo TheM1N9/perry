@@ -92,6 +92,8 @@ The exit code is 0 only when every check passed.
   - Recording uses a `PerformanceObserver` with `buffered: true`, through `Page.addScriptToEvaluateOnNewDocument`.
   - Recording runs for 4 s after the page is ready.
   - Shifts right after input are excluded.
+  - The score is CLS as web-vitals defines it: the largest session window (shifts less than 1 s apart, at most 5 s
+    long), not the sum of every shift. Every shift is still kept in `result.json`.
 - `/ux-gallery` holds only the shared primitives, so it must have a CLS of 0: anything there is a font, icon or
   primitive moving.
 - The screens are owned by other areas, so they are held to the "good" bound, a CLS under 0.1. Each shift's source

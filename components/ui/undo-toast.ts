@@ -29,7 +29,8 @@ export async function doWithUndo<T>(
 ): Promise<T | undefined> {
   const id = options.id ?? `undo-${++lastId}`
   let undoing = false
-  const running = action()
+  // Started at once, with a throw before its first await turned into a rejection, so it takes the failure path below.
+  const running = new Promise<T>((resolve) => resolve(action()))
 
   // Sonner merges an update into the toast with the same id, so each one says what it no longer has.
   const done = () => toast.success("Undone", { id, description: undefined, action: undefined, duration: 2_000 })

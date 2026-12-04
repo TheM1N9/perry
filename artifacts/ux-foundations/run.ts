@@ -37,11 +37,25 @@ const SOURCE_ALLOW: Array<{ file: RegExp; line?: RegExp; why: string }> = [
   { file: /components\/ui\/sidebar\.tsx$/, line: /shadow-\[0_0_0_1px_var\(--sidebar-/, why: "the outline variant's 1px ring, in token colours" },
 ];
 
+/**
+ * CLS as web-vitals defines it: shifts are grouped into session windows (a gap over 1 s, or a window over 5 s, starts
+ * a new one), and the score is the largest window's sum, not the sum of every shift.
+ */
+function sessionWindowCls(shifts: Array<{ at: number; value: number }>) {
+  let largest = 0, sum = 0, first = -Infinity, last = -Infinity;
+  for (const { at, value } of [...shifts].sort((a, b) => a.at - b.at)) {
+    if (at - last > 1000 || at - first > 5000) { sum = 0; first = at; }
+    sum += value; last = at;
+    largest = Math.max(largest, sum);
+  }
+  return largest;
+}
+
 function scanSource() {
   const files = [...walk(join(REPO, "components"), (f) => /\.(tsx?|css)$/.test(f)), ...walk(join(REPO, "app"), (f) => /\.(tsx?|css)$/.test(f))];
   const found: Array<{ file: string; line: number; kind: string; value: string }> = [];
   for (const path of files) {
-    const file = relative(REPO, path);
+    const file = relative(REPO, path).replaceAll("\\", "/"); // Windows separators, so the slash-based allowlists match.
     const lines = readFileSync(path, "utf8").split("\n");
     lines.forEach((text, index) => {
       // Comments and URLs carry # without being colours (an issue number, an anchor).
@@ -375,8 +389,8 @@ try {
     await sleep(4000);
     if (browser.errors.length > errorsBefore) errorsByRoute[path] = browser.errors.slice(errorsBefore).map((e: string) => e.split("\n")[0]);
     const { shifts, fcp } = await evaluate(`({ shifts: window.__shifts, fcp: window.__fcp })`);
-    const counted = (shifts as Array<{ value: number; input: boolean }>).filter((s) => !s.input);
-    cls[path === `/chat/${chat}` ? "/chat/[id]" : path] = { cls: Math.round(counted.reduce((sum, s) => sum + s.value, 0) * 10000) / 10000, fcp, shifts: counted };
+    const counted = (shifts as Array<{ at: number; value: number; input: boolean }>).filter((s) => !s.input);
+    cls[path === `/chat/${chat}` ? "/chat/[id]" : path] = { cls: Math.round(sessionWindowCls(counted) * 10000) / 10000, fcp, shifts: counted };
   }
   notes.cls = cls;
   notes.errorsByRoute = errorsByRoute;
