@@ -156,6 +156,8 @@ try {
   await app.until(() => fetch(`${BASE}/api/backend/http/health`).then((r) => r.ok, () => false), "the production server", 120);
   app.start("runner");
   await app.until(async () => (await app.computers()).some((c) => c.online && c.engines.some((e) => e.kind === "grok" && e.signedIn)), "the runner with the fake Grok", 120);
+  // A fresh Perry opens on its welcome page, which has no sidebar; this checks the app around the dashboard, not that.
+  await app.call("dashboard:skipOnboarding", { key: KEY });
   for (let start = 0; start < CHATS; start += 25) {
     await Promise.all(Array.from({ length: Math.min(25, CHATS - start) }, () => app.call<string>("dashboard:createChat", { key: KEY })));
   }

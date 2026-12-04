@@ -65,7 +65,7 @@ try {
   await until(async () => (await one!.signedIn()), "signed in", 90);
   step({ step: "dashboard signed in", ms: Date.now() - opened });
   await shot("new-02-dashboard-first-load", "the dashboard, first load");
-  if (await clickText("^(skip|skip for now|later)")) { await sleep(1500); await shot("new-03-after-skip", "after skipping the welcome"); }
+  if (await clickText("^(start chatting|skip|skip for now|later)$")) { await sleep(1500); await shot("new-03-after-welcome", "after the welcome page's main button"); }
   await go("/chat");
   await shot("new-04-new-chat", "a new chat, empty");
   const asked = Date.now();

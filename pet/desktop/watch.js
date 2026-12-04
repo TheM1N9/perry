@@ -1,28 +1,27 @@
 /**
  * Told when a file changes, without polling it. fs.watchFile stats the file on
- * a timer (every 1–2 s here, for days); this asks the system to say when its
- * folder changes instead (inotify, FSEvents, ReadDirectoryChangesW), so an
- * idle app does not wake at all.
+ * a timer (every 1–2 s here, for days); this asks the system to say when the
+ * file changes instead (inotify, kqueue, ReadDirectoryChangesW), so an idle
+ * app does not wake at all.
  *
- * The folder is watched, not the file: a file saved by renaming a new one over
- * it (as desktop.json and pet.json are) is a new file each time, and a watch of
- * the old one would hear nothing more. A folder that does not exist yet (Perry
- * not set up) is waited for from the nearest one that does. Where the system
- * can't watch at all, it falls back to a slow poll.
+ * The file is watched, not its folder: Perry's home is busy (logs, the
+ * database), and a folder watch wakes on every write in it. A file saved by
+ * renaming a new one over it (as desktop.json and pet.json are) is a new file
+ * each time, so any event re-arms the watch on whatever is at the path now.
+ * A file that is not there yet (Perry not set up) is looked for now and then,
+ * since the only way to hear it appear would be to watch that busy folder.
  */
 
-import { existsSync, unwatchFile, watch, watchFile } from "node:fs";
-import { basename, dirname } from "node:path";
+import { existsSync, watch } from "node:fs";
 
 /** Saves come as a burst of events (write, rename, chmod): one call for them. */
 const SETTLE_MS = 150;
-/** Only where watching is not possible. */
-const FALLBACK_POLL_MS = 10_000;
+/** How often a file that does not exist yet is looked for. */
+const MISSING_POLL_MS = 30_000;
 
-/** `onChange()` after `file` (or the way to it) changes. `close()` ends it. */
+/** `onChange()` after `file` changes, appears or goes. `close()` ends it. */
 export function watchPath(file, onChange) {
   let watcher = null;
-  let polling = false;
   let timer = null;
   let closed = false;
 
@@ -32,7 +31,7 @@ export function watchPath(file, onChange) {
     timer = setTimeout(() => {
       timer = null;
       if (closed) return;
-      // Watched again each time: the folder may have just been made, or replaced.
+      // Watched again each time: the file may have just been made, replaced or deleted.
       arm();
       onChange();
     }, SETTLE_MS);
@@ -41,31 +40,31 @@ export function watchPath(file, onChange) {
   const stop = () => {
     watcher?.close();
     watcher = null;
-    if (polling) unwatchFile(file, fire);
-    polling = false;
+    clearTimeout(timer);
+    timer = null;
+  };
+
+  const waitFor = () => {
+    timer = setTimeout(() => {
+      timer = null;
+      if (closed) return;
+      if (existsSync(file)) fire();
+      else waitFor();
+    }, MISSING_POLL_MS);
+    timer.unref?.();
   };
 
   function arm() {
     stop();
-    // The nearest folder there is, and the name in it on the way to the file.
-    let dir = dirname(file);
-    let name = basename(file);
-    while (!existsSync(dir) && dirname(dir) !== dir) {
-      name = basename(dir);
-      dir = dirname(dir);
-    }
+    if (!existsSync(file)) return waitFor();
     try {
-      watcher = watch(dir, { persistent: false }, (_event, changed) => {
-        // No name: the system could not say which, so it may be this one.
-        if (!changed || String(changed) === name) fire();
-      });
-      // The folder went (deleted, unmounted): looked for again.
+      watcher = watch(file, { persistent: false }, () => fire());
+      // Deleted, unmounted, or the watch went stale: looked at again.
       watcher.on("error", () => fire());
     } catch {
-      // Out of watches, or a file system that can't: a slow poll rather than nothing.
+      // Gone between the check and the watch, out of watches, or a file system that can't: looked for later.
       watcher = null;
-      polling = true;
-      watchFile(file, { interval: FALLBACK_POLL_MS, persistent: false }, fire);
+      waitFor();
     }
   }
 
@@ -73,8 +72,6 @@ export function watchPath(file, onChange) {
   return {
     close() {
       closed = true;
-      clearTimeout(timer);
-      timer = null;
       stop();
     },
   };

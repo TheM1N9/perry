@@ -14,7 +14,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { shownStep, type Pose } from "@/convex/lib/activity";
 import { limitWarning } from "@/convex/lib/usage";
 import type { Board, TodoView } from "@/convex/todos";
-import { errorText, plural, useNow } from "@/lib/format";
+import { errorText, plural, tickText } from "@/lib/format";
 import { KEY_STORAGE, SessionContext, useDashboardKey } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { countdown, dueLabel } from "@/lib/when";
@@ -248,6 +248,29 @@ const CHAT_STORAGE = "perry.pet.chat";
 const ASKS = { command: "run a command", file: "change files", write: "write a file", browser: "do this in its browser", contact: "talk with someone new", message: "message someone", brain: "tidy Brain", tool: "confirm a tool request", permission: "use additional computer access" } as const;
 /** A step that has taken this long shows its time. */
 const STEP_TIMER_MS = 5_000;
+/** With nothing timed coming up, he looks at the time this often (a date changing, a meeting about to start). */
+const IDLE_TICK_MS = 30_000;
+/** While he is at work or listening: a step held a moment after it ends, the meeting's own times. */
+const BUSY_TICK_MS = 5_000;
+
+/**
+ * The time, for his page: a new value at `wakeAt` (the next moment something he shows changes, set as he renders)
+ * or after `idleMs` at the latest. The timer is set again after each render, and goes with him.
+ */
+function useWakingNow(wakeAt: { current: number }, idleMs: { current: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const at = Math.min(wakeAt.current + 20, Date.now() + idleMs.current);
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(50, at - Date.now()));
+    return () => window.clearTimeout(timer);
+  });
+  return now;
+}
+
+/** A time that runs ("2:41"), written into its own text each second from the shared clock (tickText): nothing around it renders again. */
+function Ticking({ format }: { format: (now: number) => string }) {
+  return <span className="nums" ref={tickText(format)} />;
+}
 
 function Pet() {
   const key = useDashboardKey();
@@ -291,7 +314,11 @@ function Pet() {
   const { view: pauseView, setPaused } = usePause("pet");
   const pausedAt = pauseView?.paused?.at;
   const [pauseHidden, setPauseHidden] = useState<number | null>(null);
-  const now = useNow(1000);
+  // Not a re-render of all of him every second, for days: he renders again at the next moment something he shows
+  // changes (wakeAt, worked out as he renders, below), and running times tick in their own text (Ticking).
+  const wakeAt = useRef(Number.POSITIVE_INFINITY);
+  const idleMs = useRef(IDLE_TICK_MS);
+  const now = useWakingNow(wakeAt, idleMs);
   const meeting = useMeetings(key, now, Boolean(pausedAt));
   const connection = useConnection();
   const [offline, setOffline] = useState(false);
@@ -814,7 +841,7 @@ function Pet() {
   useEffect(() => { setAwaySeen(awayId ? { id: awayId, since: Date.now() } : null); }, [awayId]);
   const awayShowing = Boolean(awaySeen && awaySeen.id === awayId && now - awaySeen.since < AWAY_SHOWS_MS);
   // How long the step has taken, once that is worth saying.
-  const took = (since?: number) => since !== undefined && now - since >= STEP_TIMER_MS ? countdown(now - since) : undefined;
+  const took = (since?: number) => since !== undefined && now - since >= STEP_TIMER_MS ? <Ticking format={(at) => countdown(at - since)} /> : undefined;
   let bubble: ReactNode = null;
   let urgent = false;
   /** What he is saying can wait, so being quiet for an hour holds it back. */
@@ -824,7 +851,8 @@ function Pet() {
   if (meeting.state.phase !== "off" && !meeting.nativeControls) {
     const listening = meeting.state.phase === "listening";
     const warning = meeting.state.droppedMs ? "Some audio could not be transcribed." : meeting.state.system !== "live" ? /permission/i.test(meeting.state.system ?? "") ? meeting.state.system : "Microphone only. I can't hear the other side yet." : meeting.state.mic !== "live" ? "Computer sound only. I can't hear your microphone." : "Hearing you and the call. Only text is saved.";
-    bubble = <Bubble id="meeting" title={listening ? `Listening · ${clockOf(now - (meeting.state.startedAt ?? now))}` : meeting.state.phase === "starting" ? "Opening my ears…" : "Finishing the transcript…"}
+    const startedAt = meeting.state.startedAt ?? now;
+    bubble = <Bubble id="meeting" title={listening ? <>Listening · <Ticking format={(at) => clockOf(at - startedAt)} /></> : meeting.state.phase === "starting" ? "Opening my ears…" : "Finishing the transcript…"}
       detail={meeting.state.progress !== undefined ? `Downloading speech model: ${Math.round(meeting.state.progress * 100)}%` : warning}>
       {listening && <BubbleButton primary onClick={meeting.stop}>Stop Notetaker</BubbleButton>}
       {meeting.state.phase === "starting" && <BubbleButton onClick={meeting.stop}>Cancel</BubbleButton>}
@@ -867,7 +895,7 @@ function Pet() {
     const todo = late[late.length - 1];
     urgent = true;
     bubble = (
-      <Bubble tone="late" title={todo.title} detail={`${countdown(now - todo.dueAt!)} late${late.length > 1 ? ` · ${late.length - 1} more` : ""}`}>
+      <Bubble tone="late" title={todo.title} detail={<><Ticking format={(at) => countdown(at - todo.dueAt!)} /> late{late.length > 1 ? ` · ${late.length - 1} more` : ""}</>}>
         <BubbleButton primary onClick={() => done(todo)}>Done</BubbleButton>
         <BubbleButton onClick={() => attempt(pushBack({ key, id: todo.id, minutes: 10 }))}>10 min</BubbleButton>
         <BubbleButton onClick={() => attempt(pushBack({ key, id: todo.id, minutes: 60 }))}>1 hour</BubbleButton>
@@ -876,7 +904,7 @@ function Pet() {
   } else if (next && next.dueAt! - now <= HOLD_MIN * 60_000) {
     urgent = true;
     bubble = (
-      <Bubble tone="soon" title={next.title} detail={`in ${countdown(next.dueAt! - now)}`}>
+      <Bubble tone="soon" title={next.title} detail={<>in <Ticking format={(at) => countdown(next.dueAt! - at)} /></>}>
         <BubbleButton primary onClick={() => done(next)}>Done</BubbleButton>
         <BubbleButton onClick={() => attempt(pushBack({ key, id: next.id, minutes: 10 }))}>Later</BubbleButton>
       </Bubble>
@@ -897,9 +925,10 @@ function Pet() {
     ambient = true;
     bubble = <Bubble id="working" title={step?.label ?? "On it…"} detail={writing ? excerpt(petStream!, true) : took(step?.since)} onOpen={() => openChat(chatId)} />;
   } else if (away && awayStep && awayShowing) {
-    const where = [away.chat && `In ${away.chat}`, took(awayStep.since)].filter(Boolean).join(" · ");
+    const time = took(awayStep.since);
+    const where = away.chat || time ? <>{away.chat && `In ${away.chat}`}{away.chat && time && " · "}{time}</> : undefined;
     ambient = true;
-    bubble = <Bubble id="elsewhere" title={awayStep.label} detail={where || undefined} onOpen={() => openChat(away.conversationId)} />;
+    bubble = <Bubble id="elsewhere" title={awayStep.label} detail={where} onOpen={() => openChat(away.conversationId)} />;
   } else if (next) {
     const minutes = (next.dueAt! - now) / 60_000;
     const step = [...HEADS_UP_MIN].reverse().find((mark) => minutes <= mark);
@@ -960,6 +989,19 @@ function Pet() {
   }
   // Paused, he is off duty whatever else goes on, unless something needs the owner now.
   const asleep = meeting.state.phase !== "off" ? false : pausedAt ? !urgent && !open : !onDuty && now - lastBusy.current >= NAP_AFTER_MS;
+  // The next moment what he shows changes: an approval expiring, a to-do coming up, late or worth a heads-up, a
+  // bubble's time ending, his nap. Steps and the panel's own times are looked at more often while they show.
+  const moments: number[] = [lastBusy.current + NAP_AFTER_MS, quietUntil, updateNews ?? 0, limitNews?.until ?? 0, said?.until ?? 0];
+  for (const item of approvals ?? []) moments.push(item.expiresAt);
+  for (const todo of timed) {
+    const due = todo.dueAt!;
+    moments.push(due, due - HOLD_MIN * 60_000, ...HEADS_UP_MIN.map((mark) => due - mark * 60_000));
+    for (const shownAt of headsUp.current.get(todo.id)?.steps.values() ?? []) if (shownAt) moments.push(shownAt + HEADS_UP_SHOWS_MS);
+  }
+  if (awaySeen) moments.push(awaySeen.since + AWAY_SHOWS_MS);
+  for (const since of [step?.since, awayStep?.since]) if (since !== undefined) moments.push(since + STEP_TIMER_MS);
+  wakeAt.current = Math.min(Number.POSITIVE_INFINITY, ...moments.filter((at) => at > now));
+  idleMs.current = open ? 1000 : working || away || meeting.state.phase !== "off" ? BUSY_TICK_MS : IDLE_TICK_MS;
   // Under his name: what he is doing, what waits on you, or a new version of him, a click away.
   const status: ReactNode = offline ? "Can't reach Perry. Trying again…" : pausedAt ? (
     <>Paused ·{" "}
@@ -988,7 +1030,7 @@ function Pet() {
           ) : "Here when you need him";
   const panel = (
     <Panel tab={tab} onTab={setTab} needs={needs} onClose={() => setOpen(false)} onOpenApp={() => openPath("/")}
-      status={meeting.state.phase === "listening" ? <Button variant="link" className="h-auto p-0 text-xs" onClick={meeting.stop}>Listening · {clockOf(now - (meeting.state.startedAt ?? now))} · Stop</Button> : status}
+      status={meeting.state.phase === "listening" ? <Button variant="link" className="h-auto p-0 text-xs" onClick={meeting.stop}>Listening · <Ticking format={(at) => clockOf(at - (meeting.state.startedAt ?? at))} /> · Stop</Button> : status}
       mode={meeting.state.phase === "listening" ? "call" : voice.state === "listening" ? "you" : petChat?.isRunning || voice.state === "transcribing" ? "busy" : "idle"}
       menu={window.perryPet ? <PetMenu voice={localVoice} onVoice={changeVoice} quiet={quiet} onQuiet={() => quietFor(quiet ? 0 : Date.now() + QUIET_MS)} /> : undefined}>
       {window.perryPet?.startMeeting && meeting.state.phase === "off" && <div className="flex justify-end px-3 pt-2"><Button variant="ghost" size="sm" onClick={() => void meeting.start()}>Start Notetaker</Button></div>}
@@ -1085,7 +1127,7 @@ type Tone = "late" | "soon" | "ask";
 function Bubble({ id, title, detail, note, code, tone, onClose, onOpen, onPointer, children }: {
   /** Keeps it the same bubble while its words change, as a step does. */
   id?: string;
-  title: string; detail?: string;
+  title: ReactNode; detail?: ReactNode;
   /** A quiet last line, like what a reply took. */
   note?: string;
   code?: string; tone?: Tone; onClose?: () => void; onOpen?: () => void;
@@ -1099,7 +1141,7 @@ function Bubble({ id, title, detail, note, code, tone, onClose, onOpen, onPointe
   const rise = below ? -1 : 1;
   return (
     <motion.div
-      key={id ?? `${title}:${tone ?? ""}`}
+      key={id ?? `${typeof title === "string" ? title : ""}:${tone ?? ""}`}
       data-solid
       role="status"
       initial={{ opacity: 0, y: 10 * rise, scale: 0.92 }}
