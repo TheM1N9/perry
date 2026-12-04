@@ -47,6 +47,8 @@ function dayOf(at: number, now: number) {
   const date = new Date(at);
   return date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", ...(date.getFullYear() !== new Date(now).getFullYear() ? { year: "numeric" } : {}) });
 }
+/** Nothing to copy yet: said as news, not as a failure. */
+const NO_SPEECH = "No speech transcribed yet.";
 /** Only what isn't simply done: a finished meeting says nothing about itself. */
 const statusOf = { asked: "Waiting for your computer", listening: "Recording", writing: "Writing notes…", done: null, failed: "Needs attention" } as const;
 
@@ -220,7 +222,7 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
   };
   const copyTranscript = async () => {
     const text = convex.query(api.meetings.transcript, { key, id: meeting.id }).then((segments) => {
-      if (!segments.length) throw new Error("No speech transcribed yet.");
+      if (!segments.length) throw new Error(NO_SPEECH);
       return transcriptText(segments);
     });
     // Safari lets a click copy only while it lasts: the write starts now, and the text follows when it arrives.
@@ -256,7 +258,7 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
           <DropdownMenuItem disabled={live || writing} onClick={() => setRewriting(true)}><RefreshCwIcon />{meeting.status === "failed" ? "Retry write-up…" : "Write up again…"}</DropdownMenuItem>
           <DropdownMenuItem onClick={() => void attempt(askPerry)}><MessageSquareIcon />Ask Perry</DropdownMenuItem>
           {note && <DropdownMenuItem render={<Link href={noteHref(note.id)} />}><FileTextIcon />Edit in Brain</DropdownMenuItem>}
-          <DropdownMenuItem onClick={() => void attempt(copyTranscript)}><CopyIcon />Copy transcript</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => void copyTranscript().catch((error) => error instanceof Error && error.message === NO_SPEECH ? toast.info(NO_SPEECH) : toast.error(errorText(error)))}><CopyIcon />Copy transcript</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onClick={() => setRemoving(true)}><Trash2Icon />Delete</DropdownMenuItem>
         </DropdownMenuContent>

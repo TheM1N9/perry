@@ -505,7 +505,7 @@ try {
       await one.click("Show pet");
       await app.until(async () => (await one.titles()).includes("Pet"), "the pet's items", 15);
       // The Notetaker's items are the app's own now, at the top of its menu, pet or no pet.
-      await one.main(`d.menu().find((item) => item.label === ${JSON.stringify(process.platform === "darwin" ? "Meetings…" : "Meetings")}).click(); return true;`);
+      await one.main(`d.menu().find((item) => item.label === "Meetings").click(); return true;`);
       assert.deepEqual(await one.main<string[]>(`return globalThis.opened;`), ["http://127.0.0.1:1/meetings"]);
       assert.equal(await one.state(), null);
     } finally {

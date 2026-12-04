@@ -55,6 +55,8 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
   let prompt = null;
   let busy = false;
   let error = "";
+  /** Whether the start that failed was to join the call too, so Try again does the same. */
+  let errorJoined = false;
   let disposed = false;
   /** The screen the pill came up on; it stays there until it goes, so it never jumps while the owner reaches for it. */
   let displayId = null;
@@ -168,7 +170,7 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
   };
   const askCard = (now, event, detected) => {
     if (error) return { id: event ? eventKey(event) : `call:${callId}`, size: "open", icon: "perry", title: "Couldn't start notes", detail: error, event, menu: { kind: "ask", joinUrl: event?.joinUrl },
-      closable: true, primary: event?.joinUrl ? { name: "join", label: "Try again" } : { name: "start", label: "Try again" } };
+      closable: true, primary: errorJoined && event?.joinUrl ? { name: "join", label: "Try again" } : { name: "start", label: "Try again" } };
     const where = event?.joinUrl ? host(event.joinUrl) : "";
     const minutes = event ? Math.round((event.startsAt - now) / 60_000) : 0;
     const when = !event ? "" : minutes > 0 ? `Starts in ${minutes} min` : minutes === 0 ? "Starting now" : `Started ${-minutes} min ago`;
@@ -284,6 +286,7 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
     const event = prompt.event;
     busy = true;
     error = "";
+    errorJoined = joinCall;
     render();
     try {
       const result = await start(event ? { title: event.title, eventId: event.eventId, ...(joinCall && event.joinUrl ? { joinUrl: event.joinUrl } : {}) } : {});

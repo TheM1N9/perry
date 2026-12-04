@@ -64,11 +64,10 @@ const mainProcesses = () => spawnSync("ps", ["-eo", "pid=,args="], { encoding: "
 const desktopJson = () => JSON.parse(readFileSync(join(app.home, "desktop.json"), "utf8")) as { pet?: boolean; holder?: { pid: number; desktop: boolean; packaged: boolean }; installed?: unknown };
 const petPages = (one: DesktopApp) => one.main<string[]>(`return electron.webContents.getAllWebContents().map((w) => w.getURL().split("#")[0]).filter((url) => url.endsWith("/pet"));`);
 type Meeting = { _id: string; status: string; segments: number; noteId?: string; device?: string; title: string };
-// The menu's Notetaker items, as pet/main.js names them: title case on macOS, sentence case elsewhere.
-const MAC = process.platform === "darwin";
-const TAKE_NOTES = MAC ? "Take Meeting Notes" : "Take meeting notes";
-const STOP_NOTES = MAC ? "Stop Notes" : "Stop notes";
-const MEETINGS = MAC ? "Meetings…" : "Meetings";
+// The menu's Notetaker items, as pet/main.js names them on Linux (sentence case; macOS has them in title case).
+const TAKE_NOTES = "Take meeting notes";
+const STOP_NOTES = "Stop notes";
+const MEETINGS = "Meetings";
 const meetingRow = (id: string) => app.rows("meetings").find((row) => row._id === id) as Meeting | undefined;
 const transcriptOf = async (id: string) => (await app.call<Array<{ text: string }>>("meetings:transcript", { key: KEY, id })).map((s) => s.text).join(" ");
 /** Once the write-up is done or has given up. */
