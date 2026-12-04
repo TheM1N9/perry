@@ -78,18 +78,19 @@ const riffChat = async (ctx: Reader, id: Id<"conversations">) =>
  * agent settling its own chat), which does not count.
  */
 export async function holdsOpen(ctx: Reader, chat: Doc<"conversations">, turn?: Id<"codexTurns">): Promise<string | null> {
+  // What waits on the owner first: a reply stuck on an approval is also still running, and the approval is what to answer.
+  const asking = (await ctx.db.query("approvals").withIndex("by_connected_request", (q) => q.eq("conversationId", chat._id)).collect())
+    .some((row) => (row.status === "pending" || row.status === "reviewing") && row.createdAt > Date.now() - APPROVAL_TTL_MS);
+  if (asking) return "This chat is waiting for your approval. Answer it first.";
+  if (await ctx.db.query("userQuestions").withIndex("by_chat", (q) => q.eq("conversationId", chat._id).eq("status", "pending")).first()) {
+    return "Perry asked you something here. Answer it first.";
+  }
   if (!turn && (chat.pendingTurns ?? 0) > 0) return "Perry is still replying here. Settle it once the reply is done.";
   if (turn && (chat.pendingTurns ?? 0) > 0) return "Another message is waiting here.";
   for (const status of ["running", "queued"] as const) {
     const busy = (await ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", chat._id).eq("status", status)).collect())
       .some((row) => row._id !== turn && row.kind !== "compact" && !row.flush && !row.checkpoint);
     if (busy) return status === "running" ? "Perry is still replying here. Settle it once the reply is done." : "A message is waiting to be answered here.";
-  }
-  const asking = (await ctx.db.query("approvals").withIndex("by_connected_request", (q) => q.eq("conversationId", chat._id)).collect())
-    .some((row) => (row.status === "pending" || row.status === "reviewing") && row.createdAt > Date.now() - APPROVAL_TTL_MS);
-  if (asking) return "This chat is waiting for your approval. Answer it first.";
-  if (await ctx.db.query("userQuestions").withIndex("by_chat", (q) => q.eq("conversationId", chat._id).eq("status", "pending")).first()) {
-    return "Perry asked you something here. Answer it first.";
   }
   const task = chat.taskId ? await ctx.db.get(chat.taskId) : null;
   if (task && (task.status === "queued" || task.status === "running" || task.status === "blocked")) return "This chat's background task is still going.";

@@ -71,8 +71,8 @@ try {
   // --- 1. Settle and Undo, by the owner (API, idempotent) ------------------------------------------------
   const first = await call<{ settledAt: number; next: string | null }>("settle:settleChat", { key: KEY, id: trip });
   const again = await call<{ settledAt: number }>("settle:settleChat", { key: KEY, id: trip });
-  const listedSettled = (await call<{ page: Array<{ id: string }> }>("dashboard:listChatsPage", { key: KEY, settled: true, paginationOpts: { numItems: 30, cursor: null } })).page.map((c) => c.id);
-  const listedOpen = (await call<{ page: Array<{ id: string }> }>("dashboard:listChatsPage", { key: KEY, settled: false, paginationOpts: { numItems: 30, cursor: null } })).page.map((c) => c.id);
+  const listedSettled = (await call<{ page: Array<{ id: string }> }>("dashboard:listChatsPage", { key: KEY, settled: true, numItems: 30, cursor: null })).page.map((c) => c.id);
+  const listedOpen = (await call<{ page: Array<{ id: string }> }>("dashboard:listChatsPage", { key: KEY, settled: false, numItems: 30, cursor: null })).page.map((c) => c.id);
   check("settleIsIdempotentAndListsSplit", settled(trip) && again.settledAt === first.settledAt && listedSettled.includes(trip) && !listedOpen.includes(trip) && chat(trip)!.settledBy?.by === "owner",
     { settledBy: chat(trip)!.settledBy, listedSettled, listedOpen });
   await call("settle:unsettleChat", { key: KEY, id: trip, undo: true });
@@ -88,6 +88,14 @@ try {
   const back = await app.getChat(trip) as Record<string, unknown>;
   check("newMessageUnsettles", !settled(trip) && back.settledAt === undefined, { settledAt: chat(trip)!.settledAt, lastMessageAt: chat(trip)!.lastMessageAt });
 
+  // The dashboard, in headless Chrome, for the checks below that look at it.
+  dash = await app.openBrowser();
+  const page = dash!;
+  const js = page.evaluate;
+  const waitFor = (expression: string, what: string, seconds = 20) => until(async () => Boolean(await js(expression)), what, seconds);
+  const click = (selector: string) => js(`(() => { const e = document.querySelector(${sel(selector)}); if (!e) throw new Error("not on the page: " + ${sel(selector)}); e.click(); return true; })()`);
+  const clickText = (text: string, scope = "button") => js(`(() => { const e = [...document.querySelectorAll(${sel(scope)})].find(e => e.innerText.trim() === ${sel(text)}); if (!e) throw new Error("no " + ${sel(text)}); e.click(); return true; })()`);
+
   // --- 4. Refused while a reply runs, and while an approval waits -----------------------------------------
   const busy = await titled("Long reply");
   await call("dashboard:sendChat", { key: KEY, id: busy, text: "QUIET 8" });
@@ -100,6 +108,13 @@ try {
   await until(async () => Boolean(approvalId = (await call<Array<{ id: string; chat?: { id: string } }>>("approvals:pending", { key: KEY })).find((a) => a.chat?.id === asking)?.id ?? ""), "the approval", 60);
   const whileAsking = await refusal(call("settle:settleChat", { key: KEY, id: asking }));
   check("refusedWhileApprovalWaits", /approval/.test(whileAsking) && !settled(asking), whileAsking);
+  // The chat's header says why it cannot settle.
+  await page.send("Page.navigate", { url: `${BASE}/chat/${asking}` });
+  await waitFor(`Boolean(document.querySelector("[data-settle-button]"))`, "the approval chat's header");
+  check("dashboardSettleDisabledWhileApprovalWaits", await js(`document.querySelector("[data-settle-button]").disabled`) === true);
+  // Answered, it no longer holds the runner's other turns back.
+  await call("approvals:decide", { key: KEY, id: approvalId, approved: false });
+  await until(async () => !(await app.getChat(asking)).isRunning, "the declined reply to end", 60);
 
   // --- 5. Agents: their own chat at the end of the reply; another chat only within reach --------------------
   const agentChat = await titled("Done by Perry");
@@ -116,12 +131,6 @@ try {
   check("agentUnsettles", !settled(older), chat(older)!.settledBy);
 
   // --- 6. The dashboard: header Settle, toast Undo, keyboard shortcut, Settled section, Settings ----------
-  dash = await app.openBrowser();
-  const page = dash!;
-  const js = page.evaluate;
-  const waitFor = (expression: string, what: string, seconds = 20) => until(async () => Boolean(await js(expression)), what, seconds);
-  const click = (selector: string) => js(`(() => { const e = document.querySelector(${sel(selector)}); if (!e) throw new Error("not on the page: " + ${sel(selector)}); e.click(); return true; })()`);
-  const clickText = (text: string, scope = "button") => js(`(() => { const e = [...document.querySelectorAll(${sel(scope)})].find(e => e.innerText.trim() === ${sel(text)}); if (!e) throw new Error("no " + ${sel(text)}); e.click(); return true; })()`);
   await page.send("Page.navigate", { url: `${BASE}/chat/${trip}` });
   await waitFor(`Boolean(document.querySelector("[data-settle-button]"))`, "the Settle button");
   await click("[data-settle-button]");
@@ -138,15 +147,11 @@ try {
   await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "S", code: "KeyS", windowsVirtualKeyCode: 83, modifiers: SHORTCUT });
   await until(() => settled(trip), "the keyboard shortcut to settle", 20).then(() => true, () => false);
   check("keyboardShortcutSettles", settled(trip));
-  // The running chat's header says why it cannot settle.
-  await page.send("Page.navigate", { url: `${BASE}/chat/${asking}` });
-  await waitFor(`Boolean(document.querySelector("[data-settle-button]"))`, "the approval chat's header");
-  check("dashboardSettleDisabledWhileApprovalWaits", await js(`document.querySelector("[data-settle-button]").disabled`) === true);
 
   // Settings → Chats: turning deleting on, and a day more, saved at once.
   await page.send("Page.navigate", { url: `${BASE}/settings/chats` });
-  await waitFor(`Boolean(document.querySelector('[data-retention="delete"] button[role="switch"]'))`, "Settings → Chats");
-  await click('[data-retention="delete"] button[role="switch"]');
+  await waitFor(`Boolean(document.querySelector('[data-retention="delete"] [role="switch"]'))`, "Settings → Chats");
+  await click('[data-retention="delete"] [role="switch"]');
   await until(async () => (await call<{ deleteSettledDays: number | null }>("settle:getRetention", { key: KEY })).deleteSettledDays === 30, "deleting to turn on at 30 days", 20);
   await click('[data-retention="delete"] button[aria-label="One day more"]');
   await until(async () => (await call<{ deleteSettledDays: number | null }>("settle:getRetention", { key: KEY })).deleteSettledDays === 31, "31 days from the dashboard", 20).then(() => true, () => false);
@@ -239,8 +244,8 @@ try {
   await until(async () => (await call<{ deleteSettledDays: number | null }>("settle:getRetention", { key: KEY })).deleteSettledDays === 30, "30 days from the phone", 20).then(() => true, () => false);
   const fromPhone = await call<{ deleteSettledDays: number | null }>("settle:getRetention", { key: KEY });
   await page.send("Page.navigate", { url: `${BASE}/settings/chats` });
-  await waitFor(`document.querySelector('[data-retention="delete"] input')?.value === "30"`, "the phone's 30 days on the dashboard").then(() => true, () => false);
-  const onDashboard = await js(`document.querySelector('[data-retention="delete"] input')?.value`);
+  await waitFor(`document.querySelector('[data-retention="delete"] input[inputmode="numeric"]')?.value === "30"`, "the phone's 30 days on the dashboard").then(() => true, () => false);
+  const onDashboard = await js(`document.querySelector('[data-retention="delete"] input[inputmode="numeric"]')?.value`);
   check("retentionRoundTripsDashboardAndPhone", shownOnPhone === "31" && fromPhone.deleteSettledDays === 30 && onDashboard === "30", { shownOnPhone, fromPhone, onDashboard });
   await p.js(`document.querySelector('[data-testid="chat-settings"]').scrollIntoView(); true`);
   await p.shot("phone-settings-chats");
@@ -263,14 +268,18 @@ try {
   await app.exchange(kept, "hello kept");
   await call("settle:setAutoSettle", { key: KEY, id: kept, enabled: false });
   await call("settle:setRetention", { key: KEY, deleteSettledDays: 1 });
-  // Wait out the quiet reply; the approval stays unanswered.
   await until(async () => !(await app.getChat(busy)).isRunning, "the quiet reply to end", 60);
+  // A chat with an approval waiting, unanswered through both sweeps: it neither settles nor goes.
+  const waiting = await titled("Waits for you");
+  await call("dashboard:sendChat", { key: KEY, id: waiting, text: "RUN echo settle-chats-e2e-waiting" });
+  let waitingApproval = "";
+  await until(async () => Boolean(waitingApproval = (await call<Array<{ id: string; chat?: { id: string } }>>("approvals:pending", { key: KEY })).find((a) => a.chat?.id === waiting)?.id ?? ""), "the second approval", 60);
 
   // Eight days on: every idle chat that may settle by itself does, the open and kept ones don't.
   const idle = await call<{ settled: number; deleted: number }>("settle:sweep", { now: Date.now() + 8 * DAY });
   const autoSettled = [gardenChat, filed, busy].every(settled) && chat(filed)!.settledBy?.by === "auto";
-  check("autoSettleAfterIdleDays", autoSettled && !settled(asking) && !settled(kept) && idle.deleted === 0,
-    { idle, filed: chat(filed)!.settledBy, asking: settled(asking), kept: settled(kept) });
+  check("autoSettleAfterIdleDays", autoSettled && !settled(waiting) && !settled(kept) && idle.deleted === 0,
+    { idle, filed: chat(filed)!.settledBy, waiting: settled(waiting), kept: settled(kept) });
 
   // Ten days on: the chats settled more than a day before go, with everything they own.
   const owned = (id: string) => {
@@ -291,8 +300,8 @@ try {
   check("autoDeleteRemovesEverythingTheChatOwned", !chat(filed) && leftover.length === 0 && threadMessages === 0 && !rows("chatAttachments").some((a: any) => a._id === attachmentId),
     { swept, ownedBefore, ownedAfter, threadMessages });
   check("autoDeleteRemovesItsFile", fileBefore && !existsSync(storedFile), { fileBefore, fileAfter: existsSync(storedFile) });
-  check("autoDeleteKeepsPinnedOpenAndUnsettled", Boolean(chat(pinnedChat)) && Boolean(chat(asking)) && Boolean(chat(kept)) && !chat(trip) && !chat(agentChat),
-    { pinned: Boolean(chat(pinnedChat)), asking: Boolean(chat(asking)), kept: Boolean(chat(kept)) });
+  check("autoDeleteKeepsPinnedOpenAndUnsettled", Boolean(chat(pinnedChat)) && Boolean(chat(waiting)) && Boolean(chat(kept)) && !chat(trip) && !chat(agentChat),
+    { pinned: Boolean(chat(pinnedChat)), waiting: Boolean(chat(waiting)), kept: Boolean(chat(kept)) });
   const logged = app.logs.server.split("\n").find((line: string) => /deleted \d+ settled chats?, freed [\d.]+ MB/.test(line)) ?? "";
   const retention = await call<{ lastCleanup: { chats: number; bytes: number } | null }>("settle:getRetention", { key: KEY });
   check("cleanupLoggedAndNoted", Boolean(logged) && retention.lastCleanup?.chats === swept.deleted && swept.deleted >= 4, { logged, lastCleanup: retention.lastCleanup });
@@ -303,7 +312,7 @@ try {
   writeFileSync(join(OUT, "dashboard-settings-cleanup.png"), Buffer.from((await page.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
 
   // An approval answered leaves nothing to settle around; deciding it keeps the run tidy.
-  await call("approvals:decide", { key: KEY, id: approvalId, approved: false }).catch(() => {});
+  await call("approvals:decide", { key: KEY, id: waitingApproval, approved: false }).catch(() => {});
   notes.dashboardErrors = page.errors.slice(0, 10);
   notes.phoneErrors = p.pageErrors.slice(0, 10);
   check("noUncaughtPageErrors", page.errors.length === 0 && p.pageErrors.length === 0, { dashboard: page.errors.slice(0, 3), phone: p.pageErrors.slice(0, 3) });
