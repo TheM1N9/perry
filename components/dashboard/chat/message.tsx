@@ -156,6 +156,7 @@ export function PendingRow({ text, attachments, skills, delivery, failed, reques
   onEdit?: (requestId: string) => void;
   onDiscard?: (requestId: string) => void;
 }) {
+  const waitingForNetwork = Boolean(failed?.retryable && failed.offline);
   return (
     <Message align="end" data-role="user" data-pending={failed ? "failed" : true}>
       <MessageContent className="gap-1">
@@ -166,9 +167,10 @@ export function PendingRow({ text, attachments, skills, delivery, failed, reques
           </BubbleContent>
         </Bubble>
         {failed && requestId ? (
-          <div role="alert" data-unsent className="flex max-w-[85%] flex-wrap items-center justify-end gap-x-1 gap-y-0.5 self-end text-xs">
-            <CircleAlertIcon className="size-3 shrink-0 text-destructive" aria-hidden />
-            <span className="text-destructive">{failed.retryable && failed.offline ? "Not sent yet. It sends when Perry is reachable." : `Couldn't send: ${failed.error.replace(/\.$/, "")}.`}</span>
+          // Waiting for the network is not an error: said quietly, and only a refusal is in red.
+          <div role={waitingForNetwork ? "status" : "alert"} data-unsent className="flex max-w-[85%] flex-wrap items-center justify-end gap-x-1 gap-y-0.5 self-end text-xs">
+            {waitingForNetwork ? <Clock3Icon className="size-3 shrink-0 text-muted-foreground" aria-hidden /> : <CircleAlertIcon className="size-3 shrink-0 text-destructive" aria-hidden />}
+            <span className={waitingForNetwork ? "text-muted-foreground" : "text-destructive"}>{waitingForNetwork ? "Not sent yet. It sends when Perry is reachable." : `Couldn't send: ${failed.error.replace(/\.$/, "")}.`}</span>
             <Button type="button" variant="ghost" size="xs" onClick={() => onRetry?.(requestId)}><RotateCcwIcon />Retry</Button>
             <Button type="button" variant="ghost" size="xs" onClick={() => onEdit?.(requestId)}><PencilIcon />Edit</Button>
             <Button type="button" variant="ghost" size="xs" className="text-muted-foreground" onClick={() => onDiscard?.(requestId)}><XIcon />Discard</Button>
