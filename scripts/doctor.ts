@@ -179,7 +179,7 @@ async function main() {
   const database = join(HOME, "perry.sqlite");
   if (existsSync(database)) ok("data", `${database} (${Math.round(statSync(database).size / 1024)} KB)`);
   else warn("data", `no database yet in ${HOME}; the server makes it when it starts`);
-  if (env.CONVEX_DEPLOYMENT) warn("convex", "this install still names a Convex deployment. Run: perry migrate");
+  if (env.CONVEX_DEPLOYMENT) warn("convex", "this install still names a Convex deployment; see \"Coming from a Convex install\" in INSTALL.md");
 
   // Telegram, which Perry polls: a webhook left from before stops that until the server removes it.
   const token = env.TELEGRAM_BOT_TOKEN;

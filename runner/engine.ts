@@ -53,6 +53,9 @@ import type { TurnErrorCode } from "../lib/turn-errors";
  *               sink.onSession before the turn runs. A session the engine
  *               can no longer resume may be replaced by a new one, reported
  *               with sink.onSession(new, old).
+ *   Retries     An engine that can't reach its vendor may wait and try the
+ *               turn again in the same session, telling sink.onRetry each
+ *               time; when it gives up, the turn fails as `unreachable`.
  *   Tools      Perry's own tools are an MCP server. `tools` offers it over
  *               HTTP (url and bearer header) and as a stdio command
  *               (runner/mcp-bridge.ts), for engines that ignore HTTP MCP.
@@ -348,6 +351,12 @@ export type TurnSink = {
   onAgents?(agents: ProviderAgentUpdate[]): void;
   /** Answer with the id of one of the request's options. */
   onRequest(request: EngineRequest): Promise<string>;
+  /**
+   * The engine couldn't reach its vendor and will try the turn again in the
+   * same session after `waitMs` (issue #395). `attempt` counts from 1. The turn
+   * is still running; interrupt() stops the wait.
+   */
+  onRetry?(retry: { attempt: number; waitMs: number; error: string }): void;
 };
 
 export type TurnState = "completed" | "failed" | "interrupted" | "cancelled";

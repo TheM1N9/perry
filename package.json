@@ -21,8 +21,7 @@
     "service": "bun scripts/service.ts",
     "smoke": "bun scripts/smoke.ts",
     "test": "bun test components artifacts/scroll",
-    "codegen": "bun scripts/codegen.ts",
-    "migrate": "bun scripts/migrate.ts"
+    "codegen": "bun scripts/codegen.ts"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^1.5.0",
