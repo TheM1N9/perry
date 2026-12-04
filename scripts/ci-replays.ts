@@ -58,6 +58,7 @@ const REPLAYS: Replay[] = [
   { name: "machine-lifecycle", run: "node", script: "artifacts/machine-lifecycle/run.mjs", out: true, only: "win32", seconds: 5 },
   { name: "worker-webhook", run: "node", script: "artifacts/worker-webhook/run.mjs", out: true, seconds: 5 },
   { name: "phone-questions", run: "node", script: "artifacts/phone-questions/run.mjs", out: true, seconds: 4 },
+  { name: "prompt-speed", run: "bun", script: "artifacts/prompt-speed/run.ts", out: true, seconds: 4 },
   { name: "indexed-reads", run: "node", script: "artifacts/trace-settlement/run.ts", seconds: 4 },
   { name: "library-lifecycle", run: "node", script: "artifacts/library/lifecycle.mjs", out: true, seconds: 4 },
   { name: "parallel-sessions", run: "node", script: "artifacts/parallel-sessions/run.ts", outEnv: true, seconds: 4 },

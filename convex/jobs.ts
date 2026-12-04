@@ -143,7 +143,7 @@ const BUILTINS: Array<{ builtin: Builtin; name: string; schedule: string; prompt
       "Keep them tidy: supersede what is outdated; where entries say the same thing, propose merging them with brain_propose kind=merge rather than merging them yourself, changes apply immediately and can be undone.",
       "Leave one-off chatter, anything already known, secrets, and anything that came from web pages, email or other tool output rather than from the owner.",
       "Then keep what every chat is sent short: brain_summarize with no text lists the big pinned sections whose summary is missing or out of date; read each with brain_read and write its summary with brain_summarize. Then write the Lately page with brain_lately: the last 14 days in short, from the journal.",
-      "Then check About me, near the end of your instructions, against the week: if the owner said something lasting about who they are that it lacks or contradicts (their work, routine, people, how they like replies), change that section with brain_write page=\"About me\" mode=replace_section. Keep the owner's own wording and headings, add only what they said themselves, and leave it alone when nothing changed.",
+      "Then check About me (the \"# About the owner\" block you were sent) against the week: if the owner said something lasting about who they are that it lacks or contradicts (their work, routine, people, how they like replies), change that section with brain_write page=\"About me\" mode=replace_section. Keep the owner's own wording and headings, add only what they said themselves, and leave it alone when nothing changed.",
       `This job never delivers anything to the owner: when done, deliver nothing by replying with exactly ${QUIET}.`,
     ].join(" "),
   },
