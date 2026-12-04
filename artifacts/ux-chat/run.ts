@@ -89,6 +89,9 @@ const newChat = async (title: string) => {
   await call("dashboard:renameChat", { key: KEY, id, title });
   return id;
 };
+/** The chat header's status mark of this kind (the sidebar's rows have status marks too, and come first). */
+const headerStatus = (kind: string) => `document.querySelector('h1')?.parentElement?.querySelector('[data-status="${kind}"]')`;
+
 /** Where the page is, and what the reader sees at one point of it (its words and how far down they sit). */
 const scrollState = () => js<{ top: number; fromBottom: number; jump: boolean; seen: string; y: number }>(`(() => { const s = document.getElementById('content'); const caret = document.caretRangeFromPoint(760, 320); const at = caret && (caret.startContainer.nodeType === 3 ? caret.startContainer.parentElement : caret.startContainer); return { top: Math.round(s.scrollTop), fromBottom: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), jump: [...document.querySelectorAll('button')].some(b => b.innerText.includes('Jump to latest')), seen: (at?.textContent ?? "").trim().slice(0, 80), y: Math.round(at?.getBoundingClientRect().top ?? 0) }; })()`);
 
@@ -382,13 +385,13 @@ try {
     await openChat(queued);
     await type("hello after the queue");
     await press("Enter");
-    await until(() => js<boolean>(`Boolean(document.querySelector('[data-status="queued"]')) && Boolean(document.querySelector('[data-step="waiting-for-slot"]'))`), "Waiting for a free slot", 30);
-    const header = await js<string>(`document.querySelector('[data-status="queued"]').innerText`);
+    await until(() => js<boolean>(`Boolean(${headerStatus("queued")}) && Boolean(document.querySelector('[data-step="waiting-for-slot"]'))`), "Waiting for a free slot", 30);
+    const header = await js<string>(`${headerStatus("queued")}.innerText`);
     await shot("state-waiting-for-slot.png");
     await sleep(4000);
     await call("dashboard:stopChat", { key: KEY, id: busy });
-    await until(() => js<boolean>(`Boolean(document.querySelector('[data-status="running"]'))`), "the queued chat starting", 60);
-    const first = await js<string>(`document.querySelector('[data-status="running"]').innerText`);
+    await until(() => js<boolean>(`Boolean(${headerStatus("running")})`), "the queued chat starting", 60);
+    const first = await js<string>(`${headerStatus("running")}.innerText`);
     await until(() => idle(queued), "the queued chat's reply", 60);
     const seconds = Number(first.match(/(\d+)s/)?.[1] ?? NaN);
     if (!header.includes("Waiting for a free slot") || !(seconds <= 3)) throw new Error(JSON.stringify({ header, first }));

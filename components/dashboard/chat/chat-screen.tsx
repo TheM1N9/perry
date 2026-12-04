@@ -1073,7 +1073,7 @@ export function ChatScreen() {
       </TopBar>
 
       <div className={cn("flex min-h-0 flex-1 flex-col", !selectedId && "justify-center-safe overflow-y-auto")}>
-      <div ref={scroller} onScroll={onScroll} className={cn("relative min-h-0", selectedId ? "flex-1 overflow-y-auto" : "shrink-0")} id="content" tabIndex={-1}>
+      <div ref={scroller} onScroll={onScroll} className={cn("relative min-h-0 [scrollbar-gutter:stable]", selectedId ? "flex-1 overflow-y-auto" : "shrink-0")} id="content" tabIndex={-1}>
         <div className={cn("mx-auto flex w-full max-w-3xl flex-col px-4 sm:px-6", selectedId && "min-h-full")}>
           {detailsUnavailable && <p className="mt-4 text-sm text-muted-foreground" role="status">Some chat details are temporarily unavailable.</p>}
           {selectedId && here.length > 0 && <Alert variant="quiet" className="mt-4" role="status">

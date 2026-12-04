@@ -74,14 +74,14 @@ export const MessageRow = memo(function MessageRow({ message, work, agents, assi
         {mine ? (
           <Bubble align="end" variant="muted" className="max-w-[85%]">
             <BubbleContent className="rounded-3xl px-4 py-2.5 text-md [overflow-wrap:anywhere]">
-              <div data-cite-text><Markdown text={message.text} skills={skills} /></div>
+              <div data-cite-text data-message-text><Markdown text={message.text} skills={skills} /></div>
               <AttachmentList attachments={message.attachments} align="end" />
             </BubbleContent>
           </Bubble>
         ) : (
           <div className="w-full min-w-0">
             {work && <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={message.text}><AgentRows agents={agents ?? []} /></WorkSummary>}
-            <div data-cite-text><Markdown text={message.text} /></div>
+            <div data-cite-text data-message-text><Markdown text={message.text} /></div>
             <AttachmentList attachments={message.attachments} />
             {message.memories && message.memories.length > 0 && <FromMemory memories={message.memories} />}
           </div>
