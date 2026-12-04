@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { listener } from "../../../pet/listen.js";
 import { noticeFlow } from "./notice-flow.js";
+import { callScenarios } from "./call-scenarios.js";
 import { cloudErrors } from "./cloud-errors.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -131,6 +132,9 @@ app.whenReady().then(async () => {
     ipcMain.on("meeting:status", hearReport);
     report.phase = "opening-capture";
     save();
+    report.phase = "call-scenarios";
+    save();
+    await callScenarios({ root, report, save });
     const state = await noticeFlow({ root, output, call, ears, report, save });
     report.initial = state;
     if (state.phase !== "listening" || state.mic !== "live") throw new Error(`Microphone capture did not start: ${JSON.stringify(state)}`);

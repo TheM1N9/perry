@@ -101,6 +101,8 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
     const previous = JSON.stringify(prompt);
     const now = Date.now();
     for (const [id, until] of snoozed) if (until <= now) snoozed.delete(id);
+    // A call recorded, however the recording started, is answered: stopping the notes mid-call must not ask again.
+    if (phase !== "off" && call.active) callHidden = true;
     const enabled = config && !config.paused && now - receivedAt < 90_000 && phase === "off";
     const detected = enabled && config.notice && call.active && !callHidden && !snoozed.has(`call:${callId}`);
     const event = enabled && config.headsUp ? config.upcoming.filter((item) =>
