@@ -43,11 +43,17 @@ const app = await perry({
 const { BASE, KEY, check, until, notes, rows, sql } = app;
 const PORT = Number(new URL(BASE).port);
 const call = app.call as <T = unknown>(path: string, args?: Record<string, unknown>) => Promise<T>;
-app.start("server");
-await until(() => fetch(`${BASE}/api/backend/http/health`).then((r) => r.ok, () => false), "the server", 180);
-app.start("runner");
-await until(async () => (await app.computers()).some((c) => c.online && c.engines.some((e) => e.kind === "grok" && e.signedIn)), "the runner with Grok signed in", 120);
-await call("dashboard:skipOnboarding", { key: KEY });
+// A Perry that fails to start is still stopped, and its temp home removed.
+try {
+  app.start("server");
+  await until(() => fetch(`${BASE}/api/backend/http/health`).then((r) => r.ok, () => false), "the server", 180);
+  app.start("runner");
+  await until(async () => (await app.computers()).some((c) => c.online && c.engines.some((e) => e.kind === "grok" && e.signedIn)), "the runner with Grok signed in", 120);
+  await call("dashboard:skipOnboarding", { key: KEY });
+} catch (error) {
+  await app.finish().catch(() => false); // the startup error below is the one worth seeing
+  throw error;
+}
 
 // The phone's origin: this computer's network address at Perry's port, serving the app's web export and passing /api on.
 const ORIGIN = `http://${own[0]}:${PORT}`;
@@ -59,7 +65,8 @@ const proxy: Server = createServer((req: IncomingMessage, res: ServerResponse) =
   res.on("close", () => onward.destroy());
   req.pipe(onward);
 });
-await new Promise<void>((done, fail) => { proxy.once("error", fail); proxy.listen(PORT, own[0], () => done()); });
+await new Promise<void>((done, fail) => { proxy.once("error", fail); proxy.listen(PORT, own[0], () => done()); })
+  .catch(async (error) => { await app.finish().catch(() => false); throw error; });
 let phone: Phone | null = null;
 async function step(name: string, run: () => Promise<unknown>) {
   try { check(name, true, await run()); } catch (error) {

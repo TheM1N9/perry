@@ -13,6 +13,7 @@ import { ASK_AGAIN, askOf, isYesNo } from "@/convex/lib/plain";
 import { errorText } from "@/lib/format";
 import { usePerry } from "~/perry/provider";
 import { usePush } from "~/push/push";
+import { useNow } from "./todos";
 import { font, radius, size, space, TARGET, useColors } from "~/theme";
 import { Button, Field, Loading, Text } from "~/ui";
 import { Card } from "./parts";
@@ -106,7 +107,8 @@ export function TaskQuestion({ item, focused }: { item: TaskQuestionItem; focuse
   const [details, setDetails] = useState(false);
   // The question in a sentence, as the Board asks it; what the agent wrote in full stays behind Show details.
   const need = thread?.thread.need ?? { ...askOf(item.text), yesNo: isYesNo(askOf(item.text).question) };
-  const days = Math.floor((Date.now() - item.at) / 86_400_000);
+  const now = useNow(60_000);
+  const days = Math.floor((now - item.at) / 86_400_000);
   const send = async (text = answer.trim()) => {
     if (busy || !text) return;
     setBusy(true);

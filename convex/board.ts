@@ -296,6 +296,7 @@ function loader(ctx: QueryCtx, now: number) {
     const live = state.status === "working" || state.status === "waiting";
     const step = live ? await stepOf(run) : undefined;
     const failed = state.status === "failed";
+    const reason = failed ? plainReason(run.error) ?? (state.label === "Interrupted" ? "Perry restarted in the middle of this turn." : state.label === "Rejected" ? "The engine turned this request down." : NO_REASON) : undefined;
     return {
       // One item per chat, whichever of its turns is latest: its address stays put as turns come and go.
       id: `chat:${run.conversationId}`,
@@ -303,13 +304,13 @@ function loader(ctx: QueryCtx, now: number) {
       title: conversation?.title ?? (conversation?.channel === "telegram" ? "Telegram" : conversation?.channel === "whatsapp" ? "WhatsApp" : "Untitled chat"),
       ask: run.prompt,
       ...state,
-      ...(failed ? { fix: { reason: plainReason(run.error) ?? (state.label === "Interrupted" ? "Perry restarted in the middle of this turn." : state.label === "Rejected" ? "The engine turned this request down." : NO_REASON), action: "chat" as const } } : {}),
+      ...(reason ? { fix: { reason, action: "chat" as const } } : {}),
       holder: await holderOf(run),
       startedAt: run.startedAt,
       // A running turn changes as it takes each step, so the row's unread mark follows its steps.
       updatedAt: run.finishedAt ?? step?.at ?? run.startedAt,
       ...(run.finishedAt !== undefined ? { finishedAt: run.finishedAt } : {}),
-      now: step ? step.label : failed ? plainReason(run.error) ?? NO_REASON : await replyOf(run),
+      now: step ? step.label : reason ?? await replyOf(run),
       ...await projectOf(run.conversationId),
       ...(conversation ? { chatId: conversation._id } : {}),
       href: `/chat/${run.conversationId}`,
@@ -371,13 +372,15 @@ function loader(ctx: QueryCtx, now: number) {
     const over = task.status === "done" || task.status === "failed" || task.status === "cancelled";
     const holder = run ? await holderOf(run) : task.route ? { engine: task.route.engine, ...(task.route.model ? { model: task.route.model } : {}) } : undefined;
     // An expired approval reads as what Perry wanted to do, from the approval itself, however its question was stored.
-    const expired = task.expiredApprovalId ? await ctx.db.get(task.expiredApprovalId) : null;
+    // Only until it is answered: the question after a recheck is an ordinary one.
+    const expired = task.expiredApprovalId && !task.approvalRecheck ? await ctx.db.get(task.expiredApprovalId) : null;
     const asked = task.status === "blocked" && task.question ? expired ? { ...needOf(approvalQuestion(expired)), expired: true as const } : needOf(task.question) : undefined;
     // A title in the agent's shorthand gives way to the owner's own ask, or to what an expired approval wanted.
     const jargon = isJargon(task.title);
     // The turn of the owner's chat it came from: the one it was recorded in, else the last one before it was made.
-    const origin = !jargon || expired ? null : recordedRun ?? (task.origin ? await ctx.db.query("runs").withIndex("by_conversation", (q) => q.eq("conversationId", task.origin!))
-      .order("desc").filter((q) => q.lte(q.field("startedAt"), task.createdAt)).first() : null);
+    // Looked for among the chat's last 50 turns, so a long chat costs no more than a short one.
+    const origin = !jargon || expired ? null : recordedRun ?? (task.origin ? (await ctx.db.query("runs").withIndex("by_conversation", (q) => q.eq("conversationId", task.origin!))
+      .order("desc").take(50)).find((run) => run.startedAt <= task.createdAt) ?? null : null);
     const plainTitle = !jargon ? undefined
       : expired ? `Ask again: ${approvalWhat(expired).replace(/^./, (letter) => letter.toUpperCase())}`
         : task.origin ? ownersWords(origin?.prompt) : ownersWords(task.prompt);
@@ -632,7 +635,9 @@ export const get = query({
     const latestOf = new Map<Id<"conversations">, Doc<"runs">>();
     for (const run of runs) {
       const held = latestOf.get(run.conversationId);
-      if (!held || (run.status === "running") !== (held.status === "running") ? !held || run.status === "running" : run.startedAt > held.startedAt) latestOf.set(run.conversationId, run);
+      // Two running turns: the older is the one at work and the newer waits behind it, as the chat view opens it.
+      const running = run.status === "running";
+      if (!held || (running !== (held.status === "running") ? running : running ? run.startedAt < held.startedAt : run.startedAt > held.startedAt)) latestOf.set(run.conversationId, run);
     }
     for (const run of runs) {
       const conversation = await load.chat(run.conversationId);
@@ -877,7 +882,9 @@ export const thread = query({
       const agent = await load.agentThread(conversation, parentId);
       await approvalsIn(conversation._id);
       const [parentKind, parentRaw] = [parentId.slice(0, parentId.indexOf(":")), parentId.slice(parentId.indexOf(":") + 1)];
-      const parentDoc = parentKind === "task" ? await ctx.db.get(parentRaw as Id<"tasks">) : parentKind === "job" ? await ctx.db.get(parentRaw as Id<"jobs">) : await ctx.db.get(parentRaw as Id<"runs">);
+      // A chat parent is listed as the chat's latest turn, as the board lists the chat itself.
+      const parentDoc = parentKind === "task" ? await ctx.db.get(parentRaw as Id<"tasks">) : parentKind === "job" ? await ctx.db.get(parentRaw as Id<"jobs">)
+        : parentKind === "chat" ? await load.latestRun(parentRaw as Id<"conversations">) : await ctx.db.get(parentRaw as Id<"runs">);
       const parentThread = !parentDoc ? undefined : parentKind === "task" ? await load.taskThread(parentDoc as Doc<"tasks">)
         : parentKind === "job" ? await load.jobThread(parentDoc as Doc<"jobs">) : await load.runThread(parentDoc as Doc<"runs">);
       const text = conversation.providerAgent.text?.trim();

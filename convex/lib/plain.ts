@@ -63,8 +63,11 @@ const SLUG = /\b[A-Z][A-Z0-9]+(?:_[A-Z0-9]+){1,}\b/g;
 /** An internal id: a long run of lowercase letters and digits with digits in it (Convex ids, hashes, tokens). */
 const ID = /\b(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{16,}\b/g;
 const URL_RE = /\bhttps?:\/\/\S+/g;
-/** A path: anything with a slash and no space, or a home-relative path. */
-const PATH = /(?:~|\.{1,2})?\/[^\s,;)]+|\b[\w.-]+\/[\w./-]+/g;
+/**
+ * A path: one that starts with a slash, `~/` or `./`, a relative one with two or more slashes, or one ending in a file
+ * name. Words joined by a single slash ("YouTube/Instagram", "and/or", "24/7") are kept.
+ */
+const PATH = /(?<![\w.])(?:~|\.{1,2})?\/[^\s,;)]+|\b[\w.-]+(?:\/[\w.-]+){2,}\/?|\b[\w.-]+\/[\w.-]*\.[A-Za-z][A-Za-z0-9]{0,4}\b/g;
 
 /** Text with ids, paths, links and JSON taken out, and tool names said in words: what a headline may show. */
 export function readable(text: string): string {
@@ -75,8 +78,9 @@ export function readable(text: string): string {
     .replace(/\bRun (?=[A-Z][A-Z0-9]+_)/g, "")
     .replace(SLUG, (slug) => plainAction(slug))
     .replace(URL_RE, "")
-    .replace(PATH, "")
+    // Ids first, so a path that began with one ("<id>/version") is still seen as a path.
     .replace(ID, "")
+    .replace(PATH, "")
     .replace(/\(\s*\)|\[\s*\]/g, "")
     .replace(/\s+([,.;:?!])/g, "$1")
     .replace(/([,;:])(?=[,.;:?!])/g, "")

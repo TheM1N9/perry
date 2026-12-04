@@ -37,6 +37,8 @@ Needs you in light and dark.
   rewrite it. The rewritten question is saved. No stored title, prompt, question or result has words run together.
 - `boardDataHasOneItemPerChat`: each chat appears once, and the settled chat not at all. The shorthand title shows the
   owner's own words.
+- `theBoardOpens`: the Board loads in Chrome and finishes loading its columns, so the checks after it
+  look at a working page.
 - `doneIsFoldedAway`: Done holds no cards until it is opened. Once open it shows the last few days, with "Show older"
   for the rest.
 - `needsYouIsAQuestionWithButtons`: every Needs you card is one plain question with at least one button, and shows

@@ -69,8 +69,9 @@ export function QuickActions({ thread, waiting, open, className }: Quick & { cla
     );
   } else if (waiting?.kind === "question" && waiting.also?.length) {
     const [own, ...copies] = waiting.also;
-    // The copies of the same question go with it: answered here, they are dropped rather than asked again.
-    const settleCopies = () => Promise.all(copies.map((copy) => copy.version ? drop({ key: dashboardKey, id: copy.id, version: copy.version }) : null));
+    // The copies of the same question go with it: answered here, they are dropped rather than asked again. The answer
+    // is what counts: a copy that could not be dropped stays in Needs you, where it can be dropped by hand.
+    const settleCopies = () => Promise.allSettled(copies.map((copy) => copy.version ? drop({ key: dashboardKey, id: copy.id, version: copy.version }) : null));
     const say = (text: string) => async () => { await answer({ key: dashboardKey, id: own.id, answer: text, decisionVersion: own.version }); await settleCopies(); };
     if (waiting.need.expired) {
       const dropAll = () => Promise.all(waiting.also!.map((copy) => copy.version ? drop({ key: dashboardKey, id: copy.id, version: copy.version }) : null));

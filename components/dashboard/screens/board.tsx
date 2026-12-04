@@ -33,7 +33,7 @@ import { ApprovalCard } from "../approval-card";
 import { TaskSteering } from "../task-steering";
 import { BoardPause } from "../pause";
 import { ChannelActions, MarkUpdateRead, noticeThread, ThreadActions, type Notice } from "./board-actions";
-import { DoneToggle, GoalProgress, HealthLine, NeedQuestion, QuickActions, RECENT_DONE_MS, RETRY, useDoneFold, WaitingAge } from "./board-needs";
+import { DoneToggle, GoalProgress, HealthLine, QuickActions, RECENT_DONE_MS, RETRY, useDoneFold, WaitingAge } from "./board-needs";
 import { attempt } from "../common";
 import { groupUpdates, type UpdateGroup } from "@/convex/lib/updates";
 import { plainReason } from "@/convex/lib/plain";
@@ -358,13 +358,14 @@ function Header({ place, board, updates, actions }: { place: ReturnType<typeof u
     { label: "Updates", icon: BellIcon, active: place.view === "tasks" && place.tab === "updates", href: place.href({ view: "tasks", tab: "updates", thread: null }) },
     { label: "Activity", icon: ActivityIcon, active: place.view === "activity", href: place.href({ view: "activity", thread: null }) },
   ];
-  // The top bar every page has (TopBar in common.tsx): one 3rem row level with the desktop app's window buttons, then the views.
-  return <header data-desktop-bar="" className="shrink-0 border-b">
-    <div className="flex h-12 items-center gap-2 pl-[calc(0.75rem+var(--desktop-inset-left,0px))] pr-[calc(0.75rem+var(--desktop-inset-right,0px))]">
+  // The top bar every page has (TopBar in common.tsx): one 3rem row level with the desktop app's window buttons, which
+  // alone drags the window, as on every other page; then the views.
+  return <div className="shrink-0 border-b">
+    <header data-desktop-bar="" className="flex h-12 items-center gap-2 pl-[calc(0.75rem+var(--desktop-inset-left,0px))] pr-[calc(0.75rem+var(--desktop-inset-right,0px))]">
       <SidebarTrigger className="text-muted-foreground" />
       <h1 className="min-w-0 flex-1 truncate text-sm font-medium">Board</h1>
       <div className="flex shrink-0 items-center gap-1">{actions}</div>
-    </div>
+    </header>
     <div className="flex min-w-0 items-center justify-between gap-2 px-4 sm:px-6">
       {/* Each view's word lines up with the board's own left edge below. */}
       <nav aria-label="Board views" className="-ml-2.5 flex min-w-0 gap-1 overflow-x-auto">
@@ -380,7 +381,7 @@ function Header({ place, board, updates, actions }: { place: ReturnType<typeof u
         {board && <span className="sr-only">, {board.machines.filter(machine => machine.online).length} computers online</span>}
       </span>
     </div>
-  </header>;
+  </div>;
 }
 
 /** Whether a thread passes the computer filter: what holds it now, or held it last. */
@@ -393,7 +394,7 @@ function Tasks({ board, place, channel, waitingFor, loose, noticeFor, updates, h
   const [doneOpen, setDoneOpen] = useDoneFold();
   const [olderDone, setOlderDone] = useState(false);
   const [shown, setShown] = useState(PAGE);
-  useEffect(() => setShown(PAGE), [place.channel, place.tab, place.computer, place.q, place.sort]);
+  useEffect(() => { setShown(PAGE); setOlderDone(false); }, [place.channel, place.tab, place.computer, place.q, place.sort]);
   // Sub-agents are listed under the thread that started them, never on their own.
   const agentsOf = useMemo(() => {
     const map = new Map<string, BoardThread[]>();
@@ -451,7 +452,7 @@ function Tasks({ board, place, channel, waitingFor, loose, noticeFor, updates, h
           <StatusRing status="waiting" className="size-4" />Needs you <span className="tabular-nums">{counts["needs you"]}</span>{place.tab === "needs you" && <XIcon aria-hidden className="size-3.5" />}
         </Link>}
       </div>
-      {place.layout === "kanban" && place.tab !== "updates" && !inHealth ? <Kanban board={board} threads={threads} loose={looseShown} place={place} waitingFor={waitingFor} noticeFor={noticeFor} agentsOf={agentsOf} expanded={expanded} toggle={toggle} matches={matches} unseen={unseen} fresh={fresh} allCount={counts.all} doneOpen={doneOpen} setDoneOpen={setDoneOpen} /> :
+      {place.layout === "kanban" && place.tab !== "updates" && !inHealth ? <Kanban board={board} threads={threads} loose={looseShown} place={place} waitingFor={waitingFor} agentsOf={agentsOf} expanded={expanded} toggle={toggle} matches={matches} unseen={unseen} fresh={fresh} allCount={counts.all} doneOpen={doneOpen} setDoneOpen={setDoneOpen} /> :
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1.5">
         {(!board || place.tab === "updates" && updates === undefined) && <div className="space-y-3 px-4 py-2" role="status" aria-label="Loading">{[0, 1, 2, 3].map((index) => <Skeleton key={index} className="h-9" />)}</div>}
         {board && (place.tab !== "updates" || updates !== undefined) && threads.length + looseShown.length + updatesShown.length === 0 && <div className="space-y-1 px-4 py-6 text-muted-foreground" data-empty>
@@ -463,7 +464,7 @@ function Tasks({ board, place, channel, waitingFor, loose, noticeFor, updates, h
           </div>
             : place.tab !== "all" ? <Link href={place.href({ tab: "all" })} className="text-foreground underline underline-offset-4">View all work</Link> : <p className="text-xs">Create a task above to give Perry something to work on.</p>}
         </div>}
-        {place.tab === "open" && scoped.some(savedTask) && <p className="px-4 py-2 text-xs text-muted-foreground" data-saved-plans>Saved plans and results are in <Link href={place.href({ tab: "waiting", thread: null })} scroll={false} className="underline underline-offset-4">Waiting</Link>.</p>}
+        {place.tab === "open" && scoped.some(savedTask) && <p className="px-4 py-2 text-xs text-muted-foreground" data-saved-plans>Saved plans are in <Link href={place.href({ tab: "waiting", thread: null })} scroll={false} className="underline underline-offset-4">Held up</Link>.</p>}
         <ul aria-label="Threads" className="max-w-[54rem]" data-rows>
           {looseShown.map((item) => <WaitingRow key={item.id} item={item} href={item.kind === "question" ? item.href : place.href({ thread: item.id })} selected={place.thread === item.id} fresh={fresh(item.id)} />)}
           {updatesShown.slice(0, shown).map((group) => <UpdateRow key={group.key} group={group} href={place.href({ thread: updateId(group.items[0]) })} selected={group.items.some(item => place.thread === updateId(item))} />)}
@@ -473,7 +474,7 @@ function Tasks({ board, place, channel, waitingFor, loose, noticeFor, updates, h
               agents={agentsOf.get(thread.id)} expanded={expanded(thread)} onToggle={() => toggle(thread)} agentHref={(id) => place.href({ thread: id })} openThread={place.thread} />
           ))}
         </ul>
-        {Math.max(openThreads.length, updatesShown.length) > shown && <button type="button" className="mx-4 my-2 min-h-11 text-muted-foreground hover:text-foreground" onClick={() => setShown(shown + PAGE)}>show more</button>}
+        {Math.max(openThreads.length, updatesShown.length) > shown && <button type="button" className="mx-4 my-2 min-h-11 text-muted-foreground hover:text-foreground" onClick={() => setShown(shown + PAGE)}>Show more</button>}
         {doneThreads.length > 0 && <section aria-label="Done" className="max-w-[54rem] border-t px-2 pt-1" data-done-section data-open={doneOpen || undefined}>
           <DoneToggle count={doneThreads.length} open={doneOpen} onToggle={() => setDoneOpen(!doneOpen)}>
             <span className="flex-1"><span className="font-semibold">Done</span>{doneOpen && !olderDone && doneThreads.length > recentDone.length && <span className="ml-2 text-xs text-muted-foreground">last 3 days</span>}</span>
@@ -485,6 +486,7 @@ function Tasks({ board, place, channel, waitingFor, loose, noticeFor, updates, h
                 agents={agentsOf.get(thread.id)} expanded={expanded(thread)} onToggle={() => toggle(thread)} agentHref={(id) => place.href({ thread: id })} openThread={place.thread} />
             ))}
           </ul>}
+          {doneOpen && doneShown.length > shown && <button type="button" className="mx-2 my-2 min-h-11 text-sm text-muted-foreground hover:text-foreground" onClick={() => setShown(shown + PAGE)}>Show more</button>}
           {doneOpen && !olderDone && doneThreads.length > recentDone.length && <button type="button" data-show-older className="mx-2 my-2 min-h-11 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" onClick={() => setOlderDone(true)}>
             Show older <span className="tabular-nums">({doneThreads.length - recentDone.length})</span>
           </button>}
@@ -505,9 +507,9 @@ const COLUMNS: Array<{ status: BoardStatus; label: string; hint: string }> = [
   { status: "done", label: "Done", hint: "Finished, stopped or cancelled" },
 ];
 
-function Kanban({ board, threads, loose, place, waitingFor, noticeFor, agentsOf, expanded, toggle, matches, unseen, fresh, allCount, doneOpen, setDoneOpen }: {
+function Kanban({ board, threads, loose, place, waitingFor, agentsOf, expanded, toggle, matches, unseen, fresh, allCount, doneOpen, setDoneOpen }: {
   board?: BoardView; threads: BoardThread[]; loose: BoardWaiting[]; place: ReturnType<typeof useAddress>;
-  waitingFor: Map<string, BoardWaiting>; noticeFor: Map<string, Notice>; agentsOf: Map<string, BoardThread[]>;
+  waitingFor: Map<string, BoardWaiting>; agentsOf: Map<string, BoardThread[]>;
   expanded: (thread: BoardThread) => boolean; toggle: (thread: BoardThread) => void;
   matches: (thread: BoardThread) => boolean; unseen: (thread: BoardThread) => boolean; fresh: (id: string) => boolean;
   allCount: number; doneOpen: boolean; setDoneOpen: (open: boolean) => void;
@@ -592,7 +594,7 @@ function Kanban({ board, threads, loose, place, waitingFor, noticeFor, agentsOf,
                   <QuickActions waiting={item} open={open} className={CARD_ACTIONS} />
                 </li>;
               })}
-              {listed.slice(0, Math.max(0, limit - requests.length)).map(thread => <WorkCard key={thread.id} thread={thread} place={place} onDrag={setDragging} solo={board.machines.length <= 1} waiting={waitingFor.get(thread.id)} notice={noticeFor.get(thread.id)}
+              {listed.slice(0, Math.max(0, limit - requests.length)).map(thread => <WorkCard key={thread.id} thread={thread} place={place} onDrag={setDragging} solo={board.machines.length <= 1} waiting={waitingFor.get(thread.id)}
                 channel={channelName(thread, board.projects)} agents={agentsOf.get(thread.id) ?? []} expanded={expanded(thread)} toggle={() => toggle(thread)}
                 matches={matches} waitingFor={waitingFor} requestAgent={requestAgentOf(thread)} changed={unseen(thread)} fresh={fresh(thread.id)} />)}
             </ul>
@@ -612,6 +614,12 @@ function Kanban({ board, threads, loose, place, waitingFor, noticeFor, agentsOf,
 }
 
 /** Left more than a day: its age says how long it has been waiting. */
+/** When a schedule runs next, kept current while the card stays on screen. */
+function NextIn({ at }: { at: number }) {
+  const now = useNow(60_000);
+  return <span className="shrink-0" data-next-run>Next in {ahead(at - now)}</span>;
+}
+
 const waitedLong = (at: number) => Date.now() - at >= 86_400_000;
 
 /** One surface per card; its title's link covers the whole card, and the buttons inside sit above that link. */
@@ -649,7 +657,9 @@ function moveFocus(event: ReactKeyboardEvent<HTMLElement>) {
 
 /** The cards on the board in reading order, column by column: what J and K step through with a card open. */
 export function nextCard(current: string | null, step: 1 | -1): string | undefined {
-  const ids = [...document.querySelectorAll<HTMLElement>("[data-kanban] [data-card], [data-rows] [data-row]")].map(item => item.dataset.card ?? item.dataset.row ?? "").filter(Boolean);
+  // A chat's own question opens in its chat, not in the pane, so stepping passes over it.
+  const ids = [...document.querySelectorAll<HTMLElement>("[data-kanban] [data-card], [data-rows] [data-row]")].map(item => item.dataset.card ?? item.dataset.row ?? "")
+    .filter(id => id && !id.startsWith("native-question:"));
   const at = current ? ids.indexOf(current) : -1;
   return at < 0 ? undefined : ids[at + step];
 }
@@ -673,8 +683,8 @@ function useCardMove(thread: BoardThread, status: BoardStatus): Dragging {
 /** Where a card can be dragged, and what dropping it there does: the moves that are a single decision. */
 type Dragging = { from: string; to: BoardStatus; hint: string; done: string; act: () => Promise<unknown> } | null;
 
-function WorkCard({ thread, place, waiting, notice, channel, agents, expanded, toggle, matches, waitingFor, requestAgent, changed, fresh, onDrag, solo = false }: {
-  thread: BoardThread; place: ReturnType<typeof useAddress>; waiting?: BoardWaiting; notice?: Notice; channel: string;
+function WorkCard({ thread, place, waiting, channel, agents, expanded, toggle, matches, waitingFor, requestAgent, changed, fresh, onDrag, solo = false }: {
+  thread: BoardThread; place: ReturnType<typeof useAddress>; waiting?: BoardWaiting; channel: string;
   agents: BoardThread[]; expanded: boolean; toggle: () => void; matches: (thread: BoardThread) => boolean;
   waitingFor: Map<string, BoardWaiting>; changed: boolean; fresh: boolean;
   requestAgent?: BoardThread; onDrag?: (dragging: Dragging) => void;
@@ -719,7 +729,7 @@ function WorkCard({ thread, place, waiting, notice, channel, agents, expanded, t
           : label ? <span className={cn("min-w-0 truncate", TONE[status])}>{label}</span>
           : thread.holder?.engine || thread.holder?.machine && !solo ? <span className="min-w-0 truncate">{actor(thread.holder, solo)}</span> : null}
         {thread.inLine ? <span className="shrink-0" data-in-line>{thread.inLine === 1 ? "Next in line" : `${thread.inLine} in line`}</span> : null}
-        {thread.nextAt && status !== "failed" ? <span className="shrink-0" data-next-run>Next in {ahead(thread.nextAt - Date.now())}</span> : null}
+        {thread.nextAt && status !== "failed" ? <NextIn at={thread.nextAt} /> : null}
       </span>
       <span className="ml-auto shrink-0 tabular-nums" data-age>{running ? <Ticking since={thread.startedAt} format={short} /> : status === "waiting" && waitedLong(waiting?.at ?? thread.updatedAt) ? <WaitingAge at={waiting?.at ?? thread.updatedAt} /> : <Age at={thread.updatedAt} />}</span>
     </div>

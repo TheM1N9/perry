@@ -28,10 +28,10 @@ export default function NeedsYou() {
   // The Board names the chats that wait on a question; asked for only while one does.
   const board = useQuery(api.board.get, questionCount ? { key } : "skip");
 
-  // The same question asked twice (a request whose approval expired again) is shown once, the newest.
-  const tasks = inbox?.filter((item): item is TaskQuestionItem => item.kind === "question")
-    .sort((a, b) => b.at - a.at)
-    .filter((item, index, all) => all.findIndex((other) => other.title === item.title && askOf(other.text).question === askOf(item.text).question) === index);
+  const tasks = inbox?.filter((item): item is TaskQuestionItem => item.kind === "question").sort((a, b) => b.at - a.at);
+  // The same question asked twice (a request whose approval expired again) is listed once, the newest; a notification
+  // still opens whichever one it names, from the full list.
+  const listed = tasks?.filter((item, index, all) => all.findIndex((other) => other.title === item.title && askOf(other.text).question === askOf(item.text).question) === index);
   const chats = new Map<string, string | undefined>();
   for (const item of board?.waiting ?? []) {
     const chat = item.id.startsWith("native-question:") ? /^\/chat\/([\w-]+)/.exec(item.href)?.[1] : undefined;
@@ -41,7 +41,7 @@ export default function NeedsYou() {
   const focused = focus.approval || focus.question;
   const showFocus = focused && outcome?.about !== focused;
   const others = approvals?.filter((approval) => approval.id !== focus.approval) ?? [];
-  const otherTasks = tasks?.filter((item) => item.id !== focus.question) ?? [];
+  const otherTasks = listed?.filter((item) => item.id !== focus.question) ?? [];
   const nothing = !loading && !showFocus && !approvals.length && !questionCount && !tasks.length;
   const close = () => { say(null); router.setParams({ approval: undefined, question: undefined, chat: undefined, todo: undefined }); };
 

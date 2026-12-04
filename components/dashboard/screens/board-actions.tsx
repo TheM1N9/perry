@@ -30,7 +30,7 @@ import { ApprovalCard } from "../approval-card";
 import { NativeQuestions } from "../chat/questions";
 import { GoalDialog, ScheduleDialog, TaskDialog, TaskDependenciesDialog, WatchDialog, type Editing } from "./work-forms";
 import { NeedQuestion } from "./board-needs";
-import { askOf, isYesNo } from "@/convex/lib/plain";
+import { ASK_AGAIN, askOf, isYesNo } from "@/convex/lib/plain";
 
 /*
  * Everything the Work page and Needs you could do, from the Board: making a task, schedule, goal or watch from its
@@ -362,15 +362,16 @@ function Answer({ task, yesNo = false }: { task: Doc<"tasks">; yesNo?: boolean }
     try { return await action(); }
     finally { pending.current = false; setSending(false); }
   };
+  // The expired approval is the question only until it is answered; a later question is an ordinary one.
+  const expired = Boolean(task.expiredApprovalId && !task.approvalRecheck);
   return (
     <div className="space-y-3" data-decision-actions>
-      {yesNo && !task.expiredApprovalId && <div className="flex flex-wrap gap-2">
+      {yesNo && !expired && <div className="flex flex-wrap gap-2">
         <ActionButton disabled={sending} action={() => perform(() => answerTask({ key: dashboardKey, id: task._id, answer: "Yes.", decisionVersion: version }))} success="Answered yes. It carries on." data-answer-yes>Yes</ActionButton>
         <ActionButton variant="outline" disabled={sending} action={() => perform(() => answerTask({ key: dashboardKey, id: task._id, answer: "No.", decisionVersion: version }))} success="Answered no." data-answer-no>No</ActionButton>
       </div>}
       {version && <div className="flex flex-wrap gap-2">
-        {task.expiredApprovalId && <ActionButton disabled={sending} action={() => perform(() => answerTask({ key: dashboardKey, id: task._id, decisionVersion: version,
-          answer: "Recheck the current facts and whether this is still needed. Obtain a fresh execution approval before acting." }))}
+        {expired && <ActionButton disabled={sending} action={() => perform(() => answerTask({ key: dashboardKey, id: task._id, decisionVersion: version, answer: ASK_AGAIN }))}
           success="Perry will ask again before doing anything." data-answer-again>Ask again</ActionButton>}
         <ActionButton variant="outline" disabled={sending} action={() => perform(() => snooze({ key: dashboardKey, id: task._id, version, until: Date.now() + 86_400_000 }))}
           success="Reminded tomorrow. The question stays saved.">Remind me tomorrow</ActionButton>
