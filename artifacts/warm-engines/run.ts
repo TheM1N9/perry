@@ -16,6 +16,9 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+// The part of Bun this script uses, declared because the artifacts typecheck has no Bun types.
+declare const Bun: { serve(options: { port: number; hostname: string; idleTimeout: number; fetch(request: Request): Response | Promise<Response> }): { port: number; stop(force?: boolean): void } };
+
 const argv = process.argv.slice(2);
 const flag = (name: string) => { const at = argv.indexOf(name); return at >= 0 ? argv[at + 1] : undefined; };
 const OUT = resolve(argv.find((arg, i) => !arg.startsWith("--") && argv[i - 1] !== "--repo") ?? "node_modules/.cache/warm-engines");
@@ -196,7 +199,7 @@ symlinkSync(CLAUDE, join(bin, "claude"));
 const fakeCli = join(scratch, "fake-cli");
 mkdirSync(fakeCli, { recursive: true });
 writeFileSync(join(fakeCli, "codex-signed-in"), "yes");
-writeFileSync(join(bin, "codex"), `#!/bin/sh\nexec "${process.execPath}" "${join(import.meta.dir, "..", "choose-engine", "fake-cli.ts")}" codex "$@"\n`);
+writeFileSync(join(bin, "codex"), `#!/bin/sh\nexec "${process.execPath}" "${join(import.meta.dirname, "..", "choose-engine", "fake-cli.ts")}" codex "$@"\n`);
 chmodSync(join(bin, "codex"), 0o755);
 const codexLog = () => existsSync(join(fakeCli, "log.jsonl")) ? readFileSync(join(fakeCli, "log.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 const home = join(scratch, "home");
@@ -358,7 +361,8 @@ try {
     const chatV = await newChat();
     const big = await turnOf(chatV, "[big] long-session");
     await rt.exclusive(() => { db.patch(chatV, { recallDigest: "seen-before" }); });
-    const compactedV = await until("chat V's idle compaction", () => compactionsOf(big.marker).find((request) => request.done), IDLE_COMPACT_S + 40);
+    // until() throws when time runs out, so a found request is never undefined.
+    const compactedV = (await until("chat V's idle compaction", () => compactionsOf(big.marker).find((request) => request.done), IDLE_COMPACT_S + 40))!;
     await until("the compaction to be recorded", () => db.get(chatV)?.recallDigest === undefined, 20).catch(() => false);
     check("compaction.happens", compactedV.at - (big.finishedAt ?? 0) >= IDLE_COMPACT_S * 1000 - 500 && db.get(chatV)?.recallDigest === undefined, { afterIdleMs: compactedV.at - (big.finishedAt ?? 0), recallDigest: db.get(chatV)?.recallDigest });
     const afterCompaction = await turnOf(chatV, "after-compaction");
