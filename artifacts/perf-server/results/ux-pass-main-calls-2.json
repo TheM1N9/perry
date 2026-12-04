@@ -1,0 +1,133 @@
+{
+  "label": "main-calls-2",
+  "runtime": "bun 1.4.5",
+  "at": "2026-12-04T15:30:55.825Z",
+  "results": {
+    "5000": {
+      "chats": 5000,
+      "perCall": {
+        "listChatsPage (first 30)": {
+          "n": 180,
+          "p50Ms": 8.262,
+          "p99Ms": 11.861,
+          "cpuMsPerCall": 9.067,
+          "statementsPerCall": 24,
+          "rowsPerCall": 6085,
+          "bytesPerCall": 6886,
+          "unchangedP50Ms": 7.273,
+          "unchangedP99Ms": 11.89
+        },
+        "listChatsPage (next 30)": {
+          "n": 217,
+          "p50Ms": 6.634,
+          "p99Ms": 11.322,
+          "cpuMsPerCall": 7.143,
+          "statementsPerCall": 9,
+          "rowsPerCall": 6072,
+          "bytesPerCall": 7001,
+          "unchangedP50Ms": 7.585,
+          "unchangedP99Ms": 13.176
+        },
+        "getChat (long chat)": {
+          "n": 2000,
+          "p50Ms": 0.353,
+          "p99Ms": 0.69,
+          "cpuMsPerCall": 0.402,
+          "statementsPerCall": 8,
+          "rowsPerCall": 6,
+          "bytesPerCall": 166,
+          "unchangedP50Ms": 0.378,
+          "unchangedP99Ms": 0.756
+        },
+        "getChatMessages (long chat, newest 50)": {
+          "n": 40,
+          "p50Ms": 35.993,
+          "p99Ms": 68.543,
+          "cpuMsPerCall": 36.199,
+          "statementsPerCall": 122,
+          "rowsPerCall": 386,
+          "bytesPerCall": 45471,
+          "unchangedP50Ms": 27.758,
+          "unchangedP99Ms": 39.628
+        },
+        "getChatMessages (long chat, older 50)": {
+          "n": 45,
+          "p50Ms": 29.711,
+          "p99Ms": 78.781,
+          "cpuMsPerCall": 31.084,
+          "statementsPerCall": 122,
+          "rowsPerCall": 386,
+          "bytesPerCall": 45470,
+          "unchangedP50Ms": 35.591,
+          "unchangedP99Ms": 75.89
+        },
+        "approvals:pending (50)": {
+          "n": 2000,
+          "p50Ms": 0.203,
+          "p99Ms": 1.131,
+          "cpuMsPerCall": 0.268,
+          "statementsPerCall": 2,
+          "rowsPerCall": 51,
+          "bytesPerCall": 34,
+          "unchangedP50Ms": 0.154,
+          "unchangedP99Ms": 0.424
+        },
+        "approvals:pendingCount": {
+          "n": 2000,
+          "p50Ms": 0.14,
+          "p99Ms": 0.499,
+          "cpuMsPerCall": 0.185,
+          "statementsPerCall": 2,
+          "rowsPerCall": 51,
+          "bytesPerCall": 33,
+          "unchangedP50Ms": 0.191,
+          "unchangedP99Ms": 0.616
+        },
+        "questions:pending": {
+          "n": 2000,
+          "p50Ms": 0.066,
+          "p99Ms": 0.196,
+          "cpuMsPerCall": 0.083,
+          "statementsPerCall": 3,
+          "rowsPerCall": 2,
+          "bytesPerCall": 54,
+          "unchangedP50Ms": 0.061,
+          "unchangedP99Ms": 0.147
+        },
+        "questions:pendingCount": {
+          "n": 2000,
+          "p50Ms": 0.053,
+          "p99Ms": 0.206,
+          "cpuMsPerCall": 0.071,
+          "statementsPerCall": 2,
+          "rowsPerCall": 1,
+          "bytesPerCall": 34,
+          "unchangedP50Ms": 0.06,
+          "unchangedP99Ms": 0.281
+        },
+        "devices:checkIn": {
+          "n": 2000,
+          "p50Ms": 0.079,
+          "p99Ms": 0.885,
+          "cpuMsPerCall": 0.132,
+          "statementsPerCall": 5,
+          "rowsPerCall": 4,
+          "bytesPerCall": 89,
+          "unchangedP50Ms": 0.072,
+          "unchangedP99Ms": 0.229
+        },
+        "push:register": {
+          "n": 2000,
+          "p50Ms": 0.167,
+          "p99Ms": 1.12,
+          "cpuMsPerCall": 0.212,
+          "statementsPerCall": 7,
+          "rowsPerCall": 6,
+          "bytesPerCall": 149,
+          "unchangedP50Ms": 0.134,
+          "unchangedP99Ms": 0.738
+        }
+      }
+    }
+  }
+}

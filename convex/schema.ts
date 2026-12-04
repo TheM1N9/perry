@@ -571,6 +571,8 @@ export default defineSchema({
     appVersion: v.optional(v.string()),
     /** The app's own id for this install: pairing again with the same one replaces this row instead of adding another. */
     installId: v.optional(v.string()),
+    /** The pairing's request id with its code, hashed: the same pairing asked again (its answer lost) gets a key, not "code used" (devices.ts). */
+    pairRequest: v.optional(v.string()),
     keyHash: v.string(),
     pairedAt: v.number(),
     /** When it last called in (devices:checkIn), for the list in Settings. */
@@ -931,6 +933,8 @@ export default defineSchema({
     questions: v.array(v.object({ id: v.string(), header: v.string(), question: v.string(), options: v.array(v.object({ label: v.string(), description: v.string() })), multiple: v.optional(v.boolean()) })),
     answers: v.optional(v.record(v.string(), v.array(v.string()))),
     status: v.union(v.literal("pending"), v.literal("answered")), createdAt: v.number(),
+    /** Who answered, when it was a person in an app: where, which device and its name then (lib/idempotency.ts). */
+    answeredBy: v.optional(v.object({ by: v.string(), device: v.optional(v.id("petDevices")), name: v.optional(v.string()), at: v.number() })),
     phone: v.optional(v.object({
       channel: v.union(v.literal("telegram"), v.literal("whatsapp")), externalId: v.string(), code: v.string(),
       whatsapp: v.optional(v.array(v.object({ index: v.number(), messageIds: v.array(v.string()), sentIds: v.array(v.string()) }))),
@@ -1233,6 +1237,8 @@ export default defineSchema({
     .index("by_channel_last", ["channel", "lastMessageAt"])
     .index("by_project", ["projectId", "lastMessageAt"])
     .index("by_parent", ["parentConversationId", "lastMessageAt"])
+    // The pinned few, at the top of the chat list, without reading every chat (dashboard.ts, listedPage).
+    .index("by_pinned", ["pinnedAt"])
     // Settled chats oldest first, for deleting those settled longer than the owner keeps them (settle.ts).
     .index("by_settled", ["settledAt"]),
 
@@ -1842,6 +1848,9 @@ export default defineSchema({
     whatsappChatId: v.optional(v.string()),
     createdAt: v.number(),
     decidedAt: v.optional(v.number()),
+    /** Which paired phone or desktop app answered, and its name then, for "Answered on Mani's iPhone" (lib/idempotency.ts). */
+    decidedDevice: v.optional(v.id("petDevices")),
+    decidedByName: v.optional(v.string()),
   }).index("by_status", ["status", "createdAt"]).index("by_connected_request", ["conversationId", "connectedAction.requestId"]),
 
   /**
@@ -1964,6 +1973,11 @@ export default defineSchema({
     unresponsiveAt: v.optional(v.number()),
     /** The reply so far, while Codex is still writing it. */
     partial: v.optional(v.string()),
+    /**
+     * When its streamed reply first had text (lib/turn-stream.ts), set once: what the chat and its activity read for
+     * "writing" instead of turnStreams, which every chunk rewrites, so a chunk refetches only the stream itself.
+     */
+    streamingAt: v.optional(v.number()),
     /** Telegram: the message that shows the reply as it streams, edited as it grows. */
     telegramMessageId: v.optional(v.number()),
     telegramEditedAt: v.optional(v.number()),

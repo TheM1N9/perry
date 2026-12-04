@@ -1,0 +1,121 @@
+{
+  "label": "ux-main",
+  "runtime": "bun 1.4.5",
+  "at": "2026-12-04T15:18:51.703Z",
+  "passed": 8,
+  "of": 16,
+  "checks": {
+    "double send: both taps succeed": true,
+    "double send: one turn, one receipt": true,
+    "lost answer: the connection was cut after Perry answered": true,
+    "lost answer: the client retried and reports it saved": false,
+    "lost answer: still one turn": true,
+    "lost answer, not idempotent: says it could not confirm, and the receipt shows it saved": true,
+    "lost pairing answer: the retry gets a key that works, and one device is added": false,
+    "double approve: exactly one device's answer went through": true,
+    "double approve: the other device is told who answered": false,
+    "double approve: the winner's retry is still a yes": false,
+    "double approve: Recent requests name the device": false,
+    "conflicting answers: the first stands and the second is told who": false,
+    "ten phones: no client was answered 429 during the streamed reply": false,
+    "ten phones: every phone ends with exactly the streamed reply": true,
+    "freshness: a query's answer says when it was read, and the server's time": false,
+    "cold start: a client asking while Perry starts is answered, not refused": true
+  },
+  "notes": {
+    "double send: both taps succeed": [
+      "fulfilled",
+      "fulfilled"
+    ],
+    "double send: one turn, one receipt": {
+      "turns": 1
+    },
+    "lost answer: the client retried and reports it saved": "failed: WriteOutcomeUnknownError Perry could not confirm this change. It may have been saved. Check the current state before trying again.",
+    "lost answer: still one turn": {
+      "turns": 1
+    },
+    "lost answer, not idempotent: says it could not confirm, and the receipt shows it saved": {
+      "unsure": "unknown",
+      "receipt": true
+    },
+    "lost pairing answer: the retry gets a key that works, and one device is added": {
+      "error": "WriteOutcomeUnknownError Perry could not confirm this change. It may have been saved. Check the current state before trying again.",
+      "checkIn": 0,
+      "added": 1
+    },
+    "double approve: exactly one device's answer went through": {
+      "fromPhone": true,
+      "fromDesktop": false
+    },
+    "double approve: the other device is told who answered": "failed: Error: No function named approvals:outcome.",
+    "double approve: Recent requests name the device": {
+      "id": "xj1nss2sy4fjmft1gn7s3rfazj",
+      "kind": "command",
+      "title": "Run command 0",
+      "runner": "Studio",
+      "status": "approved",
+      "decidedBy": "phone",
+      "createdAt": 1796397511128,
+      "decidedAt": 1796397511163
+    },
+    "conflicting answers: the first stands and the second is told who": {
+      "first": true,
+      "second": false,
+      "outcome": "failed: Error: No function named approvals:outcome."
+    },
+    "ten phones: no client was answered 429 during the streamed reply": {
+      "responses": 492,
+      "refused": 33
+    },
+    "ten phones: every phone ends with exactly the streamed reply": {
+      "exact": 10,
+      "of": 10,
+      "replyChars": 100000
+    },
+    "ten phones: answers per phone during the stream": 49.2,
+    "freshness: a query's answer says when it was read, and the server's time": {
+      "value": 1,
+      "reads": [
+        "approvals"
+      ]
+    },
+    "cold start: a client asking while Perry starts is answered, not refused": [
+      {
+        "importMs": 398.4,
+        "startBackendMs": 99.6,
+        "earlyClient": {
+          "status": 200,
+          "answeredAfterMs": 130.1,
+          "waitedMs": 32
+        },
+        "firstAfterReadyMs": 19.3,
+        "firstApprovalsMs": 0.6,
+        "warmListMs": 17.5
+      },
+      {
+        "importMs": 139.7,
+        "startBackendMs": 33.3,
+        "earlyClient": {
+          "status": 200,
+          "answeredAfterMs": 45.1,
+          "waitedMs": 12.5
+        },
+        "firstAfterReadyMs": 8.2,
+        "firstApprovalsMs": 0.2,
+        "warmListMs": 11.5
+      },
+      {
+        "importMs": 134.1,
+        "startBackendMs": 39,
+        "earlyClient": {
+          "status": 200,
+          "answeredAfterMs": 48.1,
+          "waitedMs": 9.7
+        },
+        "firstAfterReadyMs": 7.1,
+        "firstApprovalsMs": 0.2,
+        "warmListMs": 17.5
+      }
+    ]
+  }
+}

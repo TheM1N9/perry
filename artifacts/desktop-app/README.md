@@ -42,7 +42,7 @@ Tray
 5. An item is missing, or the Needs you count does not follow approvals as they come and go.
 6. Needs you opens the wrong page, or nothing when the window was closed.
 7. Pause or Resume does not reach Perry, or the label does not follow it (including a pause made elsewhere).
-8. Desktop pet on makes no pet window; off leaves one loaded.
+8. Show pet on makes no pet window; off leaves one loaded.
 9. Open at login writes nothing, or leaves it behind when unticked. In an
    AppImage it names the temporary mount instead of the file (`$APPIMAGE`), or
    takes an `$APPIMAGE` inherited from another program.

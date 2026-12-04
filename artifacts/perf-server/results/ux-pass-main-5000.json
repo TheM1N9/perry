@@ -1,0 +1,183 @@
+{
+  "label": "main-5000",
+  "runtime": "bun 1.4.5",
+  "at": "2026-12-04T15:15:51.282Z",
+  "results": {
+    "5000": {
+      "chats": 5000,
+      "perCall": {
+        "listChatsPage (first 30)": {
+          "n": 105,
+          "p50Ms": 14.072,
+          "p99Ms": 18.278,
+          "cpuMsPerCall": 15.891,
+          "statementsPerCall": 24,
+          "rowsPerCall": 6085,
+          "bytesPerCall": 6886,
+          "unchangedP50Ms": 14.202,
+          "unchangedP99Ms": 20.501
+        },
+        "listChatsPage (next 30)": {
+          "n": 116,
+          "p50Ms": 13.071,
+          "p99Ms": 17.491,
+          "cpuMsPerCall": 13.668,
+          "statementsPerCall": 9,
+          "rowsPerCall": 6072,
+          "bytesPerCall": 7001,
+          "unchangedP50Ms": 13.133,
+          "unchangedP99Ms": 18.242
+        },
+        "getChat (long chat)": {
+          "n": 2000,
+          "p50Ms": 0.561,
+          "p99Ms": 1.423,
+          "cpuMsPerCall": 0.607,
+          "statementsPerCall": 8,
+          "rowsPerCall": 6,
+          "bytesPerCall": 166,
+          "unchangedP50Ms": 0.469,
+          "unchangedP99Ms": 1.366
+        },
+        "getChatMessages (long chat, newest 50)": {
+          "n": 42,
+          "p50Ms": 35.918,
+          "p99Ms": 48.221,
+          "cpuMsPerCall": 36.662,
+          "statementsPerCall": 122,
+          "rowsPerCall": 386,
+          "bytesPerCall": 45447,
+          "unchangedP50Ms": 43.12,
+          "unchangedP99Ms": 79.697
+        },
+        "getChatMessages (long chat, older 50)": {
+          "n": 33,
+          "p50Ms": 45.902,
+          "p99Ms": 74.53,
+          "cpuMsPerCall": 43.63,
+          "statementsPerCall": 122,
+          "rowsPerCall": 386,
+          "bytesPerCall": 45453,
+          "unchangedP50Ms": 45.34,
+          "unchangedP99Ms": 60.71
+        },
+        "approvals:pending (50)": {
+          "n": 2000,
+          "p50Ms": 0.199,
+          "p99Ms": 0.607,
+          "cpuMsPerCall": 0.244,
+          "statementsPerCall": 2,
+          "rowsPerCall": 51,
+          "bytesPerCall": 34,
+          "unchangedP50Ms": 0.173,
+          "unchangedP99Ms": 1.13
+        },
+        "approvals:pendingCount": {
+          "n": 2000,
+          "p50Ms": 0.17,
+          "p99Ms": 0.652,
+          "cpuMsPerCall": 0.198,
+          "statementsPerCall": 2,
+          "rowsPerCall": 51,
+          "bytesPerCall": 33,
+          "unchangedP50Ms": 0.153,
+          "unchangedP99Ms": 0.792
+        },
+        "questions:pending": {
+          "n": 2000,
+          "p50Ms": 0.096,
+          "p99Ms": 0.278,
+          "cpuMsPerCall": 0.112,
+          "statementsPerCall": 3,
+          "rowsPerCall": 2,
+          "bytesPerCall": 54,
+          "unchangedP50Ms": 0.115,
+          "unchangedP99Ms": 0.651
+        },
+        "questions:pendingCount": {
+          "n": 2000,
+          "p50Ms": 0.067,
+          "p99Ms": 0.251,
+          "cpuMsPerCall": 0.088,
+          "statementsPerCall": 2,
+          "rowsPerCall": 1,
+          "bytesPerCall": 34,
+          "unchangedP50Ms": 0.078,
+          "unchangedP99Ms": 0.222
+        },
+        "devices:checkIn": {
+          "n": 2000,
+          "p50Ms": 0.129,
+          "p99Ms": 0.447,
+          "cpuMsPerCall": 0.142,
+          "statementsPerCall": 5,
+          "rowsPerCall": 4,
+          "bytesPerCall": 89,
+          "unchangedP50Ms": 0.115,
+          "unchangedP99Ms": 0.428
+        },
+        "push:register": {
+          "n": 2000,
+          "p50Ms": 0.176,
+          "p99Ms": 0.829,
+          "cpuMsPerCall": 0.201,
+          "statementsPerCall": 7,
+          "rowsPerCall": 6,
+          "bytesPerCall": 149,
+          "unchangedP50Ms": 0.173,
+          "unchangedP99Ms": 0.799
+        }
+      },
+      "oneMessageSent": {
+        "serverCalls": 80,
+        "refused429": 48,
+        "byPath": {
+          "dashboard:listChatsPage": 10,
+          "questions:pendingCount": 10,
+          "dashboard:getInbox": 10,
+          "dashboard:getChat": 10,
+          "dashboard:getChatMessages": 10,
+          "dashboard:getChatRuns": 10,
+          "turnStreams:getChatStream": 10,
+          "questions:pending": 10
+        },
+        "statements": 765,
+        "rows": 26256,
+        "responseBytesPerPhone": 24014,
+        "shared": {},
+        "responseBytes": 240140,
+        "sseBytes": 560,
+        "handlerMs": 2778.3,
+        "processCpuMs": 253.3,
+        "wallMs": 1107
+      },
+      "streamedReply100k": {
+        "serverCalls": 690,
+        "refused429": 126,
+        "byPath": {
+          "dashboard:listChatsPage": 33,
+          "questions:pendingCount": 33,
+          "dashboard:getInbox": 33,
+          "dashboard:getChat": 33,
+          "dashboard:getChatMessages": 270,
+          "dashboard:getChatRuns": 17,
+          "turnStreams:getChatStream": 270,
+          "questions:pending": 1
+        },
+        "statements": 35671,
+        "rows": 233952,
+        "responseBytesPerPhone": 2188423,
+        "shared": {},
+        "responseBytes": 21884227,
+        "sseBytes": 106870,
+        "handlerMs": 81904.1,
+        "processCpuMs": 10031.3,
+        "wallMs": 16389
+      },
+      "heapMbAfterEachSoakRound": [
+        15,
+        14
+      ]
+    }
+  }
+}
