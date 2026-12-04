@@ -82,7 +82,7 @@ try {
   });
   const check = async (name, fn) => {
     try { await fn(); report.cases.push({ name, passed: true }); }
-    catch (error) { report.cases.push({ name, passed: false, error: String(error) }); }
+    catch (error) { report.cases.push({ name, passed: false, error: String(error), ...(error?.cause ? { cause: String(error.cause) } : {}) }); }
   };
   let installation, chat;
   const result = join(scratch, "result ' & $ with spaces.md");

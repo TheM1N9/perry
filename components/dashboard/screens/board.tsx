@@ -339,17 +339,16 @@ function Header({ place, board, updates, actions }: { place: ReturnType<typeof u
     { label: "Updates", icon: BellIcon, active: place.view === "tasks" && place.tab === "updates", href: place.href({ view: "tasks", tab: "updates", thread: null }) },
     { label: "Activity", icon: ActivityIcon, active: place.view === "activity", href: place.href({ view: "activity", thread: null }) },
   ];
-  return <header data-desktop-bar="" className="shrink-0 border-b pt-4 pl-[calc(1rem+var(--desktop-inset-left,0px))] pr-[calc(1rem+var(--desktop-inset-right,0px))] sm:pt-5 sm:pl-[calc(1.5rem+var(--desktop-inset-left,0px))] sm:pr-[calc(1.5rem+var(--desktop-inset-right,0px))]">
-    <div className="flex items-start gap-3">
-      <SidebarTrigger className="-ml-2 mt-1 text-muted-foreground" />
-      <div className="min-w-0 flex-1">
-        <h1 className="text-xl font-semibold tracking-tight">Board</h1>
-        <p className="mt-1 text-sm text-muted-foreground @max-[28rem]:hidden">Your work, from request to result.</p>
-      </div>
-      <div className="flex shrink-0 items-center gap-1 [&_button]:min-h-10">{actions}</div>
+  // The top bar every page has (TopBar in common.tsx): one 3rem row level with the desktop app's window buttons, then the views.
+  return <header data-desktop-bar="" className="shrink-0 border-b">
+    <div className="flex h-12 items-center gap-2 pl-[calc(0.75rem+var(--desktop-inset-left,0px))] pr-[calc(0.75rem+var(--desktop-inset-right,0px))]">
+      <SidebarTrigger className="text-muted-foreground" />
+      <h1 className="min-w-0 flex-1 truncate text-sm font-medium">Board</h1>
+      <div className="flex shrink-0 items-center gap-1">{actions}</div>
     </div>
-    <div className="mt-4 flex min-w-0 items-center justify-between gap-2">
-      <nav aria-label="Board views" className="flex min-w-0 gap-1 overflow-x-auto">
+    <div className="flex min-w-0 items-center justify-between gap-2 px-4 sm:px-6">
+      {/* Each view's word lines up with the board's own left edge below. */}
+      <nav aria-label="Board views" className="-ml-2.5 flex min-w-0 gap-1 overflow-x-auto">
         {views.map(({ label, icon: Icon, active, href }) => <Link key={label} href={href} scroll={false} aria-current={active ? "page" : undefined}
           className={cn("flex min-h-11 shrink-0 items-center gap-2 border-b-2 px-2.5 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", active ? "border-foreground text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>
           <Icon aria-hidden className="size-4 @max-[28rem]:hidden" />{label}
