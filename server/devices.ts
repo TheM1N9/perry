@@ -126,7 +126,7 @@ export async function asDevice(path: string, args: unknown): Promise<unknown> {
   const key = (args as { key?: unknown } | null)?.key;
   // Synced, the pet on this computer itself is a pet device of its own, so a look or a meeting asked of one
   // computer's pet is never taken by another's (failure-cases.md, 34). Only pets call these.
-  if (typeof key === "string" && isDashboardKey(key) && WHICH_DEVICE(path)) {
+  if (typeof key === "string" && isDashboardKey(key) && PET_CALLS[path] === "which pet") {
     const pet = (globalThis as { __perrySync?: { enabled(): boolean; localPet(): string | null } }).__perrySync;
     const local = pet?.enabled() ? pet.localPet() : null;
     const passed = args as Record<string, unknown>;
