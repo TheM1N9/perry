@@ -66,7 +66,8 @@ export function AppSidebar() {
 
   return (
     <Sidebar collapsible="icon" variant="sidebar" peek={peek.open} {...peek.handlers}>
-      <SidebarHeader className="pb-0">
+      {/* In the desktop app on macOS, the traffic lights' row (app/globals.css). */}
+      <SidebarHeader className="pb-0" data-desktop-bar="sidebar">
         <SidebarMenu>
           <SidebarMenuItem className="flex items-center gap-2 group-data-[collapsible=icon]:flex-col">
             <SidebarMenuButton size="lg" render={<Link href="/chat" />} tooltip={assistant} className="min-w-0 flex-1 gap-2.5 group-data-[collapsible=icon]:flex-none">
