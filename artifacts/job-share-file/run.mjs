@@ -17,6 +17,10 @@ process.env.PERRY_HOME = scratch;
 process.env.DASHBOARD_KEY = "synthetic-job-files-key";
 process.env.PERRY_CREDENTIAL_KEY = "38".repeat(32);
 process.env.TELEGRAM_BOT_TOKEN = "999:synthetic";
+// Memory search forks the sentence model's process (convex/lib/embed.ts), which would download the model from
+// Hugging Face: outside network, minutes on a slow runner. Here it has no model, so search goes by words.
+process.env.PERRY_EMBED_WORKER = join(scratch, "embed-worker.mjs");
+writeFileSync(process.env.PERRY_EMBED_WORKER, `process.on("message", m => process.send({ id: m.id, error: "No sentence model in this replay." }));\nprocess.on("disconnect", () => process.exit(0));\n`);
 let rejectFile;
 let rejectText = false;
 const originalFetch = globalThis.fetch;
@@ -45,6 +49,7 @@ const all = table => runtime.exclusive(() => runtime.store.query(table).collect(
 const OWNER = "100@s.whatsapp.net";
 const token = "synthetic-job-files-runner";
 let installation;
+let runnerId;
 let whatsappLink;
 const takeScheduled = async name => {
   const rows = sql.prepare("SELECT id, args FROM _scheduled WHERE name = ? ORDER BY createdAt, rowid").all(name);
@@ -54,6 +59,8 @@ const takeScheduled = async name => {
   }
 };
 const run = async ({ channel = "whatsapp", files = ["s01.png", "s02.png", "s03.png"], response = "Slides prepared.", origin = true, stopped = false, beforeFinish } = {}) => {
+  // The runner checks in as a real one does (runner:checkIn), or after 90 seconds it counts as offline and turns fail.
+  await patch(runnerId, { lastSeenAt: Date.now() });
   await patch(installation, { homeChannel: channel === "web" ? "whatsapp" : channel });
   const externalId = channel === "whatsapp" ? OWNER : channel === "telegram" ? "42" : "synthetic-web-origin";
   const existing = (await all("conversations")).find(row => row.channel === channel && row.externalId === externalId);
@@ -96,7 +103,7 @@ const pendingFor = id => all("whatsappOutbox").then(rows => rows.filter(row => r
 try {
   installation = await insert("installation", { defaultEngine: "codex", onboarding: "skipped", claimedAt: Date.now(), whatsappOwner: OWNER, ownerChannel: "telegram", ownerExternalId: "42", createdAt: Date.now() });
   whatsappLink = await insert("whatsappLink", { mode: "separate", wanted: true, status: "connected", updatedAt: Date.now() });
-  await insert("runners", { name: "Synthetic runner", token, createdAt: Date.now(), lastSeenAt: Date.now(), engines: [{ kind: "codex", installed: true, signedIn: true, auth: {}, models: [], updatedAt: Date.now() }] });
+  runnerId = await insert("runners", { name: "Synthetic runner", token, createdAt: Date.now(), lastSeenAt: Date.now(), engines: [{ kind: "codex", installed: true, signedIn: true, auth: {}, models: [], updatedAt: Date.now() }] });
   writeFileSync(join(scratch, "runner.json"), JSON.stringify({ token, url: "http://synthetic" }));
   await check("WhatsApp job queues ordered files and waits for transport acknowledgement", async () => {
     const r = await run({ response: "Slides prepared.\n" + "x".repeat(9000), files: ["s01.png", "s02.png", "s01.png", "s03.png"] });

@@ -22,7 +22,7 @@ const check = (name, ok) => { checks[name] = Boolean(ok); assert.ok(ok, name); c
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const until = async (test, name, ms=15000) => { const deadline=Date.now()+ms; while(!await test()) { if(Date.now()>deadline)throw Error('Timed out: '+name);await sleep(25); } };
 const git = (...args) => execFileSync('git', args, {cwd:workdir,windowsHide:true,encoding:'utf8'}).trim();
-let runtime, sql, service, client, host, heldClaim, heldRecovery;
+let runtime, sql, service, client, host, heldClaim, heldRecovery, terminalExited;
 try {
   const [{ Runtime }, { default:schema }, { modules }, { initializeCredentialEncryption }, { BackendClient }, { MachineHost }] = await Promise.all([
     import('../../server/runtime.ts'), import('../../convex/schema.ts'), import('../../server/modules.ts'), import('../../server/credential-encryption.ts'), import('../../client/backend.ts'), import('../../runner/machine-host.ts')
@@ -61,6 +61,9 @@ try {
   host = new MachineHost(client,token,workdir);await host.start();
   host.accept(await call('machines:queued',{token}));await until(async()=>(await result(repeated)).status==='done','original request');
   const opened = await run({kind:'terminal.open',cols:80,rows:24});
+  // Closing a terminal only asks its shell to end. On Windows the shell keeps the workspace open as its current
+  // folder until it has gone, so the folder is removed at the end only after that (EBUSY otherwise).
+  terminalExited=new Promise(done=>host.terminals.get(opened.sessionId).pty.onExit(done));
   check('real terminal opens in the intended workspace',opened.cwd.toLowerCase()===workdir.toLowerCase());
   await run({kind:'terminal.input',sessionId:opened.sessionId,text:process.platform==='win32'?"Write-Output 'MACHINE_FIXTURE_READY'\r":"printf 'MACHINE_FIXTURE_READY\\n'\r"});
   await until(async()=>(await call('machines:state',{key,conversationId:chat})).terminals.some(row=>row.output.includes('MACHINE_FIXTURE_READY')),'terminal output');
@@ -105,6 +108,7 @@ finally {
   heldClaim=undefined;heldRecovery=undefined;host?.stop();client?.close();
   service?.closeAllConnections();if(service?.listening)await new Promise(done=>service.close(done));
   await runtime?.stop();sql?.close();
+  if(terminalExited&&!await Promise.race([terminalExited.then(()=>true),sleep(15000).then(()=>false)]))evidence.terminalStillRunning=true;
   try{rmSync(scratch,{recursive:true,force:true,maxRetries:5,retryDelay:100});}catch(error){evidence.cleanupError=String(error);process.exitCode=1;}
   const report={passed:!evidence.error&&Object.values(checks).every(Boolean),checks,evidence,scratchRemoved:!existsSync(scratch),scope:'Real HTTP client, SQLite handlers, MachineHost, Git, and node-pty; no live account/model/device'};
   writeFileSync(join(output,'result.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
