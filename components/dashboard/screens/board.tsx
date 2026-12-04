@@ -339,7 +339,7 @@ function Header({ place, board, updates, actions }: { place: ReturnType<typeof u
     { label: "Updates", icon: BellIcon, active: place.view === "tasks" && place.tab === "updates", href: place.href({ view: "tasks", tab: "updates", thread: null }) },
     { label: "Activity", icon: ActivityIcon, active: place.view === "activity", href: place.href({ view: "activity", thread: null }) },
   ];
-  return <header className="shrink-0 border-b px-4 pt-4 sm:px-6 sm:pt-5">
+  return <header data-desktop-bar="" className="shrink-0 border-b pt-4 pl-[calc(1rem+var(--desktop-inset-left,0px))] pr-[calc(1rem+var(--desktop-inset-right,0px))] sm:pt-5 sm:pl-[calc(1.5rem+var(--desktop-inset-left,0px))] sm:pr-[calc(1.5rem+var(--desktop-inset-right,0px))]">
     <div className="flex items-start gap-3">
       <SidebarTrigger className="-ml-2 mt-1 text-muted-foreground" />
       <div className="min-w-0 flex-1">

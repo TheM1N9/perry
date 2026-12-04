@@ -103,7 +103,20 @@ Raised in review (CodeRabbit on #421)
 45. The hotkey that brings the pet back is not heard, or one he was sent home
     from starts the microphone later.
 
-Not checked here: the paired app's five-minute check-in (only the one on
+The window's own title bar (none for a dashboard that makes room, as T3 Code's app)
+46. The window keeps a title bar this dashboard makes room for, or the options for
+    macOS, Windows or Linux differ from what window.js should make.
+47. A top bar does not drag the window, or a button in it does (a real X press on
+    the bar's middle reaches the page, or one on the sidebar toggle does not).
+48. The bars run under the caption buttons, or the buttons keep the light theme's
+    colours on a dark page.
+49. On macOS the name sits under the traffic lights, or is not level with them;
+    folded to icons the top bar's toggle is under them; full screen keeps the room.
+50. A browser sees any of it: a mark, a drag region or other spacing.
+51. An older Perry (no `desktopFrame` in /api/version) gets a window without a title
+    bar, or a window-only app loses its menu; going back and forth is not remembered.
+
+Not checked here: how macOS draws the traffic lights and zooms on a double-click (its layout is drawn on Linux, marked as on a Mac), Windows' caption buttons, the paired app's five-minute check-in (only the one on
 connecting), letting go of the hotkey before the pet's page is there, the 15
 seconds after which a waiting talk is dropped, a device-key pet's meeting
 calls to another Perry, how a real tray draws and is clicked (Xvfb has none), the

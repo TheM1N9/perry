@@ -1,4 +1,6 @@
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+// The header's height as the native stack measured it (status bar included), which expo-router keeps here.
+import { useHeaderHeight } from "expo-router/build/react-navigation/elements/Header/useHeaderHeight";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -37,6 +39,7 @@ export default function Thread() {
   const router = useRouter();
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const headerHeight = useHeaderHeight();
   const outbox = outboxFor(session!.server, client);
   const outgoing = useOutbox(outbox);
   // A new chat's first message makes it: then this screen becomes that chat.
@@ -121,7 +124,7 @@ export default function Thread() {
   }
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === "ios" ? "padding" : undefined} keyboardVerticalOffset={Platform.OS === "ios" ? 90 : 0}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === "ios" ? "padding" : undefined} keyboardVerticalOffset={Platform.OS === "ios" ? headerHeight : 0}>
       <Stack.Screen options={{ title, headerBackTitle: "Chats" }} />
       <View style={styles.banner}><ConnectionBanner /></View>
       <FlatList

@@ -1,5 +1,6 @@
 import { NativeTabs } from "expo-router/native-tabs";
 import { BackendProvider } from "@/client/react";
+import { useUnseenBadge } from "~/chats/badge";
 import { usePerry } from "~/perry/provider";
 import { PushProvider } from "~/push/push";
 import { useColors } from "~/theme";
@@ -11,19 +12,21 @@ export default function TabsLayout() {
   return (
     <BackendProvider client={session.client}>
       <PushProvider>
-        <Tabs />
+        <Tabs chatKey={session.server.key} />
       </PushProvider>
     </BackendProvider>
   );
 }
 
-function Tabs() {
+function Tabs({ chatKey }: { chatKey: string }) {
   const colors = useColors();
+  const unseen = useUnseenBadge(chatKey);
   return (
     <NativeTabs tintColor={colors.primary} backgroundColor={colors.background} badgeBackgroundColor={colors.destructive} indicatorColor={colors.brandSoft}>
       <NativeTabs.Trigger name="(chats)">
         <NativeTabs.Trigger.Icon sf="bubble.left.and.bubble.right" md="chat" />
         <NativeTabs.Trigger.Label>Chats</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Badge hidden={!unseen}>{unseen}</NativeTabs.Trigger.Badge>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="needs-you">
         <NativeTabs.Trigger.Icon sf="bell" md="notifications" />

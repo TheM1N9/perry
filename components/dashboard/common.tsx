@@ -122,7 +122,8 @@ export function RelativeTime({ at, className }: { at: number; className?: string
 /** `solid`: an opaque bar, for a page whose large text scrolls under it (Riff), where the blur reads as a smudge. */
 export function TopBar({ children, actions, solid }: { children?: ReactNode; actions?: ReactNode; solid?: boolean }) {
   return (
-    <header className={cn("sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-transparent px-3",
+    // In the desktop app, the window is dragged by it, clear of the window's own buttons (app/globals.css).
+    <header data-desktop-bar="" className={cn("sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-transparent pl-[calc(0.75rem+var(--desktop-inset-left,0px))] pr-[calc(0.75rem+var(--desktop-inset-right,0px))]",
       solid ? "bg-background" : "bg-background/85 backdrop-blur-md supports-[backdrop-filter]:bg-background/70")}>
       <SidebarTrigger className="text-muted-foreground" />
       <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">{children}</div>

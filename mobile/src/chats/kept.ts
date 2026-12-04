@@ -1,0 +1,28 @@
+/** Small JSON values the chats keep on the phone between launches: the chat list as last seen, messages not yet sent. */
+import { File, Paths } from "expo-file-system";
+
+const file = (name: string) => new File(Paths.document, `perry-${name}.json`);
+
+export async function readKept<T>(name: string): Promise<T | null> {
+  try {
+    const target = file(name);
+    return target.exists ? JSON.parse(await target.text()) as T : null;
+  } catch {
+    // Unreadable or half written: as if nothing was kept.
+    return null;
+  }
+}
+
+export function writeKept(name: string, value: unknown) {
+  try {
+    const target = file(name);
+    if (!target.exists) target.create();
+    target.write(JSON.stringify(value));
+  } catch {
+    // Without a saved copy the next launch starts without it, as before.
+  }
+}
+
+export function clearKept(name: string) {
+  try { const target = file(name); if (target.exists) target.delete(); } catch { /* Nothing saved, or already gone: either way nothing is kept. */ }
+}
