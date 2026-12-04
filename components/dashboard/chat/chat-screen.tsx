@@ -48,6 +48,7 @@ import { ProviderIcon } from "../provider-icon";
 import { PlanChecklist } from "./plan";
 import { PAUSED_TOAST, usePause } from "../pause";
 import type { Attachment } from "./attachments";
+import { NoEngineNote } from "../default-engine";
 import { ComposerDraft, type ComposerHandle, type DraftHandle, Composer, ComposerNote, MAX_BYTES, MAX_FILES, levelName, type Suggestion } from "./composer";
 import { InteractiveAnswer } from "./interactive-answer";
 import { ChatFiles } from "./markdown";
@@ -1151,6 +1152,7 @@ export function ChatScreen() {
                 </ComposerNote>
               )}
               {offline && <ComposerNote tone="warning">Can&apos;t reach Perry&apos;s server. Trying again…</ComposerNote>}
+              {!offline && <NoEngineNote render={(children) => <ComposerNote tone="warning">{children}</ComposerNote>} />}
               {limit && limitSeen !== limitMark && (
                 <ComposerNote tone={limit.level === "out" ? "error" : "warning"} onDismiss={() => setLimitSeen(limitMark)}>
                   <span className="font-medium">{limit.title}.</span> {limit.detail}{" "}

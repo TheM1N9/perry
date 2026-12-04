@@ -1,7 +1,9 @@
 import { Stack, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, TextInput, View } from "react-native";
-import { useConvex } from "@/client/react";
+import { useConvex, useQuery } from "@/client/react";
+import { api } from "@/convex/_generated/api";
+import { isRunnable } from "@/convex/lib/engines";
 import { readCachedChats, writeCachedChats, type CachedChat } from "~/chats/cache";
 import type { ChatListItem } from "~/chats/contract";
 import { chatLabel, when } from "~/chats/labels";
@@ -16,6 +18,19 @@ export { ScreenError as ErrorBoundary } from "~/ui";
 
 /** Typing pauses this long before the list is searched. */
 const SEARCH_DELAY_MS = 300;
+
+/**
+ * While no engine can answer (none installed and signed in on a connected computer), said before a message goes
+ * nowhere, as the dashboard says it above its composer. A phone doesn't install or sign in to engines (C3), so it
+ * says where that is done: the Perry app on the computer, whose Settings → Engines does it with buttons.
+ */
+function NoEngineNotice({ serverKey }: { serverKey: string }) {
+  const computers = useQuery(api.engines.list, { key: serverKey });
+  if (!computers) return null;
+  const ready = computers.some((computer) => computer.online && computer.engines.some((engine) => isRunnable(engine.kind) && engine.installed && engine.signedIn && engine.update?.need !== "required"));
+  if (ready) return null;
+  return <Notice message="Perry can't answer yet: no engine is installed and signed in on your computer. Open Perry on that computer and choose Settings → Engines to install and sign in to one." />;
+}
 
 export default function Chats() {
   const { session, connection } = usePerry();
@@ -76,6 +91,7 @@ export default function Chats() {
         ListHeaderComponent={
           <View style={{ gap: space[3], paddingBottom: space[2] }}>
             <ConnectionBanner />
+            {offline ? undefined : <NoEngineNotice serverKey={key} />}
             <TextInput value={typed} onChangeText={setTyped} placeholder="Search chats" placeholderTextColor={colors.mutedForeground}
               accessibilityLabel="Search chats" autoCorrect={false} clearButtonMode="while-editing" returnKeyType="search" editable={!showCached}
               style={[styles.search, font("regular"), { color: colors.foreground, backgroundColor: colors.secondary }]} />

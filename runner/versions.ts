@@ -1,11 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { CLI_PACKAGES, versionIn, type EngineKind } from "../convex/lib/engines";
 import type { EngineStatus } from "./engine";
 import { killTree } from "./engines/process";
-import { PATHS } from "./home";
+import { engineBins, engineDir, PATHS } from "./home";
 
 /**
  * How current each engine's CLI is on this computer: the newest release, and
@@ -97,7 +97,7 @@ export function onPath(command: string): string | undefined {
   return undefined;
 }
 
-type Installer = "npm" | "pnpm" | "bun" | "brew" | "winget" | "own";
+type Installer = "npm" | "pnpm" | "bun" | "brew" | "winget" | "own" | "perry";
 
 /**
  * How a CLI was installed, from where it is: a package manager's global
@@ -108,6 +108,8 @@ type Installer = "npm" | "pnpm" | "bun" | "brew" | "winget" | "own";
 function installedBy(file: string, pkg: string): Installer {
   let real = file;
   try { real = realpathSync(file); } catch { /* a broken link: use the path as is */ }
+  // One Perry installed himself, from Settings (installPlan), updated the same way.
+  if (`${resolve(file)}${sep}`.startsWith(`${resolve(PATHS.engines)}${sep}`) || `${resolve(real)}${sep}`.startsWith(`${resolve(PATHS.engines)}${sep}`)) return "perry";
   const path = real.replace(/\\/g, "/").toLowerCase();
   if (path.includes("/.bun/")) return "bun";
   if (path.includes("/pnpm/")) return "pnpm";
@@ -129,8 +131,27 @@ const OWN: Partial<Record<EngineKind, Partial<Record<Installer, string>>>> = {
   grok: { own: "grok update" },
 };
 
+/**
+ * The npm that installs engines for Perry: the one beside the Node.js the desktop app keeps for him
+ * (pet/desktop/runtime.js), else whichever is on PATH.
+ */
+function perryNpm(): { command: string; folder?: string } {
+  const windows = process.platform === "win32";
+  const folder = join(PATHS.runtime, "node", windows ? "" : "bin");
+  const own = join(folder, windows ? "npm.cmd" : "npm");
+  return existsSync(own) ? { command: `"${own}"`, folder } : { command: "npm" };
+}
+
+/** npm installing `pkg` into Perry's own folder for it: no global folder, so nothing needs admin rights. */
+const perryInstall = (kind: EngineKind, pkg: string) => {
+  // PERRY_NPM_REGISTRY: another registry, as for the newest releases above (tests serve their own).
+  const registry = process.env.PERRY_NPM_REGISTRY ? ` --registry "${process.env.PERRY_NPM_REGISTRY}"` : "";
+  return `${perryNpm().command} install --prefix "${engineDir(kind)}" --no-audit --no-fund --loglevel=error${registry} ${pkg}@latest`;
+};
+
 /** The command that updates a CLI installed this way. */
 function commandFor(kind: EngineKind, pkg: string, by: Installer): string {
+  if (by === "perry") return perryInstall(kind, pkg);
   if (by === "npm") return `npm install -g ${pkg}@latest`;
   if (by === "pnpm") return `pnpm add -g ${pkg}@latest`;
   if (by === "bun") return `bun add -g ${pkg}@latest`;
@@ -192,6 +213,32 @@ export function updatePlan(kind: EngineKind, command: string = kind): UpdatePlan
     locked: [...new Set(folders)].filter((folder) => !writable(folder)),
     elevated: process.platform === "win32" ? shown : `sudo ${shown}`,
   };
+}
+
+/**
+ * Installing an engine's CLI from Settings, when it isn't on this computer at all (convex/engineUpdates.ts,
+ * install): its npm package, into a folder of Perry's own for it (~/.perry/engines/<kind>), with the npm beside
+ * Perry's own Node.js when the desktop app set him up. Nothing global and nothing that needs admin rights, as
+ * T3 Code keeps the Codex it manages in its own folder. Its programs' folder goes on the runner's PATH (home.ts,
+ * engineBins), after the owner's own, so a CLI they install themselves still wins. Undefined for an engine
+ * whose CLI isn't an npm package.
+ */
+export function installPlan(kind: EngineKind): UpdatePlan | undefined {
+  const pkg = CLI_PACKAGES[kind];
+  if (!pkg) return undefined;
+  mkdirSync(engineDir(kind), { recursive: true });
+  const command = perryInstall(kind, pkg);
+  const npm = perryNpm();
+  return { command, run: command, ...(npm.folder ? { folder: npm.folder } : {}), locked: [], elevated: command };
+}
+
+/** The engines Perry installed, found from now on: their folders go on this process's PATH, after what is there. */
+export function addEngineBins(): void {
+  const key = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
+  const path = process.env[key] ?? "";
+  const have = new Set(path.split(delimiter));
+  const more = engineBins().filter((dir) => !have.has(dir));
+  if (more.length) process.env[key] = [path, ...more].filter(Boolean).join(delimiter);
 }
 
 /**

@@ -78,7 +78,7 @@ import { nameChat } from "./title";
 import { ensureHome, HOME, PATHS, readRunnerConfig, writeRunnerConfig, type RunnerConfig } from "./home";
 import { installCoreSkills } from "./core-skills";
 import { TurnTrace } from "./trace";
-import { runUpdate, updatePlan, withVersions } from "./versions";
+import { addEngineBins, installPlan, runUpdate, updatePlan, withVersions } from "./versions";
 import { TURN_IDLE_MIN, TURN_MAX_MIN } from "../convex/lib/turnLimits";
 import { LIMIT_HIT, LIMITS_EVERY_MS } from "../convex/lib/usage";
 
@@ -1363,7 +1363,7 @@ ${text}` } : asked;
    * and it waits for the ones running, saying so. One that would need admin
    * rights is not run: the owner is shown the command to run themselves.
    */
-  const handleUpdate = async (request: { id: Id<"engineUpdates">; engine: EngineKind }) => {
+  const handleUpdate = async (request: { id: Id<"engineUpdates">; engine: EngineKind; install?: boolean }) => {
     if (updating.has(request.engine)) return;
     if (!await client.mutation(api.engineUpdates.claim, { token, id: request.id }).catch(() => false)) return;
     const kind = request.engine;
@@ -1385,9 +1385,10 @@ ${text}` } : asked;
     }));
     updating.add(kind);
     try {
+      // Not on this computer at all: installed into Perry's own folder for it (versions.ts, installPlan).
       const where = engine?.where?.();
-      const plan = where ? updatePlan(kind, where) : undefined;
-      if (!engine || !plan) throw new Error(`${label} can't be updated from Perry on this computer.`);
+      const plan = request.install ? installPlan(kind) : where ? updatePlan(kind, where) : undefined;
+      if (!engine || !plan) throw new Error(`${label} can't be ${request.install ? "installed" : "updated"} from Perry on this computer.`);
       if (plan.locked.length) {
         console.log(yellow(`  ${label}'s update needs admin rights here (it writes to ${plan.locked.join(", ")}), so it was not run`));
         await progress({
@@ -1408,7 +1409,7 @@ ${text}` } : asked;
       // A look at the engines already under way ends first; after it, nothing looks at this one until it is done.
       await refreshEngines();
       const before = versionIn(statuses.get(kind)?.version);
-      console.log(dim(`  updating ${label}: ${plan.command}`));
+      console.log(dim(`  ${request.install ? "installing" : "updating"} ${label}: ${plan.command}`));
       // Its processes hold the old CLI's files: they end first.
       replacing.add(kind);
       engine.reload?.();
@@ -1422,6 +1423,8 @@ ${text}` } : asked;
         later ??= setTimeout(() => { later = undefined; sent = Date.now(); void progress({ status: "running", output: latest }); }, Math.max(0, sent + 500 - Date.now()));
       });
       clearTimeout(later);
+      // A CLI just installed into Perry's folder is found from now on.
+      addEngineBins();
       engine.reload?.();
       replacing.delete(kind);
       await refreshEngines(true);
@@ -1435,7 +1438,7 @@ ${text}` } : asked;
         console.log(yellow(`  ${label}'s update finished, but it is still ${after ?? "not answering"}`));
         await progress({ status: "error", output: ran.output, error: after ? `It finished, but ${label} still says ${after}.` : `It finished, but ${label} doesn't answer now.` });
       } else {
-        console.log(green(`  updated ${label} from ${before ?? "?"} to ${after}`));
+        console.log(green(request.install ? `  installed ${label} ${after}` : `  updated ${label} from ${before ?? "?"} to ${after}`));
         await progress({ status: "done", output: ran.output, to: after });
       }
     } catch (error) {

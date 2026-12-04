@@ -1,6 +1,7 @@
 "use client";
 
 import { PlusIcon, TriangleAlertIcon } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useMutation, useQuery } from "@/client/react";
@@ -16,13 +17,16 @@ import { NetworkAccess } from "./network-access";
 
 const PLATFORMS: Record<string, string> = { win32: "Windows", darwin: "macOS", linux: "Linux" };
 const INSTALLER = "https://raw.githubusercontent.com/TheM1N9/perry/main";
+/** Where the desktop app's installers are, for a computer that has none of Perry's tools. */
+const DESKTOP_APP = "https://github.com/TheM1N9/perry/blob/main/docs/desktop-install.md";
 
 /**
  * The pet on the owner's other computers (convex/pet.ts): each one paired,
  * when it was last heard from, which one they are at, and a button to remove
  * it, which takes its key away. Add a computer makes a pairing code, good
- * once and for ten minutes, and shows the line to paste there, which installs
- * just the pet and pairs it.
+ * once and for ten minutes. The way shown first is the desktop app, which
+ * pairs with that code; the one-line installers for just the pet stay folded
+ * away for whoever wants them.
  */
 export function PetDevices() {
   const { dashboardKey } = useSession();
@@ -145,13 +149,21 @@ function PairingPanel({ code, server, addresses, address, onPick, onCancel }: {
               </ToggleGroup>
             </div>
           )}
-          <p className="mt-4 text-sm font-medium">On the other computer, paste this in a terminal</p>
-          <p className="mt-1 mb-1.5 text-xs text-muted-foreground">Windows, in Command Prompt or PowerShell:</p>
-          <CommandLine>{`powershell -c "Set-Item Env:PERRY_PET '${pet}'; irm ${INSTALLER}/install.ps1 | iex"`}</CommandLine>
-          <p className="mt-2 mb-1.5 text-xs text-muted-foreground">macOS or Linux:</p>
-          <CommandLine>{`curl -fsSL ${INSTALLER}/install.sh | PERRY_PET='${pet}' sh`}</CommandLine>
+          <p className="mt-4 text-sm font-medium">The easy way: the Perry app</p>
+          <p className="mt-1 text-sm text-pretty text-muted-foreground">
+            Install the <a className="link" href={DESKTOP_APP} target="_blank" rel="noreferrer">Perry desktop app</a> on the other computer, open it,
+            and choose “Pair with your Perry on another computer”. Its pairing code comes from <Link className="link" href="/settings/devices">Devices</Link>;
+            the pet is part of the app, on or off from its menu.
+          </p>
+          <details className="mt-3 text-sm" data-pet-commands>
+            <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">Or install just the pet with a command, using this code</summary>
+            <p className="mt-2 mb-1.5 text-xs text-muted-foreground">Windows, in Command Prompt or PowerShell:</p>
+            <CommandLine>{`powershell -c "Set-Item Env:PERRY_PET '${pet}'; irm ${INSTALLER}/install.ps1 | iex"`}</CommandLine>
+            <p className="mt-2 mb-1.5 text-xs text-muted-foreground">macOS or Linux:</p>
+            <CommandLine>{`curl -fsSL ${INSTALLER}/install.sh | PERRY_PET='${pet}' sh`}</CommandLine>
+          </details>
           <p className="mt-3 text-xs text-pretty text-muted-foreground">
-            It installs only the pet (under 1 GB), which starts with that computer and gets a key of its own; remove the computer here to take it away.
+            Either way the other computer gets a key of its own; remove it here or in Devices to take it away.
             {tailscale
               ? " Over Tailscale, what he and Perry say to each other is encrypted on the way."
               : " On a local network it is not encrypted on the way: pair over one you trust, like your home's, or use Tailscale."}

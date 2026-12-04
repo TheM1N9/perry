@@ -804,6 +804,8 @@ export default defineSchema({
     requestedAt: v.number(),
     startedAt: v.optional(v.number()),
     finishedAt: v.optional(v.number()),
+    /** Installing a CLI that isn't on that computer, into Perry's own folder for it (runner/versions.ts, installPlan). */
+    install: v.optional(v.boolean()),
   }).index("by_runner_engine", ["runnerId", "engine"]),
 
   /**

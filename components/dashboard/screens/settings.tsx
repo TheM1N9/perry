@@ -10,7 +10,7 @@ import { noteHref } from "@/convex/lib/notes";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { EngineUpdating, EngineView } from "@/convex/engines";
 import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, type Access } from "@/convex/lib/commands";
-import { ENGINE_LABELS, SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteraction } from "@/convex/lib/engines";
+import { CLI_PACKAGES, ENGINE_LABELS, SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteraction } from "@/convex/lib/engines";
 import type { PetTheme } from "@/convex/pet";
 import type { SecretName } from "@/convex/secrets";
 import type { SettingsSection } from "@/lib/settings";
@@ -158,11 +158,16 @@ export function EngineRow({ runnerId, computer, online, engine }: { runnerId: Id
   const { dashboardKey } = useSession();
   const requestAuth = useMutation(api.engines.requestAuth);
   const requestUpdate = useMutation(api.engineUpdates.request);
+  const requestInstall = useMutation(api.engineUpdates.install);
   const request = engine.request;
   const updating = engine.updating;
   const updatingNow = updating?.status === "queued" || updating?.status === "waiting" || updating?.status === "running";
   const pending = request?.status === "queued" || request?.status === "running";
-  const unavailable = !online ? "This computer is offline." : !engine.installed ? `${engine.label} isn't installed or can't start on this computer.` : null;
+  // Not on that computer: Perry installs it there himself, into his own folder (runner/versions.ts, installPlan).
+  const installable = online && !engine.installed && Boolean(CLI_PACKAGES[engine.kind]);
+  const installFailed = installable && updating?.install && updating.status === "error";
+  const unavailable = !online ? "This computer is offline." : !engine.installed
+    ? installable ? `${engine.label} isn't installed on this computer yet.` : `${engine.label} isn't installed or can't start on this computer.` : null;
   // Too old for Perry: it is updated before it is signed in.
   const outdated = engine.update?.need === "required";
   // A provider account or key is connected. OpenCode's free models answer without one.
@@ -198,12 +203,14 @@ export function EngineRow({ runnerId, computer, online, engine }: { runnerId: Id
             </span>
           </div>
           <p className="mt-0.5 text-sm text-muted-foreground">{account}{unavailable && ` · ${unavailable}`}</p>
-          {engine.message && <p className="mt-0.5 text-sm text-pretty text-muted-foreground">{engine.message}</p>}
+          {engine.message && !installable && <p className="mt-0.5 text-sm text-pretty text-muted-foreground">{engine.message}</p>}
         </div>
         {engine.signedIn && connected
           ? <ActionButton variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" disabled={Boolean(unavailable) || pending}
               action={() => ask("logout")}
               confirm={{ title: `Sign out of ${engine.label} on ${computer}?`, body: `Perry can't use ${engine.label} on this computer until you sign in again.`, label: "Sign out" }}>Sign out</ActionButton>
+          : installable && !updatingNow
+            ? <ActionButton size="sm" action={() => requestInstall({ key: dashboardKey, runnerId, engine: engine.kind })}>{installFailed ? "Try again" : `Install ${engine.label}`}</ActionButton>
           // Signing in shows only when it can happen: offline, missing or too old, the line above says why instead.
           : unavailable || pending || outdated ? null
           : experimental
@@ -223,12 +230,21 @@ export function EngineRow({ runnerId, computer, online, engine }: { runnerId: Id
       )}
       {updatingNow
         ? <UpdateProgress engine={engine.label} computer={computer} updating={updating} />
+        : installFailed
+          ? (
+            <div className="mt-3 border-l-2 border-destructive pl-3" role="alert" data-engine-update="error">
+              <p className="text-sm font-medium text-destructive">{engine.label} didn&apos;t install</p>
+              <p className="mt-0.5 text-sm text-pretty text-muted-foreground">Check this computer&apos;s internet connection, then try again.</p>
+              {(updating.error || updating.output) && <Folded label="Technical details"><Printed output={[updating.error, updating.output].filter(Boolean).join("\n\n")} /></Folded>}
+            </div>
+          )
         : online && engine.update && (
           <UpdateSteps engine={engine.label} computer={computer} update={engine.update} last={updating}
             onUpdate={() => requestUpdate({ key: dashboardKey, runnerId, engine: engine.kind })} />
         )}
       {updating?.status === "done" && <Updated engine={engine.label} updating={updating} />}
-      {engine.error && <p className="mt-2 text-sm text-destructive">{engine.error}</p>}
+      {/* Not installed, its CLI's own "not found" says nothing the Install button doesn't. */}
+      {engine.error && !installable && <p className="mt-2 text-sm text-destructive">{engine.error}</p>}
       {request?.status === "queued" && <Waiting>Waiting for the computer to pick this up…</Waiting>}
       {request?.status === "running" && request.kind === "logout" && <Waiting>Signing out…</Waiting>}
       {request?.status === "running" && request.kind === "login" && !interaction && <Waiting>Starting sign-in…</Waiting>}
@@ -287,10 +303,10 @@ function UpdateProgress({ engine, computer, updating }: { engine: string; comput
   const output = updating.output?.trim() ?? "";
   return (
     <div className="mt-3 border-l-2 border-primary/60 pl-3" role="status" data-engine-update={updating.status}>
-      <p className="flex items-center gap-2 text-sm font-medium"><Spinner className="size-3.5" />{updating.status === "waiting" ? "Update waiting" : `Updating ${engine}…`}</p>
+      <p className="flex items-center gap-2 text-sm font-medium"><Spinner className="size-3.5" />{updating.install ? `Installing ${engine}…` : updating.status === "waiting" ? "Update waiting" : `Updating ${engine}…`}</p>
       {updating.status !== "running" && (
         <p className="mt-0.5 text-sm text-pretty text-muted-foreground">
-          {updating.status === "queued" ? "Preparing the update…"
+          {updating.status === "queued" ? (updating.install ? "Preparing the download…" : "Preparing the update…")
             : updating.waitingFor
               ? "The update will start when current replies finish."
               : "Getting ready…"}
@@ -308,7 +324,7 @@ function Updated({ engine, updating }: { engine: string; updating: EngineUpdatin
   const at = ago(updating.finishedAt, now);
   return (
     <div className="mt-2" data-engine-update="done">
-      <p className="text-sm text-muted-foreground" role="status">Updated {engine} {at === "now" ? "just now" : at}.</p>
+      <p className="text-sm text-muted-foreground" role="status">{updating.install ? "Installed" : "Updated"} {engine} {at === "now" ? "just now" : at}.</p>
     </div>
   );
 }
