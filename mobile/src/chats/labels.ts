@@ -43,8 +43,12 @@ function ordinal(position: number): string {
   return `${n}${suffix}`;
 }
 
-/** Job, task, agent and project chats are labelled (E33); a messaging app's chat says which. */
-export function chatLabel(chat: Pick<ChatSummary, "channel" | "jobId" | "systemJob" | "taskId" | "isAgent" | "projectId">): string | undefined {
+/**
+ * Job, task, agent and project chats are labelled (E33); a messaging app's chat says which. Perry's chats with
+ * other people come first: the owner only reads those (E31, E32).
+ */
+export function chatLabel(chat: Pick<ChatSummary, "channel" | "jobId" | "systemJob" | "taskId" | "isAgent" | "projectId" | "contact">): string | undefined {
+  if (chat.contact) return `${chat.contact.group ? "Group" : "Guest"} · read only`;
   if (chat.jobId) return chat.systemJob ? "Perry job" : "Scheduled job";
   if (chat.isAgent) return chat.taskId ? "Task" : "Agent";
   if (chat.channel === "telegram") return "Telegram";

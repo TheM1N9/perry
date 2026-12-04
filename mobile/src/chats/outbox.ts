@@ -11,6 +11,10 @@
  * but not with the client: the session swaps its client when the phone moves to
  * another of the server's addresses, and what was on its way goes on over the
  * new one. An entry leaves when the chat lists its message or the owner discards it.
+ *
+ * What is not yet sent is also kept on the phone (kept.ts). The app closed or
+ * killed mid-send, the next launch shows it as not sent, with Retry (E50); one
+ * that did reach Perry (sendReceipt says so) is not offered again.
  */
 import { useSyncExternalStore } from "react";
 import { BackendError, WriteOutcomeUnknownError, type BackendClient } from "@/client/backend";
@@ -18,6 +22,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { attachStorage } from "./contract";
 import { uploadFile, type LocalFile } from "./files";
+import { clearKept, readKept, writeKept } from "./kept";
 
 export type Stage = "uploading" | "creating" | "sending" | "checking" | "sent" | "failed";
 
@@ -41,6 +46,11 @@ export type Outgoing = {
 };
 
 const MAX_ENTRIES = 50;
+/** An upload cut off by the connection is tried again on the same address this many more times, this long apart, before the message shows failed (E35). */
+const UPLOAD_RETRIES_MS = [1_000, 3_000];
+const KEPT = "outbox";
+const INTERRUPTED = "The app closed before this was sent.";
+type Kept = { serverId: string; items: Outgoing[] };
 
 export function newRequestId(): string {
   const c = globalThis.crypto as Crypto | undefined;
@@ -64,6 +74,14 @@ function connected(client: BackendClient, signal: AbortSignal) {
   });
 }
 
+function pause(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done);
+  });
+}
+
 /** The connection, not Perry, failed. A success whose body broke off comes as WriteOutcomeUnknownError. */
 const transport = (error: unknown) => !(error instanceof BackendError) || error instanceof WriteOutcomeUnknownError
   || [0, 502, 503, 504].includes(error.status);
@@ -75,10 +93,45 @@ export class Outbox {
   private running = new Map<string, AbortController>();
   private stopConnection = () => {};
   private client!: BackendClient;
+  /** Ends with the outbox: what waits for a connection stops waiting. */
+  private life = new AbortController();
   closed = false;
 
-  constructor(readonly id: string, private readonly key: string, client: BackendClient) {
+  constructor(readonly id: string, private readonly serverId: string, private readonly key: string, client: BackendClient) {
     this.attach(client);
+    void this.restore();
+  }
+
+  /** What the last launch left unsent comes back as not sent; each one that reached Perry after all is marked sent. */
+  private async restore() {
+    const kept = await readKept<Kept>(KEPT);
+    if (this.closed || kept?.serverId !== this.serverId || !Array.isArray(kept.items)) return;
+    const known = new Set(this.items.map((item) => item.requestId));
+    const back = kept.items.filter((item) => !known.has(item.requestId) && item.stage !== "sent")
+      .map((item): Outgoing => ({ ...item, stage: "failed", error: item.stage === "failed" && item.error ? item.error : INTERRUPTED, transient: false, upload: undefined }));
+    if (!back.length) return;
+    this.items = [...back, ...this.items].slice(-MAX_ENTRIES);
+    this.changed();
+    for (const item of back) if (item.chatId) void this.confirm(item.requestId, item.chatId);
+  }
+
+  private async confirm(requestId: string, chatId: Id<"conversations">) {
+    await connected(this.client, this.life.signal);
+    if (this.closed) return;
+    try {
+      const sent = await this.client.query(api.dashboard.sendReceipt, { key: this.key, id: chatId, requestId });
+      if (sent && this.get(requestId)?.stage === "failed" && !this.running.has(requestId)) this.set(requestId, { stage: "sent", error: undefined });
+    } catch {
+      // Not known yet: it stays not sent, and Retry asks again (sendChat keeps one message per requestId).
+    }
+  }
+
+  /** Tell the screens, and keep what is not yet sent for the next launch. */
+  private changed() {
+    for (const listener of this.listeners) listener();
+    if (this.closed) return;
+    const items = this.items.filter((item) => item.stage !== "sent");
+    writeKept(KEPT, { serverId: this.serverId, items } satisfies Kept);
   }
 
   /** The session's client now. Sends cut short by the old one, and those that failed for want of a connection, go again over it. */
@@ -102,7 +155,7 @@ export class Outbox {
 
   private set(requestId: string, change: Partial<Outgoing>) {
     this.items = this.items.map((item) => item.requestId === requestId ? { ...item, ...change } : item);
-    for (const listener of this.listeners) listener();
+    this.changed();
   }
 
   private get(requestId: string) { return this.items.find((item) => item.requestId === requestId); }
@@ -118,7 +171,7 @@ export class Outbox {
     // Too many: the oldest that is not on its way (sent, or failed) makes room.
     const idle = this.items.length >= MAX_ENTRIES ? this.items.find((other) => !this.running.has(other.requestId)) : undefined;
     this.items = [...this.items.filter((other) => other !== idle), item];
-    for (const listener of this.listeners) listener();
+    this.changed();
     void this.deliver(requestId);
     return requestId;
   }
@@ -135,12 +188,15 @@ export class Outbox {
     this.running.get(requestId)?.abort();
     this.running.delete(requestId);
     this.items = this.items.filter((item) => item.requestId !== requestId);
-    for (const listener of this.listeners) listener();
+    this.changed();
   }
 
+  /** The session ended (unpairing, or another server): nothing more is sent, and nothing kept for the next launch. */
   close() {
     if (this.closed) return;
     this.closed = true;
+    this.life.abort();
+    clearKept(KEPT);
     this.stopConnection();
     for (const controller of this.running.values()) controller.abort();
     this.running.clear();
@@ -171,10 +227,10 @@ export class Outbox {
           for (let attempt = 0; ; attempt++) {
             ticket ??= await client.mutation(api.dashboard.generateUploadUrl, { key });
             this.setUpload(requestId, index, { ticket });
-            const uploaded = await uploadFile(client.resolve(ticket), file, signal);
+            const uploaded = await this.upload(client.resolve(ticket), file, signal);
             // An address used or expired (an hour) is replaced; anything else is the file's own problem.
             if (uploaded.kind === "expired" && attempt === 0) { ticket = undefined; continue; }
-            if (uploaded.kind !== "ok") throw new BackendError(uploaded.error, uploaded.kind === "expired" ? 403 : 0);
+            if (uploaded.kind !== "ok") throw new BackendError(uploaded.error, uploaded.kind === "expired" ? 403 : uploaded.status);
             storageId = uploaded.storageId as Id<"_storage">;
             break;
           }
@@ -220,6 +276,20 @@ export class Outbox {
     }
   }
 
+  /** One file to its address; cut off by the connection, sent again to the same address, a few times. */
+  private async upload(url: string, file: LocalFile, signal: AbortSignal) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await uploadFile(url, file, signal);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (attempt >= UPLOAD_RETRIES_MS.length) throw error;
+        await pause(UPLOAD_RETRIES_MS[attempt]!, signal);
+        signal.throwIfAborted();
+      }
+    }
+  }
+
   private setUpload(requestId: string, index: number, change: Outgoing["uploads"][number]) {
     const item = this.get(requestId);
     if (!item) return;
@@ -238,7 +308,7 @@ export function outboxFor(server: { serverId: string; key: string }, client: Bac
   const id = `${server.serverId}\n${server.key}`;
   if (current?.id !== id || current.closed) {
     current?.close();
-    current = new Outbox(id, server.key, client);
+    current = new Outbox(id, server.serverId, server.key, client);
   }
   return current;
 }
