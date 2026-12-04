@@ -1,5 +1,5 @@
 import { Stack, useRouter } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, TextInput, View } from "react-native";
 import { readCachedChats, writeCachedChats, type CachedChat } from "~/chats/cache";
 import type { ChatListItem } from "~/chats/contract";
@@ -41,14 +41,21 @@ export default function Chats() {
   useEffect(() => { if (firstPageKey) void writeCachedChats(serverId, JSON.parse(firstPageKey)); }, [serverId, firstPageKey]);
 
   const offline = connection.status !== "online" && connection.status !== "connecting";
-  const showCached = !search && cached && chats.length === 0 && (offline || Boolean(error));
+  const unreachable = offline || Boolean(error);
+  // The list as last seen also shows at once on a cold start, while Perry is still being reached: tappable then,
+  // read only when Perry can't be reached.
+  const showCached = !search && cached && chats.length === 0 && (unreachable || (loadingFirst && connection.status === "connecting"));
+  const readOnly = Boolean(showCached) && unreachable;
+  // Stable, so a change to one page re-renders only the rows whose chat changed (ChatRow is memoized).
+  const open = useCallback((id: string) => router.push(`/chat/${id}`), [router]);
+  const renderItem = useCallback(({ item }: { item: ChatListItem | CachedChat }) => <ChatRow chat={item} readOnly={readOnly} onOpen={open} />, [readOnly, open]);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <Stack.Screen options={{
         headerRight: () => (
-          <Pressable accessibilityRole="button" accessibilityLabel="New chat" disabled={showCached || offline} onPress={() => router.push("/chat/new")}
-            hitSlop={8} style={({ pressed }) => ({ minHeight: TARGET, minWidth: TARGET, alignItems: "center", justifyContent: "center", opacity: showCached || offline ? 0.4 : pressed ? 0.6 : 1 })}>
+          <Pressable accessibilityRole="button" accessibilityLabel="New chat" disabled={readOnly || offline} onPress={() => router.push("/chat/new")}
+            hitSlop={8} style={({ pressed }) => ({ minHeight: TARGET, minWidth: TARGET, alignItems: "center", justifyContent: "center", opacity: readOnly || offline ? 0.4 : pressed ? 0.6 : 1 })}>
             <Text style={{ color: colors.primary, ...font("medium") }}>New</Text>
           </Pressable>
         ),
@@ -66,9 +73,9 @@ export default function Chats() {
           <View style={{ gap: space[3], paddingBottom: space[2] }}>
             <ConnectionBanner />
             <TextInput value={typed} onChangeText={setTyped} placeholder="Search chats" placeholderTextColor={colors.mutedForeground}
-              accessibilityLabel="Search chats" autoCorrect={false} clearButtonMode="while-editing" returnKeyType="search" editable={!showCached}
+              accessibilityLabel="Search chats" autoCorrect={false} clearButtonMode="while-editing" returnKeyType="search" editable={!readOnly}
               style={[styles.search, font("regular"), { color: colors.foreground, backgroundColor: colors.secondary }]} />
-            {showCached ? <Notice tone="quiet" message="Perry isn't reachable. These are your chats as last seen; they open when Perry is back." /> : undefined}
+            {readOnly ? <Notice tone="quiet" message="Perry isn't reachable. These are your chats as last seen; they open when Perry is back." /> : undefined}
             {error && !showCached ? <Notice message={error.message} /> : undefined}
           </View>
         }
@@ -78,20 +85,20 @@ export default function Chats() {
           : <Empty title="No chats yet" message="Start one with New. Your chats with Perry on any device show up here." />}
         ListFooterComponent={loadingMore ? <ActivityIndicator style={{ padding: space[4] }} color={colors.primary} accessibilityLabel="Loading more chats" />
           : chats.length > 0 && done && !showCached ? <View style={{ height: space[8] }} /> : undefined}
-        renderItem={({ item }) => <ChatRow chat={item} readOnly={Boolean(showCached)} onPress={() => router.push(`/chat/${item.id}`)} />}
+        renderItem={renderItem}
       />
     </View>
   );
 }
 
-function ChatRow({ chat, onPress, readOnly }: { chat: ChatListItem | CachedChat; onPress: () => void; readOnly: boolean }) {
+const ChatRow = memo(function ChatRow({ chat, onOpen, readOnly }: { chat: ChatListItem | CachedChat; onOpen: (id: string) => void; readOnly: boolean }) {
   const colors = useColors();
   const full = "status" in chat ? chat : null;
   const label = full ? chatLabel(full) : (chat as CachedChat).label;
   const status = full?.status === "running" ? "Working…" : full?.status === "needs-approval" ? "Needs your approval" : full?.status === "error" ? "Couldn't finish" : null;
   const description = [chat.title, label, status, chat.unseen ? "new reply" : null, when(chat.lastMessageAt)].filter(Boolean).join(", ");
   return (
-    <Pressable testID="chat-row" accessibilityRole="button" accessibilityLabel={description} accessibilityState={{ disabled: readOnly }} disabled={readOnly} onPress={onPress}
+    <Pressable testID="chat-row" accessibilityRole="button" accessibilityLabel={description} accessibilityState={{ disabled: readOnly }} disabled={readOnly} onPress={() => onOpen(chat.id)}
       style={({ pressed }) => [styles.row, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
       <View style={styles.rowTop}>
         {chat.unseen ? <View style={[styles.dot, { backgroundColor: colors.primary }]} /> : undefined}
@@ -108,7 +115,7 @@ function ChatRow({ chat, onPress, readOnly }: { chat: ChatListItem | CachedChat;
       {full?.snippet ? <Text variant="muted" numberOfLines={2}>{full.snippet}</Text> : undefined}
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   list: { flexGrow: 1, width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: space[4], paddingTop: space[2] },

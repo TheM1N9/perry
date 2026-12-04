@@ -42,12 +42,19 @@ export function useChatPages(key: string, search: string) {
     cursor = page.continueCursor;
   }
 
-  // One subscription per page in the chain; a page whose cursor moved is asked again.
+  // One subscription per page in the chain; a page whose cursor moved is asked again. Pages already followed
+  // stay followed as the chain grows: dropping and taking them again would ask every loaded page once more.
   const chainKey = JSON.stringify(chain);
+  const following = useRef(new Map<string, () => void>());
   useEffect(() => {
-    const stops = (JSON.parse(chainKey) as Args[]).map((args) => client.subscribe(NAME, args, changed));
-    return () => { for (const stop of stops) stop(); };
+    const wanted = new Map((JSON.parse(chainKey) as Args[]).map((args) => [JSON.stringify(args), args]));
+    for (const [id, stop] of following.current) if (!wanted.has(id)) { stop(); following.current.delete(id); }
+    for (const [id, args] of wanted) if (!following.current.has(id)) following.current.set(id, client.subscribe(NAME, args, changed));
   }, [client, chainKey, changed]);
+  useEffect(() => () => {
+    for (const stop of following.current.values()) stop();
+    following.current.clear();
+  }, [client]);
 
   // While a page is asked again, what it showed stays rather than blinking out.
   const shown = useRef<{ scope: string; chats: ChatListItem[] }>({ scope, chats: [] });
