@@ -6,7 +6,7 @@
  */
 import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BackHandler, Linking, Platform, Pressable, StyleSheet, View } from "react-native";
+import { AppState, BackHandler, Linking, Platform, Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-screens/experimental";
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from "react-native-webview";
 import type { ShouldStartLoadRequest } from "react-native-webview/lib/WebViewTypes";
@@ -21,6 +21,18 @@ import { shareFile } from "./share";
  * redraws on every change. Coming back loads it again where it was.
  */
 const KEEP_UNSEEN_MS = 5 * 60_000;
+/** With the app in the background, sooner: the page's live connection is one of the few Perry allows, and the app keeps one (E18). */
+const KEEP_IN_BACKGROUND_MS = 15_000;
+
+/** Whether the app is in the foreground. */
+function useForeground() {
+  const [foreground, setForeground] = useState(AppState.currentState !== "background");
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => setForeground(state !== "background"));
+    return () => subscription.remove();
+  }, []);
+  return foreground;
+}
 
 export function DashboardView() {
   const { session, connection, retry } = usePerry();
@@ -47,7 +59,8 @@ export function DashboardView() {
    * already loaded stays through a dropped connection (E15); another Perry answering takes it away.
    */
   const [page, setPage] = useState<{ server: string; load: number; source: { uri: string } } | null>(null);
-  const focused = useIsFocused();
+  const foreground = useForeground();
+  const focused = useIsFocused() && foreground;
   const [released, setReleased] = useState(false);
   if (focused && released) setReleased(false);
   const current = page !== null && page.server === server && page.load === load;
@@ -56,9 +69,9 @@ export function DashboardView() {
   useEffect(() => {
     if (focused) return;
     // Perry is looked for again before the page comes back.
-    const timer = setTimeout(() => { setReleased(true); setPage(null); }, KEEP_UNSEEN_MS);
+    const timer = setTimeout(() => { setReleased(true); setPage(null); }, foreground ? KEEP_UNSEEN_MS : KEEP_IN_BACKGROUND_MS);
     return () => clearTimeout(timer);
-  }, [focused]);
+  }, [focused, foreground]);
 
   const shown = current && !released;
   // A page that is let go, or waited for, has no history to go back through.

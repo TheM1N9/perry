@@ -22,6 +22,15 @@ const DEFAULT_PORT = "7377";
 const API_VERSION = 1;
 const START_TIMEOUT_MS = 90_000;
 const OUTPUT_KEPT = 4000;
+/** How long one address gets to answer /api/version. */
+const PROBE_TIMEOUT_MS = 5000;
+/** The first request to a ts.net address can wait while Tailscale issues its certificate (E20). */
+const FIRST_HTTPS_PROBE_TIMEOUT_MS = 15_000;
+/** The most addresses a pairing link may name. */
+const MAX_URLS = 8;
+/** ts.net addresses that have answered already, so only the first look waits for a certificate. Small, and started over when full. */
+const warm = new Set();
+const WARM_KEPT = 16;
 
 export function readJson(file) {
   try {
@@ -88,7 +97,9 @@ export function envFile(repo) {
 export function resolveConnection({ repo, home, env = process.env }) {
   const state = desktopState(home).read();
   if (typeof state.server === "string" && typeof state.key === "string") {
-    return { mode: "paired", base: state.server, key: state.key, serverId: state.serverId ?? null };
+    // Every address the pairing link named, in its order; the one that answered last is `base`.
+    const servers = Array.isArray(state.servers) ? state.servers.filter((url) => typeof url === "string") : [];
+    return { mode: "paired", base: state.server, key: state.key, serverId: state.serverId ?? null, servers: servers.includes(state.server) ? servers : [state.server, ...servers] };
   }
   const file = envFile(checkoutOf({ repo, home }));
   const key = file.DASHBOARD_KEY || env.DASHBOARD_KEY || "";
@@ -110,8 +121,47 @@ export function serverOrigin(typed) {
   return url.origin;
 }
 
-async function getJson(fetch, url, signal) {
-  const response = await fetch(url, { signal: AbortSignal.any([AbortSignal.timeout(5000), ...(signal ? [signal] : [])]), cache: "no-store", redirect: "error" });
+/**
+ * perry://pair?v=1&c=CODE&u=<url>&u=<url>&s=<serverId>&n=<name>, the link Settings → Devices copies (C2), or null
+ * for anything else. Its addresses are tried in order (E4), and only the Perry it names is paired with (E10).
+ */
+export function parsePairLink(text) {
+  const match = /^perry:\/\/pair\/?\?([\s\S]*)$/i.exec(String(text ?? "").trim());
+  if (!match) return null;
+  const query = new URLSearchParams(match[1]);
+  const urls = [...new Set(query.getAll("u").map(serverOrigin).filter(Boolean))].slice(0, MAX_URLS);
+  return { code: query.get("c") ?? "", urls, serverId: query.get("s") || null, name: query.get("n") || null };
+}
+
+const hostOf = (url) => { try { return new URL(url).hostname.replace(/^\[|\]$/g, ""); } catch { return url; } };
+const tsNet = (url) => /^https:\/\/[^/]+\.ts\.net(:|\/|$)/i.test(url);
+
+/** A ts.net name, or an address in Tailscale's 100.64.0.0/10 or fd7a:115c:a1e0::/48. */
+export function tailnet(url) {
+  const name = hostOf(url).toLowerCase();
+  if (name.endsWith(".ts.net") || name.startsWith("fd7a:115c:a1e0:")) return true;
+  const [a, b] = name.split(".").map(Number);
+  return /^\d+\.\d+\.\d+\.\d+$/.test(name) && a === 100 && b >= 64 && b < 128;
+}
+
+/** Plain HTTP that leaves this computer outside Tailscale, which encrypts what it carries (E21). */
+export const unencrypted = (url) => /^http:\/\//i.test(url ?? "") && !/^(localhost|127\.\d+\.\d+\.\d+|::1)$/.test(hostOf(url)) && !tailnet(url);
+
+/** Why a request failed, in words the owner can act on (E5, E19). */
+function failureReason(url, error) {
+  const message = `${error?.message ?? ""} ${error?.cause?.message ?? ""} ${error?.cause?.code ?? ""}`;
+  if (error?.name === "TimeoutError") return `No answer from ${hostOf(url)}.${tailnet(url) ? " Is Tailscale on on this computer?" : ""}`;
+  if (/NAME_NOT_RESOLVED|ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(message)) {
+    return `${hostOf(url)} cannot be found (DNS). ${tailnet(url) ? "Is Tailscale on on this computer?" : "Check the address and this computer's network."}`;
+  }
+  if (/redirect/i.test(message)) return `This network sends ${hostOf(url)} to a sign-in page. Sign in to the Wi-Fi, or switch networks.`;
+  if (/INTERNET_DISCONNECTED|ENETUNREACH|NETWORK_CHANGED/i.test(message)) return "This computer is offline.";
+  if (/CONNECTION_REFUSED|ECONNREFUSED/i.test(message)) return `Nothing answers at ${hostOf(url)}. Is Perry running there?`;
+  return null;
+}
+
+async function getJson(fetch, url, signal, timeoutMs = PROBE_TIMEOUT_MS) {
+  const response = await fetch(url, { signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])]), cache: "no-store", redirect: "error" });
   const body = await response.json().catch(() => null);
   return { status: response.status, body };
 }
@@ -125,27 +175,65 @@ export async function healthy(fetch, base, signal) {
   }
 }
 
-/** { apiVersion, serverId, ... }, or null when the server has no /api/version (an older Perry) or can't be reached. */
-export async function serverVersion(fetch, base, signal) {
+/**
+ * { version } with { apiVersion, serverId, ... }, or { reason } when the server has no /api/version (an older
+ * Perry), answers as something else (a sign-in page) or can't be reached. No key goes with it.
+ */
+async function probeVersion(fetch, base, signal) {
+  const first = tsNet(base) && !warm.has(base);
   try {
-    const { status, body } = await getJson(fetch, `${base}/api/version`, signal);
-    return status === 200 && body && typeof body === "object" ? body : null;
-  } catch {
-    return null;
+    const { status, body } = await getJson(fetch, `${base}/api/version`, signal, first ? FIRST_HTTPS_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS);
+    if (status === 200 && body && typeof body === "object" && typeof body.serverId === "string") {
+      if (tsNet(base)) {
+        if (warm.size >= WARM_KEPT) warm.clear();
+        warm.add(base);
+      }
+      return { version: body };
+    }
+    if (status === 429 || status >= 502) return { reason: `Perry at ${hostOf(base)} isn't ready yet (${status}). It may be restarting.` };
+    return { reason: status === 404 ? null : `${hostOf(base)} answered, but not as Perry. A sign-in page on this network may be in the way.` };
+  } catch (error) {
+    return { reason: signal?.aborted ? null : failureReason(base, error) };
   }
 }
 
+/** { apiVersion, serverId, ... }, or null when the server has no /api/version (an older Perry) or can't be reached. */
+export async function serverVersion(fetch, base, signal) {
+  return (await probeVersion(fetch, base, signal)).version ?? null;
+}
+
 /**
- * Whether the key may be sent: Perry answers, and for a paired computer, it is
- * the same Perry (another one at that address never sees the key).
- * "ok" | "down" | "other"
+ * Where the key may be sent, if anywhere: Perry answers, and for a paired
+ * computer it is the same Perry (another one at an address never sees the
+ * key). A paired computer's addresses are tried in turn, the one that worked
+ * last first, then the rest in the pairing link's order (E4), so leaving the
+ * home network for Tailscale finds Perry again by itself.
+ * { state: "ok" | "down" | "other", base, reason? }: `base` is the address that answered.
  */
+export async function locate(fetch, connection, signal) {
+  if (connection.mode !== "paired" || !connection.serverId) {
+    return { state: await healthy(fetch, connection.base, signal) ? "ok" : "down", base: connection.base };
+  }
+  const order = [connection.base, ...(connection.servers ?? []).filter((url) => url !== connection.base)];
+  let other = null;
+  const reasons = [];
+  for (const base of order) {
+    if (signal?.aborted) break;
+    const { version, reason } = await probeVersion(fetch, base, signal);
+    if (version?.serverId === connection.serverId) return { state: "ok", base };
+    if (version) other ??= base;
+    else if (reason) reasons.push(reason);
+  }
+  if (other) return { state: "other", base: other };
+  // Every address on the tailnet, and none answering: Tailscale is the likely gap.
+  const tailscale = order.length > 1 && order.every(tailnet) ? "None of Perry's Tailscale addresses answer. Is Tailscale on on this computer?" : null;
+  const away = order.length > 1 && !order.every(tailnet) && order.some(tailnet) ? " Away from Perry's network? Turn on Tailscale on this computer." : "";
+  return { state: "down", base: connection.base, reason: tailscale ?? (reasons[0] ? `${reasons[0]}${away}` : away.trim() || undefined) };
+}
+
+/** "ok" | "down" | "other", for one address: see locate(). */
 export async function reachable(fetch, connection, signal) {
-  if (!await healthy(fetch, connection.base, signal)) return "down";
-  if (connection.mode !== "paired" || !connection.serverId) return "ok";
-  const version = await serverVersion(fetch, connection.base, signal);
-  if (!version) return "down";
-  return version.serverId === connection.serverId ? "ok" : "other";
+  return (await locate(fetch, connection, signal)).state;
 }
 
 /** One backend call with this connection's key; a failure carries the status. */
@@ -167,16 +255,35 @@ export async function call(fetch, connection, path, args = {}, signal) {
   return { value: body.value, reads: Array.isArray(body.reads) ? body.reads : null };
 }
 
-/** A pairing code traded for this computer's own device key. Throws with what the owner should read. */
+/**
+ * A pairing code traded for this computer's own device key. `address` is an address as typed, or the pairing
+ * link Settings → Devices copies, whose addresses are tried in turn and which names the Perry to pair with: the
+ * code goes to no other (E4, E10). Throws with what the owner should read; the server's own words for a code
+ * that expired, was used, or was closed after 10 wrong tries (E1, E2).
+ */
 export async function pair(fetch, home, { address, code, appVersion }) {
-  const server = serverOrigin(address);
-  if (!server) throw new Error("That isn't an address. It looks like http://192.168.1.20:7377 or https://name.ts.net.");
-  const typed = String(code ?? "").trim();
+  const link = parsePairLink(address) ?? parsePairLink(code);
+  const candidates = link ? link.urls : [serverOrigin(address)].filter(Boolean);
+  if (link && !candidates.length) throw new Error("That pairing link names no address this computer can use. On Perry's computer, open Settings → Devices, set up “Reach Perry from anywhere” or turn on “Let other devices reach Perry”, then copy a new one.");
+  if (!candidates.length) throw new Error("That isn't an address. It looks like http://192.168.1.20:7377 or https://name.ts.net.");
+  const typed = (parsePairLink(code) ? "" : String(code ?? "").trim()) || link?.code || "";
   if (!typed) throw new Error("Enter the pairing code.");
-  const version = await serverVersion(fetch, server);
+  let server = null;
+  let version = null;
+  let other = null;
+  const reasons = [];
+  for (const candidate of candidates) {
+    const probe = await probeVersion(fetch, candidate);
+    if (probe.version && (!link?.serverId || probe.version.serverId === link.serverId)) { server = candidate; version = probe.version; break; }
+    if (probe.version) other ??= candidate;
+    else if (probe.reason) reasons.push(probe.reason);
+  }
   if (!version) {
-    if (await healthy(fetch, server)) throw new Error("Update Perry on your main computer, then pair again: it is too old for the desktop app.");
-    throw new Error(`Perry didn't answer at ${server}. Is it running there, and is this computer on the same network or Tailscale?`);
+    if (other) throw new Error(`A different Perry answers at ${other}${link?.name ? `, not “${link.name}”` : ""}. Copy a new pairing link on the computer you want to pair with.`);
+    if (!link && await healthy(fetch, candidates[0])) throw new Error("Update Perry on your main computer, then pair again: it is too old for the desktop app.");
+    const where = candidates.length > 1 ? "at any of its addresses" : `at ${candidates[0]}`;
+    const tailscale = candidates.some(tailnet) ? " Is Tailscale on on this computer?" : "";
+    throw new Error(`Perry didn't answer ${where}. ${reasons[0] ?? `Is it running there, and is this computer on the same network or Tailscale?`}${reasons[0] && !reasons[0].includes("Tailscale") ? tailscale : ""}`);
   }
   // Without its id there would be no telling it from another Perry at that address.
   if (!(version.apiVersion >= API_VERSION) || typeof version.serverId !== "string") throw new Error("Update Perry on your main computer, then pair again.");
@@ -192,12 +299,24 @@ export async function pair(fetch, home, { address, code, appVersion }) {
   });
   const answer = await response.json().catch(() => null);
   const paired = answer?.value;
-  if (typeof paired?.key !== "string") throw new Error(paired?.error ?? answer?.error ?? "Perry did not pair this computer.");
-  state.save({ server, key: paired.key, serverId: version.serverId });
+  if (typeof paired?.key !== "string") {
+    if (response.status === 429) {
+      const seconds = Number(response.headers.get("retry-after"));
+      throw new Error(`Too many tries. ${seconds > 0 ? `Wait ${Math.ceil(seconds)} seconds and try again.` : "Wait a little and try again."}`);
+    }
+    throw new Error(paired?.error ?? answer?.error ?? "Perry did not pair this computer.");
+  }
+  state.save({ server, servers: link ? candidates : [server], key: paired.key, serverId: version.serverId });
   return { server };
 }
 
-export const unpair = (home) => desktopState(home).save({ server: undefined, key: undefined, serverId: undefined });
+/** Another of a paired computer's addresses answered (locate): it is the one tried first from now on. */
+export function moveTo(home, base) {
+  const state = desktopState(home);
+  if (typeof state.read().key === "string") state.save({ server: base });
+}
+
+export const unpair = (home) => desktopState(home).save({ server: undefined, servers: undefined, key: undefined, serverId: undefined });
 
 /** Perry's own command for this home (written by `perry setup`), else Bun running this checkout's CLI; `args` what it is asked. */
 export function perryCommand({ repo, home, env = process.env, platform = process.platform, args = ["start"] }) {

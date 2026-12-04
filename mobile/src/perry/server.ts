@@ -2,6 +2,7 @@
 import { fetch as expoFetch } from "expo/fetch";
 import { Platform } from "react-native";
 import type { BackendFetch } from "@/client/backend";
+import { noteServerTime } from "./clock";
 
 /** The oldest and newest server API this app speaks (apiVersion from /api/version). */
 const MIN_API_VERSION = 1;
@@ -21,8 +22,8 @@ export type Probe =
   | { kind: "outdated"; reason: string; update: "perry" | "app" }
   /** Something answers at the address, but Perry behind it is not ready (502, 503, 504, 429). */
   | { kind: "restarting"; reason: string; retryAfterMs?: number }
-  /** A sign-in page, a name that does not resolve: the network is in the way, not Perry. */
-  | { kind: "blocked"; reason: string }
+  /** A sign-in page, a name that does not resolve (`dns`): the network is in the way, not Perry. */
+  | { kind: "blocked"; reason: string; dns?: boolean }
   | { kind: "unreachable"; reason: string };
 
 /** An address as typed to an origin, or null. A ts.net name defaults to https, anything else to http. */
@@ -37,12 +38,12 @@ export function serverUrl(typed: string): string | null {
   }
 }
 
-/** Plain HTTP to anything but this device. */
+/** Plain HTTP to anything but this device or a Tailscale address (Tailscale encrypts everything it carries) (E21). */
 export function unencrypted(url: string): boolean {
-  return url.startsWith("http:") && !/^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(url);
+  return url.startsWith("http:") && !/^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(url) && !tailnet(url);
 }
 
-export const UNENCRYPTED_WARNING = "This address is not encrypted (http). Unless it is a Tailscale address, others on the network can read your key and messages.";
+export const UNENCRYPTED_WARNING = "This address is not encrypted (http): others on this network could read your key and messages. Use it only on a network you trust, or pair over Tailscale.";
 
 const host = (url: string) => url.replace(/^[a-z]+:\/\//i, "").replace(/[:/].*$/, "").replace(/^\[|\]$/g, "");
 
@@ -77,6 +78,7 @@ export async function probeServer(url: string, options: { signal?: AbortSignal; 
   if (signal?.aborted) stop();
   try {
     // No key goes with this request, so a redirect can be looked at instead of refused: Perry never redirects it, a sign-in page does.
+    const sentAt = Date.now();
     const response = await expoFetch(`${url}/api/version`, { signal: controller.signal, redirect: "manual", headers: { accept: "application/json" } });
     if (response.status === 0 || (response.status >= 300 && response.status < 400)) {
       return { kind: "blocked", reason: `This network sends ${host(url)} to a sign-in page. Sign in to the Wi-Fi, or switch networks.` };
@@ -86,10 +88,11 @@ export async function probeServer(url: string, options: { signal?: AbortSignal; 
       const seconds = Number(response.headers.get("retry-after"));
       return { kind: "restarting", reason: `Perry is not ready yet (${response.status}).`, ...(seconds > 0 ? { retryAfterMs: Math.min(seconds, 300) * 1000 } : {}) };
     }
-    const version = await response.json().catch(() => null) as Partial<ServerVersion> | null;
+    const version = await response.json().catch(() => null) as (Partial<ServerVersion> & { now?: unknown }) | null;
     if (!response.ok || typeof version?.apiVersion !== "number" || typeof version.serverId !== "string") {
       return { kind: "blocked", reason: `${host(url)} answered, but not as Perry. A sign-in page on this network may be in the way.` };
     }
+    noteServerTime(version.now, sentAt, Date.now());
     if (version.apiVersion < MIN_API_VERSION) return { kind: "outdated", reason: OUTDATED_PERRY, update: "perry" };
     if (version.apiVersion > MAX_API_VERSION) return { kind: "outdated", reason: "Update the app: Perry on your computer is newer than it understands.", update: "app" };
     return { kind: "ok", version: { apiVersion: version.apiVersion, serverId: version.serverId, perryVersion: String(version.perryVersion ?? ""), commit: String(version.commit ?? ""), name: String(version.name ?? "") } };
@@ -98,7 +101,7 @@ export async function probeServer(url: string, options: { signal?: AbortSignal; 
     const message = error instanceof Error ? error.message : String(error);
     // iOS, Android and browsers each word a name that does not resolve differently.
     if (/hostname could not be found|unable to resolve host|unknownhost|name_not_resolved|getaddrinfo|enotfound|no address associated/i.test(message)) {
-      return { kind: "blocked", reason: `${host(url)} cannot be found (DNS). ${tailnet(url) ? "Is Tailscale on?" : "Check the address and the network."}` };
+      return { kind: "blocked", dns: true, reason: `${host(url)} cannot be found (DNS). ${tailnet(url) ? "Is Tailscale on?" : "Check the address and the network."}` };
     }
     return { kind: "unreachable", reason: `Can't reach ${host(url)}.` };
   } finally {
@@ -141,18 +144,21 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
   const restarting = failures.find((failure) => failure.probe.kind === "restarting")?.probe as Extract<Probe, { kind: "restarting" }> | undefined;
   if (restarting) return { kind: "restarting", reason: restarting.reason, retryAfterMs: restarting.retryAfterMs };
   if (other) return { kind: "other", url: other, reason: `A different Perry answers at ${host(other)}. Pair again to use it.` };
-  const blocked = failures.find((failure) => failure.probe.kind === "blocked");
+  // A ts.net name that does not resolve is Tailscale (MagicDNS) being off on this phone, not the network in the way.
+  const blocked = failures.find(({ url, probe }) => probe.kind === "blocked" && !(probe.dns && tailnet(url)));
   if (blocked) return { kind: "blocked", reason: blocked.probe.reason };
   const allTailnet = urls.length > 0 && urls.every(tailnet);
   // iOS asks once before the app may reach the local network; turned down, every LAN address fails like a dead one (E21).
   const localNetwork = Platform.OS === "ios" && urls.some((url) => !tailnet(url) && privateAddress(url))
     ? " If you turned off Local Network for Perry, turn it on in the iPhone's Settings → Perry." : "";
+  // Away from home, only the Tailscale addresses can work: worth saying when the phone has some to try (E5).
+  const awayHint = !allTailnet && urls.some(tailnet) ? " Away from your home network? Turn on Tailscale on this phone." : "";
   return {
     kind: "unreachable",
     tailnet: allTailnet,
     reason: allTailnet ? "Can't reach Perry over Tailscale. Turn on Tailscale on this phone."
       : (urls.length === 1 ? failures[0]?.probe.reason ?? `Can't reach ${host(urls[0]!)}.`
-        : "Can't reach Perry at any of its addresses. Check that your computer is on and Perry is running.") + localNetwork,
+        : "Can't reach Perry at any of its addresses. Check that your computer is on and Perry is running.") + awayHint + localNetwork,
   };
 }
 

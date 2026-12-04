@@ -10,7 +10,7 @@ import { errorText, useNow } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ActionButton, CodeDisplay, List, ListSkeleton, RelativeTime, Section, StatusBadge } from "./common";
+import { ActionButton, CodeDisplay, CopyButton, List, ListSkeleton, RelativeTime, Section, StatusBadge } from "./common";
 import { NetworkAccess } from "./network-access";
 
 const PLATFORMS: Record<string, string> = { ios: "iPhone", android: "Android", win32: "Windows", darwin: "macOS", linux: "Linux" };
@@ -29,11 +29,12 @@ export function Devices() {
   const view = useQuery(api.devices.list, { key: dashboardKey });
   const start = useAction(api.devices.pairStart);
   const cancel = useMutation(api.devices.cancelPairing);
-  const [pairing, setPairing] = useState<PairStart | null>(null);
+  /** The code just made, and how far this browser's clock is from Perry's (E22). */
+  const [pairing, setPairing] = useState<(PairStart & { skew: number }) | null>(null);
   const [making, setMaking] = useState(false);
   const pairedBefore = useRef<number | null>(null);
 
-  // Used: the code is gone from the server, and a new device is on the list.
+  // Used (or cancelled): the code is gone from the server, and a new device is on the list.
   const open = view?.pairing ?? null;
   const count = view?.devices.length ?? 0;
   useEffect(() => {
@@ -46,7 +47,8 @@ export function Devices() {
     setMaking(true);
     try {
       pairedBefore.current = count;
-      setPairing(await start({ key: dashboardKey, kind: "phone" }));
+      const made = await start({ key: dashboardKey, kind: "phone" });
+      setPairing({ ...made, skew: typeof made.now === "number" ? made.now - Date.now() : 0 });
     } catch (cause) {
       toast.error(errorText(cause));
     } finally {
@@ -59,7 +61,7 @@ export function Devices() {
       actions={!pairing && view ? <Button variant="outline" disabled={making} onClick={() => void pair()}><PlusIcon />Pair a phone or computer</Button> : undefined}>
       {view === undefined ? <ListSkeleton rows={1} /> : (
         <>
-          {pairing && <PairingPanel pairing={pairing} onClose={() => { setPairing(null); void cancel({ key: dashboardKey }).catch(() => {}); }} onAgain={() => void pair()} />}
+          {pairing && <PairingPanel pairing={pairing} closed={open?.closed === true} onClose={() => { setPairing(null); void cancel({ key: dashboardKey }).catch(() => {}); }} onAgain={() => void pair()} />}
           {view.devices.length > 0 ? (
             <List label="Paired devices" className={pairing ? "mt-6" : undefined}>
               {view.devices.map((device) => <DeviceRow key={device.id} device={device} />)}
@@ -74,16 +76,20 @@ export function Devices() {
   );
 }
 
-function PairingPanel({ pairing, onClose, onAgain }: { pairing: PairStart; onClose: () => void; onAgain: () => void }) {
-  const now = useNow(1000);
-  const left = Math.max(0, pairing.expiresAt - now);
+/**
+ * The code just made: as a QR code for a phone, as text to type, and as a link to paste into the desktop app on
+ * another computer. A code 10 wrong tries closed says so, with a new one a click away (E2).
+ */
+function PairingPanel({ pairing, closed, onClose, onAgain }: { pairing: PairStart & { skew: number }; closed: boolean; onClose: () => void; onAgain: () => void }) {
+  const now = useNow(1000) + pairing.skew;
+  const left = closed ? 0 : Math.max(0, pairing.expiresAt - now);
   const httpsOnly = pairing.urls.every((url) => url.via === "tailscale-https");
   return (
-    <div className="border-l-2 border-primary/60 pl-4" aria-live="polite" data-device-pairing>
+    <div className="border-l-2 border-primary/60 pl-4" aria-live="polite" data-device-pairing={closed ? "closed" : left > 0 ? "open" : "expired"}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="text-sm font-medium">Scan with the Perry app</p>
         <p className="nums text-sm text-muted-foreground">
-          {left > 0 ? `Works once, for ${Math.floor(left / 60_000)}:${String(Math.floor(left / 1000) % 60).padStart(2, "0")} more` : "Expired: make a new one"}
+          {closed ? "Closed after 10 wrong tries: make a new one" : left > 0 ? `Works once, for ${Math.floor(left / 60_000)}:${String(Math.floor(left / 1000) % 60).padStart(2, "0")} more` : "Expired: make a new one"}
         </p>
       </div>
       {pairing.qrImage && left > 0 ? (
@@ -109,6 +115,12 @@ function PairingPanel({ pairing, onClose, onAgain }: { pairing: PairStart; onClo
             </li>
           ))}
         </ul>
+      )}
+      {pairing.qr && left > 0 && (
+        <p className="mt-3 flex flex-wrap items-center gap-x-1 text-xs text-pretty text-muted-foreground">
+          Pairing the desktop app on another computer? Copy this link and paste it there as Perry&apos;s address: it tries each address in turn.
+          <CopyButton value={pairing.qr} label="Copy pairing link" size="icon-xs" />
+        </p>
       )}
       {pairing.urls.length > 0 && !httpsOnly && (
         <p className="mt-3 text-xs text-pretty text-muted-foreground">
