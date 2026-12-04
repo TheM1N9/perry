@@ -57,10 +57,15 @@ Convex deployment is involved.
 CI runs these on macOS, Linux and Windows; run them before opening a PR:
 
 ```bash
+bun scripts/lint.ts
 pnpm exec tsc --noEmit -p convex
 pnpm typecheck
 bun scripts/smoke.ts
 ```
+
+`scripts/lint.ts` fails on an empty `catch {}` with no comment inside saying why
+ignoring the error is safe, on `any` or `@ts-ignore` in the files it lists, and
+on more `any`s elsewhere than its baseline.
 
 After `pnpm build`, `bun scripts/smoke.ts --memory` also starts Perry's
 server on a fresh home and fails when it holds more than 300 MB at idle

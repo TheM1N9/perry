@@ -237,7 +237,7 @@ async function checkMemory(port: number, key: string) {
   else warn("memory: dashboard + backend", "could not read");
   // perry run, and what it started besides the server: the runner, and whatever the runner runs.
   let supervisor = 0;
-  try { supervisor = (JSON.parse(readFileSync(join(HOME, "service", "status.json"), "utf8")) as { pid?: number }).pid ?? 0; } catch {}
+  try { supervisor = (JSON.parse(readFileSync(join(HOME, "service", "status.json"), "utf8")) as { pid?: number }).pid ?? 0; } catch { /* no readable status file: perry run is not running, so there is no process tree to show */ }
   const listed = supervisor ? processTree(supervisor) : [];
   // A status file left by a perry run that has since stopped may name a PID another program has now.
   const tree = listed.some((row) => row.pid === supervisor && /perry\.ts/.test(row.command)) ? listed : [];

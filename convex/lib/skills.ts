@@ -228,7 +228,7 @@ function describe(folder: string): InstalledSkill {
   const path = join(PATHS.skills, folder);
   const { name, description } = frontmatter(readFileSync(join(path, "SKILL.md"), "utf8"));
   let origin: { source?: unknown; installedAt?: unknown } = {};
-  try { origin = JSON.parse(readFileSync(join(path, ORIGIN), "utf8")); } catch {}
+  try { origin = JSON.parse(readFileSync(join(path, ORIGIN), "utf8")); } catch { /* missing or unreadable: the skill has no recorded origin */ }
   const usable = Boolean(name && NAME.test(name));
   return {
     folder,

@@ -31,7 +31,7 @@ export function connectedDiagnostic(error: unknown, stage: string, operation: st
       multiAccountDisabled ||= /multi[-_ ]?account/i.test(value) && /not enabled|disabled|not supported|enable.{0,30}multi[-_ ]?account/i.test(value);
       // Some HTTP wrappers put the JSON response after a status prefix.
       const start = value.indexOf("{");
-      if (start >= 0) { try { queue.push(JSON.parse(value.slice(start))); } catch {} }
+      if (start >= 0) { try { queue.push(JSON.parse(value.slice(start))); } catch { /* not JSON after all: the text was checked above */ } }
       continue;
     }
     if (typeof value !== "object") continue;

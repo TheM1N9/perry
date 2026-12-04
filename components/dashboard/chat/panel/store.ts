@@ -32,7 +32,7 @@ export function writeCapped(storage: string, id: string, value: unknown) {
   const map = readMap(storage);
   map[id] = { at: Date.now(), value };
   const kept = Object.entries(map).sort(([, a], [, b]) => b.at - a.at).slice(0, CAP);
-  try { localStorage.setItem(storage, JSON.stringify(Object.fromEntries(kept))); } catch {}
+  try { localStorage.setItem(storage, JSON.stringify(Object.fromEntries(kept))); } catch { /* storage full or blocked: not remembered */ }
 }
 
 /** The keys the floating workspace kept one of per chat, or per chat and scope; read once into nothing, and gone. */
@@ -47,7 +47,7 @@ function sweepLegacy() {
       if (key?.startsWith("perry.workspace.")) old.push(key);
     }
     for (const key of old) localStorage.removeItem(key);
-  } catch {}
+  } catch { /* storage blocked: nothing to clean up */ }
 }
 
 /**
