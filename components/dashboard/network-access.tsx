@@ -59,8 +59,9 @@ export function NetworkAccess({ compact = false, onChange }: { compact?: boolean
     let stopped = false;
     const timer = setInterval(() => {
       void refresh().then((next) => {
-        if (stopped || !next) return;
-        if (next.network === wanted.on) {
+        if (stopped) return;
+        // No answer at all counts towards "stuck" too: a dashboard that never came back is the case it is for.
+        if (next && next.network === wanted.on) {
           setWanted(null);
           setStuck(false);
           onChange?.(next.network);
@@ -145,7 +146,11 @@ function RemoteAccess() {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
 
-  const refresh = useCallback(() => read({ key: dashboardKey }).then(setState, () => setState(null)), [read, dashboardKey]);
+  // A failed read keeps what was shown (a "Turn off" stays reachable) and says why.
+  const refresh = useCallback(() => read({ key: dashboardKey }).then((next) => { setState(next); return true; }, (cause) => {
+    setProblem({ problem: "Couldn't check Tailscale from Perry.", detail: errorText(cause) });
+    return false;
+  }), [read, dashboardKey]);
   useEffect(() => { void refresh(); }, [refresh]);
 
   const turn = async (on: boolean) => {
@@ -180,7 +185,7 @@ function RemoteAccess() {
         {state?.url ? (
           state.ours && <Button variant="outline" disabled={busy} onClick={() => void turn(false)}>{busy && <Spinner />}Turn off</Button>
         ) : (
-          <Button variant="outline" disabled={busy || state === null} onClick={() => void turn(true)} data-remote-on>{busy && <Spinner />}Set up</Button>
+          <Button variant="outline" disabled={busy} onClick={() => void turn(true)} data-remote-on>{busy && <Spinner />}Set up</Button>
         )}
       </div>
       {problem && (

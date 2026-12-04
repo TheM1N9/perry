@@ -49,7 +49,7 @@ export function Usage() {
     <>
       <Section title="Your plans" tip={`All your use of each plan counts, not only Perry's. Perry warns in the chat and on the pet from ${WARN_PERCENT}%.`} actions={refreshButton || undefined}>
         {overview === undefined && <ListSkeleton rows={2} />}
-        {overview && overview.computers === 0 && <EmptyState title="No computer connected">Start Perry from the Perry app on your computer: open its menu (its icon in the menu bar or tray) and choose Start Perry.</EmptyState>}
+        {overview && overview.computers === 0 && <EmptyState title="No computer connected">Open the Perry app’s menu on your computer (its icon in the menu bar or tray): choose Start Perry if it says Perry isn’t running, or Restart Perry if it says he is.</EmptyState>}
         {overview && overview.computers > 0 && (
           <List label="Plans">
             {overview.engines.map((engine) => <PlanRow key={engine.kind} engine={engine} now={now} />)}

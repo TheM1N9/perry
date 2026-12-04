@@ -30,7 +30,7 @@ export function Computers() {
   return (
     <Section title="Computers" tip="Add one by installing Perry on it and starting it from the Perry app there. Each computer dials out, so none can be reached from the internet.">
       {compute === undefined ? <ListSkeleton rows={2} /> : active.length === 0
-        ? <EmptyState title={compute.runners.length ? "Every computer here was revoked" : "No computer connected"}>Start Perry from the Perry app on your computer: open its menu (its icon in the menu bar or tray) and choose Start Perry.</EmptyState>
+        ? <EmptyState title={compute.runners.length ? "Every computer here was revoked" : "No computer connected"}>Open the Perry app’s menu on your computer (its icon in the menu bar or tray): choose Start Perry if it says Perry isn’t running, or Restart Perry if it says he is.</EmptyState>
         : <List label="Computers">{[...active, ...(showRevoked ? revoked : [])].map((runner) => <RunnerRow key={runner.id} runner={runner} />)}</List>}
       {revoked.length > 0 && active.length > 0 && (
         <Button variant="link" size="sm" className="mt-2 px-0 text-muted-foreground" aria-expanded={showRevoked} onClick={() => setShowRevoked(!showRevoked)}>
@@ -58,7 +58,7 @@ function RunnerRow({ runner }: { runner: ComputeView["runners"][number] }) {
           {runner.workdir && <TextTip tip={runner.workdir} className="max-w-full truncate font-mono text-xs leading-5">{runner.workdir}</TextTip>}
           {runner.lastSeenAt && <span>Seen <RelativeTime at={runner.lastSeenAt} /></span>}
         </p>
-        {!runner.revoked && !runner.online && <p className="mt-1 text-sm text-muted-foreground">Start it again from the Perry app on that computer: Start Perry, in its menu.</p>}
+        {!runner.revoked && !runner.online && <p className="mt-1 text-sm text-muted-foreground">In the Perry app’s menu on that computer, choose Start Perry if it says Perry isn’t running, or Restart Perry if it says he is.</p>}
       </div>
       {!runner.revoked && (
         <ActionButton variant="ghost" size="sm" className="shrink-0 text-muted-foreground hover:text-destructive" action={() => revoke({ key: dashboardKey, runnerId: runner.id })} success={`${runner.name} can no longer run anything.`}

@@ -21,7 +21,7 @@ import { hostname, networkInterfaces } from "node:os";
 import { resolve } from "node:path";
 import { api } from "../convex/_generated/api";
 import { BackendClient } from "../client/backend";
-import { listensOnNetwork, NETWORK_ACCESS_HINT } from "../convex/lib/devices";
+import { listensOnNetwork, networkAccessHint } from "../convex/lib/devices";
 import { readRunnerConfig, writeRunnerConfig } from "../runner/home";
 import { bold, dim, red, yellow } from "./lib";
 import { install } from "./service";
@@ -46,7 +46,7 @@ if (args.includes("--token-only")) {
     .sort((a, b) => Number(b.startsWith("100.")) - Number(a.startsWith("100.")));
   const url = `http://${addresses[0] ?? "<this computer's address>"}:${port}`;
   // Bun reads .env.local, so PERRY_HOST here is the server's own.
-  if (!listensOnNetwork()) console.log(yellow(`\n  Perry listens on this computer alone, so the other machine can't reach it yet. ${NETWORK_ACCESS_HINT}`));
+  if (!listensOnNetwork()) console.log(yellow(`\n  Perry listens on this computer alone, so the other machine can't reach it yet. ${networkAccessHint()}`));
   console.log(`\n${bold("For the other machine")}\n`);
   console.log(`  url    ${url}`);
   console.log(`  token  ${token}`);

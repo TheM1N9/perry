@@ -38,7 +38,7 @@ import { fileURLToPath } from "node:url";
 import type { Readable } from "node:stream";
 import { z } from "zod";
 import { standing, type UpdateRequest, type UpdateResult } from "../convex/lib/checkout";
-import { listensOnNetwork, NETWORK_ACCESS_HINT, reachableAddresses } from "../convex/lib/devices";
+import { listensOnNetwork, networkAccessHint, reachableAddresses } from "../convex/lib/devices";
 import { HOME, PATHS, readRunnerConfig, writeRunnerConfig } from "../runner/home";
 import { bold, dim, done, green, red, run, spinner, tail, yellow } from "./lib";
 
@@ -171,7 +171,7 @@ function sayWhere(label: string) {
 function sayAlso(indent: string) {
   const others = networkUrls();
   if (others.length) say(`  ${indent}${dim("also")} ${others.join(dim(", "))}`);
-  else if (!onNetwork()) say(`  ${indent}${dim(`this computer only. ${NETWORK_ACCESS_HINT}`)}`);
+  else if (!onNetwork()) say(`  ${indent}${dim(`this computer only. ${networkAccessHint()}`)}`);
 }
 
 /** One line whenever the dashboard is open to the network: anyone on it can reach the page and try the key. */
@@ -353,6 +353,11 @@ async function runForeground(background = false) {
   let updating = false;
   /** The dashboard alone stopped, to start again on a new address (Settings → Devices). */
   let restarting = false;
+  /** When that restart began, until the new dashboard is ready: Perry is starting meanwhile, not failed. */
+  let movedAt = 0;
+  /** A planned dashboard restart is given this long to come back before it counts as failed. */
+  const MOVE_GRACE_MS = 120_000;
+  const MOVING = "Starting the dashboard again on its new address";
   let dashboardWasUp = false;
   let missedDashboardChecks = 0;
   const statusFile = join(HOME, "service", "status.json");
@@ -391,7 +396,8 @@ async function runForeground(background = false) {
     proc.on("error", (error) => process.stdout.write(`${stamp()} [${child.name}] could not start: ${error.message}\n`));
     proc.once("close", (code, signal) => {
       stopDiagnostics();
-      if (stopping || paused || restarting || child.proc !== proc) return;
+      // Only the dashboard is stopped on purpose for a restart: a runner that dies meanwhile is started again as ever.
+      if (stopping || paused || (restarting && child === dashboard) || child.proc !== proc) return;
       // One that ran a while and then died starts again at once; one that keeps dying backs off, to 5 minutes.
       child.failures = Date.now() - child.startedAt > 60_000 ? 0 : child.failures + 1;
       const reason = code ?? signal ?? "unknown status";
@@ -452,6 +458,8 @@ async function runForeground(background = false) {
   const restartTimer = setInterval(() => {
     if (restarting || updating || paused || stopping || !existsSync(PATHS.restartRequest)) return;
     restarting = true;
+    movedAt = Date.now();
+    report("starting", MOVING);
     rmSync(PATHS.restartRequest, { force: true });
     const host = hostNow();
     process.stdout.write(`${stamp()} [perry] starting the dashboard again, listening on ${host}\n`);
@@ -489,6 +497,7 @@ async function runForeground(background = false) {
     checking = true;
     try {
       if (paused) return report("starting", "Updating Perry");
+      if (restarting) return report("starting", MOVING);
       const proc = dashboard.proc;
       const up = !dashboard.ending && proc?.exitCode === null && proc.signalCode === null && await dashboardUp();
       if (stopping || paused || dashboard.proc !== proc) return;
@@ -503,7 +512,10 @@ async function runForeground(background = false) {
       }
       const ready = up && children.every((child) => child.proc?.exitCode === null && child.proc?.signalCode === null) && await runnerReady();
       if (stopping || paused || dashboard.proc !== proc) return;
-      if (ready) report("ready", "Dashboard and local runner connected");
+      if (ready) {
+        movedAt = 0;
+        report("ready", "Dashboard and local runner connected");
+      } else if (movedAt && Date.now() - movedAt < MOVE_GRACE_MS) report("starting", MOVING);
       else if (lastState.startsWith("ready:") || lastState.startsWith("failed:") || Date.now() - startedAt > 90_000) report("failed", "Dashboard or local runner is unavailable; open logs for diagnostics");
       else report("starting", "Waiting for the dashboard and local runner");
     } finally { checking = false; }

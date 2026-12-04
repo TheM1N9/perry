@@ -63,7 +63,7 @@ type Prefs = { notify?: { previews?: boolean } } | null;
 /** Why registering failed, as the owner should hear it. */
 function refusal(error: unknown): PushStatus {
   if (error instanceof PushUnavailable) return { kind: "unavailable", reason: error.message };
-  if (error instanceof BackendError && error.status === 404) return { kind: "server", reason: "Perry on your computer can't send push notifications yet. Update Perry." };
+  if (error instanceof BackendError && error.status === 404) return { kind: "server", reason: "Perry on your computer can't send push notifications yet. Update it from its dashboard: Updates, in Settings." };
   // The dashboard key is not a phone: push goes to paired devices.
   if (error instanceof BackendError && /paired phone/i.test(error.message)) return { kind: "server", reason: "Pair this phone with a code from Settings → Devices on your computer to get push notifications." };
   return { kind: "error", reason: errorText(error) };

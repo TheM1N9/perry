@@ -6,7 +6,7 @@
  *   perry remote       set it up, or say where it is
  *   perry remote off   take away what Perry set, and nothing else
  */
-import { NETWORK_ACCESS_HINT } from "../convex/lib/devices";
+import { networkAccessHint } from "../convex/lib/devices";
 import { remoteOff, remoteOn, remoteState } from "../lib/tailscale-serve";
 import { bold, dim, green, red, yellow } from "./lib";
 import { dashboardUp, HOST, PORT } from "./perry";
@@ -18,7 +18,7 @@ function without(why: string, next?: string, detail?: string): false {
   say(`\n  ${red(why)}`);
   if (next) say(`  ${next}`);
   if (detail) say(`  ${dim(detail)}`);
-  say(dim(`\n  Without an https address, your own network still works, unencrypted: ${NETWORK_ACCESS_HINT}\n`));
+  say(dim(`\n  Without an https address, your own network still works, unencrypted: ${networkAccessHint()}\n`));
   return false;
 }
 

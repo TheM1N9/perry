@@ -65,7 +65,7 @@ async function hold(ctx: MutationCtx, task: Doc<"tasks">) {
 /** Pause: stop what runs, and hold what was about to. Whether it was running. */
 async function pause(ctx: MutationCtx, by: Source): Promise<{ changed: boolean; stopped: number }> {
   const install = await ctx.db.query("installation").first();
-  if (!install) throw new Error("Finish setting Perry up first.");
+  if (!install) throw new Error("Finish setting Perry up with its installer, then open the Perry app.");
   if (install.paused) return { changed: false, stopped: 0 };
   await ctx.db.patch(install._id, { paused: { at: Date.now(), by } });
   // Every chat with a turn running or queued is stopped, as /stop stops one: a running turn keeps what it wrote.

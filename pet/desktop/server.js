@@ -11,7 +11,7 @@
  * Nothing here logs a key, a keyed address or a response body.
  */
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
@@ -330,6 +330,18 @@ export function perryCommand({ repo, home, env = process.env, platform = process
   return [env.PERRY_BUN || (existsSync(own) ? own : "bun"), ["--cwd", repo, script, ...args]];
 }
 
+/** End a command and everything it started: its process group on POSIX, its tree on Windows. */
+function endTree(child) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  try {
+    if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    else process.kill(-child.pid, "SIGTERM");
+  } catch {
+    // The group is gone already, or was never made: the command itself is ended.
+    child.kill();
+  }
+}
+
 /** `perry start`, for the "Perry isn't running" screen. Resolves with how it went; `signal` ends it. */
 export const startPerry = ({ repo, home, signal }) => runPerry({ repo, home, signal });
 
@@ -347,7 +359,8 @@ export function runPerry({ repo, home, signal, args = ["start"], timeoutMs = STA
     if (!process.env.PERRY_HOME) delete env.PERRY_HOME;
     let output = "";
     let done = false;
-    const child = spawn(command[0], command[1], { cwd: repo, env, windowsHide: true, windowsVerbatimArguments: command[0].endsWith("cmd.exe"), stdio: ["ignore", "pipe", "pipe"] });
+    // A group of its own (POSIX), so giving up ends what it started too: `perry update`'s install and build.
+    const child = spawn(command[0], command[1], { cwd: repo, env, windowsHide: true, windowsVerbatimArguments: command[0].endsWith("cmd.exe"), stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
     const keep = (chunk) => { output = `${output}${chunk}`.slice(-kept); };
     const finish = (ok) => {
       if (done) return;
@@ -363,7 +376,7 @@ export function runPerry({ repo, home, signal, args = ["start"], timeoutMs = STA
       // eslint-disable-next-line no-control-regex
       resolve({ ok, output: output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim().split(/\r?\n/).slice(-lines).join("\n") });
     };
-    const stop = () => { child.kill(); finish(false); };
+    const stop = () => { endTree(child); finish(false); };
     const timer = setTimeout(stop, timeoutMs);
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);

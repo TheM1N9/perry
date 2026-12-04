@@ -117,7 +117,7 @@ export async function redeem(url: string, code: string): Promise<{ key: string; 
     return { key: value.key, device: String(value.device ?? "") };
   } catch (error) {
     if (error instanceof RedeemError) throw error;
-    if (error instanceof BackendError && error.status === 404) throw new RedeemError("This Perry can't pair phones yet. Update Perry on your computer: in the Perry app's menu there, choose Update Perry.");
+    if (error instanceof BackendError && error.status === 404) throw new RedeemError("This Perry can't pair phones yet. Update Perry on your computer: open Perry's dashboard there, find Updates in its Settings, and install the update.");
     if (error instanceof BackendError && error.status === 429) throw new RedeemError(`Too many tries. ${error.retryAfterMs ? `Wait ${Math.ceil(error.retryAfterMs / 1000)} seconds and try again.` : "Wait a little and try again."}`);
     if (error instanceof BackendError && error.status < 500) throw redeemProblem(error.message);
     throw new RedeemError(`Perry could not finish pairing: ${error instanceof Error ? error.message : String(error)}`);

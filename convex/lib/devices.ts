@@ -70,8 +70,15 @@ export function listensOnNetwork(host = process.env.PERRY_HOST): boolean {
   return Boolean(host?.trim()) && !/^(127\.\d+\.\d+\.\d+|localhost|::1|\[::1\])$/.test(host!.trim());
 }
 
-/** What to do to let other devices in, for where Perry says they can't reach it. */
-export const NETWORK_ACCESS_HINT = "To let your phone or other computers in, turn on “Let other devices reach Perry” in Settings → Devices.";
+/**
+ * What to do to let other devices in, for where Perry says they can't reach it. When PERRY_HOST comes from the
+ * environment that starts Perry (scripts/perry.ts sets PERRY_HOST_SOURCE), Settings can't change it, so it says so.
+ */
+export function networkAccessHint(env: NodeJS.ProcessEnv = process.env): string {
+  return env.PERRY_HOST_SOURCE === "environment"
+    ? "PERRY_HOST is set in the environment that starts Perry, so change or remove it there to let your phone or other computers in."
+    : "To let your phone or other computers in, turn on “Let other devices reach Perry” in Settings → Devices.";
+}
 
 /** Keys and codes are kept only as this: a SHA-256, in hex. */
 export async function hashOf(text: string): Promise<string> {

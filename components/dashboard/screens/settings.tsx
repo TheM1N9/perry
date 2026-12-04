@@ -102,7 +102,7 @@ function DefaultEngine() {
     <Section title="Default engine" icon={<CpuIcon />} tip="Used for new chats, phone messages, schedules and tasks. Existing chats and custom model choices stay as they are.">
       {current === undefined || engines === undefined ? <ListSkeleton rows={1} />
         : engines.length === 0 ? (
-          <EmptyState title="No engines to choose from yet">Start Perry from the Perry app on your computer: open its menu (its icon in the menu bar or tray) and choose Start Perry.</EmptyState>
+          <EmptyState title="No engines to choose from yet">Open the Perry app’s menu on your computer (its icon in the menu bar or tray): choose Start Perry if it says Perry isn’t running, or Restart Perry if it says he is.</EmptyState>
         ) : (
           <div className="grid gap-3">
             {current === null && (
@@ -130,7 +130,7 @@ function Engines() {
   return (
     <Section title="Engines" icon={<CpuIcon />} tip="Coding agents on your computers, signed in with your own subscriptions. Each sign-in stays on its computer.">
       {computers === undefined && <ListSkeleton rows={1} />}
-      {computers?.length === 0 && <EmptyState title="No computer connected">Start Perry from the Perry app on your computer: open its menu (its icon in the menu bar or tray) and choose Start Perry.</EmptyState>}
+      {computers?.length === 0 && <EmptyState title="No computer connected">Open the Perry app’s menu on your computer (its icon in the menu bar or tray): choose Start Perry if it says Perry isn’t running, or Restart Perry if it says he is.</EmptyState>}
       {computers && computers.length > 0 && (
         <div className="space-y-6">
           {computers.map((computer) => (
