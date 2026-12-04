@@ -39,7 +39,8 @@ const STEPS = [
 ];
 
 const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
-const lastLine = (output) => output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").split(/\r?\n|\r/).map((line) => line.trim()).filter(Boolean).at(-1) ?? "";
+/** The last line that says something: pnpm's progress bar ("+++++") and colour codes are left out. */
+const lastLine = (output) => output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").split(/\r?\n|\r/).map((line) => line.trim()).filter((line) => /\p{L}/u.test(line)).at(-1) ?? "";
 
 /** The command that installs a C++ compiler on this Linux, from /etc/os-release, or null when it can't tell. */
 export function buildToolsCommand(osRelease) {
