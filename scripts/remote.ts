@@ -14,7 +14,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { listensOnNetwork, NETWORK_ACCESS_HINT } from "../convex/lib/devices";
+import { NETWORK_ACCESS_HINT } from "../convex/lib/devices";
 import { HOME } from "../runner/home";
 import { bold, dim, green, red, yellow } from "./lib";
 import { dashboardUp, HOST, PORT } from "./perry";
@@ -114,7 +114,8 @@ async function on(): Promise<boolean> {
     return without("Your tailnet has no HTTPS certificates turned on, which the address needs.",
       `Turn on MagicDNS and HTTPS Certificates at https://login.tailscale.com/admin/dns, then run ${bold("perry remote")} again.`);
   }
-  if (listensOnNetwork(HOST) && !["0.0.0.0", "::", "[::]"].includes(HOST)) {
+  // Tailscale passes requests to 127.0.0.1, which only these listeners take (::1 alone, or one LAN address, does not).
+  if (!["127.0.0.1", "localhost", "0.0.0.0", "::", "[::]"].includes(HOST) && !HOST.startsWith("127.")) {
     return without(`Perry listens only at ${HOST}, and Tailscale passes requests to 127.0.0.1.`, "Remove PERRY_HOST from .env.local (or set it to 0.0.0.0), run perry stop and perry start, then try again.");
   }
   const serving = json<ServeConfig>(["serve", "status", "--json"]);
@@ -134,13 +135,22 @@ async function on(): Promise<boolean> {
       return without("Port 443 on this computer's Tailscale name already serves something else, so Perry left it alone.",
         `${dim(`It serves ${root?.Proxy ?? root?.Path ?? (root?.Text !== undefined ? "a text" : "a TCP forward")}.`)} See ${bold("tailscale serve status")}.`);
     }
+    // Noted before Tailscale is changed, so perry remote off can always take it away again; if it can't be noted, nothing is changed.
+    const saved = { url, host, target: target() } satisfies Remote;
+    try {
+      writeFileSync(RECORD, JSON.stringify(saved, null, 2) + "\n", { mode: 0o600 });
+    } catch (error) {
+      return without(`Perry could not note the address in ${RECORD}, so nothing was changed.`, dim(error instanceof Error ? error.message : String(error)));
+    }
     // Where HTTPS is not yet allowed for serve, the command prints a link and waits for it: it is not left waiting.
     const set = tailscale(["serve", "--bg", "--https=443", target()], 30_000)!;
     if (!set.ok) {
+      // Back to what was noted before: an earlier address of Perry's, or none.
+      if (ours) writeFileSync(RECORD, JSON.stringify(ours, null, 2) + "\n", { mode: 0o600 });
+      else rmSync(RECORD, { force: true });
       return without(set.timedOut ? "Tailscale is waiting for you to allow this. Follow what it says below, then run perry remote again." : "Tailscale would not set up the address.",
         `${dim(set.output)}${process.platform === "linux" && /access denied|permission/i.test(set.output) ? `\n  To let your user do this: ${bold("sudo tailscale set --operator=$USER")}` : ""}`);
     }
-    writeFileSync(RECORD, JSON.stringify({ url, host, target: target() } satisfies Remote, null, 2) + "\n", { mode: 0o600 });
     say(`\n  ${green("Perry is at")} ${bold(url)}`);
   }
   say(dim("  Only devices signed in to your Tailscale network can open it. perry remote off takes it away."));

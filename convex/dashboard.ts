@@ -1296,8 +1296,13 @@ export const rewindChat = mutation({
       ...(args.requestId ? { lastRewindRequest: args.requestId } : {}),
       outbox: [{ text: prompt, at: Date.now() }],
     });
+    // A voice note not yet heard (one added by this edit) is transcribed before the turn, which needs the
+    // turn reserved first, as sendChat does; one resent with its transcript keeps it (brain.handleTurn).
+    const unheard = !VOICE_HEARD.test(text) && files.some((file) => file && !file.removedAt && isVoiceNote(file));
+    const preparingId = unheard ? await ctx.runMutation(internal.codex.prepareTurn, { conversationId: chat._id, prompt }) : undefined;
     await ctx.scheduler.runAfter(0, internal.brain.handleTurn, {
       channel: WEB_CHANNEL, externalId: chat.externalId, text: prompt, title: chat.title, attachmentIds,
+      ...(preparingId ? { preparingId } : {}),
     });
     return null;
   },
