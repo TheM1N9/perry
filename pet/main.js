@@ -19,8 +19,8 @@
  * dashboard key changed), anything else shows it.
  *
  * With --desktop (`perry desktop`) this is also the Perry desktop app
- * (pet/desktop): the dashboard in a window, a tray and notifications, with
- * him as a mode of it.
+ * (pet/desktop): the dashboard in a window, a tray, notifications and
+ * hold-to-talk, with him as a mode of it.
  */
 
 import { app, BrowserWindow, Menu, Notification, Tray, ipcMain, nativeImage, nativeTheme, net, powerMonitor, screen, shell } from "electron";
@@ -30,7 +30,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SCREEN_RECORDING_SETTINGS, capture, lookKey } from "./look.js";
 import { DEFAULT_HOTKEY, hotkeys, transcribe, warmUp } from "./voice.js";
-import { listener } from "./listen.js";
+import { listener, settingsPage } from "./listen.js";
 import { noticeCalls } from "./notice-calls.js";
 import { meetingNotice } from "./meeting-notice.js";
 import { createDesktop } from "./desktop/index.js";
@@ -642,6 +642,8 @@ if (!app.requestSingleInstanceLock({ argv })) {
 
   desktop = createDesktop({
     petDir: HERE, repo: REPO, home: HOME, reportError: reportPetError, quit: () => app.quit(),
+    // For hold-to-talk: the same speech models, and the microphone chosen for him and for meetings.
+    models: MODELS, microphone: () => readState().meetingMicrophone ?? "",
     connectionChanged: () => { if (reconnect()) void load(); },
     otherPerry: () => { if (SERVER_ID) void load(); },
     pet: {
@@ -833,10 +835,15 @@ if (!app.requestSingleInstanceLock({ argv })) {
       sendToPet("pet:meeting", state);
       meetingPrompt?.listening(state);
       refreshMenu();
-    } });
+    }, level: (levels) => meetingPrompt?.level(levels),
+    // The microphone chosen in his menu or on the card, by name: device ids differ between his page and the listening one.
+    microphone: () => readState().meetingMicrophone ?? "",
+    saveMicrophone: (name) => saveState({ meetingMicrophone: name || undefined }) });
     meetingPrompt = meetingNotice({ here: HERE, start: listenNow, onError: reportPetError,
       stop: () => meetings.stop(),
       keepGoing: () => meetings.keepGoing(), holdEnding: (held) => meetings.holdEnding(held), forget: () => meetings.forgetEnded(),
+      microphones: () => meetings.microphones(), useMicrophone: (name) => meetings.useMicrophone(name),
+      fix: (problem) => { const page = settingsPage(problem); if (page) openExternal(page); },
       discard: (id) => callMeeting("meetings:discard", { id }),
       // Beside him when he is on screen, so what he asks comes from where he stands.
       anchor: () => (wanted && liveWindow()?.isVisible() ? { x: spot.x + SIZE.width - BODY.width, y: spot.y + SIZE.height - BODY.height, width: BODY.width, height: BODY.height } : null),
@@ -869,6 +876,8 @@ if (!app.requestSingleInstanceLock({ argv })) {
       return { hotkey: listenKeys.current(), error: result.error ?? null };
     });
     ipcMain.on("pet:last-heard", (event, text) => { if (ownPage(event) && typeof text === "string") lastHeard = text.slice(0, 50_000); });
+    // The microphone chosen in his menu, by name, so meetings hear the one his dictation does.
+    ipcMain.on("pet:microphone", (event, name) => { if (ownPage(event) && typeof name === "string") saveState({ meetingMicrophone: name.slice(0, 200) || undefined }); });
     ipcMain.handle("pet:set-paste-hotkey", (event, accelerator) => {
       if (!ownPage(event) || typeof accelerator !== "string") return { hotkey: null, error: "invalid" };
       const result = pasteKeys.change(accelerator);

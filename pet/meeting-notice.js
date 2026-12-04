@@ -1,5 +1,6 @@
 import { BrowserWindow, Menu, ipcMain, screen } from "electron";
 import { join } from "node:path";
+import { settingsPage } from "./listen.js";
 
 /** A detected call asks this long, then leaves the owner be; the pointer resting on it pauses the count. */
 const CALL_ASKS_MS = 20_000;
@@ -15,12 +16,14 @@ const SNOOZE_MS = 2 * 60_000;
 const UNDO_DISCARD_MS = 6_000;
 /** The card's window has this much see-through margin round what shows. */
 const WINDOW_MARGIN = 12;
+/** A failed start or an early stop stays this long unless dismissed or retried. */
+const FAILED_MS = 60_000;
 
 /**
  * One small native window survives pet page reloads; all calendar data is replaced on each heartbeat.
  * It shows one card at a time: a recording's controls, "Started by mistake?", "Your notes are ready", or a prompt.
  */
-export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget, discard, dismiss, open, anchor, onError }) {
+export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget, discard, dismiss, open, anchor, onError, microphones, useMicrophone, fix }) {
   let window = null;
   let config = null;
   let receivedAt = 0;
@@ -46,13 +49,15 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
   /** A card's own clock: when it goes, or how long it had left while the pointer rests on it. */
   let expiry = null;
   let expiryTimer = null;
+  /** The failure last put aside, so it is not shown again. */
+  let failureSeen = null;
   const eventKey = (event) => `${event.eventId}:${event.startsAt}`;
   const position = () => {
     if (!window || window.isDestroyed()) return;
     const pet = anchor?.();
     const area = pet ? screen.getDisplayMatching(pet).workArea : screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
     const width = Math.min(prompt?.recording ? 480 : 640, area.width);
-    const height = prompt?.recording ? 104 : 136;
+    const height = prompt?.recording ? 128 : 136;
     if (!pet) return window.setBounds({ x: area.x + area.width - width, y: area.y + area.height - height - 8, width, height });
     // Beside him, on whichever side has room; what he says goes above him, so the two do not cover each other.
     const left = pet.x - width + WINDOW_MARGIN;
@@ -68,13 +73,30 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
     else window.hide();
   };
   const seconds = (ms) => `${Math.max(1, Math.ceil(ms / 1000))}s`;
+  /** A settings page fixes it, on this computer: the card offers to open it. */
+  const fixButton = (problem) => problem && settingsPage(problem) ? { name: `fix:${problem}`, label: "Fix" } : undefined;
+  /** What the microphone is doing, worst first, and the page that would help; nothing when all is well. */
+  const micProblem = (state) => {
+    const device = state.device ?? "your microphone";
+    if (state.micError) return { text: state.micError, fix: state.fix };
+    if (state.hearing === "reconnecting") return { text: "Microphone disconnected · reconnecting…" };
+    if (state.hearing === "silent") return { text: `No sound from ${device} · muted or blocked?`, fix: state.fix };
+    if (state.hearing === "muted") return { text: `${device} was paused by the system`, fix: state.fix };
+    if (state.hearing === "waiting") return { text: `Can't hear you yet · ${device}`, fix: state.fix };
+    return null;
+  };
+  const wordsLine = (state) => state.lastWords ? `${state.lastWords.source === "them" ? "Them" : "You"}: ${state.lastWords.text.length > 90 ? `…${state.lastWords.text.slice(-90)}` : state.lastWords.text}` : "Words appear here as they're written down.";
   const recordingCard = (now) => {
     const id = `recording:${listening.id ?? "starting"}`;
     const title = listening.title ?? "New meeting";
     const menu = true;
     if (phase === "starting") {
+      if (listening.asking === "microphone") {
+        return { id: `${id}:asking`, title: "Perry needs the microphone", recording: true, menu, primary: { name: "stop", label: "Cancel" },
+          detail: "Choose Allow in the macOS prompt to start the notes", words: "Only text is kept. Audio never leaves this computer unless cloud transcription is on." };
+      }
       return { id, title, recording: true, menu, primary: { name: "stop", label: "Cancel" },
-        detail: listening.error || (listening.progress !== undefined ? `Downloading speech model · ${Math.round(listening.progress * 100)}%` : "Connecting audio…") };
+        detail: listening.error || (listening.progress !== undefined ? `Downloading speech model · ${Math.round(listening.progress * 100)}%` : "Opening microphone…"), words: wordsLine(listening) };
     }
     if (phase === "stopping") return { id, title, recording: true, menu, primary: { name: "stop", label: "Stop", disabled: true }, detail: "Finishing transcript…" };
     if (listening.endingAt || listening.endingLeft) {
@@ -86,13 +108,20 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
     }
     const elapsedSeconds = Math.max(0, Math.floor((now - (listening.startedAt ?? now)) / 1000));
     const elapsed = `${Math.floor(elapsedSeconds / 60)}:${String(elapsedSeconds % 60).padStart(2, "0")}`;
-    // What is wrong with what it hears comes before what it is using to hear.
-    const warning = listening.system && listening.system !== "live" ? "Mic only · can't hear the other side"
-      : listening.mic && listening.mic !== "live" ? "Computer sound only · can't hear your mic"
+    // What is wrong with what it hears comes before what it is using to hear; the owner's own voice first.
+    const mic = micProblem(listening);
+    const warning = mic ? mic.text
+      : listening.mic && !["live", "reconnecting"].includes(listening.mic) ? "Computer sound only · can't hear your mic"
+      : listening.system && !["live", "starting"].includes(listening.system) ? "Mic only · can't hear the other side"
       : listening.micQuietMs ? `No sound from your mic for ${Math.floor(listening.micQuietMs / 60_000)} min`
       : listening.behindMs > 15_000 ? `Transcript ${Math.ceil(listening.behindMs / 1000)}s behind` : undefined;
-    return { id, title, recording: true, menu, primary: { name: "stop", label: "Stop" },
-      warning: Boolean(warning && !/behind/.test(warning)), detail: listening.error || `${elapsed} · ${warning ?? listening.speech ?? "Listening"}` };
+    const device = listening.device ? `${listening.device}${listening.fallback ? " (your chosen mic isn't connected)" : ""}` : null;
+    const fine = listening.progress !== undefined ? `Getting speech ready · ${Math.round(listening.progress * 100)}%`
+      : listening.hearing === "hearing" ? ["Hearing you", device].filter(Boolean).join(" · ")
+      : [listening.hearing ? "Listening" : listening.speech ?? "Listening", device].filter(Boolean).join(" · ");
+    return { id, title, recording: true, menu, primary: { name: "stop", label: "Stop" }, ...(mic && fixButton(mic.fix) ? { secondary: fixButton(mic.fix) } : {}),
+      warning: Boolean(warning && !/behind/.test(warning)), hearing: listening.hearing ?? null,
+      detail: listening.error || `${elapsed} · ${warning ?? fine}`, words: wordsLine(listening) };
   };
   const render = () => {
     if (disposed) return;
@@ -107,10 +136,17 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
       !hidden.includes(eventKey(item)) && !snoozed.has(eventKey(item)) && now >= item.startsAt - 120_000 && now < item.endsAt &&
       (now <= item.startsAt + 600_000 || detected)).sort((a, b) => Math.abs(a.startsAt - now) - Math.abs(b.startsAt - now))[0] : undefined;
     const ended = phase === "off" && listening?.ended && listening.ended.words < MISTAKE_WORDS && now - listening.ended.at < MISTAKE_MS + 60_000 ? listening.ended : null;
+    const failure = phase === "off" && listening?.error && failureSeen !== (listening.failedAt ?? listening.error) ? listening : null;
     if (listening && phase !== "off") prompt = recordingCard(now);
     else if (undoing) {
       prompt = { id: `undo:${undoing}`, undoing, title: "Recording discarded", detail: "Its notes won't be written.", closable: true,
         primary: { name: "undo", label: "Undo" } };
+    } else if (failure) {
+      // Before the short-recording question: a failure says why, with Try again; that question can follow it.
+      const fixing = fixButton(failure.fix);
+      prompt = { id: `failed:${failure.error}`, failed: true, title: failure.ended ? "Notetaker stopped" : "Notetaker couldn't start", detail: failure.error, closable: true,
+        timeoutMs: FAILED_MS, timeoutAction: "dismiss", warning: true, primary: fixing ? { ...fixing, label: "Open Settings" } : { name: "retry", label: "Try again" },
+        ...(fixing ? { secondary: { name: "retry", label: "Try again" } } : {}) };
     } else if (ended) {
       prompt = { id: `mistake:${ended.id}`, ended: ended.id, title: "Started by mistake?", closable: true, timeoutMs: MISTAKE_MS, timeoutAction: "keep",
         detail: ended.words === 0 ? "Nothing was heard." : `Only ${ended.words} word${ended.words === 1 ? "" : "s"} were heard.`,
@@ -214,7 +250,7 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
   };
   /** What each button, key and timeout does, for the card on screen now. */
   const act = (name) => {
-    if (!prompt) return;
+    if (!prompt || typeof name !== "string") return;
     const card = prompt;
     if (name === "start" && !card.recording && !card.primary?.disabled) void begin();
     else if (name === "stop" && card.recording && !card.primary?.disabled) void stop?.();
@@ -235,6 +271,9 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
       render();
     } else if (name === "view" && card.meeting) { ready = null; open(`/meetings/${card.meeting}`); render(); }
     else if (name === "dismiss" && card.ended) forget?.();
+    else if (name.startsWith("fix:") && (card.recording || card.failed)) fix?.(name.slice(4));
+    else if (name === "retry" && card.failed) { failureSeen = listening?.failedAt ?? listening?.error ?? null; void start({}); render(); }
+    else if (name === "dismiss" && card.failed) { failureSeen = listening?.failedAt ?? listening?.error ?? null; render(); }
     else if (name === "dismiss" && card.meeting) { ready = null; render(); }
     else if (name === "dismiss" && !card.recording) hidePrompt();
   };
@@ -243,9 +282,11 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
     if (name === "hover" || name === "leave") hover(name === "hover");
     else if (name === "menu") {
       const card = prompt;
-      Menu.buildFromTemplate(card.recording ? [
-        { label: "Open meeting notes", click: () => open(listening?.id ? `/meetings/${listening.id}` : "/meetings") },
-      ] : [
+      if (card.recording) {
+        void recordingMenu(id);
+        return;
+      }
+      Menu.buildFromTemplate([
         ...(card.event?.joinUrl ? [{ label: "Join & start Notetaker", click: () => { if (prompt?.id === id) void begin(true); } }] : []),
         { label: "Snooze for 2 min", click: () => { if (prompt?.id === id) snooze(); } },
         { label: "Open Meetings", click: () => open("/meetings") },
@@ -253,6 +294,21 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
         { label: "Not now", click: () => { if (prompt?.id === id) hidePrompt(); } },
       ]).popup({ window });
     } else act(name);
+  };
+  /** While recording: the microphones there are, to switch to one at once, and the meeting's notes. */
+  const recordingMenu = async (id) => {
+    const mics = phase === "listening" ? await microphones?.().catch(() => null) : null;
+    if (!window || window.isDestroyed() || prompt?.id !== id) return;
+    const choose = (name) => () => { void useMicrophone?.(name); };
+    Menu.buildFromTemplate([
+      ...(mics ? [
+        { label: "Microphone", enabled: false },
+        { label: "Computer's default", type: "radio", checked: !mics.preferred, click: choose("") },
+        ...mics.names.map((name) => ({ label: name, type: "radio", checked: mics.preferred === name, click: choose(name) })),
+        { type: "separator" },
+      ] : []),
+      { label: "Open meeting notes", click: () => open(listening?.id ? `/meetings/${listening.id}` : "/meetings") },
+    ]).popup({ window });
   };
   ipcMain.on("meeting-notice:action", action);
   screen.on("display-metrics-changed", position);
@@ -272,6 +328,11 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
       listening = state;
       if (state.id && !recorded.includes(state.id)) recorded = [...recorded, state.id].slice(-10);
       render();
+    },
+    /** The live meter, ten times a second while recording; nothing is sent while no recording card shows. */
+    level(levels) {
+      if (!prompt?.recording || !window || window.isDestroyed() || !window.isVisible()) return;
+      window.webContents.send("meeting-notice:level", levels);
     },
     /** He was moved: the card goes with him. */
     moved() { if (prompt) position(); },

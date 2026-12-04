@@ -5,15 +5,23 @@
  * replaced whenever it reloads. Nothing here is kept or played; closing the
  * window ends all of it.
  *
- * The browser's audio processing handles microphone echo and noise. Both
- * sources remain independent when people talk over each other.
+ * The microphone opens first and on its own: what the computer plays is asked
+ * for afterwards (listenToComputer), so a refused or slow screen permission
+ * never keeps the owner's own voice out. The microphone is taken raw, as his
+ * dictation takes it (components/pet/voice.tsx): Chromium's echo canceller only
+ * knows Chromium's own sound, its gain control moves the system's input volume
+ * under the call app, and Whisper reads unprocessed speech best. A microphone
+ * that goes (unplugged, a headset switching profile, the default changing) is
+ * opened again; one that sends only silence is reported, not taken as quiet.
  */
 
 (() => {
   const SAMPLE_RATE = 16_000;
   const BLOCK_MS = 100;
-  /** As components/pet/voice.tsx has it: below this (-46 dBFS), nothing was said. */
+  /** As components/pet/voice.tsx has it: below this (-54 dBFS), nothing was said. */
   const SPEECH_FLOOR = 0.002;
+  /** Below this, a block is digital silence: a muted, blocked or disconnected microphone, not a quiet room. */
+  const DEAD_FLOOR = 1e-7;
   /** How far above the room's own hum a block must be to count as someone speaking. */
   const OVER_HUM = 3;
   /** A chunk ends at a pause of this many blocks, or a shorter one once it is long enough, or at the longest Whisper reads well. */
@@ -27,15 +35,38 @@
   const FEWEST_SPOKEN = 4;
   /** How often the window hears how much sound there has been. */
   const REPORT_MS = 1_000;
+  /** The live meter: levels this often, while something is listening. */
+  const LEVEL_MS = 100;
+  /** A microphone that went is tried again after these waits, then every last one. */
+  const REOPEN_MS = [500, 1_000, 2_000, 5_000];
+  /** No audio block for this long means the audio thread stalled: the context is woken again. */
+  const STALL_MS = 3_000;
+  /** What the computer plays has this long to start before the owner is told it didn't. */
+  const SYSTEM_TIMEOUT_MS = 15_000;
 
   const bridge = window.perryMeeting;
   let context = null;
-  const streams = [];
+  let mixer = null;
+  /** The microphone now: its stream, the node feeding the mixer, and which device it is. */
+  let mic = null;
+  let system = null;
+  let preferred = "";
+  let stopped = false;
   let seq = 0;
   let heardAt = { mic: 0, system: 0 };
+  /** When each source last sent anything but digital silence. */
+  let signalAt = { mic: 0, system: 0 };
   let peak = { mic: 0, system: 0 };
+  let level = { mic: 0, system: 0 };
+  let lastBlockAt = 0;
   let reportTimer = 0;
+  let levelTimer = 0;
+  let reopenTimer = 0;
+  let reopenTries = 0;
+  let deviceTimer = 0;
   let clock = 0;
+  /** Hold-to-talk (desktop/talk.js) keeps a shorter word than a call's chunks need: "yes" is one. */
+  let fewestSpoken = FEWEST_SPOKEN;
 
   const rms = (samples) => {
     let squares = 0;
@@ -52,7 +83,7 @@
 
     const cut = () => {
       const blocks = open.blocks.slice(0, open.blocks.length - Math.min(Math.max(0, quiet - 2), open.blocks.length));
-      if (open.spoken >= FEWEST_SPOKEN && blocks.length) {
+      if (open.spoken >= fewestSpoken && blocks.length) {
         const samples = new Float32Array(blocks.length * blocks[0].length);
         blocks.forEach((block, index) => samples.set(block, index * block.length));
         bridge.chunk({ seq: seq++, source, startMs: open.startMs, endMs: open.startMs + blocks.length * BLOCK_MS, samples });
@@ -91,77 +122,259 @@
   const you = chunker("you");
   const them = chunker("them");
 
-  function hear({ mic, system }) {
+  function hear({ mic: micBlock, system: systemBlock }) {
     const atMs = clock;
     clock += BLOCK_MS;
-    const micLevel = rms(mic);
-    const systemLevel = rms(system);
-    you.push(mic, micLevel, atMs);
-    them.push(system, systemLevel, atMs);
-    if (micLevel > SPEECH_FLOOR) heardAt.mic = Date.now();
-    if (systemLevel > SPEECH_FLOOR) heardAt.system = Date.now();
+    lastBlockAt = Date.now();
+    const micLevel = rms(micBlock);
+    const systemLevel = rms(systemBlock);
+    you.push(micBlock, micLevel, atMs);
+    them.push(systemBlock, systemLevel, atMs);
+    const now = Date.now();
+    if (micLevel > SPEECH_FLOOR) heardAt.mic = now;
+    if (systemLevel > SPEECH_FLOOR) heardAt.system = now;
+    if (micLevel > DEAD_FLOOR) signalAt.mic = now;
+    if (systemLevel > DEAD_FLOOR) signalAt.system = now;
     peak.mic = Math.max(peak.mic, micLevel);
     peak.system = Math.max(peak.system, systemLevel);
+    level.mic = Math.max(level.mic, micLevel);
+    level.system = Math.max(level.system, systemLevel);
   }
 
-  const openMic = async () => {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    streams.push(stream);
-    return stream;
+  const says = (error) => `${error?.name ?? "Error"}: ${error?.message ?? error}`;
+
+  /** The microphones this window can see, by name; names are what the pet's menu and the card share. */
+  async function microphones() {
+    const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    return devices.filter((device) => device.kind === "audioinput");
+  }
+
+  /** The device to open: the owner's chosen one while it is plugged in, otherwise the computer's default. */
+  async function choose() {
+    if (!preferred) return null;
+    const match = (await microphones()).find((device) => device.deviceId !== "default" && device.deviceId !== "communications" && device.label === preferred);
+    return match?.deviceId ?? null;
+  }
+
+  /** The name of the microphone a track is reading, as the system calls it ("Default - " left off). */
+  const nameOf = (track) => {
+    const label = (track?.label ?? "").replace(/^(Default|Communications) - /, "");
+    // Linux names only "Default": say what it is.
+    return !label || label === "Default" ? "Default microphone" : label;
   };
+
+  async function openMic() {
+    const deviceId = await choose();
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: {
+      channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+      ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+    } });
+    const [track] = stream.getAudioTracks();
+    if (stopped || !context) {
+      for (const each of stream.getTracks()) each.stop();
+      throw new DOMException("Listening stopped.", "AbortError");
+    }
+    const node = context.createMediaStreamSource(stream);
+    node.connect(mixer, 0, 0);
+    const label = await defaultLabel();
+    // Read after that wait: another open may have finished meanwhile, and its source is the one this replaces.
+    const previous = mic;
+    if (stopped) {
+      drop({ stream, node, track });
+      throw new DOMException("Listening stopped.", "AbortError");
+    }
+    mic = { stream, node, track, device: nameOf(track), chosen: Boolean(deviceId), defaultLabel: label };
+    // The old one goes only once the new one is feeding the mixer, so a switch loses as little as it can.
+    if (previous) drop(previous);
+    track.addEventListener("ended", onMicEnded);
+    track.addEventListener("mute", reportMic);
+    track.addEventListener("unmute", reportMic);
+    reopenTries = 0;
+    return mic;
+  }
+
+  function drop(source) {
+    source.track?.removeEventListener("ended", onMicEnded);
+    source.track?.removeEventListener("mute", reportMic);
+    source.track?.removeEventListener("unmute", reportMic);
+    try { source.node.disconnect(); } catch { /* Already disconnected when its context closed. */ }
+    for (const track of source.stream.getTracks()) track.stop();
+  }
+
+  async function defaultLabel() {
+    return (await microphones()).find((device) => device.deviceId === "default")?.label ?? "";
+  }
+
+  const micStatus = () => mic ? { mic: mic.track.readyState === "live" ? "live" : "ended", device: mic.device, muted: mic.track.muted, fallback: Boolean(preferred) && !mic.chosen } : { mic: "off" };
+  function reportMic() { if (!stopped) bridge.status(micStatus()); }
+
+  /** The microphone went (unplugged, or the system took it back): open one again, the chosen one or the default. */
+  function onMicEnded() {
+    if (stopped || !mic) return;
+    bridge.status({ mic: "reconnecting", device: mic.device });
+    scheduleReopen();
+  }
+
+  function scheduleReopen() {
+    clearTimeout(reopenTimer);
+    const wait = REOPEN_MS[Math.min(reopenTries, REOPEN_MS.length - 1)];
+    reopenTries += 1;
+    reopenTimer = setTimeout(async () => {
+      if (stopped) return;
+      try {
+        await openMic();
+        reportMic();
+      } catch (error) {
+        if (stopped) return;
+        bridge.status({ mic: "reconnecting", device: mic?.device, error: says(error) });
+        scheduleReopen();
+      }
+    }, wait);
+  }
+
+  /**
+   * A device came or went. Follow the computer's default when the owner chose none; go back to the chosen one when it
+   * returns; and open another when the one in use is gone.
+   */
+  function onDeviceChange() {
+    clearTimeout(deviceTimer);
+    deviceTimer = setTimeout(async () => {
+      if (stopped || !mic) return;
+      const wanted = await choose();
+      const usingDefault = !mic.chosen;
+      const nowDefault = usingDefault ? await defaultLabel() : "";
+      const gone = mic.track.readyState !== "live";
+      const backToChosen = Boolean(wanted) && !mic.chosen;
+      const defaultMoved = usingDefault && !wanted && nowDefault !== mic.defaultLabel;
+      if (!gone && !backToChosen && !defaultMoved) return;
+      try {
+        await openMic();
+        reportMic();
+      } catch (error) {
+        if (!stopped) { bridge.status({ mic: "reconnecting", device: mic?.device, error: says(error) }); scheduleReopen(); }
+      }
+    }, 500);
+  }
 
   /** What the computer plays. The picture Chromium insists on comes with it, and goes at once. */
   const openSystem = async () => {
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+    let timer = 0;
+    let late = false;
+    const capture = navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+    // One that arrives after the timeout is stopped, as nothing else would ever hold it.
+    capture.then((stream) => { if (late) for (const track of stream.getTracks()) track.stop(); }, () => { /* The race below reports it. */ });
+    const stream = await Promise.race([
+      capture,
+      new Promise((_, reject) => { timer = setTimeout(() => { late = true; reject(new DOMException("The computer's sound didn't start in time.", "TimeoutError")); }, SYSTEM_TIMEOUT_MS); }),
+    ]).finally(() => clearTimeout(timer));
     for (const track of stream.getVideoTracks()) {
       track.stop();
       stream.removeTrack(track);
     }
-    streams.push(stream);
+    if (stopped) {
+      for (const track of stream.getTracks()) track.stop();
+      throw new DOMException("Listening stopped.", "AbortError");
+    }
     return stream;
   };
 
-  const says = (error) => `${error?.name ?? "Error"}: ${error?.message ?? error}`;
-
   window.perryListen = {
-    /** Open both ears; the answer says which are open, and why not. Each that dies later is reported then. */
-    async start() {
+    /**
+     * Open the microphone, and only that: the answer says whether it is open, which it is, and why not. The meter and
+     * the reports start at once. `microphone` is the name of the one the owner chose, if any; `blocked`, that the
+     * system has already said no, so asking again would only give silence.
+     */
+    async start({ microphone, blocked, shortest } = {}) {
+      if (Number.isInteger(shortest) && shortest > 0) fewestSpoken = shortest;
+      preferred = typeof microphone === "string" ? microphone : "";
       context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: "playback" });
       await context.audioWorklet.addModule("meeting-worklet.js");
-      const mixer = new AudioWorkletNode(context, "perry-mixer", { numberOfInputs: 2, numberOfOutputs: 0 });
+      mixer = new AudioWorkletNode(context, "perry-mixer", { numberOfInputs: 2, numberOfOutputs: 0 });
       mixer.port.onmessage = (event) => hear(event.data);
-      const status = { mic: "off", system: "off" };
-      const connect = (stream, input, name) => {
+      if (context.state === "suspended") await context.resume();
+      const startedAt = Date.now();
+      lastBlockAt = startedAt;
+      reportTimer = window.setInterval(() => {
+        if (Date.now() - lastBlockAt > STALL_MS && context?.state !== "closed") void context.resume().catch(() => {});
+        bridge.status({ heard: { ...heardAt }, signal: { ...signalAt }, peak: { ...peak }, runningMs: Date.now() - startedAt, ...(mic ? { muted: mic.track.muted } : {}) });
+        peak = { mic: 0, system: 0 };
+      }, REPORT_MS);
+      levelTimer = window.setInterval(() => {
+        bridge.level({ ...level });
+        level = { mic: 0, system: 0 };
+      }, LEVEL_MS);
+      navigator.mediaDevices.addEventListener("devicechange", onDeviceChange);
+      if (blocked) return { mic: "NotAllowedError: The system blocks the microphone." };
+      try {
+        await openMic();
+        return { mic: "live", device: mic.device, fallback: Boolean(preferred) && !mic.chosen };
+      } catch (error) {
+        // The chosen microphone is not there or will not open: the computer's default is better than nothing.
+        if (preferred && !stopped) {
+          const wanted = preferred;
+          preferred = "";
+          try {
+            await openMic();
+            preferred = wanted;
+            return { mic: "live", device: mic.device, fallback: true };
+          } catch { preferred = wanted; }
+        }
+        return { mic: says(error) };
+      }
+    },
+    /** Open what the computer plays, once the microphone is going; the answer is how that went. */
+    async listenToComputer() {
+      if (!bridge.loopback) return { system: "unsupported" };
+      if (bridge.screenAccess && bridge.screenAccess !== "granted") {
+        return { system: "System audio needs permission. Allow Electron in System Settings → Privacy & Security → Screen & System Audio Recording, then restart the pet. If it isn't listed, use Show Perry the screen once." };
+      }
+      try {
+        const stream = await openSystem();
         const [track] = stream.getAudioTracks();
         // A Mac that has not allowed system audio gives a track already ended, which never says anything.
         if (!track || track.readyState === "ended") {
-          status[name] = "no audio";
-          return;
+          for (const each of stream.getTracks()) each.stop();
+          return { system: "no audio" };
         }
-        context.createMediaStreamSource(stream).connect(mixer, 0, input);
-        status[name] = "live";
-        track.addEventListener("ended", () => bridge.status({ [name]: "ended" }));
-      };
+        const node = context.createMediaStreamSource(stream);
+        node.connect(mixer, 0, 1);
+        system = { stream, node, track };
+        track.addEventListener("ended", () => { if (!stopped) bridge.status({ system: "ended" }); });
+        return { system: "live" };
+      } catch (error) { return { system: says(error) }; }
+    },
+    /** The microphones there are, and the one in use, for the card's menu. */
+    async microphones() {
+      const names = [...new Set((await microphones()).filter((device) => device.deviceId !== "default" && device.deviceId !== "communications" && device.label).map((device) => device.label))];
+      return { names, current: mic?.device ?? null, preferred };
+    },
+    /** Switch to the microphone of this name ("" for the computer's default), now and for what follows. */
+    async useMicrophone(name) {
+      const before = preferred;
+      preferred = typeof name === "string" ? name : "";
       try {
-        connect(await openMic(), 0, "mic");
-      } catch (error) { status.mic = says(error); }
-      if (bridge.loopback && bridge.screenAccess && bridge.screenAccess !== "granted") {
-        status.system = "System audio needs permission. Allow Electron in System Settings → Privacy & Security → Screen & System Audio Recording, then restart the pet. If it isn't listed, use Show Perry the screen once.";
-      } else if (bridge.loopback) {
-        try { connect(await openSystem(), 1, "system"); } catch (error) { status.system = says(error); }
-      } else status.system = "unsupported";
-      if (context.state === "suspended") await context.resume();
-      const startedAt = Date.now();
-      reportTimer = window.setInterval(() => {
-        bridge.status({ heard: { mic: heardAt.mic, system: heardAt.system }, peak: { ...peak }, runningMs: Date.now() - startedAt });
-        peak = { mic: 0, system: 0 };
-      }, REPORT_MS);
-      return status;
+        await openMic();
+        reportMic();
+        return { mic: "live", device: mic.device };
+      } catch (error) {
+        // The one in use is still open: keep hearing it, and say why the other would not.
+        preferred = before;
+        return mic ? { mic: "live", device: mic.device, error: says(error) } : { mic: says(error) };
+      }
     },
     /** Stop hearing, and hand over what was still being said. */
     async stop() {
+      stopped = true;
       window.clearInterval(reportTimer);
-      for (const stream of streams) for (const track of stream.getTracks()) track.stop();
+      window.clearInterval(levelTimer);
+      clearTimeout(reopenTimer);
+      clearTimeout(deviceTimer);
+      navigator.mediaDevices.removeEventListener("devicechange", onDeviceChange);
+      if (mic) drop(mic);
+      if (system) drop(system);
+      mic = null;
+      system = null;
+      if (mixer) mixer.port.onmessage = null;
       await context?.close().catch(() => {});
       you.flush();
       them.flush();

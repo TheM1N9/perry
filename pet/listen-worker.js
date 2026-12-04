@@ -9,11 +9,13 @@
  * it answers with the words.
  */
 
-import { transcribe } from "./whisper.js";
+import { transcribe, warmUp } from "./whisper.js";
 
 const [modelsDir, language = "en", model = "small"] = process.argv.slice(2);
 
 process.parentPort.on("message", async ({ data }) => {
+  // Hold-to-talk loads the model while the owner is still speaking (PERRY_VOICE_MODEL says which, set as it is forked).
+  if (data.warm) return warmUp(modelsDir);
   const started = Date.now();
   try {
     const text = await transcribe(modelsDir, data.samples, (progress) => process.parentPort.postMessage({ type: "progress", ...progress }), { language, model: process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${model}` });

@@ -3,7 +3,9 @@
  * a stand-in notification daemon of their own (Xvfb, dbus-daemon, notifications.py), and the real desktop app
  * (`pet/` with `--desktop`) started against a Perry and driven through the inspector. See README.md.
  */
+import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer as listener } from "node:net";
@@ -35,6 +37,14 @@ export async function openRoom() {
   for (const name of ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "PULSE_SERVER", "XDG_CURRENT_DESKTOP", "DESKTOP_SESSION", "DASHBOARD_KEY", "PERRY_URL"]) delete process.env[name];
   Object.assign(process.env, { HOME: dirs.home, XDG_CONFIG_HOME: dirs.config, XDG_DATA_HOME: dirs.data, XDG_CACHE_HOME: dirs.cache, XDG_RUNTIME_DIR: dirs.run, XDG_SESSION_TYPE: "x11" });
 
+  // What every app started here hears in place of a microphone: a public-domain recording of speech, pinned by
+  // checksum (as artifacts/meetings uses). Never the computer's own microphone.
+  const SPEECH = { url: "https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav", sha256: "aa81c2552465568567e670f3823117e633900d16bd6202346a72f3c8464c74c8" };
+  const speechFile = join(room, "speech.wav");
+  const speech = Buffer.from(await (await fetch(SPEECH.url, { signal: AbortSignal.timeout(60_000) })).arrayBuffer());
+  assert.equal(createHash("sha256").update(speech).digest("hex"), SPEECH.sha256, "the speech sample changed");
+  writeFileSync(speechFile, speech);
+
   const helpers: ChildProcess[] = [];
   // However this ends, also when a helper or Perry does not start (before the try below): nothing of the room is left.
   process.on("exit", () => {
@@ -47,7 +57,7 @@ export async function openRoom() {
     child.once("error", (error) => { clearTimeout(timer); fail(error); });
   });
 
-  const xvfb = spawn(process.env.PERRY_E2E_XVFB ?? "Xvfb", ["-displayfd", "3", "-screen", "0", `${SCREEN.width}x${SCREEN.height}x24`, "-nolisten", "tcp"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
+  const xvfb = spawn(process.env.PERRY_E2E_XVFB ?? "Xvfb", ["-displayfd", "3", "-screen", "0", `${SCREEN.width}x${SCREEN.height}x24`, "-nolisten", "tcp", "+extension", "RECORD"], { stdio: ["ignore", "ignore", "ignore", "pipe"] });
   helpers.push(xvfb);
   process.env.DISPLAY = `:${await firstLine(xvfb, xvfb.stdio[3] as NodeJS.ReadableStream, "Xvfb")}`;
 
@@ -65,14 +75,14 @@ export async function openRoom() {
 
   const shown = () => notes_.filter((note) => note.event === "shown");
   const press = (note: Note) => daemon.stdin!.write(`click ${note.id}\n`);
-  return { room, dirs, helpers, notes: notes_, shown, press };
+  return { room, dirs, helpers, notes: notes_, shown, press, speechFile };
 }
 export type Room = Awaited<ReturnType<typeof openRoom>>;
 
 type Perry = Pick<Awaited<ReturnType<typeof perry>>, "BASE" | "home" | "until">;
 
 /** The desktop app against `app`'s Perry, in `room`; screenshots go to `outDir`. */
-export function desktopApps({ room, dirs, shown }: Room, app: Perry, outDir: string) {
+export function desktopApps({ room, dirs, shown, speechFile }: Room, app: Perry, outDir: string) {
   const PORT = new URL(app.BASE).port;
   const { BASE } = app;
 
@@ -82,7 +92,7 @@ export function desktopApps({ room, dirs, shown }: Room, app: Perry, outDir: str
     PATH: process.env.PATH, LANG: "C.UTF-8", HOME: dirs.home, XDG_CONFIG_HOME: dirs.config, XDG_DATA_HOME: dirs.data, XDG_CACHE_HOME: dirs.cache, XDG_RUNTIME_DIR: dirs.run, XDG_SESSION_TYPE: "x11",
     DISPLAY: process.env.DISPLAY, DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS, PERRY_HOME: app.home, PERRY_PORT: PORT,
     // No key hook, and no speech model to download.
-    PERRY_PET_FAKE_KEYS: "1", PERRY_VOICE_MODEL: "/nonexistent/perry-e2e-model", PERRY_MODELS_DIR: dirs.models, ...more,
+    PERRY_PET_FAKE_KEYS: "1", PERRY_PET_FAKE_MIC: speechFile, PERRY_VOICE_MODEL: "/nonexistent/perry-e2e-model", PERRY_MODELS_DIR: dirs.models, ...more,
   });
 
 

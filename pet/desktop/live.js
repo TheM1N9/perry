@@ -25,6 +25,7 @@ const WATCHED = {
   questionCount: "questions:pendingCount",
   chats: "dashboard:listChats",
   pause: "pause:status",
+  shortcuts: "dashboard:getShortcuts",
 };
 
 /**
@@ -116,6 +117,8 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
         chatQuestions,
         chats: value("chats"),
         paused: value("pause") ? Boolean(value("pause").paused) : undefined,
+        // Hold-to-talk's keys, as Settings has them.
+        talkHotkey: value("shortcuts")?.shortcuts?.desktopTalk,
       });
     } catch (error) {
       if (closed || refused(error)) return;
