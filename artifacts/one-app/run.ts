@@ -66,7 +66,7 @@ const petPages = (one: DesktopApp) => one.main<string[]>(`return electron.webCon
 type Meeting = { _id: string; status: string; segments: number; noteId?: string; device?: string; title: string };
 const meetingRow = (id: string) => app.rows("meetings").find((row) => row._id === id) as Meeting | undefined;
 const transcriptOf = async (id: string) => (await app.call<Array<{ text: string }>>("meetings:transcript", { key: KEY, id })).map((s) => s.text).join(" ");
-/** Once Perry's write-up is done or has given up: the fake agent answers whatever it is asked, which is enough here. */
+/** Once the write-up is done or has given up. */
 const settled = (id: string) => ["done", "failed"].includes(meetingRow(id)?.status ?? "");
 
 /** As the dashboard's Start Notetaker does, then its Stop: the app answers, and writes the notes down. */
@@ -80,9 +80,16 @@ async function takeNotes(one: DesktopApp, label: string) {
   const heard = await transcriptOf(id);
   assert.deepEqual(await petPages(one), [], "the pet's window came up for it");
   await app.call("meetings:stop", { key: KEY, id });
-  await app.until(() => settled(id) || meetingRow(id)?.status === "writing", "the app stopping", 60);
+  await app.until(() => meetingRow(id)?.status === "writing", "the meeting handed over for its write-up", 90);
   await app.until(() => one.main<boolean>(`return globalThis.perryOneApp.meeting().phase === "off";`), "the Notetaker off", 60);
-  await app.until(() => settled(id), "the notes written", 180);
+  // The write-up is a runner's with a quick-turn engine; the fake Grok has none, so the check writes it up as one
+  // would (as artifacts/apps-push does), from what the claim hands it: the words the app heard.
+  const token = String(app.rows("runners")[0]?.token ?? "");
+  const claim = await app.call<{ claim: string; transcript: string } | null>("meetings:claimNotes", { token, id });
+  assert.ok(claim, "the notes could not be claimed");
+  assert.match(claim.transcript, /country/i, "the write-up was not handed what was heard");
+  await app.call("meetings:finishNotes", { token, id, claim: claim.claim, title: label, markdown: `## Summary\n\n${claim.transcript.slice(0, 400)}` });
+  await app.until(() => settled(id), "the notes written", 60);
   const row = meetingRow(id)!;
   const note = row.noteId ? app.rows("notes").find((n) => n._id === row.noteId) as { content?: string } | undefined : undefined;
   assert.equal(row.status, "done", `the write-up ended as ${row.status}`);
@@ -135,7 +142,8 @@ try {
     assert.deepEqual(await petPages(one), [], "the pet's window came up for it");
     await one.click("Stop Notetaker");
     await app.until(async () => (await one.titles()).includes("Start Notetaker"), "Start Notetaker again", 60);
-    await app.until(() => settled(id), "that meeting written up or given up", 180);
+    // Seconds of the fake microphone, or none: handed over for its write-up, or given up as empty.
+    await app.until(() => settled(id) || meetingRow(id)?.status === "writing", "that meeting ended", 90);
     return { id, status: meetingRow(id)?.status };
   });
 
