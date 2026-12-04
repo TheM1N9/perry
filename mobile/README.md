@@ -18,18 +18,28 @@ pnpm --dir mobile start            # scan the QR code with the iPhone camera
 
 On Android, scan the code from inside Expo Go.
 
-### Connecting to Perry
+### Pairing with Perry
 
-The app asks for Perry's address and a key. It needs a Perry that answers
-`GET /api/version`; an older one gets "Update Perry on your computer".
+On the computer, open Perry's Settings → Devices and make a pairing code. On the
+phone, scan its QR code (in the app, or with the camera app, which opens the
+`perry://pair?…` link in the app), or type the code and Perry's address. The
+code works once, for 10 minutes, and is traded for a key of this phone's own,
+kept in the Keychain or Keystore. It needs a Perry with devices
+(`devices:redeem`) and `GET /api/version`; an older one gets "Update Perry".
 
-Over Tailscale use the `https://…ts.net` address (`tailscale serve`). Over the
-local network it is `http://<computer's address>:7377`, which needs Perry to
-listen beyond this computer (`PERRY_HOST=0.0.0.0`) and is not encrypted: the
-app says so.
+The QR code lists every address Perry has, in order: the `https://…ts.net` one
+(`tailscale serve`, see `perry remote`), the Tailscale IP, then the local
+network. The app takes the first that answers with the right server id, and
+looks again when the network changes or the app comes back to the foreground.
+A local-network address is `http://<computer's address>:7377`, which needs
+Perry to listen beyond this computer (`PERRY_HOST=0.0.0.0`) and is not
+encrypted: the app says so.
 
-Pairing by QR code, which gives a phone a key of its own, is not built yet.
-Do not put the dashboard key on a phone you use day to day.
+The banner tells apart this phone being offline, the network being in the way
+(a Wi-Fi sign-in page, DNS), Tailscale being off on the phone, Perry restarting
+and Perry not being reachable. A phone removed in Settings → Devices goes back
+to pairing and says why. Unpairing forgets the key on the phone only; remove
+the phone in Settings → Devices too.
 
 ## Dashboard and Settings
 
@@ -60,7 +70,7 @@ pnpm --dir mobile export    # bundles for iOS and Android
 | Path | What is there |
 |---|---|
 | `src/app/` | The screens (Expo Router): pairing, then the four tabs |
-| `src/perry/` | `usePerry()`, the connection, where the key is kept |
+| `src/perry/` | `usePerry()`, pairing, finding the server's address, the connection, where the key is kept |
 | `src/dashboard/` | The dashboard's web view, its links and downloads |
 | `src/settings/` | Pause and the notification switches |
 | `src/ui/` | The shared building blocks |

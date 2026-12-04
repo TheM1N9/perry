@@ -25,6 +25,7 @@ const KEEP_UNSEEN_MS = 5 * 60_000;
 export function DashboardView() {
   const { session, connection, retry } = usePerry();
   const { url: server, key } = session!.server;
+  const { gate } = session!;
   const colors = useColors();
   const web = useRef<WebView>(null);
   const path = useRef("/");
@@ -35,10 +36,12 @@ export function DashboardView() {
   const [failure, setFailure] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
-  // The key goes only to an address that has shown it is the paired Perry (E10). Once it has, a dropped
-  // connection leaves what was last shown in place (E15); another Perry answering takes it away.
+  // The key goes only to an address that has shown it is the paired Perry (E10): the connection opens the
+  // gate once it has. Once it has, a dropped connection leaves what was last shown in place (E15); another
+  // Perry answering takes it away.
+  const reachable = () => connection.status === "online" && gate.calls;
   const [verified, setVerified] = useState<string | null>(null);
-  if (connection.status === "online" && verified !== server) setVerified(server);
+  if (reachable() && verified !== server) setVerified(server);
   if ((connection.status === "unauthorized" || connection.status === "outdated") && verified !== null) setVerified(null);
 
   const focused = useIsFocused();
@@ -46,7 +49,8 @@ export function DashboardView() {
   if (focused && released) setReleased(false);
   useEffect(() => {
     if (focused) return;
-    const timer = setTimeout(() => setReleased(true), KEEP_UNSEEN_MS);
+    // Perry is looked for again before the page comes back.
+    const timer = setTimeout(() => { setReleased(true); setVerified(null); }, KEEP_UNSEEN_MS);
     return () => clearTimeout(timer);
   }, [focused]);
 
@@ -61,19 +65,19 @@ export function DashboardView() {
   const reload = useCallback(() => {
     setProblem(null);
     // Signing in again needs the server to have shown who it is; until it has, look for it.
-    if (connection.status !== "online") { retry(); return; }
+    if (connection.status !== "online" || !gate.calls) { retry(); return; }
     setFailure(null);
     canGoBack.current = false;
     setLoad((count) => count + 1);
-  }, [connection.status, retry]);
+  }, [connection, gate, retry]);
 
   // The system ends a page's process to free memory, leaving it blank: load another, once Perry is verified.
-  const online = connection.status === "online";
   const revive = useCallback(() => {
     canGoBack.current = false;
-    setVerified(online ? server : null);
+    // Dropped here and put back above in the same go while Perry is reachable.
+    setVerified(null);
     setLoad((count) => count + 1);
-  }, [online, server]);
+  }, []);
 
   // Android's back goes back in the dashboard first, only while this tab is the one shown.
   useFocusEffect(useCallback(() => {

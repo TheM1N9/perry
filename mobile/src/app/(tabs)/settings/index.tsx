@@ -10,19 +10,20 @@ import { Button, Notice, Row, Screen, Text } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
-const STATUS = { connecting: "Connecting", online: "Connected", restarting: "Restarting", offline: "Offline", unauthorized: "Not allowed", outdated: "Update needed" };
+const STATUS = { connecting: "Connecting", online: "Connected", restarting: "Restarting", offline: "Can't connect", unauthorized: "Not allowed", outdated: "Update needed" };
 
 /** The server and the connection to it, pausing Perry, what this phone is notified of, and unpairing. */
 export default function Settings() {
   const { session, connection, unpair } = usePerry();
   const [confirming, setConfirming] = useState(false);
-  const { url, name } = session!.server;
+  const { url, urls, name } = session!.server;
   return (
     <Screen>
       <View>
         <Row title="Status" detail={STATUS[connection.status]} />
         {name ? <Row title="Computer" detail={name} /> : null}
         <Row title="Address" detail={url} />
+        {urls.length > 1 ? <Row title="Other addresses" detail={urls.filter((other) => other !== url).join("\n")} /> : null}
         {connection.status === "online" ? <Row title="Perry" detail={`${connection.version.perryVersion} ${connection.version.commit.slice(0, 7)}`.trim()} /> : null}
         <Row title="App" detail={Constants.expoConfig?.version ?? ""} />
       </View>
