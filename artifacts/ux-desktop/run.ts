@@ -310,9 +310,8 @@ try {
     const toolNote = notesSince(mark, "Perry needs your approval")[0] as Note;
     const actions = toolNote.actions ?? [];
     const approveKey = actions[actions.findIndex((label, index) => index % 2 === 1 && /approve/i.test(label)) - 1];
-    // Offered: the notification has Approve and listens for it. macOS and Windows draw it as a button; on Linux
-    // Electron hands the daemon only the click (its actions, above), so there it is pressed as the system would
-    // report it, through the notification's own "action" event.
+    // Offered: the notification has Approve and listens for it. Pressed as the daemon's button; a daemon that
+    // shows no buttons gets it as the system would report it, through the notification's own "action" event.
     const key = literal(`approval:${tool.approval.id}`);
     const held = await app_.main<{ offered: boolean; held: string[] }>(`const n = d.notifications.get(${key}); return { offered: Boolean(n) && n.listenerCount("action") > 0, held: [...d.notifications.keys()] };`);
     const offered = held.offered;
@@ -324,7 +323,7 @@ try {
       } else {
         await app_.main(`const n = d.notifications.get(${key}); n.emit("action", { actionIndex: 0 }, 0); n.emit("action", { actionIndex: 0 }, 0); return true;`);
       }
-      record("approvePressedThrough", approveKey ? "the daemon's button" : "the notification's action event (no buttons on Linux)");
+      record("approvePressedThrough", approveKey ? "the daemon's button" : "the notification's action event (the daemon showed no button)");
       await app.until(async () => !(await pending()).some((row) => row.id === tool.approval.id), "the approval settled from the notification", 30);
       await sleep(2000);
       const approved = notesSince(mark, "Approved");

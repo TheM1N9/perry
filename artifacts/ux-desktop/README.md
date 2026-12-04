@@ -52,10 +52,10 @@ runs), and never touches your display, `~/.perry` or the owner's Perry.
 - `notifications`: one approval gives one notification while other chats
   change; a command's approval has no Approve button (its text isn't in it); a
   tool's offers one, and pressed twice it approves once and ends on one quiet
-  "Approved"; one finished reply, one notification. On Linux, Electron gives
-  the notification daemon only the click, not the buttons, so there Approve is
-  pressed through the notification's own `action` event, as the system would
-  report it (`approvePressedThrough` says which). The fake engine's every
+  "Approved"; one finished reply, one notification. Approve is pressed as the
+  daemon's button; a daemon that shows no buttons gets it through the
+  notification's own `action` event instead (`approvePressedThrough` says
+  which). The fake engine's every
   permission reaches Perry as a command (`runner/engines/acp.ts`), so the
   REMEMBER approval is relabelled as the tool approval it is while the app is
   paused (`SIGSTOP`), and the app first hears of it as that.
@@ -85,8 +85,8 @@ Written before the check.
    one keeps its id.
 7. The Approve button's key is not where expected: keys and labels alternate in
    Notify's `actions`, so the key is the entry before the "Approve" label. Where
-   the daemon gets no buttons (Linux), the check would wait forever for one: it
-   checks the notification offers Approve, and presses it through its event.
+   a daemon shows no buttons, the check would wait forever for one: it checks
+   the notification offers Approve, and then presses it through its event.
 8. Xvfb has no idle counter, so `atDesk` never turns false: the E48 check waits
    at most 100 s and fails rather than passing silently.
 9. A failure leaves `.env.local`, Electron or Perry behind: the `finally`
