@@ -70,6 +70,11 @@ type Subscription = {
   retainedBytes?: number;
   /** A value shown before the server confirms it (withOptimisticUpdate). */
   override?: { value: unknown };
+  /** The server's id for this answer and its JSON text, so the next fetch can be sent only what changed (server/query-share.ts). */
+  etag?: string;
+  text?: string;
+  /** When the server read this answer, by its own clock; with `serverOffset`, how old it is. */
+  at?: number;
   optimisticBase?: { value: unknown };
 };
 
@@ -109,6 +114,24 @@ const IDLE_QUERY_TTL = 60_000;
 export const functionName = (ref: AnyFunction | string) => typeof ref === "string" ? ref : getFunctionName(ref);
 const keyOf = (name: string, args: unknown) => `${name}\u0000${JSON.stringify(args ?? {})}`;
 
+/** A wait before asking again, spread out so many devices told to wait the same time don't all come back at once. */
+const jittered = (ms: number) => Math.round(ms * (0.5 + Math.random()));
+
+/** The server's update did not fit the answer this device holds; the whole answer is asked for instead. */
+class PatchMismatch extends Error { override name = "PatchMismatch"; }
+
+/** The answer's JSON text, from the text the client holds and the server's `[keep, middle, end]` (server/query-share.ts). */
+function patched(held: string, patch: unknown): { text: string; value: unknown } {
+  const [keep, middle, end] = Array.isArray(patch) ? patch as unknown[] : [];
+  if (typeof keep !== "number" || typeof end !== "number" || !Number.isSafeInteger(keep) || !Number.isSafeInteger(end) || keep < 0 || end < 0
+    || keep + end > held.length || typeof middle !== "string") throw new PatchMismatch("The update does not fit what this device holds.");
+  const text = held.slice(0, keep) + middle + held.slice(held.length - end);
+  try { return { text, value: JSON.parse(text) }; }
+  catch { throw new PatchMismatch("The update does not fit what this device holds."); }
+}
+
+type Answer<T> = { value: T; reads?: string[]; writes?: string[]; etag?: string; text?: string; same?: boolean; at?: number; now?: number };
+
 export class BackendClient {
   private subscriptions = new Map<string, Subscription>();
   private optimisticUpdates = new Set<OptimisticUpdate>();
@@ -131,6 +154,8 @@ export class BackendClient {
   onConnection?: (connected: boolean) => void;
   private connection: "connecting" | "connected" | "disconnected" = "connecting";
   private connectionListeners = new Set<Listener>();
+  /** The server's clock minus this one's, from the last answer that said (`now`); 0 until then. */
+  serverOffset = 0;
 
   connectionSnapshot = () => this.connection;
   subscribeConnection = (listener: Listener) => {
@@ -170,7 +195,11 @@ export class BackendClient {
     return /^https?:\/\//.test(path) ? path : `${this.base}${path}`;
   }
 
-  async call<T = unknown>(ref: AnyFunction | string, args: unknown = {}, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<{ value: T; reads?: string[]; writes?: string[] }> {
+  /**
+   * One call. `have` is the answer this device holds for the same query; the server may then answer `same` (the value
+   * returned is undefined) or only what changed, which is applied to `have.text` here. Older servers ignore it.
+   */
+  async call<T = unknown>(ref: AnyFunction | string, args: unknown = {}, options: { signal?: AbortSignal; timeoutMs?: number; have?: { etag: string; text: string } } = {}): Promise<Answer<T>> {
     if (this.closed) throw new BackendError("This backend connection is closed.", 499);
     const deadline = new AbortController();
     const timer = setTimeout(() => deadline.abort(new DOMException("The backend request timed out.", "TimeoutError")), options.timeoutMs ?? 30_000);
@@ -179,14 +208,14 @@ export class BackendClient {
       const response = await this.fetcher(this.resolve(this.adminKey ? "/api/backend/admin" : "/api/backend/call"), {
         method: "POST",
         headers: { "content-type": "application/json", ...(this.adminKey ? { "x-perry-key": this.adminKey } : {}) },
-        body: JSON.stringify({ path: functionName(ref), args: args ?? {} }),
+        body: JSON.stringify({ path: functionName(ref), args: args ?? {}, ...(options.have ? { have: options.have.etag } : {}) }),
         signal,
       });
       const body = await response.json().catch((error: unknown) => {
         signal.throwIfAborted();
         if (response.ok) throw new ConnectionLostError(error);
         return { error: `The server answered ${response.status}.` };
-      }) as { value?: T; reads?: string[]; writes?: string[]; error?: string };
+      }) as { value?: T; reads?: string[]; writes?: string[]; error?: string; etag?: string; same?: boolean; patch?: [number, string, number]; at?: number; now?: number };
       if (!response.ok || body.error) {
         if (typeof window !== "undefined" && (response.status === 400 || response.status === 404)
           && dashboardVersionDiffers(dashboardVersion(), response.headers.get("x-perry-dashboard-version"))) {
@@ -200,7 +229,15 @@ export class BackendClient {
         if (response.status === 401 || response.status === 403 || /dashboard key|DASHBOARD_KEY/i.test(error.message)) this.clearChatCache(error);
         throw error;
       }
-      return { value: body.value as T, reads: body.reads, writes: body.writes };
+      if (typeof body.now === "number") this.serverOffset = body.now - Date.now();
+      const etag = typeof body.etag === "string" ? body.etag : undefined;
+      const at = typeof body.at === "number" ? body.at : undefined;
+      if (body.same && options.have) return { value: undefined as T, reads: body.reads, etag, same: true, text: options.have.text, at };
+      if (body.patch && options.have) {
+        const { text, value } = patched(options.have.text, body.patch);
+        return { value: value as T, reads: body.reads, etag, text, at };
+      }
+      return { value: body.value as T, reads: body.reads, writes: body.writes, etag, at };
     } finally { clearTimeout(timer); release(); }
   }
 
@@ -208,25 +245,46 @@ export class BackendClient {
     return (await this.admittedCall<FunctionReturnType<Q>>(ref as AnyFunction, args, {}, true)).value;
   }
 
-  private async admittedCall<T>(ref: AnyFunction, args: unknown, options: { timeoutMs?: number }, read = false) {
+  /**
+   * A call that is asked again, after a short random wait, while Perry is too busy to take it (429): nobody is shown
+   * "too many requests" for a moment's backlog, only once it lasts past the call's deadline. Reads are also asked
+   * again after a server error, and `retryLost` calls (writes that carry their own request id, so running twice is
+   * harmless) after the connection drops.
+   */
+  private async admittedCall<T>(ref: AnyFunction, args: unknown, options: { timeoutMs?: number; retryLost?: boolean }, read = false) {
     const stableArgs: unknown = JSON.parse(JSON.stringify(args ?? {}));
     const until = Date.now() + (options.timeoutMs ?? 30_000);
     for (let attempt = 0; ; attempt++) {
       try { return await this.call<T>(ref, stableArgs, { timeoutMs: Math.max(1, until - Date.now()) }); }
       catch (error) {
-        const serverRetry = read && retryableReadError(error);
-        if (!(error instanceof BackendError) || (!serverRetry && (error.status !== 429 || (!read && !error.admission))) || attempt >= 2) throw error;
-        const delay = error.retryAfterMs ?? (serverRetry ? 500 * 2 ** attempt : 1000);
+        const serverRetry = read && retryableReadError(error) && attempt < 2;
+        const lost = (read || options.retryLost) && !(error instanceof BackendError) && !(error instanceof Error && error.name === "TimeoutError") && !this.closed && attempt < 4;
+        const busy = error instanceof BackendError && error.status === 429 && (read || error.admission);
+        if (lost) {
+          const delay = jittered(250 * 2 ** attempt);
+          if (Date.now() + delay >= until) throw error;
+          await this.pause(delay, error);
+          continue;
+        }
+        if (!(error instanceof BackendError) || (!serverRetry && !busy)) throw error;
+        // A server's own Retry-After on a failure is kept as given; a busy wait, and our own backoff, are spread out.
+        const own = error.retryAfterMs ?? (serverRetry ? 500 * 2 ** attempt : Math.min(1000 * 2 ** attempt, 5_000));
+        const delay = busy || error.retryAfterMs === undefined ? jittered(own) : own;
         if (this.closed || Date.now() + delay >= until) throw error;
-        await new Promise<void>((resolve, reject) => {
-          const done = () => { clearTimeout(timer); this.lifetime.signal.removeEventListener("abort", abort); resolve(); };
-          const abort = () => { clearTimeout(timer); this.lifetime.signal.removeEventListener("abort", abort); reject(error); };
-          const timer = setTimeout(done, delay);
-          this.lifetime.signal.addEventListener("abort", abort, { once: true });
-          if (this.lifetime.signal.aborted) abort();
-        });
+        await this.pause(delay, error);
       }
     }
+  }
+
+  /** Wait `delay`, or fail with `error` once the client is closed. */
+  private pause(delay: number, error: unknown) {
+    return new Promise<void>((resolve, reject) => {
+      const done = () => { clearTimeout(timer); this.lifetime.signal.removeEventListener("abort", abort); resolve(); };
+      const abort = () => { clearTimeout(timer); this.lifetime.signal.removeEventListener("abort", abort); reject(error); };
+      const timer = setTimeout(done, delay);
+      this.lifetime.signal.addEventListener("abort", abort, { once: true });
+      if (this.lifetime.signal.aborted) abort();
+    });
   }
 
   /**
@@ -234,9 +292,13 @@ export class BackendClient {
    * fetched again (up to 250 ms later, batched). `waitForQueries: false`
    * settles with its result at once and lets them refresh behind it, for a
    * caller whose next step does not read them (the runner's claim).
+   *
+   * `idempotent`: running it twice changes nothing more than once (it carries a request id, or sets a state rather
+   * than toggling one; see SERVER-CONTRACT in convex/lib/idempotency.ts), so a dropped connection is retried instead
+   * of ending in "could not confirm".
    */
-  async mutation<M extends FunctionReference<"mutation", any>>(ref: M, args?: FunctionArgs<M>, options: { waitForQueries?: boolean } = {}): Promise<FunctionReturnType<M>> {
-    const result = await this.trackedCall<M>(ref, args, "mutation");
+  async mutation<M extends FunctionReference<"mutation", any>>(ref: M, args?: FunctionArgs<M>, options: { waitForQueries?: boolean; idempotent?: boolean } = {}): Promise<FunctionReturnType<M>> {
+    const result = await this.trackedCall<M>(ref, args, "mutation", options.idempotent);
     const refreshed = this.refresh(result.writes);
     if (options.waitForQueries === false) refreshed.catch(() => { /* each query reports its own failure */ });
     else await refreshed;
@@ -249,15 +311,15 @@ export class BackendClient {
     return value;
   }
 
-  private async trackedCall<F extends FunctionReference<"mutation" | "action", any>>(ref: F, args: unknown, kind: "mutation" | "action") {
+  private async trackedCall<F extends FunctionReference<"mutation" | "action", any>>(ref: F, args: unknown, kind: "mutation" | "action", retryLost = false) {
     const started = performance.now();
     let success = false;
     try {
-      const result = await this.admittedCall<FunctionReturnType<F>>(ref as AnyFunction, args, { timeoutMs: kind === "action" ? 120_000 : 30_000 });
+      const result = await this.admittedCall<FunctionReturnType<F>>(ref as AnyFunction, args, { timeoutMs: kind === "action" ? 120_000 : 30_000, retryLost });
       success = true;
       return result;
     } catch (error) {
-      // Never replay writes after transport loss; retries need durable operation IDs.
+      // Writes are replayed after transport loss only when they say they are idempotent (above).
       if (!(error instanceof BackendError)) throw new WriteOutcomeUnknownError(error);
       throw error;
     } finally {
@@ -274,6 +336,15 @@ export class BackendClient {
     if (!sub) return { loaded: false };
     if (sub.override) return { value: sub.override.value, loaded: true };
     return { value: sub.value, error: sub.error, loaded: sub.loaded };
+  }
+
+  /**
+   * When what a live query shows was read on the server, by this device's clock (the server's `at`, less the clock
+   * difference): for "Offline — showing what Perry had at 3:04". Undefined until the server has said (older servers).
+   */
+  asOf(name: string, args: unknown): number | undefined {
+    const at = this.subscriptions.get(keyOf(name, args))?.at;
+    return at === undefined ? undefined : at - this.serverOffset;
   }
 
   subscribe(name: string, args: unknown, listener: Listener): () => void {
@@ -387,6 +458,8 @@ export class BackendClient {
       sub.controller?.abort();
       sub.again = false;
       sub.value = undefined;
+      sub.etag = undefined;
+      sub.text = undefined;
       sub.retainedBytes = 0;
       sub.override = undefined;
       sub.error = error;
@@ -452,16 +525,27 @@ export class BackendClient {
         const waiting = anySignal([this.lifetime.signal, controller.signal]);
         try {
           release = await this.querySlot(waiting.signal);
-          const result = await this.call(sub.name, sub.args, { signal: controller.signal });
+          const have = sub.loaded && !sub.error && sub.etag && sub.text !== undefined ? { etag: sub.etag, text: sub.text } : undefined;
+          let result: Answer<unknown>;
+          try { result = await this.call(sub.name, sub.args, { signal: controller.signal, have }); }
+          catch (error) {
+            // An update that does not fit what is held: ask for the whole answer.
+            if (!(error instanceof PatchMismatch)) throw error;
+            result = await this.call(sub.name, sub.args, { signal: controller.signal });
+          }
           if (revision !== sub.revision || this.closed) continue;
-          const changed = !sub.loaded || sub.error || JSON.stringify(result.value) !== JSON.stringify(sub.value);
+          const text = result.text ?? JSON.stringify(result.value);
+          const changed = !sub.loaded || sub.error || text !== (sub.text ?? JSON.stringify(sub.value));
           sub.reads = result.reads ?? null;
           sub.error = undefined;
           sub.retryDelay = undefined;
           sub.serverFailures = undefined;
           sub.loaded = true;
-          if (changed) sub.value = result.value;
-          sub.retainedBytes = retainedChatBytes(sub.name, sub.args, result.value);
+          sub.etag = result.etag;
+          sub.text = result.etag ? text : undefined;
+          sub.at = result.at;
+          if (changed) sub.value = result.same ? JSON.parse(text) : result.value;
+          sub.retainedBytes = retainedChatBytes(sub.name, sub.args, sub.value);
           const optimistic = this.replayOptimisticUpdates();
           if (changed && !optimistic.has(sub)) this.notify(sub);
         } catch (error) {
@@ -469,8 +553,12 @@ export class BackendClient {
           if (controller.signal.aborted) continue;
           const serverRetry = retryableReadError(error) && (sub.serverFailures ?? 0) < 2;
           if ((error instanceof Error && error.name === "TimeoutError" || error instanceof ConnectionLostError || error instanceof BackendError && error.status === 429 || serverRetry) && sub.listeners.size) {
-            const delay = error instanceof BackendError && error.retryAfterMs !== undefined ? error.retryAfterMs
-              : serverRetry ? 500 * 2 ** (sub.serverFailures ?? 0) : sub.retryDelay ?? 500;
+            // Spread out: ten phones told "1 s" must not all come back in the same millisecond. A failure's own
+            // Retry-After is kept as the server gave it.
+            const given = error instanceof BackendError ? error.retryAfterMs : undefined;
+            const base = given ?? (serverRetry ? 500 * 2 ** (sub.serverFailures ?? 0) : sub.retryDelay ?? 500);
+            const spread = given === undefined || error instanceof BackendError && error.status === 429;
+            const delay = Number.isFinite(base) && spread ? jittered(base) : base;
             if (!Number.isFinite(delay)) { sub.error = error; sub.loaded = true; this.notify(sub); break; }
             if (serverRetry) sub.serverFailures = (sub.serverFailures ?? 0) + 1;
             sub.retryDelay = Math.min(delay * 2, 10_000);
@@ -516,6 +604,8 @@ export class BackendClient {
       } else if (sensitive) {
         sub.revision++;
         sub.value = undefined;
+        sub.etag = undefined;
+        sub.text = undefined;
         sub.retainedBytes = 0;
         sub.override = undefined;
         sub.loaded = false;

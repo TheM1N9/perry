@@ -332,7 +332,7 @@ try {
   await step("trayHasItsItemsAndTheCount", async () => {
     await app.until(async () => (await one.titles()).includes("Needs you (1)"), "Needs you (1)", 30);
     const titles = await one.titles();
-    for (const label of ["Open Perry", "Needs you (1)", "Pause Perry", "Talk to Perry", "Desktop pet", "Open at login", "Quit Perry"]) assert.ok(titles.includes(label), `missing: ${label}`);
+    for (const label of ["Open Perry", "Needs you (1)", "Pause Perry", "Talk to Perry", "Show pet", "Open at login", "Quit Perry"]) assert.ok(titles.includes(label), `missing: ${label}`);
     assert.equal(await one.main<boolean>(`return Boolean(d.tray()) && !d.tray().isDestroyed() && d.hasTray();`), true);
     return titles;
   });
@@ -446,12 +446,12 @@ try {
   await step("thePetIsAModeOfIt", async () => {
     const urls = () => one.main<string[]>(`return electron.BrowserWindow.getAllWindows().map((w) => w.webContents.getURL().split("#")[0]);`);
     assert.equal((await urls()).length, 1);
-    await one.click("Desktop pet");
+    await one.click("Show pet");
     await app.until(async () => (await urls()).includes(`${BASE}/pet`), "the pet's window", 45);
     const items = await one.menu();
     assert.ok(items.find((i) => i.label === "Pet")?.sub?.includes("Restart"));
     assert.equal(JSON.parse(readFileSync(join(app.home, "desktop.json"), "utf8")).pet, true);
-    await one.click("Desktop pet");
+    await one.click("Show pet");
     await app.until(async () => (await urls()).length === 1, "only the dashboard's window", 15);
     assert.ok(!(await one.titles()).includes("Pet"));
     assert.equal(JSON.parse(readFileSync(join(app.home, "desktop.json"), "utf8")).pet, false);
@@ -467,7 +467,7 @@ try {
       return true;`);
     const talk = () => one.main<{ sent: string[]; ready: number }>(`return { sent: globalThis.talk.sent, ready: globalThis.talk.ready };`);
     const petOff = async () => {
-      await one.main(`d.menu().find((item) => item.label === "Desktop pet").click({ checked: false }); return true;`);
+      await one.main(`d.menu().find((item) => item.label === "Show pet").click({ checked: false }); return true;`);
       await app.until(() => one.main<boolean>(`return electron.BrowserWindow.getAllWindows().length === 0;`), "the pet gone", 15);
     };
     try {
@@ -482,8 +482,8 @@ try {
       await sleep(1_000);
       const before = await talk();
       await one.main(`globalThis.perryFakeKeys.shortcut(); await new Promise((done) => setTimeout(done, 300));
-        d.menu().find((item) => item.label === "Desktop pet").click({ checked: false }); return true;`);
-      await one.click("Desktop pet");
+        d.menu().find((item) => item.label === "Show pet").click({ checked: false }); return true;`);
+      await one.click("Show pet");
       await app.until(async () => (await talk()).ready > before.ready, "his page again", 45);
       await sleep(1_500);
       assert.deepEqual((await talk()).sent, before.sent, "a dropped talk was started");
@@ -502,13 +502,14 @@ try {
     try {
       writeFileSync(file, JSON.stringify({ ...JSON.parse(before), server: "http://127.0.0.1:1", token: "pet_elsewhere" }));
       assert.equal(await again(["--hidden"]), 0);
-      await one.click("Desktop pet");
+      await one.click("Show pet");
       await app.until(async () => (await one.titles()).includes("Pet"), "the pet's items", 15);
-      await one.main(`d.menu().find((item) => item.label === "Pet").submenu.find((item) => item.label === "Meeting notes").click(); return true;`);
+      // The Notetaker's items are the app's own now, at the top of its menu, pet or no pet.
+      await one.main(`d.menu().find((item) => item.label === "Meeting notes").click(); return true;`);
       assert.deepEqual(await one.main<string[]>(`return globalThis.opened;`), ["http://127.0.0.1:1/meetings"]);
       assert.equal(await one.state(), null);
     } finally {
-      await one.main(`electron.shell.openExternal = globalThis.openExternal; d.menu().find((item) => item.label === "Desktop pet").click({ checked: false }); return true;`);
+      await one.main(`electron.shell.openExternal = globalThis.openExternal; d.menu().find((item) => item.label === "Show pet").click({ checked: false }); return true;`);
       writeFileSync(file, before);
       await again(["--hidden"]);
     }
@@ -980,7 +981,7 @@ try {
     // down when the other one answers again.
     const petPages = () => one.main<string[]>(`return electron.BrowserWindow.getAllWindows().map((w) => w.webContents.getURL().split("#")[0]).filter((url) => url.endsWith("/pet"));`);
     const petFrom = sent.length;
-    await one.click("Desktop pet");
+    await one.click("Show pet");
     await sleep(8_000);
     assert.deepEqual(await petPages(), []);
     assert.ok(!sent.slice(petFrom).some((row) => row.path.startsWith("/pet") || row.text.includes(deviceKey)), "the pet asked the other Perry for its page, or sent it the key");
@@ -990,7 +991,7 @@ try {
     upstream = otherPort;
     drop();
     await app.until(async () => (await petPages()).length === 0, "the pet taken down", 60);
-    await one.main(`d.menu().find((item) => item.label === "Desktop pet").click({ checked: false }); d.window()?.close(); return true;`);
+    await one.main(`d.menu().find((item) => item.label === "Show pet").click({ checked: false }); d.window()?.close(); return true;`);
     await app.until(async () => (await one.state()) === null, "closed", 10);
     await one.click("Open Perry");
     await app.until(async () => (await text()).includes("A different Perry answers here"), "the screen saying so again", 30);

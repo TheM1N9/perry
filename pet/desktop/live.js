@@ -25,7 +25,12 @@ const WATCHED = {
   questionCount: "questions:pendingCount",
   chats: "dashboard:listChats",
   pause: "pause:status",
+  shortcuts: "dashboard:getShortcuts",
+  // What the Notetaker answers whether or not the pet is on screen (pet/duties.js).
+  meetings: "meetings:pet",
 };
+/** Read when the server has them: an older Perry without one still gets the tray, and is not asked again until it reconnects. */
+const OPTIONAL = new Set(["shortcuts", "meetings"]);
 
 /** The longest a busy server's Retry-After is waited out before trying again. */
 const RETRY_AFTER_MAX_MS = 5 * 60_000;
@@ -101,7 +106,12 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
     due.clear();
     let wait = SETTLE_MS;
     try {
-      for (const name of names) results.set(name, await ask(WATCHED[name]));
+      for (const name of names) {
+        results.set(name, await ask(WATCHED[name]).catch((error) => {
+          if (!OPTIONAL.has(name) || error?.status === 401 || error?.status === 429 || !error?.status) throw error;
+          return { value: undefined, reads: [] };
+        }));
+      }
       if (closed) return;
       const value = (name) => results.get(name)?.value;
       // Which chats are asking something: only looked for while something is. Every eligible chat is read, as a
@@ -125,6 +135,8 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
         chatQuestions,
         chats: value("chats"),
         paused: value("pause") ? Boolean(value("pause").paused) : undefined,
+        shortcuts: value("shortcuts"),
+        meetings: value("meetings"),
       });
     } catch (error) {
       if (closed || refused(error)) return;
