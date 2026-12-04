@@ -22,7 +22,7 @@ const check = (name: string, ok: boolean, note?: unknown) => {
   if (note !== undefined) notes[name] = note;
   console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok || note === undefined ? "" : `: ${typeof note === "string" ? note : JSON.stringify(note).slice(0, 400)}`}`);
 };
-async function until(test: () => boolean | Promise<boolean>, what: string, seconds: number) {
+async function until(test: () => boolean | Promise<boolean>, what: string, seconds = 60) {
   const end = Date.now() + seconds * 1000;
   let last: unknown;
   while (Date.now() < end) {
@@ -194,7 +194,7 @@ try {
 
   // 2. Set up: the checklist runs; Bun's download doesn't match its checksum, which stops it with words and Try again.
   const watch = async (until_: (state: Setup) => boolean, what: string, seconds: number) => {
-    let shot = 0;
+    let shotAt = 0;
     let last: Setup | null = null;
     await until(async () => {
       // Set up, the app lets its checklist go and opens the dashboard (index.js, setUp): the last one seen, finished.
@@ -207,8 +207,8 @@ try {
         timeline.push({ at: Math.round((Date.now() - started) / 1000), step: step.id, state: step.state, detail: redact(step.detail.replaceAll(HOME, "~")) });
       }
       const running = state.steps.find((step) => step.state === "running");
-      if (running && Date.now() - shot > 20_000) {
-        shot = Date.now();
+      if (running && Date.now() - shotAt > 20_000) {
+        shotAt = Date.now();
         await shot(`02-setup-${running.id}.png`);
         texts.push(await text().catch(() => ""));
       }
