@@ -388,6 +388,35 @@ try {
     }
   }
   await evaluate(`localStorage.removeItem("perry.theme"); true`);
+  await media("light");
+
+  // -- A rail icon's tooltip repeats its label, so it shows only while the label is hidden ------------------------
+  // Last, because folding the sidebar is remembered and would change the screens above.
+  const tooltips = `[...document.querySelectorAll("[data-slot=tooltip-content]")].filter((t) => !t.hidden && getComputedStyle(t).visibility !== "hidden").map((t) => t.innerText.trim())`;
+  const hover = async (selector: string) => {
+    const r = await rect(selector);
+    if (!r) throw new Error(`not found: ${selector}`);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: r.left + r.width / 2, y: r.top + r.height / 2 });
+    await sleep(1000); // The peek waits 150 ms, a tooltip 400 ms.
+  };
+  const away = () => send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 500 });
+  await go("/board", "main");
+  await sleep(1000);
+  await hover(`[data-slot=sidebar] a[href="/todos"]`);
+  const peekRail = { peeking: await evaluate(`Boolean(document.querySelector("[data-slot=sidebar][data-peek]"))`), tooltips: await evaluate(tooltips) };
+  await away();
+  await go("/todos", "main");
+  await click("[data-sidebar=trigger]");
+  await sleep(600);
+  await hover(`[data-slot=sidebar] a[href="/board"]`);
+  const foldedRail = { collapsed: await evaluate(`document.querySelector("[data-slot=sidebar]").dataset.state`), tooltips: await evaluate(tooltips) };
+  await away();
+  await click("[data-sidebar=trigger]");
+  await sleep(600);
+  notes.railTooltip = { peekRail, foldedRail };
+  check("a rail icon shows no tooltip while the sidebar peeks and shows its label", peekRail.peeking && peekRail.tooltips.length === 0, peekRail);
+  check("a rail icon shows its tooltip while the sidebar is folded to icons", foldedRail.collapsed === "collapsed"
+    && foldedRail.tooltips.some((t: string) => t.startsWith("Board")), foldedRail);
   notes.browserErrors = browser.errors;
 } catch (error) {
   check("ran", false, String(error));

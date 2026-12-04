@@ -53,6 +53,13 @@ The exit code is 0 only when every check passed.
   - Closing must use the ease-in token and take under 200 ms.
 - **Frequent actions animate.** A tab's computed `transition-duration` must be 0.
 
+**Rail tooltips**
+
+- **A tooltip repeats a label that's already showing.** On the Board the sidebar folds to icons and peeks open on
+  hover. Hovering a rail icon there must open the peek and show no tooltip.
+- **The tooltip is gone when it's needed.** With the sidebar folded on another page, hovering an icon must show its
+  tooltip. The check unfolds the sidebar again afterwards.
+
 **Reduced motion**
 
 - With `prefers-reduced-motion: reduce` emulated:
