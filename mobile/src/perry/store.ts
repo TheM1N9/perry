@@ -2,7 +2,11 @@
 import * as SecureStore from "expo-secure-store";
 
 const NAME = "perry.server";
+/** Kept when unpairing, so pairing again replaces this phone's old device. */
+const INSTALL = "perry.install";
 
 export const readStored = () => SecureStore.getItemAsync(NAME);
 export const writeStored = (value: string) => SecureStore.setItemAsync(NAME, value);
 export const clearStored = () => SecureStore.deleteItemAsync(NAME);
+export const readInstallId = () => SecureStore.getItemAsync(INSTALL);
+export const writeInstallId = (value: string) => SecureStore.setItemAsync(INSTALL, value);
