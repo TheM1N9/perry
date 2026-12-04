@@ -499,6 +499,9 @@ export class BackendClient {
 
   /** Re-run the live queries that read any of these tables; all of them when not known. */
   refresh(tables?: string[]): Promise<unknown> {
+    // A mutation that wrote nothing (the dashboard's timezone, unchanged, on every page load) changed no answer.
+    // Asking again would fetch every query still loading a second time once its first answer came.
+    if (tables?.length === 0) return Promise.resolve();
     const wanted = tables ? new Set(tables) : null;
     // Inactive history is disposable. A write/reconnect must not resurrect a deleted,
     // rewound or newly redacted message; active ordinary updates keep their paint.
