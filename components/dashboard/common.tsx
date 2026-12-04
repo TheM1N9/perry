@@ -133,14 +133,16 @@ export function TopBar({ children, actions, solid }: { children?: ReactNode; act
 }
 
 const InPage = createContext<boolean | "settings">(false);
+/** The open Settings section's name, which the page shows above it: a section of the same name doesn't say it twice. */
+const PageTitle = createContext<string | undefined>(undefined);
 
 /**
  * A screen shown inside another page, as a section of Settings or a tab of
  * Apps & skills: its Page is then its words and rows, without a top bar, a
  * column or a title of its own, since the page around it has them.
  */
-export function PageInPage({ children, variant }: { children: ReactNode; variant?: "settings" }) {
-  return <InPage.Provider value={variant ?? true}>{children}</InPage.Provider>;
+export function PageInPage({ children, variant, title }: { children: ReactNode; variant?: "settings"; title?: string }) {
+  return <InPage.Provider value={variant ?? true}><PageTitle.Provider value={title}>{children}</PageTitle.Provider></InPage.Provider>;
 }
 
 /** A page: its top bar, then a readable column with a title. */
@@ -190,18 +192,56 @@ export function Section({ title, description, tip, icon, actions, children, clas
   title: string; description?: ReactNode; tip?: string; icon?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; id?: string;
 }) {
   const settings = useContext(InPage) === "settings";
+  // Under a page heading of the same name, a section with nothing else in its header goes without one.
+  const pageTitle = useContext(PageTitle);
+  const repeated = settings && pageTitle === title && !description && !tip && !actions;
   return (
     <section id={id} className={cn("scroll-mt-16 rounded-sm outline-offset-8 outline-primary/50 first:mt-0 data-found:outline-2", settings ? "mt-6 border-t pt-6 first-of-type:mt-0 first-of-type:border-t-0 first-of-type:pt-0" : "mt-10", className)} aria-label={title}>
-      <div className="mb-3 flex items-end justify-between gap-4">
+      <div className={cn("mb-3 flex items-end justify-between gap-4", repeated && "sr-only")}>
         <div className="min-w-0">
-          <h2 className={cn("flex items-center gap-2 font-semibold", settings ? "text-base" : "text-md tracking-[-0.01em]")}>{icon && <span aria-hidden className="text-muted-foreground [&>svg]:size-4 [&>svg]:stroke-[1.75]">{icon}</span>}{title}{tip && <InfoTip>{tip}</InfoTip>}</h2>
-          {description && <p className="mt-0.5 text-sm text-pretty text-muted-foreground">{description}</p>}
+          {/* In Settings a title is plain words, as in T3 Code: the nav beside it has the icons. */}
+          <h2 className={cn("flex items-center gap-2 font-semibold", settings ? "min-h-7 text-base" : "text-md tracking-[-0.01em]")}>{icon && !settings && <span aria-hidden className="text-muted-foreground [&>svg]:size-4 [&>svg]:stroke-[1.75]">{icon}</span>}{title}{tip && <InfoTip>{tip}</InfoTip>}</h2>
+          {description && <p className={cn("mt-0.5 text-pretty text-muted-foreground", settings ? "text-xs" : "text-sm")}>{description}</p>}
         </div>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
       </div>
       {children}
     </section>
   );
+}
+
+/**
+ * One setting, as T3 Code lays them out: its name (and at most one short line,
+ * or a tip) on the left, its control on the right. In a narrow column the
+ * control wraps under the name. Whatever it opens (a field, a list) goes below.
+ * Rows in a `SettingRows` are divided by hairlines.
+ */
+export function SettingRow({ label, htmlFor, description, tip, control, children, className, ...props }: {
+  label: ReactNode; htmlFor?: string; description?: ReactNode; tip?: string; control?: ReactNode; children?: ReactNode; className?: string;
+} & Omit<ComponentProps<"div">, "children">) {
+  const Label = htmlFor ? "label" : "p";
+  return (
+    <div data-slot="setting-row" data-find={typeof label === "string" ? label : undefined} className={cn("scroll-mt-16 rounded-sm py-3 outline-offset-4 outline-primary/50 data-found:outline-2", className)} {...props}>
+      {/* A switch stays beside its name at any width; a wide control wraps under it when the two don't fit. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        <div className="min-w-0 flex-[1_1_12rem]">
+          <div className="flex min-h-5 items-center gap-1.5">
+            <Label {...(htmlFor ? { htmlFor } : {})} className="text-sm font-medium">{label}</Label>
+            {tip && <InfoTip>{tip}</InfoTip>}
+          </div>
+          {/* With htmlFor, the line is <htmlFor>-description, for the control's aria-describedby. */}
+          {description && <div id={htmlFor && `${htmlFor}-description`} className="mt-0.5 text-xs text-pretty text-muted-foreground">{description}</div>}
+        </div>
+        {control && <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">{control}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** Setting rows, divided by hairlines, the first and last flush with the section around them. */
+export function SettingRows({ children, className, ...props }: ComponentProps<"div">) {
+  return <div className={cn("divide-y [&>[data-slot=setting-row]:first-child]:pt-0 [&>[data-slot=setting-row]:last-child]:pb-0", className)} {...props}>{children}</div>;
 }
 
 /**
