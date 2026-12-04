@@ -111,18 +111,32 @@ const shot = async (name: string) => {
   await page.screenshot({ path: join(out, file) });
   shots.push(file);
 };
-/** In-page wait until the screen at `href` has content: the address, no skeleton or loading status, some text. */
-const CONTENT = (href: string) => `new Promise((done) => {
-  const start = window.__uxnavClick ?? performance.now();
+/**
+ * Milliseconds until the screen at `href` has content (the address, no skeleton or loading status, some text), or
+ * -1 after 15 s. Timed from the last `clickLink`, or from now with `fromClick` false. A function with an argument,
+ * never code built from strings.
+ */
+const contentAfter = (href: string, fromClick = true) => page.evaluate(({ path, fromClick }: { path: string; fromClick: boolean }) => new Promise<number>((done) => {
+  const start: number = (fromClick && (window as any).__uxnavClick) || performance.now();
   const tick = () => {
-    const main = document.querySelector('[data-slot="sidebar-inset"]') ?? document.querySelector("main");
-    const ready = location.pathname === ${JSON.stringify(href)} && main && !main.querySelector('[data-slot="skeleton"], [role="status"][aria-label="Loading"], [aria-busy="true"]') && main.innerText.trim().length > 20;
+    const main = document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]') ?? document.querySelector<HTMLElement>("main");
+    const ready = location.pathname === path && main && !main.querySelector('[data-slot="skeleton"], [role="status"][aria-label="Loading"], [aria-busy="true"]') && main.innerText.trim().length > 20;
     if (ready) return done(Math.round(performance.now() - start));
     if (performance.now() - start > 15000) return done(-1);
     requestAnimationFrame(tick);
   };
   tick();
-})`;
+}), { path: href, fromClick });
+/** Milliseconds from the last `clickLink` until `text` is on the page, or -1 after 15 s. */
+const textAfterClick = (text: string) => page.evaluate((said: string) => new Promise<number>((done) => {
+  const start: number = (window as any).__uxnavClick;
+  const tick = () => {
+    if (document.body.innerText.includes(said)) return done(Math.round(performance.now() - start));
+    if (performance.now() - start > 15000) return done(-1);
+    requestAnimationFrame(tick);
+  };
+  tick();
+}), text);
 const clickLink = (selector: string) => page.evaluate((sel: string) => { (window as any).__uxnavClick = performance.now(); (document.querySelector(sel) as HTMLElement).click(); }, selector);
 const settle = async (ms = 1500) => {
   // Quiet: no commit for 400 ms, at least `ms` after the call.
@@ -215,14 +229,14 @@ try {
       continue;
     }
     await page.goto(`${BASE}/chat/${open.id}`); await page.locator(ROW()).first().waitFor(); await settle(2000);
-    await clickLink(link); row.cold = await page.evaluate(CONTENT(screen.href));
+    await clickLink(link); row.cold = await contentAfter(screen.href);
     await page.goto(`${BASE}/chat/${open.id}`); await page.locator(ROW()).first().waitFor(); await settle(2000);
     await page.hover(link); await sleep(300);
-    await clickLink(link); row.afterHover = await page.evaluate(CONTENT(screen.href));
+    await clickLink(link); row.afterHover = await contentAfter(screen.href);
     // Back to a chat, then to the screen again 10 s later.
     await page.mouse.move(900, 400);
     await clickLink(ROW(unpinned[1].id)); await sleep(10_000);
-    await clickLink(link); row.back10s = await page.evaluate(CONTENT(screen.href));
+    await clickLink(link); row.back10s = await contentAfter(screen.href);
     timing[screen.href] = row;
   }
   // A chat, cold and after hovering its row (the row prefetch was there before; measured for comparison).
@@ -230,12 +244,11 @@ try {
     const target = unpinned[10];
     const row: Record<string, number> = {};
     const said = `Answer 29 in chat ${Number(target.title.slice(-4))}`;
-    const ready = `new Promise((done) => { const start = window.__uxnavClick; const tick = () => { if (document.body.innerText.includes(${JSON.stringify(said)})) return done(Math.round(performance.now() - start)); if (performance.now() - start > 15000) return done(-1); requestAnimationFrame(tick); }; tick(); })`;
     await page.goto(`${BASE}/todos`); await page.locator(ROW()).first().waitFor(); await settle(2000);
-    await clickLink(ROW(target.id)); row.cold = await page.evaluate(ready);
+    await clickLink(ROW(target.id)); row.cold = await textAfterClick(said);
     await page.goto(`${BASE}/todos`); await page.locator(ROW()).first().waitFor(); await settle(2000);
     await page.hover(ROW(target.id)); await sleep(300);
-    await clickLink(ROW(target.id)); row.afterHover = await page.evaluate(ready);
+    await clickLink(ROW(target.id)); row.afterHover = await textAfterClick(said);
     timing.chat = row;
   }
   await latency(0);
@@ -366,7 +379,7 @@ try {
       const name = screen.href.replace(/\W+/g, "-").replace(/^-/, "");
       const state: Record<string, boolean> = {};
       await page.goto(`${BASE}${screen.href}`);
-      state.loaded = (await page.evaluate(CONTENT(screen.href).replace("window.__uxnavClick ?? ", ""))) >= 0;
+      state.loaded = (await contentAfter(screen.href, false)) >= 0;
       await shot(`30-${name}-loaded`);
       // Loading: the screen's own skeleton, seen through 1.5 s of round trip.
       const link = `[data-sidebar="sidebar"] a[href="${screen.href}"]`;
@@ -418,7 +431,7 @@ try {
     await stage("offline", async () => {
     // Offline, last since it stops Perry: the server goes away while a screen is open. What it had stays on screen,
     // the banner says so, and a link clicked meanwhile keeps the page instead of the browser's offline page.
-    await page.goto(`${BASE}/todos`); await page.evaluate(CONTENT("/todos").replace("window.__uxnavClick ?? ", ""));
+    await page.goto(`${BASE}/todos`); await contentAfter("/todos", false);
     server.kill("SIGTERM");
     const said = await page.locator("[data-offline-notice]").waitFor({ timeout: 20_000 }).then(() => true, () => false);
     await page.locator(`[data-sidebar="sidebar"] a[href="/board"]`).click();
