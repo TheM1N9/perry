@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo } from "react";
+import Link from "next/link";
+import { useMemo, type ReactNode } from "react";
 import { useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { EngineView } from "@/convex/engines";
@@ -89,4 +90,19 @@ export function EngineChoice({ engines, value, onChange, disabled, current }: {
       ))}
     </RadioGroup>
   );
+}
+
+/**
+ * Above the composer while no engine can answer: none installed and signed in on a connected computer. Says so
+ * before a message is sent into nothing, with the way to fix it, as T3 Code's provider status banner does
+ * (apps/web/src/components/chat/ProviderStatusBanner.tsx). Settings → Engines installs and signs in with buttons.
+ */
+export function NoEngineNote({ render }: { render: (children: ReactNode) => ReactNode }) {
+  const engines = useEngineChoices();
+  if (!engines || engines.some((engine) => engine.ready)) return null;
+  return render(<>
+    <span className="font-medium">Perry can&apos;t answer yet.</span>{" "}
+    No engine is installed and signed in on a connected computer.{" "}
+    <Link href="/settings/engines" className="link">Set up an engine</Link>
+  </>);
 }
