@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { useMutation, useQuery } from "@/client/react";
+import { useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { headingsOf, noteHref } from "@/convex/lib/notes";
@@ -19,9 +19,6 @@ import { useSession } from "@/lib/session";
 import { NoteAutosave } from "@/components/notes/autosave";
 import { NoteEditor } from "@/components/notes/editor";
 import { inspectMarkdown } from "@/components/notes/markdown";
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
@@ -30,15 +27,18 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { SaveStatus, type SaveState } from "../autosave";
+import { removeWithUndo, useRemoving } from "../undo-remove";
 import { LocalMap } from "../brain-map/local-map";
 import { AboutVersions } from "./memory";
 import { EmptyState, List, ListSkeleton, Page, RelativeTime, StatusBadge, TopBar } from "../common";
 
 /** Notes as rows: title, where, the first words, and when last changed. */
 export function NoteRows({ notes, hideProject }: { notes: NoteSummary[]; hideProject?: boolean }) {
+  // A page just deleted is gone from every list while its Undo shows.
+  const removing = useRemoving();
   return (
     <List label="Pages">
-      {notes.map((note) => (
+      {notes.filter((note) => !removing.has(note.id)).map((note) => (
         <li key={note.id} className="relative flex items-start gap-3 py-3">
           <FileTextIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
           <div className="min-w-0 flex-1">
@@ -123,8 +123,12 @@ function NoteEditing({ note }: { note: NoteView }) {
   // The editor shows what it can give back unchanged; anything else is edited as Markdown, so nothing is lost.
   const fits = useMemo(() => inspectMarkdown(note.content), [note.id]);
   const [source, setSource] = useState(!fits.supported);
-  const [removing, setRemoving] = useState(false);
-  const remove = useMutation(api.notes.remove);
+  const client = useConvex();
+  // Deleted with Undo (undo-remove.ts): what was typed is saved first, so Undo brings the page back as it was.
+  const remove = () => void controller.flush(true).finally(() => {
+    router.replace("/brain");
+    removeWithUndo(client, { id: note.id, path: "notes:remove", args: { key: dashboardKey, id: note.id }, message: `Deleted “${draft.title || "Untitled"}”`, onUndo: () => router.push(noteHref(note.id)) });
+  });
   const pin = useMutation(api.pages.pin);
   const pinTo = async (pinned: boolean, section?: string) => {
     try {
@@ -208,7 +212,7 @@ function NoteEditing({ note }: { note: NoteView }) {
             <DropdownMenuItem onClick={() => copy(draft.content, "Markdown")}><CopyIcon />Copy as Markdown</DropdownMenuItem>
             <DropdownMenuItem onClick={() => copy(`${window.location.origin}${noteHref(note.id)}`, "Link")}><LinkIcon />Copy link</DropdownMenuItem>
             {!lasting && <DropdownMenuSeparator />}
-            {!lasting && <DropdownMenuItem variant="destructive" onClick={() => setRemoving(true)}><Trash2Icon />Delete</DropdownMenuItem>}
+            {!lasting && <DropdownMenuItem variant="destructive" onClick={remove}><Trash2Icon />Delete</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
       </>}>
@@ -272,20 +276,6 @@ function NoteEditing({ note }: { note: NoteView }) {
           )}
         </div>
       </main>
-      <AlertDialog open={removing} onOpenChange={setRemoving}>
-        <AlertDialogContent size="sm">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete this page?</AlertDialogTitle>
-            <AlertDialogDescription>“{draft.title}” goes for good, for you and for Perry{memory ? ", with everything remembered in it" : ""}.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => void remove({ key: dashboardKey, id: note.id }).then(() => { controller.dispose(); router.replace("/brain"); toast.success("Page deleted."); }, (cause) => toast.error(`Couldn't delete it: ${errorText(cause)}`))}>
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </>
   );
 }

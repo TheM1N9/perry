@@ -132,6 +132,8 @@ export type PairStart = {
   qrImage: string | null;
   /** Where the app will look for this Perry, best first. */
   urls: Array<{ url: string; via: "tailscale-https" | "tailscale" | "lan" }>;
+  /** Those of them that answered Perry's own knock as the code was made: Settings shows the QR only once one has (E3). */
+  answered?: string[];
   name: string;
   serverId: string;
   /** This computer's clock as the code was made, so the countdown runs on Perry's time, not the browser's (E22). */
@@ -151,13 +153,18 @@ export const pairStart = action({
     if (!server) throw new Error("Perry's server has not started yet.");
     const [{ code, expiresAt }, urls] = await Promise.all([ctx.runMutation(internal.devices.makeCode, args.kind ? { kind: args.kind } : {}), pairingUrls()]);
     const name = hostname();
+    // Each address is tried once, briefly, as an app would (its /api/version): a QR naming only addresses that
+    // don't answer would send a phone nowhere (E3). The app still gets every one, in order.
+    const answers = await Promise.all(urls.map((url) => fetch(`${url.url}/api/version`, { signal: AbortSignal.timeout(1500), redirect: "manual" })
+      .then((response) => response.ok, () => false)));
+    const answered = urls.filter((_, index) => answers[index]).map((url) => url.url);
     const qr = urls.length ? pairingLink(code, urls.map((url) => url.url), server, name) : null;
     let qrImage: string | null = null;
     if (qr) {
       const QR = await import("qrcode");
       qrImage = await QR.toDataURL(qr, { errorCorrectionLevel: "M", margin: 1, width: 240 });
     }
-    return { code: `${code.slice(0, 4)}-${code.slice(4)}`, expiresAt, qr, qrImage, urls, name, serverId: server, now: Date.now() };
+    return { code: `${code.slice(0, 4)}-${code.slice(4)}`, expiresAt, qr, qrImage, urls, answered, name, serverId: server, now: Date.now() };
   },
 });
 

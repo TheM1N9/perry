@@ -7,7 +7,7 @@ import {
   BlocksIcon, BrainIcon, CheckCircle2Icon, GaugeIcon, LayoutDashboardIcon, LibraryIcon, LockIcon, HeadphonesIcon, FilePenLineIcon,
   LifeBuoyIcon, MoreHorizontalIcon, PencilIcon, PinIcon, PinOffIcon, PowerIcon, PowerOffIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunMoonIcon, Trash2Icon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type FocusEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FocusEvent } from "react";
 import { useAction, useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { ChatSummary } from "@/convex/dashboard";
@@ -17,10 +17,6 @@ import { errorText } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useShortcuts } from "@/hooks/use-shortcuts";
 import { toast } from "sonner";
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
-  AlertDialogHeader, AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -37,6 +33,9 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { usePalette } from "./command-palette";
+import { useChats } from "./chat-list";
+import { removeWithUndo, useRemoving } from "./undo-remove";
+import { warmScreen } from "./warm";
 import { ChannelIcon, PerryMark } from "./common";
 import { StatusIndicator, statusLabel } from "./status-indicator";
 import { useNeedsYouCount } from "./needs-you-count";
@@ -101,7 +100,7 @@ export function AppSidebar() {
               </SidebarMenuItem>
               {/* The Board holds what Needs you and Work did: its count is what waits on you. */}
               <SidebarMenuItem>
-                <SidebarMenuButton render={<Link href="/board" />} isActive={pathname.startsWith("/board")} tooltip={count ? `Board · ${count} need you` : "Board · What Perry is doing"}
+                <SidebarMenuButton render={<WarmLink href="/board" />} isActive={pathname.startsWith("/board")} tooltip={count ? `Board · ${count} need you` : "Board · What Perry is doing"}
                   aria-label={count ? `Board: ${count} need you` : "Board: what Perry is doing"}>
                   <LayoutDashboardIcon />
                   <span>Board</span>
@@ -109,25 +108,25 @@ export function AppSidebar() {
                 {count > 0 && <SidebarMenuBadge className="bg-warning-soft px-1.5 text-warning" aria-hidden data-needs-you-count>{count}</SidebarMenuBadge>}
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton render={<Link href="/todos" />} isActive={pathname === "/todos"} tooltip="To-dos">
+                <SidebarMenuButton render={<WarmLink href="/todos" />} isActive={pathname === "/todos"} tooltip="To-dos">
                   <CheckCircle2Icon />
                   <span>To-dos</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton render={<Link href="/live" />} isActive={pathname.startsWith("/live")} tooltip="Riff">
+                <SidebarMenuButton render={<WarmLink href="/live" />} isActive={pathname.startsWith("/live")} tooltip="Riff">
                   <FilePenLineIcon />
                   <span>Riff</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton render={<Link href="/meetings" />} isActive={pathname.startsWith("/meetings")} tooltip="Meetings">
+                <SidebarMenuButton render={<WarmLink href="/meetings" />} isActive={pathname.startsWith("/meetings")} tooltip="Meetings">
                   <HeadphonesIcon />
                   <span>Meetings</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton render={<Link href="/library" />} isActive={pathname.startsWith("/library")} tooltip="Library · Files" aria-label="Library: files">
+                <SidebarMenuButton render={<WarmLink href="/library" />} isActive={pathname.startsWith("/library")} tooltip="Library · Files" aria-label="Library: files">
                   <LibraryIcon />
                   <span>Library</span>
                 </SidebarMenuButton>
@@ -145,6 +144,17 @@ export function AppSidebar() {
       <SidebarRail />
     </Sidebar>
   );
+}
+
+/** A link to a screen that starts loading it on hover, focus or press (warm.ts). */
+function WarmLink({ href, ...props }: ComponentProps<typeof Link> & { href: string }) {
+  const client = useConvex();
+  const { dashboardKey } = useSession();
+  const cancel = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => cancel.current?.(), []);
+  const warm = () => { cancel.current?.(); cancel.current = warmScreen(client, dashboardKey, href); };
+  const stop = () => { cancel.current?.(); cancel.current = undefined; };
+  return <Link {...props} href={href} onPointerEnter={warm} onPointerLeave={stop} onFocus={warm} onPointerDown={warm} />;
 }
 
 /**
@@ -183,19 +193,25 @@ function useBoardRail(onBoard: boolean) {
 }
 
 function ChatGroups() {
-  const { dashboardKey } = useSession();
-  const listed = useQuery(api.dashboard.listChats, { key: dashboardKey });
-  const all = useMemo(() => listed?.filter((chat) => !chat.systemJob && !chat.isAgent), [listed]);
+  const pathname = usePathname()!;
+  const listed = useChats();
+  const removing = useRemoving();
+  const all = useMemo(() => listed?.filter((chat) => !chat.systemJob && !chat.isAgent && !removing.has(chat.id)), [listed, removing]);
   const [showAll, setShowAll] = useState(false);
   const [renaming, setRenaming] = useState<ChatSummary | null>(null);
-  const [removing, setRemoving] = useState<ChatSummary | null>(null);
+  const deleteChat = useDeleteChat();
   /** A project being made, and the chat that moves into it, if any. */
   const [creating, setCreating] = useState<{ chat?: ChatSummary["id"] } | null>(null);
-  const row = (chat: ChatSummary) => (
-    <ChatRow key={chat.id} chat={chat} onRename={() => setRenaming(chat)} onDelete={() => setRemoving(chat)} onNewProject={() => setCreating({ chat: chat.id })} />
-  );
+  const onNewProject = useCallback((chat: ChatSummary["id"]) => setCreating({ chat }), []);
+  // Rows are memoized and keep their chat object while it says the same (chat-list.ts), so a change to one chat
+  // re-renders that row alone; only the open chat's row and the one before it re-render on navigation.
+  const openId = pathname.startsWith("/chat/") ? pathname.slice("/chat/".length) : null;
+  const row = useCallback((chat: ChatSummary) => (
+    <ChatRow key={chat.id} chat={chat} active={chat.id === openId} onRename={setRenaming} onDelete={deleteChat} onNewProject={onNewProject} />
+  ), [openId, deleteChat, onNewProject]);
   // A project's chats are in its folder, not in the list.
-  const chats = useMemo(() => all?.filter((chat) => !chat.projectId), [all]);
+  // A project being deleted (its Undo still showing) already gives its chats back here.
+  const chats = useMemo(() => all?.filter((chat) => !chat.projectId || removing.has(chat.projectId)), [all, removing]);
 
   // One plain list, newest first, with the pinned ones on top; a pin marks them, not a heading.
   const { pinned, shown } = useMemo(() => {
@@ -207,8 +223,9 @@ function ChatGroups() {
 
   if (chats === undefined) {
     return (
-      <SidebarGroup className="group-data-[collapsible=icon]:hidden">
-        <SidebarMenu>{Array.from({ length: 6 }, (_, index) => <SidebarMenuItem key={index}><SidebarMenuSkeleton /></SidebarMenuItem>)}</SidebarMenu>
+      <SidebarGroup className="group-data-[collapsible=icon]:hidden" aria-busy>
+        <SidebarGroupLabel>Chats</SidebarGroupLabel>
+        <SidebarMenu>{Array.from({ length: 8 }, (_, index) => <SidebarMenuItem key={index}><SidebarMenuSkeleton /></SidebarMenuItem>)}</SidebarMenu>
       </SidebarGroup>
     );
   }
@@ -218,9 +235,9 @@ function ChatGroups() {
       {/* Headed like Projects above, so the chats outside a project don't read as part of the last one. */}
       <SidebarGroup className="group-data-[collapsible=icon]:hidden">
         <SidebarGroupLabel>Chats</SidebarGroupLabel>
-        {!chats.length && <p className="px-2 py-1 text-sm text-muted-foreground">No chats yet.</p>}
+        {!chats.length && <p className="px-2 py-1 text-sm text-muted-foreground">No chats yet. Start one with New chat above.</p>}
         {pinned.length > 0 && <SidebarMenu aria-label="Pinned">{pinned.map(row)}</SidebarMenu>}
-        {chats.length > 0 && <SidebarMenu aria-label="Chats">{shown.map(row)}</SidebarMenu>}
+        {chats.length > 0 && <SidebarMenu aria-label="Chats" data-chat-list>{shown.map(row)}</SidebarMenu>}
       </SidebarGroup>
       {hidden > 0 && !showAll && (
         <div className="px-4 pb-3 group-data-[collapsible=icon]:hidden">
@@ -230,24 +247,31 @@ function ChatGroups() {
         </div>
       )}
       <RenameDialog chat={renaming} onClose={() => setRenaming(null)} />
-      <DeleteDialog chat={removing} onClose={() => setRemoving(null)} />
       <NewProjectDialog open={creating !== null} chat={creating?.chat} onClose={() => setCreating(null)} />
     </>
   );
 }
 
-function ChatRow({ chat, onRename, onDelete, onNewProject }: { chat: ChatSummary; onRename: () => void; onDelete: () => void; onNewProject: () => void }) {
+type RowProps = {
+  chat: ChatSummary;
+  active: boolean;
+  onRename: (chat: ChatSummary) => void;
+  onDelete: (chat: ChatSummary) => void;
+  onNewProject: (chat: ChatSummary["id"]) => void;
+};
+
+/** One chat in the sidebar. Memoized: its props keep their identity unless this chat, or whether it is open, changed. */
+const ChatRow = memo(function ChatRow({ chat, active, onRename, onDelete, onNewProject }: RowProps) {
   const { dashboardKey } = useSession();
   const client = useConvex();
   const cancelWarm = useRef<(() => void) | undefined>(undefined);
   const cancel = () => { cancelWarm.current?.(); cancelWarm.current = undefined; };
+  // Hover, focus or a press starts loading the chat (client/backend.ts waits a moment, so passing over does not).
   const warm = () => {
     cancel();
     cancelWarm.current = client.scheduleChatPrefetch(dashboardKey, chat.id);
   };
   useEffect(() => () => cancelWarm.current?.(), [client, dashboardKey, chat.id]);
-  const pathname = usePathname();
-  const active = pathname === `/chat/${chat.id}`;
   const setPinned = useMutation(api.dashboard.setChatPinned).withOptimisticUpdate((store, args) => {
     const list = store.getQuery(api.dashboard.listChats, { key: args.key });
     if (list) store.setQuery(api.dashboard.listChats, { key: args.key }, list.map((item) => item.id === args.id ? { ...item, pinned: args.pinned } : item));
@@ -259,7 +283,7 @@ function ChatRow({ chat, onRename, onDelete, onNewProject }: { chat: ChatSummary
   const row = (
     <SidebarMenuButton render={<Link href={`/chat/${chat.id}`} onPointerEnter={warm} onPointerLeave={cancel} onFocus={warm} onBlur={cancel} />} isActive={active}
       className={cn(chat.unseen && !active && "font-semibold")}
-      aria-current={active ? "page" : undefined}>
+      aria-current={active ? "page" : undefined} data-chat-row={chat.id}>
       {chat.pinned && <PinIcon role="img" aria-label="Pinned" className="text-muted-foreground" />}
       <ChannelIcon channel={chat.channel} />
       <span className={cn("min-w-0 flex-1 truncate", chat.naming && "shimmer motion-reduce:shimmer-none")} aria-busy={chat.naming || undefined}>{chat.title}</span>
@@ -282,18 +306,18 @@ function ChatRow({ chat, onRename, onDelete, onNewProject }: { chat: ChatSummary
         </DropdownMenuTrigger>
         <DropdownMenuContent side="right" align="start" className="w-44">
           <DropdownMenuItem onClick={pin}>{chat.pinned ? <PinOffIcon /> : <PinIcon />}{chat.pinned ? "Unpin" : "Pin"}</DropdownMenuItem>
-          <DropdownMenuItem onClick={onRename}><PencilIcon />Rename</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => onRename(chat)}><PencilIcon />Rename</DropdownMenuItem>
           {/* A Telegram or WhatsApp chat goes on as long as the app is paired; its messages are already on the phone. */}
           {chat.channel === "web" && <>
-            <MoveToProject chat={chat} onNewProject={onNewProject} />
+            <MoveToProject chat={chat} onNewProject={() => onNewProject(chat.id)} />
             <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onClick={onDelete}><Trash2Icon />Delete</DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" onClick={() => onDelete(chat)}><Trash2Icon />Delete</DropdownMenuItem>
           </>}
         </DropdownMenuContent>
       </DropdownMenu>
     </SidebarMenuItem>
   );
-}
+});
 
 export function RenameDialog({ chat, onClose }: { chat: { id: ChatSummary["id"]; title: string } | null; onClose: () => void }) {
   const { dashboardKey } = useSession();
@@ -304,14 +328,16 @@ export function RenameDialog({ chat, onClose }: { chat: { id: ChatSummary["id"];
     if (list) store.setQuery(api.dashboard.listChats, { key: args.key }, list.map((item) => item.id === args.id ? { ...item, title: args.title.trim(), naming: false } : item));
   });
   useEffect(() => { if (chat) setTitle(chat.title); }, [chat]);
+  const empty = !title.trim();
 
   const save = async () => {
-    if (!chat || !title.trim()) return;
+    if (!chat || empty) return;
     setSaving(true);
     try {
       await renameChat({ key: dashboardKey, id: chat.id, title });
       onClose();
     } catch (cause) {
+      // What was typed stays, to fix or try again.
       toast.error(`Couldn't rename it: ${errorText(cause)}`);
     } finally {
       setSaving(false);
@@ -323,10 +349,11 @@ export function RenameDialog({ chat, onClose }: { chat: { id: ChatSummary["id"];
       <DialogContent className="sm:max-w-sm">
         <DialogHeader><DialogTitle>Rename chat</DialogTitle></DialogHeader>
         <form onSubmit={(event) => { event.preventDefault(); void save(); }} className="contents">
-          <Input aria-label="Chat name" value={title} maxLength={100} autoFocus required onChange={(event) => setTitle(event.target.value)} onFocus={(event) => event.currentTarget.select()} />
+          <Input aria-label="Chat name" value={title} maxLength={100} autoFocus required aria-invalid={empty || undefined}
+            onChange={(event) => setTitle(event.target.value)} onFocus={(event) => event.currentTarget.select()} />
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={saving} aria-busy={saving || undefined}>{saving && <Spinner />}Rename</Button>
+            <Button type="submit" disabled={saving || empty} aria-busy={saving || undefined}>{saving && <Spinner />}Rename</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -334,46 +361,51 @@ export function RenameDialog({ chat, onClose }: { chat: { id: ChatSummary["id"];
   );
 }
 
-export function DeleteDialog({ chat, onClose }: { chat: { id: ChatSummary["id"]; title: string } | null; onClose: () => void }) {
+/**
+ * Delete a chat with Undo (undo-remove.ts): it leaves the list at once, and the chat open on it goes to a new
+ * one; Undo brings it back, and back to it. A chat still working can't be deleted, which is said at once.
+ */
+export function useDeleteChat() {
   const { dashboardKey } = useSession();
+  const client = useConvex();
   const router = useRouter();
-  const pathname = usePathname();
-  const deleteChat = useMutation(api.dashboard.deleteChat);
-  const [deleting, setDeleting] = useState(false);
-
-  const remove = async () => {
-    if (!chat) return;
-    setDeleting(true);
-    try {
-      await deleteChat({ key: dashboardKey, id: chat.id });
-      try { if (window.localStorage.getItem(ACTIVE_CHAT) === chat.id) window.localStorage.removeItem(ACTIVE_CHAT); }
-      catch { /* The chat was deleted even if browser storage is unavailable. */ }
-      if (pathname === `/chat/${chat.id}`) router.replace("/chat");
-      toast.success("Chat deleted.");
-      onClose();
-    } catch (cause) {
-      toast.error(`Couldn't delete it: ${errorText(cause)}`);
-    } finally {
-      setDeleting(false);
+  // Read when deleting, not a dependency: the callback keeps its identity across navigation, so memoized rows
+  // that take it do not all re-render on each one.
+  const path = usePathname();
+  const pathname = useRef(path);
+  pathname.current = path;
+  return useCallback((chat: { id: ChatSummary["id"]; title: string; status?: ChatSummary["status"] }) => {
+    if (chat.status === "running" || chat.status === "needs-approval") {
+      toast.error("Wait for this chat to finish before deleting it.");
+      return;
     }
-  };
+    const open = pathname.current === `/chat/${chat.id}`;
+    if (open) router.replace("/chat");
+    try { if (window.localStorage.getItem(ACTIVE_CHAT) === chat.id) window.localStorage.removeItem(ACTIVE_CHAT); }
+    catch { /* browser storage unavailable: nothing to forget */ }
+    removeWithUndo(client, {
+      id: chat.id,
+      path: "dashboard:deleteChat",
+      args: { key: dashboardKey, id: chat.id },
+      message: `Deleted “${chat.title}”`,
+      onUndo: () => { if (open) router.push(`/chat/${chat.id}`); },
+    });
+  }, [client, dashboardKey, router]);
+}
 
-  return (
-    <AlertDialog open={chat !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <AlertDialogContent size="sm">
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete this chat?</AlertDialogTitle>
-          <AlertDialogDescription>
-            &ldquo;{chat?.title}&rdquo; and its messages go for good. What Perry saved to memory from it stays.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={deleting} onClick={() => void remove()}>Delete</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
+/** The chat header's Delete (chat-screen.tsx): no question first any more, the chat goes with Undo. */
+export function DeleteDialog({ chat, onClose }: { chat: { id: ChatSummary["id"]; title: string; status?: ChatSummary["status"] } | null; onClose: () => void }) {
+  const remove = useDeleteChat();
+  const asked = chat?.id;
+  const latest = useRef({ chat, remove, onClose });
+  latest.current = { chat, remove, onClose };
+  useEffect(() => {
+    if (!asked) return;
+    const { chat: now, remove: run, onClose: close } = latest.current;
+    if (now) run(now);
+    close();
+  }, [asked]);
+  return null;
 }
 
 /**
