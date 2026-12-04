@@ -34,14 +34,14 @@ type Message = { id?: number; method?: string; params?: any; result?: any; error
  * A headless Chrome with one page, sized like a phone, with a fake microphone. `secure` names an http origin to
  * treat as secure (a LAN address, for the microphone). `until` is the check's own wait.
  */
-export async function openPhone(options: { origin: string; outDir: string; until: (test: () => Promise<boolean> | boolean, what: string, seconds?: number) => Promise<void>; secure?: string }) {
+export async function openPhone(options: { origin: string; outDir: string; until: (test: () => Promise<boolean> | boolean, what: string, seconds?: number) => Promise<void>; secure?: string; args?: string[] }) {
   const { origin, outDir, until } = options;
   const browser = process.env.PERRY_E2E_BROWSER ?? (process.platform === "darwin" ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "google-chrome");
   const profile = mkdtempSync(join(tmpdir(), "phone-chrome-"));
   const port = 9300 + Math.floor(Math.random() * 500);
   const chrome: ChildProcess = spawn(browser, ["--headless=new", "--no-first-run", "--no-default-browser-check", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
     "--window-size=430,900", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--disable-background-networking", "--password-store=basic",
-    ...(options.secure ? [`--unsafely-treat-insecure-origin-as-secure=${options.secure}`] : []), "about:blank"], { stdio: "ignore" });
+    ...(options.secure ? [`--unsafely-treat-insecure-origin-as-secure=${options.secure}`] : []), ...(options.args ?? []), "about:blank"], { stdio: "ignore" });
   let target: { webSocketDebuggerUrl: string } | undefined;
   await until(async () => { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as Array<{ type: string; webSocketDebuggerUrl: string }>).find((t) => t.type === "page"); return Boolean(target); }, "Chrome", 30);
   const ws = new WebSocket(target!.webSocketDebuggerUrl);

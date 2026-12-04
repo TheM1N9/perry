@@ -6,3 +6,8 @@
  * `perry setup` makes, so it can never be mistaken for one.
  */
 export const SESSION_KEY = "session";
+
+/** What a paired phone or desktop app is told for what it may not do (server/devices.ts, E12, E58), on the server and in its dashboard view alike. */
+export const DEVICE_REFUSAL = "Not available on this device. Do this in the dashboard on Perry's computer.";
+/** What a removed phone or desktop app is told (E6, E77). */
+export const DEVICE_REMOVED = "This device was removed from Perry. Pair it again from Settings → Devices on Perry's computer.";

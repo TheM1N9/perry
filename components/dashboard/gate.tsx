@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { errorText } from "@/lib/format";
-import { startSession } from "@/lib/session";
+import { DEVICE_REMOVED, startSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
@@ -29,7 +29,8 @@ export function Gate({ onUnlock }: { onUnlock: () => void }) {
         return;
       }
       trackDashboardEvent("Dashboard unlock failed");
-      setError(result === "wrong" ? "That key doesn't match this Perry. Copy it again and try once more." : result.error);
+      // A removed phone's or desktop app's own key is told so (DEVICE_REMOVED), never asked for the dashboard key.
+      setError(result === "wrong" ? "That key doesn't match this Perry. Copy it again and try once more." : result === "removed" ? DEVICE_REMOVED : result.error);
     } catch (cause) {
       trackDashboardEvent("Dashboard unlock failed");
       setError(`Perry's server didn't answer: ${errorText(cause)}`);

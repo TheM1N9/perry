@@ -1,5 +1,6 @@
 import { backend } from "./live";
-import { ownerKey } from "./session";
+import { DEVICE_REFUSAL } from "../lib/session-key";
+import { deviceSessionToken, ownerKey } from "./session";
 import { z } from "zod";
 
 export class BrowserDenied extends Error {
@@ -9,7 +10,8 @@ const loopback = (url: URL) => ["localhost", "127.0.0.1", "[::1]"].includes(url.
 /** Owner bearer key or dashboard session + same-origin protected transport. Pet keys and arbitrary pages cannot call this. */
 export async function authorizeBrowser(request: Request, conversationId: string, peerAddress?: string) {
   const key = ownerKey(request);
-  if (!key) throw new BrowserDenied("Unlock the owner dashboard first.", 401);
+  // A paired phone's or desktop app's dashboard view never drives the owner's browser, with its saved logins (E70).
+  if (!key) throw deviceSessionToken(request) ? new BrowserDenied(DEVICE_REFUSAL, 403) : new BrowserDenied("Unlock the owner dashboard first.", 401);
   const url = new URL(request.url);
   const origin = request.headers.get("origin");
   let dashboard: URL;

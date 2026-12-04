@@ -3,7 +3,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
-import { ownerKey, setSessionCookie } from "@/server/session";
+import { DEVICE_REFUSAL } from "@/lib/session-key";
+import { deviceSessionToken, ownerKey, setSessionCookie } from "@/server/session";
 
 /**
  * Settings → Dashboard key → Rotate key: a new DASHBOARD_KEY in .env.local
@@ -18,7 +19,11 @@ const LINE = /^[ \t]*(?:export[ \t]+)?DASHBOARD_KEY[ \t]*=.*$/gm;
 
 export async function POST(request: Request) {
   const headers = new Headers({ "cache-control": "no-store" });
-  if (!ownerKey(request)) return Response.json({ error: "Unlock the dashboard first: wrong or missing dashboard key." }, { status: 401, headers });
+  if (!ownerKey(request)) {
+    // A paired phone's or desktop app's dashboard view: never the owner's to rotate (E70).
+    if (deviceSessionToken(request)) return Response.json({ error: DEVICE_REFUSAL }, { status: 403, headers });
+    return Response.json({ error: "Unlock the dashboard first: wrong or missing dashboard key." }, { status: 401, headers });
+  }
   if (rotating) return Response.json({ error: "The key is already being changed." }, { status: 409, headers });
   rotating = true;
   try {

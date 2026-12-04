@@ -9,16 +9,17 @@ import { api } from "@/convex/_generated/api";
 import type { TodoView } from "@/convex/todos";
 import { errorText } from "@/lib/format";
 import { dueLabel, readTodo } from "@/lib/when";
+import { serverNow } from "~/perry/clock";
 import { usePerry } from "~/perry/provider";
 import { radius, space, TARGET, useColors } from "~/theme";
 import { Button, Field, Loading, Text } from "~/ui";
 import { Card, Section } from "./parts";
 
-/** Rows go "late" or "due soon" while the screen stays open. */
+/** Rows go "late" or "due soon" while the screen stays open, by Perry's clock rather than this phone's (E22). */
 function useNow(intervalMs: number) {
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(serverNow);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    const timer = setInterval(() => setNow(serverNow()), intervalMs);
     return () => clearInterval(timer);
   }, [intervalMs]);
   return now;
@@ -96,7 +97,7 @@ export function Todos({ focused }: { focused?: string }) {
     const open = current.open.filter((row) => row.id !== args.id);
     const doneToday = current.doneToday.filter((row) => row.id !== args.id);
     store.setQuery(api.todos.board, { key: args.key }, args.done
-      ? { ...current, open, doneToday: [{ ...todo, doneAt: Date.now() }, ...doneToday] }
+      ? { ...current, open, doneToday: [{ ...todo, doneAt: serverNow() }, ...doneToday] }
       : { ...current, open: [...open, { ...todo, doneAt: undefined }], doneToday });
   });
   const toggle = (todo: TodoView) => {

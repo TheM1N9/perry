@@ -3,6 +3,7 @@ import { resolve, sep } from "node:path";
 import type { Doc } from "../convex/_generated/dataModel";
 import { AuthenticationError } from "../convex/lib/auth";
 import { DEVICE_KEY_PREFIX, hashOf, PET_KEY_PREFIX } from "../convex/lib/devices";
+import { DEVICE_REFUSAL, DEVICE_REMOVED } from "../lib/session-key";
 import { PATHS } from "../runner/home";
 import { backend } from "./live";
 import { DEVICE_SESSION_PREFIX, deviceOfSession } from "./session";
@@ -139,7 +140,7 @@ export async function asDevice(path: string, args: unknown): Promise<unknown> {
   if (!device) {
     if (key.startsWith(PET_KEY_PREFIX)) throw new Refused("This computer's desktop pet was removed from Perry. Pair it again from Settings → Desktop pet on Perry's computer.");
     // A 401, which the apps take as being unpaired (E6).
-    throw new AuthenticationError("This device was removed from Perry. Pair it again from Settings → Devices on Perry's computer.");
+    throw new AuthenticationError(DEVICE_REMOVED);
   }
   const passed = args as Record<string, unknown>;
   const kind = device.kind ?? "pet";
@@ -154,7 +155,7 @@ export async function asDevice(path: string, args: unknown): Promise<unknown> {
     }
   } else if (DEVICE_DENIED.has(path)) {
     console.warn(`[perry] refused the ${kind} ${device.name}: it cannot call ${path}`);
-    throw new Refused("Not available on this device. Do this in the dashboard on Perry's computer.");
+    throw new Refused(DEVICE_REFUSAL);
   }
   // A file is attached from where the device's upload was saved, in Perry's uploads folder, never from elsewhere on
   // this computer: a device's key never reads Perry's own files (its keys among them).
