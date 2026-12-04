@@ -178,6 +178,8 @@ const REDEEM_ERRORS = {
   wrong: "That pairing code is wrong. Check it and try again.",
   closed: "Too many wrong codes were tried, so that one is closed. Make a new one in Perry's Settings → Devices.",
 } as const;
+/** How long a pairing asked again with the same code and request id still gets its device a key. */
+const REDEEM_RETRY_MS = 5 * 60_000;
 const KIND_ERROR = { phone: "That pairing code is for a phone.", desktop: "That pairing code is for a computer." } as const;
 
 /**
@@ -193,6 +195,12 @@ export const redeem = mutation({
     platform: v.optional(v.string()),
     appVersion: v.optional(v.string()),
     installId: v.optional(v.string()),
+    /**
+     * A random id the app makes for this pairing and keeps until it has its key. Asked again with the same code and
+     * id within REDEEM_RETRY_MS (the first answer lost on the way), the same device is given a fresh key instead of
+     * "this code was used": the key that never arrived stops working (lib/idempotency.ts).
+     */
+    requestId: v.optional(v.string()),
   },
   returns: v.union(
     v.object({ key: v.string(), device: v.id("petDevices"), name: v.string() }),
@@ -201,6 +209,17 @@ export const redeem = mutation({
   handler: async (ctx, args) => {
     const installId = args.installId?.trim() || undefined;
     if (installId && installId.length > 128) throw new ArgumentError("installId is longer than 128 characters.");
+    const requestId = args.requestId?.trim() || undefined;
+    if (requestId && (requestId.length < 16 || requestId.length > 128)) throw new ArgumentError("requestId must be 16 to 128 characters.");
+    const pairRequest = requestId ? await hashOf(`${requestId}\n${plainCode(args.code)}`) : undefined;
+    if (pairRequest) {
+      for (const device of await ctx.db.query("petDevices").collect()) {
+        if (device.pairRequest !== pairRequest || device.kind !== args.kind || Date.now() - device.pairedAt > REDEEM_RETRY_MS) continue;
+        const key = newKey(DEVICE_KEY_PREFIX);
+        await ctx.db.patch(device._id, { keyHash: await hashOf(key), lastSeenAt: Date.now() });
+        return { key, device: device._id, name: device.name };
+      }
+    }
     const made = (await ctx.db.query("petPairing").first())?.kind;
     const taken = await takePairingCode(ctx, args.code, args.kind);
     if (taken === "kind") return { error: `${KIND_ERROR[made ?? args.kind]} Make one for this ${args.kind === "phone" ? "phone" : "computer"} in Perry's Settings → Devices.`, reason: taken };
@@ -219,6 +238,7 @@ export const redeem = mutation({
       platform: args.platform?.trim().slice(0, 40) || undefined,
       appVersion: args.appVersion?.trim().slice(0, 40) || undefined,
       installId,
+      ...(pairRequest ? { pairRequest } : {}),
       keyHash: await hashOf(key),
       pairedAt: now,
       lastSeenAt: now,

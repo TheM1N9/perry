@@ -4,6 +4,7 @@ import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { assertDashboardKey } from "./lib/auth";
+import { deciderOf, sameDecider, whereAnswered } from "./lib/idempotency";
 import { answerCallback, chunkMessage, editButtons, sendButtons, sendMessage, type Buttons } from "./lib/telegram";
 import { escapeHtml } from "./lib/telegramFormat";
 import { authenticate, policyOf, type Policy } from "./runner";
@@ -288,7 +289,7 @@ export const decision = query({
  * a yes; a decline is never remembered. A Telegram prompt is edited to show
  * the outcome, whichever side answered.
  */
-async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { approved: boolean; by: Person; always?: boolean; followUp?: boolean }) {
+async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { approved: boolean; by: Person; always?: boolean; followUp?: boolean; device?: Id<"petDevices">; name?: string }) {
   if (!await activeRequest(ctx, row)) answer = { approved: false, by: "timeout", followUp: false };
   if (answer.approved && row.connectedAction && (answer.by === "telegram" || answer.by === "whatsapp") && (row.detail?.length ?? 0) > 800) return;
   const now = Date.now();
@@ -310,6 +311,7 @@ async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { appr
     status: answer.by === "timeout" ? "expired" : answer.approved ? "approved" : "declined",
     decidedBy: answer.by,
     decidedAt: now,
+    ...(answer.device ? { decidedDevice: answer.device, decidedByName: answer.name } : {}),
     ...(ruleId ? { ruleId } : {}),
   });
   if (answer.by === "timeout" && answer.followUp !== false) await ctx.runMutation(internal.taskDecisions.expiredApproval, { id: row._id });
@@ -947,11 +949,15 @@ export const decide = mutation({
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const row = await ctx.db.get(args.id);
-    if (!row || !await isPendingForOwner(ctx, row)) return false;
+    if (!row) return false;
+    const decider = await deciderOf(ctx, args.device);
+    if (!await isPendingForOwner(ctx, row)) {
+      // The same answer from the same caller again (a retry after a lost connection, a double tap) went through.
+      // Another device's, or another answer, did not: approvals:outcome says who answered first (lib/idempotency.ts).
+      return row.status === (args.approved ? "approved" : "declined") && sameDecider({ by: row.decidedBy, device: row.decidedDevice }, decider);
+    }
     if (args.approved && args.edited && row.kind === "brain" && row.proposalId && !await editProposal(ctx, row.proposalId, args.edited)) return false;
-    const kind = args.device ? (await ctx.db.get(args.device))?.kind : undefined;
-    const by = kind === "phone" || kind === "desktop" ? kind : "dashboard";
-    await settleRow(ctx, row, { approved: args.approved, by, always: args.always });
+    await settleRow(ctx, row, { approved: args.approved, by: decider.by, always: args.always, device: decider.device, name: decider.name });
     return true;
   },
 });
@@ -965,6 +971,8 @@ export type DecidedApproval = {
   runner: string;
   status: Doc<"approvals">["status"];
   decidedBy?: Doc<"approvals">["decidedBy"];
+  /** The device that answered by name, when a phone or desktop app did: "Answered on Mani's iPhone". */
+  decidedByName?: string;
   review?: Review;
   ruleId?: Id<"approvalRules">;
   createdAt: number;
@@ -989,11 +997,30 @@ export const recent = query({
       runner: names.get(row.runnerId)!,
       status: row.status,
       decidedBy: row.decidedBy,
+      ...(row.decidedByName ? { decidedByName: row.decidedByName } : {}),
       review: row.review,
       ruleId: row.ruleId,
       createdAt: row.createdAt,
       decidedAt: row.decidedAt,
     }));
+  },
+});
+
+/**
+ * What became of one approval and who settled it, for a device whose answer came second: "Answered on Mani's iPhone:
+ * approved." Null when there is no such approval. `pending` while it still waits.
+ */
+export const outcome = query({
+  args: { key: v.string(), id: v.string() },
+  handler: async (ctx, args): Promise<{ status: Doc<"approvals">["status"]; decidedBy?: Doc<"approvals">["decidedBy"]; decidedByName?: string; decidedAt?: number; text: string } | null> => {
+    assertDashboardKey(args.key);
+    const id = ctx.db.normalizeId("approvals", args.id);
+    const row = id ? await ctx.db.get(id) : null;
+    if (!row) return null;
+    const where = whereAnswered(row.decidedBy, row.decidedByName);
+    const text = row.status === "approved" ? `Answered${where}: approved.` : row.status === "declined" ? `Answered${where}: declined.`
+      : row.status === "expired" ? "Nobody answered in time, so it was declined." : row.status === "auto" ? "Allowed without asking." : "Still waiting for an answer.";
+    return { status: row.status, decidedBy: row.decidedBy, ...(row.decidedByName ? { decidedByName: row.decidedByName } : {}), decidedAt: row.decidedAt, text };
   },
 });
 
