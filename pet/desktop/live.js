@@ -18,13 +18,24 @@ const STALL_MS = 45_000;
 const STEADY_MS = 20_000;
 const BACKOFF_MS = [1000, 2000, 5000, 10_000, 30_000];
 
+/**
+ * The newest chats, not all of them: what finished, or is asking, was just active, so it is at the top. All of
+ * them was every chat Perry has (1.3 MB at 5,000) read again on every change, for days.
+ */
+const CHATS_READ = 50;
+
 const WATCHED = {
   approvals: "approvals:pending",
   approvalCount: "approvals:pendingCount",
   inbox: "dashboard:getInbox",
   questionCount: "questions:pendingCount",
-  chats: "dashboard:listChats",
+  chats: ["dashboard:listChatsPage", { cursor: null, numItems: CHATS_READ }],
   pause: "pause:status",
+};
+/** Its path and arguments, and the part of its answer kept. */
+const watched = (name) => {
+  const entry = WATCHED[name];
+  return Array.isArray(entry) ? { path: entry[0], args: entry[1], pick: (value) => value?.page } : { path: entry, args: undefined, pick: (value) => value };
 };
 
 /** The longest a busy server's Retry-After is waited out before trying again. */
@@ -101,7 +112,11 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
     due.clear();
     let wait = SETTLE_MS;
     try {
-      for (const name of names) results.set(name, await ask(WATCHED[name]));
+      for (const name of names) {
+        const { path, args, pick } = watched(name);
+        const answer = await ask(path, args);
+        results.set(name, { ...answer, value: pick(answer.value) });
+      }
       if (closed) return;
       const value = (name) => results.get(name)?.value;
       // Which chats are asking something: only looked for while something is. Every eligible chat is read, as a

@@ -17,7 +17,7 @@ export const SCREEN = { width: 1600, height: 1000 };
 
 export const freePort = () => new Promise<number>((done) => { const probe = listener().listen(0, "127.0.0.1", () => { const { port } = probe.address() as { port: number }; probe.close(() => done(port)); }); });
 
-export type Note = { event: string; id: number; title?: string; body?: string };
+export type Note = { event: string; id: number; title?: string; body?: string; actions?: string[]; key?: string };
 type State = { url: string; visible: boolean; focused: boolean; loading: boolean; bounds: { x: number; y: number; width: number; height: number } } | null;
 type Item = { label: string | null; type: string | null; enabled: boolean; checked: boolean; sub: string[] | null };
 
@@ -65,7 +65,9 @@ export async function openRoom() {
 
   const shown = () => notes_.filter((note) => note.event === "shown");
   const press = (note: Note) => daemon.stdin!.write(`click ${note.id}\n`);
-  return { room, dirs, helpers, notes: notes_, shown, press };
+  /** One of a notification's buttons, by its key (Notify lists keys and labels in turn in `actions`). */
+  const act = (note: Note, key: string) => daemon.stdin!.write(`action ${note.id} ${key}\n`);
+  return { room, dirs, helpers, notes: notes_, shown, press, act };
 }
 export type Room = Awaited<ReturnType<typeof openRoom>>;
 

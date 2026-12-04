@@ -1,0 +1,362 @@
+/**
+ * The desktop app's UX check: see README.md.
+ *   bun artifacts/ux-desktop/run.ts <outDir>
+ * Writes <outDir>/result.json (each check and every number) and the screenshots it names.
+ */
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FAKE_AGENT, perry, REPO, sleep } from "../engine-acp/harness";
+import { desktopApps, openRoom, type DesktopApp, type Note } from "../desktop-app/room";
+
+const outDir = process.argv[2];
+if (!outDir) throw new Error("usage: bun artifacts/ux-desktop/run.ts <outDir>");
+if (process.platform !== "linux") throw new Error("Linux only: it reads /proc and needs Xvfb (see README.md).");
+const ENV_FILE = join(REPO, ".env.local");
+if (existsSync(ENV_FILE)) throw new Error("This checkout has a .env.local. Run the check in one without.");
+mkdirSync(outDir, { recursive: true });
+
+const num = (name: string, fallback: number) => Number(process.env[name] ?? fallback);
+const IDLE_S = num("UX_IDLE_S", 600);
+const OPEN_IDLE_S = num("UX_OPEN_IDLE_S", 120);
+const STARTS = num("UX_STARTS", 3);
+const CHATS = num("UX_CHATS", 300);
+const BEFORE_REF = process.env.UX_BEFORE_REF ?? "origin/main";
+
+const result: Record<string, unknown> = { ranAt: new Date().toISOString(), config: { IDLE_S, OPEN_IDLE_S, STARTS, CHATS, BEFORE_REF } };
+const checks: Record<string, boolean> = {};
+const record = (name: string, value: unknown) => {
+  result[name] = value;
+  console.log(`${name}: ${JSON.stringify(value)}`);
+  writeFileSync(join(outDir, "result.json"), `${JSON.stringify({ ...result, checks }, null, 2)}\n`);
+};
+const check = (name: string, ok: boolean, note?: unknown) => {
+  checks[name] = ok;
+  console.log(`${ok ? "ok  " : "FAIL"} ${name}${note === undefined ? "" : ` ${JSON.stringify(note)}`}`);
+  record(`note:${name}`, note ?? null);
+};
+const round = (value: number, digits = 1) => Math.round(value * 10 ** digits) / 10 ** digits;
+const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
+// --- The app as it was (BEFORE_REF's pet/), beside this checkout's ----------------------------
+
+const beforeRoot = mkdtempSync(join(tmpdir(), "perry-ux-before-"));
+execFileSync("sh", ["-c", `git -C "${REPO}" archive "${BEFORE_REF}" pet | tar -x -C "${beforeRoot}"`]);
+symlinkSync(join(REPO, "pet", "node_modules"), join(beforeRoot, "pet", "node_modules"));
+const VERSIONS = { before: join(beforeRoot, "pet"), after: join(REPO, "pet") } as const;
+type Version = keyof typeof VERSIONS;
+
+// --- /proc: CPU and wakeups ---------------------------------------------------------------------
+
+const read = (file: string) => { try { return readFileSync(file, "utf8"); } catch { return ""; } };
+function descendants(root: number): number[] {
+  const parents = new Map<number, number[]>();
+  for (const name of readdirSync("/proc")) {
+    if (!/^\d+$/.test(name)) continue;
+    const stat = read(`/proc/${name}/stat`);
+    const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+    if (!parents.has(ppid)) parents.set(ppid, []);
+    parents.get(ppid)!.push(Number(name));
+  }
+  const out = [root];
+  for (let i = 0; i < out.length; i++) out.push(...(parents.get(out[i]) ?? []));
+  return out.filter((pid) => existsSync(`/proc/${pid}`));
+}
+/** CPU ms (USER_HZ 100) and context switches over every thread: a thread woken is a switch. */
+function sample(pid: number) {
+  const fields = read(`/proc/${pid}/stat`).split(") ")[1]?.split(" ") ?? [];
+  let switches = 0;
+  for (const task of (() => { try { return readdirSync(`/proc/${pid}/task`); } catch { return []; } })()) {
+    const status = read(`/proc/${pid}/task/${task}/status`);
+    switches += Number(/voluntary_ctxt_switches:\s+(\d+)/.exec(status)?.[1] ?? 0) + Number(/nonvoluntary_ctxt_switches:\s+(\d+)/.exec(status)?.[1] ?? 0);
+  }
+  return { cpuMs: (Number(fields[11]) + Number(fields[12])) * 10, switches };
+}
+
+/** The main process's and all processes' CPU and wakeups over `seconds`, and the main process's own callbacks by kind. */
+async function idle(app: DesktopApp, seconds: number) {
+  await app.main(`const hooks = process.getBuiltinModule("node:async_hooks"); globalThis.__uxCounts = {};
+    globalThis.__uxHook?.disable();
+    globalThis.__uxHook = hooks.createHook({ before() { const r = hooks.executionAsyncResource(); const name = r?.constructor?.name ?? "?";
+      const key = name === "Timeout" ? "timer " + r._idleTimeout + "ms" : name; globalThis.__uxCounts[key] = (globalThis.__uxCounts[key] ?? 0) + 1; } }).enable(); return true;`);
+  const root = app.child.pid!;
+  const pids = descendants(root);
+  const before = new Map(pids.map((pid) => [pid, sample(pid)]));
+  await sleep(seconds * 1000);
+  const callbacks = await app.main<Record<string, number>>(`globalThis.__uxHook.disable(); return globalThis.__uxCounts;`);
+  const resources = await app.main<string[]>(`return process.getActiveResourcesInfo();`);
+  const perMin = 60 / seconds;
+  const delta = (pid: number) => { const now = sample(pid); const was = before.get(pid)!; return { cpuMs: now.cpuMs - was.cpuMs, switches: now.switches - was.switches }; };
+  const main = delta(root);
+  const all = pids.filter((pid) => existsSync(`/proc/${pid}`)).map(delta).reduce((sum, d) => ({ cpuMs: sum.cpuMs + d.cpuMs, switches: sum.switches + d.switches }), { cpuMs: 0, switches: 0 });
+  return {
+    seconds,
+    main: { cpuPercent: round(main.cpuMs / (seconds * 10), 3), wakeupsPerMin: Math.round(main.switches * perMin) },
+    allProcesses: { cpuPercent: round(all.cpuMs / (seconds * 10), 3), wakeupsPerMin: Math.round(all.switches * perMin) },
+    mainCallbacksPerMin: Object.fromEntries(Object.entries(callbacks).map(([key, count]) => [key, round(count * perMin)]).filter(([, count]) => Number(count) > 0)),
+    // StatWatcher: an fs.watchFile poller, which wakes the process without running any JS. FSEvent: an fs.watch, which does not.
+    mainActiveResources: resources.reduce<Record<string, number>>((counts, name) => ({ ...counts, [name]: (counts[name] ?? 0) + 1 }), {}),
+  };
+}
+
+// --- Perry, the room, the data ---------------------------------------------------------------
+
+const desktopRoom = await openRoom();
+const app = await perry({
+  name: "ux-desktop", outDir, engine: "grok",
+  env: { PERRY_WAKE_DISABLED: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "", OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", GEMINI_API_KEY: "", GOOGLE_API_KEY: "", GROQ_API_KEY: "" },
+  runnerEnv: (home) => {
+    const dir = join(home, "fake-grok");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "grok-signed-in"), "yes");
+    return { PERRY_GROK_COMMAND: `${process.execPath} ${FAKE_AGENT} --profile grok`, FAKE_ACP_HOME: dir, CODEX_HOME: join(home, "empty-codex"), CLAUDE_CONFIG_DIR: join(home, "empty-claude") };
+  },
+});
+const { KEY, BASE } = app;
+const PORT = new URL(BASE).port;
+const envText = `# written by artifacts/ux-desktop/run.ts, deleted when it ends\nDASHBOARD_KEY=${KEY}\nPERRY_PORT=${PORT}\n`;
+writeFileSync(ENV_FILE, envText, { mode: 0o600 });
+writeFileSync(join(beforeRoot, ".env.local"), envText, { mode: 0o600 });
+const apps = desktopApps(desktopRoom, app, outDir);
+let one: DesktopApp | null = null;
+const launch = async (version: Version, args: string[] = []) => (one = await apps.launch(args, {}, VERSIONS[version]));
+const quit = async () => { if (one) await one.quit().catch(() => one?.child.kill("SIGKILL")); one = null; await sleep(800); };
+
+const usable = async (app_: DesktopApp) => {
+  for (const until = Date.now() + 90_000; Date.now() < until; await sleep(25)) {
+    if (await app_.signedIn().catch(() => false) && await app_.page<boolean>(`Boolean(document.querySelector('[data-sidebar="sidebar"]'))`).catch(() => false)) return Date.now();
+  }
+  throw new Error("the dashboard never became usable");
+};
+
+type Approval = { id: string; kind?: string; chat?: { id: string; title: string } };
+const pending = () => app.call<Approval[]>("approvals:pending", { key: KEY });
+async function ask(text: string) {
+  const chat = await app.call<string>("dashboard:createChat", { key: KEY });
+  await app.call("dashboard:sendChat", { key: KEY, id: chat, text });
+  let approval: Approval | undefined;
+  await app.until(async () => Boolean(approval = (await pending()).find((row) => row.chat?.id === chat)), `an approval for ${text}`, 90);
+  return { chat, approval: approval! };
+}
+const decide = (approval: Approval) => app.call("approvals:decide", { key: KEY, id: approval.id, approved: true }).catch(() => false);
+const notesSince = (after: number, title: string) => desktopRoom.shown().slice(after).filter((note) => note.title === title);
+/** Input, through the X server, as a person moving the mouse: the computer is not idle. */
+const X_MOVE = `import ctypes, sys
+x11, xtest = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libXtst.so.6")
+x11.XOpenDisplay.restype = ctypes.c_void_p
+display = ctypes.c_void_p(x11.XOpenDisplay(None))
+xtest.XTestFakeMotionEvent(display, -1, int(sys.argv[1]), int(sys.argv[2]), 0); x11.XFlush(display); x11.XCloseDisplay(display)`;
+const moveMouse = (x: number, y: number) => spawnSync("python3", ["-I", "-c", X_MOVE, String(x), String(y)]);
+
+let failed: unknown = null;
+try {
+  app.start("server");
+  await app.until(() => fetch(`${BASE}/api/backend/http/health`).then((r) => r.ok, () => false), "the production server", 120);
+  app.start("runner");
+  await app.until(async () => (await app.computers()).some((c) => c.online && c.engines.some((e) => e.kind === "grok" && e.signedIn)), "the runner with the fake Grok", 120);
+  for (let start = 0; start < CHATS; start += 25) {
+    await Promise.all(Array.from({ length: Math.min(25, CHATS - start) }, () => app.call<string>("dashboard:createChat", { key: KEY })));
+  }
+
+  // What one change to any chat costs to read again: the whole list (before: the pet's page and the tray) or the newest page (after).
+  const size = async (path: string, args: object) => JSON.stringify(await app.call(path, { key: KEY, ...args })).length;
+  record("chatListBytesPerChange", {
+    chats: CHATS,
+    listChats_beforePetAndTray: await size("dashboard:listChats", {}),
+    listChatsPage30_afterPet: await size("dashboard:listChatsPage", { cursor: null, numItems: 30 }),
+    listChatsPage50_afterTray: await size("dashboard:listChatsPage", { cursor: null, numItems: 50 }),
+  });
+
+  // A first start of each, so both open on the window they will keep (desktop.json's title bar).
+  for (const version of ["after", "before"] as const) { await launch(version); await usable(one!); await quit(); }
+
+  // --- Cold start: spawn to the window showing, and to the dashboard usable ---------------------
+  const starts: Record<Version, Array<{ windowShownMs: number; usableMs: number; firstScreen: string }>> = { before: [], after: [] };
+  for (let i = 0; i < STARTS; i++) {
+    for (const version of ["before", "after"] as const) {
+      const spawned = Date.now();
+      const app_ = await launch(version);
+      let shown = 0;
+      let firstScreen = "";
+      for (const until = Date.now() + 60_000; Date.now() < until && !shown; await sleep(10)) {
+        const state = await app_.state().catch(() => null);
+        if (state?.visible) { shown = Date.now(); firstScreen = state.url.startsWith("file:") ? "app screen" : "dashboard"; }
+      }
+      const ready = await usable(app_);
+      starts[version].push({ windowShownMs: shown - spawned, usableMs: ready - spawned, firstScreen });
+      if (version === "after" && i === 0) {
+        // The skeleton the window opens on, held up long enough to photograph.
+        await app_.main(`d.showScreen("loading"); return true;`);
+        await sleep(400);
+        await app_.shot("cold-start-skeleton.png");
+      }
+      await quit();
+    }
+  }
+  const coldStart = Object.fromEntries((["before", "after"] as const).map((v) => [v, { runs: starts[v], medianWindowShownMs: median(starts[v].map((r) => r.windowShownMs)), medianUsableMs: median(starts[v].map((r) => r.usableMs)) }]));
+  record("coldStart", coldStart);
+  check("coldStart:windowShowsSooner", (coldStart.after as { medianWindowShownMs: number }).medianWindowShownMs < (coldStart.before as { medianWindowShownMs: number }).medianWindowShownMs, coldStart);
+  check("coldStart:opensOnSkeletonNotBlank", starts.after.every((r) => r.firstScreen === "app screen" || r.firstScreen === "dashboard"));
+
+  // --- Idle: the window closed to the tray (how it spends days), then open ----------------------
+  const idleResult: Record<string, unknown> = {};
+  for (const version of ["before", "after"] as const) {
+    const app_ = await launch(version);
+    await usable(app_);
+    await app_.close();
+    await sleep(15_000);
+    const tray = await idle(app_, IDLE_S);
+    await app_.click("Open Perry");
+    await usable(app_);
+    await sleep(15_000);
+    const open = await idle(app_, OPEN_IDLE_S);
+    idleResult[version] = { trayOnly: tray, windowOpen: open };
+    record("idle", idleResult);
+    await quit();
+  }
+  const trayOnly = (v: Version) => (idleResult[v] as { trayOnly: Awaited<ReturnType<typeof idle>> }).trayOnly;
+  check("idle:mainWakeupsDown", trayOnly("after").main.wakeupsPerMin < trayOnly("before").main.wakeupsPerMin / 2, { before: trayOnly("before").main, after: trayOnly("after").main });
+  check("idle:noFilePolling", !trayOnly("after").mainActiveResources.StatWatcher, trayOnly("after").mainActiveResources);
+  check("idle:noQuarterSecondTimer", !trayOnly("after").mainCallbacksPerMin["timer 250ms"] && !trayOnly("after").mainCallbacksPerMin["timer 3000ms"], trayOnly("after").mainCallbacksPerMin);
+
+  // --- Window state and the page it was on -------------------------------------------------------
+  const restored: Record<string, unknown> = {};
+  for (const version of ["before", "after"] as const) {
+    let app_ = await launch(version);
+    await usable(app_);
+    const wanted = { x: 140, y: 90, width: 1100, height: 720 };
+    await app_.main(`d.window().setBounds(${JSON.stringify(wanted)}); return true;`);
+    // To To-dos as the owner would: Ctrl+3 (after), or the page's own link (before has no such key).
+    if (version === "after") await app_.main(`d.window().webContents.sendInputEvent({ type: "keyDown", keyCode: "3", modifiers: ["control"] }); return true;`);
+    else await app_.page(`document.querySelector('a[href="/todos"]').click(), true`);
+    await app.until(async () => new URL((await app_.state())!.url).pathname === "/todos", "To-dos", 20);
+    await sleep(1200);
+    await quit();
+    app_ = await launch(version);
+    await usable(app_);
+    const state = (await app_.state())!;
+    restored[version] = { bounds: state.bounds, wanted, path: new URL(state.url).pathname };
+    if (version === "after") await app_.shot("restored-window.png");
+    await quit();
+  }
+  record("windowState", restored);
+  const after = restored.after as { bounds: { x: number; y: number; width: number; height: number }; wanted: typeof restored.after; path: string };
+  check("windowState:boundsRestored", JSON.stringify(after.bounds) === JSON.stringify((restored.after as { wanted: unknown }).wanted), after);
+  check("windowState:routeRestored", after.path === "/todos", after);
+
+  // --- Notifications -----------------------------------------------------------------------------
+  {
+    const app_ = await launch("after");
+    await usable(app_);
+    await app_.close();
+    // One approval, one notification, whatever else changes meanwhile.
+    let mark = desktopRoom.notes.length;
+    const command = await ask("RUN echo ux-desktop-one");
+    await app.until(() => notesSince(mark, "Perry needs your approval").length > 0, "the approval's notification", 45);
+    const busy = await app.call<string>("dashboard:createChat", { key: KEY });
+    await app.call("dashboard:renameChat", { key: KEY, id: busy, title: "Something else changing" }).catch(() => null);
+    await sleep(4000);
+    const commandNotes = notesSince(mark, "Perry needs your approval");
+    check("notifications:oneForOneApproval", commandNotes.length === 1, commandNotes);
+    check("notifications:noApproveButtonOnACommand", !(commandNotes[0]?.actions ?? []).some((a) => /approve/i.test(a)), commandNotes[0]?.actions);
+    await decide(command.approval);
+    await app.until(async () => !(await app.call<{ isRunning: boolean }>("dashboard:getChat", { key: KEY, id: command.chat })).isRunning, "the command's chat done", 60);
+
+    // An approval that says what it is has Approve; pressed twice, it is approved once, and ends on a quiet "Approved".
+    mark = desktopRoom.notes.length;
+    const tool = await ask("REMEMBER ux-desktop likes quiet notifications");
+    await app.until(() => notesSince(mark, "Perry needs your approval").length > 0, "the tool approval's notification", 45);
+    const toolNote = notesSince(mark, "Perry needs your approval")[0] as Note;
+    const actions = toolNote.actions ?? [];
+    const approveKey = actions[actions.findIndex((label, index) => index % 2 === 1 && /approve/i.test(label)) - 1];
+    check("notifications:approveButton", Boolean(approveKey), actions);
+    if (approveKey) {
+      desktopRoom.act(toolNote, approveKey);
+      desktopRoom.act(toolNote, approveKey);
+      await app.until(async () => !(await pending()).some((row) => row.id === tool.approval.id), "the approval settled from the notification", 30);
+      await sleep(2000);
+      const approved = notesSince(mark, "Approved");
+      check("notifications:approvedOnceFromTheNotification", approved.length === 1 && notesSince(mark, "Couldn't approve that").length === 0, approved);
+    }
+    await app.until(async () => !(await app.call<{ isRunning: boolean }>("dashboard:getChat", { key: KEY, id: tool.chat })).isRunning, "the tool chat done", 60);
+
+    // A finished reply, notified once.
+    mark = desktopRoom.notes.length;
+    const replyChat = await app.call<string>("dashboard:createChat", { key: KEY });
+    await app.call("dashboard:sendChat", { key: KEY, id: replyChat, text: `SAY ${JSON.stringify("All done here.")}` });
+    await app.until(() => notesSince(mark, "Perry replied").length > 0, "the reply's notification", 60);
+    await sleep(3000);
+    check("notifications:oneForOneReply", notesSince(mark, "Perry replied").length === 1, notesSince(mark, "Perry replied"));
+
+    // E48: the window focused and the computer in use counts as at the desk; focused but idle a minute does not.
+    await app_.click("Open Perry");
+    await usable(app_);
+    await app_.main(`d.window().focus(); return true;`);
+    moveMouse(500, 400);
+    const atDeskNow = await app_.main<boolean>(`return d.atDesk();`);
+    mark = desktopRoom.notes.length;
+    const watched = await ask("RUN echo ux-desktop-at-desk");
+    await sleep(5000);
+    check("e48:focusedAndActiveIsAtDesk", atDeskNow && notesSince(mark, "Perry needs your approval").length === 0, { atDeskNow });
+    await decide(watched.approval);
+    await app.until(async () => !(await app.call<{ isRunning: boolean }>("dashboard:getChat", { key: KEY, id: watched.chat })).isRunning, "that chat done", 60);
+    await app.until(async () => !(await app_.main<boolean>(`return d.atDesk();`)), "a minute without input", 100);
+    const focused = (await app_.state())?.focused;
+    mark = desktopRoom.notes.length;
+    const away = await ask("RUN echo ux-desktop-away");
+    await app.until(() => notesSince(mark, "Perry needs your approval").length > 0, "the notification while away", 45).then(() => true, () => false);
+    check("e48:focusedButIdleIsNotAtDesk", notesSince(mark, "Perry needs your approval").length === 1, { focused });
+    await decide(away.approval);
+
+    // The app's menu: the keys desktop apps have.
+    const menu = await app_.main<Array<{ label: string; items: Array<{ label?: string; accelerator?: string }> }>>(`return d.appMenu().map((m) => ({ label: m.label ?? m.role, items: Array.isArray(m.submenu) ? m.submenu.map((i) => ({ label: i.label ?? i.role, accelerator: i.accelerator })) : [] }));`);
+    const accelerators = menu.flatMap((m) => m.items.map((i) => i.accelerator)).filter(Boolean);
+    check("menu:standardShortcuts", ["CmdOrCtrl+,", "CmdOrCtrl+N", "CmdOrCtrl+W", "CmdOrCtrl+1", "CmdOrCtrl+6"].every((key) => accelerators.includes(key)), menu);
+    const tray = await app_.titles();
+    check("tray:mostUsedFirst", tray.indexOf("Open Perry") === 0 && tray.indexOf("New chat") < tray.indexOf("Talk to Perry") && tray.indexOf("Talk to Perry") < tray.indexOf("Quit Perry"), tray);
+
+    // --- Every screen the window can show instead of the dashboard ---
+    const screens: Array<[string, string, object]> = [
+      ["loading", "screen-loading.png", {}],
+      ["down", "screen-not-running.png", { canStart: true }],
+      ["down", "screen-not-running-cannot-start.png", { canStart: false, reason: "Perry didn't start.", details: "perry start\nerror: port 7377 is in use by another program" }],
+      ["down", "screen-unreachable.png", { mode: "paired", address: "https://perry-desk.example.ts.net" }],
+      ["starting", "screen-starting.png", {}],
+      ["updating", "screen-updating.png", {}],
+      ["other", "screen-wrong-perry.png", { mode: "paired", address: "http://192.168.1.20:7377" }],
+      ["pair", "screen-pair.png", { reason: "That pairing code is wrong. Check it and try again." }],
+    ];
+    const shown: Record<string, unknown> = {};
+    for (const [view, file, extra] of screens) {
+      await app_.main(`d.showScreen(${JSON.stringify(view)}, ${JSON.stringify(extra)}); return true;`);
+      await app.until(() => app_.page<boolean>(`document.readyState === "complete" && location.protocol === "file:"`), `the ${view} screen`, 15);
+      await sleep(300);
+      const seen = await app_.page<{ title: string; text: string; buttons: string[]; primary: string[] }>(`({ title: document.getElementById("title").textContent, text: document.getElementById("text").textContent,
+        buttons: [...document.querySelectorAll(".actions button")].filter((b) => !b.hidden).map((b) => b.textContent),
+        primary: [...document.querySelectorAll(".actions button.primary, #pairing button.primary")].filter((b) => !b.hidden && b.offsetParent).map((b) => b.textContent) })`);
+      shown[file] = seen;
+      await app_.shot(file);
+      if (view !== "loading") check(`screen:${file}:atMostOneMainButton`, seen.primary.length <= 1, seen);
+      check(`screen:${file}:noSystemWords`, !/\b(ECONN|ERR_|errno|stderr|stack|undefined|null|status \d{3}|\d{3} error)\b/i.test(`${seen.title} ${seen.text}`), seen);
+    }
+    record("screens", shown);
+    await quit();
+  }
+} catch (error) {
+  failed = error;
+  console.error(error);
+  if (one) await one.shot("failure.png").catch(() => null);
+} finally {
+  if (one) await one.quit().catch(() => one?.child.kill("SIGKILL"));
+  for (const child of apps.running) child.kill("SIGKILL");
+  rmSync(ENV_FILE, { force: true });
+  rmSync(beforeRoot, { recursive: true, force: true });
+  await app.finish().catch(() => {});
+  // finish() writes its own result.json (and deletes Perry's home); this run's is written over it.
+  record("appOutputTail", apps.output().split("\n").slice(-30).join("\n"));
+  record("passed", !failed && Object.values(checks).every(Boolean));
+}
+assert.ok(!failed && Object.values(checks).every(Boolean), "some checks failed: see result.json");
+process.exit(0);

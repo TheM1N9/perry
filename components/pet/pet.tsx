@@ -32,6 +32,7 @@ import { useNeedsYouCount } from "@/components/dashboard/needs-you-count";
 import { QuickAdd, StreakBadge, TodoRows } from "@/components/todos/todos";
 import { PetChat, keepPicture, type PetChatId, type Shot, type TakenShot } from "./chat";
 import { Empty } from "./empty";
+import { useRecentChats } from "./recent-chats";
 import { PetNeedsYou } from "./needs-you";
 import { PetTip } from "./tip";
 import { useVoice, type HotkeyState, type VoiceBridge } from "./voice";
@@ -279,7 +280,7 @@ function Pet() {
   const approvals = useQuery(api.approvals.pending, { key });
   const needs = useNeedsYouCount();
   const inbox = useQuery(api.dashboard.getInbox, { key });
-  const chats = useQuery(api.dashboard.listChats, { key });
+  const chats = useRecentChats(key);
   const setDone = useMutation(api.todos.setDone);
   const pushBack = useMutation(api.todos.pushBack);
   const presence = useMutation(api.todos.presence);
@@ -325,11 +326,13 @@ function Pet() {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("chat");
   const [selectedChatId, setChatIdState] = useState<PetChatId>(null);
-  // A saved selection can belong to a deleted chat or a previous install.
-  // Check the live list before any query (or the panel) receives that id.
-  const chatId = selectedChatId && chats?.some((chat) => chat.id === selectedChatId) ? selectedChatId : null;
+  // A saved selection can belong to a deleted chat or a previous install. getChat answers null for those (an id
+  // of another install too), and only a chat it found goes to the other queries and the panel. Not the chat
+  // list: his chat can be older than its newest page.
+  const petChat = useQuery(api.dashboard.getChat, selectedChatId ? { key, id: selectedChatId } : "skip");
+  // While it is asked, one in the list (just picked from the menu) is trusted, so the panel does not blink.
+  const chatId = selectedChatId && (petChat || (petChat === undefined && chats?.some((chat) => chat.id === selectedChatId))) ? selectedChatId : null;
   const [draft, setDraft] = useState("");
-  const petChat = useQuery(api.dashboard.getChat, chatId ? { key, id: chatId } : "skip");
   const petStream = useQuery(api.turnStreams.getChatStream, chatId ? { key, id: chatId } : "skip");
   // What he is doing, step by step: in his chat, and anywhere else (a job, a message on the phone).
   const activity = useQuery(api.dashboard.getActivity, chatId ? { key, id: chatId } : "skip");
@@ -412,8 +415,8 @@ function Pet() {
   }, [preferences]);
   useEffect(() => { setChatIdState(preferences.getItem(CHAT_STORAGE) as PetChatId); }, [preferences]);
   useEffect(() => {
-    if (selectedChatId && chats && !chatId) setChatId(null);
-  }, [selectedChatId, chats, chatId, setChatId]);
+    if (selectedChatId && petChat === null) setChatId(null);
+  }, [selectedChatId, petChat, setChatId]);
   const askToOpen = useMutation(api.pet.askToOpen);
   const claimOpen = useMutation(api.pet.claimOpen);
   /**

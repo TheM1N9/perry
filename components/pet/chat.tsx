@@ -24,6 +24,7 @@ import { StatusIndicator } from "@/components/dashboard/status-indicator";
 import { ChatAnnouncer } from "@/components/dashboard/chat-announcer";
 import { describe, holdProblem } from "@/convex/lib/shortcuts";
 import { Empty } from "./empty";
+import { useRecentChats } from "./recent-chats";
 import { PetTip } from "./tip";
 import { Listening, MicButton, type Voice } from "./voice";
 
@@ -90,7 +91,7 @@ export function PetChat({ chatId, onChatId, draft, onDraft, open, voice, hotkey,
   lookKeys?: string | null;
 }) {
   const key = useDashboardKey();
-  const chats = useQuery(api.dashboard.listChats, { key });
+  const chats = useRecentChats(key);
   const chat = useQuery(api.dashboard.getChat, chatId ? { key, id: chatId } : "skip");
   const stream = useQuery(api.turnStreams.getChatStream, chatId ? { key, id: chatId } : "skip");
   const streaming = useTypewriter(stream ?? "", chatId);

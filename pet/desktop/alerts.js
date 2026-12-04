@@ -61,19 +61,23 @@ export function alertTracker() {
       // A command's text can hold anything, so a notification only says there is one.
       body: clip(approval.kind === "command" ? `A command is waiting${approval.chat ? ` in ${approval.chat.title}` : ""}.` : approval.title),
       route: routes.approval(approval),
+      group: "approvals",
+      // Approved from the notification only when it says what is approved: a command's text is not in it, so
+      // that one opens Perry, where it can be read first.
+      approve: approval.kind === "command" ? undefined : approval.id,
     }));
     list("tasks", snapshot.inbox?.filter((item) => item.kind === "question"), (item) => ({
-      id: `task:${item.id}`, title: "A task needs your answer", body: clip(item.text || item.title), route: routes.task(item.id),
+      id: `task:${item.id}`, title: "A task needs your answer", body: clip(item.text || item.title), route: routes.task(item.id), group: "questions",
     }));
     list("questions", snapshot.chatQuestions, (question) => ({
-      id: `question:${question.id}`, title: "Perry has a question", body: clip(question.text || question.chat), route: routes.chat(question.chatId),
+      id: `question:${question.id}`, title: "Perry has a question", body: clip(question.text || question.chat), route: routes.chat(question.chatId), group: "questions",
     }));
     if (snapshot.chats) {
       const chats = new Map();
       for (const chat of snapshot.chats) {
         const before = known.chats?.get(chat.id);
         const id = `reply:${chat.id}`;
-        if (replied(before, chat)) fresh.push({ id, title: "Perry replied", body: clip(chat.title), route: routes.chat(chat.id) });
+        if (replied(before, chat)) fresh.push({ id, title: "Perry replied", body: clip(chat.title), route: routes.chat(chat.id), group: "replies", reply: chat.id });
         // Read somewhere, or running again: its notification is out of date.
         else if (before && ((before.unseen && !chat.unseen) || (chat.status === "running" && before.status !== "running"))) gone.push(id);
         chats.set(chat.id, { status: chat.status, lastMessageAt: chat.lastMessageAt, unseen: chat.unseen });
