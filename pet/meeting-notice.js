@@ -168,7 +168,7 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
   };
   const askCard = (now, event, detected) => {
     if (error) return { id: event ? eventKey(event) : `call:${callId}`, size: "open", icon: "perry", title: "Couldn't start notes", detail: error, event, menu: { kind: "ask", joinUrl: event?.joinUrl },
-      closable: true, primary: { name: "start", label: "Try again" } };
+      closable: true, primary: event?.joinUrl ? { name: "join", label: "Try again" } : { name: "start", label: "Try again" } };
     const where = event?.joinUrl ? host(event.joinUrl) : "";
     const minutes = event ? Math.round((event.startsAt - now) / 60_000) : 0;
     const when = !event ? "" : minutes > 0 ? `Starts in ${minutes} min` : minutes === 0 ? "Starting now" : `Started ${-minutes} min ago`;
@@ -214,9 +214,13 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
     }
     // The page draws a card's own countdown (Started by mistake?) from when it goes, or how long it had left.
     if (prompt?.timeoutAction === "keep" && expiry) prompt.countdown = expiry.at ? { at: expiry.at, total: MISTAKE_MS } : { left: expiry.left, total: MISTAKE_MS };
+    // Each new card is news to the pet, a second question or Notes ready too.
     const kind = showing();
-    if (kind !== reacted) { reacted = kind; react?.(kind); }
+    const seen = kind && `${kind}:${prompt?.id}`;
+    if (seen !== reacted) { reacted = seen; react?.(kind); }
     if (JSON.stringify(prompt) === previous) return;
+    // A card that goes while the pointer is on it never hears the pointer leave: the window lets clicks through again.
+    if (!prompt && window && !window.isDestroyed()) window.setIgnoreMouseEvents(true, { forward: true });
     if (window && prompt && !hadCard) position();
     if (prompt && !window) {
       window = new BrowserWindow({ width: WINDOW_WIDTH, height: WINDOW_HEIGHT, show: false, frame: false, transparent: true, resizable: false, movable: false,
@@ -414,8 +418,12 @@ export function recordingTrayIcon(path) {
   const icon = nativeImage.createFromPath(path);
   const marked = nativeImage.createEmpty();
   for (const scaleFactor of icon.getScaleFactors()) {
-    const { width, height } = icon.getSize(scaleFactor);
     const pixels = Buffer.from(icon.toBitmap({ scaleFactor }));
+    // The bitmap is in pixels; getSize answers in points on some versions. Take the one the bitmap's length agrees with.
+    const points = icon.getSize();
+    const { width, height } = [icon.getSize(scaleFactor), { width: Math.round(points.width * scaleFactor), height: Math.round(points.height * scaleFactor) }]
+      .find((size) => size.width * size.height * 4 === pixels.length) ?? {};
+    if (!width) continue;
     const radius = width * 0.22;
     const cut = radius + width * 0.09;
     const cx = width - radius - width * 0.02;

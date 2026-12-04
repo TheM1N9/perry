@@ -108,7 +108,7 @@ function MeetingRow({ meeting }: { meeting: MeetingSummary }) {
 }
 
 /** The call being recorded now, above everything: how long, and the two things to do with it. */
-function LiveMeeting({ meeting }: { meeting: MeetingSummary }) {
+function LiveMeeting({ meeting }: { meeting: MeetingSummary & { stopAsked?: true } }) {
   const { dashboardKey: key } = useSession();
   const stop = useMutation(api.meetings.stop);
   const listening = meeting.status === "listening";
@@ -119,7 +119,7 @@ function LiveMeeting({ meeting }: { meeting: MeetingSummary }) {
       <p className="text-xs text-muted-foreground">{listening ? "Recording" : statusOf.asked} · <span className="tabular-nums" ref={tickText((now) => clockOf(now - meeting.startedAt))} /></p>
     </div>
     <Button size="sm" variant="outline" render={<Link href={`/meetings/${meeting.id}`} />}>Open</Button>
-    {listening && <ActionButton size="sm" variant="destructive" action={() => stop({ key, id: meeting.id })}><SquareIcon className="fill-current" />Stop</ActionButton>}
+    {listening && <ActionButton size="sm" variant="destructive" disabled={meeting.stopAsked} action={() => stop({ key, id: meeting.id })}><SquareIcon className="fill-current" />{meeting.stopAsked ? "Stopping…" : "Stop"}</ActionButton>}
   </section>;
 }
 
@@ -219,9 +219,19 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
     void rename({ key, id: meeting.id, title: next }).catch((error) => { setTitle(meeting.title); toast.error(errorText(error)); });
   };
   const copyTranscript = async () => {
-    const segments = await convex.query(api.meetings.transcript, { key, id: meeting.id });
-    if (!segments.length) { toast.info("No speech transcribed yet."); return; }
-    await copyText(transcriptText(segments));
+    const text = convex.query(api.meetings.transcript, { key, id: meeting.id }).then((segments) => {
+      if (!segments.length) throw new Error("No speech transcribed yet.");
+      return transcriptText(segments);
+    });
+    // Safari lets a click copy only while it lasts: the write starts now, and the text follows when it arrives.
+    if (window.isSecureContext && typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((value) => new Blob([value], { type: "text/plain" })) })]);
+      } catch (error) {
+        await text; // The transcript's own problem, when it had one, says more than the clipboard's.
+        throw error;
+      }
+    } else await copyText(await text);
     toast.success("Transcript copied.");
   };
   const askPerry = async () => {

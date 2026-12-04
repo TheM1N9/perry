@@ -284,13 +284,14 @@ export const dismissUpcoming = mutation({
 
 export const list = query({
   args: { key: vKey },
-  handler: async (ctx, args): Promise<MeetingSummary[]> => {
+  handler: async (ctx, args): Promise<Array<MeetingSummary & { stopAsked?: true }>> => {
     assertDashboardKey(args.key);
     const rows = await ctx.db.query("meetings").withIndex("by_started").order("desc").take(200);
     return await Promise.all(rows.filter((row) => row.status !== "asked" || row.startedAt > Date.now() - ASK_WAIT_MS).map(async (row) => {
       const note = row.noteId ? await ctx.db.get(row.noteId) : null;
       const preview = note?.content.replace(/[#*_`>-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 140);
-      return { ...summaryOf(row), ...(preview ? { preview } : {}) };
+      // The live card's Stop says so once it was pressed anywhere.
+      return { ...summaryOf(row), ...(preview ? { preview } : {}), ...(row.stopAsked ? { stopAsked: true as const } : {}) };
     }));
   },
 });
