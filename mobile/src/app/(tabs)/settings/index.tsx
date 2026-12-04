@@ -3,6 +3,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { usePerry } from "~/perry/provider";
 import { unencrypted, UNENCRYPTED_WARNING } from "~/perry/server";
+import { PushSettings } from "~/push/cards";
 import { NotificationSettings } from "~/settings/notifications";
 import { PauseSettings } from "~/settings/pause";
 import { space } from "~/theme";
@@ -12,7 +13,7 @@ export { ScreenError as ErrorBoundary } from "~/ui";
 
 const STATUS = { connecting: "Connecting", online: "Connected", restarting: "Restarting", offline: "Can't connect", unauthorized: "Not allowed", outdated: "Update needed" };
 
-/** The server and the connection to it, pausing Perry, what this phone is notified of, and unpairing. */
+/** The server and the connection to it, pausing Perry, this phone's notifications, and unpairing. */
 export default function Settings() {
   const { session, connection, unpair } = usePerry();
   const [confirming, setConfirming] = useState(false);
@@ -29,6 +30,7 @@ export default function Settings() {
       </View>
       {unencrypted(url) ? <Notice message={UNENCRYPTED_WARNING} /> : null}
       <PauseSettings />
+      <PushSettings />
       <NotificationSettings />
       <View style={{ gap: space[2] }}>
         <Button variant="destructive" label={confirming ? "Tap again to unpair" : "Unpair this phone"} onPress={() => { if (confirming) void unpair(); else setConfirming(true); }} />

@@ -1,7 +1,8 @@
 /**
  * What this phone is told about (the `notify` settings Perry keeps for the
  * device), each a switch. `push:setPrefs` changes the ones named and answers
- * with all of them, so naming none reads them.
+ * with all of them, so naming none reads them. Whether previews show is with
+ * the push status above (push/cards.tsx).
  */
 import { useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
@@ -10,6 +11,7 @@ import { BackendError } from "@/client/backend";
 import { useConvex } from "@/client/react";
 import { errorText } from "@/lib/format";
 import { usePerry } from "~/perry/provider";
+import { usePush } from "~/push/push";
 import { space, TARGET, useColors } from "~/theme";
 import { Notice, Text } from "~/ui";
 
@@ -19,7 +21,6 @@ const SETTINGS = [
   { name: "replies", label: "Finished replies", detail: "A long reply finished in a chat you weren't looking at.", initial: true },
   { name: "todos", label: "To-do reminders", detail: "A to-do is due.", initial: true },
   { name: "meetings", label: "Meeting notes", detail: "Notes from a meeting are ready.", initial: true },
-  { name: "previews", label: "Show previews", detail: "Off: a notification only says that something happened.", initial: true },
   { name: "alsoChannels", label: "Telegram and WhatsApp too", detail: "Also send there, instead of to this phone alone.", initial: false },
 ] as const;
 
@@ -36,6 +37,7 @@ function reason(error: unknown): string {
 export function NotificationSettings() {
   const { session, connection } = usePerry();
   const client = useConvex();
+  const push = usePush();
   const { key } = session!.server;
   const colors = useColors();
   const online = connection.status === "online";
@@ -71,6 +73,9 @@ export function NotificationSettings() {
       })
       .finally(() => setSaving(null));
   };
+
+  // The push status above already says why this Perry or this key gets no push.
+  if (push.status.kind === "server") return null;
 
   return (
     <View style={{ gap: space[2] }}>
