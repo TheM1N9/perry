@@ -195,6 +195,8 @@ export type ChatSummary = {
   naming: boolean;
   /** The project it is in, whose folder the sidebar shows it in (projects.ts). */
   projectId?: Id<"projects">;
+  /** Perry's chat with someone else (contacts.ts), which the owner only reads; `group` when it is a group's. */
+  contact?: { group: boolean };
 };
 
 /** A reply after the owner last looked. A job's quiet NOTHING is not one; a chat never opened only counts for jobs. */
@@ -228,6 +230,8 @@ async function chatSummaries(ctx: QueryCtx, listed: Doc<"conversations">[]): Pro
   const jobs = new Map((await ctx.db.query("jobs").collect()).map((job) => [job._id, job]));
   const naming = await beingNamed(ctx);
   const tasks = new Map((await ctx.db.query("tasks").collect()).map((task) => [task._id, task]));
+  const groups = new Set<Id<"contacts">>();
+  for (const id of new Set(listed.flatMap((chat) => chat.contactId ? [chat.contactId] : []))) if ((await ctx.db.get(id))?.kind === "group") groups.add(id);
   return await Promise.all(listed.map(async (chat): Promise<ChatSummary> => {
     const running = await isBusy(ctx, chat);
     const latestRun = running || asking.has(chat._id) ? null : await ctx.db.query("runs")
@@ -256,6 +260,7 @@ async function chatSummaries(ctx: QueryCtx, listed: Doc<"conversations">[]): Pro
       unseen: isUnseen(chat, chat.jobId ? jobs.get(chat.jobId) : undefined),
       naming: naming.has(chat._id),
       ...(chat.projectId ? { projectId: chat.projectId } : {}),
+      ...(chat.contactId ? { contact: { group: groups.has(chat.contactId) } } : {}),
     };
   }));
 }
