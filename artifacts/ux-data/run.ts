@@ -233,7 +233,7 @@ try {
     const before = await rt.exclusive(() => db.query("petDevices").collect().then((rows) => rows.length));
     const pairing = client(PROXY, "");
     const answer = await pairing.mutation(api.devices.redeem, { code, name: "New iPhone", kind: "phone", requestId: "LOSE-3-pairing-request-id" } as never, { idempotent: true } as never)
-      .then((value) => value as { key?: string; error?: string }, (error: unknown) => ({ error: error instanceof Error ? `${error.name} ${error.message}` : String(error) }));
+      .then((value) => value as { key?: string; error?: string }, (error: unknown): { key?: string; error?: string } => ({ error: error instanceof Error ? `${error.name} ${error.message}` : String(error) }));
     const after = await rt.exclusive(() => db.query("petDevices").collect().then((rows) => rows.length));
     const works = answer.key ? (await fetch(`${BASE}/api/backend/call`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "devices:checkIn", args: { key: answer.key, appVersion: "1.0.0", platform: "ios" } }) })).status : 0;
     check("lost pairing answer: the retry gets a key that works, and one device is added", lost.has("LOSE-3") && works === 200 && after - before === 1, { error: answer.error, checkIn: works, added: after - before });
