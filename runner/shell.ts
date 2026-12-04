@@ -12,7 +12,7 @@ export function describeMachine(): { os: string; shell: string; open: string } {
     return { os: `Windows ${release()} (${arch()})`, shell: "PowerShell", open: "Start-Process" };
   }
   let shell = process.env.SHELL;
-  try { shell ||= userInfo().shell ?? undefined; } catch {}
+  try { shell ||= userInfo().shell ?? undefined; } catch { /* no passwd entry: fall back to /bin/sh */ }
   const shellName = basename(shell || "/bin/sh");
   if (process.platform === "darwin") {
     return { os: `macOS (Darwin ${release()}, ${arch()})`, shell: shellName, open: "open" };
@@ -20,7 +20,7 @@ export function describeMachine(): { os: string; shell: string; open: string } {
   let name = process.platform === "linux" ? "Linux" : process.platform;
   try {
     name = readFileSync("/etc/os-release", "utf8").match(/^PRETTY_NAME="?([^"\n]+)"?$/m)?.[1] ?? name;
-  } catch {}
+  } catch { /* no os-release: keep the platform name */ }
   // WSL is Linux with Windows next door: its apps open through explorer.exe.
   const wsl = /microsoft/i.test(release());
   return {

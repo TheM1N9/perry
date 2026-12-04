@@ -293,7 +293,7 @@ const vCondition = v.union(v.literal("change"), v.literal("contains"), v.literal
 /** What is wrong with a watch before it is saved, for the agent's tool and the Work page alike. Null when nothing is. */
 export function watchProblem(watch: { url: string; condition: Condition; value?: string }): string | null {
   let url: URL | null = null;
-  try { url = new URL(watch.url); } catch {}
+  try { url = new URL(watch.url); } catch { /* rejected just below */ }
   if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return "Give the page's full address, starting with https://.";
   if (watch.condition !== "change" && !watch.value?.trim()) {
     return watch.condition === "contains" ? "Say what text to look for." : "Say what price it should go below.";

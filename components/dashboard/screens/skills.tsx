@@ -50,7 +50,7 @@ function origin(skill: SkillView): string {
   try {
     const url = new URL(skill.source);
     if (url.protocol === "http:" || url.protocol === "https:") return `Imported from ${url.hostname}${url.hostname === "github.com" ? url.pathname.split("/").slice(0, 3).join("/") : ""}`;
-  } catch {}
+  } catch { /* not a URL: shown as written below */ }
   return `Imported from ${skill.source}`;
 }
 /** A SKILL.md to read: its frontmatter as the YAML it is, then the rest as Markdown. */

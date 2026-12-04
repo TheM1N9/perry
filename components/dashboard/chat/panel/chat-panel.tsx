@@ -273,7 +273,7 @@ function ResizeHandle({ width, min, max, onCommit }: { width: number; min: numbe
     drag.current = null;
     if (active.frame) window.cancelAnimationFrame(active.frame);
     window.removeEventListener("blur", active.onBlur);
-    try { if (active.target.hasPointerCapture(active.pointerId)) active.target.releasePointerCapture(active.pointerId); } catch {}
+    try { if (active.target.hasPointerCapture(active.pointerId)) active.target.releasePointerCapture(active.pointerId); } catch { /* capture was already lost */ }
     document.body.style.removeProperty("cursor");
     document.body.style.removeProperty("user-select");
     active.host.style.removeProperty("transition-property");

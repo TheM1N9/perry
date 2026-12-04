@@ -165,13 +165,13 @@ function useSeen(threads: BoardThread[] | undefined) {
   const [seen, setSeen] = useState<Seen | null>(null);
   useEffect(() => {
     let stored: Seen | null = null;
-    try { stored = JSON.parse(window.localStorage.getItem(SEEN) ?? "null") as Seen | null; } catch {}
+    try { stored = JSON.parse(window.localStorage.getItem(SEEN) ?? "null") as Seen | null; } catch { /* blocked storage or bad JSON: start fresh below */ }
     setSeen(stored && typeof stored.since === "number" && stored.at && typeof stored.at === "object" ? stored : { since: Date.now(), at: {} });
   }, []);
   // Storage can be full or blocked; the marks then last for this visit.
   useEffect(() => {
     if (!seen) return;
-    try { window.localStorage.setItem(SEEN, JSON.stringify(seen)); } catch {}
+    try { window.localStorage.setItem(SEEN, JSON.stringify(seen)); } catch { /* the marks last for this visit */ }
   }, [seen]);
   const ready = seen !== null;
   const ids = useMemo(() => new Set(threads?.map((thread) => thread.id)), [threads]);

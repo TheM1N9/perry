@@ -69,7 +69,7 @@ try{
       const file=path.join(ROOT,'stills',`${t.toFixed(3)}.png`);
       const signature=inputHash().update(JSON.stringify({PAGE,t,SUB,browser:await browser.version()})).digest('hex');
       const receipt=file+'.json';
-      let previous;try{previous=JSON.parse(fs.readFileSync(receipt,'utf8'));}catch{}
+      let previous;try{previous=JSON.parse(fs.readFileSync(receipt,'utf8'));}catch{/*no receipt yet: render it*/}
       if(fs.existsSync(file)&&previous?.signature===signature){console.log(`[SKIP] still ${t}`);continue;}
       const url=await page.evaluate((t,s)=>window.frameDataURL(t,s),t,SUB);
       const temporary=file+'.tmp';fs.writeFileSync(temporary,Buffer.from(url.split(',')[1],'base64'));fs.renameSync(temporary,file);
@@ -78,7 +78,7 @@ try{
   }else{
     const signature=inputHash().update(JSON.stringify({PAGE,FPS,DUR,SUB,audioOnly:!!flag('--audio'),browser:await browser.version()})).digest('hex');
     fs.mkdirSync(cache,{recursive:true});let manifest;
-    try{manifest=JSON.parse(fs.readFileSync(manifestFile,'utf8'));}catch{}
+    try{manifest=JSON.parse(fs.readFileSync(manifestFile,'utf8'));}catch{/*no manifest yet: render it*/}
     const stat=fs.existsSync(output)?fs.statSync(output):null;
     if(manifest?.signature===signature&&manifest.complete&&stat?.size===manifest.output?.size&&stat?.mtimeMs===manifest.output?.mtimeMs){console.log(`[SKIP] completed ${OUT}`);}
     else{

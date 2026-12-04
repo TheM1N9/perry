@@ -61,7 +61,7 @@ async function relay(line: string) {
       return;
     }
     let parsed: { jsonrpc?: string; error?: unknown } | null = null;
-    try { parsed = body ? JSON.parse(body) : null; } catch {}
+    try { parsed = body ? JSON.parse(body) : null; } catch { /* not JSON: answered as a failure below */ }
     if (parsed?.jsonrpc) write(parsed);
     else write(failure(message.id, -32000, typeof parsed?.error === "string" ? parsed.error : `Perry's tools answered ${response.status}.`));
   } catch (error) {
@@ -87,7 +87,7 @@ process.stdin.on("data", (chunk: Buffer) => {
       const line = Buffer.concat(parts, size).toString("utf8");
       if (line.trim()) {
         let id: Message["id"];
-        try { id = JSON.parse(line).id; } catch {}
+        try { id = JSON.parse(line).id; } catch { /* not JSON: the reply goes without an id */ }
         if (inFlight.size >= 8) write(failure(id, -32000, "Too many concurrent tool calls. Wait for a result."));
         else { const sent = relay(line).finally(() => inFlight.delete(sent)); inFlight.add(sent); }
       }
