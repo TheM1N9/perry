@@ -66,9 +66,10 @@ export function ConnectionBanner() {
     case "connecting":
       return <Notice tone="quiet" message="Connecting to Perry…" />;
     case "restarting":
-      return <Notice message="Perry is restarting…" />;
+      // What was last shown stays; sends wait for the connection (E15).
+      return <Notice message="Perry is restarting. It reconnects on its own."><Button variant="secondary" label="Try again" onPress={retry} /></Notice>;
     case "offline":
-      return <Notice message={connection.reason}><Button variant="secondary" label="Try again" onPress={retry} /></Notice>;
+      return <Notice message={connection.reason}>{connection.cause === "phone" ? null : <Button variant="secondary" label="Try again" onPress={retry} />}</Notice>;
     case "outdated":
       return <Notice message={connection.reason}><Button variant="secondary" label="Check again" onPress={retry} /></Notice>;
     case "unauthorized":

@@ -1,20 +1,28 @@
-/** Reaching a Perry server: its address, its version (GET /api/version, no key) and the fetch that carries the key. */
+/** Reaching a Perry server: its addresses, its version (GET /api/version, no key) and the fetch that carries the key. */
 import { fetch as expoFetch } from "expo/fetch";
+import { Platform } from "react-native";
 import type { BackendFetch } from "@/client/backend";
 
 /** The oldest and newest server API this app speaks (apiVersion from /api/version). */
 const MIN_API_VERSION = 1;
 const MAX_API_VERSION = 1;
-const PROBE_TIMEOUT_MS = 10_000;
+/** Each address gets this long to answer (E4). */
+const PROBE_TIMEOUT_MS = 3_000;
+/** The first request to a ts.net address can wait while Tailscale issues its certificate (E20). */
+const FIRST_HTTPS_PROBE_TIMEOUT_MS = 15_000;
+/** The change stream carries a comment every 15 s; this long without a byte means it has stalled. */
+const STREAM_STALL_MS = 40_000;
 
 export type ServerVersion = { apiVersion: number; perryVersion: string; commit: string; serverId: string; name: string };
 
 export type Probe =
   | { kind: "ok"; version: ServerVersion }
   /** The two sides speak different versions; retrying soon will not help. */
-  | { kind: "outdated"; reason: string }
+  | { kind: "outdated"; reason: string; update: "perry" | "app" }
   /** Something answers at the address, but Perry behind it is not ready (502, 503, 504, 429). */
   | { kind: "restarting"; reason: string; retryAfterMs?: number }
+  /** A sign-in page, a name that does not resolve: the network is in the way, not Perry. */
+  | { kind: "blocked"; reason: string }
   | { kind: "unreachable"; reason: string };
 
 /** An address as typed to an origin, or null. A ts.net name defaults to https, anything else to http. */
@@ -36,47 +44,157 @@ export function unencrypted(url: string): boolean {
 
 export const UNENCRYPTED_WARNING = "This address is not encrypted (http). Unless it is a Tailscale address, others on the network can read your key and messages.";
 
-export async function probeServer(url: string, signal?: AbortSignal): Promise<Probe> {
+const host = (url: string) => url.replace(/^[a-z]+:\/\//i, "").replace(/[:/].*$/, "").replace(/^\[|\]$/g, "");
+
+/** A ts.net name, or an address in Tailscale's 100.64.0.0/10 or fd7a:115c:a1e0::/48. */
+export function tailnet(url: string): boolean {
+  const name = host(url).toLowerCase();
+  if (name.endsWith(".ts.net") || name.startsWith("fd7a:115c:a1e0:")) return true;
+  const [a, b] = name.split(".").map(Number);
+  return a === 100 && b !== undefined && b >= 64 && b < 128 && /^\d+\.\d+\.\d+\.\d+$/.test(name);
+}
+
+/** 10/8, 172.16/12, 192.168/16, or a .local name. */
+function privateAddress(url: string): boolean {
+  const name = host(url).toLowerCase();
+  if (name.endsWith(".local")) return true;
+  const [a, b] = name.split(".").map(Number);
+  return /^\d+\.\d+\.\d+\.\d+$/.test(name) && (a === 10 || (a === 172 && b! >= 16 && b! < 32) || (a === 192 && b === 168));
+}
+
+const tsNet = (url: string) => /^https:\/\/[^/]+\.ts\.net(:|$)/i.test(url);
+
+const OUTDATED_PERRY = "Update Perry on your computer: this version does not work with the app. Run perry update there.";
+
+export async function probeServer(url: string, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<Probe> {
+  const { signal } = options;
+  const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
   const controller = new AbortController();
   const stop = () => controller.abort();
   let timedOut = false;
-  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, PROBE_TIMEOUT_MS);
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
   signal?.addEventListener("abort", stop);
   if (signal?.aborted) stop();
   try {
-    const response = await expoFetch(`${url}/api/version`, { signal: controller.signal, redirect: "error" });
-    if (response.status === 404) return { kind: "outdated", reason: "Update Perry on your computer: this version does not work with the app." };
+    // No key goes with this request, so a redirect can be looked at instead of refused: Perry never redirects it, a sign-in page does.
+    const response = await expoFetch(`${url}/api/version`, { signal: controller.signal, redirect: "manual", headers: { accept: "application/json" } });
+    if (response.status === 0 || (response.status >= 300 && response.status < 400)) {
+      return { kind: "blocked", reason: `This network sends ${host(url)} to a sign-in page. Sign in to the Wi-Fi, or switch networks.` };
+    }
+    if (response.status === 404) return { kind: "outdated", reason: OUTDATED_PERRY, update: "perry" };
     if (response.status === 429 || [502, 503, 504].includes(response.status)) {
       const seconds = Number(response.headers.get("retry-after"));
       return { kind: "restarting", reason: `Perry is not ready yet (${response.status}).`, ...(seconds > 0 ? { retryAfterMs: Math.min(seconds, 300) * 1000 } : {}) };
     }
     const version = await response.json().catch(() => null) as Partial<ServerVersion> | null;
     if (!response.ok || typeof version?.apiVersion !== "number" || typeof version.serverId !== "string") {
-      return { kind: "unreachable", reason: `${url} answered, but not as Perry. A sign-in page on this network may be in the way.` };
+      return { kind: "blocked", reason: `${host(url)} answered, but not as Perry. A sign-in page on this network may be in the way.` };
     }
-    if (version.apiVersion < MIN_API_VERSION) return { kind: "outdated", reason: "Update Perry on your computer: this version does not work with the app." };
-    if (version.apiVersion > MAX_API_VERSION) return { kind: "outdated", reason: "Update the app: Perry on your computer is newer than it understands." };
+    if (version.apiVersion < MIN_API_VERSION) return { kind: "outdated", reason: OUTDATED_PERRY, update: "perry" };
+    if (version.apiVersion > MAX_API_VERSION) return { kind: "outdated", reason: "Update the app: Perry on your computer is newer than it understands.", update: "app" };
     return { kind: "ok", version: { apiVersion: version.apiVersion, serverId: version.serverId, perryVersion: String(version.perryVersion ?? ""), commit: String(version.commit ?? ""), name: String(version.name ?? "") } };
   } catch (error) {
-    if (timedOut) return { kind: "unreachable", reason: `No answer from ${url} after ${PROBE_TIMEOUT_MS / 1000} seconds.` };
-    return { kind: "unreachable", reason: `Can't reach ${url}. ${error instanceof Error ? error.message : ""}`.trim() };
+    if (timedOut) return { kind: "unreachable", reason: `No answer from ${host(url)} after ${timeoutMs / 1000} seconds.` };
+    const message = error instanceof Error ? error.message : String(error);
+    // iOS, Android and browsers each word a name that does not resolve differently.
+    if (/hostname could not be found|unable to resolve host|unknownhost|name_not_resolved|getaddrinfo|enotfound|no address associated/i.test(message)) {
+      return { kind: "blocked", reason: `${host(url)} cannot be found (DNS). ${tailnet(url) ? "Is Tailscale on?" : "Check the address and the network."}` };
+    }
+    return { kind: "unreachable", reason: `Can't reach ${host(url)}.` };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", stop);
   }
 }
 
+export type AddressProbe =
+  | { kind: "ok"; url: string; version: ServerVersion }
+  | { kind: "outdated"; url: string; reason: string; update: "perry" | "app" }
+  /** Every address that answered is another Perry (E10). */
+  | { kind: "other"; url: string; reason: string }
+  | { kind: "restarting"; reason: string; retryAfterMs?: number }
+  | { kind: "blocked"; reason: string }
+  /** No address answered. `tailnet`: all of them were Tailscale addresses (E5). */
+  | { kind: "unreachable"; reason: string; tailnet: boolean };
+
+/**
+ * Tries each address in order and takes the first that answers as the
+ * expected server (any server when `serverId` is not known yet, as when an
+ * address is typed). Nothing but this keyless request goes to an address
+ * before it has answered with the right server id.
+ */
+export async function probeAddresses(urls: string[], options: { serverId?: string; signal?: AbortSignal; warm?: Set<string> } = {}): Promise<AddressProbe> {
+  const { serverId, signal, warm } = options;
+  const failures: { url: string; probe: Exclude<Probe, { kind: "ok" }> }[] = [];
+  let other: string | null = null;
+  for (const url of urls) {
+    if (signal?.aborted) break;
+    const probe = await probeServer(url, { signal, timeoutMs: tsNet(url) && !warm?.has(url) ? FIRST_HTTPS_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS });
+    if (probe.kind === "ok") {
+      if (serverId && probe.version.serverId !== serverId) { other ??= url; continue; }
+      warm?.add(url);
+      return { kind: "ok", url, version: probe.version };
+    }
+    if (probe.kind === "outdated") return { kind: "outdated", url, reason: probe.reason, update: probe.update };
+    failures.push({ url, probe });
+  }
+  const restarting = failures.find((failure) => failure.probe.kind === "restarting")?.probe as Extract<Probe, { kind: "restarting" }> | undefined;
+  if (restarting) return { kind: "restarting", reason: restarting.reason, retryAfterMs: restarting.retryAfterMs };
+  if (other) return { kind: "other", url: other, reason: `A different Perry answers at ${host(other)}. Pair again to use it.` };
+  const blocked = failures.find((failure) => failure.probe.kind === "blocked");
+  if (blocked) return { kind: "blocked", reason: blocked.probe.reason };
+  const allTailnet = urls.length > 0 && urls.every(tailnet);
+  // iOS asks once before the app may reach the local network; turned down, every LAN address fails like a dead one (E21).
+  const localNetwork = Platform.OS === "ios" && urls.some((url) => !tailnet(url) && privateAddress(url))
+    ? " If you turned off Local Network for Perry, turn it on in the iPhone's Settings → Perry." : "";
+  return {
+    kind: "unreachable",
+    tailnet: allTailnet,
+    reason: allTailnet ? "Can't reach Perry over Tailscale. Turn on Tailscale on this phone."
+      : (urls.length === 1 ? failures[0]?.probe.reason ?? `Can't reach ${host(urls[0]!)}.`
+        : "Can't reach Perry at any of its addresses. Check that your computer is on and Perry is running.") + localNetwork,
+  };
+}
+
 /**
  * What may leave the phone. Both stay shut until the server at the address has
  * shown it is the paired one. The change stream has its own, opened only by the
  * connection, so a stream a screen started never runs beside it.
+ * `streamRetryAfterMs` is the server's Retry-After when it last turned the stream away (E17, E18).
  */
-export type Gate = { calls: boolean; stream: boolean };
+export type Gate = { calls: boolean; stream: boolean; streamRetryAfterMs?: number };
+
+type Body = NonNullable<Awaited<ReturnType<BackendFetch>>["body"]>;
+
+/**
+ * The change stream's body, failing the read when no byte has come for
+ * STREAM_STALL_MS: a connection that died without closing (a dropped Wi-Fi,
+ * a sleeping proxy) otherwise looks like a quiet server forever.
+ */
+function watchedBody(body: Body): Body {
+  return {
+    getReader() {
+      const reader = body.getReader();
+      return {
+        read: () => new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            reject(new TypeError("Perry's live updates went silent."));
+            void reader.cancel().catch(() => {});
+          }, STREAM_STALL_MS);
+          reader.read().then(resolve, reject).finally(() => clearTimeout(timer));
+        }),
+        cancel: (reason?: unknown) => reader.cancel(reason),
+        releaseLock: () => reader.releaseLock(),
+        closed: reader.closed,
+      } as ReturnType<Body["getReader"]>;
+    },
+  } as Body;
+}
 
 /**
  * The fetch the backend client uses on a phone: expo/fetch, which can stream.
  * Nothing leaves through a shut gate, and redirects are refused so the key
- * cannot be passed on.
+ * cannot be passed on. A 401 means this phone's key no longer works (E6).
  */
 export function perryFetch(key: string, gate: Gate, onRefused: () => void): BackendFetch {
   return async (url, init) => {
@@ -97,6 +215,14 @@ export function perryFetch(key: string, gate: Gate, onRefused: () => void): Back
       // Thrown as a lost connection, so no screen shows an error while the app returns to pairing.
       throw new TypeError("Perry no longer accepts this key.");
     }
-    return response;
+    if (!events) return response;
+    if (!response.ok) {
+      const seconds = Number(response.headers.get("retry-after"));
+      gate.streamRetryAfterMs = seconds > 0 ? Math.min(seconds, 300) * 1000 : undefined;
+      return response;
+    }
+    gate.streamRetryAfterMs = undefined;
+    const body = response.body;
+    return { ok: response.ok, status: response.status, headers: response.headers, json: () => response.json(), body: body && watchedBody(body as Body) };
   };
 }
