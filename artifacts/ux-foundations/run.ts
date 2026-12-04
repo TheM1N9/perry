@@ -321,10 +321,10 @@ try {
 
   // -- Undo toast and Retry --------------------------------------------------------------------------------------
   const toastText = () => evaluate(`[...document.querySelectorAll("[data-sonner-toast]")].map((t) => t.innerText.replace(/\\s+/g, " ").trim())`);
-  // Timed in the page, from the press to the toast with Undo appearing, so polling and DevTools round trips don't count.
+  // Timed in the page, from the click (which runs the action) to the toast with Undo appearing, so polling and DevTools round trips don't count.
   await evaluate(`(() => {
     const timing = window.__undoTiming = { pressed: 0, shown: 0 };
-    document.querySelector("[data-gallery-part=undo-ok]").addEventListener("pointerdown", () => { timing.pressed = performance.now(); }, { once: true });
+    document.querySelector("[data-gallery-part=undo-ok]").addEventListener("click", () => { timing.pressed = performance.now(); }, { once: true, capture: true });
     const seen = new MutationObserver(() => {
       const shown = [...document.querySelectorAll("[data-sonner-toast]")].some((t) => t.textContent.includes("Archived “Trip plan”") && t.textContent.includes("Undo"));
       if (shown && timing.pressed) { timing.shown = performance.now(); seen.disconnect(); }
