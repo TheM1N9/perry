@@ -11,7 +11,10 @@ export function BoardSkeleton() {
     <div className="flex h-svh min-w-0 flex-1 flex-col" role="status" aria-label="Loading">
       {/* The Board's 3rem top bar with its title, its row of views, then the search row. */}
       <div className="shrink-0 border-b">
-        <div className="flex h-12 items-center px-4"><span className="text-sm font-medium">Board</span></div>
+        <div className="flex h-12 items-center gap-2 pl-[calc(0.75rem+var(--desktop-inset-left,0px))] pr-[calc(0.75rem+var(--desktop-inset-right,0px))]">
+          <span className="size-7 shrink-0" />{/* where the sidebar toggle goes */}
+          <span className="text-sm font-medium">Board</span>
+        </div>
         <div className="flex gap-2 px-4 pb-2 sm:px-6">{[0, 1, 2].map((index) => <Skeleton key={index} className="h-8 w-20" />)}</div>
       </div>
       <div className="shrink-0 border-b px-4 py-3 sm:px-6"><Skeleton className="h-9 w-full max-w-md" /></div>
