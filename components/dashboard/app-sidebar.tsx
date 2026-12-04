@@ -446,9 +446,10 @@ export function DeleteDialog({ chat, onClose }: { chat: { id: ChatSummary["id"];
 }
 
 /**
- * The desktop pet, from anywhere in the dashboard: on or off on the computer
- * Perry runs on, turned either way from his menu, which also leads to his
- * settings. While he is being set up, the step it is on.
+ * Perry's desktop app, from anywhere in the dashboard: open or not on the computer Perry runs on. Since one app
+ * holds the pet and the Notetaker (#468), it checks in with the pet hidden too, so this names the app: "On" means
+ * the app is open. Its menu turns the pet off (the app stays) or opens the app, and leads to the pet's settings.
+ * While it is being set up, the step it is on.
  */
 function DesktopPet() {
   const { dashboardKey } = useSession();
@@ -461,33 +462,33 @@ function DesktopPet() {
   const start = (which: typeof turnOn) => void which({ key: dashboardKey }).catch((cause) => toast.error(errorText(cause)));
   const working = pet?.setup?.state === "working";
   const failed = !working && pet?.setup?.state === "failed";
-  const state = pet === undefined ? "Checking…" : working ? (pet.setup?.step ?? (pet.setup?.action === "off" ? "Turning him off…" : "Getting him ready…"))
-    : pet.running ? "On your desktop" : failed ? "Couldn't start him" : "Not on your desktop";
+  const state = pet === undefined ? "Checking…" : working ? (pet.setup?.step ?? (pet.setup?.action === "off" ? "Turning the pet off…" : "Getting it ready…"))
+    : pet.running ? "Open on your desktop" : failed ? "Couldn't open it" : "Not open";
   return (
     <SidebarMenu>
       <SidebarMenuItem>
         <DropdownMenu>
-          <DropdownMenuTrigger render={<SidebarMenuButton className="data-popup-open:bg-sidebar-accent" tooltip={`Desktop pet · ${state}`} />}>
+          <DropdownMenuTrigger render={<SidebarMenuButton className="data-popup-open:bg-sidebar-accent" tooltip={`Desktop app · ${state}`} />}>
             <PlatypusArt head asleep={!pet?.running && !working} hat={Boolean(pet?.running) || working} className="size-4 shrink-0" />
-            <span className="truncate">Desktop pet</span>
+            <span className="truncate">Desktop app</span>
           </DropdownMenuTrigger>
           <DropdownMenuContent side={isMobile ? "top" : "right"} align="end" sideOffset={8} className="w-64">
             <DropdownMenuGroup>
               <DropdownMenuLabel className="font-normal">
                 <span className="block text-sm font-medium text-foreground">{state}</span>
                 {pet && <span className="block text-xs text-pretty text-muted-foreground">
-                  {failed ? pet.setup?.error?.split("\n")[0] : pet.running ? `On ${pet.host}` : `He'd appear on ${pet.host}`}
+                  {failed ? pet.setup?.error?.split("\n")[0] : pet.running ? `On ${pet.host}` : `It opens on ${pet.host}`}
                 </span>}
               </DropdownMenuLabel>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             {pet?.running
-              ? <DropdownMenuItem disabled={working} onClick={() => start(turnOff)}><PowerOffIcon />Turn him off</DropdownMenuItem>
-              : <DropdownMenuItem disabled={working || pet === undefined} onClick={() => start(turnOn)}><PowerIcon />{failed ? "Try again" : "Turn him on"}</DropdownMenuItem>}
+              ? <DropdownMenuItem disabled={working} onClick={() => start(turnOff)}><PowerOffIcon />Turn the pet off</DropdownMenuItem>
+              : <DropdownMenuItem disabled={working || pet === undefined} onClick={() => start(turnOn)}><PowerIcon />{failed ? "Try again" : "Open the desktop app"}</DropdownMenuItem>}
             <DropdownMenuItem onClick={() => router.push("/settings/desktop-pet")}><SettingsIcon />Pet settings</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        {/* In words, like a chat's label: what he is doing at a glance, the full sentence on hover and in his menu. */}
+        {/* In words, like a chat's label: what it is doing at a glance, the full sentence on hover and in its menu. */}
         {pet !== undefined && (
           <SidebarMenuBadge role="img" aria-label={state} data-pet-state={working ? "working" : pet.running ? "on" : failed ? "failed" : "off"}
             className={cn("gap-1 font-medium", pet.running && !working ? "text-success!" : failed ? "text-destructive!" : "text-muted-foreground!")}>
