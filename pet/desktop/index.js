@@ -63,6 +63,8 @@ export function createDesktop(host) {
   let signedIn = false;
   let loads = 0;
   let starting = null;
+  /** A pairing asked for and not answered yet: kept here, as the window it was asked in can close and open again. */
+  let pairing = false;
   let crashTimer = null;
   let retryTimer = null;
   let signInTimer = null;
@@ -88,6 +90,7 @@ export function createDesktop(host) {
     screenState = {
       view, mode: connection.mode, address: connection.base,
       canStart: connection.mode === "local" && Boolean(perryCommand({ repo, home })),
+      busy: view === "pair" && pairing,
       ...extra,
     };
     const window = win?.window();
@@ -214,6 +217,8 @@ export function createDesktop(host) {
 
   function onStatus(next) {
     status = next;
+    // His page, if it is up on a key for the Perry that was there, goes too.
+    if (next === "other") host.otherPerry();
     if (next === "connected" && screenState && ["down", "other"].includes(screenState.view) && win.window() && !onDashboard() && !starting) void load(wantedRoute);
     refreshMenu();
   }
@@ -232,8 +237,13 @@ export function createDesktop(host) {
     refreshMenu();
   }
 
-  /** Another key or server: everything starts over on it, the pet too. */
-  function use(next) {
+  /** Another key or server: everything starts over on it, the pet too. `reload` loads its page even if signed in. */
+  function use(next, { reload = false } = {}) {
+    // A `perry start` is for the Perry connected to when it was asked for: for another, it is given up.
+    if (starting && (next.mode !== "local" || next.base !== connection.base)) {
+      starting.abort();
+      starting = null;
+    }
     const route = currentRoute();
     const samePlace = next.mode === connection.mode && next.base === connection.base && onDashboard();
     connection = next;
@@ -241,7 +251,7 @@ export function createDesktop(host) {
     connect();
     host.connectionChanged();
     if (!win.window()) signedIn = false;
-    else if (samePlace) void signInAgain();
+    else if (samePlace && !reload) void signInAgain();
     else {
       signedIn = false;
       void load(route);
@@ -398,14 +408,17 @@ export function createDesktop(host) {
       if (connection.mode === "unpaired") showScreen("pair", { address });
     },
     "desktop:pair": async (address, code) => {
-      if (connection.mode !== "unpaired" || screenState?.busy) return;
-      showScreen("pair", { busy: true });
+      if (connection.mode !== "unpaired" || pairing) return;
+      pairing = true;
+      showScreen("pair");
       try {
         await pair(fetch, home, { address, code, appVersion: app.getVersion() });
       } catch (error) {
+        pairing = false;
         if (enabled) showScreen("pair", { error: error instanceof Error ? error.message : "Pairing failed." });
         return;
       }
+      pairing = false;
       if (!enabled) return;
       wantedRoute = "/";
       use(resolveConnection({ repo, home }));
@@ -435,6 +448,16 @@ export function createDesktop(host) {
       return;
     }
     enabled = true;
+    try {
+      await bringUp(hidden);
+    } catch (error) {
+      // Left half up, the next `perry desktop` would take it for running: taken down, so that one starts over.
+      dispose();
+      throw error;
+    }
+  }
+
+  async function bringUp(hidden) {
     connection = resolveConnection({ repo, home });
     atLogin = opensAtLogin();
     win = mainWindow({
@@ -490,7 +513,9 @@ export function createDesktop(host) {
     for (const channel of Object.keys(handlers)) ipcMain.removeHandler(channel);
     tray?.destroy();
     tray = null;
-    win.dispose();
+    hasTray = null;
+    menuShown = "";
+    win?.dispose();
     win = null;
   }
 
@@ -500,15 +525,17 @@ export function createDesktop(host) {
     open,
     refreshMenu,
     enabled: () => enabled,
+    /** Whether its window shows the Perry at this address. */
+    serves: (base) => enabled && connection.mode !== "unpaired" && originOf(base) === originOf(connection.base),
     /**
-     * `--reload`, after `perry update`: the page is loaded again, on the new build. With `newKey` (`perry pet reload`,
+     * `--reload`, after `perry update`: the page is loaded again, on the new build, a new key or not. With `newKey` (`perry pet reload`,
      * which Settings' Rotate key runs) it is left alone while its session works, whether this or the watch of
      * .env.local saw the key first.
      */
     reload: ({ newKey = false } = {}) => {
       if (!enabled) return;
       const next = resolveConnection({ repo, home });
-      if (changed(next)) use(next);
+      if (changed(next)) use(next, { reload: !newKey });
       else if (newKey) void signInAgain();
       else if (win.window()) void load(currentRoute());
     },

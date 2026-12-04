@@ -35,6 +35,11 @@ for (const name of ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BU
 Object.assign(process.env, { HOME: dirs.home, XDG_CONFIG_HOME: dirs.config, XDG_DATA_HOME: dirs.data, XDG_CACHE_HOME: dirs.cache, XDG_RUNTIME_DIR: dirs.run, XDG_SESSION_TYPE: "x11" });
 
 const helpers: ChildProcess[] = [];
+// However this ends, also when a helper or Perry does not start (before the try below): nothing of the room is left.
+process.on("exit", () => {
+  for (const child of helpers) child.kill("SIGKILL");
+  rmSync(room, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+});
 const firstLine = (child: ChildProcess, stream: NodeJS.ReadableStream, what: string) => new Promise<string>((done, fail) => {
   const timer = setTimeout(() => fail(new Error(`${what} did not start`)), 15_000);
   createInterface({ input: stream }).once("line", (line) => { clearTimeout(timer); done(line); });
@@ -379,6 +384,105 @@ try {
     assert.equal(JSON.parse(readFileSync(join(app.home, "desktop.json"), "utf8")).pet, false);
   });
 
+  await step("aTalkAskedForWhileThePetIsAwayIsHeard", async () => {
+    // What each window is told of talking, from the moment it is made; and each time a page starts listening.
+    await one.main(`globalThis.talk = { sent: [], ready: 0 };
+      globalThis.talk.spy = (_event, contents) => { const send = contents.send.bind(contents); contents.send = (channel, ...args) => { if (channel === "pet:voice") globalThis.talk.sent.push(args[0]); send(channel, ...args); }; };
+      globalThis.talk.count = () => { globalThis.talk.ready++; };
+      electron.app.on("web-contents-created", globalThis.talk.spy);
+      electron.ipcMain.on("pet:voice-ready", globalThis.talk.count);
+      return true;`);
+    const talk = () => one.main<{ sent: string[]; ready: number }>(`return { sent: globalThis.talk.sent, ready: globalThis.talk.ready };`);
+    const petOff = async () => {
+      await one.main(`d.menu().find((item) => item.label === "Desktop pet").click({ checked: false }); return true;`);
+      await app.until(() => one.main<boolean>(`return electron.BrowserWindow.getAllWindows().length === 0;`), "the pet gone", 15);
+    };
+    try {
+      // The pet is off: the hotkey brings him back, and is heard once his page is there.
+      await one.close();
+      await one.main(`globalThis.perryFakeKeys.shortcut(); return true;`);
+      await app.until(async () => (await talk()).sent.includes("start"), "the talk reaching his page", 45);
+      assert.equal((await talk()).sent.filter((type) => type === "start").length, 1);
+      await one.main(`globalThis.perryFakeKeys.escape(); return true;`);
+      await petOff();
+      // Sent home before his page is there: the talk is dropped, not kept for the next time.
+      await sleep(1_000);
+      const before = await talk();
+      await one.main(`globalThis.perryFakeKeys.shortcut(); await new Promise((done) => setTimeout(done, 300));
+        d.menu().find((item) => item.label === "Desktop pet").click({ checked: false }); return true;`);
+      await one.click("Desktop pet");
+      await app.until(async () => (await talk()).ready > before.ready, "his page again", 45);
+      await sleep(1_500);
+      assert.deepEqual((await talk()).sent, before.sent, "a dropped talk was started");
+      await petOff();
+      return before;
+    } finally {
+      await one.main(`electron.app.off("web-contents-created", globalThis.talk.spy); electron.ipcMain.off("pet:voice-ready", globalThis.talk.count); return true;`);
+    }
+  });
+
+  await step("thePetsLinksOpenOnItsOwnPerry", async () => {
+    // A pet paired (pet.json) with another Perry than the app's: its pages are not looked for in the app's window.
+    const file = join(app.home, "pet.json");
+    const before = readFileSync(file, "utf8");
+    await one.main(`d.window()?.close(); globalThis.opened = []; globalThis.openExternal = electron.shell.openExternal; electron.shell.openExternal = async (url) => { globalThis.opened.push(url); }; return true;`);
+    try {
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(before), server: "http://127.0.0.1:1", token: "pet_elsewhere" }));
+      assert.equal(await again(["--hidden"]), 0);
+      await one.click("Desktop pet");
+      await app.until(async () => (await one.titles()).includes("Pet"), "the pet's items", 15);
+      await one.main(`d.menu().find((item) => item.label === "Pet").submenu.find((item) => item.label === "Meeting notes").click(); return true;`);
+      assert.deepEqual(await one.main<string[]>(`return globalThis.opened;`), ["http://127.0.0.1:1/meetings"]);
+      assert.equal(await one.state(), null);
+    } finally {
+      await one.main(`electron.shell.openExternal = globalThis.openExternal; d.menu().find((item) => item.label === "Desktop pet").click({ checked: false }); return true;`);
+      writeFileSync(file, before);
+      await again(["--hidden"]);
+    }
+  });
+
+  await step("aDeletedChatsReplyNotificationComesDown", async () => {
+    await one.close();
+    await app.until(async () => (await one.state()) === null, "the window gone", 10);
+    const before = shown().length;
+    const { chat, approval } = await askToRun("echo deleted-chat");
+    await decide(approval);
+    const reply = await notification(before, "Perry replied");
+    await finished(chat);
+    await app.call("dashboard:deleteChat", { key: KEY, id: chat });
+    await app.until(() => notes_.some((n) => n.event === "closed" && n.id === reply.id), "the notification taken down", 30);
+  });
+
+  await step("aWindowThatCannotBeSavedStopsNothing", async () => {
+    await one.click("Open Perry");
+    await app.until(async () => Boolean((await one.state())?.visible), "open", 30);
+    // A folder where desktop.json is written first: every save fails.
+    const blocked = join(app.home, "desktop.json.next");
+    mkdirSync(blocked);
+    try {
+      await one.close();
+      await app.until(async () => (await one.state()) === null, "closed", 10);
+      await sleep(1_000);
+      assert.equal(one.child.exitCode, null, "the app stopped");
+      await one.click("Open Perry");
+      await app.until(async () => Boolean((await one.state())?.visible), "open again", 30);
+    } finally {
+      rmSync(blocked, { recursive: true });
+    }
+  });
+
+  await step("aDesktopAppThatFailsToStartCanBeStartedAgain", async () => {
+    const result = await one.main<{ failed: string; enabled: boolean }>(`const desktop = globalThis.perryDesktop; desktop.dispose();
+      const on = electron.screen.on; electron.screen.on = () => { throw new Error("synthetic start failure"); };
+      let failed = "";
+      try { await desktop.enable(); } catch (error) { failed = error.message; } finally { electron.screen.on = on; }
+      return { failed, enabled: desktop.enabled() };`);
+    assert.deepEqual(result, { failed: "synthetic start failure", enabled: false });
+    assert.equal(await again(), 0);
+    await app.until(() => one.signedIn(), "the window and the dashboard", 60);
+    await app.until(() => one.main<boolean>(`const now = globalThis.perryDesktop.inspect(); return Boolean(now.tray()) && now.status() === "connected";`), "the tray and live updates", 30);
+  });
+
   await step("openAtLoginIsWrittenAndRemoved", async () => {
     const autostart = join(dirs.config, "autostart");
     const entries = () => existsSync(autostart) ? readdirSync(autostart) : [];
@@ -394,7 +498,8 @@ try {
 
     // Inside an AppImage the running program is in a mount that goes when it quits: the file itself is written.
     // An APPIMAGE inherited from another program (its APPDIR is elsewhere) is not this app, and is left alone.
-    const appImage = join(room, "My Apps", "Perry.AppImage");
+    // A % is a field code in an Exec line, unless written twice.
+    const appImage = join(room, "My Apps", "100%ready", "Perry.AppImage");
     const entryAs = async (appDir: string) => {
       await one.main(`process.env.APPIMAGE = ${JSON.stringify(appImage)}; process.env.APPDIR = ${appDir}; return true;`);
       await one.click("Open at login");
@@ -406,9 +511,10 @@ try {
     };
     const program = await one.main<string>(`return process.execPath;`);
     const asAppImage = await entryAs(`process.execPath.slice(0, process.execPath.lastIndexOf("/"))`);
-    assert.ok(asAppImage.includes(`"${appImage}" `) && !asAppImage.includes(program), asAppImage);
+    const asWritten = appImage.replaceAll("%", "%%");
+    assert.ok(asAppImage.includes(`"${asWritten}" `) && !asAppImage.includes(program), asAppImage);
     const inherited = await entryAs(JSON.stringify("/tmp/.mount_another"));
-    assert.ok(inherited.includes(`"${program}" `) && !inherited.includes(appImage), inherited);
+    assert.ok(inherited.includes(`"${program}" `) && !inherited.includes(asWritten), inherited);
     await one.main(`delete process.env.APPIMAGE; delete process.env.APPDIR; return true;`);
     return [written.split("\n").find((line) => line.startsWith("Exec="))!, asAppImage]
       .map((line) => line.replaceAll(REPO, "<repo>").replaceAll(room, "<tmp>").replaceAll(app.home, "<perry-home>"));
@@ -455,14 +561,19 @@ try {
   });
 
   await step("aWindowSavedOffScreenComesBackOnScreen", async () => {
-    await one.quit();
-    const file = join(app.home, "desktop.json");
-    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), bounds: { x: 9000, y: 7000, width: 900, height: 640 }, maximized: false }));
-    desktop = one = await launch();
-    await app.until(async () => Boolean((await one.state())?.visible), "the window", 30);
-    const { bounds } = (await one.state())!;
-    assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= SCREEN.width && bounds.y + bounds.height <= SCREEN.height, JSON.stringify(bounds));
-    return bounds;
+    const seen = [];
+    // A screen that is gone; and one wider than this screen, which only overlaps it until it is shrunk to fit.
+    for (const saved of [{ x: 9000, y: 7000, width: 900, height: 640 }, { x: -(SCREEN.width + 100), y: 90, width: SCREEN.width + 300, height: 640 }]) {
+      await one.quit();
+      const file = join(app.home, "desktop.json");
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), bounds: saved, maximized: false }));
+      desktop = one = await launch();
+      await app.until(async () => Boolean((await one.state())?.visible), "the window", 30);
+      const { bounds } = (await one.state())!;
+      assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= SCREEN.width && bounds.y + bounds.height <= SCREEN.height, JSON.stringify(bounds));
+      seen.push(bounds);
+    }
+    return seen;
   });
 
   await step("aLoginStartOpensNoWindow", async () => {
@@ -488,20 +599,33 @@ try {
     await stopServer();
     // Standing in for the `perry` command setup writes: the real one would install a service on this computer.
     mkdirSync(join(app.home, "bin"), { recursive: true });
-    writeFileSync(join(app.home, "bin", "perry"), `#!/bin/sh\necho "$1" >> "$PERRY_HOME/start-asked"\nif [ -f "$PERRY_HOME/start-fails" ]; then echo "synthetic start failure" >&2; exit 1; fi\n`, { mode: 0o755 });
+    writeFileSync(join(app.home, "bin", "perry"), `#!/bin/sh\necho "$1" >> "$PERRY_HOME/start-asked"\nif [ -f "$PERRY_HOME/start-hangs" ]; then rm "$PERRY_HOME/start-hangs"; sleep 8; echo late > "$PERRY_HOME/start-finished"; echo "synthetic late failure" >&2; exit 1; fi\nif [ -f "$PERRY_HOME/start-fails" ]; then echo "synthetic start failure" >&2; exit 1; fi\n`, { mode: 0o755 });
     writeFileSync(join(app.home, "start-fails"), "");
-    desktop = one = await launch();
+    // The port from .env.local, so that a change there is a change of Perry.
+    desktop = one = await launch([], { PERRY_PORT: undefined });
     const text = () => one.page<string>(`document.body.innerText`);
     await app.until(async () => (await text()).includes("Perry isn't running") && one.page<boolean>(`!document.getElementById("start").hidden`), "the not-running screen", 60);
     await one.shot("not-running.png");
     await one.page(`document.getElementById("start").click(), true`);
     await app.until(async () => (await text()).includes("synthetic start failure"), "why it did not start", 60);
     rmSync(join(app.home, "start-fails"));
+    const asked = () => readFileSync(join(app.home, "start-asked"), "utf8").trim().split("\n");
+    // The connection changes while a start is running: it is given up, and says nothing afterwards.
+    writeFileSync(join(app.home, "start-hangs"), "");
     await one.page(`document.getElementById("start").click(), true`);
-    await app.until(() => readFileSync(join(app.home, "start-asked"), "utf8").trim().split("\n").length === 2, "perry start run again", 20);
+    await app.until(() => asked().length === 2, "perry start run again", 20);
+    writeFileSync(ENV_FILE, `# written by artifacts/desktop-app/run.ts, deleted when it ends\nDASHBOARD_KEY=${KEY}\nPERRY_PORT=1\n`, { mode: 0o600 });
+    await app.until(async () => (await text()).includes("Perry isn't running"), "the screen for the new address", 20);
+    await sleep(9_000);
+    assert.ok(!existsSync(join(app.home, "start-finished")), "the start was left running");
+    assert.ok(!(await text()).includes("synthetic late failure"), "the old start wrote on the screen");
+    writeEnv(KEY);
+    await app.until(async () => (await one.main<{ base: string }>(`return d.connection();`)).base === BASE && one.page<boolean>(`!document.getElementById("start").hidden`), "back on the first address", 30);
+    await one.page(`document.getElementById("start").click(), true`);
+    await app.until(() => asked().length === 3, "perry start run once more", 20);
     await startServer();
     await app.until(async () => one.signedIn(), "the dashboard once Perry is up", 90);
-    assert.deepEqual(readFileSync(join(app.home, "start-asked"), "utf8").trim().split("\n"), ["start", "start"]);
+    assert.deepEqual(asked(), ["start", "start", "start"]);
   });
 
   await step("aRotatedKeySignsInAgain", async () => {
@@ -549,6 +673,11 @@ try {
       // `perry update`'s reload still loads the page again, on the new build.
       await send(electron, ["--ozone-platform=x11", join(REPO, "pet"), "--reload"]);
       await app.until(async () => (await one.signedIn()) && one.page<boolean>(`window.notReloaded === undefined`), "an update's reload", 60);
+      // And when that reload is the first to see a new key (before the watch of .env.local does).
+      await one.page(`window.notReloaded = true`);
+      assert.equal(await one.page<number>(`fetch("/api/session/rotate", { method: "POST" }).then((r) => r.status)`), 200);
+      await one.main(`electron.app.emit("second-instance", {}, [], "", { argv: ["--reload"] }); return true;`);
+      await app.until(async () => (await one.signedIn()) && one.page<boolean>(`window.notReloaded === undefined`), "an update's reload with a new key", 60);
     } finally {
       // Back to the first key, also after a failure, as every later check uses it: this window's session
       // ends with the restart, and the app signs it in again.
@@ -617,6 +746,12 @@ try {
 
   // --- Another computer ---------------------------------------------------------------
 
+  await step("anAddressKeepsThePortItNames", async () => {
+    const { serverOrigin } = await import(join(REPO, "pet", "desktop", "server.js"));
+    const typed = ["perry-box", "perry-box:80", "http://perry-box", "perry-box:7000", "[::1]:80", "https://name.ts.net"];
+    assert.deepEqual(typed.map((address) => serverOrigin(address)), ["http://perry-box:7377", "http://perry-box", "http://perry-box", "http://perry-box:7000", "http://[::1]", "https://name.ts.net"]);
+  });
+
   await step("anotherComputerPairsByCode", async () => {
     await desktop?.quit().catch(() => {});
     desktop = null;
@@ -631,20 +766,40 @@ try {
     const streams = new Set<ServerResponse>();
     const drop = () => { for (const stream of streams) stream.destroy(); streams.clear(); };
     let upstream = Number(PORT);
+    /** Faults put in on purpose: pairing requests kept waiting, one call that fails, streams that end after their headers. */
+    let holding: Array<() => void> | null = null;
+    let failOnce = "";
+    let flapping = false;
     proxy = createServer((incoming, outgoing) => {
       const chunks: Buffer[] = [];
       incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
       incoming.on("end", () => {
         const raw = Buffer.concat(chunks);
         sent.push({ to: upstream, method: incoming.method!, path: incoming.url!, text: `${JSON.stringify(incoming.headers)}\n${raw.toString("utf8")}` });
-        const onward = forward({ host: "127.0.0.1", port: upstream, path: incoming.url, method: incoming.method, headers: incoming.headers }, (answer) => {
-          outgoing.writeHead(answer.statusCode ?? 502, answer.headers);
-          if (incoming.url?.startsWith("/api/backend/events")) streams.add(outgoing);
-          answer.pipe(outgoing);
-        });
-        onward.on("error", () => outgoing.destroy());
-        outgoing.on("close", () => { streams.delete(outgoing); onward.destroy(); });
-        onward.end(raw.length ? raw : undefined);
+        if (flapping && incoming.url?.startsWith("/api/backend/events")) {
+          outgoing.writeHead(200, { "content-type": "text/event-stream" });
+          outgoing.flushHeaders();
+          setTimeout(() => outgoing.destroy(), 100);
+          return;
+        }
+        if (failOnce && incoming.url === "/api/backend/call" && raw.includes(`"${failOnce}"`)) {
+          failOnce = "";
+          outgoing.writeHead(500, { "content-type": "application/json" });
+          outgoing.end(JSON.stringify({ error: "a synthetic failure" }));
+          return;
+        }
+        const pass = () => {
+          const onward = forward({ host: "127.0.0.1", port: upstream, path: incoming.url, method: incoming.method, headers: incoming.headers }, (answer) => {
+            outgoing.writeHead(answer.statusCode ?? 502, answer.headers);
+            if (incoming.url?.startsWith("/api/backend/events")) streams.add(outgoing);
+            answer.pipe(outgoing);
+          });
+          onward.on("error", () => outgoing.destroy());
+          outgoing.on("close", () => { streams.delete(outgoing); onward.destroy(); });
+          onward.end(raw.length ? raw : undefined);
+        };
+        if (holding && raw.includes('"devices:redeem"')) holding.push(pass);
+        else pass();
       });
     });
     await new Promise<void>((done) => proxy!.listen(0, "127.0.0.1", done));
@@ -672,8 +827,21 @@ try {
 
     await app.until(async () => (await text()).includes("Pair with your Perry"), "the pairing screen", 60);
     const code = await newCode();
+    // Closed and opened again while a pairing is being asked for: still busy, and a second one is not sent.
+    const held: Array<() => void> = [];
+    holding = held;
     await submit("WRNG-CODE");
-    await app.until(async () => (await text()).includes("That pairing code is wrong"), "why it did not pair", 30);
+    await app.until(() => held.length === 1, "the pairing request", 10);
+    await one.close();
+    await app.until(async () => (await one.state()) === null, "closed", 10);
+    await one.click("Open Perry");
+    await app.until(() => one.page<boolean>(`document.getElementById("pair").disabled`), "the screen still busy", 10);
+    await submit(code);
+    await sleep(1_000);
+    assert.equal(held.length, 1, "a second pairing was sent");
+    holding = null;
+    held[0]();
+    await app.until(async () => (await text()).includes("That pairing code is wrong") && one.page<boolean>(`!document.getElementById("pair").disabled`), "why it did not pair", 30);
     await one.shot("pairing.png");
     await submit(code);
     await app.until(async () => one.signedIn(remote), "the dashboard on the paired computer", 90);
@@ -694,10 +862,27 @@ try {
 
     // Live updates and a call, both with the device key.
     await app.until(async () => one.main<boolean>(`return d.status() === "connected";`), "live updates", 30);
+    await app.until(() => sent.some((row) => row.text.includes('"devices:checkIn"')), "a check-in", 15);
+    // The window's own reads are left out of what follows. The read of the pause fails once, the stream still up: asked again.
+    await one.close();
+    await app.until(async () => (await one.state()) === null, "closed", 10);
+    await sleep(2_000);
+    failOnce = "pause:status";
     await app.call("pause:set", { key: KEY, paused: true, from: "web" });
-    await app.until(async () => (await one.titles()).includes("Resume Perry"), "a pause made elsewhere", 30);
+    await app.until(async () => (await one.titles()).includes("Resume Perry"), "a pause made elsewhere, read at the second try", 20);
+    assert.equal(failOnce, "", "no read failed");
     await one.click("Resume Perry");
     await app.until(async () => !(await paused()), "resumed from the laptop", 15);
+
+    // A stream that ends right after its headers is waited on longer each time, not asked again every second.
+    const flappedFrom = sent.length;
+    flapping = true;
+    drop();
+    await sleep(12_000);
+    flapping = false;
+    const attempts = sent.slice(flappedFrom).filter((row) => row.path.startsWith("/api/backend/events")).length;
+    assert.ok(attempts >= 2 && attempts <= 5, `${attempts} streams in 12 seconds`);
+    await app.until(async () => one.main<boolean>(`return d.status() === "connected";`), "connected again", 60);
 
     // Another Perry at the same address: it is asked who it is, and sent neither the key nor the session.
     await one.close();
@@ -713,6 +898,25 @@ try {
     const asked = [...new Set(toOther.map((row) => row.path))].sort();
     assert.deepEqual(asked, ["/api/backend/http/health", "/api/version"]);
     assert.ok(!toOther.some((row) => row.text.includes(deviceKey) || row.text.includes("perry_session=")), "a key or session sent to the other Perry");
+
+    // The desktop pet is on the device key too: not loaded from the other Perry, loaded from its own, and taken
+    // down when the other one answers again.
+    const petPages = () => one.main<string[]>(`return electron.BrowserWindow.getAllWindows().map((w) => w.webContents.getURL().split("#")[0]).filter((url) => url.endsWith("/pet"));`);
+    const petFrom = sent.length;
+    await one.click("Desktop pet");
+    await sleep(8_000);
+    assert.deepEqual(await petPages(), []);
+    assert.ok(!sent.slice(petFrom).some((row) => row.path.startsWith("/pet") || row.text.includes(deviceKey)), "the pet asked the other Perry for its page, or sent it the key");
+    upstream = Number(PORT);
+    await app.until(async () => (await petPages()).includes(`${remote}/pet`), "the pet from its own Perry", 60);
+    await app.until(async () => one.main<boolean>(`return d.status() === "connected";`), "live updates from it", 60);
+    upstream = otherPort;
+    drop();
+    await app.until(async () => (await petPages()).length === 0, "the pet taken down", 60);
+    await one.main(`d.menu().find((item) => item.label === "Desktop pet").click({ checked: false }); d.window()?.close(); return true;`);
+    await app.until(async () => (await one.state()) === null, "closed", 10);
+    await one.click("Open Perry");
+    await app.until(async () => (await text()).includes("A different Perry answers here"), "the screen saying so again", 30);
 
     // "Pair again" on its own Perry: the same install replaces its old row.
     await one.page(`document.getElementById("pair-again").click(), true`);

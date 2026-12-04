@@ -79,7 +79,31 @@ sessions; a pass-through on the laptop's address only records what is sent)
 32. A different Perry at the same address is sent the key or the session.
 33. A removed device keeps its key instead of going back to pairing.
 
-Not checked here: how a real tray draws and is clicked (Xvfb has none), the
+Raised in review (CodeRabbit on #421)
+34. A deleted chat's reply notification stays up.
+35. Closing and reopening the pairing screen lets a second pairing be sent.
+36. A start that failed half way leaves the app counted as on, so the next
+    `perry desktop` does nothing.
+37. A `perry start` still running when the connection changes writes over the
+    new one's screen.
+38. `perry update`'s reload keeps the old build when it is the first to see a
+    new key.
+39. One failed read, the stream still up, is never asked again; a stream that
+    ends right after its headers is asked again every second.
+40. A `%` in the program's path breaks the Linux login entry.
+41. `perry-box:80` is turned into Perry's own port.
+42. A saved window wider than the screen comes back off it; a save that fails
+    stops the app.
+43. The pet on a device key loads from, or stays up on, another Perry at that
+    address.
+44. The pet's links open in the app's window when the app is on another Perry.
+45. The hotkey that brings the pet back is not heard, or one he was sent home
+    from starts the microphone later.
+
+Not checked here: the paired app's five-minute check-in (only the one on
+connecting), letting go of the hotkey before the pet's page is there, the 15
+seconds after which a waiting talk is dropped, a device-key pet's meeting
+calls to another Perry, how a real tray draws and is clicked (Xvfb has none), the
 macOS notification permission prompt, Windows toasts and their app id, opening
 at an actual login, macOS and Windows login items, a built installer or
 AppImage, and pairing across a real network.
