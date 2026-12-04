@@ -34,10 +34,13 @@ owner.
   export and passes `/api/*` on to Perry, so the address in the QR code is the
   app's own origin, as a browser needs. It answers only this computer. Chrome is
   told to treat that http address as secure, for the microphone.
-- **The web view.** The Dashboard tab is a native web view, so its address (the
-  dashboard with the device key in the fragment, `mobile/src/dashboard/page.ts`)
-  is loaded in the same Chrome, from a second, pass-through address. The paired
-  desktop app uses that address too.
+- **The web view.** On a phone the Dashboard tab is a native web view. The web
+  build has none and the dashboard refuses frames, so its tab
+  (`mobile/src/dashboard/view.web.tsx`) has a button that opens the dashboard in
+  a new tab. The check records the address that button opens (the dashboard with
+  the device key in the fragment, `mobile/src/dashboard/page.ts`, as the native
+  view loads it) and loads it in the same Chrome, from a second, pass-through
+  address. The paired desktop app uses that address too.
 - **Push.** `PERRY_EXPO_PUSH_URL` points Perry at a stand-in for Expo's push
   service, which records each message. The app's web stand-in for the phone's
   notifications (`mobile/src/push/device.web.ts`, `window.__perryPhone`) gives a
@@ -56,7 +59,9 @@ owner.
 4. `attachAPhoto`: through `generateUploadUrl` and `dashboard:attachStorage` (C8).
 5. `voiceNoteTranscribed`: hold the mic, "Transcribing…", the transcript in
    the message and in the turn (C9).
-6. `dashboardTabSignedInAsThePhone`: the key traded for a device session (C4),
+6. `dashboardTabSignedInAsThePhone`: the web build's tab opens the dashboard
+   in a new tab, at the phone's sign-in address and never with the owner key;
+   the key traded for a device session (C4),
    the fragment scrubbed, a denied function answering "Not available on this
    device" (E12), the owner moving in the phone's dashboard not counting as at
    the desk (E48), and a dashboard read whose answer is dropped right after its
@@ -68,14 +73,15 @@ owner.
    never the command (E47).
 9. `approveFromTheNotification`: the Approve button resolves it, the reply
    goes on, the notification is dismissed (E46); pressed again it says it was
-   already answered (E45).
+   already answered on your phone (E45), and Perry records it as the phone's.
 10. `notificationSwitchSavedWithSetPrefs`, `pauseAndResume`.
 11. `desktopLocalOwnerMode`: signed in with the owner key from `.env.local`;
     the tray's Needs you count and a notification follow an approval; the click
     opens its chat.
 12. `desktopPairedAsADesktopDevice`: no `.env.local`, so it pairs by code as a
     desktop; Perry lists a phone and a desktop; its tray and notifications work
-    on the device key.
+    on the device key; an approval answered in its chat is recorded as the
+    desktop's, and Settings → Access & approvals says who answered each.
 13. `revokeThePhone`: `devices:remove`, as Settings → Devices does. The app is
     back at pairing saying why; its key, its dashboard session and its event
     stream are refused, its push tokens deleted (E6, E72, E77); the paired

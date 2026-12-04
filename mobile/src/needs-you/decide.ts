@@ -15,14 +15,17 @@ export type Outcome = {
   about?: string;
 };
 
-const WHERE: Record<string, string> = { terminal: " in the terminal", dashboard: " in the dashboard or an app", telegram: " on Telegram", whatsapp: " on WhatsApp" };
+const WHERE: Record<string, string> = {
+  terminal: " in the terminal", dashboard: " from the dashboard", phone: " on your phone", desktop: " in the desktop app",
+  telegram: " on Telegram", whatsapp: " on WhatsApp",
+};
 
 /** What happened to an approval that is not waiting any more, and who answered it (E45, E46). */
 export function describeSettled(row: DecidedApproval | undefined): string {
   if (!row) return "That approval was answered or has expired.";
   const where = WHERE[row.decidedBy ?? ""] ?? "";
-  if (row.status === "approved") return `Already answered: approved${where}.`;
-  if (row.status === "declined") return `Already answered: declined${where}.`;
+  if (row.status === "approved") return `Already answered${where}: approved.`;
+  if (row.status === "declined") return `Already answered${where}: declined.`;
   if (row.status === "expired") return "That approval expired: nobody answered in time, so it was declined.";
   if (row.status === "auto") return "Already allowed: it no longer needed your answer.";
   return "That approval is no longer waiting.";

@@ -119,8 +119,11 @@ export function ApprovalRules() {
 
 const BY: Record<string, string> = {
   terminal: "You, in the terminal",
-  dashboard: "You, here",
+  dashboard: "You, from the dashboard",
+  phone: "You, on your phone",
+  desktop: "You, in the desktop app",
   telegram: "You, on Telegram",
+  whatsapp: "You, on WhatsApp",
   timeout: "Nobody answered in time",
   rule: "A saved rule",
   reviewer: "The reviewer",
