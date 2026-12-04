@@ -65,6 +65,8 @@ Let other devices reach Perry, on an up-to-date install
 11. Turned on, the dashboard doesn't listen on the network (`0.0.0.0`), or Settings says it does before it does;
     turned off, it still answers on the network.
 12. The switch restarts the supervisor or the runner, rather than the dashboard alone.
+    (Found by this check: after a full restart with PERRY_HOST in `.env.local`, which Bun loads into the
+    supervisor's environment, the switch was refused as "set in the environment that starts Perry".)
 13. Stopped, Perry leaves its lock or a status that isn't "stopped".
 
 Not checked here: launchd, systemd and the Windows launcher themselves (the

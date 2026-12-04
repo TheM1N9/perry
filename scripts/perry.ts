@@ -147,6 +147,9 @@ export function readEnvFile(): Record<string, string> {
  * desktop pet or synced Perry, reach it over the local network or Tailscale,
  * each with its own key. `perry setup` asks once which it should be.
  */
+// Bun puts .env.local into process.env as it starts. PERRY_HOST from there is the file's, which Settings → Devices
+// changes while this runs (hostNow reads it again), not one the environment that starts Perry sets (PERRY_HOST_SOURCE).
+if (process.env.PERRY_HOST !== undefined && process.env.PERRY_HOST.trim() === readEnvFile().PERRY_HOST?.trim()) delete process.env.PERRY_HOST;
 export const HOST = hostNow();
 /** Where the dashboard should listen now: Settings → Devices can change .env.local while `perry run` runs. */
 function hostNow(): string { return process.env.PERRY_HOST?.trim() || readEnvFile().PERRY_HOST?.trim() || "127.0.0.1"; }

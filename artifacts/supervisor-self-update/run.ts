@@ -124,8 +124,10 @@ const result = () => { try { return JSON.parse(readFileSync(join(app.home, "upda
 async function updateTo(sha: string) {
   await call("updates:check", { key: KEY });
   await until(async () => (await updates()).latest?.sha === sha, `the dashboard seeing ${sha.slice(0, 7)}`, 60);
-  await call("updates:download", { key: KEY });
-  await until(async () => (await updates()).downloaded?.sha === sha, "the update downloaded", 60);
+  const fetched = await call("updates:download", { key: KEY });
+  let view: UpdateView | null = null;
+  await until(async () => (view = await updates()).downloaded?.sha === sha, "the update downloaded", 60)
+    .catch((error) => { throw new Error(`${error.message}: download answered ${JSON.stringify(fetched)}; updates:status ${JSON.stringify(view)}; git status ${JSON.stringify(git(checkout, "status", "--porcelain"))}`); });
   return await call<{ waitingFor?: string }>("updates:update", { key: KEY, expectedSha: sha });
 }
 const updated = (sha: string) => until(() => { const done = result(); if (done && !done.ok) throw new Error(`the update failed: ${done.error}`); return done?.to === sha; }, `the update to ${sha.slice(0, 7)}`, 900);
