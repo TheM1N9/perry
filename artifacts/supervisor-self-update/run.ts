@@ -25,6 +25,9 @@ if (git(REPO, "status", "--porcelain", "--untracked-files=no")) throw new Error(
 if (OLD === NEW) throw new Error("HEAD is origin/main: nothing older to update from.");
 /** The desktop app's part, on a display of its own (Linux, Xvfb, pet/node_modules). Elsewhere the check plays its part. */
 const DESKTOP = process.platform === "linux" && process.env.PERRY_E2E_DESKTOP !== "0" && existsSync(join(REPO, "pet", "node_modules", "electron"));
+/** The owner's pnpm store, found before HOME moves into the room: installs here and the supervisor's own link from it, as they would at home. */
+const STORE = spawnSync("pnpm", ["store", "path"], { cwd: REPO, encoding: "utf8" }).stdout.trim();
+if (!STORE) throw new Error("pnpm store path: nothing");
 const room = DESKTOP ? await (await import("../desktop-app/room")).openRoom() : null;
 const lan = Object.values(networkInterfaces()).flat().find((a) => a && !a.internal && a.family === "IPv4")?.address;
 if (!lan) throw new Error("No network address besides loopback, so there is nothing to let other devices in on.");
@@ -51,7 +54,7 @@ writeFileSync(join(acp, "grok-signed-in"), "yes");
 const PATH = `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`;
 const runIn = (cwd: string, argv: string[], timeout = 900_000) => {
   // No NODE_ENV, as the login service has none (scripts/service.ts): with it pnpm installs another tree.
-  const env = { ...process.env };
+  const env: NodeJS.ProcessEnv = { ...process.env, npm_config_store_dir: STORE };
   delete env.NODE_ENV;
   const ran = spawnSync(argv[0], argv.slice(1), { cwd, encoding: "utf8", timeout, maxBuffer: 256 * 1024 * 1024, env });
   if (ran.status !== 0) throw new Error(`${argv.join(" ")}: ${ran.stdout.slice(-3000)}${ran.stderr.slice(-3000)}`);
@@ -73,7 +76,7 @@ writeFileSync(join(checkout, ".env.local"), `DASHBOARD_KEY=${KEY}\nPERRY_PORT=${
 const supervisorEnv: Record<string, string> = {
   PATH, HOME: home, PERRY_HOME: app.home, PERRY_PORT: String(PORT), PERRY_ENGINE: "grok", PERRY_WAKE_DISABLED: "1",
   CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude"), FAKE_ACP_HOME: acp, PERRY_GROK_COMMAND: `${process.execPath} ${FAKE_AGENT} --profile grok`,
-  PERRY_NPM_REGISTRY: "http://127.0.0.1:9", NO_COLOR: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "",
+  PERRY_NPM_REGISTRY: "http://127.0.0.1:9", NO_COLOR: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "", npm_config_store_dir: STORE,
 };
 const exports = Object.entries(supervisorEnv).map(([name, value]) => `${name}='${value.replace(/'/g, "'\\''")}'; export ${name}`).join("\n");
 const supervisorLog = join(app.home, "supervisor.log");
