@@ -81,6 +81,7 @@ import type * as lib_steps from "../lib/steps.js";
 import type * as lib_sync from "../lib/sync.js";
 import type * as lib_telegram from "../lib/telegram.js";
 import type * as lib_telegramFormat from "../lib/telegramFormat.js";
+import type * as lib_told from "../lib/told.js";
 import type * as lib_truncate from "../lib/truncate.js";
 import type * as lib_turn_delivery from "../lib/turn-delivery.js";
 import type * as lib_turn_health from "../lib/turn-health.js";
@@ -216,6 +217,7 @@ declare const fullApi: ApiFromModules<{
   "lib/sync": typeof lib_sync;
   "lib/telegram": typeof lib_telegram;
   "lib/telegramFormat": typeof lib_telegramFormat;
+  "lib/told": typeof lib_told;
   "lib/truncate": typeof lib_truncate;
   "lib/turn-delivery": typeof lib_turn_delivery;
   "lib/turn-health": typeof lib_turn_health;

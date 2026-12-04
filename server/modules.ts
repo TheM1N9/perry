@@ -80,6 +80,7 @@ import * as lib_steps from "../convex/lib/steps";
 import * as lib_sync from "../convex/lib/sync";
 import * as lib_telegram from "../convex/lib/telegram";
 import * as lib_telegramFormat from "../convex/lib/telegramFormat";
+import * as lib_told from "../convex/lib/told";
 import * as lib_truncate from "../convex/lib/truncate";
 import * as lib_turn_delivery from "../convex/lib/turn-delivery";
 import * as lib_turn_health from "../convex/lib/turn-health";
@@ -213,6 +214,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/sync": lib_sync,
   "lib/telegram": lib_telegram,
   "lib/telegramFormat": lib_telegramFormat,
+  "lib/told": lib_told,
   "lib/truncate": lib_truncate,
   "lib/turn-delivery": lib_turn_delivery,
   "lib/turn-health": lib_turn_health,
