@@ -322,18 +322,25 @@ export const autoSettleBatch = internalMutation({
   },
 });
 
+/** Where the walk through by_settled got to: its order is settledAt, then _creationTime, then _id. */
+const vCursor = v.object({ settledAt: v.number(), created: v.number(), id: v.string() });
+const pastCursor = (chat: Doc<"conversations">, after: { settledAt: number; created: number; id: string }) =>
+  chat.settledAt! !== after.settledAt ? chat.settledAt! > after.settledAt
+    : chat._creationTime !== after.created ? chat._creationTime > after.created : chat._id > after.id;
+
 /** The next settled chat old enough to delete, oldest first from the cursor; ones that must stay are passed over. */
 export const nextToDelete = internalQuery({
-  args: { now: v.number(), after: v.optional(v.object({ settledAt: v.number(), id: v.string() })) },
-  returns: v.union(v.null(), v.object({ id: v.id("conversations"), settledAt: v.number() })),
+  args: { now: v.number(), after: v.optional(vCursor) },
+  returns: v.union(v.null(), vCursor),
   handler: async (ctx, args) => {
     const { deleteSettledDays } = await retention(ctx);
     if (!deleteSettledDays) return null;
     const cutoff = args.now - deleteSettledDays * DAY_MS;
     const from = args.after?.settledAt ?? 0;
     for await (const chat of ctx.db.query("conversations").withIndex("by_settled", (q) => q.gte("settledAt", Math.max(from, 1)).lt("settledAt", cutoff))) {
-      if (args.after && chat.settledAt === args.after.settledAt && chat._id <= args.after.id) continue;
-      if (isSettled(chat) && automatic(chat) && !await holdsOpen(ctx, chat)) return { id: chat._id, settledAt: chat.settledAt! };
+      // Chats settled in the same sweep share a settledAt: the rest of the index order tells them apart.
+      if (args.after && !pastCursor(chat, args.after)) continue;
+      if (isSettled(chat) && automatic(chat) && !await holdsOpen(ctx, chat)) return { settledAt: chat.settledAt!, created: chat._creationTime, id: chat._id };
     }
     return null;
   },
@@ -373,12 +380,12 @@ export const sweep = internalAction({
       before = batch.next;
     }
     let deleted = 0, bytes = 0;
-    let after: { settledAt: number; id: string } | undefined;
+    let after: { settledAt: number; created: number; id: string } | undefined;
     while (deleted < DELETES_PER_SWEEP) {
-      const next: { id: Id<"conversations">; settledAt: number } | null = await ctx.runQuery(internal.settle.nextToDelete, { now, ...(after ? { after } : {}) });
+      const next: { settledAt: number; created: number; id: string } | null = await ctx.runQuery(internal.settle.nextToDelete, { now, ...(after ? { after } : {}) });
       if (!next) break;
-      after = { settledAt: next.settledAt, id: next.id };
-      const freed: { bytes: number; paths: string[] } | null = await ctx.runMutation(internal.settle.deleteSettled, { id: next.id, now });
+      after = next;
+      const freed: { bytes: number; paths: string[] } | null = await ctx.runMutation(internal.settle.deleteSettled, { id: next.id as Id<"conversations">, now });
       if (!freed) continue;
       for (const path of freed.paths) {
         // Only ever inside Perry's own uploads and files folders; one already gone or held open elsewhere is let be.
