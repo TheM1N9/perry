@@ -79,7 +79,7 @@ export function pageScript(token: string): string {
       var head = href.slice(5, comma);
       if (/;base64$/i.test(head)) {
         var data = href.slice(comma + 1);
-        if (data.length * 3 / 4 - (/=*$/.exec(data)[0].length) > ${MAX_SHARE_BYTES}) return failed(tooBig);
+        if (Math.floor(data.length * 3 / 4) - (/=*$/.exec(data)[0].length) > ${MAX_SHARE_BYTES}) return failed(tooBig);
         return post({ type: "perry-file", name: name || "file", mime: head.split(";")[0], data: data });
       }
       return send(new Blob([decodeURIComponent(href.slice(comma + 1))], { type: head.split(";")[0] }), name || "file");
