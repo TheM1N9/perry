@@ -45,7 +45,8 @@ export function Devices() {
     setMaking(true);
     try {
       pairedBefore.current = count;
-      setPairing(await start({ key: dashboardKey, kind: "phone" }));
+      // One code for either: the phone scans it, a computer types it.
+      setPairing(await start({ key: dashboardKey }));
     } catch (cause) {
       toast.error(errorText(cause));
     } finally {
