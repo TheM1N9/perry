@@ -9,7 +9,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { FAKE_AGENT, perry, REPO, sleep } from "../engine-acp/harness";
-import { parity, tickCost } from "./markdown-parity";
 
 const argv = process.argv.slice(2);
 const flag = (name: string) => { const at = argv.indexOf(name); return at >= 0 ? argv.splice(at, 2)[1] : undefined; };
@@ -90,7 +89,8 @@ const newChat = async (title: string) => {
   await call("dashboard:renameChat", { key: KEY, id, title });
   return id;
 };
-const scrollState = () => js<{ top: number; fromBottom: number; jump: boolean }>(`(() => { const s = document.getElementById('content'); return { top: Math.round(s.scrollTop), fromBottom: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), jump: [...document.querySelectorAll('button')].some(b => b.innerText.includes('Jump to latest')) }; })()`);
+/** Where the page is, and what the reader sees at one point of it (its words and how far down they sit). */
+const scrollState = () => js<{ top: number; fromBottom: number; jump: boolean; seen: string; y: number }>(`(() => { const s = document.getElementById('content'); const at = document.elementFromPoint(760, 320); return { top: Math.round(s.scrollTop), fromBottom: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop), jump: [...document.querySelectorAll('button')].some(b => b.innerText.includes('Jump to latest')), seen: (at?.textContent ?? "").trim().slice(0, 80), y: Math.round(at?.getBoundingClientRect().top ?? 0) }; })()`);
 
 /** Largest session window of layout shifts (CLS's own definition: gaps under 1 s, windows up to 5 s). */
 function cls(shifts: Array<{ start: number; value: number }>) {
@@ -105,13 +105,15 @@ function cls(shifts: Array<{ start: number; value: number }>) {
 const results: Record<string, unknown> = { label: LABEL };
 try {
   // Before anything starts: the block-by-block render is the same HTML as one parse, and what a tick costs.
-  if (ONLY !== "perf" || LABEL === "after") await step("markdownBlocksMatchOneParse", async () => {
+  // Loaded only for the code under test: the code before it has no block renderer to compare.
+  const { parity, tickCost } = LABEL === "after" ? await import("./markdown-parity") : { parity: null, tickCost: null };
+  if (parity) await step("markdownBlocksMatchOneParse", async () => {
     const result = parity();
     results.parity = result;
     if (result.mismatches || result.cacheMismatches) throw new Error(JSON.stringify(result).slice(0, 1400));
     return { compared: result.compared };
   });
-  if (LABEL === "after") await step("markdownTickCost", async () => (results.tickCost = tickCost()));
+  if (tickCost) await step("markdownTickCost", async () => (results.tickCost = tickCost()));
 
   app.start("server");
   await until(() => fetch(`${BASE}/api/backend/http/health`).then((r) => r.ok, () => false), "the server", 180);
@@ -130,35 +132,46 @@ try {
       window.__ux = { loaf: [], shifts: [], ticks: 0 };
       new PerformanceObserver((list) => { for (const e of list.getEntries()) __ux.loaf.push({ start: e.startTime, duration: e.duration, blocking: e.blockingDuration }); }).observe({ type: "long-animation-frame" });
       new PerformanceObserver((list) => { for (const e of list.getEntries()) if (!e.hadRecentInput) __ux.shifts.push({ start: e.startTime, value: e.value, sources: (e.sources || []).map((s) => s.node ? s.node.nodeName + "." + String(s.node.className || "").slice(0, 60) : "?").slice(0, 3) }); }).observe({ type: "layout-shift" });
-      new MutationObserver(() => { if (document.querySelector('[data-live-reply] [data-cite-text]')) __ux.ticks++; }).observe(document.getElementById("content"), { subtree: true, childList: true, characterData: true });
+      // A streamed tick is a commit that changes the reply's words; the running timers' text is not one.
+      new MutationObserver((records) => {
+        const words = document.querySelector('[data-live-reply] [data-cite-text]:not([data-commentary])');
+        if (!words) return;
+        if (words !== __ux.node) { __ux.node = words; __ux.mounts = (__ux.mounts || 0) + 1; }
+        if (records.some((record) => words.contains(record.target))) __ux.ticks++;
+      }).observe(document.getElementById("content"), { subtree: true, childList: true, characterData: true });
       return true;
     })()`);
-    await type(`MARKDOWN ${REPLY_CHARS}`);
+    // 40 characters every 20 ms, 2,000 a second: under the reveal's 2,300, so the live view shows the whole reply as it
+    // streams instead of being replaced by the saved message part way.
+    await type(`MARKDOWN ${REPLY_CHARS} 40`);
     await press("Enter");
-    type Sample = { at: number; len: number; ticks: number; task: number; script: number; layout: number; style: number; following: number };
+    type Sample = { at: number; len: number; source: number; mounts: number; ticks: number; task: number; script: number; layout: number; style: number; following: number; copies: number };
     const samples: Sample[] = [];
     const deadline = Date.now() + 360_000;
     let seenLive = false;
     for (;;) {
-      const page = await js<{ at: number; len: number; ticks: number; live: boolean; fromBottom: number }>(`(() => { const live = document.querySelector('[data-live-reply] [data-cite-text]'); const s = document.getElementById('content'); return { at: performance.now(), len: live ? live.textContent.length : -1, ticks: __ux.ticks, live: Boolean(document.querySelector('[data-live-reply]')), fromBottom: s.scrollHeight - s.clientHeight - s.scrollTop }; })()`, 60_000);
+      const page = await js<{ at: number; len: number; ticks: number; mounts: number; live: boolean; fromBottom: number; copies: number }>(`(() => { const live = document.querySelector('[data-live-reply] [data-cite-text]:not([data-commentary])'); const s = document.getElementById('content'); return { at: performance.now(), len: live ? live.textContent.length : -1, ticks: __ux.ticks, mounts: __ux.mounts || 0, live: Boolean(document.querySelector('[data-live-reply]')), fromBottom: s.scrollHeight - s.clientHeight - s.scrollTop, copies: document.querySelectorAll('[data-live-reply] [data-commentary]').length }; })()`, 60_000);
+      const source = ((await call<string | null>("turnStreams:getChatStream", { key: KEY, id: perfChat }).catch(() => null)) ?? "").length;
       const { metrics } = await browser.send("Performance.getMetrics") as { metrics: Array<{ name: string; value: number }> };
       const metric = (name: string) => (metrics.find((item) => item.name === name)?.value ?? 0) * 1000;
       if (page.len >= 0) seenLive = true;
-      samples.push({ at: page.at, len: page.len, ticks: page.ticks, task: metric("TaskDuration"), script: metric("ScriptDuration"), layout: metric("LayoutDuration"), style: metric("RecalcStyleDuration"), following: page.fromBottom });
+      samples.push({ at: page.at, len: page.len, source, mounts: page.mounts, ticks: page.ticks, task: metric("TaskDuration"), script: metric("ScriptDuration"), layout: metric("LayoutDuration"), style: metric("RecalcStyleDuration"), following: page.fromBottom, copies: page.copies });
       if (seenLive && !page.live && await idle(perfChat)) break;
       if (Date.now() > deadline) throw new Error(`the reply never finished streaming (${page.len} characters shown)`);
       await sleep(500);
     }
     const ux = await js<{ loaf: Array<{ start: number; duration: number; blocking: number }>; shifts: Array<{ start: number; value: number; sources: string[] }> }>(`({ loaf: __ux.loaf, shifts: __ux.shifts })`);
-    /** Main-thread time per streamed tick while the shown reply was between these sizes. */
+    // Shown text is the rendered words, about 0.6 of the Markdown source; a segment is a share of the most shown.
+    const shownMost = Math.max(0, ...samples.map((sample) => sample.len));
+    /** Main-thread time per streamed tick while the shown reply was between these shares of the whole. */
     const segment = (from: number, to: number) => {
-      const inside = samples.filter((sample) => sample.len >= from && sample.len < to);
+      const inside = samples.filter((sample) => sample.len >= from * shownMost && sample.len < to * shownMost + 1);
       if (inside.length < 2) return null;
       const [a, b] = [inside[0]!, inside.at(-1)!];
       const ticks = b.ticks - a.ticks;
       const frames = ux.loaf.filter((frame) => frame.start >= a.at && frame.start <= b.at).map((frame) => frame.duration).sort((x, y) => x - y);
       return {
-        chars: [from, to], seconds: Number(((b.at - a.at) / 1000).toFixed(1)), ticks,
+        chars: [from * REPLY_CHARS, to * REPLY_CHARS], seconds: Number(((b.at - a.at) / 1000).toFixed(1)), ticks,
         mainThreadMsPerTick: ticks ? Number(((b.task - a.task) / ticks).toFixed(2)) : null,
         scriptMsPerTick: ticks ? Number(((b.script - a.script) / ticks).toFixed(2)) : null,
         layoutAndStyleMsPerTick: ticks ? Number(((b.layout - a.layout + b.style - a.style) / ticks).toFixed(2)) : null,
@@ -168,8 +181,10 @@ try {
     const streamShifts = ux.shifts;
     const final = (await messages(perfChat)).filter((message) => message.role === "assistant").at(-1)?.text.length ?? 0;
     const perf = {
-      replyChars: final, small: segment(0, 10_000), large: segment(80_000, REPLY_CHARS + 1),
-      cls: Number(cls(streamShifts).toFixed(4)), shifts: streamShifts.slice(0, 10),
+      replyChars: final, shownMost, small: segment(0, 0.1), large: segment(0.8, 1),
+      cls: Number(cls(streamShifts).toFixed(4)), shifts: streamShifts.filter((shift) => shift.value > 0.001).slice(0, 20),
+      // The reply calls no tools, so any update above it is a copy of the reply itself.
+      copiesShown: Math.max(0, ...samples.map((sample) => sample.copies)),
       stayedAtBottom: samples.filter((sample) => sample.len >= 0).every((sample) => sample.following <= 4),
     };
     results.perf = perf;
@@ -189,6 +204,7 @@ try {
   await step("noLayoutShiftWhileStreaming", async () => {
     const perf = results.perf as { cls: number; stayedAtBottom: boolean };
     if (perf.cls > 0.01) throw new Error(`CLS ${perf.cls}`);
+    if ((perf as { copiesShown?: number }).copiesShown) throw new Error("the reply was shown twice while it streamed");
     if (!perf.stayedAtBottom) throw new Error("the page fell behind the reply while following it");
     return { cls: perf.cls };
   });
@@ -280,7 +296,7 @@ try {
     await openChat(perfChat);
     await type("SLOW");
     await press("Enter");
-    await until(() => js<boolean>(`(document.querySelector('[data-live-reply] [data-cite-text]')?.textContent.length ?? 0) > 20`), "the slow reply streaming", 60);
+    await until(() => js<boolean>(`(document.querySelector('[data-live-reply] [data-cite-text]:not([data-commentary])')?.textContent.length ?? 0) > 20`), "the slow reply streaming", 60);
     const following = await scrollState();
     await browser.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 640, y: 300, deltaX: 0, deltaY: -1500 });
     await sleep(600);
@@ -305,7 +321,8 @@ try {
       !released.jump && "no Jump to latest after scrolling up",
       Math.abs(stillThere.top - released.top) > 4 && `moved while the reply grew (${released.top} → ${stillThere.top})`,
       jumped.fromBottom > 4 && "Jump to latest did not reach the end",
-      Math.abs(back.top - left.top) > 24 && `place not kept (${left.top} → ${back.top})`,
+      // The same words in the same spot; the scroll offset may differ by what finished loading above them.
+      (back.seen !== left.seen || Math.abs(back.y - left.y) > 4) && `place not kept (${JSON.stringify(left)} → ${JSON.stringify(back)})`,
     ].filter(Boolean);
     if (problems.length) throw new Error(problems.join("; "));
     return { following, released, stillThere, jumped, left, back };
@@ -316,7 +333,7 @@ try {
     await openChat(chatA);
     await type("SLOW");
     await press("Enter");
-    await until(() => js<boolean>(`(document.querySelector('[data-live-reply] [data-cite-text]')?.textContent.length ?? 0) > 10`), "the reply streaming", 60);
+    await until(() => js<boolean>(`(document.querySelector('[data-live-reply] [data-cite-text]:not([data-commentary])')?.textContent.length ?? 0) > 10`), "the reply streaming", 60);
     await js(`document.querySelector('#composer').focus(), true`);
     await press("Escape");
     await until(() => idle(chatA), "the stopped reply", 30);
@@ -380,14 +397,20 @@ try {
   //     Perry is back. Then an answer lost on the way back: the resend is matched to the first.
   await step("offlineSendThenReconnectNoDuplicate", async () => {
     await openChat(chatB);
-    await browser.send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
-    await until(() => js<boolean>(`Boolean(document.querySelector('[data-offline]'))`), "the offline note", 30);
-    await type("sent while offline");
-    await press("Enter");
-    await until(() => js<boolean>(`Boolean(document.querySelector('[data-pending="failed"] [data-unsent]'))`), "the unsent message", 30);
-    const unsent = await js<string>(`document.querySelector('[data-unsent]').innerText`);
-    await shot("state-offline-unsent.png");
-    await browser.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    const online = () => browser.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    let unsent: string;
+    try {
+      await browser.send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+      await until(() => js<boolean>(`Boolean(document.querySelector('[data-offline]'))`), "the offline note", 30);
+      await type("sent while offline");
+      await press("Enter");
+      await until(() => js<boolean>(`Boolean(document.querySelector('[data-pending="failed"] [data-unsent]'))`), "the unsent message", 30);
+      unsent = await js<string>(`document.querySelector('[data-unsent]').innerText`);
+      await shot("state-offline-unsent.png");
+    } finally {
+      // What follows needs the network whatever happened here.
+      await online();
+    }
     await until(async () => await userCount(chatB, "sent while offline") >= 1 && await idle(chatB), "the message sent after reconnecting", 90);
     await sleep(3000);
     const count = await userCount(chatB, "sent while offline");

@@ -185,25 +185,27 @@ export function PendingRow({ text, attachments, skills, delivery, failed, reques
  * then what has streamed of the words, or "Thinking" before the turn's run
  * is in.
  */
-export function ReplyInProgress({ streaming, fullText = streaming, work, workFrom, agents = [], approving = false, unresponsive = false, waitingForSlot = false }: {
+export function ReplyInProgress({ streaming, fullText = streaming, work, workFrom, agents = [], approving = false, unresponsive = false, waitingForSlot = false, since }: {
   streaming?: string; fullText?: string; work?: Turn; workFrom?: number; agents?: ChatAgent[]; approving?: boolean; unresponsive?: boolean;
   /** Not started: held in Perry's queue until its computer has a free slot. */
   waitingForSlot?: boolean;
+  /** When its turn started on the computer, which is later than the run when it waited for a slot. */
+  since?: number;
 }) {
   // Over (its reply on its way to the page), held for the owner's approval, or with its computer gone: not writing.
   const over = work?.finishedAt !== undefined;
   const busy = unresponsive || over || approving;
   return (
     <div className="min-w-0 space-y-2" data-role="assistant" {...(unresponsive ? { "data-unresponsive": true } : streaming !== undefined ? { "data-streaming": true } : { "data-thinking": true })}>
-      {work && (over
+      {work && !waitingForSlot && (over
         ? <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={fullText} from={workFrom}><AgentRows agents={agents} /></WorkSummary>
-        : <LiveWork work={work} state={unresponsive ? "unresponsive" : approving ? "waiting" : "working"} omitText={fullText} from={workFrom}><AgentRows agents={agents} /></LiveWork>)}
+        : <LiveWork work={work} state={unresponsive ? "unresponsive" : approving ? "waiting" : "working"} omitText={fullText} from={workFrom} since={since}><AgentRows agents={agents} /></LiveWork>)}
       {streaming !== undefined ? (
         <div>
           <div data-cite-text><Markdown text={streaming} streaming /></div>
           {!busy && <span className="mt-1 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-foreground/60 align-middle motion-reduce:animate-none" aria-hidden />}
         </div>
-      ) : !work && (waitingForSlot ? (
+      ) : (waitingForSlot || !work) && (waitingForSlot ? (
         <p className="flex items-center gap-2 text-md font-medium text-muted-foreground" data-step="waiting-for-slot" title="Your computer is running as many replies as it can. This one starts when one finishes.">
           <Clock3Icon className="size-4" aria-hidden />
           <span>Waiting for a free slot</span>

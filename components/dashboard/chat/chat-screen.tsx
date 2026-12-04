@@ -175,9 +175,10 @@ export function ChatScreen() {
   const answerQuery = useOptionalQuery(api.interactive.list, selectedId && ownerChatReady ? { key: dashboardKey, conversationId: selectedId } : "skip");
   const workQuery = runQuery.value;
   const artifacts = answerQuery.value;
-  // Sent, but no run has started: held in Perry's queue, behind a computer whose slots are all taken. Said as
-  // "Waiting for a free slot" once it has waited long enough to notice, and the working time starts from 0 when it runs.
-  const queuedSince = chat?.isRunning && !(workQuery ?? []).some((run) => run.status === "running")
+  // Sent and next in line, but not taken by its computer: held in Perry's queue while every slot is busy (its run is
+  // listed as running from the moment it was sent, so the runs cannot tell). Said as "Waiting for a free slot" once it
+  // has waited long enough to notice; the working time then counts from when its turn starts (workingSince).
+  const queuedSince = chat?.isRunning
     ? messages.find((message) => message.role === "user" && message.pending && message.delivery?.stage === "queued" && (!message.queued || message.queued.now))?.createdAt
     : undefined;
   const deadlineRevision = useChatDeadline([
@@ -1110,7 +1111,7 @@ export function ChatScreen() {
                 if ("live" in entry) return <Enter key={entry.key} on={enters(entry.key)}>
                   {chat?.taskPlan && chat.taskPlan.plan.length > 0 && <PlanChecklist steps={chat.taskPlan.plan} active={["queued", "running", "blocked"].includes(chat.taskPlan.status)} running={chat.isRunning && chat.taskPlan.status === "running"} />}
                   <LiveReply conversationId={selectedId} onContentChange={followLiveReply} workFrom={entry.from}
-                    work={liveWork} agents={agentsForWork(agents, liveWork)} approving={here.length > 0} unresponsive={chat?.unresponsive} waitingForSlot={waitingForSlot} />
+                    work={liveWork} agents={agentsForWork(agents, liveWork)} approving={here.length > 0} unresponsive={chat?.unresponsive} waitingForSlot={waitingForSlot} since={summary?.workingSince} />
                   {here.map((approval) => <LiveApproval key={approval.id} approval={approval} />)}
                 </Enter>;
                 if ("work" in entry) return <RunSteps key={entry.key} runIds={entry.work.runIds} live={entry.work.status === "running"}

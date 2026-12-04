@@ -131,6 +131,21 @@ function ToolGroup({ steps, live, held, unresponsive }: { steps: WorkStep[]; liv
   </div>;
 }
 
+/** The runner's trace marks a snapshot it cut at 32 KB with this (runner/trace.ts, truncate). */
+const TRUNCATED = "... [truncated]";
+
+/**
+ * Whether a commentary step is the reply itself: the same words, or, while it streams, an earlier snapshot of them
+ * (the trace and the stream save on their own clocks) or the first 32 KB of a long one. Shown, it would repeat the
+ * reply above itself.
+ */
+function isReplyCopy(step: string | undefined, reply: string) {
+  const text = step?.trim();
+  if (!text) return false;
+  const words = reply.trim();
+  return text === words || words.startsWith(text.endsWith(TRUNCATED) ? text.slice(0, -TRUNCATED.length) : text);
+}
+
 /** A run's timeline as the chat shows it: steps grouped, updates as text, the step going on live. Also a Board thread's turns (screens/board.tsx). */
 /** `agent`: one sub-agent's steps of these runs (a Board sub-agent's pane); without it, the turn's own. */
 export function RunSteps({ runIds, live = false, held = false, unresponsive = false, omitText, agent, from, before }: { runIds: Id<"runs">[]; live?: boolean; held?: boolean; unresponsive?: boolean; omitText?: string; agent?: string; from?: number; before?: number }) {
@@ -147,7 +162,7 @@ export function RunSteps({ runIds, live = false, held = false, unresponsive = fa
     : <Skeleton className="my-2 h-4 w-2/3" role="status" aria-label="Loading activity" />}</div>;
   const groups: Array<{ id: string; text: string } | { id: string; steps: WorkStep[] } | { id: string; plan: WorkStep }> = [];
   const latestPlan = [...steps].reverse().find((step) => step.kind === "plan")?.id;
-  const omitted = omitText?.trim() ? [...steps].reverse().find((step) => step.kind === "commentary" && step.text?.trim() === omitText.trim())?.id : undefined;
+  const omitted = omitText?.trim() ? [...steps].reverse().find((step) => step.kind === "commentary" && isReplyCopy(step.text, omitText))?.id : undefined;
   let previous: { id: string; steps: WorkStep[] } | undefined;
   for (const step of steps) {
     if ((from !== undefined && step.startedAt < from) || (before !== undefined && step.startedAt >= before)) continue;
@@ -197,10 +212,10 @@ export function Interrupted({ detail, onRetry, busy = false }: { detail?: string
   </div>;
 }
 
-export function LiveWork({ work, state, omitText, from, children }: { work: Turn; state: "working" | "waiting" | "unresponsive"; omitText?: string; from?: number; children?: ReactNode }) {
+export function LiveWork({ work, state, omitText, from, since, children }: { work: Turn; state: "working" | "waiting" | "unresponsive"; omitText?: string; from?: number; since?: number; children?: ReactNode }) {
   return <div className="mb-4" data-work data-work-state={state} data-run={work.runId}>
     <p className="nums border-b border-border/60 px-1 pb-2 pt-1 text-sm leading-relaxed text-muted-foreground">
-      {state === "unresponsive" ? "Computer unresponsive" : state === "waiting" ? "Waiting for your approval" : <>Working for <Ticking since={work.startedAt} /></>}
+      {state === "unresponsive" ? "Computer unresponsive" : state === "waiting" ? "Waiting for your approval" : <>Working for <Ticking since={Math.max(work.startedAt, since ?? 0)} /></>}
     </p>
     <RunSteps runIds={work.runIds} live held={state === "waiting"} unresponsive={state === "unresponsive"} omitText={omitText} from={from} />
     {children}

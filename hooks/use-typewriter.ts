@@ -17,18 +17,8 @@ import { usePageVisible } from "./use-page-visible";
 const TICK_MS = 28;
 const MAX_STEP = 64;
 
-/* Every tick re-renders the whole reply and re-parses its Markdown — work that
-   grows with the reply while the tick rate stayed flat, so a long answer spent
-   more and more of each second re-reading what it had already written. Long
-   replies tick less often and reveal proportionally more each time: the same
-   characters per second, a fraction of the renders. Reading speed doesn't
-   change; only the frame rate of the reveal does, and by the time it drops
-   there is far too much text on screen for anyone to be watching a single
-   character land. */
-function cadenceFor(length: number): { tickMs: number; scale: number } {
-  const tickMs = length < 6_000 ? TICK_MS : length < 20_000 ? 56 : 96;
-  return { tickMs, scale: tickMs / TICK_MS };
-}
+/* A tick re-renders only the reply's last Markdown block (components/dashboard/chat/markdown.tsx keeps the
+   finished ones), so its cost stays flat however long the reply grows and every reply keeps the same cadence. */
 
 /** What has streamed so far, revealed at a steady rate instead of in the bursts it landed in. */
 export function useTypewriter(sourceText: string, streamId?: string | null): string {
@@ -57,17 +47,16 @@ export function useTypewriter(sourceText: string, streamId?: string | null): str
 
   useEffect(() => {
     if (caughtUp || !visible || reduced) return;
-    const { tickMs, scale } = cadenceFor(sourceText.length);
     const timer = window.setInterval(() => {
       startTransition(() => {
         setVisibleCount((count) => {
           const current = Math.min(count, sourceText.length);
           const remaining = sourceText.length - current;
           if (remaining <= 0) return count;
-          return current + Math.min(MAX_STEP * scale, Math.max(1, Math.ceil((remaining * scale) / 8)));
+          return current + Math.min(MAX_STEP, Math.max(1, Math.ceil(remaining / 8)));
         });
       });
-    }, tickMs);
+    }, TICK_MS);
     return () => window.clearInterval(timer);
   }, [sourceText, caughtUp, visible, reduced]);
 
