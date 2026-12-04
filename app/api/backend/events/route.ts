@@ -2,6 +2,30 @@ import { backend, dashboardShutdownSignal } from "@/server/live";
 import { authorizeDeviceKey } from "@/server/devices";
 import { requestOriginAllowed } from "@/server/request-limits";
 import { deviceSessionToken, ownerKey } from "@/server/session";
+import type { Runtime } from "@/server/runtime";
+
+/**
+ * Every open change stream, behind one listener on the backend: a change is
+ * encoded once and the same bytes go to each stream, instead of a listener and
+ * a JSON.stringify per stream. Kept on the runtime (a Symbol.for key), so
+ * every bundled copy of this route shares the one set and its limit.
+ */
+const HUB = Symbol.for("perry.changeStreams");
+const STREAM_LIMIT = 32;
+type Hub = { streams: Set<(bytes: Uint8Array) => void> };
+const encoder = new TextEncoder();
+
+function hubOf(runtime: Runtime): Hub {
+  const holder = runtime as unknown as { [HUB]?: Hub };
+  if (holder[HUB]) return holder[HUB];
+  const hub: Hub = { streams: new Set() };
+  runtime.events.on("change", (tables: string[]) => {
+    if (!hub.streams.size) return;
+    const frame = encoder.encode(`data: ${JSON.stringify({ tables })}\n\n`);
+    for (const send of [...hub.streams]) send(frame);
+  });
+  return holder[HUB] = hub;
+}
 
 /**
  * Whether a request may follow the change stream, which tells when things happen
@@ -36,26 +60,22 @@ export async function GET(request: Request) {
   if (!await mayWatch(request)) return new Response("Sign in to follow Perry's changes.", { status: 401, headers: { "cache-control": "no-store" } });
   if (request.signal.aborted) return new Response(null, { status: 499 });
   const signal = shutdown ? AbortSignal.any([request.signal, shutdown]) : request.signal;
-  const runtime = backend();
-  const limit = 32;
-  if (runtime.events.listenerCount("change") >= limit) {
+  const hub = hubOf(backend());
+  if (hub.streams.size >= STREAM_LIMIT) {
     return new Response("Too many open change streams.", { status: 429, headers: { "Retry-After": "5" } });
   }
-  // The same native listener count enforces the hard limit above.
-  runtime.events.setMaxListeners(Math.max(runtime.events.getMaxListeners(), limit));
-  const encoder = new TextEncoder();
   let cleanup = () => {};
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       let closed = false;
-      const send = (text: string) => {
-        const bytes = encoder.encode(text);
+      const enqueue = (bytes: Uint8Array) => {
+        // A reader that stopped reading for 64 kB of table names is cut off rather than buffered for.
         if (controller.desiredSize !== null && bytes.byteLength > controller.desiredSize) { abort(); return; }
         try { controller.enqueue(bytes); } catch { cleanup(); }
       };
-      const onChange = (tables: string[]) => send(`data: ${JSON.stringify({ tables })}\n\n`);
+      const send = (text: string) => enqueue(encoder.encode(text));
       const abort = () => { cleanup(); try { controller.close(); } catch { /* already closed by the client going away */ } };
-      runtime.events.on("change", onChange);
+      hub.streams.add(enqueue);
       // A comment every 15 seconds keeps proxies and the browser from closing an idle stream.
       // Each time, who opened it is looked at again, so a removed device or revoked token loses it.
       const keepAlive = setInterval(() => {
@@ -66,7 +86,7 @@ export async function GET(request: Request) {
         if (closed) return;
         closed = true;
         clearInterval(keepAlive);
-        runtime.events.off("change", onChange);
+        hub.streams.delete(enqueue);
         signal.removeEventListener("abort", abort);
       };
       signal.addEventListener("abort", abort, { once: true });

@@ -35,9 +35,20 @@ const COOKIE_PATH = "/api";
 /** The cookie the dashboard used to set from script for /api/media, with the key itself in it. */
 const LEGACY_MEDIA_COOKIE = "perry_media";
 
+/** A key derived from `source` once, and again only when the source changes (a rotated key): not an HMAC per call. */
+function derived(label: string) {
+  let last: { source: string; secret: Buffer } | null = null;
+  return (source: string | undefined): Buffer | null => {
+    if (!source) return null;
+    if (last?.source !== source) last = { source, secret: createHmac("sha256", source).update(label).digest() };
+    return last.secret;
+  };
+}
+const dashboardSecret = derived("perry dashboard session v1");
+const deviceSessionSecret = derived("perry device session v1");
+
 function sessionSecret(): Buffer | null {
-  const key = process.env.DASHBOARD_KEY;
-  return key ? createHmac("sha256", key).update("perry dashboard session v1").digest() : null;
+  return dashboardSecret(process.env.DASHBOARD_KEY);
 }
 
 const sign = (secret: Buffer, issued: number) => createHmac("sha256", secret).update(`session\n${issued}`).digest("base64url");
@@ -58,8 +69,7 @@ function cookieValue(request: Request, name: string): string | null {
 
 /** Device sessions' key: the credential key stays put when the dashboard key is rotated. The backend sets it as it opens. */
 function deviceSecret(): Buffer | null {
-  const key = process.env.PERRY_CREDENTIAL_KEY ?? process.env.DASHBOARD_KEY;
-  return key ? createHmac("sha256", key).update("perry device session v1").digest() : null;
+  return deviceSessionSecret(process.env.PERRY_CREDENTIAL_KEY ?? process.env.DASHBOARD_KEY);
 }
 
 const signDevice = (secret: Buffer, device: string, issued: number) => createHmac("sha256", secret).update(`device\n${device}\n${issued}`).digest("base64url");

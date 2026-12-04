@@ -17,9 +17,12 @@ chat of 2,000 messages and 1,000 finished turns, each keeping its ~40 kB of inst
 
 It prints and writes `<outDir>/<label>.json`:
 
-- per call: p50/p99 wall ms, CPU ms, SQL statements and rows read, response bytes;
-- one message sent from a phone: the calls, statements, rows and bytes of the ten phones' refetches, and how many
-  were refused by admission (429);
+- per call: p50/p99 wall ms, CPU ms, SQL statements and rows read, response bytes, each with the function actually
+  run (every table is announced changed before each call, so answers shared between devices can't hide the cost),
+  then `unchangedP50Ms`/`unchangedP99Ms`: the same call again with nothing changed, as a second device gets it;
+- one message sent from a phone: the calls, statements, rows and bytes of the ten phones' refetches (also per phone),
+  how many were refused by admission (429), and, where the server shares answers (server/query-share.ts), how many
+  were run, handed out again, answered `same`, or sent as a patch;
 - a 100k-character reply streamed in 200 chunks: the same, over the whole stream;
 - heap after each round of a soak of repeated streams, which must stay flat.
 
