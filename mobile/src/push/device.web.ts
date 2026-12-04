@@ -29,9 +29,14 @@ export async function requestPermission(): Promise<Permission> {
   return permission();
 }
 
+const BROWSER = "This build of the app can't receive them: a browser is not a phone.";
+
+/** A stand-in phone with no token to give is a build that can't have one, as an iPhone app built without push is. */
+export const unavailable = (): string | null => phone()?.token ? null : BROWSER;
+
 export async function pushToken(): Promise<string> {
   const token = phone()?.token;
-  if (!token) throw new PushUnavailable("This build of the app can't receive them: a browser is not a phone.");
+  if (!token) throw new PushUnavailable(BROWSER);
   return token;
 }
 

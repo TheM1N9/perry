@@ -77,9 +77,10 @@ For a push token:
 3. iPhone with a paid account: EAS or Xcode creates the push key.
 
 **iPhone without a paid Apple account:** Xcode refuses to sign an app that asks
-for push. Before building, change `"expo-notifications"` in `app.json` to
-`["expo-notifications", { "enableRemoteNotifications": false }]`. The app then
-says in Settings that notifications are off and why; everything else works.
+for push. Build with `PERRY_IOS_PUSH=off` in the environment (`app.config.ts`
+then turns off `enableRemoteNotifications` for `expo-notifications`). The app
+asks for no notification permission, says in Settings that notifications are off
+and why, and everything else works, Needs you included. Android builds ignore it.
 
 ## Dashboard and Settings
 
