@@ -348,7 +348,7 @@ try {
     if ("oneMessageSent" in result) {
       console.log("one message sent:", JSON.stringify(result.oneMessageSent));
       console.log("100k streamed reply:", JSON.stringify(result.streamedReply100k));
-      console.log("heap MB after soak rounds:", result.heapMbAfterEachSoakRound.join(", "));
+      console.log("heap MB after soak rounds:", result.heapMbAfterEachSoakRound?.join(", "));
     }
   }
 } finally {
@@ -356,6 +356,6 @@ try {
   globalThis.fetch = realFetch;
 }
 const file = join(out, `${label}.json`);
-writeFileSync(file, `${JSON.stringify({ label, runtime: `bun ${Bun.version}`, at: new Date().toISOString(), results }, null, 2)}\n`);
+writeFileSync(file, `${JSON.stringify({ label, runtime: `bun ${(globalThis as { Bun?: { version: string } }).Bun?.version}`, at: new Date().toISOString(), results }, null, 2)}\n`);
 console.log(`\nwrote ${file}`);
 process.exit(0);
