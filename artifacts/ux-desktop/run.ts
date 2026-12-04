@@ -366,6 +366,7 @@ try {
     check("menu:standardShortcuts", ["CmdOrCtrl+,", "CmdOrCtrl+N", "CmdOrCtrl+W", "CmdOrCtrl+1", "CmdOrCtrl+6"].every((key) => accelerators.includes(key)), menu);
     const tray = await app_.titles();
     check("tray:mostUsedFirst", tray.indexOf("Open Perry") === 0 && tray.indexOf("New chat") < tray.indexOf("Talk to Perry") && tray.indexOf("Talk to Perry") < tray.indexOf("Quit Perry"), tray);
+    check("tray:noEmptyGroup", !tray.some((label, index) => label === "-" && tray[index - 1] === "-"), tray);
 
     // --- Every screen the window can show instead of the dashboard ---
     const screens: Array<[string, string, object]> = [

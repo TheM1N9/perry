@@ -691,7 +691,6 @@ export function createDesktop(host) {
     const local = connection.mode === "local";
     const free = !chore && !starting;
     const here = local ? [
-      { type: "separator" },
       ...(chore ? [{ label: CHORES[chore.what], enabled: false }] : starting ? [{ label: "Starting Perry…", enabled: false }] : connected ? [{ label: "Perry is running", enabled: false }] : []),
       ...(status === "down" ? [{ label: "Start Perry", enabled: free, click: () => void start() }] : []),
       ...(connected ? [
@@ -704,6 +703,7 @@ export function createDesktop(host) {
       { label: "Show logs", enabled: free, click: () => void report("logs") },
     ] : [];
     // Most used first: open, what waits, a new chat; then talking, pausing and the pet; Perry's own chores; the rest.
+    // A group with nothing in it (a paired computer has no Perry to run) leaves one line, not two.
     return [
       { label: "Open Perry", click: () => open() },
       { label: count ? `Needs you (${count})` : "Nothing needs you", enabled: connected, click: () => open(routes.needsYou) },
@@ -721,7 +721,7 @@ export function createDesktop(host) {
       { type: "separator" },
       { label: "Open at login", type: "checkbox", checked: atLogin, click: (item) => setLogin(item.checked) },
       { label: "Quit Perry", click: () => host.quit() },
-    ];
+    ].filter((item, index, items) => item.type !== "separator" || items[index - 1]?.type !== "separator");
   }
 
   function setLogin(on) {
