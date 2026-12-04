@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { rmSync, statSync } from "node:fs";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -94,6 +94,10 @@ export async function holdsOpen(ctx: Reader, chat: Doc<"conversations">, turn?: 
   }
   const task = chat.taskId ? await ctx.db.get(chat.taskId) : null;
   if (task && (task.status === "queued" || task.status === "running" || task.status === "blocked")) return "This chat's background task is still going.";
+  // A task started from this chat (start_task) reports back to it.
+  for await (const started of ctx.db.query("tasks").withIndex("by_origin", (q) => q.eq("origin", chat._id))) {
+    if (started.status === "queued" || started.status === "running" || started.status === "blocked") return "A task started from this chat is still going.";
+  }
   if (chat.providerAgent?.status === "running") return "This agent is still working.";
   if ((await ctx.db.query("terminalSessions").withIndex("by_chat", (q) => q.eq("conversationId", chat._id)).collect()).some((row) => row.status === "running")) {
     return "A terminal is still running in this chat.";
@@ -129,9 +133,10 @@ async function nextOpen(ctx: Reader, chat: Doc<"conversations">): Promise<Id<"co
     && !await riffChat(ctx, other._id);
   for (const direction of ["older", "newer"] as const) {
     let best: Doc<"conversations"> | null = null;
+    // Inclusive bounds: a chat at the same moment counts as older (the chat itself is never a candidate).
     for (const channel of LISTED) {
       const rows = ctx.db.query("conversations").withIndex("by_channel_last", (q) => direction === "older"
-        ? q.eq("channel", channel).lt("lastMessageAt", chat.lastMessageAt) : q.eq("channel", channel).gt("lastMessageAt", chat.lastMessageAt))
+        ? q.eq("channel", channel).lte("lastMessageAt", chat.lastMessageAt) : q.eq("channel", channel).gte("lastMessageAt", chat.lastMessageAt))
         .order(direction === "older" ? "desc" : "asc");
       let seen = 0;
       for await (const other of rows) {
@@ -146,7 +151,8 @@ async function nextOpen(ctx: Reader, chat: Doc<"conversations">): Promise<Id<"co
   return null;
 }
 
-const vSettled = v.object({ settledAt: v.number(), next: v.union(v.id("conversations"), v.null()) });
+/** `changed`: this call settled it, so its Undo may take it back; false when it already was (another app, an agent). */
+const vSettled = v.object({ settledAt: v.number(), next: v.union(v.id("conversations"), v.null()), changed: v.optional(v.boolean()) });
 
 /**
  * Settle a chat. Settling a settled chat again (a retry, another device) changes nothing and succeeds; a chat with
@@ -158,12 +164,12 @@ export const settleChat = mutation({
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const chat = await listedChat(ctx, args.id);
-    if (isSettled(chat)) return { settledAt: chat.settledAt!, next: args.advance ? await nextOpen(ctx, chat) : null };
+    if (isSettled(chat)) return { settledAt: chat.settledAt!, next: args.advance ? await nextOpen(ctx, chat) : null, changed: false };
     const why = await holdsOpen(ctx, chat);
     if (why) throw new ArgumentError(why);
     const settledAt = Math.max(Date.now(), chat.lastMessageAt);
     await ctx.db.patch(chat._id, { settledAt, settledBy: await ownerOn(ctx, args.device), settleAtTurnEnd: undefined });
-    return { settledAt, next: args.advance ? await nextOpen(ctx, chat) : null };
+    return { settledAt, next: args.advance ? await nextOpen(ctx, chat) : null, changed: true };
   },
 });
 
@@ -322,18 +328,25 @@ export const autoSettleBatch = internalMutation({
   },
 });
 
+/** Where the walk through by_settled got to: its order is settledAt, then _creationTime, then _id. */
+const vCursor = v.object({ settledAt: v.number(), created: v.number(), id: v.string() });
+const pastCursor = (chat: Doc<"conversations">, after: { settledAt: number; created: number; id: string }) =>
+  chat.settledAt! !== after.settledAt ? chat.settledAt! > after.settledAt
+    : chat._creationTime !== after.created ? chat._creationTime > after.created : chat._id > after.id;
+
 /** The next settled chat old enough to delete, oldest first from the cursor; ones that must stay are passed over. */
 export const nextToDelete = internalQuery({
-  args: { now: v.number(), after: v.optional(v.object({ settledAt: v.number(), id: v.string() })) },
-  returns: v.union(v.null(), v.object({ id: v.id("conversations"), settledAt: v.number() })),
+  args: { now: v.number(), after: v.optional(vCursor) },
+  returns: v.union(v.null(), vCursor),
   handler: async (ctx, args) => {
     const { deleteSettledDays } = await retention(ctx);
     if (!deleteSettledDays) return null;
     const cutoff = args.now - deleteSettledDays * DAY_MS;
     const from = args.after?.settledAt ?? 0;
     for await (const chat of ctx.db.query("conversations").withIndex("by_settled", (q) => q.gte("settledAt", Math.max(from, 1)).lt("settledAt", cutoff))) {
-      if (args.after && chat.settledAt === args.after.settledAt && chat._id <= args.after.id) continue;
-      if (isSettled(chat) && automatic(chat) && !await holdsOpen(ctx, chat)) return { id: chat._id, settledAt: chat.settledAt! };
+      // Chats settled in the same sweep share a settledAt: the rest of the index order tells them apart.
+      if (args.after && !pastCursor(chat, args.after)) continue;
+      if (isSettled(chat) && automatic(chat) && !await holdsOpen(ctx, chat)) return { settledAt: chat.settledAt!, created: chat._creationTime, id: chat._id };
     }
     return null;
   },
@@ -373,16 +386,22 @@ export const sweep = internalAction({
       before = batch.next;
     }
     let deleted = 0, bytes = 0;
-    let after: { settledAt: number; id: string } | undefined;
+    let after: { settledAt: number; created: number; id: string } | undefined;
     while (deleted < DELETES_PER_SWEEP) {
-      const next: { id: Id<"conversations">; settledAt: number } | null = await ctx.runQuery(internal.settle.nextToDelete, { now, ...(after ? { after } : {}) });
+      const next: { settledAt: number; created: number; id: string } | null = await ctx.runQuery(internal.settle.nextToDelete, { now, ...(after ? { after } : {}) });
       if (!next) break;
-      after = { settledAt: next.settledAt, id: next.id };
-      const freed: { bytes: number; paths: string[] } | null = await ctx.runMutation(internal.settle.deleteSettled, { id: next.id, now });
+      after = next;
+      const freed: { bytes: number; paths: string[] } | null = await ctx.runMutation(internal.settle.deleteSettled, { id: next.id as Id<"conversations">, now });
       if (!freed) continue;
       for (const path of freed.paths) {
-        // Only ever inside Perry's own uploads and files folders; one already gone or held open elsewhere is let be.
-        if (ours(path)) try { rmSync(/*turbopackIgnore: true*/ path, { force: true }); } catch { /* left for the Library's own sync to notice */ }
+        // Only ever inside Perry's own uploads and files folders, and counted only once it is really gone; one
+        // already gone or held open elsewhere is let be.
+        if (!ours(path)) continue;
+        try {
+          const { size } = statSync(/*turbopackIgnore: true*/ path);
+          rmSync(/*turbopackIgnore: true*/ path);
+          bytes += size;
+        } catch { /* left for the Library's own sync to notice, and not counted as freed */ }
       }
       deleted += 1;
       bytes += freed.bytes;
@@ -440,7 +459,6 @@ export async function purgeChat(ctx: MutationCtx, chat: Doc<"conversations">, fi
       && !(await ctx.db.query("chatAttachments").withIndex("by_path", (q) => q.eq("localPath", attachment.localPath)).collect()).some((row) => row.conversationId !== id)
       && !await ctx.db.query("library").withIndex("by_path", (q) => q.eq("localPath", attachment.localPath)).first()) {
       paths.add(attachment.localPath);
-      bytes += attachment.size;
     }
     await ctx.db.delete(attachment._id);
   }

@@ -339,8 +339,19 @@ export const run = internalAction({
         await ctx.runMutation(internal.pause.missedJob, { id: job._id, ...(args.event !== undefined ? { event: args.event } : {}) });
         return null;
       }
+      // A built-in job is Perry's own upkeep, which nobody asked for: until an engine that can take it is installed
+      // and signed in, it makes no turn (a new install would show a failed chat its owner never started) and waits
+      // for its next time, saying why on the Board.
+      if (job.builtin) {
+        const why: string | null = await ctx.runQuery(internal.routing.jobBlocked, { id: job._id });
+        if (why) {
+          await ctx.runMutation(internal.jobs.noEngine, { id: job._id, why, ...(args.since ? { since: args.since } : {}) });
+          return null;
+        }
+      }
       // Where it runs, on what and why; or, with no engine that has room, when it runs instead. With no engine to
-      // route to (no model of its own and no default chosen), it goes on unrouted and is refused there, asking for one.
+      // route to (no model of its own and no default chosen), the owner's own job goes on unrouted and is refused
+      // there, asking for one.
       const choice: Choice | null = await ctx.runQuery(internal.routing.forJob, { id: job._id, ...(args.avoid?.length ? { avoid: args.avoid } : {}) });
       if (choice?.wait) {
         await ctx.runMutation(internal.jobs.wait, { id: job._id, until: choice.wait.until, why: choice.wait.why, ...(args.since ? { since: args.since } : {}), ...(args.event !== undefined ? { event: args.event } : {}) });
@@ -463,12 +474,29 @@ const RECOVER_WITHIN_MS = 24 * 60 * 60_000;
 /** Its runs give up after this many limits in a row, until one goes through: a plan that keeps refusing is not chased forever. */
 const MAX_RECOVERIES = 3;
 
+/**
+ * A built-in job with no engine ready for it: no turn and no chat, and it
+ * waits for its next time, saying why on the Board. When it last ran stays as
+ * it was, so the run that goes through covers the time since.
+ */
+export const noEngine = internalMutation({
+  args: { id: v.id("jobs"), why: v.string(), since: v.optional(v.number()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const job = await ctx.db.get(args.id);
+    if (!job) return null;
+    // A reset it was waiting for no longer matters: the engine itself isn't ready, which the Board says instead.
+    await ctx.db.patch(job._id, { lastRunAt: args.since, noEngine: args.why.slice(0, 500), waiting: undefined });
+    return null;
+  },
+});
+
 /** What its run will be given; a run that waited no longer waits. */
 export const routed = internalMutation({
   args: { id: v.id("jobs"), route: vRoute },
   returns: v.null(),
   handler: async (ctx, args) => {
-    if (await ctx.db.get(args.id)) await ctx.db.patch(args.id, { route: args.route, waiting: undefined });
+    if (await ctx.db.get(args.id)) await ctx.db.patch(args.id, { route: args.route, waiting: undefined, noEngine: undefined });
     return null;
   },
 });
@@ -605,6 +633,8 @@ export type JobView = {
   route?: Route;
   /** A run waiting for an engine's reset. */
   waiting?: Doc<"jobs">["waiting"];
+  /** A built-in job waiting for an engine that can take it: why (jobs.noEngine). */
+  noEngine?: string;
   nextRunAt: number;
   lastRunAt?: number;
   lastResult?: string;
@@ -629,6 +659,7 @@ const view = (job: Doc<"jobs">): JobView => ({
   ...(job.pick ? { pick: job.pick } : {}),
   ...(job.route ? { route: job.route } : {}),
   ...(job.waiting ? { waiting: job.waiting } : {}),
+  ...(job.noEngine ? { noEngine: job.noEngine } : {}),
   nextRunAt: job.nextRunAt,
   lastRunAt: job.lastRunAt,
   lastResult: job.lastResult,
@@ -696,7 +727,7 @@ export const update = internalMutation({
       return { updated: false, error: "A job an event starts keeps its event. To run it on a time instead, delete it and make a new one." };
     }
     const timezone = await timezoneOf(ctx);
-    const patch: Partial<Pick<Doc<"jobs">, "name" | "prompt" | "schedule" | "runAt" | "enabled" | "nextRunAt" | "pick" | "waiting" | "noteId" | "activeFiles" | "pendingFiles">> = {};
+    const patch: Partial<Pick<Doc<"jobs">, "name" | "prompt" | "schedule" | "runAt" | "enabled" | "nextRunAt" | "pick" | "waiting" | "noEngine" | "noteId" | "activeFiles" | "pendingFiles">> = {};
     if (args.noteId !== undefined) patch.noteId = args.noteId ?? undefined;
     if (args.pick !== undefined) patch.pick = args.pick && Object.keys(args.pick).length ? args.pick : undefined;
     if (args.name?.trim()) patch.name = args.name.trim().slice(0, 80);
@@ -713,9 +744,10 @@ export const update = internalMutation({
       // Resuming schedules from now, so a paused job does not fire for the runs it missed.
       patch.enabled = args.enabled;
       if (args.enabled) patch.nextRunAt = upcoming(job, timezone);
-      // Paused, a run waiting for an engine's reset is called off.
+      // Paused, a run waiting for an engine's reset is called off, and what it waited for no longer said.
       else {
         patch.waiting = undefined;
+        patch.noEngine = undefined;
         if (job.waiting && job.activeFiles?.length) {
           patch.pendingFiles = [...new Set([...job.activeFiles, ...(job.pendingFiles ?? [])])];
           patch.activeFiles = undefined;
@@ -739,7 +771,7 @@ export const remove = internalMutation({
     const job = id ? await ctx.db.get(id) : null;
     if (!job) return false;
     // Built-in jobs are paused rather than deleted, or the next tick would recreate them.
-    if (job.builtin) await ctx.db.patch(job._id, { enabled: false });
+    if (job.builtin) await ctx.db.patch(job._id, { enabled: false, waiting: undefined, noEngine: undefined });
     else await ctx.db.delete(job._id);
     // Composio would go on sending its events, and a trigger no job uses is only noise.
     if (job.trigger?.kind === "app") await ctx.scheduler.runAfter(0, internal.composio.deleteTrigger, { instanceId: job.trigger.instanceId });

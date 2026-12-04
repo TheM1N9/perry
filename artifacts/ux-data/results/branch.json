@@ -1,0 +1,124 @@
+{
+  "label": "ux-branch-2",
+  "runtime": "bun 1.4.5",
+  "at": "2026-12-04T15:26:11.341Z",
+  "passed": 16,
+  "of": 16,
+  "checks": {
+    "double send: both taps succeed": true,
+    "double send: one turn, one receipt": true,
+    "lost answer: the connection was cut after Perry answered": true,
+    "lost answer: the client retried and reports it saved": true,
+    "lost answer: still one turn": true,
+    "lost answer, not idempotent: says it could not confirm, and the receipt shows it saved": true,
+    "lost pairing answer: the retry gets a key that works, and one device is added": true,
+    "double approve: exactly one device's answer went through": true,
+    "double approve: the other device is told who answered": true,
+    "double approve: the winner's retry is still a yes": true,
+    "double approve: Recent requests name the device": true,
+    "conflicting answers: the first stands and the second is told who": true,
+    "ten phones: no client was answered 429 during the streamed reply": true,
+    "ten phones: every phone ends with exactly the streamed reply": true,
+    "freshness: a query's answer says when it was read, and the server's time": true,
+    "cold start: a client asking while Perry starts is answered, not refused": true
+  },
+  "notes": {
+    "double send: both taps succeed": [
+      "fulfilled",
+      "fulfilled"
+    ],
+    "double send: one turn, one receipt": {
+      "turns": 1
+    },
+    "lost answer: the client retried and reports it saved": "saved",
+    "lost answer: still one turn": {
+      "turns": 1
+    },
+    "lost answer, not idempotent: says it could not confirm, and the receipt shows it saved": {
+      "unsure": "unknown",
+      "receipt": true
+    },
+    "lost pairing answer: the retry gets a key that works, and one device is added": {
+      "checkIn": 200,
+      "added": 1
+    },
+    "double approve: exactly one device's answer went through": {
+      "fromPhone": true,
+      "fromDesktop": false
+    },
+    "double approve: the other device is told who answered": "Answered on Mani's iPhone: approved.",
+    "double approve: Recent requests name the device": {
+      "id": "3t5f1z3yy6y0z8q92ct472n1rx",
+      "kind": "command",
+      "title": "Run command 0",
+      "runner": "Studio",
+      "status": "approved",
+      "decidedBy": "phone",
+      "decidedByName": "Mani's iPhone",
+      "createdAt": 1796397956139,
+      "decidedAt": 1796397956611
+    },
+    "conflicting answers: the first stands and the second is told who": {
+      "first": true,
+      "second": false,
+      "outcome": "Answered on Mani's iPhone: approved."
+    },
+    "ten phones: no client was answered 429 during the streamed reply": {
+      "responses": 270,
+      "refused": 0
+    },
+    "ten phones: every phone ends with exactly the streamed reply": {
+      "exact": 10,
+      "of": 10,
+      "replyChars": 100000
+    },
+    "ten phones: answers per phone during the stream": 27,
+    "freshness: a query's answer says when it was read, and the server's time": {
+      "value": 1,
+      "reads": [
+        "approvals"
+      ],
+      "etag": "4a0f802a.1f",
+      "at": 1796397965132,
+      "now": 1796397965133
+    },
+    "cold start: a client asking while Perry starts is answered, not refused": [
+      {
+        "importMs": 342.7,
+        "startBackendMs": 89.3,
+        "earlyClient": {
+          "status": 200,
+          "answeredAfterMs": 98.9,
+          "waitedMs": 10.9
+        },
+        "firstAfterReadyMs": 0.2,
+        "firstApprovalsMs": 0.5,
+        "warmListMs": 5.1
+      },
+      {
+        "importMs": 235.1,
+        "startBackendMs": 33.7,
+        "earlyClient": {
+          "status": 200,
+          "answeredAfterMs": 37.2,
+          "waitedMs": 4.3
+        },
+        "firstAfterReadyMs": 0.1,
+        "firstApprovalsMs": 0.2,
+        "warmListMs": 6.7
+      },
+      {
+        "importMs": 151.1,
+        "startBackendMs": 27.4,
+        "earlyClient": {
+          "status": 200,
+          "answeredAfterMs": 30.4,
+          "waitedMs": 3.7
+        },
+        "firstAfterReadyMs": 0.1,
+        "firstApprovalsMs": 0.2,
+        "warmListMs": 7.7
+      }
+    ]
+  }
+}

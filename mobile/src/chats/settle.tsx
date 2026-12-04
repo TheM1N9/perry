@@ -3,8 +3,8 @@
  * a confirmation, a Settled screen to bring one back, and the days in Settings. A Perry from before settling has
  * none of it, and the app then shows none of it.
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { AccessibilityInfo, Alert, Animated, PanResponder, Pressable, StyleSheet, View } from "react-native";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
+import { AccessibilityInfo, Alert, Animated, PanResponder, Platform, Pressable, StyleSheet, View } from "react-native";
 import { BackendError, functionName } from "@/client/backend";
 import { useConvex, useMutation } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -37,7 +37,7 @@ export const retentionName = functionName(api.settle.getRetention);
 export const settledCountName = functionName(api.settle.settledCount);
 
 /** What the Undo bar says: a chat just settled (with Undo), just brought back, or what went wrong. */
-type Undo = { id: string; title: string; settled: boolean; error?: string };
+type Undo = { id: string; title: string; settled: boolean; error?: string; note?: string };
 
 /** Settle and unsettle, with the Undo bar's state: the chat just settled, for a few seconds. */
 export function useSettleChat(key: string) {
@@ -53,8 +53,9 @@ export function useSettleChat(key: string) {
   };
   const settle = async (chat: { id: string; title: string }) => {
     try {
-      await settleChat({ key, id: chat.id });
-      show({ id: chat.id, title: chat.title, settled: true });
+      const done = await settleChat({ key, id: chat.id });
+      // Already settled elsewhere (another app, an agent): nothing of this swipe's to undo.
+      show(done.changed === false ? { id: chat.id, title: chat.title, settled: true, note: `“${chat.title}” was already settled` } : { id: chat.id, title: chat.title, settled: true });
       AccessibilityInfo.announceForAccessibility(`Settled ${chat.title}`);
     } catch (cause) {
       show({ id: chat.id, title: chat.title, settled: false, error: `Couldn't settle it: ${errorText(cause)}` }, 8000);
@@ -80,9 +81,9 @@ export function UndoBar({ undo, onUndo, onDismiss }: { undo: Undo | null; onUndo
   return (
     <View accessibilityLiveRegion="polite" testID="undo-bar" style={[styles.bar, { backgroundColor: colors.foreground }]}>
       <Text numberOfLines={2} style={{ flex: 1, color: colors.background }}>
-        {undo.error ?? (settled ? `Settled “${undo.title}”` : `“${undo.title}” is back in your chats`)}
+        {undo.error ?? undo.note ?? (settled ? `Settled “${undo.title}”` : `“${undo.title}” is back in your chats`)}
       </Text>
-      {!undo.error && settled ? (
+      {!undo.error && !undo.note && settled ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Undo" onPress={onUndo} hitSlop={8} style={styles.barAction}>
           <Text style={[font("semibold"), { color: colors.background }]}>Undo</Text>
         </Pressable>
@@ -133,6 +134,12 @@ export function SettledLine({ id, title, settledAt, deletesAt, offline }: { id: 
   );
 }
 
+/** The web's element under a row, which takes DOM listeners (react-native-web hands it over as the ref). */
+type Clickable = {
+  addEventListener?: (type: "click", listener: (event: { stopPropagation(): void; preventDefault(): void }) => void, capture: boolean) => void;
+  removeEventListener?: (type: "click", listener: (event: { stopPropagation(): void; preventDefault(): void }) => void, capture: boolean) => void;
+};
+
 /** How far a row moves before letting go settles it. */
 const SWIPE_AT = 96;
 
@@ -145,18 +152,31 @@ export function Swipeable({ label, onSwipe, disabled, children }: { label: strin
   const x = useRef(new Animated.Value(0)).current;
   const latest = useRef({ onSwipe, disabled });
   latest.current = { onSwipe, disabled };
+  // When a drag last ended: on the web a press is the click that ends any drag, and that click is the swipe's, not a tap.
+  const dragged = useRef(0);
+  const row = useRef<ComponentRef<typeof View>>(null);
+  useEffect(() => {
+    const node = row.current as unknown as Clickable | null;
+    if (Platform.OS !== "web" || !node?.addEventListener) return;
+    const swallow = (event: { stopPropagation(): void; preventDefault(): void }) => {
+      if (Date.now() - dragged.current < 400) { event.stopPropagation(); event.preventDefault(); }
+    };
+    node.addEventListener("click", swallow, true);
+    return () => node.removeEventListener?.("click", swallow, true);
+  }, []);
   const responder = useRef(PanResponder.create({
     // Only a sideways drag: a vertical one scrolls the list.
     onMoveShouldSetPanResponder: (_, gesture) => !latest.current.disabled && Math.abs(gesture.dx) > 12 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5,
     onPanResponderMove: (_, gesture) => x.setValue(Math.min(0, gesture.dx)),
     onPanResponderRelease: (_, gesture) => {
+      dragged.current = Date.now();
       if (gesture.dx <= -SWIPE_AT) {
         Animated.timing(x, { toValue: -400, duration: 160, useNativeDriver: true }).start(() => { x.setValue(0); latest.current.onSwipe(); });
       } else {
         Animated.spring(x, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start();
       }
     },
-    onPanResponderTerminate: () => Animated.spring(x, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start(),
+    onPanResponderTerminate: () => { dragged.current = Date.now(); Animated.spring(x, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start(); },
   })).current;
   useEffect(() => () => x.stopAnimation(), [x]);
   return (
@@ -164,7 +184,7 @@ export function Swipeable({ label, onSwipe, disabled, children }: { label: strin
       <View style={[StyleSheet.absoluteFill, styles.behind, { backgroundColor: colors.brandSoft }]} importantForAccessibility="no-hide-descendants">
         <Text style={[font("semibold"), { color: colors.primary }]}>{label}</Text>
       </View>
-      <Animated.View {...responder.panHandlers} testID="swipe-row" style={{ transform: [{ translateX: x }], backgroundColor: colors.background }}>
+      <Animated.View ref={row} {...responder.panHandlers} testID="swipe-row" style={{ transform: [{ translateX: x }], backgroundColor: colors.background }}>
         {children}
       </Animated.View>
     </View>

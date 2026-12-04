@@ -420,6 +420,10 @@ function loader(ctx: QueryCtx, now: number) {
     } else if (job.waiting) {
       state = { status: "blocked", label: "Waiting for reset" };
       line = job.waiting.why;
+    } else if (job.noEngine && job.enabled) {
+      // Perry's own upkeep on a computer with no engine ready yet (jobs.noEngine): nothing failed, it waits.
+      state = { status: "queued", label: "Waiting for an engine" };
+      line = job.noEngine;
     } else if (job.lastError) {
       state = { status: "failed", label: "Failed" };
       line = plainReason(job.lastError) ?? NO_REASON;

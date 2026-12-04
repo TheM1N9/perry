@@ -52,10 +52,14 @@ export function useSettle() {
   const settle = async (chat: Pick<ChatSummary, "id" | "title">, advance = pathname === `/chat/${chat.id}`) => {
     try {
       const done = await settleChat({ key: dashboardKey, id: chat.id, advance });
-      if (advance) router.push(done.next ? `/chat/${done.next}` : "/chat");
-      toast.success(`Settled “${chat.title}”`, {
+      // Only while the owner is still on it: they may have opened another chat while this was on its way.
+      const stillHere = advance && window.location.pathname === `/chat/${chat.id}`;
+      if (stillHere) router.push(done.next ? `/chat/${done.next}` : "/chat");
+      // Already settled (another app, an agent): there is nothing of this click's to undo.
+      if (done.changed === false) toast.success(`“${chat.title}” was already settled`, { id: `settle-${chat.id}` });
+      else toast.success(`Settled “${chat.title}”`, {
         id: `settle-${chat.id}`,
-        action: { label: "Undo", onClick: () => void unsettle(chat, { undo: true, reopen: advance }) },
+        action: { label: "Undo", onClick: () => void unsettle(chat, { undo: true, reopen: stillHere }) },
       });
     } catch (cause) {
       toast.error(`Couldn't settle it: ${errorText(cause)}`, { id: `settle-${chat.id}` });
@@ -138,7 +142,10 @@ export function SettledChats({ chats, row }: { chats: ChatSummary[]; row: (chat:
   useEffect(() => {
     try { if (window.localStorage.getItem(OPEN_KEY) === "1") setOpenState(true); } catch { /* folded by default when storage is unavailable */ }
   }, []);
+  // The open chat's row shows, even when it is further down than the rows shown so far.
+  const at = chats.length > SETTLED_PAGE ? [...chats].sort((a, b) => (b.settledAt ?? 0) - (a.settledAt ?? 0)).findIndex((chat) => pathname === `/chat/${chat.id}`) : -1;
   useEffect(() => { if (here) setOpenState(true); }, [here]);
+  useEffect(() => { if (at >= 0) setShown((current) => Math.max(current, Math.ceil((at + 1) / SETTLED_PAGE) * SETTLED_PAGE)); }, [at]);
   const setOpen = (next: boolean) => {
     setOpenState(next);
     try { window.localStorage.setItem(OPEN_KEY, next ? "1" : "0"); } catch { /* only remembered while storage works */ }

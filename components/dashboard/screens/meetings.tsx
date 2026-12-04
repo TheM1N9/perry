@@ -6,7 +6,7 @@ import { HeadphonesIcon, SquareIcon, Trash2Icon, MessageSquareIcon, PlusIcon, Tr
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
-import { useAction, useMutation, useQuery } from "@/client/react";
+import { useAction, useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { MEETING_TEMPLATES, clockOf, transcriptText } from "@/convex/lib/meetings";
 import type { MeetingSummary, MeetingView } from "@/convex/meetings";
@@ -23,9 +23,10 @@ import { NoteEditor } from "@/components/notes/editor";
 import { inspectMarkdown } from "@/components/notes/markdown";
 import { ActionButton, EmptyState, List, ListSkeleton, Page, RelativeTime, StatusBadge } from "../common";
 import { useNoteSaves } from "./notes";
+import { removeWithUndo, useRemoving } from "../undo-remove";
 import { useChatDeadline } from "../chat/render-isolation";
 
-const labels = { asked: "Waiting for the pet", listening: "Listening", writing: "Writing notes", done: "Ready", failed: "Needs attention" } as const;
+const labels = { asked: "Waiting for your computer", listening: "Listening", writing: "Writing notes", done: "Ready", failed: "Needs attention" } as const;
 
 function MeetingStatus({ meeting }: { meeting: MeetingSummary }) {
   const live = meeting.endedAt === undefined && (meeting.status === "asked" || meeting.status === "listening");
@@ -37,7 +38,9 @@ function MeetingStatus({ meeting }: { meeting: MeetingSummary }) {
 
 export function Meetings() {
   const { dashboardKey: key } = useSession();
-  const meetings = useQuery(api.meetings.list, { key });
+  const listed = useQuery(api.meetings.list, { key });
+  const removing = useRemoving();
+  const meetings = useMemo(() => listed?.filter((meeting) => !removing.has(meeting.id)), [listed, removing]);
   const ask = useMutation(api.meetings.ask);
   const router = useRouter();
   return <Page title="Meetings" description="Your conversations, notes, and next steps."
@@ -99,7 +102,7 @@ export function MeetingScreen() {
   const { id } = useParams<{ id: string }>()!;
   const meeting = useQuery(api.meetings.get, { key, id });
   if (meeting === undefined) return <Page title="Meeting"><ListSkeleton rows={4} /></Page>;
-  if (!meeting) return <Page title="Meeting"><EmptyState title="This meeting isn’t here" action={<Button render={<Link href="/meetings" />}>Meetings</Button>}>It may have been deleted, or the desktop pet didn’t answer the listening request.</EmptyState></Page>;
+  if (!meeting) return <Page title="Meeting"><EmptyState title="This meeting isn’t here" action={<Button render={<Link href="/meetings" />}>Meetings</Button>}>It may have been deleted, or no computer answered the listening request. Check that the Perry desktop app is open.</EmptyState></Page>;
   return <MeetingDetail key={meeting.id} meeting={meeting} />;
 }
 
@@ -112,7 +115,7 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
   const stop = useMutation(api.meetings.stop);
   const regenerate = useMutation(api.meetings.regenerate);
   const chooseTemplate = useMutation(api.meetings.setTemplate);
-  const remove = useMutation(api.meetings.remove);
+  const client = useConvex();
   const rename = useMutation(api.meetings.rename);
   const add = useMutation(api.meetings.addAction);
   const createChat = useMutation(api.dashboard.createChat);
@@ -189,7 +192,7 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
         <div className="mb-6 flex items-center gap-3"><div className="relative flex-1"><SearchIcon aria-hidden className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground" /><Input aria-label="Search transcript" placeholder="Search transcript" value={search} onChange={(event) => setSearch(event.target.value)} className="pl-9 text-base" /></div><ActionButton variant="ghost" size="sm" disabled={!segments?.length} action={() => navigator.clipboard.writeText(transcriptText((segments ?? []).filter((segment) => matches(segment.text))))}><CopyIcon />{search ? "Copy matches" : "Copy"}</ActionButton></div>
         <div ref={transcriptBox} onScroll={(event) => { const box = event.currentTarget; following.current = box.scrollHeight - box.clientHeight - box.scrollTop < 40; }} className="max-h-[65dvh] space-y-7 overflow-y-auto px-1 pb-8" tabIndex={0} aria-label="Meeting transcript">
           {segments && segments.length > visibleSegments && <Button variant="ghost" size="sm" onClick={() => { following.current = false; setVisibleSegments((count) => count + 200); }}>Show earlier speech</Button>}
-          {segments === undefined ? <ListSkeleton rows={3} /> : !segments.length ? <EmptyState title={live ? "Listening for the conversation" : "No speech transcribed"}>{meeting.status === "asked" ? "Keep the desktop pet running on your computer." : live ? "The first words appear after a phrase is transcribed. The local model downloads once on first use." : "Check your microphone and system audio before the next recording."}</EmptyState>
+          {segments === undefined ? <ListSkeleton rows={3} /> : !segments.length ? <EmptyState title={live ? "Listening for the conversation" : "No speech transcribed"}>{meeting.status === "asked" ? "Keep the Perry desktop app open on your computer." : live ? "The first words appear after a phrase is transcribed. The local model downloads once on first use." : "Check your microphone and system audio before the next recording."}</EmptyState>
             : segments.filter((segment) => segment.text && matches(segment.text)).slice(-visibleSegments).map((segment) => <div key={segment.seq} className="flex gap-4">
               <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium">{segment.source === "you" ? "Y" : "O"}</span><div className="min-w-0"><p className="mb-1.5 flex items-baseline gap-3 text-xs"><span className="font-medium">{segment.source === "you" ? "You" : "Others"}</span><span className="tabular-nums text-muted-foreground">{clockOf(segment.startMs)}</span></p><p className="max-w-prose whitespace-pre-wrap text-base leading-7"><Highlighted text={segment.text} search={search} /></p></div>
             </div>)}
@@ -221,8 +224,10 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
       }}><MessageSquareIcon />Ask Perry</ActionButton>
       </>}
     </div>
-    <div className="mt-12 border-t pt-4"><ActionButton variant="ghost" className="text-muted-foreground hover:text-destructive" confirm={{ title: "Delete this meeting?", body: "This deletes the transcript and its notes page. To-dos you added stay on your list.", label: "Delete meeting" }}
-      action={async () => { await remove({ key, id: meeting.id }); router.push("/meetings"); }}><Trash2Icon />Delete meeting</ActionButton></div>
+    {/* Deleted with Undo (undo-remove.ts): the transcript and its notes page go once the Undo runs out. */}
+    <div className="mt-12 border-t pt-4"><Button variant="ghost" className="text-muted-foreground hover:text-destructive"
+      onClick={() => { router.push("/meetings"); removeWithUndo(client, { id: meeting.id, path: "meetings:remove", args: { key, id: meeting.id }, message: `Deleted “${meeting.title}”. To-dos you added stay.`, onUndo: () => router.push(`/meetings/${meeting.id}`) }); }}>
+      <Trash2Icon />Delete meeting</Button></div>
   </Page>;
 }
 

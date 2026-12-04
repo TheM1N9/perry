@@ -40,6 +40,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApprovalCard } from "../approval-card";
 import { DeleteDialog, RenameDialog } from "../app-sidebar";
+import { useChatSummary } from "../chat-list";
 import { APPS, ChannelIcon, EmptyState, TopBar } from "../common";
 import { MoveToProject, NewProjectDialog } from "../projects";
 import { useSkills } from "../screens/skills";
@@ -61,6 +62,7 @@ import { ClockIcon, Minimize2Icon, UnplugIcon } from "lucide-react";
 
 import { useChatDeadline, useChatEvent, useStableRecords } from "./render-isolation";
 import { useChatScroll } from "./use-chat-scroll";
+import { TimelineMinimap } from "./timeline-minimap";
 
 import { ChatPanel, ChatPanelToggle, useChatPanel } from "./panel/chat-panel";
 import { ChatAnnouncer } from "../chat-announcer";
@@ -138,9 +140,9 @@ export function ChatScreen() {
     return () => window.clearTimeout(timer);
   }, [connection]);
   const assistant = status?.assistantName ?? "Perry";
-  const chats = useQuery(api.dashboard.listChats, { key: dashboardKey });
-  const summary = chats?.find((item) => item.id === selectedId);
-  const parent = chats?.find((item) => item.id === summary?.parentConversationId);
+  // Its own row and its parent's, not the whole list: a change to another chat re-renders nothing here (chat-list.ts).
+  const summary = useChatSummary(selectedId) ?? undefined;
+  const parent = useChatSummary(summary?.parentConversationId) ?? undefined;
   const chat = useQuery(api.dashboard.getChat, selectedId ? { key: dashboardKey, id: selectedId } : "skip");
   const chatArgs = selectedId && chat ? { key: dashboardKey, id: selectedId } : "skip";
   const agentQuery = useOptionalQuery(api.dashboard.getChatAgents, chatArgs);
@@ -930,6 +932,7 @@ export function ChatScreen() {
       </TopBar>
 
       <div className={cn("flex min-h-0 flex-1 flex-col", !selectedId && "justify-center-safe overflow-y-auto")}>
+      <div className={cn("relative flex min-h-0 flex-col", selectedId ? "flex-1" : "shrink-0")}>
       <div ref={scroller} onScroll={onScroll} className={cn("relative min-h-0", selectedId ? "flex-1 overflow-y-auto" : "shrink-0")} id="content" tabIndex={-1}>
         <div className={cn("mx-auto flex w-full max-w-3xl flex-col px-4 sm:px-6", selectedId && "min-h-full")}>
           {detailsUnavailable && <p className="mt-4 text-sm text-muted-foreground" role="status">Some chat details are temporarily unavailable.</p>}
@@ -1031,6 +1034,8 @@ export function ChatScreen() {
             </ChatFiles.Provider>
           )}
         </div>
+      </div>
+      {selectedId && <TimelineMinimap key={selectedId} scroller={scroller} messages={conversation} onNavigate={releaseScroll} />}
       </div>
 
       <div className="relative shrink-0 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-6">
