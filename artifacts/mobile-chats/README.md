@@ -13,13 +13,15 @@ pnpm --dir mobile install
 bun artifacts/mobile-chats/run.ts node_modules/.cache/mobile-chats
 ```
 
-The server needs `dashboard:listChatsPage`, `dashboard:attachStorage` and
-voice-note transcription (PR #431). To test against another checkout's build,
-set `PERRY_E2E_SERVER=<that checkout>`. A small proxy puts the app and Perry on
-one origin. When Perry has no `GET /api/version` yet, the proxy stands in for
-it. `PERRY_E2E_WEB` reuses an existing web export, and `PERRY_E2E_BROWSER` picks
-the Chrome binary. The result is `result.json` plus screenshots in the output
-folder. The exit code is 0 only when every check passed.
+The app pairs as a phone through its own pair screen, typing a code from
+`devices:pairStart` and the address, so every call carries the phone's own
+device key. A small proxy serves the export and Perry from one origin, as a
+browser needs. It can also cut one send's answer mid-body (E30) or answer 502
+for everything (a cold start without Perry). `PERRY_E2E_SERVER=<checkout>` runs
+another checkout's build instead of this one's. `PERRY_E2E_WEB` reuses a web
+export, and `PERRY_E2E_BROWSER` picks the Chrome binary. The result is
+`result.json` plus screenshots in the output folder. The exit code is 0 only
+when every check passed.
 
 The web target can't show photos inside messages, because React Native Web's
 `Image` sends no `Authorization` header. iOS and Android do send it, so this
@@ -27,6 +29,7 @@ check reads attachments from Perry's tables instead.
 
 ## What could go wrong, and the check for it
 
+- Pairing doesn't give the phone a key of its own → `pairedAsAPhoneWithItsOwnKey`.
 - The list loads everything at once, skips or repeats chats between pages, or
   search finds nothing → `listFirstPageIs30` (the first `listChatsPage` asks
   for 30), `listPagesInOnScrollWithoutGapsOrRepeats` (71 chats, the oldest at

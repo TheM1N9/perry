@@ -37,7 +37,7 @@ export default function Thread() {
   const router = useRouter();
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const outbox = outboxFor(client, key);
+  const outbox = outboxFor(session!.server, client);
   const outgoing = useOutbox(outbox);
   // A new chat's first message makes it: then this screen becomes that chat.
   const [made, setMade] = useState<{ requestId: string; id?: ChatId } | null>(null);

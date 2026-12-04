@@ -7,8 +7,10 @@
  * nothing twice: uploads already attached are kept, and a send whose answer
  * was lost is checked with sendReceipt before anything is sent again.
  *
- * One outbox per backend client, so it goes with the session (unpairing).
- * An entry leaves when the chat lists its message or the owner discards it.
+ * One outbox per paired server and key, so it goes with the session (unpairing)
+ * but not with the client: the session swaps its client when the phone moves to
+ * another of the server's addresses, and what was on its way goes on over the
+ * new one. An entry leaves when the chat lists its message or the owner discards it.
  */
 import { useSyncExternalStore } from "react";
 import { BackendError, WriteOutcomeUnknownError, type BackendClient } from "@/client/backend";
@@ -62,22 +64,37 @@ function connected(client: BackendClient, signal: AbortSignal) {
   });
 }
 
-const transport = (error: unknown) => !(error instanceof BackendError) || error instanceof WriteOutcomeUnknownError || [0, 502, 503, 504].includes(error.status);
+/** The connection, not Perry, failed. A success status whose body broke off (the client reports "The server answered 200.") is an answer lost too. */
+const transport = (error: unknown) => !(error instanceof BackendError) || error instanceof WriteOutcomeUnknownError
+  || [0, 502, 503, 504].includes(error.status) || (error.status >= 200 && error.status < 300);
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export class Outbox {
   private items: Outgoing[] = [];
   private listeners = new Set<() => void>();
   private running = new Map<string, AbortController>();
-  private stopConnection: () => void;
+  private stopConnection = () => {};
+  private client!: BackendClient;
   closed = false;
 
-  constructor(private readonly client: BackendClient, private readonly key: string) {
+  constructor(readonly id: string, private readonly key: string, client: BackendClient) {
+    this.attach(client);
+  }
+
+  /** The session's client now. Sends cut short by the old one, and those that failed for want of a connection, go again over it. */
+  attach(client: BackendClient) {
+    if (this.closed || client === this.client) return;
+    this.stopConnection();
+    this.client = client;
     // Back online: what failed only for want of a connection goes again, once.
     this.stopConnection = client.subscribeConnection(() => {
-      if (client.connectionSnapshot() !== "connected") return;
-      for (const item of this.items) if (item.stage === "failed" && item.transient) this.retry(item.requestId);
+      if (client.connectionSnapshot() === "connected") this.retryTransient();
     });
+    this.retryTransient();
+  }
+
+  private retryTransient() {
+    for (const item of this.items) if (item.stage === "failed" && item.transient) this.retry(item.requestId);
   }
 
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -93,6 +110,7 @@ export class Outbox {
   /** Queue a message and start sending it. Returns its requestId. */
   send(entry: { chatId: Id<"conversations"> | null; text: string; files: LocalFile[]; duringReply: boolean }): string {
     const requestId = newRequestId();
+    if (this.closed) return requestId;
     const item: Outgoing = {
       requestId, chatId: entry.chatId, ...(entry.chatId ? {} : { createId: newRequestId() }), text: entry.text, files: entry.files,
       uploads: entry.files.map(() => ({})), stage: entry.files.length ? "uploading" : entry.chatId ? "sending" : "creating", duringReply: entry.duringReply, at: Date.now(),
@@ -107,7 +125,7 @@ export class Outbox {
 
   retry(requestId: string) {
     const item = this.get(requestId);
-    if (!item || this.running.has(requestId) || item.stage !== "failed") return;
+    if (this.closed || !item || this.running.has(requestId) || item.stage !== "failed") return;
     this.set(requestId, { error: undefined, transient: false, stage: "sending" });
     void this.deliver(requestId);
   }
@@ -121,6 +139,7 @@ export class Outbox {
   }
 
   close() {
+    if (this.closed) return;
     this.closed = true;
     this.stopConnection();
     for (const controller of this.running.values()) controller.abort();
@@ -177,10 +196,11 @@ export class Outbox {
         // The answer was lost (or a gateway in front of Perry gave up): it may have been sent. Asked once the connection is back, never guessed.
         this.set(requestId, { stage: "checking" });
         for (;;) {
-          await connected(client, signal);
+          // The session's client may have changed meanwhile: asked over the one in use.
+          await connected(this.client, signal);
           signal.throwIfAborted();
           try {
-            if (!await client.query(api.dashboard.sendReceipt, { key, id: chatId, requestId })) await client.mutation(api.dashboard.sendChat, args);
+            if (!await this.client.query(api.dashboard.sendReceipt, { key, id: chatId, requestId })) await this.client.mutation(api.dashboard.sendChat, args);
             break;
           } catch (again) {
             if (!transport(again)) throw again;
@@ -191,7 +211,10 @@ export class Outbox {
       if (!signal.aborted) this.set(requestId, { stage: "sent" });
     } catch (error) {
       if (signal.aborted) return;
-      this.set(requestId, { stage: "failed", error: message(error), transient: transport(error) });
+      const moved = this.client !== client;
+      this.set(requestId, { stage: "failed", error: message(error), transient: moved || transport(error) });
+      // Cut short by a client the session has replaced: straight on over the new one (from where it got to).
+      if (moved) queueMicrotask(() => this.retry(requestId));
     } finally {
       if (this.running.get(requestId) === controller) this.running.delete(requestId);
     }
@@ -204,16 +227,20 @@ export class Outbox {
   }
 }
 
-const outboxes = new WeakMap<BackendClient, Outbox>();
+/** One session at a time, so one outbox: another server or key replaces it. */
+let current: Outbox | null = null;
 
-/** The session's outbox. The chats tab closes it when the session ends ((chats)/_layout.tsx); it is forgotten with its client. */
-export function outboxFor(client: BackendClient, key: string): Outbox {
-  let outbox = outboxes.get(client);
-  if (!outbox || outbox.closed) {
-    outbox = new Outbox(client, key);
-    outboxes.set(client, outbox);
+/**
+ * The session's outbox, made with its client the first time. (chats)/_layout.tsx
+ * gives it each new client of the session, and closes it when the session ends.
+ */
+export function outboxFor(server: { serverId: string; key: string }, client: BackendClient): Outbox {
+  const id = `${server.serverId}\n${server.key}`;
+  if (current?.id !== id || current.closed) {
+    current?.close();
+    current = new Outbox(id, server.key, client);
   }
-  return outbox;
+  return current;
 }
 
 export function useOutbox(outbox: Outbox): Outgoing[] {

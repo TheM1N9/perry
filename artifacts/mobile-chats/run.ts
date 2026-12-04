@@ -81,7 +81,7 @@ try {
   }
   const seeding = Promise.resolve();
 
-  // --- The same origin for the app and Perry, with /api/version (C5) stood in -----------------------
+  // --- The app and Perry on one origin, as a browser needs ---------------------------------------------
   let dropNextSend = 0;
   const sends: string[] = [];
   const listCalls: Array<{ cursor: string | null; numItems: number; search?: string }> = [];
@@ -211,12 +211,17 @@ try {
   });
   const userMessages = async (chat: string) => (await app.messagesOf(chat)).filter((m: any) => m.role === "user");
 
-  // --- Paired (the key and server as pairing stores them: store.web.ts) -------------------------------
+  // --- Paired as a phone, through the pair screen: a code from Settings → Devices (devices:pairStart), typed with the address --
   await send("Page.navigate", { url: ORIGIN });
-  await until(() => js(`document.readyState === "complete"`), "the app to load", 60);
-  const version = await (await fetch(`${ORIGIN}/api/version`)).json() as { serverId: string; name: string };
-  await js(`localStorage.setItem("perry.server", ${sel(JSON.stringify({ url: ORIGIN, key: KEY, serverId: version.serverId, name: version.name }))}); location.reload(); true`);
+  await until(() => visible('input[aria-label="Pairing code"]'), "the pair screen", 60);
+  const { code } = await call<{ code: string }>("devices:pairStart", { key: KEY, kind: "phone" });
+  await type('input[aria-label="Pairing code"]', code);
+  await type(`input[aria-label="Perry's address"]`, ORIGIN);
+  await tapText("Pair");
   await until(async () => (await count('[data-testid="chat-row"]')) > 0, "the chat list", 60);
+  const phones = rows("petDevices").filter((device: any) => device.kind === "phone" && !device.revokedAt);
+  const stored = JSON.parse(await js(`localStorage.getItem("perry.server")`) as string);
+  check("pairedAsAPhoneWithItsOwnKey", phones.length === 1 && Boolean(stored.deviceId) && stored.key !== KEY, { phones: phones.length, deviceId: Boolean(stored.deviceId) });
 
   // --- Chat list: pages of 30, more on scrolling, search (C7) -----------------------------------------
   // The web FlatList renders only the rows near the screen, so pages are read at the proxy.
@@ -392,7 +397,12 @@ try {
   await diagnose().catch(() => {});
   notes.apiErrors = apiLog.slice(-30);
 } finally {
-  chrome?.kill("SIGKILL");
+  // Its profile is deleted once Chrome has really gone.
+  if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
+    const exited = new Promise((resolve) => chrome!.once("exit", resolve));
+    chrome.kill("SIGKILL");
+    await Promise.race([exited, sleep(5_000)]);
+  }
   proxy?.close();
   for (const dir of [world, fixtures, profile]) if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
   const passed = await app.finish();
