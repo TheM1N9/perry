@@ -4,7 +4,7 @@
  * "Not available on this device" (E12, E58). The session cookie is kept by the
  * system's web view across restarts.
  */
-import { Stack, useFocusEffect, useIsFocused } from "expo-router";
+import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, Linking, Platform, Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-screens/experimental";
@@ -13,7 +13,7 @@ import type { ShouldStartLoadRequest } from "react-native-webview/lib/WebViewTyp
 import { usePerry } from "~/perry/provider";
 import { font, size, space, TARGET, useColors } from "~/theme";
 import { Button, ConnectionBanner, Empty, Loading, Notice, Text } from "~/ui";
-import { dashboardPath, destination, pageMessage, pageScript, signInUrl } from "./page";
+import { dashboardPath, destination, meetingPath, pageMessage, pageScript, signInUrl } from "./page";
 import { shareFile } from "./share";
 
 /**
@@ -76,6 +76,21 @@ export function DashboardView() {
     setVerified(null);
     setLoad((count) => count + 1);
   }, []);
+
+  // A "meeting notes ready" notification opens `/dashboard?meeting=<id>`: load that meeting's page, and drop
+  // the parameter so the same notification can open it again.
+  const { meeting } = useLocalSearchParams<{ meeting?: string }>();
+  useEffect(() => {
+    if (meeting === undefined) return;
+    const page = meetingPath(meeting);
+    if (page) {
+      path.current = page;
+      canGoBack.current = false;
+      setFailure(null);
+      setLoad((count) => count + 1);
+    }
+    router.setParams({ meeting: undefined });
+  }, [meeting]);
 
   // Android's back goes back in the dashboard first, only while this tab is the one shown.
   useFocusEffect(useCallback(() => {

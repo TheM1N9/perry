@@ -17,6 +17,12 @@ export function signInUrl(server: string, key: string, path = "/"): string {
   return `${server}${path}#key=${encodeURIComponent(key)}`;
 }
 
+/** A meeting's page, for `/dashboard?meeting=<id>` (a "meeting notes ready" notification); null for anything else. */
+export function meetingPath(id: string): string | null {
+  // The id goes into an address: nothing that could name another page.
+  return /^[\w-]{1,100}$/.test(id) ? `/meetings/${id}` : null;
+}
+
 /** The path and query of a dashboard address, to come back to; null for anywhere else. */
 export function dashboardPath(address: string, server: string): string | null {
   try {

@@ -49,7 +49,8 @@ device session cookie, as `perry open`'s link does. It runs with the phone's
 scope, so what a phone may not do says "Not available on this device". Links to
 other sites open in the system browser, downloads and stored files go to the
 share sheet (`src/dashboard/page.ts`), iPhone has pull to refresh, and
-Android's back button goes back in the page first.
+Android's back button goes back in the page first. A "meeting notes ready"
+notification (`/dashboard?meeting=<id>`) opens that meeting's page.
 
 Settings pauses and resumes Perry and chooses what this phone is notified of.
 The notification switches need a phone paired with a key of its own (not the
