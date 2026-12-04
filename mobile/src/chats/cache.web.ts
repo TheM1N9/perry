@@ -15,9 +15,9 @@ export async function readCachedChats(serverId: string): Promise<CachedChat[] | 
 }
 
 export async function writeCachedChats(serverId: string, chats: CachedChat[]) {
-  try { globalThis.localStorage.setItem(NAME, JSON.stringify({ serverId, chats })); } catch {}
+  try { globalThis.localStorage.setItem(NAME, JSON.stringify({ serverId, chats })); } catch { /* Storage full or blocked: a cold start offline shows nothing, as before. */ }
 }
 
 export async function clearCachedChats() {
-  try { globalThis.localStorage.removeItem(NAME); } catch {}
+  try { globalThis.localStorage.removeItem(NAME); } catch { /* Storage blocked: there is nothing it could have kept. */ }
 }

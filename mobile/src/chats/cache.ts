@@ -30,5 +30,5 @@ export async function writeCachedChats(serverId: string, chats: CachedChat[]) {
 }
 
 export async function clearCachedChats() {
-  try { const target = file(); if (target.exists) target.delete(); } catch {}
+  try { const target = file(); if (target.exists) target.delete(); } catch { /* Nothing saved, or already gone: either way no chat list is kept. */ }
 }
