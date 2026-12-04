@@ -12,6 +12,7 @@ import { useSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
+import { RestartToFinish } from "./restart-to-finish";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
@@ -39,6 +40,8 @@ export function NetworkAccess({ compact = false, onChange }: { compact?: boolean
   const [wanted, setWanted] = useState<{ on: boolean; since: number } | null>(null);
   const [asking, setAsking] = useState(false);
   const [stuck, setStuck] = useState(false);
+  /** Perry asked to restart to finish updating (RestartToFinish): asked again until he is back, up to date. */
+  const [restartingAll, setRestartingAll] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -72,6 +75,15 @@ export function NetworkAccess({ compact = false, onChange }: { compact?: boolean
     return () => { stopped = true; clearInterval(timer); };
   }, [wanted, refresh, onChange]);
 
+  useEffect(() => {
+    if (!restartingAll) return;
+    let stopped = false;
+    const timer = setInterval(() => {
+      void refresh().then((next) => { if (!stopped && next && !next.supervisorBehind) setRestartingAll(false); });
+    }, RESTART_POLL_MS);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [restartingAll, refresh]);
+
   const change = async (on: boolean) => {
     setAsking(false);
     setStuck(false);
@@ -79,6 +91,7 @@ export function NetworkAccess({ compact = false, onChange }: { compact?: boolean
       const result = await setAccess({ key: dashboardKey, on });
       if (result.restarting) setWanted({ on, since: Date.now() });
       else await refresh();
+      if (result.restartPerry) toast.info(`Saved. Perry ${on ? "opens to your network" : "goes back to this computer alone"} when he restarts.`);
     } catch (cause) {
       toast.error(errorText(cause));
     }
@@ -110,6 +123,15 @@ export function NetworkAccess({ compact = false, onChange }: { compact?: boolean
             <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" />
             Perry hasn&apos;t restarted by himself. On this computer, open the Perry app&apos;s menu and choose Restart Perry.
           </p>
+        )}
+        {view.supervisorBehind && !wanted && (
+          <div className="mt-3" data-network-restart-to-finish>
+            <RestartToFinish onAsked={() => setRestartingAll(true)}>
+              {view.network !== view.wantsNetwork
+                ? `Perry still listens ${view.network ? "on your network" : "on this computer alone"}. Restarting him finishes his update and has him listen ${view.wantsNetwork ? "on your network" : "on this computer alone"}.`
+                : "Part of Perry still runs the version from before his update, so he can't move himself until he restarts."}
+            </RestartToFinish>
+          </div>
         )}
         {view.fromEnvironment && (
           <p className="mt-2 text-sm text-muted-foreground">PERRY_HOST is set where Perry is started from, so it can&apos;t be changed here.</p>

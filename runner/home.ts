@@ -20,6 +20,7 @@ import { join } from "node:path";
  *   engine-versions.json  the newest release of each engine's CLI, as last looked up
  *   update-request.json  an update the dashboard asked for, for `perry run` to do
  *   update-result.json   how the last one went, for the dashboard to show
+ *   restart-perry-request.json  the dashboard asking the desktop app to restart Perry, to finish an update
  *   default-engine.json  the default engine `perry setup` chose while Perry was not running, for its server to take when it starts
  *
  * PERRY_HOME moves the whole thing.
@@ -43,6 +44,8 @@ export const PATHS = {
   updateResult: join(HOME, "update-result.json"),
   /** The dashboard asking `perry run` to start it again, on where .env.local now says to listen (convex/network.ts). */
   restartRequest: join(HOME, "restart-request.json"),
+  /** The dashboard asking the desktop app on this computer to restart the whole of Perry, `perry run` too (convex/updates.ts restartPerry). */
+  restartPerryRequest: join(HOME, "restart-perry-request.json"),
   engineChoice: join(HOME, "default-engine.json"),
 };
 

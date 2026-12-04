@@ -17,6 +17,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ActionButton, ListSkeleton, Section } from "./common";
+import { RestartToFinish } from "./restart-to-finish";
 import { useVersionNotice } from "./version-notice";
 
 const RELOAD = "perry.update.reload";
@@ -142,6 +143,7 @@ function OwnerUpdates() {
   const busy = !reloadRequired && (view?.state === "downloading" || view?.state === "waiting" || view?.state === "updating");
   return <Section title="Updates" icon={<DownloadIcon />} tip="Updates download while you work. Choose Reload to install when you’re ready.">
     {view === undefined ? <ListSkeleton rows={1} /> : <div className="grid gap-3">
+      {view.supervisorBehind && !busy && !reloadRequired && <RestartToFinish />}
       <div className="flex flex-wrap items-center gap-3" data-update-state={view.state}>
         <div className="min-w-0 flex-1">
           <h3 className="flex items-center gap-2 text-sm font-medium">{busy && <Spinner className="size-4" />}{headline(view, reloadRequired)}</h3>

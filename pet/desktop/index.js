@@ -11,7 +11,7 @@
 
 import { app, ipcMain, Menu, nativeImage, net, Notification, shell, Tray } from "electron";
 import { execFile } from "node:child_process";
-import { unwatchFile, watchFile } from "node:fs";
+import { existsSync, readFileSync, rmSync, unwatchFile, watchFile } from "node:fs";
 import { join, sep } from "node:path";
 import { alertTracker, needsYouCount, routes } from "./alerts.js";
 import { watchPerry } from "./live.js";
@@ -31,6 +31,10 @@ const SIGNED_OUT_AGAIN_MS = 2000;
 const REFUSED_RETRY_MS = 30_000;
 /** `perry update` pulls, installs and rebuilds: it is given this long. */
 const UPDATE_TIMEOUT_MS = 30 * 60_000;
+/** How often Perry's folder is looked in for the dashboard asking for a restart (restart-perry-request.json). */
+const RESTART_ASKED_POLL_MS = 2000;
+/** A restart asked for longer ago than this was meant for an app that wasn't open then: left alone. */
+const RESTART_ASKED_TTL_MS = 2 * 60_000;
 /** What the tray's chores say while they run. */
 const CHORES = { stopping: "Stopping Perry…", restarting: "Restarting Perry…", updating: "Updating Perry…", checking: "Checking Perry…", logs: "Reading Perry's logs…" };
 
@@ -81,6 +85,7 @@ export function createDesktop(host) {
   /** A pairing asked for and not answered yet: kept here, as the window it was asked in can close and open again. */
   let pairing = false;
   let crashTimer = null;
+  let restartAskedTimer = null;
   let retryTimer = null;
   let signInTimer = null;
   /** The key was refused, so the window may be signed out once it works again. */
@@ -419,9 +424,25 @@ export function createDesktop(host) {
   }
 
   /**
+   * The dashboard's "Restart Perry to finish updating" (convex/updates.ts restartPerry): a `perry run` older than
+   * the rest of Perry can't replace itself, so this app restarts him, as its menu's Restart Perry, from outside.
+   * Left for later while another chore or a start is running.
+   */
+  function restartIfAsked() {
+    const file = join(home, "restart-perry-request.json");
+    if (!enabled || connection?.mode !== "local" || chore || starting || !existsSync(file)) return;
+    let at = 0;
+    try { at = Number(JSON.parse(readFileSync(file, "utf8")).at) || 0; } catch { /* unreadable: dropped below, as one too old */ }
+    rmSync(file, { force: true });
+    if (Date.now() - at < RESTART_ASKED_TTL_MS) void restart();
+  }
+
+  /**
    * Update Perry. A Perry that updates himself (he runs in the background, and is new enough to say so) does it
    * from Settings → General → Updates, which waits until he is free and goes back if it fails. Otherwise `perry
-   * update` is run here, and Perry started again on the new version, all one chore.
+   * update` is run here, and Perry started again on the new version, all one chore. A `perry run` older than the
+   * rest of Perry (supervisorBehind) can't replace itself after the update, so it is updated that way too, which
+   * restarts all of Perry; with nothing new to update to, Perry is only restarted, which finishes the last update.
    */
   async function update() {
     if (connection.mode !== "local" || chore || starting || !enabled) return;
@@ -430,7 +451,11 @@ export function createDesktop(host) {
       if (status === "connected") {
         const { value } = await call(fetch, connection, "updates:status");
         if (mine !== life) return;
-        if (value?.supervised) {
+        if (value?.supervisorBehind && !value.behind) {
+          await restart();
+          return;
+        }
+        if (value?.supervised && !value.supervisorBehind) {
           open("/settings/general");
           await call(fetch, connection, "updates:check").catch((error) => reportError("Could not look for an update", error));
           return;
@@ -657,6 +682,7 @@ export function createDesktop(host) {
     app.on("activate", onActivate);
     watchEnv();
     watchFile(launcher, { interval: 2000 }, readAgain);
+    restartAskedTimer = setInterval(restartIfAsked, RESTART_ASKED_POLL_MS);
     windowsShortcut();
     // macOS asks about notifications as the first one is shown: once, now, rather than at the first approval.
     if (process.platform === "darwin" && !state.read().notificationsAsked && Notification.isSupported()) {
@@ -688,6 +714,8 @@ export function createDesktop(host) {
     shown?.dispose();
     shown = null;
     clearTimeout(crashTimer);
+    clearInterval(restartAskedTimer);
+    restartAskedTimer = null;
     clearTimeout(retryTimer);
     clearTimeout(signInTimer);
     watcher?.close();

@@ -4,6 +4,7 @@ import { v } from "convex/values";
 import { ArgumentError } from "../server/validate";
 import { PATHS } from "../runner/home";
 import { dashboardVersion } from "../lib/dashboard-version";
+import { supervisorCode } from "../lib/supervisor-code";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { action, internalAction, internalMutation, internalQuery, mutation, query, type ActionCtx, type QueryCtx } from "./_generated/server";
@@ -55,6 +56,25 @@ export function supervised(): boolean {
   }
 }
 
+/** The checkout's supervisor code, worked out once: this server is started again by every update. */
+let checkoutCode: string | null = null;
+
+/**
+ * Whether the `perry run` this server runs under is older than this server: it
+ * doesn't say which code it runs (one from before it replaced itself after an
+ * update), or says another than the checkout's (lib/supervisor-code.ts). Such
+ * a one can't do what is newer than it (start the dashboard again on another
+ * address, replace itself after the next update), and only restarting Perry
+ * brings it up to date: the page says so, with one button (restartPerry).
+ */
+export function supervisorBehind(): boolean {
+  if (!supervised()) return false;
+  const running = process.env.PERRY_SUPERVISOR_CODE;
+  if (!running) return true;
+  checkoutCode ??= supervisorCode(REPO);
+  return running !== checkoutCode;
+}
+
 const available = (row: Doc<"updates"> | null) => Boolean(row?.behind && !row.problem);
 
 /** What Perry is in the middle of, if anything: an update would cut it off. */
@@ -95,6 +115,8 @@ export type UpdateView = {
   uiVersion?: string | null;
   /** Updates can run: Perry runs under `perry run` (perry start), which does them. */
   supervised: boolean;
+  /** `perry run` is older than the rest of Perry: restarting Perry finishes the update (supervisorBehind). */
+  supervisorBehind?: boolean;
   checkedAt?: number;
   /** How many changes there are to update to, and the newest; none while `problem` says why not. */
   behind: number;
@@ -120,6 +142,7 @@ export const status = query({
     return {
       uiVersion: dashboardVersion(),
       supervised: supervised(),
+      supervisorBehind: supervisorBehind(),
       checkedAt: row?.checkedAt,
       behind: row?.behind ?? 0,
       latest: row?.latest,
@@ -146,6 +169,22 @@ export const update = mutation({
     if (!row.requested && !row.wantedAt) await ctx.db.patch(row._id, { wantedAt: Date.now(), wantedTarget: args.expectedSha });
     await ctx.scheduler.runAfter(0, internal.updates.tick, {});
     return { waitingFor: await busyWith(ctx) };
+  },
+});
+
+/**
+ * "Restart Perry to finish updating": the desktop app on this computer picks
+ * the request up and does its menu's Restart Perry (pet/desktop/index.js),
+ * from outside Perry, which `perry run` can't do to itself. True when it was
+ * asked; the page says what to do when nothing picks it up.
+ */
+export const restartPerry = action({
+  args: { key: v.string() },
+  handler: async (_ctx, args): Promise<{ asked: boolean }> => {
+    assertDashboardKey(args.key);
+    if (!supervised()) throw new ArgumentError("Perry isn't running in the background here. Open the Perry app on this computer and choose Start Perry in its menu.");
+    writeFileSync(/*turbopackIgnore: true*/ PATHS.restartPerryRequest, `${JSON.stringify({ at: Date.now() })}\n`);
+    return { asked: true };
   },
 });
 

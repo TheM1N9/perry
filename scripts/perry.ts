@@ -39,10 +39,13 @@ import type { Readable } from "node:stream";
 import { z } from "zod";
 import { standing, type UpdateRequest, type UpdateResult } from "../convex/lib/checkout";
 import { listensOnNetwork, networkAccessHint, reachableAddresses } from "../convex/lib/devices";
+import { supervisorCode } from "../lib/supervisor-code";
 import { HOME, PATHS, readRunnerConfig, writeRunnerConfig } from "../runner/home";
 import { bold, dim, done, green, red, run, spinner, tail, yellow } from "./lib";
 
 export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+/** This file, as `perry run` replaces itself with its new version after an update (replaceSupervisor). */
+const SCRIPT = fileURLToPath(import.meta.url);
 export const PORT = Number(process.env.PERRY_PORT ?? 7377);
 const BIN_DIR = join(HOME, "bin");
 const NEXT_CLI = join(REPO, "node_modules", "next", "dist", "bin", "next");
@@ -273,7 +276,10 @@ async function runForeground(background = false) {
     process.exit(1);
   }
   const pidFile = process.env.PERRY_SERVICE_PID_FILE;
-  if (background && pidFile) {
+  // Started by an older `perry run` handing over to this one (replaceSupervisor): it stays, waiting, as the
+  // process the service manager knows, and the PID file goes on naming it; this one is already in its job.
+  const relayed = process.env.PERRY_SUPERVISOR_RELAY === "1";
+  if (background && pidFile && !relayed) {
     // Wait for the native launcher to assign this process to its job before creating any descendants.
     const deadline = Date.now() + 10_000;
     while (true) {
@@ -295,6 +301,11 @@ async function runForeground(background = false) {
       break;
     } catch (error) {
       if (!(error instanceof Error) || !("code" in error) || error.code !== "EEXIST") throw error;
+      // This process, replaced by its new version in place (replaceSupervisor), still holds it.
+      if (!windows && readFileSync(lock, "utf8") === record) {
+        process.on("exit", () => { try { if (readFileSync(lock, "utf8") === record) rmSync(lock); } catch { /* already removed, or another supervisor's now */ } });
+        break;
+      }
       let alive = windows ? windows.servicePid(windows.serviceContext(), lock, true) !== null : false;
       if (!windows) {
         const pid = Number(readFileSync(lock, "utf8"));
@@ -315,6 +326,10 @@ async function runForeground(background = false) {
   // The Windows service stops this process by the PID it notes here; the runner must not note its own.
   const childEnv = { ...process.env };
   delete childEnv.PERRY_SERVICE_PID_FILE;
+  delete childEnv.PERRY_SUPERVISOR_RELAY;
+  // Set when this process is the new version an update just replaced the old one with: the desktop pet is seen to once the dashboard is up.
+  const updatedFrom = process.env.PERRY_UPDATED_FROM;
+  delete childEnv.PERRY_UPDATED_FROM;
   // The native Windows launcher records both PID and process creation time before this script starts.
   if (pidFile && !background) {
     mkdirSync(dirname(pidFile), { recursive: true });
@@ -333,13 +348,17 @@ async function runForeground(background = false) {
   const head = exec(tool("git", ["rev-parse", "--short", "HEAD"]), { quiet: true });
   const node = nodePath();
   const nodeVersion = exec([node, "--version"], { quiet: true });
-  process.stdout.write(`${stamp()} [perry] version ${head.code === 0 ? head.output : "unknown"}; Bun ${process.versions.bun}; Node ${nodeVersion.code === 0 ? nodeVersion.output : "unavailable"}\n`);
+  // This process's own code, as the dashboard compares it with the checkout's (lib/supervisor-code.ts), and when it began running it.
+  const code = supervisorCode(REPO);
+  const since = Date.now();
+  process.stdout.write(`${stamp()} [perry] version ${head.code === 0 ? head.output : "unknown"} (supervisor ${code}); Bun ${process.versions.bun}; Node ${nodeVersion.code === 0 ? nodeVersion.output : "unavailable"}\n`);
   // PERRY_BUN: the dashboard can start `perry pet` itself (Settings → Desktop pet), and Bun runs it.
   // PERRY_SUPERVISOR: this process, which does the updates the dashboard asks for (convex/updates.ts).
   // Next's router headers and browser cookies share Node's request-header budget.
   // PERRY_HOST_SOURCE: whether Settings may change where it listens (.env.local), or the environment decides.
+  // PERRY_SUPERVISOR_CODE: which code this process runs, for the dashboard to tell when it is older than the checkout.
   const dashboardArgv = (host: string) => [node, "--max-http-header-size=65536", NEXT_CLI, "start", "-p", String(PORT), "-H", host];
-  const dashboardEnv = (host: string): NodeJS.ProcessEnv => ({ ...childEnv, NODE_ENV: "production", PERRY_HOST: host, PERRY_HOST_SOURCE: process.env.PERRY_HOST?.trim() ? "environment" : "file", PERRY_PORT: String(PORT), PERRY_BUN: process.execPath, PERRY_SUPERVISOR: String(process.pid) });
+  const dashboardEnv = (host: string): NodeJS.ProcessEnv => ({ ...childEnv, NODE_ENV: "production", PERRY_HOST: host, PERRY_HOST_SOURCE: process.env.PERRY_HOST?.trim() ? "environment" : "file", PERRY_PORT: String(PORT), PERRY_BUN: process.execPath, PERRY_SUPERVISOR: String(process.pid), PERRY_SUPERVISOR_CODE: code });
   const dashboard: Managed = { name: "dashboard", argv: dashboardArgv(HOST), env: dashboardEnv(HOST), failures: 0, startedAt: 0 };
   // A request left from before this start is already done: this start reads .env.local afresh.
   rmSync(PATHS.restartRequest, { force: true });
@@ -350,6 +369,8 @@ async function runForeground(background = false) {
   let stopping = false;
   // Stopped for an update: not started again until it is done.
   let paused = false;
+  /** Handing over to the new version of this file, after an update changed it (replaceSupervisor). */
+  let replacing = false;
   let updating = false;
   /** The dashboard alone stopped, to start again on a new address (Settings → Devices). */
   let restarting = false;
@@ -364,7 +385,7 @@ async function runForeground(background = false) {
   mkdirSync(dirname(statusFile), { recursive: true });
   let lastState = "";
   const report = (state: "starting" | "ready" | "failed" | "stopped", detail: string) => {
-    writeFileSync(statusFile, JSON.stringify({ pid: process.pid, at: Date.now(), state, detail }));
+    writeFileSync(statusFile, JSON.stringify({ pid: process.pid, at: Date.now(), state, detail, since, code }));
     if (`${state}: ${detail}` !== lastState) process.stdout.write(`${stamp()} [perry] ${state}: ${detail}\n`);
     lastState = `${state}: ${detail}`;
   };
@@ -446,13 +467,69 @@ async function runForeground(background = false) {
     if (updating || restarting || stopping || !existsSync(PATHS.updateRequest)) return;
     updating = true;
     const note = (line: string) => process.stdout.write(`${stamp()} [perry] ${line}\n`);
-    void selfUpdate({ pause, resume, note })
+    void selfUpdate({ pause, resume, note, code })
+      .then((from) => { if (from) return replaceSupervisor(from); })
       .catch((error) => note(`the update stopped: ${error instanceof Error ? error.message : String(error)}`))
       .finally(() => {
         updating = false;
-        if (paused && !stopping) resume();
+        if (paused && !stopping && !replacing) resume();
       });
   }, 2_000);
+
+  /**
+   * After an update that changed this file or anything it imports, the new version takes over, with the runner
+   * and the dashboard still stopped for the update, so they start once, on the new code, under it. On macOS and
+   * Linux this process becomes it (execve): the same PID for launchd or systemd, the same lock, the same log.
+   * Windows has no such call, so the new version starts as this one's child, in the same job, and this one stays
+   * only to wait for it, as the process the launcher and `perry stop` know; one already started that way hands
+   * back to the one waiting (REPLACE_EXIT), which starts the next. Only a version that starts is handed over to.
+   */
+  const replaceSupervisor = async (from: string) => {
+    const note = (line: string) => process.stdout.write(`${stamp()} [perry] ${line}\n`);
+    const checked = spawnSync(process.execPath, [SCRIPT, "help"], { cwd: REPO, env: { ...process.env, NO_COLOR: "1" }, stdio: "ignore", timeout: 60_000, windowsHide: true });
+    if (checked.status !== 0) {
+      note(`the new version of perry run did not start (${checked.status ?? checked.signal ?? checked.error?.message}); this one keeps running until Perry next starts`);
+      resume();
+      await petAfterUpdate(from, note, () => stopping);
+      return;
+    }
+    replacing = true;
+    clearInterval(updateTimer);
+    clearInterval(restartTimer);
+    clearInterval(healthTimer);
+    report("starting", "Updating Perry: starting on the new version");
+    note("perry run itself changed in this update; starting it again on the new version");
+    const argv = [process.execPath, SCRIPT, ...process.argv.slice(2)];
+    const env: NodeJS.ProcessEnv = { ...process.env, PERRY_UPDATED_FROM: from };
+    delete env.PERRY_SUPERVISOR_RELAY;
+    if (relayed) return process.exit(REPLACE_EXIT);
+    if (process.platform !== "win32") {
+      try {
+        // Bun and Node 23.11+ have it on macOS and Linux.
+        process.execve!(argv[0], argv, env);
+      } catch (error) {
+        note(`could not start the new version in place (${error instanceof Error ? error.message : String(error)}); starting it beside this one`);
+      }
+    }
+    // The new version takes the lock; this one only waits for it, passing on a stop.
+    try { if (readFileSync(lock, "utf8") === record) rmSync(lock); } catch { /* already gone */ }
+    for (const signal of ["SIGINT", "SIGTERM"] as const) process.removeAllListeners(signal);
+    let child: ChildProcess | null = null;
+    for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => { if (child?.pid) child.kill(signal); else process.exit(0); });
+    for (let next = env; ;) {
+      child = spawn(argv[0], argv.slice(1), { cwd: REPO, env: { ...next, PERRY_SUPERVISOR_RELAY: "1" }, stdio: "inherit", windowsHide: true });
+      const exited = await new Promise<number>((done) => {
+        child!.once("error", (error) => { note(`could not start the new version: ${error.message}`); done(1); });
+        child!.once("exit", (status, signal) => done(status ?? (signal ? 1 : 0)));
+      });
+      if (exited !== REPLACE_EXIT) process.exit(exited);
+      let again: string | undefined;
+      try { again = (JSON.parse(readFileSync(PATHS.updateResult, "utf8")) as UpdateResult).from; } catch { /* no record: the pet is left as it is */ }
+      next = { ...process.env };
+      if (again) next.PERRY_UPDATED_FROM = again;
+      delete next.PERRY_SUPERVISOR_RELAY;
+    }
+  };
 
   // The dashboard asking to be started again where .env.local now says to listen; the runner keeps going.
   const restartTimer = setInterval(() => {
@@ -482,7 +559,8 @@ async function runForeground(background = false) {
     report("stopped", "Perry was stopped");
     process.stdout.write(`${stamp()} [perry] stopping\n`);
     await endChildren();
-    if (pidFile) rmSync(pidFile, { force: true });
+    // Under a relay the PID file names the relay, which removes nothing: the launcher writes it afresh.
+    if (pidFile && !relayed) rmSync(pidFile, { force: true });
     process.exit(0);
   };
   process.on("SIGINT", stop);
@@ -490,12 +568,15 @@ async function runForeground(background = false) {
 
   process.stdout.write(`${stamp()} [perry] starting the runner and the dashboard on ${dashboardUrl()}\n`);
   for (const child of children) launch(child);
+  // The last step of the update that started this version.
+  if (updatedFrom) void petAfterUpdate(updatedFrom, (line) => process.stdout.write(`${stamp()} [perry] ${line}\n`), () => stopping);
   let checking = false;
   const startedAt = Date.now();
   const healthTimer = setInterval(async () => {
     if (checking || stopping) return;
     checking = true;
     try {
+      if (replacing) return;
       if (paused) return report("starting", "Updating Perry");
       if (restarting) return report("starting", MOVING);
       const proc = dashboard.proc;
@@ -526,6 +607,8 @@ async function runForeground(background = false) {
 
 /** A request this old, found as `perry run` starts, is from long ago: no surprise update now. */
 const REQUEST_TTL_MS = 10 * 60_000;
+/** How a `perry run` started by an older one (replaceSupervisor) asks that one to start its next version. */
+const REPLACE_EXIT = 75;
 
 /**
  * An update the dashboard asked for (update-request.json, written by
@@ -542,15 +625,17 @@ const REQUEST_TTL_MS = 10 * 60_000;
  * was made (built again only if that is gone): Perry comes back as he was, and
  * the dashboard says what failed.
  *
- * This process's own code stays what it was until it next starts (the next
- * login, or perry stop and perry start); the runner and the dashboard are new.
+ * When the update changed this process's own code (`code`, lib/supervisor-code.ts),
+ * the runner and the dashboard are left stopped, and the commit it came from
+ * returned: `perry run` starts again on the new version, and they start under
+ * it (replaceSupervisor). Otherwise they start again here.
  */
-async function selfUpdate({ pause, resume, note }: { pause: () => Promise<unknown>; resume: () => void; note: (line: string) => void }) {
+async function selfUpdate({ pause, resume, note, code }: { pause: () => Promise<unknown>; resume: () => void; note: (line: string) => void; code: string }): Promise<string | undefined> {
   let request: UpdateRequest | null = null;
   try { request = JSON.parse(readFileSync(PATHS.updateRequest, "utf8")); } catch { /* no request, or an unreadable one: nothing was asked */ }
   // Taken now, so whatever happens it is not done twice.
   rmSync(PATHS.updateRequest, { force: true });
-  if (!request?.id) return note("left an update request that could not be read");
+  if (!request?.id) { note("left an update request that could not be read"); return; }
   const asked = request;
   const log: string[] = [];
   const say = (line: string) => { note(line); log.push(line); };
@@ -558,21 +643,24 @@ async function selfUpdate({ pause, resume, note }: { pause: () => Promise<unknow
     const result: UpdateResult = { id: asked.id, by: asked.by, at: Date.now(), ...outcome, log: tail(log.join("\n").replace(/\x1b\[[0-9;]*m/g, ""), 40) };
     writeFileSync(PATHS.updateResult, `${JSON.stringify(result, null, 2)}\n`);
   };
-  if (Date.now() - asked.at > REQUEST_TTL_MS) return record({ ok: false, error: "The update was asked for too long ago, so Perry left it. Ask again." });
+  if (Date.now() - asked.at > REQUEST_TTL_MS) { record({ ok: false, error: "The update was asked for too long ago, so Perry left it. Ask again." }); return; }
 
   say(asked.by === "nightly" ? "updating Perry, as planned for the night" : "updating Perry, as asked from the dashboard");
   // Nothing stops for an update that cannot happen.
   const before = await standing(REPO, { fetch: !asked.target });
   if (before.problem) {
     say(before.problem);
-    return record({ ok: false, from: before.head, error: before.problem });
+    record({ ok: false, from: before.head, error: before.problem });
+    return;
   }
   if (asked.target && before.latest?.sha !== asked.target && before.head !== asked.target) {
-    return record({ ok: false, from: before.head, error: "The available update changed. Download the update again before installing." });
+    record({ ok: false, from: before.head, error: "The available update changed. Download the update again before installing." });
+    return;
   }
   if (!before.behind || !before.head || !before.latest) {
     say("already the latest");
-    return record({ ok: true, from: before.head, to: before.head });
+    record({ ok: true, from: before.head, to: before.head });
+    return;
   }
   const from = before.head;
   const target = before.latest;
@@ -623,6 +711,8 @@ async function selfUpdate({ pause, resume, note }: { pause: () => Promise<unknow
   };
 
   let outcome: Omit<UpdateResult, "id" | "by" | "at" | "log"> = { ok: false, from, to: target.sha, title: target.title };
+  /** perry run's own code changed: the new version starts the runner and the dashboard, not this one. */
+  let replace = false;
   await pause();
   let asideNow = false;
   try {
@@ -640,18 +730,25 @@ async function selfUpdate({ pause, resume, note }: { pause: () => Promise<unknow
     } else {
       rmSync(kept, { recursive: true, force: true });
       outcome = { ...outcome, ok: true };
-      say(`updated to ${target.sha.slice(0, 7)}; perry run itself keeps its old code until Perry next starts`);
+      replace = supervisorCode(REPO) !== code;
+      say(`updated to ${target.sha.slice(0, 7)}${replace ? "; perry run starts again on the new version" : ""}`);
     }
   } catch (error) {
     outcome.error = `The update stopped: ${error instanceof Error ? error.message : String(error)}`;
   } finally {
     // Before the dashboard starts, so the first thing it reads is how this went.
     record(outcome);
-    resume();
+    if (!replace) resume();
   }
   if (!outcome.ok) return;
-  // The desktop pet, when there is one, is its own install, and shows the page just rebuilt.
-  await waitFor(dashboardUp, 120);
+  if (replace) return from;
+  await petAfterUpdate(from, note);
+}
+
+/** The desktop pet, when there is one, is its own install: once the dashboard is up, he shows the page just rebuilt, or starts again on his new files. */
+async function petAfterUpdate(from: string, note: (line: string) => void, stopped = () => false) {
+  await waitFor(async () => stopped() || await dashboardUp(), 120);
+  if (stopped()) return;
   try {
     const pet = await import("./pet");
     await pet.refresh({ restart: pet.changedSince(from) });
