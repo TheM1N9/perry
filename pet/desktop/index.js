@@ -109,7 +109,9 @@ export function createDesktop(host) {
     const ask = ++loads;
     const window = win?.window();
     if (!window) return;
-    if (connection.mode === "unpaired") return showScreen("pair");
+    // What the pairing screen was told while the window was closed (why this computer was unpaired, the address
+    // it had) still shows when the window opens.
+    if (connection.mode === "unpaired") return showScreen("pair", screenState?.view === "pair" ? { notice: screenState.notice, address: screenState.address } : {});
     const found = await reachable(fetch, connection);
     if (ask !== loads || window.isDestroyed()) return;
     if (found !== "ok") return showScreen(found);
@@ -281,9 +283,10 @@ export function createDesktop(host) {
   /** Perry no longer takes the key. */
   function onRefused() {
     if (connection.mode === "paired") {
+      const address = connection.base;
       unpair(home);
       use(resolveConnection({ repo, home }));
-      if (connection.mode === "unpaired") showScreen("pair", { notice: "This computer was removed from Perry." });
+      if (connection.mode === "unpaired") showScreen("pair", { notice: "This computer was removed from Perry.", address });
       return;
     }
     wasRefused = true;

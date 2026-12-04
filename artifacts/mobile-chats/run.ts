@@ -1,12 +1,13 @@
 // The phone app's Chats tab end to end: its Expo web export in headless Chrome (with a fake microphone),
 // against a throwaway production Perry (its own PERRY_HOME, a free port), the real runner driving the
 // fake Grok agent, and a stand-in voice worker. See README.md.
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import type { ChildProcess } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, extname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { openPhone, serveExport, webExport, type Phone } from "./phone";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../..");
@@ -15,14 +16,7 @@ const SERVER = resolve(process.env.PERRY_E2E_SERVER ?? REPO);
 const OUT = resolve(process.argv[2] ?? join(REPO, "node_modules", ".cache", "mobile-chats"));
 mkdirSync(OUT, { recursive: true });
 /** The app as a web page: PERRY_E2E_WEB, or exported from this checkout's mobile/ now. */
-const WEB = process.env.PERRY_E2E_WEB ? resolve(process.env.PERRY_E2E_WEB) : join(OUT, "web");
-if (!process.env.PERRY_E2E_WEB) {
-  rmSync(WEB, { recursive: true, force: true });
-  const exported = spawnSync("pnpm", ["--dir", join(REPO, "mobile"), "exec", "expo", "export", "--platform", "web", "--output-dir", WEB], { stdio: "inherit" });
-  if (exported.status !== 0) throw new Error("expo export --platform web failed");
-}
-const BROWSER = process.env.PERRY_E2E_BROWSER
-  ?? (process.platform === "darwin" ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "google-chrome");
+const WEB = resolve(webExport(REPO, join(OUT, "web")));
 // A photo and a text file to attach.
 const fixtures = mkdtempSync(join(tmpdir(), "m2-files-"));
 writeFileSync(join(fixtures, "photo.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAZElEQVR4nO3PUQkAIBTAwBfFqEYzmiH8OITBAtxm7fN1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY8dgEi+oDxY5fNlAAAAABJRU5ErkJggg==", "base64"));
@@ -55,12 +49,11 @@ const { BASE, KEY, check, until, notes, rows } = app;
 /** The harness is imported from another checkout at run time, so its call is typed here. */
 const call = app.call as <T = unknown>(path: string, args: Record<string, unknown>) => Promise<T>;
 const procs: ChildProcess[] = [];
-let chrome: ChildProcess | undefined;
+let phone: Phone | undefined;
 let diagnose: () => Promise<void> = async () => {};
 const apiLog: string[] = [];
 let proxy: ReturnType<typeof createServer> | undefined;
 const SERVER_ID = "m2-e2e-server";
-let profile: string | undefined;
 
 try {
   procs.push(app.start("server"));
@@ -131,86 +124,18 @@ try {
       });
       return;
     }
-    const file = join(WEB, url.pathname);
-    const path = existsSync(file) && statSync(file).isFile() ? file : join(WEB, "index.html");
-    const types: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".ttf": "font/ttf", ".json": "application/json", ".ico": "image/x-icon" };
-    res.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" });
-    res.end(readFileSync(path));
+    serveExport(WEB, url.pathname, res);
   });
   await new Promise<void>((resolve) => proxy!.listen(0, "127.0.0.1", resolve));
   const ORIGIN = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
 
   // --- Chrome, with a fake microphone ----------------------------------------------------------------
-  profile = mkdtempSync(join(tmpdir(), "m2-chrome-"));
-  const port = 9300 + Math.floor(Math.random() * 500);
-  chrome = spawn(BROWSER, ["--headless=new", "--no-first-run", "--no-default-browser-check", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
-    "--window-size=430,900", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--disable-background-networking", "--password-store=basic", "about:blank"], { stdio: "ignore" });
-  let target: any;
-  await until(async () => { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as any[]).find((t) => t.type === "page"); return Boolean(target); }, "Chrome", 30);
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve) => ws.addEventListener("open", resolve, { once: true }));
-  let nextId = 0;
-  const waiting = new Map<number, (message: any) => void>();
-  const listeners: Array<(message: any) => void> = [];
-  const pageErrors: string[] = [];
-  const consoleLog: string[] = [];
-  ws.addEventListener("message", (event) => {
-    const message = JSON.parse(String(event.data));
-    if (message.id) waiting.get(message.id)?.(message);
-    if (message.method === "Runtime.consoleAPICalled" && /error|warn/.test(message.params.type)) consoleLog.push(message.params.args.map((a: any) => a.value ?? a.description ?? "").join(" ").slice(0, 400));
-    if (message.method === "Runtime.exceptionThrown") pageErrors.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
-    for (const listener of listeners) listener(message);
-  });
-  const send = (method: string, params: object = {}) => new Promise<any>((resolve, reject) => {
-    const id = ++nextId;
-    waiting.set(id, (message) => { waiting.delete(id); message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result); });
-    ws.send(JSON.stringify({ id, method, params }));
-  });
-  const js = async (expression: string) => {
-    const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-    return result.result.value;
-  };
-  const shot = async (name: string) => writeFileSync(join(OUT, `${name}.png`), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+  phone = await openPhone({ origin: ORIGIN, outDir: OUT, until });
+  const { send, js, shot, visible, center, mouse, tap, type, tapText, text, count, go, pickFile, pageErrors, sel } = phone;
   diagnose = async () => {
-    notes.failedAt = { url: await js(`location.href`).catch(() => null), text: String(await js(`document.body.innerText`).catch(() => "")).slice(0, 1500), console: consoleLog.slice(-20), errors: pageErrors.slice(-10) };
+    notes.failedAt = await phone!.diagnose();
     await shot("failure").catch(() => {});
   };
-  await send("Runtime.enable");
-  await send("Page.enable");
-  await send("Browser.grantPermissions", { origin: ORIGIN, permissions: ["audioCapture"] }).catch(() => {});
-  await send("Page.setInterceptFileChooserDialog", { enabled: true });
-  const sel = (s: string) => JSON.stringify(s);
-  const visible = (selector: string) => js(`(() => { const e = document.querySelector(${sel(selector)}); if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })()`);
-  const center = async (selector: string) => {
-    const box = await js(`(() => { const e = [...document.querySelectorAll(${sel(selector)})].filter(e => e.getBoundingClientRect().height > 0).pop(); if (!e) return null; e.scrollIntoView({ block: "nearest" }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-    if (!box) throw new Error(`not on the page: ${selector}`);
-    return box as { x: number; y: number };
-  };
-  const mouse = (type: string, x: number, y: number) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, pointerType: "mouse" });
-  const tap = async (selector: string) => { const { x, y } = await center(selector); await mouse("mouseMoved", x, y); await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y); };
-  const type = async (selector: string, text: string) => {
-    await tap(selector);
-    await js(`(() => { const e = document.querySelector(${sel(selector)}); e.focus(); })()`);
-    await send("Input.insertText", { text });
-  };
-  const tapText = async (label: string) => {
-    await js(`(() => { const e = [...document.querySelectorAll('[role="button"]')].find(e => e.innerText.trim() === ${sel(label)} && e.getBoundingClientRect().height > 0); e.setAttribute("data-e2e", "tap"); return true; })()`);
-    await tap('[data-e2e="tap"]');
-    await js(`document.querySelector('[data-e2e="tap"]')?.removeAttribute("data-e2e")`);
-  };
-  const text = () => js(`document.body.innerText`) as Promise<string>;
-  const count = (selector: string) => js(`document.querySelectorAll(${sel(selector)}).length`) as Promise<number>;
-  const go = (path: string) => js(`window.location.assign(${sel(ORIGIN + path)})`);
-  const pickFile = (path: string) => new Promise<void>((resolve) => {
-    const listener = async (message: any) => {
-      if (message.method !== "Page.fileChooserOpened") return;
-      listeners.splice(listeners.indexOf(listener), 1);
-      await send("DOM.setFileInputFiles", { files: [path], backendNodeId: message.params.backendNodeId });
-      resolve();
-    };
-    listeners.push(listener);
-  });
   const userMessages = async (chat: string) => (await app.messagesOf(chat)).filter((m: any) => m.role === "user");
 
   // --- Paired as a phone, through the pair screen: a code from Settings → Devices (devices:pairStart), typed with the address --
@@ -400,13 +325,9 @@ try {
   notes.apiErrors = apiLog.slice(-30);
 } finally {
   // Its profile is deleted once Chrome has really gone.
-  if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
-    const exited = new Promise((resolve) => chrome!.once("exit", resolve));
-    chrome.kill("SIGKILL");
-    await Promise.race([exited, sleep(5_000)]);
-  }
+  await phone?.close();
   proxy?.close();
-  for (const dir of [world, fixtures, profile]) if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  for (const dir of [world, fixtures]) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
   const passed = await app.finish();
   process.exit(passed ? 0 : 1);
 }

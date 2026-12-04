@@ -50,7 +50,7 @@ import { createReplyStream, streamFlushMs } from "./stream-reply";
  * service, approvals are asked in the dashboard only.
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile, writeFile, mkdir, rm, stat } from "node:fs/promises";
 import { hostname, platform } from "node:os";
@@ -742,6 +742,7 @@ async function main() {
     void checkInAndShare();
     void refreshEngines().then(readAllLimits);
     void recoverTurns(false).catch((error) => console.error(red(`  turn delivery retry failed: ${message(error)}`)));
+    void keepWarm().catch((error) => console.error(red(`  Could not check the sessions kept between turns: ${message(error)}`)));
   }, CHECKIN_MS);
   console.log(green("  connected.\n"));
 
@@ -877,16 +878,78 @@ ${text}` } : asked;
     return engine.capabilities.skills ? { prompt, skills } : { prompt: `${prompt}\n\n${skillNote(skills)}` };
   };
 
-  /** Perry's tools for a turn: over HTTP with this runner's token, or through the stdio bridge. */
-  const toolsFor =(mcpUrl: string | undefined, chat: string, turn: string, grant: string): PerryTools | undefined => {
+  /**
+   * Perry's tools for a turn: over HTTP with this runner's token, or through
+   * the stdio bridge. They name the chat and its grant, not the turn, so they
+   * are the same for each of the chat's turns, and a session its engine keeps
+   * between them is used again as it is (grantFor). The server serves the
+   * grant only while one of the chat's turns runs here (codex.mcpAccess).
+   */
+  const toolsFor = (mcpUrl: string | undefined, chat: string, grant: string): PerryTools | undefined => {
     if (!mcpUrl) return undefined;
     const address = client.resolve(mcpUrl);
     return {
       name: "assistant",
-      http: { url: address, headers: { Authorization: `Bearer ${token}`, "X-Perry-Turn": turn, "X-Perry-Grant": grant } },
-      stdio: { command: process.execPath, args: [MCP_BRIDGE], env: { PERRY_MCP_URL: address, PERRY_MCP_TOKEN: token, PERRY_MCP_TURN: turn, PERRY_MCP_GRANT: grant } },
+      http: { url: address, headers: { Authorization: `Bearer ${token}`, "X-Perry-Chat": chat, "X-Perry-Grant": grant } },
+      stdio: { command: process.execPath, args: [MCP_BRIDGE], env: { PERRY_MCP_URL: address, PERRY_MCP_TOKEN: token, PERRY_MCP_CHAT: chat, PERRY_MCP_GRANT: grant } },
       chat,
+      grant,
     };
+  };
+  /** The grant to claim a chat's turn with: the one its engine's kept session has, or a new one. */
+  const grantFor = (engine: Engine | undefined, chat: string): string =>
+    engine?.warm?.().find((session) => session.chat === chat)?.grant ?? randomBytes(32).toString("hex");
+
+  /**
+   * The engine sessions kept between turns whose chat is gone (deleted, moved
+   * to another computer, started afresh) end; so do all of them once this
+   * computer is removed from Perry. Their grants already reach nothing.
+   */
+  const keepWarm = async () => {
+    const sessions = [...engines.values()].flatMap((engine) => (engine.warm?.() ?? []).map(({ chat, cursor }) => ({ chat, engine: engine.kind, cursor })));
+    if (!sessions.length) return;
+    let kept: Set<string>;
+    try { kept = new Set(await client.query(api.mcp.keptSessions, { token, sessions })); }
+    catch (error) {
+      if (!/runner token is not valid/i.test(message(error))) return;
+      kept = new Set();
+    }
+    for (const engine of engines.values()) engine.closeWarm?.((cursor) => kept.has(cursor));
+  };
+
+  /**
+   * A long session compacted while its chat is idle (PERRY_IDLE_COMPACT_MIN
+   * after the chat's last turn, under the engines' prompt caches' five
+   * minutes), so the owner's next message neither waits for a compaction nor
+   * has the whole session read back in. Never while a turn of the chat runs or
+   * waits, here or not yet here (idleCompaction "begin"); a turn that comes
+   * meanwhile stops it (the engine's idleCompact). One timer per chat, replaced
+   * by its next turn's.
+   */
+  const IDLE_COMPACT_MS = (Number(process.env.PERRY_IDLE_COMPACT_MIN) || 4) * 60_000;
+  const idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const notIdle = (chat: string) => {
+    clearTimeout(idleTimers.get(chat));
+    idleTimers.delete(chat);
+  };
+  const compactWhenIdle = (chat: string, engine: Engine, cursor: string) => {
+    if (!engine.idleCompact) return;
+    notIdle(chat);
+    const timer = setTimeout(() => {
+      idleTimers.delete(chat);
+      void compactIdle(chat, engine, cursor).catch((error) => console.error(red(`  Could not compact an idle chat: ${message(error)}`)));
+    }, IDLE_COMPACT_MS);
+    timer.unref?.();
+    idleTimers.set(chat, timer);
+  };
+  const compactIdle = async (chat: string, engine: Engine, cursor: string) => {
+    if ([...active.values()].some((turn) => turn.conversationId === chat) || turnQueue.some((turn) => turn.conversationId === chat)) return;
+    const session = { chat, engine: engine.kind, cursor };
+    if (!await client.mutation(api.mcp.idleCompaction, { token, session, phase: "begin" })) return;
+    const outcome = await engine.idleCompact!(cursor);
+    if (outcome === "skipped") return;
+    console.log(dim(outcome === "compacted" ? `  compacted an idle chat's ${engine.label} session` : `  stopped compacting an idle chat's ${engine.label} session for its new message`));
+    if (outcome === "compacted") await client.mutation(api.mcp.idleCompaction, { token, session, phase: "done" });
   };
 
   /** Compact a chat's session the way its engine can: a command it takes as a prompt runs on the chat's model. */
@@ -894,7 +957,7 @@ ${text}` } : asked;
     const how = engine.capabilities.compaction;
     // A chat with someone else's session is compacted where it runs, locked down as its turns are.
     const cwd = guest ? guestDir() : workdir;
-    if (how.type === "native" && engine.compact) return await engine.compact(cursor, cwd);
+    if (how.type === "native" && engine.compact) return await engine.compact(cursor, cwd, { model, access: access ?? "supervised", ...(guest ? { guest: true } : {}) });
     if (how.type === "slash-command") {
       const done = await engine.runTurn(
         { resumeCursor: cursor, instructions: "", prompt: how.command, attachments: [], cwd, model, access: access ?? "supervised", ...(guest ? { guest: true } : {}) },
@@ -1166,7 +1229,7 @@ ${text}` } : asked;
             model: job.requestedModel,
             effort: job.requestedEffort,
             access: job.access ?? "supervised",
-            tools: toolsFor(job.mcpUrl, job.conversationId, job._id, job.mcpGrant),
+            tools: toolsFor(job.mcpUrl, job.conversationId, job.mcpGrant),
             ...(job.guest ? { guest: true } : {}),
             ...(job.preparation ? { preparation: true } : {}),
           }, sink)).catch((error) => {
@@ -1178,6 +1241,7 @@ ${text}` } : asked;
           // A late failure keeps what the turn had already produced.
           const ended = endedOnStop.has(job._id);
           const failed = (outcome.state === "failed" && !ended) || dog.expired();
+          if (engine && outcome.state === "completed" && !failed && outcome.cursor) compactWhenIdle(job.conversationId, engine, outcome.cursor);
           result = {
             ...(failed ? { error: dog.expired() ? dog.why() : outcome.error ?? `The ${engine.label} turn failed.`, errorCode: dog.expired() ? dog.code() : outcome.errorCode ?? (outcome.error && LIMIT_HIT.test(outcome.error) ? "limit" : "engine_failed") } : {}),
             ...(outcome.text || !failed ? { response: outcome.text } : {}),
@@ -1244,7 +1308,9 @@ ${text}` } : asked;
           const engine = next.engine ? engines.get(next.engine) : undefined;
           if (engine && !engine.capabilities.concurrentTurns && [...active.values()].some((turn) => turn.engine === engine)) continue;
           claiming = next.engine ?? null;
-          const job = await client.mutation(api.codex.claimTurn, { token, id: next._id })
+          notIdle(next.conversationId);
+          // The engine starts as soon as the claim answers; the queues it changed refresh behind it.
+          const job = await client.mutation(api.codex.claimTurn, { token, id: next._id, grant: grantFor(engine, next.conversationId) }, { waitForQueries: false })
             .catch((error) => { console.error(red(`  could not claim a turn: ${message(error)}`)); return null; });
           if (!job) { claiming = null; continue; }
           const turn: Active = { jobId: job._id, conversationId: job.conversationId, engine: engines.get(job.engine), asking: 0, access: job.access ?? "supervised", ...(job.guest ? { guest: true } : {}) };
@@ -1465,6 +1531,8 @@ ${text}` } : asked;
     clearInterval(heartbeat);
     clearInterval(meetingPoll);
     clearInterval(meetingLease);
+    for (const timer of idleTimers.values()) clearTimeout(timer);
+    idleTimers.clear();
     for (const engine of engines.values()) engine.kill();
     rl?.close();
     client.close();

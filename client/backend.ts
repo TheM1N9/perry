@@ -29,6 +29,17 @@ export class DashboardVersionError extends BackendError {}
 const retryableReadError = (error: unknown): error is BackendError => error instanceof BackendError
   && [500, 502, 503, 504].includes(error.status) && !/dashboard key|DASHBOARD_KEY/i.test(error.message);
 
+/**
+ * Perry answered with success, but the answer broke off or never came (the connection dropped after the
+ * headers): the connection was lost, not the call refused. A read is asked again; a write's outcome is unknown.
+ */
+export class ConnectionLostError extends Error {
+  constructor(readonly cause: unknown) {
+    super("The connection to Perry dropped before its answer arrived.");
+    this.name = "ConnectionLostError";
+  }
+}
+
 /** The server may have committed a write whose acknowledgement never arrived. */
 export class WriteOutcomeUnknownError extends BackendError {
   readonly outcome = "unknown";
@@ -165,8 +176,9 @@ export class BackendClient {
         body: JSON.stringify({ path: functionName(ref), args: args ?? {} }),
         signal,
       });
-      const body = await response.json().catch(() => {
+      const body = await response.json().catch((error: unknown) => {
         signal.throwIfAborted();
+        if (response.ok) throw new ConnectionLostError(error);
         return { error: `The server answered ${response.status}.` };
       }) as { value?: T; reads?: string[]; writes?: string[]; error?: string };
       if (!response.ok || body.error) {
@@ -211,9 +223,17 @@ export class BackendClient {
     }
   }
 
-  async mutation<M extends FunctionReference<"mutation", any>>(ref: M, args?: FunctionArgs<M>): Promise<FunctionReturnType<M>> {
+  /**
+   * Run a mutation; it settles once the live queries it changed have been
+   * fetched again (up to 250 ms later, batched). `waitForQueries: false`
+   * settles with its result at once and lets them refresh behind it, for a
+   * caller whose next step does not read them (the runner's claim).
+   */
+  async mutation<M extends FunctionReference<"mutation", any>>(ref: M, args?: FunctionArgs<M>, options: { waitForQueries?: boolean } = {}): Promise<FunctionReturnType<M>> {
     const result = await this.trackedCall<M>(ref, args, "mutation");
-    await this.refresh(result.writes);
+    const refreshed = this.refresh(result.writes);
+    if (options.waitForQueries === false) refreshed.catch(() => { /* each query reports its own failure */ });
+    else await refreshed;
     return result.value;
   }
 
@@ -442,7 +462,7 @@ export class BackendClient {
           if (revision !== sub.revision || this.closed) continue;
           if (controller.signal.aborted) continue;
           const serverRetry = retryableReadError(error) && (sub.serverFailures ?? 0) < 2;
-          if ((error instanceof Error && error.name === "TimeoutError" || error instanceof BackendError && error.status === 429 || serverRetry) && sub.listeners.size) {
+          if ((error instanceof Error && error.name === "TimeoutError" || error instanceof ConnectionLostError || error instanceof BackendError && error.status === 429 || serverRetry) && sub.listeners.size) {
             const delay = error instanceof BackendError && error.retryAfterMs !== undefined ? error.retryAfterMs
               : serverRetry ? 500 * 2 ** (sub.serverFailures ?? 0) : sub.retryDelay ?? 500;
             if (!Number.isFinite(delay)) { sub.error = error; sub.loaded = true; this.notify(sub); break; }

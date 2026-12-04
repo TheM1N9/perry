@@ -70,6 +70,11 @@ import type { TurnErrorCode } from "../lib/turn-errors";
  *   where(), reload()  Optional. Where the engine's CLI is, and starting afresh
  *               once it is updated: the runner updates it from Settings when
  *               no turn runs on it (convex/engineUpdates.ts).
+ *   warm(), closeWarm(), idleCompact()  Optional. The sessions it keeps
+ *               running between a chat's turns, each with the chat's tool
+ *               grant, which the runner claims the chat's next turn with so
+ *               the session is used again as it is; ending those whose chat
+ *               is gone; and compacting one while its chat is idle.
  */
 
 import type { Access } from "../convex/lib/commands";
@@ -182,12 +187,15 @@ export type PerryTools = {
   stdio: { command: string; args: string[]; env: Record<string, string> };
   /** The chat the turn is for: what its tool calls act on while other chats' turns run too. */
   chat?: string;
+  /** The chat's grant, also in the headers: the same for each of the chat's turns while an engine keeps its session. */
+  grant?: string;
 };
 
 /**
  * Perry's tools for a session of one chat: its calls say which chat they are
- * for, as the runner may be running several chats' turns at once. Codex needs
- * none of it, as it names its thread in every call (convex/mcp.ts).
+ * for, as the runner may be running several chats' turns at once. The runner
+ * names the chat in every engine's headers already (runner/index.ts toolsFor);
+ * this keeps an engine given tools without it right.
  */
 export function toolsOfChat(tools: PerryTools): PerryTools {
   if (!tools.chat) return tools;
@@ -406,8 +414,20 @@ export interface Engine {
   setAccess?(handle: TurnHandle, access: Access): Promise<void>;
   /** Stop a turn; it ends as interrupted, keeping what it produced. */
   interrupt(handle: TurnHandle): Promise<void>;
-  /** For `compaction` "native": summarise the session so it carries less. */
-  compact?(cursor: string, cwd: string): Promise<void>;
+  /**
+   * For `compaction` "native": summarise the session so it carries less. `chat`: the chat's settings, for an
+   * engine that compacts in a process of the chat's own when it has none running.
+   */
+  compact?(cursor: string, cwd: string, chat?: { model?: string; access: Access; guest?: boolean }): Promise<void>;
+  /** The sessions it keeps running between their chats' turns: each chat's, with the grant its tools were given. */
+  warm?(): Array<{ chat: string; cursor: string; grant: string }>;
+  /** End the kept sessions `keep` says no to; one running a turn is left alone. */
+  closeWarm?(keep: (cursor: string) => boolean): void;
+  /**
+   * Compact a kept session while its chat is idle, if it is long enough to be worth it: never while it runs a
+   * turn, and a turn that comes meanwhile stops it ("interrupted").
+   */
+  idleCompact?(cursor: string): Promise<"compacted" | "skipped" | "interrupted">;
   /** For `quickTurns`. Throws on failure or when out of time; the error may carry the `model` it tried. */
   quickTurn?(turn: QuickTurn): Promise<{ text: string; model?: string }>;
   /** The plan's limits, read without spending any of them; null when this sign-in has none (an API key). */

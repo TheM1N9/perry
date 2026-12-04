@@ -30,6 +30,9 @@ runs.
 The output directory gets `result.json` (each check and what it saw) and
 screenshots of the window.
 
+The room (display, bus, notification daemon) and the app's launcher are in
+`room.ts`, which `../apps-integration/run.ts` uses too.
+
 ## How it could fail
 
 Each line is a check unless marked. 1 to 33 were written before the harness,
