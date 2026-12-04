@@ -275,7 +275,9 @@ try {
       assert.equal(await page.evaluate(() => fetch("/api/session").then(r => r.json()).then(b => b.unlocked)), true);
       check("correctReplacementKeyFetchesAndRestoresContent", true);
       assert.equal(fault.remaining, 0);
-      assert.ok(count("dashboard:getStatus") - beforeUnlock >= 2);
+      // The key is checked by POST /api/session now, so the page opens before the failed status read is retried.
+      await app.until(() => count("dashboard:getStatus") - beforeUnlock >= 2, "status read retried after its transient failure", 15);
+      assert.equal(await boundary().count(), 0);
       check("unlockQueryRecoversFromTransientServerFailure", true);
 
       fault = { path: "notes:create", status: 500, error: "Synthetic failed owner write" };
