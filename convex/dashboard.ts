@@ -168,7 +168,19 @@ async function isBusy(ctx: QueryCtx, chat: Doc<"conversations">): Promise<boolea
   return false;
 }
 
-/** What a chat is doing, for the dot beside it: waiting on the owner comes first. */
+/** When the chat's current turn started, or, while it is still queued, when it was sent; for "Working 2m" in the list. */
+async function busySince(ctx: QueryCtx, chat: Doc<"conversations">): Promise<number | undefined> {
+  const running = await ctx.db.query("codexTurns")
+    .withIndex("by_conversation_status", (q) => q.eq("conversationId", chat._id).eq("status", "running"))
+    .first();
+  if (running) return running.startedAt ?? running.createdAt;
+  const queued = await ctx.db.query("codexTurns")
+    .withIndex("by_conversation_status", (q) => q.eq("conversationId", chat._id).eq("status", "queued"))
+    .first();
+  return queued?.createdAt;
+}
+
+/** What a chat is doing, for the label beside it: waiting on the owner comes first. */
 export type ChatStatus = "needs-approval" | "running" | "error" | "idle";
 
 export type ChatSummary = {
@@ -180,6 +192,8 @@ export type ChatSummary = {
   parentConversationId?: Id<"conversations">;
   branchedFromMessageId?: string;
   status: ChatStatus;
+  /** While it is working: when the current turn started (busySince), for the elapsed time beside "Working". */
+  workingSince?: number;
   replyCompleted?: boolean;
   pinned: boolean;
   /** Set on the chat where a scheduled job's results collect. */
@@ -234,6 +248,8 @@ async function chatSummaries(ctx: QueryCtx, listed: Doc<"conversations">[]): Pro
       .withIndex("by_conversation", (q) => q.eq("conversationId", chat._id))
       .order("desc")
       .first();
+    const since = chat.providerAgent ? (chat.providerAgent.status === "running" ? chat.providerAgent.startedAt : undefined)
+      : running && !asking.has(chat._id) ? await busySince(ctx, chat) : undefined;
     return {
       id: chat._id,
       channel: chat.channel,
@@ -242,6 +258,7 @@ async function chatSummaries(ctx: QueryCtx, listed: Doc<"conversations">[]): Pro
       parentConversationId: chat.parentConversationId ?? (chat.taskId ? tasks.get(chat.taskId)?.origin : undefined),
       branchedFromMessageId: chat.branchedFromMessageId,
       status: chat.providerAgent ? (chat.providerAgent.status === "running" ? "running" : chat.providerAgent.status === "failed" ? "error" : "idle") : asking.has(chat._id) ? "needs-approval" : running ? "running" : latestRun?.status === "error" && latestRun.error !== STOPPED ? "error" : "idle",
+      ...(since !== undefined ? { workingSince: since } : {}),
       replyCompleted: chat.providerAgent ? chat.providerAgent.status === "done" : latestRun?.status === "ok",
       pinned: chat.pinnedAt !== undefined,
       jobId: chat.jobId,
