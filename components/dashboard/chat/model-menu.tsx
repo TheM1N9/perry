@@ -23,9 +23,12 @@ function readRecent(): string[] {
     return Array.isArray(saved) ? saved.filter((key): key is string => typeof key === "string").slice(0, RECENT_MAX) : [];
   } catch { return []; /* storage blocked or damaged: no recents, the picker still works */ }
 }
-function remember(key: string) {
-  try { localStorage.setItem(RECENT_KEY, JSON.stringify([key, ...readRecent().filter((item) => item !== key)].slice(0, RECENT_MAX))); }
+/** Put a model first among the recents; returns the new list. */
+function remember(key: string): string[] {
+  const next = [key, ...readRecent().filter((item) => item !== key)].slice(0, RECENT_MAX);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); }
   catch { /* storage full or blocked: recents are a convenience */ }
+  return next;
 }
 
 /** Every word typed is somewhere in the model's name, id or engine; names that start with the first word come first. */
@@ -94,17 +97,12 @@ export function ModelMenu({ models, model, onModel, modelInfo, effort, onEffort 
   const rows = Math.min(MAX_ROWS, Math.max(1, recentModels.length, ...engines.map((engine) => modelsOf(all, engine).length)));
   const rail = tabs.length > 1;
 
-  useEffect(() => {
-    if (highlighted < 0) return;
-    list.current?.querySelector(`[data-index="${highlighted}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [highlighted]);
-
   if (models === undefined) return <p className="px-2.5 py-2 text-sm text-muted-foreground">Loading…</p>;
   if (!models.length) return <p className="px-2.5 py-2 text-sm text-muted-foreground">No engine is signed in on a connected computer.</p>;
 
   const pick = (item: ModelOption) => {
     const key = modelKey(item.engine, item.id);
-    remember(key);
+    setRecent(remember(key));
     onModel(key);
   };
   const go = (next: Tab) => { setPicked(next); setQuery(""); setActive(-1); };
@@ -114,7 +112,10 @@ export function ModelMenu({ models, model, onModel, modelInfo, effort, onEffort 
       event.preventDefault();
       if (!shown.length) return;
       const step = event.key === "ArrowDown" ? 1 : -1;
-      setActive(highlighted < 0 ? (step > 0 ? 0 : shown.length - 1) : (highlighted + step + shown.length) % shown.length);
+      const next = highlighted < 0 ? (step > 0 ? 0 : shown.length - 1) : (highlighted + step + shown.length) % shown.length;
+      setActive(next);
+      // Only the keyboard scrolls the list: a row the pointer rests on stays where it is.
+      list.current?.querySelector(`[data-index="${next}"]`)?.scrollIntoView({ block: "nearest" });
     } else if (event.key === "Enter") {
       event.preventDefault();
       const item = shown[highlighted];

@@ -140,6 +140,10 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     settle();
   };
 
+  /** The page-hide and unmount handlers are set up once; they call the close of the latest render. */
+  const closer = useRef(close);
+  closer.current = close;
+
   const keep = (audio: string) => {
     kept.current = [...kept.current, audio].slice(-KEEP_FAILED);
     window.clearTimeout(keptTimer.current);
@@ -154,14 +158,19 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     queue.current = queue.current.then(async () => {
       let pcm: string | null = null;
       try {
-        pcm = await audio;
+        try { pcm = await audio; }
+        catch {
+          // One piece the browser can't read is skipped; dictation goes on with the next.
+          if (mounted.current) setError("Part of what you said couldn't be read, so it was left out.");
+          return;
+        }
         if (!pcm || !mounted.current) return;
         if (kept.current.length) { keep(pcm); return; } // after a failure, the rest wait with it, in order
         const result = await dictate({ key, audio: pcm });
         if (!mounted.current) return;
         if ("missing" in result) {
           keep(pcm);
-          setModel({ state: "missing", size: model?.size ?? "" });
+          setModel((was) => ({ state: "missing", size: was?.size ?? "" }));
           if (session.current) close(session.current, true);
           return;
         }
@@ -209,9 +218,13 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
 
   const tick = (current: Session, wave: Float32Array<ArrayBuffer>) => {
     if (current.closed || !current.piece) return;
-    // A meter that never started (the page had no gesture to start audio with) hears nothing: every piece then
-    // counts as speech, cut by length alone.
-    if (current.context.state !== "running") current.piece.speech = true;
+    // A meter that never started (the page had no gesture to start audio with) hears nothing, so it can't find the
+    // pauses: every piece then counts as speech, cut by length alone.
+    if (current.context.state !== "running") {
+      current.piece.speech = true;
+      if (performance.now() - current.piece.startedAt >= LONG_MS) cut(current, true);
+      return;
+    }
     current.analyser.getFloatTimeDomainData(wave);
     const level = rms(wave);
     const now = performance.now();
@@ -244,7 +257,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
           if (kept.current.length) setError("Some of what you said wasn't written down yet.");
         }
       } catch (cause) {
-        if (mounted.current) setModel({ state: "failed", error: errorText(cause), size: model?.size ?? "" });
+        if (mounted.current) setModel((was) => ({ state: "failed", error: errorText(cause), size: was?.size ?? "" }));
       }
     }, 1_000);
   };
@@ -252,14 +265,14 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
   useEffect(() => {
     mounted.current = true;
     setSupported(Boolean(navigator.mediaDevices?.getUserMedia) && typeof MediaRecorder !== "undefined" && typeof OfflineAudioContext !== "undefined");
-    const hidden = () => { if (document.hidden && session.current) close(session.current, true); };
+    const hidden = () => { if (document.hidden && session.current) closer.current(session.current, true); };
     document.addEventListener("visibilitychange", hidden);
     return () => {
       mounted.current = false;
       document.removeEventListener("visibilitychange", hidden);
       if (opening.current) opening.current.cancelled = true;
       const current = session.current;
-      if (current) { current.cancelled = true; close(current, false); }
+      if (current) { current.cancelled = true; closer.current(current, false); }
       window.clearTimeout(keptTimer.current);
       stopPolling();
       kept.current = [];
@@ -285,6 +298,8 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       setModel(status);
       if (status.state === "downloading") watchDownload();
       if (status.state !== "ready") return;
+      // What failed before is written down first, so the new words land after it.
+      if (kept.current.length) retry();
       // As voice.tsx does (from OpenWhispr): the browser's filters blur words, and Whisper copes with a room.
       stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
       if (request.cancelled || !mounted.current) { for (const track of stream.getTracks()) track.stop(); return; }
@@ -329,7 +344,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       setModel(next);
       if (next.state === "downloading") watchDownload();
     } catch (cause) {
-      if (mounted.current) setModel({ state: "failed", error: errorText(cause), size: model?.size ?? "" });
+      if (mounted.current) setModel((was) => ({ state: "failed", error: errorText(cause), size: was?.size ?? "" }));
     }
   };
 

@@ -76,7 +76,7 @@ function workerFor(options: DictationOptions): Worker {
       idle(current);
     } else if (message.id !== undefined) {
       const waiting = current.waiting.get(message.id);
-      if (!waiting) return;
+      if (!waiting) { idle(current); return; } // a piece that already timed out
       current.waiting.delete(message.id);
       clearTimeout(waiting.timer);
       if (message.type === "text") waiting.done(message.text ?? "");
@@ -105,7 +105,7 @@ export function modelState(options: DictationOptions, warm = false): DictationMo
     const all = [...download.files.values()];
     return { state: "downloading", progress: all.reduce((sum, file) => sum + file.loaded, 0) / Math.max(1, all.reduce((sum, file) => sum + file.total, 0)) };
   }
-  if (download?.model === options.model && download.error) return { state: "failed", error: download.error };
+  if (download?.model === options.model && download.error && !hasModel(options.model)) return { state: "failed", error: download.error };
   if (!hasModel(options.model)) return { state: "missing" };
   if (warm && (!worker || worker.options.model !== options.model || worker.options.language !== options.language)) void load(options, false).catch(() => { /* said again by the first piece */ });
   return { state: "ready" };
@@ -134,6 +134,9 @@ export async function transcribePiece(pcm: Buffer, options: DictationOptions): P
   return await new Promise<string>((done, fail) => {
     const timer = setTimeout(() => {
       current.waiting.delete(id);
+      // A worker stuck this long is ended, with what queued behind it: the next piece starts a fresh one.
+      if (!current.waiting.size) idle(current);
+      else stopWorker(current, "Writing that down took too long. Try again, or type it below.");
       fail(new Error("Writing that down took too long. Try again, or type it below."));
     }, PIECE_MS);
     current.waiting.set(id, { done, fail, timer });
