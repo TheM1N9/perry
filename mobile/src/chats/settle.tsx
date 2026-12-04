@@ -37,7 +37,7 @@ export const retentionName = functionName(api.settle.getRetention);
 export const settledCountName = functionName(api.settle.settledCount);
 
 /** What the Undo bar says: a chat just settled (with Undo), just brought back, or what went wrong. */
-type Undo = { id: string; title: string; settled: boolean; error?: string };
+type Undo = { id: string; title: string; settled: boolean; error?: string; note?: string };
 
 /** Settle and unsettle, with the Undo bar's state: the chat just settled, for a few seconds. */
 export function useSettleChat(key: string) {
@@ -53,8 +53,9 @@ export function useSettleChat(key: string) {
   };
   const settle = async (chat: { id: string; title: string }) => {
     try {
-      await settleChat({ key, id: chat.id });
-      show({ id: chat.id, title: chat.title, settled: true });
+      const done = await settleChat({ key, id: chat.id });
+      // Already settled elsewhere (another app, an agent): nothing of this swipe's to undo.
+      show(done.changed === false ? { id: chat.id, title: chat.title, settled: true, note: `“${chat.title}” was already settled` } : { id: chat.id, title: chat.title, settled: true });
       AccessibilityInfo.announceForAccessibility(`Settled ${chat.title}`);
     } catch (cause) {
       show({ id: chat.id, title: chat.title, settled: false, error: `Couldn't settle it: ${errorText(cause)}` }, 8000);
@@ -80,9 +81,9 @@ export function UndoBar({ undo, onUndo, onDismiss }: { undo: Undo | null; onUndo
   return (
     <View accessibilityLiveRegion="polite" testID="undo-bar" style={[styles.bar, { backgroundColor: colors.foreground }]}>
       <Text numberOfLines={2} style={{ flex: 1, color: colors.background }}>
-        {undo.error ?? (settled ? `Settled “${undo.title}”` : `“${undo.title}” is back in your chats`)}
+        {undo.error ?? undo.note ?? (settled ? `Settled “${undo.title}”` : `“${undo.title}” is back in your chats`)}
       </Text>
-      {!undo.error && settled ? (
+      {!undo.error && !undo.note && settled ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Undo" onPress={onUndo} hitSlop={8} style={styles.barAction}>
           <Text style={[font("semibold"), { color: colors.background }]}>Undo</Text>
         </Pressable>
