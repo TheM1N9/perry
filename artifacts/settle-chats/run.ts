@@ -216,11 +216,14 @@ try {
   await p.mouse("mouseReleased", box.x - 80, box.y);
   await until(() => settled(older), "the swipe to settle", 20).then(() => true, () => false);
   const swiped = settled(older) && chat(older)!.settledBy?.device !== undefined;
+  // The swipe's own click must not open the chat, and the row leaves the list.
+  const stayedOnList = !String(await p.js(`location.pathname`)).includes("/chat/");
+  const leftList = await until(async () => !(await p.js(`[...document.querySelectorAll('[data-testid="chat-row"]')].some(e => e.innerText.includes("Packing list"))`)), "the swiped row to leave the list", 10).then(() => true, () => false);
   await until(() => p.visible('[data-testid="undo-bar"]'), "the Undo bar", 10).then(() => true, () => false);
   await p.shot("phone-undo-bar");
   await p.tapText("Undo").catch(() => {});
   await until(() => !settled(older), "Undo on the phone", 20).then(() => true, () => false);
-  check("phoneSwipeSettlesAndUndoReturns", swiped && !settled(older), { settledBy: chat(older)!.settledBy, settledNow: settled(older) });
+  check("phoneSwipeSettlesAndUndoReturns", swiped && stayedOnList && leftList && !settled(older), { settledBy: chat(older)!.settledBy, stayedOnList, leftList, settledNow: settled(older) });
 
   // The Settled screen, in light and in dark.
   await p.tap('[data-testid="settled-row"]');
@@ -267,7 +270,7 @@ try {
   const kept = await titled("Keep open");
   await app.exchange(kept, "hello kept");
   await call("settle:setAutoSettle", { key: KEY, id: kept, enabled: false });
-  await call("settle:setRetention", { key: KEY, deleteSettledDays: 1 });
+  await call("settle:setRetention", { key: KEY, deleteSettledDays: 9 });
   await until(async () => !(await app.getChat(busy)).isRunning, "the quiet reply to end", 60);
   // A chat with an approval waiting, unanswered through both sweeps: it neither settles nor goes.
   const waiting = await titled("Waits for you");
@@ -275,13 +278,14 @@ try {
   let waitingApproval = "";
   await until(async () => Boolean(waitingApproval = (await call<Array<{ id: string; chat?: { id: string } }>>("approvals:pending", { key: KEY })).find((a) => a.chat?.id === waiting)?.id ?? ""), "the second approval", 60);
 
-  // Eight days on: every idle chat that may settle by itself does, the open and kept ones don't.
+  // Eight days on: every idle chat that may settle by itself does, the open and kept ones don't, and nothing is 9 days settled yet.
   const idle = await call<{ settled: number; deleted: number }>("settle:sweep", { now: Date.now() + 8 * DAY });
   const autoSettled = [gardenChat, filed, busy].every(settled) && chat(filed)!.settledBy?.by === "auto";
   check("autoSettleAfterIdleDays", autoSettled && !settled(waiting) && !settled(kept) && idle.deleted === 0,
     { idle, filed: chat(filed)!.settledBy, waiting: settled(waiting), kept: settled(kept) });
 
-  // Ten days on: the chats settled more than a day before go, with everything they own.
+  // Twenty days on: every chat settled more than 9 days before goes, with everything it owned, those settled by hand today
+  // and those that settled by themselves (all at the same moment) at day 8.
   const owned = (id: string) => {
     const hits: Record<string, number> = {};
     for (const { name } of sql<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'doc_%'`)) {
@@ -292,7 +296,7 @@ try {
   };
   const ownedBefore = owned(filed);
   const threadId = chat(filed)!.threadId as string;
-  const swept = await call<{ deleted: number; bytes: number }>("settle:sweep", { now: Date.now() + 10 * DAY });
+  const swept = await call<{ deleted: number; bytes: number }>("settle:sweep", { now: Date.now() + 20 * DAY });
   const ownedAfter = owned(filed);
   // Rows that only mention it and are meant to stay: what Perry was allowed to do, and what it saved to memory.
   const leftover = Object.keys(ownedAfter).filter((table) => !["approvals", "memories", "notes", "workerEvents", "screenLooks"].includes(table));

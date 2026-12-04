@@ -26,7 +26,7 @@ binary. The output folder gets `result.json` and the screenshots:
 The exit code is 0 only when every check passed.
 
 The clock is faked through the admin endpoint: `settle:sweep { now }` is the
-hourly job run as if it were 8 days and then 10 days later.
+hourly job run as if it were 8 days and then 20 days later, with settled chats deleted after 9 days.
 
 ## What could go wrong, and the check for it
 

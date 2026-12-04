@@ -3,8 +3,8 @@
  * a confirmation, a Settled screen to bring one back, and the days in Settings. A Perry from before settling has
  * none of it, and the app then shows none of it.
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { AccessibilityInfo, Alert, Animated, PanResponder, Pressable, StyleSheet, View } from "react-native";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
+import { AccessibilityInfo, Alert, Animated, PanResponder, Platform, Pressable, StyleSheet, View } from "react-native";
 import { BackendError, functionName } from "@/client/backend";
 import { useConvex, useMutation } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -133,6 +133,12 @@ export function SettledLine({ id, title, settledAt, deletesAt, offline }: { id: 
   );
 }
 
+/** The web's element under a row, which takes DOM listeners (react-native-web hands it over as the ref). */
+type Clickable = {
+  addEventListener?: (type: "click", listener: (event: { stopPropagation(): void; preventDefault(): void }) => void, capture: boolean) => void;
+  removeEventListener?: (type: "click", listener: (event: { stopPropagation(): void; preventDefault(): void }) => void, capture: boolean) => void;
+};
+
 /** How far a row moves before letting go settles it. */
 const SWIPE_AT = 96;
 
@@ -145,18 +151,31 @@ export function Swipeable({ label, onSwipe, disabled, children }: { label: strin
   const x = useRef(new Animated.Value(0)).current;
   const latest = useRef({ onSwipe, disabled });
   latest.current = { onSwipe, disabled };
+  // When a drag last ended: on the web a press is the click that ends any drag, and that click is the swipe's, not a tap.
+  const dragged = useRef(0);
+  const row = useRef<ComponentRef<typeof View>>(null);
+  useEffect(() => {
+    const node = row.current as unknown as Clickable | null;
+    if (Platform.OS !== "web" || !node?.addEventListener) return;
+    const swallow = (event: { stopPropagation(): void; preventDefault(): void }) => {
+      if (Date.now() - dragged.current < 400) { event.stopPropagation(); event.preventDefault(); }
+    };
+    node.addEventListener("click", swallow, true);
+    return () => node.removeEventListener?.("click", swallow, true);
+  }, []);
   const responder = useRef(PanResponder.create({
     // Only a sideways drag: a vertical one scrolls the list.
     onMoveShouldSetPanResponder: (_, gesture) => !latest.current.disabled && Math.abs(gesture.dx) > 12 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5,
     onPanResponderMove: (_, gesture) => x.setValue(Math.min(0, gesture.dx)),
     onPanResponderRelease: (_, gesture) => {
+      dragged.current = Date.now();
       if (gesture.dx <= -SWIPE_AT) {
         Animated.timing(x, { toValue: -400, duration: 160, useNativeDriver: true }).start(() => { x.setValue(0); latest.current.onSwipe(); });
       } else {
         Animated.spring(x, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start();
       }
     },
-    onPanResponderTerminate: () => Animated.spring(x, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start(),
+    onPanResponderTerminate: () => { dragged.current = Date.now(); Animated.spring(x, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start(); },
   })).current;
   useEffect(() => () => x.stopAnimation(), [x]);
   return (
@@ -164,7 +183,7 @@ export function Swipeable({ label, onSwipe, disabled, children }: { label: strin
       <View style={[StyleSheet.absoluteFill, styles.behind, { backgroundColor: colors.brandSoft }]} importantForAccessibility="no-hide-descendants">
         <Text style={[font("semibold"), { color: colors.primary }]}>{label}</Text>
       </View>
-      <Animated.View {...responder.panHandlers} testID="swipe-row" style={{ transform: [{ translateX: x }], backgroundColor: colors.background }}>
+      <Animated.View ref={row} {...responder.panHandlers} testID="swipe-row" style={{ transform: [{ translateX: x }], backgroundColor: colors.background }}>
         {children}
       </Animated.View>
     </View>
