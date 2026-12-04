@@ -34,22 +34,39 @@ export const permission = async () => permissionOf(await Notifications.getPermis
 
 export const requestPermission = async () => permissionOf(await Notifications.requestPermissionsAsync());
 
+const APPLE = "This build of the app can't receive them: on iPhone, push needs a paid Apple Developer account.";
+
+const projectId = (): unknown => Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
+
+/**
+ * Why this build or phone can never have a push token, known without asking: then the app neither asks for
+ * permission nor registers, and Settings says why (E43). Null when it may have one.
+ */
+export function unavailable(): string | null {
+  if (expoGoAndroid()) return "Expo Go on Android can't receive push notifications. A development build of the app can.";
+  // Built with PERRY_IOS_PUSH=off (app.config.ts), for an Apple account that isn't paid. Android is unaffected.
+  if (Platform.OS === "ios" && Constants.expoConfig?.extra?.iosPush === false) return APPLE;
+  const id = projectId();
+  if (typeof id !== "string" || !id) return "This copy of the app has no Expo project id, so it can't get a push token. mobile/README.md says how to give it one.";
+  return null;
+}
+
 /** This phone's Expo push token. PushUnavailable when this build or phone cannot have one. */
 export async function pushToken(): Promise<string> {
-  if (expoGoAndroid()) throw new PushUnavailable("Expo Go on Android can't receive push notifications. A development build of the app can.");
-  const projectId: unknown = Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
-  if (typeof projectId !== "string" || !projectId) throw new PushUnavailable("This copy of the app has no Expo project id, so it can't get a push token. mobile/README.md says how to give it one.");
+  const reason = unavailable();
+  if (reason) throw new PushUnavailable(reason);
+  const id = projectId() as string;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const token = await Promise.race([
-      Notifications.getExpoPushTokenAsync({ projectId }),
+      Notifications.getExpoPushTokenAsync({ projectId: id }),
       new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("The phone did not answer with a push token.")), TOKEN_TIMEOUT_MS); }),
     ]);
     return token.data;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     // An iPhone build signed without a paid Apple Developer account has no push entitlement.
-    if (/aps-environment/i.test(message)) throw new PushUnavailable("This build of the app can't receive them: on iPhone, push needs a paid Apple Developer account.");
+    if (/aps-environment/i.test(message)) throw new PushUnavailable(APPLE);
     if (/FirebaseApp|FCM/i.test(message)) throw new PushUnavailable("This build of the app has no Firebase setup, which Android push needs. mobile/README.md says how to add it.");
     throw error;
   } finally {

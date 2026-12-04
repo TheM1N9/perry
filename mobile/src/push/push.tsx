@@ -108,6 +108,13 @@ export function PushProvider({ children }: { children: ReactNode }) {
     void (async () => {
       try {
         await device.setup();
+        // A build that can never have a token is not asked for permission it could not use (E43).
+        const never = device.unavailable();
+        if (never) {
+          report({ kind: "unavailable", reason: never });
+          if (reachable()) await call(client, "push:unregister", { key }).catch(() => {});
+          return;
+        }
         const permission = await device.permission();
         if (permission !== "granted") {
           report({ kind: permission === "undetermined" ? "ask" : "denied" });
