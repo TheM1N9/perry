@@ -57,7 +57,18 @@ export function tickText(format: (now: number) => string, live = true) {
   };
 }
 
-const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto", style: "short" });
+// Hermes, the phone app's engine, has no Intl.RelativeTimeFormat: building one at import crashed the app on launch.
+const SHORT: Partial<Record<Intl.RelativeTimeFormatUnit, string>> = { year: "yr.", month: "mo.", week: "wk.", day: "day", hour: "hr.", minute: "min." };
+let relative: Pick<Intl.RelativeTimeFormat, "format"> | undefined;
+const relativeFormat = () => relative ??= typeof Intl.RelativeTimeFormat === "function"
+  ? new Intl.RelativeTimeFormat(undefined, { numeric: "auto", style: "short" })
+  : {
+      format: (value: number, unit: Intl.RelativeTimeFormatUnit) => {
+        if (unit === "day" && Math.abs(value) === 1) return value < 0 ? "yesterday" : "tomorrow";
+        const label = unit === "day" && Math.abs(value) !== 1 ? "days" : SHORT[unit] ?? unit;
+        return value < 0 ? `${-value} ${label} ago` : `in ${value} ${label}`;
+      },
+    };
 const UNITS: Array<[Intl.RelativeTimeFormatUnit, number]> = [
   ["year", 31_536_000_000], ["month", 2_592_000_000], ["week", 604_800_000],
   ["day", 86_400_000], ["hour", 3_600_000], ["minute", 60_000],
@@ -68,7 +79,7 @@ export function ago(timestamp: number, now = Date.now()): string {
   const diff = timestamp - now;
   if (Math.abs(diff) < 45_000) return "now";
   for (const [unit, ms] of UNITS) {
-    if (Math.abs(diff) >= ms || unit === "minute") return relative.format(Math.round(diff / ms), unit);
+    if (Math.abs(diff) >= ms || unit === "minute") return relativeFormat().format(Math.round(diff / ms), unit);
   }
   return "now";
 }
