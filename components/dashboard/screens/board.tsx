@@ -580,7 +580,7 @@ const ROW = "grid grid-cols-[6rem_minmax(0,1fr)_auto] items-baseline gap-x-3 gap
 /** A command or a question waiting on the owner, as line 2 says it: a command on one line, as code. */
 function Wants({ item }: { item: BoardWaiting }) {
   return item.command
-    ? <code className="inline-block max-w-full truncate rounded bg-muted px-1.5 align-bottom text-[12px]" title={item.text} data-command>{item.text}</code>
+    ? <code className="inline-block max-w-full truncate rounded bg-muted px-1.5 align-bottom text-xs" title={item.text} data-command>{item.text}</code>
     : <span className="block truncate" title={item.text}>{item.text}</span>;
 }
 
@@ -600,15 +600,15 @@ function ThreadRow({ thread, href, selected, waiting, notice, channel, fresh, ch
         <State status={status} label={waiting ? undefined : thread.label} live={!ongoing(thread)} className="text-xs" />
         <span className={cn("line-clamp-2 [overflow-wrap:anywhere]", changed ? "font-semibold" : "font-medium")}>{thread.title}</span>
         {/* Inside a channel every row is in it: the column stays, empty, so the rows still line up. */}
-        <span className="truncate font-mono text-[12px] text-muted-foreground @max-[36rem]:hidden">{channel && channel}</span>
-        <span className="justify-self-end font-mono text-[12px] text-muted-foreground" data-age>
+        <span className="truncate font-mono text-xs text-muted-foreground @max-[36rem]:hidden">{channel && channel}</span>
+        <span className="justify-self-end font-mono text-xs text-muted-foreground" data-age>
           {waiting ? <Age at={thread.updatedAt} />
             : thread.inLine ? <span data-in-line>{thread.inLine === 1 ? "next" : `${thread.inLine} in line`}</span>
               // A schedule that failed says so first, and when: its next run is in its pane, not competing with the failure.
               : thread.nextAt && thread.status !== "failed" ? <span data-next-run title={new Date(thread.nextAt).toLocaleString()}>next {ahead(thread.nextAt - Date.now())}</span>
                 : thread.status === "working" && !ongoing(thread) ? <Ticking since={thread.startedAt} format={short} /> : <Age at={thread.updatedAt} />}
         </span>
-        {line && <span className="col-start-2 col-end-[-1] min-w-0 text-[12px] text-muted-foreground" data-line>{line}</span>}
+        {line && <span className="col-start-2 col-end-[-1] min-w-0 text-xs text-muted-foreground" data-line>{line}</span>}
       </Link>
       {agents && agents.length > 0 && <Agents agents={agents} expanded={expanded} onToggle={onToggle!} href={agentHref!} open={openThread ?? null} parent={thread.title} />}
     </li>
@@ -634,7 +634,7 @@ function Agents({ agents, expanded, onToggle, href, open, parent }: {
     <div data-agents={agents.length}>
       <div className="grid grid-cols-[0.875rem_minmax(0,1fr)] gap-x-2.5 px-4 @min-[36rem]:grid-cols-[7.5rem_minmax(0,1fr)] @min-[36rem]:gap-x-3">
         <button type="button" onClick={onToggle} aria-expanded={expanded} aria-label={`${agentsWord(agents)}, under ${parent}`}
-          className="col-start-2 -mt-1 mb-1 inline-flex w-fit items-center gap-1 rounded-sm text-[12px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50" data-agents-toggle>
+          className="col-start-2 -mt-1 mb-1 inline-flex w-fit items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50" data-agents-toggle>
           <ChevronRightIcon aria-hidden className={cn("size-3.5 transition-transform duration-150 ease-out motion-reduce:transition-none", expanded && "rotate-90")} />
           <span className={cn(running && "text-foreground")}>{agentsWord(agents)}</span>
         </button>
@@ -646,15 +646,15 @@ function Agents({ agents, expanded, onToggle, href, open, parent }: {
               <Link href={href(agent.id)} scroll={false} aria-current={open === agent.id ? "true" : undefined} className={cn(ROW, "py-1", open === agent.id && "bg-muted")}>
                 <State status={agent.status} label={agent.label} compact />
                 <span className="flex min-w-0 items-baseline gap-1.5 pl-4">
-                  <span aria-hidden className="font-mono text-[12px] text-muted-foreground/70">└</span>
+                  <span aria-hidden className="font-mono text-xs text-muted-foreground/70">└</span>
                   <span className="truncate">{agent.title}</span>
                 </span>
                 <span className="@max-[36rem]:hidden" />
-                <span className="justify-self-end font-mono text-[12px] text-muted-foreground" data-age>
+                <span className="justify-self-end font-mono text-xs text-muted-foreground" data-age>
                   {agent.status === "working" ? <Ticking since={agent.startedAt} format={short} /> : agent.finishedAt !== undefined ? short(agent.finishedAt - agent.startedAt) : <Age at={agent.updatedAt} />}
                 </span>
                 {(agent.status === "working" || agent.now) && (
-                  <span className="col-start-2 col-end-[-1] min-w-0 truncate pl-[2.125rem] text-[12px] text-muted-foreground" data-line>
+                  <span className="col-start-2 col-end-[-1] min-w-0 truncate pl-[2.125rem] text-xs text-muted-foreground" data-line>
                     {agent.status === "working" && <span className="font-mono">{agentHolder(agent.holder)}</span>}
                     {agent.status === "working" && agent.now ? " · " : ""}{agent.now}
                   </span>
@@ -678,9 +678,9 @@ function WaitingRow({ item, href, selected, fresh }: { item: BoardWaiting; href:
       <Link href={href} scroll={false} aria-current={selected ? "true" : undefined} className={cn(ROW, selected && "bg-muted")}>
         <State status="waiting" className="text-xs" />
         <span className="truncate font-medium">{item.where ?? (item.kind === "question" ? "Question in chat" : "approval")}</span>
-        <span className="font-mono text-[12px] text-muted-foreground @max-[36rem]:hidden">{item.kind}</span>
-        <span className="justify-self-end font-mono text-[12px] text-muted-foreground"><Age at={item.at} /></span>
-        <span className="col-start-2 col-end-[-1] min-w-0 text-[12px] text-muted-foreground" data-line><Wants item={item} /></span>
+        <span className="font-mono text-xs text-muted-foreground @max-[36rem]:hidden">{item.kind}</span>
+        <span className="justify-self-end font-mono text-xs text-muted-foreground"><Age at={item.at} /></span>
+        <span className="col-start-2 col-end-[-1] min-w-0 text-xs text-muted-foreground" data-line><Wants item={item} /></span>
       </Link>
     </li>
   );
@@ -697,9 +697,9 @@ function UpdateRow({ item, href, selected }: { item: Notice; href: string; selec
       <Link href={href} scroll={false} aria-current={selected ? "true" : undefined} className={cn(ROW, "min-w-0 flex-1")}>
         <span className="flex items-center gap-1.5 text-muted-foreground"><CircleIcon className="size-3.5 shrink-0" aria-hidden /><span className="@max-[36rem]:sr-only">update</span></span>
         <span className="truncate font-medium">{item.title}</span>
-        <span className="font-mono text-[12px] text-muted-foreground @max-[36rem]:hidden">{STRAY[item.kind] ?? "update"}</span>
-        <span className="justify-self-end font-mono text-[12px] text-muted-foreground"><Age at={item.at} /></span>
-        <span className="col-start-2 col-end-[-1] min-w-0 truncate text-[12px] text-muted-foreground" data-line>{firstLine(item.text)}</span>
+        <span className="font-mono text-xs text-muted-foreground @max-[36rem]:hidden">{STRAY[item.kind] ?? "update"}</span>
+        <span className="justify-self-end font-mono text-xs text-muted-foreground"><Age at={item.at} /></span>
+        <span className="col-start-2 col-end-[-1] min-w-0 truncate text-xs text-muted-foreground" data-line>{firstLine(item.text)}</span>
       </Link>
       <MarkUpdateRead notice={item} className="mr-3 min-h-11 shrink-0" />
     </li>
@@ -717,7 +717,7 @@ function UpdatePane({ id, notices, close }: { id: string; notices?: Notice[]; cl
     </div>
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
       {notices === undefined ? <Skeleton className="h-24" /> : !notice ? <p role="status" className="text-muted-foreground">This update was marked read or is no longer available.</p> : <>
-        <div><h3 className="font-medium">{notice.title}</h3><p className="mt-1 text-[12px] text-muted-foreground">For your information. No decision is waiting here.</p></div>
+        <div><h3 className="font-medium">{notice.title}</h3><p className="mt-1 text-xs text-muted-foreground">For your information. No decision is waiting here.</p></div>
         <Markdown text={notice.text} />
         <div className="flex flex-wrap gap-2">
           <MarkUpdateRead notice={notice} />
@@ -726,7 +726,7 @@ function UpdatePane({ id, notices, close }: { id: string; notices?: Notice[]; cl
           {notice.kind === "watch" && <Button variant="outline" render={<a href={notice.url} target="_blank" rel="noopener noreferrer" />}>Open page</Button>}
           {notice.kind === "delivery" && <Button variant="outline" render={<Link href="/settings/notifications" />}>Notification settings</Button>}
         </div>
-        {notice.kind === "delivery" && <p className="text-[12px] text-muted-foreground">Marking this read does not resend the message. Check the destination before sending again.</p>}
+        {notice.kind === "delivery" && <p className="text-xs text-muted-foreground">Marking this read does not resend the message. Check the destination before sending again.</p>}
       </>}
     </div>
   </article>;
@@ -788,7 +788,7 @@ function Activity({ board, place, channel }: { board?: BoardView; place: ReturnT
               {(event === entries[0] || dayOf(entries[entries.indexOf(event) - 1].at) !== dayOf(event.at)) && <Divider>{dayOf(event.at)}</Divider>}
               <Message who={by} at={event.at} where={thread ? channelName(thread, board!.projects) : undefined} href={target} engine={by === "perry" ? undefined : thread?.holder?.engine}>
                 <p className="truncate">{thread?.title ?? event.text}</p>
-                <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground" data-line>
+                <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" data-line>
                   <State status={status} label={thread?.label} live={!thread || !ongoing(thread)} className="shrink-0 text-foreground/80" />
                   {detail && <span className="min-w-0 truncate">· {event.verb === "approval" ? <code className="rounded bg-muted px-1">{detail}</code> : detail}</span>}
                 </p>
@@ -803,21 +803,21 @@ function Activity({ board, place, channel }: { board?: BoardView; place: ReturnT
 
 /** A day's divider, as the viewer draws one. */
 function Divider({ children }: { children: ReactNode }) {
-  return <p className="mx-4 my-2 flex items-center gap-3 text-[11px] text-muted-foreground after:h-px after:flex-1 after:bg-border">{children}</p>;
+  return <p className="mx-4 my-2 flex items-center gap-3 text-xs text-muted-foreground after:h-px after:flex-1 after:bg-border">{children}</p>;
 }
 
 /** A message, as the viewer shows one: a square avatar, who and where, how long ago, and what was said. */
 function Message({ who, at, where, href, engine, children }: { who: string; at: number; where?: string; href?: string; engine?: BoardHolder["engine"]; children: ReactNode }) {
   const head = (
     <p className="flex min-w-0 items-baseline gap-1.5">
-      <span className="truncate font-mono text-[12px] font-semibold">{who}</span>
-      {where && <span className="shrink-0 text-[12px] text-muted-foreground">in <span className="font-mono">#{where}</span></span>}
-      <span className="shrink-0 font-mono text-[12px] text-muted-foreground"><Age at={at} /></span>
+      <span className="truncate font-mono text-xs font-semibold">{who}</span>
+      {where && <span className="shrink-0 text-xs text-muted-foreground">in <span className="font-mono">#{where}</span></span>}
+      <span className="shrink-0 font-mono text-xs text-muted-foreground"><Age at={at} /></span>
     </p>
   );
   const body = (
     <>
-      <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded bg-muted text-[11px] font-semibold text-muted-foreground uppercase">
+      <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded bg-muted text-xs font-semibold text-muted-foreground uppercase">
         {engine ? <ProviderIcon engine={engine} className="size-3.5" /> : who.charAt(0)}
       </span>
       <div className="min-w-0 flex-1">{head}{children}</div>
@@ -867,7 +867,7 @@ function Pane({ id, close, projects, notice, onSeen, overlay, place }: {
     <article aria-labelledby="pane-title" className="flex min-h-0 flex-1 flex-col" data-pane={thread.id}>
       <div className={HEADER}>
         <h2 id="pane-title" className="min-w-0 flex-1 truncate">
-          <span className="font-semibold">{NOUN[thread.kind]}</span> <span className="text-[12px] text-muted-foreground">in #{channelName(thread, projects)}</span>
+          <span className="font-semibold">{NOUN[thread.kind]}</span> <span className="text-xs text-muted-foreground">in #{channelName(thread, projects)}</span>
           {overlay && <span className="sr-only">: {thread.title}</span>}
         </h2>
         {closer}
@@ -877,12 +877,12 @@ function Pane({ id, close, projects, notice, onSeen, overlay, place }: {
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
       <section aria-label="State" className="space-y-2.5 border-b px-4 py-3" data-task-block>
         <p className="font-semibold [overflow-wrap:anywhere]" data-title>{thread.title}</p>
-        <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[12px]">
+        <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs">
           <State status={status} label={status === thread.status ? thread.label : undefined} live={!ongoing(thread)} className="font-semibold" />
           {thread.holder && status === "working" && !ongoing(thread) && <span className="text-muted-foreground" data-holder>· by <span className="font-mono">{holderWords(thread.holder)}</span> · <Ticking since={thread.startedAt} className="font-mono" /></span>}
           {thread.holder && !going(thread.status) && thread.finishedAt !== undefined && <span className="text-muted-foreground" data-holder>· <span className="font-mono">{holderWords(thread.holder)}</span> · took <span className="font-mono">{span(thread.finishedAt - thread.startedAt)}</span></span>}
         </p>
-        {task?.status === "running" && !thread.canSteer && thread.now && <p className="text-[12px] text-muted-foreground" data-task-presence>{thread.now}</p>}
+        {task?.status === "running" && !thread.canSteer && thread.now && <p className="text-xs text-muted-foreground" data-task-presence>{thread.now}</p>}
         {thread.sourceChatId && <Button size="sm" variant="outline" render={<Link href={`/chat/${thread.sourceChatId}`} />}>open source chat</Button>}
         <ThreadActions thread={thread} task={task} question={asking?.kind === "question" ? asking.text : undefined} approval={asking?.kind === "approval" ? asking.id : undefined} notice={notice} shown={[error?.text, result?.text]}
           fields={<>
@@ -892,7 +892,7 @@ function Pane({ id, close, projects, notice, onSeen, overlay, place }: {
             </li>)}</ul></Field>}
             {error && <Field label="reason"><span className="whitespace-pre-wrap">{error.text}</span></Field>}
             {error?.step && <Field label="last step"><span data-last-step>{error.step}</span></Field>}
-            {result && !error && <Field label={result.reply ? "reply" : "result"}><Clamp><div className="text-[13px] [&_.prose-chat]:text-[13px]"><Markdown text={result.text} /></div></Clamp></Field>}
+            {result && !error && <Field label={result.reply ? "reply" : "result"}><Clamp><div className="text-sm [&_.prose-chat]:text-sm"><Markdown text={result.text} /></div></Clamp></Field>}
             {view.parent && <Field label="part of"><Link href={place(view.parent.id)} scroll={false} className="underline decoration-muted-foreground/40 underline-offset-2 hover:decoration-foreground" data-parent-link>{view.parent.title}</Link></Field>}
             {view.agents && <Field label={view.agents.length === 1 ? "agent" : "agents"}>
               <ul className="space-y-0.5" data-pane-agents>
@@ -919,9 +919,9 @@ function Pane({ id, close, projects, notice, onSeen, overlay, place }: {
         {thread.kind === "agent" && (view.output || going(thread.status) || view.steps) && (
           <Message who={`sub-agent${thread.holder?.machine ? ` via ${thread.holder.machine}` : ""}`} at={thread.startedAt} engine={thread.holder?.engine}>
             {/* Its own steps (commands, searches, file changes), live, as a turn's; then what it wrote. */}
-            {view.steps && <div className="text-[13px] [&_.prose-chat]:text-[13px] [&_[data-work-timeline]]:pt-0.5" data-agent-steps><RunSteps runIds={[view.steps.runId]} agent={view.steps.agent} live={going(thread.status)} /></div>}
+            {view.steps && <div className="text-sm [&_.prose-chat]:text-sm [&_[data-work-timeline]]:pt-0.5" data-agent-steps><RunSteps runIds={[view.steps.runId]} agent={view.steps.agent} live={going(thread.status)} /></div>}
             {view.output
-              ? <div className="text-[13px] [&_.prose-chat]:text-[13px]" data-agent-output><Markdown text={view.output} streaming={thread.status === "working"} /></div>
+              ? <div className="text-sm [&_.prose-chat]:text-sm" data-agent-output><Markdown text={view.output} streaming={thread.status === "working"} /></div>
               : <p className="text-muted-foreground">Working…</p>}
           </Message>
         )}
@@ -931,9 +931,9 @@ function Pane({ id, close, projects, notice, onSeen, overlay, place }: {
               return (
                 <li key={item.id} data-feed-run={item.status}>
                   <Message who={actor(item.holder)} at={item.at} engine={item.holder?.engine}>
-                    {runs.length > 1 && item.status !== "done" && <State status={item.status} label={item.label} className="text-[12px]" />}
-                    <div className="text-[13px] [&_.prose-chat]:text-[13px] [&_[data-work-timeline]]:pt-0.5"><RunSteps runIds={[item.runId]} live={going(item.status)} held={item.status === "waiting"} unresponsive={item.label === "Computer not responding"} omitText={item.omit} /></div>
-                    {item.route && <details className="mt-2 text-[12px]" data-route>
+                    {runs.length > 1 && item.status !== "done" && <State status={item.status} label={item.label} className="text-xs" />}
+                    <div className="text-sm [&_.prose-chat]:text-sm [&_[data-work-timeline]]:pt-0.5"><RunSteps runIds={[item.runId]} live={going(item.status)} held={item.status === "waiting"} unresponsive={item.label === "Computer not responding"} omitText={item.omit} /></div>
+                    {item.route && <details className="mt-2 text-xs" data-route>
                       <summary className="min-h-11 cursor-pointer rounded-sm py-3 text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2">Engine, model and thinking</summary>
                       <div className="space-y-1 pb-2 [overflow-wrap:anywhere]">
                         <p>{routeLabel(item.route)} <span className="text-muted-foreground">· {item.route.tier} tier</span></p>
@@ -971,7 +971,7 @@ function ApprovalPane({ id, close }: { id: string; close: string }) {
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {selected === undefined ? <Skeleton className="h-24" />
-          : approval ? <div className="text-[13px] [&_pre]:px-2.5 [&_pre]:py-2 [&_pre]:text-[13px] [&_pre]:[overflow-wrap:normal]"><ApprovalCard approval={approval} now={now} bare /></div>
+          : approval ? <div className="text-sm [&_pre]:px-2.5 [&_pre]:py-2 [&_pre]:text-[13px] [&_pre]:[overflow-wrap:normal]"><ApprovalCard approval={approval} now={now} bare /></div>
             : <p className="px-1 text-muted-foreground">That approval was answered or has expired.</p>}
       </div>
     </article>
@@ -1022,7 +1022,7 @@ function Clamp({ children, lines = false }: { children: ReactNode; lines?: boole
   return (
     <div>
       <div ref={box} className={cn(!open && (lines ? "max-h-[7.5rem]" : "max-h-40"), "overflow-hidden")}>{children}</div>
-      {(long || open) && <button type="button" className="mt-0.5 text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "show less" : "show all"}</button>}
+      {(long || open) && <button type="button" className="mt-0.5 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "show less" : "show all"}</button>}
     </div>
   );
 }

@@ -16,6 +16,7 @@ import { join, sep } from "node:path";
 import { alertTracker, needsYouCount, routes } from "./alerts.js";
 import { watchPerry } from "./live.js";
 import { opensAtLogin, setOpenAtLogin } from "./login.js";
+import { dashboardPages } from "./pages.js";
 import { reports } from "./report.js";
 import { call, checkoutOf, desktopState, healthy, launcherFile, locate, moveTo, pair, perryCommand, resolveConnection, runPerry, serverVersion, startPerry, unencrypted, unpair } from "./server.js";
 import { frameOptions, mainWindow, SCREEN_FILE } from "./window.js";
@@ -54,6 +55,8 @@ export function createDesktop(host) {
   let enabled = false;
   let connection = null;
   let win = null;
+  /** The windows its dashboard opens, and its downloads (pages.js). */
+  let pages = null;
   let tray = null;
   /** Null until known; false is window-only mode, with the menu in the window. */
   let hasTray = null;
@@ -130,8 +133,11 @@ export function createDesktop(host) {
     if (ask !== loads || window.isDestroyed()) return;
     const before = window;
     window = win.frame(own);
-    // Made again: the window-only menu goes on the new one.
-    if (window !== before && hasTray === false) setWindowMenu();
+    // Made again: the window-only menu goes on the new one, and the windows and downloads its pages start are watched there.
+    if (window !== before) {
+      pages.watch(window);
+      if (hasTray === false) setWindowMenu();
+    }
     // The key goes in the fragment, which no server sees: the dashboard trades it for a session (or, on an
     // older Perry, keeps it as `perry open` has it do) and takes it out of the address. A link to a part of a
     // page keeps its anchor once the window is signed in.
@@ -170,12 +176,16 @@ export function createDesktop(host) {
       win.reveal();
       if (process.platform === "darwin") app.focus({ steal: true });
     }
-    if (!existing) void load(route ?? "/");
+    if (!existing) {
+      pages.watch(window);
+      void load(route ?? "/");
+    }
     else if (route && !(onDashboard() && currentRoute() === route)) void load(route);
     return window;
   }
 
   const onClosed = () => {
+    pages?.closeAll();
     showDock(false);
     signedIn = false;
     // With no tray and no pet there would be nothing left to reach it by.
@@ -603,6 +613,7 @@ export function createDesktop(host) {
   async function bringUp(hidden) {
     connection = resolveConnection({ repo, home });
     atLogin = opensAtLogin();
+    pages = dashboardPages({ base: () => connection.base, icon, onError: reportError });
     win = mainWindow({
       state, icon, base: () => connection.base, onError: reportError, onClosed,
       onLoadFailed: () => { if (connection.mode !== "unpaired") showScreen("down"); },
@@ -662,6 +673,8 @@ export function createDesktop(host) {
     tray = null;
     hasTray = null;
     menuShown = "";
+    pages?.dispose();
+    pages = null;
     win?.dispose();
     win = null;
   }
@@ -688,7 +701,7 @@ export function createDesktop(host) {
     },
     /** For the end-to-end check (artifacts/desktop-app): what the tray offers and what is up, as the owner would see them. */
     inspect: () => ({
-      menu: menuItems, notifications, window: () => win?.window(), tray: () => tray, hasTray: () => hasTray,
+      menu: menuItems, notifications, window: () => win?.window(), pages: () => pages, tray: () => tray, hasTray: () => hasTray,
       status: () => status, screen: () => screenState, connection: () => ({ mode: connection.mode, base: connection.base }), frameOptions,
       reports: () => shown?.windows() ?? new Map(), chore: () => chore?.what ?? null,
     }),

@@ -368,7 +368,7 @@ export const redeem = mutation({
   args: { code: v.string(), name: v.string(), platform: v.optional(v.string()) },
   returns: v.union(v.object({ key: v.string(), device: v.id("petDevices"), name: v.string() }), v.object({ error: v.string() })),
   handler: async (ctx, args) => {
-    if (await takePairingCode(ctx, args.code) !== true) {
+    if (await takePairingCode(ctx, args.code, "pet") !== true) {
       return { error: "That pairing code is wrong, already used, or expired. Make a new one in Perry's Settings → Desktop pet." };
     }
     const key = newKey(PET_KEY_PREFIX);

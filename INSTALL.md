@@ -507,6 +507,15 @@ only when every pet has seen you gone, and Perry looks at the screen you were
 at last. `node ~/perry-pet/pet/connect.js off` stops him there; running the
 line again with a new code pairs him again and updates him.
 
+### The desktop app
+
+`perry desktop` opens the dashboard in a window of its own, with a tray
+(Needs you, pause, the pet) and notifications for approvals, questions and
+finished replies. On another computer, install it from the desktop
+installers and pair it by code from Settings → Devices. The installers are
+not signed; [docs/desktop-install.md](docs/desktop-install.md) says where to
+get them and how to open them past Gatekeeper and SmartScreen.
+
 ## Other commands
 
 | Command | What it does |

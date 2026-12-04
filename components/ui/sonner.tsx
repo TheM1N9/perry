@@ -38,7 +38,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }
       toastOptions={{
         classNames: {
-          toast: "cn-toast",
+          // Sonner sets 13px on each toast; T3 Code's toasts are text-sm.
+          toast: "cn-toast text-sm!",
         },
       }}
       {...props}
