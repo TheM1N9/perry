@@ -94,7 +94,11 @@ function Ticking({ since, format = span, className }: { since: number; format?: 
 
 const going = (status: BoardStatus) => status === "working" || status === "waiting" || status === "blocked";
 /** Who did it, as the viewer names an agent: "codex via PC". */
-const actor = (holder?: BoardHolder) => holder?.engine ? `${holder.engine}${holder.machine ? ` via ${holder.machine}` : ""}` : holder?.machine ?? "perry";
+/** Who did it, in words: "Grok on studio-mac", or just "Grok" where there is one computer and naming it says nothing. */
+const actor = (holder?: BoardHolder, solo = false) => {
+  const machine = solo ? undefined : holder?.machine;
+  return holder?.engine ? `${ENGINE_LABELS[holder.engine] ?? holder.engine}${machine ? ` on ${machine}` : ""}` : machine ?? "Perry";
+};
 
 // --- Channels: as the viewer lists them, grouped -----------------------------------------------------------------
 
@@ -555,19 +559,21 @@ function Kanban({ board, threads, loose, place, waitingFor, noticeFor, agentsOf,
           const count = column.threads.length + requests.length;
           const limit = shown[column.status] ?? CARD_PAGE;
           const drop = dropFor(column.status);
+          // Empty, on a wide board: a narrow rail with its name, so the columns that hold work fit on the screen.
+          const rail = count === 0 && !folded;
           return <section key={column.status} aria-label={column.label} data-kanban-column={column.status} data-open={folded ? doneOpen || undefined : undefined}
             data-drop={dragging ? drop ? "yes" : "no" : undefined} title={column.hint}
             onDragOver={drop ? (event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; } : undefined}
             onDrop={drop ? (event) => { event.preventDefault(); drop(); } : undefined}
             className={cn("relative flex min-w-0 shrink-0 flex-col rounded-xl p-1.5 transition-shadow motion-reduce:transition-none @min-[48rem]:h-full @min-[48rem]:w-[17.5rem]",
-              (count === 0 || folded && !doneOpen) && "@min-[48rem]:w-48", dragging && drop && "ring-2 ring-ring/40")}>
+              rail ? "@min-[48rem]:w-11 @min-[48rem]:items-center" : folded && !doneOpen && "@min-[48rem]:w-48", dragging && drop && "ring-2 ring-ring/40")}>
             {dragging && !drop && <div aria-hidden className="pointer-events-none absolute inset-0 z-20 rounded-xl bg-background/60 bg-[repeating-linear-gradient(135deg,transparent_0_8px,var(--color-border)_8px_9px)]" />}
-            {dragging && drop && <p className="pointer-events-none absolute inset-x-2 bottom-2 z-20 rounded-lg border border-dashed border-ring bg-card px-3 py-3 text-center text-xs text-muted-foreground shadow-sm">{dragging.hint}</p>}
+            {dragging && drop && !rail && <p className="pointer-events-none absolute inset-x-2 bottom-2 z-20 rounded-lg border border-dashed border-ring bg-card px-3 py-3 text-center text-xs text-muted-foreground shadow-sm">{dragging.hint}</p>}
             {folded ? <DoneToggle count={count} open={doneOpen} onToggle={() => setDoneOpen(!doneOpen)} className="px-1.5">
               <StatusRing status="done" /><h2 className="flex-1 text-xs font-semibold">{column.label}</h2>
-            </DoneToggle> : <div className="flex min-h-9 items-center gap-2 px-1.5" data-column-heading>
+            </DoneToggle> : <div className={cn("flex min-h-9 items-center gap-2 px-1.5", rail && "@min-[48rem]:flex-col @min-[48rem]:px-0 @min-[48rem]:pt-2")} data-column-heading>
               <StatusRing status={column.status} />
-              <h2 className="text-xs font-semibold">{column.label}</h2><span className="text-xs text-muted-foreground tabular-nums" data-column-count>{count}</span>
+              <h2 className={cn("text-xs font-semibold", rail && "@min-[48rem]:[writing-mode:vertical-rl]")}>{column.label}</h2><span className="text-xs text-muted-foreground tabular-nums" data-column-count>{count}</span>
             </div>}
             {folded && doneOpen && !olderDone && column.threads.length > recent.length && <p className="mb-1.5 px-1.5 text-xs text-muted-foreground">The last 3 days</p>}
             <ul className="space-y-1.5 @min-[48rem]:min-h-0 @min-[48rem]:flex-1 @min-[48rem]:overflow-y-auto" aria-label={`${column.label} work`}>
@@ -586,11 +592,11 @@ function Kanban({ board, threads, loose, place, waitingFor, noticeFor, agentsOf,
                   <QuickActions waiting={item} open={open} className={CARD_ACTIONS} />
                 </li>;
               })}
-              {listed.slice(0, Math.max(0, limit - requests.length)).map(thread => <WorkCard key={thread.id} thread={thread} place={place} onDrag={setDragging} waiting={waitingFor.get(thread.id)} notice={noticeFor.get(thread.id)}
+              {listed.slice(0, Math.max(0, limit - requests.length)).map(thread => <WorkCard key={thread.id} thread={thread} place={place} onDrag={setDragging} solo={board.machines.length <= 1} waiting={waitingFor.get(thread.id)} notice={noticeFor.get(thread.id)}
                 channel={channelName(thread, board.projects)} agents={agentsOf.get(thread.id) ?? []} expanded={expanded(thread)} toggle={() => toggle(thread)}
                 matches={matches} waitingFor={waitingFor} requestAgent={requestAgentOf(thread)} changed={unseen(thread)} fresh={fresh(thread.id)} />)}
             </ul>
-            {count === 0 && <p className="rounded-lg border border-dashed px-3 py-3 text-center text-xs text-muted-foreground">Nothing here</p>}
+            {count === 0 && <p className={cn("rounded-lg border border-dashed px-3 py-3 text-center text-xs text-muted-foreground", rail && "@min-[48rem]:sr-only")}>Nothing here</p>}
             {folded && doneOpen && !olderDone && column.threads.length > recent.length && <button type="button" data-show-older onClick={() => setOlderDone(true)}
               className="mt-2 flex min-h-11 w-full items-center justify-center rounded-lg text-sm font-medium text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
               Show older <span className="ml-1 text-xs font-normal tabular-nums">({column.threads.length - recent.length})</span>
@@ -667,11 +673,13 @@ function useCardMove(thread: BoardThread, status: BoardStatus): Dragging {
 /** Where a card can be dragged, and what dropping it there does: the moves that are a single decision. */
 type Dragging = { from: string; to: BoardStatus; hint: string; done: string; act: () => Promise<unknown> } | null;
 
-function WorkCard({ thread, place, waiting, notice, channel, agents, expanded, toggle, matches, waitingFor, requestAgent, changed, fresh, onDrag }: {
+function WorkCard({ thread, place, waiting, notice, channel, agents, expanded, toggle, matches, waitingFor, requestAgent, changed, fresh, onDrag, solo = false }: {
   thread: BoardThread; place: ReturnType<typeof useAddress>; waiting?: BoardWaiting; notice?: Notice; channel: string;
   agents: BoardThread[]; expanded: boolean; toggle: () => void; matches: (thread: BoardThread) => boolean;
   waitingFor: Map<string, BoardWaiting>; changed: boolean; fresh: boolean;
   requestAgent?: BoardThread; onDrag?: (dragging: Dragging) => void;
+  /** One computer: its name is left out of who did the work. */
+  solo?: boolean;
 }) {
   const status = standing(thread, waiting);
   const relevantAgents = agents.filter(agent => matches(agent) || agent.id === place.thread);
@@ -707,9 +715,9 @@ function WorkCard({ thread, place, waiting, notice, channel, agents, expanded, t
     {!matches(thread) && relevantAgents.length > 0 && <p className="mt-1.5 text-xs font-medium">Matching work in {relevantAgents.length === 1 ? "1 agent" : `${relevantAgents.length} agents`}</p>}
     <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground" data-meta>
       <span className="flex min-w-0 flex-1 items-center gap-2">
-        {running ? <span className="min-w-0 truncate"><span className="shimmer font-medium text-foreground motion-reduce:shimmer-none">Working</span>{thread.holder ? ` · ${actor(thread.holder)}` : ""}</span>
+        {running ? <span className="min-w-0 truncate"><span className="shimmer font-medium text-foreground motion-reduce:shimmer-none">Working</span>{thread.holder ? ` · ${actor(thread.holder, solo)}` : ""}</span>
           : label ? <span className={cn("min-w-0 truncate", TONE[status])}>{label}</span>
-          : thread.holder?.machine ? <span className="min-w-0 truncate">{actor(thread.holder)}</span> : null}
+          : thread.holder?.engine || thread.holder?.machine && !solo ? <span className="min-w-0 truncate">{actor(thread.holder, solo)}</span> : null}
         {thread.inLine ? <span className="shrink-0" data-in-line>{thread.inLine === 1 ? "Next in line" : `${thread.inLine} in line`}</span> : null}
         {thread.nextAt && status !== "failed" ? <span className="shrink-0" data-next-run>Next in {ahead(thread.nextAt - Date.now())}</span> : null}
       </span>

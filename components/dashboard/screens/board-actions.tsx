@@ -81,7 +81,7 @@ function useConfirm() {
 
 // --- A channel's header: make one, and the channel's settings ----------------------------------------------------
 
-const NEW: Record<string, string> = { tasks: "new task", jobs: "new schedule", goals: "new goal", watches: "new watch" };
+const NEW: Record<string, string> = { tasks: "New task", jobs: "New schedule", goals: "New goal", watches: "New watch" };
 
 /** The header's actions for the open channel or tab. `compact`: the icon alone, for a narrow header. */
 export function ChannelActions({ channel, updates, notices, compact, onCreated }: { channel?: string; updates: boolean; notices: Notice[]; compact: boolean; onCreated?: (id: Id<"tasks">) => void }) {

@@ -253,10 +253,11 @@ function loader(ctx: QueryCtx, now: number) {
     }
     if ((await pending()).some((row) => row.conversationId === run.conversationId)) return { status: "waiting", label: "Needs you" };
     if ((await nativeQuestions()).some(row => row.conversationId === run.conversationId)) return { status: "waiting", label: "Needs you" };
-    if (!turn) return now - run.startedAt > ORPHAN_MS ? { status: "failed", label: "Interrupted" } : { status: "queued", label: "Preparing" };
+    if (!turn) return now - run.startedAt > ORPHAN_MS ? { status: "failed", label: "Interrupted" } : { status: "working", label: "Starting" };
     if (turn.waiting && (turn.status === "queued" || turn.retrying)) return { status: "blocked", label: "Waiting for reset" };
     if (turn.retrying) return { status: "queued", label: "Retrying" };
-    if (turn.status === "queued") return { status: "queued", label: turn.preparing ? "Preparing" : "Queued" };
+    // A turn being prepared is the chat working already ("Working for 3s" in the chat); only one waiting its turn is queued.
+    if (turn.status === "queued") return turn.preparing ? { status: "working", label: "Starting" } : { status: "queued", label: "Queued" };
     if (turn.status !== "running") return { status: "blocked", label: turn.finalizedAt === undefined ? "Finishing" : "Not running" };
     if (turn.stopRequested) return { status: "blocked", label: "Stopping" };
     const runner = turn.runnerId ? (await allRunners()).get(turn.runnerId) ?? null : null;
