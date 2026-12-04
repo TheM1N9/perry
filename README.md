@@ -123,9 +123,9 @@ See [merged pull requests](https://github.com/TheM1N9/perry/pulls?q=is%3Apr+is%3
 
 | Command | Purpose |
 | --- | --- |
-| `perry open` | Open the dashboard. |
+| `perry open` | Start Perry if needed and open the unlocked dashboard. |
 | `perry status` | Check whether Perry is running. |
-| `perry logs -f` | Follow service logs. |
+| `perry logs` | Follow service logs until Ctrl+C. Use `--no-follow` for recent lines only. |
 | `perry doctor` | Check setup and find problems. |
 | `perry update` | Update and restart Perry through the supported updater. |
 | `perry pet` | Start the desktop pet. |
@@ -148,7 +148,7 @@ Optional dashboard diagnostics are controlled in **Settings → General → Priv
 
 ## Need help?
 
-Start with `perry doctor`, then check `perry logs -f`.
+Start with `perry doctor`, then check `perry logs`.
 
 - **Perry won't answer:** check **Settings → Engines**, sign in to the selected engine and make sure the computer is online.
 - **No default engine:** choose one in **Settings → Engines** or choose a model for the chat.
