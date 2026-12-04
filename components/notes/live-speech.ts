@@ -208,6 +208,9 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
 
   const tick = (current: Session, wave: Float32Array) => {
     if (current.closed || !current.piece) return;
+    // A meter that never started (the page had no gesture to start audio with) hears nothing: every piece then
+    // counts as speech, cut by length alone.
+    if (current.context.state !== "running") current.piece.speech = true;
     current.analyser.getFloatTimeDomainData(wave);
     const level = rms(wave);
     const now = performance.now();
@@ -257,7 +260,6 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       stopPolling();
       kept.current = [];
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per mount; close reads refs only
   }, []);
 
   const start = async () => {
@@ -267,6 +269,10 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     setError("");
     setPhase("starting");
     let stream: MediaStream | undefined;
+    // Made now, in the click or key press: a page may only start audio while the person's gesture is fresh, and the
+    // checks below can outlast it. Its meter is what finds the pauses.
+    const context = new AudioContext();
+    let opened = false;
     try {
       // The model first: without it there is nothing to write the words down with. Asking also loads it, so the
       // first phrase need not wait.
@@ -278,7 +284,6 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       // As voice.tsx does (from OpenWhispr): the browser's filters blur words, and Whisper copes with a room.
       stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
       if (request.cancelled || !mounted.current) { for (const track of stream.getTracks()) track.stop(); return; }
-      const context = new AudioContext();
       const analyser = context.createAnalyser();
       analyser.fftSize = 1024;
       context.createMediaStreamSource(stream).connect(analyser);
@@ -294,11 +299,13 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
         close(current, true);
       };
       session.current = current;
+      opened = true;
       setPhase("listening");
     } catch (cause) {
       if (stream) for (const track of stream.getTracks()) track.stop();
       if (mounted.current && !request.cancelled) setError(cause instanceof DOMException ? cannotHear(cause) : `Couldn't start dictation: ${errorText(cause)}`);
     } finally {
+      if (!opened) void context.close().catch(() => { /* never started */ });
       if (opening.current === request) opening.current = null;
       settle();
     }
