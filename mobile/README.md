@@ -81,6 +81,29 @@ for push. Before building, change `"expo-notifications"` in `app.json` to
 `["expo-notifications", { "enableRemoteNotifications": false }]`. The app then
 says in Settings that notifications are off and why; everything else works.
 
+## Dashboard and Settings
+
+The Dashboard tab is Perry's dashboard in a web view, signed in as this phone:
+it loads `<address>/#key=<the phone's key>`, and the page trades the key for a
+device session cookie, as `perry open`'s link does. It runs with the phone's
+scope, so what a phone may not do says "Not available on this device". Links to
+other sites open in the system browser, downloads and stored files go to the
+share sheet (`src/dashboard/page.ts`), iPhone has pull to refresh, and
+Android's back button goes back in the page first. A "meeting notes ready"
+notification (`/dashboard?meeting=<id>`) opens that meeting's page.
+
+Unpairing from Settings also ends the dashboard's sign-in on the phone when
+Perry can be reached. When it can't, the sign-in's cookie stays in the app's
+private storage until the phone is removed in Settings → Devices.
+
+Settings pauses and resumes Perry and chooses what this phone is notified of
+(the previews switch is with the push status). The notification switches need a
+phone paired with a key of its own (not the dashboard key) and a Perry with
+`push:setPrefs`.
+
+The web target has no web view, so the Dashboard tab only works on a phone or
+simulator.
+
 ## Checks
 
 ```bash
@@ -94,6 +117,8 @@ pnpm --dir mobile export    # bundles for iOS and Android
 |---|---|
 | `src/app/` | The screens (Expo Router): pairing, then the four tabs |
 | `src/perry/` | `usePerry()`, pairing, finding the server's address, the connection, where the key is kept |
+| `src/dashboard/` | The dashboard's web view, its links and downloads |
+| `src/settings/` | Pause and the notification switches |
 | `src/chats/` | The Chats tab's parts: list pages, the outbox that sends each message once, uploads, voice notes, the composer and message rows |
 | `src/needs-you/` | Approvals, questions and to-dos |
 | `src/push/` | Registering for push, taps and notification buttons |
