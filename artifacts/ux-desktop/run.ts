@@ -294,8 +294,18 @@ try {
     await app.until(async () => !(await app.call<{ isRunning: boolean }>("dashboard:getChat", { key: KEY, id: command.chat })).isRunning, "the command's chat done", 60);
 
     // An approval that says what it is has Approve; pressed twice, it is approved once, and ends on a quiet "Approved".
+    // The fake engine's every permission reaches Perry as a command (runner/engines/acp.ts files any tool call
+    // that is not an edit as one), and a command has no Approve. So the app is paused while the REMEMBER
+    // approval is made, the row is relabelled as the tool approval it is, and the app first hears of it as that.
     mark = desktopRoom.notes.length;
-    const tool = await ask("REMEMBER ux-desktop likes quiet notifications");
+    process.kill(app_.child.pid!, "SIGSTOP");
+    let tool: Awaited<ReturnType<typeof ask>>;
+    try {
+      tool = await ask("REMEMBER ux-desktop likes quiet notifications");
+      app.sql(`UPDATE "doc_approvals" SET doc = json_set(doc, '$.kind', 'tool', '$.title', ?) WHERE _id = ?`, ["Remember that ux-desktop likes quiet notifications", tool.approval.id]);
+    } finally {
+      process.kill(app_.child.pid!, "SIGCONT");
+    }
     await untilNote(app_, mark, "Perry needs your approval", "the tool approval's notification", 45);
     const toolNote = notesSince(mark, "Perry needs your approval")[0] as Note;
     const actions = toolNote.actions ?? [];
@@ -304,8 +314,9 @@ try {
     // Electron hands the daemon only the click (its actions, above), so there it is pressed as the system would
     // report it, through the notification's own "action" event.
     const key = literal(`approval:${tool.approval.id}`);
-    const offered = await app_.main<boolean>(`const n = d.notifications.get(${key}); return Boolean(n) && n.listenerCount("action") > 0;`);
-    check("notifications:approveOffered", offered, { daemonActions: actions });
+    const held = await app_.main<{ offered: boolean; held: string[] }>(`const n = d.notifications.get(${key}); return { offered: Boolean(n) && n.listenerCount("action") > 0, held: [...d.notifications.keys()] };`);
+    const offered = held.offered;
+    check("notifications:approveOffered", offered, { daemonActions: actions, body: toolNote.body, approval: tool.approval, held: held.held });
     if (approveKey || offered) {
       if (approveKey) {
         desktopRoom.act(toolNote, approveKey);

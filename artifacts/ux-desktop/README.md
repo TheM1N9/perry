@@ -55,7 +55,10 @@ runs), and never touches your display, `~/.perry` or the owner's Perry.
   "Approved"; one finished reply, one notification. On Linux, Electron gives
   the notification daemon only the click, not the buttons, so there Approve is
   pressed through the notification's own `action` event, as the system would
-  report it (`approvePressedThrough` says which).
+  report it (`approvePressedThrough` says which). The fake engine's every
+  permission reaches Perry as a command (`runner/engines/acp.ts`), so the
+  REMEMBER approval is relabelled as the tool approval it is while the app is
+  paused (`SIGSTOP`), and the app first hears of it as that.
 - `e48`: the window focused with recent input counts as at the desk (no
   notification); focused but a minute idle does not (notified).
 - `menu`, `tray`: the app's menu has Settings, New Chat, Close Window and the

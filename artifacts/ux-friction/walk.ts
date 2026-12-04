@@ -32,7 +32,7 @@ const { KEY, BASE } = app;
 writeFileSync(ENV_FILE, `# written by artifacts/ux-friction/walk.ts, deleted when it ends\nDASHBOARD_KEY=${KEY}\nPERRY_PORT=${new URL(BASE).port}\n`, { mode: 0o600 });
 const apps = desktopApps(room, app, outDir);
 const log: Array<{ step: string; shot?: string; ms?: number; text?: string; note?: string }> = [];
-const step = (entry: (typeof log)[number]) => { log.push(entry); console.log(JSON.stringify(entry)); writeFileSync(join(outDir, "walk.json"), `${literal(log, null, 2)}\n`); };
+const step = (entry: (typeof log)[number]) => { log.push(entry); console.log(JSON.stringify(entry)); writeFileSync(join(outDir, "walk.json"), `${JSON.stringify(log, null, 2)}\n`); };
 
 let one: DesktopApp | null = null;
 /** A value as a JavaScript literal inside code the page or the app runs: JSON, with the characters that could end a script or a line escaped. */
@@ -42,7 +42,9 @@ const shot = async (name: string, what: string) => { await sleep(500); await one
 const until = (test: () => Promise<boolean>, what: string, seconds = 60) => app.until(test, what, seconds);
 const go = async (path: string) => {
   await one!.page(`(() => { const a = [...document.querySelectorAll("a[href]")].find((a) => a.getAttribute("href") === ${literal(path)}); if (a) { a.click(); return true; } location.assign(${literal(path)}); return false; })()`);
-  await until(async () => new URL((await one!.state())!.url).pathname === path.split("?")[0], `the page ${path}`, 30);
+  // A section's root opens its first page (/settings is /settings/general).
+  const wanted = path.split("?")[0];
+  await until(async () => { const at = new URL((await one!.state())!.url).pathname; return at === wanted || at.startsWith(`${wanted}/`); }, `the page ${path}`, 30);
   await sleep(1200);
 };
 const clickText = (pattern: string) => one!.page<boolean>(`(() => { const b = [...document.querySelectorAll("button, a, [role=button], [role=menuitem]")].find((e) => new RegExp(${literal(pattern)}, "i").test(e.innerText.trim()) && e.getBoundingClientRect().height > 0 && !e.disabled); if (!b) return false; b.click(); return true; })()`);
@@ -73,8 +75,9 @@ try {
   const asked = Date.now();
   await send("Hi Perry! What can you do for me?");
   await until(async () => (await one!.page<number>(`[...document.querySelectorAll('[data-role="user"]')].filter((m) => /Hi Perry/.test(m.innerText)).length`)) > 0, "my message in the chat", 20);
-  step({ step: "message on screen after Enter", ms: Date.now() - asked });
-  await until(async () => (await one!.page<number>(`document.querySelectorAll('[data-role="assistant"]').length`)) > 0 && !/Stop|Working/i.test(await one!.page<string>(`document.querySelector('[aria-label="Send message"], [aria-label="Send into the reply"]')?.getAttribute("aria-label") ?? ""`)), "the first reply", 90);
+  step({ step: "my message in the chat after sending", ms: Date.now() - asked });
+  // Answered: a reply with words in it, and the composer back to sending (not stopping) a message.
+  await until(() => one!.page<boolean>(`[...document.querySelectorAll('[data-role="assistant"]')].some((m) => /Fake grok reply/.test(m.innerText)) && Boolean(document.querySelector('[aria-label="Send message"]'))`), "the first reply", 90);
   step({ step: "first useful answer (time to value from opening the app)", ms: Date.now() - opened });
   await shot("new-05-first-reply", "the first reply");
 
