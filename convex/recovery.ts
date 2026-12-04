@@ -95,7 +95,7 @@ export const sweep = internalMutation({
       }
       if (turn.status !== "queued" && turn.status !== "running") continue;
       if (turn.preparing) {
-        if (now - turn.createdAt < STUCK_CHAT_MS) continue;
+        if (now - (turn.lastHeartbeatAt ?? turn.createdAt) < STUCK_CHAT_MS) continue;
         await ctx.db.patch(turn._id, { preparing: undefined, status: "error", errorCode: "engine_failed", error: "Message preparation was interrupted. Send the message again.", finishedAt: now });
         await ctx.scheduler.runAfter(0, internal.codex.finalizeTurn, { id: turn._id });
         abandoned += 1;

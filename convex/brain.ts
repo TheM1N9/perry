@@ -17,6 +17,7 @@ import type { Choice } from "./lib/routing";
 import { DOWNLOAD_LIMIT, downloadFile, sendMessage, sendTyping } from "./lib/telegram";
 import { resumeOf } from "./engines";
 import { sha256 } from "./memories";
+import { VOICE_HEARD, voiceTranscript } from "../lib/voice-note";
 import { LEFT_PROJECT } from "./projects";
 import { routeOf, type Route } from "./routing";
 import { vChannel, vEngine, vGuestMessage, vRoute, vTelegramMedia } from "./schema";
@@ -635,13 +636,28 @@ export const handleTurn = internalAction({
         for (const item of args.storedMedia) {
           attachmentIds.push(await ctx.runMutation(internal.media.attachStored, { conversationId: conversation._id, messageKey, ...item }));
           if (!guest && channel === "whatsapp" && args.preparingId && item.fileName === "voice-note.ogg" && item.contentType.startsWith("audio/")) {
-            const result = await ctx.runAction(internal.speech.whatsappVoice, { turnId: args.preparingId as Id<"codexTurns">, storageId: item.storageId });
-            prompt = `${prompt}\n\n${result.text ? `Voice note transcript (automatic; verify names and numbers):\n${result.text}` : `Voice transcription unavailable: ${result.error ?? "No speech was recognized."} The playable original is attached. Do not claim to have heard it.`}`;
+            const result = await ctx.runAction(internal.speech.voiceNote, { turnId: args.preparingId as Id<"codexTurns">, storageId: item.storageId });
+            prompt = `${prompt}\n\n${voiceTranscript(result)}`;
           }
         }
         prompt = `${prompt}
 
 <!-- attachments: ${messageKey} -->`.trim();
+      }
+
+      // A voice note sent from the web app or an app is transcribed before the turn too, and the message
+      // shows what was heard. One resent with its transcript (an edit, a try again) keeps it.
+      let said = args.text;
+      if (!guest && args.preparingId && args.attachmentIds?.length && !VOICE_HEARD.test(args.text)) {
+        const heard: string[] = [];
+        for (const note of await ctx.runQuery(internal.media.voiceNotes, { conversationId: conversation._id, attachmentIds: args.attachmentIds })) {
+          heard.push(voiceTranscript(await ctx.runAction(internal.speech.voiceNote, { turnId: args.preparingId as Id<"codexTurns">, ...note })));
+        }
+        if (heard.length) {
+          const files = prompt.match(/<!-- attachments:[^>]+ -->\s*$/)?.[0] ?? "";
+          prompt = said = [prompt.slice(0, prompt.length - files.length).trim(), ...heard, files].filter(Boolean).join("\n\n");
+          await ctx.runMutation(internal.codex.notePreparing, { id: args.preparingId, prompt });
+        }
       }
 
       const attachments = attachmentIds.length > 0
@@ -681,16 +697,16 @@ export const handleTurn = internalAction({
       });
       // The phone shows the reply, so it shows what it answers too.
       if (args.fromWeb && channel !== "web") {
-        const said = args.text.replace(/\n?<!-- attachments:[^>]+ -->\s*$/, "").trim();
+        const words = said.replace(/\n?<!-- attachments:[^>]+ -->\s*$/, "").trim();
         const files = attachmentIds.length ? `${said ? "\n" : ""}(with ${attachmentIds.length === 1 ? "a file" : `${attachmentIds.length} files`})` : "";
-        await say(`💻 You, in the web app:\n${said.slice(0, 1500)}${files}`)
+        await say(`💻 You, in the web app:\n${words.slice(0, 1500)}${files}`)
           .catch((error) => console.error(`could not show the web message on the phone: ${String(error)}`));
       }
       // Nothing will answer a chat no engine can take, so nothing says it is typing.
       if (telegramToken && !stuck) await sendTyping(telegramToken, args.externalId);
       if (channel === "whatsapp" && !stuck) await ctx.runMutation(internal.whatsapp.typing, { to: args.externalId });
 
-      const turn = guest ? await guestTurn(ctx, conversation, guest, settings.engine, args.guestContext, Boolean(args.guestMessage)) : await prepareTurn(ctx, conversation, args.hidden ? "" : args.text, settings.engine);
+      const turn = guest ? await guestTurn(ctx, conversation, guest, settings.engine, args.guestContext, Boolean(args.guestMessage)) : await prepareTurn(ctx, conversation, args.hidden ? "" : said, settings.engine);
       // What the assistant sent here on its own since the owner last wrote: their message may answer it.
       const sent = guest ? [] : conversation.unprompted ?? [];
       if (sent.length) {

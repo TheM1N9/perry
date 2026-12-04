@@ -1,0 +1,13 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "types": ["node"],
+    "paths": {
+      "~/*": ["./src/*"],
+      "@/*": ["../*"]
+    }
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "expo-env.d.ts"]
+}
