@@ -36,6 +36,7 @@ import { ACCESS_ICONS } from "../chat/composer";
 import { PetControl } from "../pet-control";
 import { MeetingSettings } from "./meetings";
 import { PetDevices } from "../pet-devices";
+import { Devices } from "../devices";
 import { Shortcuts } from "../shortcuts";
 import { Updates } from "../updates";
 import { Activity } from "./activity";
@@ -59,6 +60,7 @@ const SECTIONS: Record<SettingsSection, () => ReactNode> = {
   engines: () => <><UsageMoved /><DefaultEngine /><Engines /></>,
   usage: () => <Usage />,
   computers: () => <><SyncDevices /><Computers /></>,
+  devices: () => <Devices />,
   access: () => <><NewChatAccess /><ApprovalRules /><RecentRequests /></>,
   notifications: () => <><Manners /><AwayChannel /></>,
   telegram: () => <Telegram />,
