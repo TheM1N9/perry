@@ -642,6 +642,8 @@ async function pushItem(ctx: QueryCtx, kind: PushKind, id: string, askedAt: numb
     const chat = chatId ? await ctx.db.get(chatId) : null;
     // Seen: the dashboard, the pet and the apps mark a chat as they show it (dashboard.markChatSeen).
     if (!chat || (chat.seenAt ?? 0) >= askedAt) return null;
+    // A Riff document's editing chat belongs to its document, and no list of chats shows it.
+    if (await ctx.db.query("notes").withIndex("by_live_chat", (q) => q.eq("liveChatId", chat._id)).first()) return null;
     // The newest reply, should more than one have finished while this waited.
     const finished = (await Promise.all((["done", "error"] as const).map((status) => ctx.db.query("codexTurns")
       .withIndex("by_conversation_status", (q) => q.eq("conversationId", chat._id).eq("status", status)).order("desc").take(5))))
@@ -690,9 +692,6 @@ function messageFor(item: PushItem, to: Recipient): PushMessage {
   };
 }
 
-const takers = async (ctx: QueryCtx, kind: PushKind, item: PushItem) =>
-  (await recipientsFor(ctx, kind)).filter((recipient) => !item.onMessenger || recipient.prefs.alsoChannels);
-
 /** Whether a push still waiting to be tried again has anything left to say. */
 export const stillToSay = internalQuery({
   args: { kind: vPushKind, id: v.string(), askedAt: v.number() },
@@ -706,10 +705,12 @@ export const app = internalMutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const now = Date.now();
-    if (now - args.askedAt > WAIT_MOST_MS) return null;
+    // No phone takes this: nothing to read or wait for.
+    const recipients = await recipientsFor(ctx, args.kind);
+    if (!recipients.length || now - args.askedAt > WAIT_MOST_MS) return null;
     const item = await pushItem(ctx, args.kind, args.id, args.askedAt);
     if (!item) return null;
-    const to = await takers(ctx, args.kind, item);
+    const to = recipients.filter((recipient) => !item.onMessenger || recipient.prefs.alsoChannels);
     if (!to.length) return null;
     const key = `${PUSH}${item.collapse}`;
     // Said already, by an earlier wait for the same thing.
