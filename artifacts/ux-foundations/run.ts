@@ -243,11 +243,21 @@ try {
     tick();
   })`));
   await clickAt(1100, 60);
-  await sleep(16);
-  const opacityAfterInterrupt = Number(await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(MENU)}); return el ? getComputedStyle(el).opacity : "0"; })()`));
+  // The close lands a render later, so the page waits for the ending style, then samples the next frames: they must
+  // start below fully open (it didn't finish opening first), above 0 (it didn't snap shut), and only go down.
+  const closing = await evaluate(`new Promise((done) => {
+    const until = performance.now() + 500, samples = [];
+    const tick = () => {
+      const el = document.querySelector(${JSON.stringify(MENU)});
+      if (el && el.hasAttribute("data-ending-style")) samples.push(Math.round(Number(getComputedStyle(el).opacity) * 1000) / 1000);
+      if (samples.length >= 5 || !el || performance.now() > until) done(samples); else requestAnimationFrame(tick);
+    };
+    tick();
+  })`) as number[];
   await sleep(500);
-  notes.interrupt = { opacityMidOpen, opacityAfterInterrupt };
-  check("a menu closed while opening reverses from where it was", opacityMidOpen > 0 && opacityMidOpen < 1 && opacityAfterInterrupt <= opacityMidOpen + 0.02, notes.interrupt);
+  notes.interrupt = { opacityMidOpen, closing };
+  check("a menu closed while opening reverses from where it was", opacityMidOpen > 0 && opacityMidOpen < 0.9 && closing.length >= 2
+    && closing[0] > 0 && closing[0] < 0.98 && closing.every((o, i) => i === 0 || o <= closing[i - 1]) && closing.at(-1)! < closing[0], notes.interrupt);
 
   await click("[data-gallery-part=popover-trigger]");
   await sleep(600);

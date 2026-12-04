@@ -47,7 +47,8 @@ The exit code is 0 only when every check passed.
   - a dialog: on the centre of the button that opened it.
 - **A transition can't be interrupted.** Every animation on an opening menu must be a `CSSTransition`, which
   reverses when interrupted, never a keyframe `CSSAnimation`. A menu closed while partway in (the page waits frame by frame
-  until its opacity is between 0.05 and 0.9) must not get more opaque afterwards.
+  until its opacity is between 0.05 and 0.9) must turn round from there: from the frame its ending style lands, its
+  opacity starts below fully open and above 0, and only goes down.
 - **The curves are the wrong way round.**
   - Opening must use the ease-out token.
   - Closing must use the ease-in token and take under 200 ms.
