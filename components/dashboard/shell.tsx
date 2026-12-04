@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -63,6 +63,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         if (stored) {
           const result = ok ? "ok" : await startSession(stored);
           ok ||= result === "ok";
+          removed ||= result === "removed";
           // Kept only when the server could not say whether it is right; a wrong one is no use either.
           if (result === "ok" || result === "wrong" || result === "removed") { try { window.localStorage.removeItem(KEY_STORAGE); } catch { /* storage blocked: nothing was kept there to remove */ } }
         }
@@ -78,6 +79,10 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     void check();
     return () => { live = false; window.clearTimeout(retry); client.clearChatCache(); };
   }, [client]);
+
+  // Asking which session the key the owner just typed opened (onUnlock below), again until the server answers.
+  const confirming = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(confirming.current), []);
 
   const lock = useCallback(() => {
     client.clearChatCache();
@@ -96,8 +101,16 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     return <Gate onUnlock={() => {
       client.clearChatCache();
       trackDashboardEvent("Dashboard unlocked");
-      // A paired device's own key typed here is a device session too: asked which, as on load.
-      void sessionState().then(({ device }) => setState({ unlocked: true, ...(device ? { device } : {}) }), () => setState({ unlocked: true }));
+      // A paired device's own key typed here is a device session too: asked which, as on load. Until the server
+      // answers, the form stays: a device is never shown the owner's controls, nor a removed one the dashboard.
+      const confirm = () => {
+        window.clearTimeout(confirming.current);
+        void sessionState().then(
+          (now) => setState({ unlocked: now.unlocked, ...(now.device ? { device: now.device } : {}), ...(!now.unlocked && now.removed ? { ended: "removed" as const } : {}) }),
+          () => { confirming.current = window.setTimeout(confirm, SESSION_RETRY_MS); },
+        );
+      };
+      confirm();
     }} />;
   }
   return (

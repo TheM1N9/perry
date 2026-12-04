@@ -299,7 +299,9 @@ try {
       visited[path] = { refusals: answered.filter((a) => a.page === path).length, problems: found };
       if (found.length) { problems.push(`${path}: ${found.join("; ")}`); await p.shot(`page-${path.replace(/\W+/g, "-")}`); }
     }
-    // A refused call is fine only where the page says so: none of these may be silent.
+    // A backend function a device may not call, asked in the background for something the page can do without
+    // (a count, an optional panel), is refused quietly by design: what is checked above is that nothing visible
+    // breaks and no raw refusal shows. Each one is listed here so a new one is seen in the result.
     const silent = answered.filter((a) => a.status === 403);
     notes.refusedWhileBrowsing = silent;
     assert.deepEqual(problems, []);
