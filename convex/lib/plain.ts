@@ -135,6 +135,9 @@ export function isJargon(title: string): boolean {
   return (title.match(/\b[a-z]\d{1,2}\b/gi) ?? []).length >= 2;
 }
 
+/** What Ask again tells a task whose approval expired, from the Board or the phone: check it is still wanted, then ask afresh. */
+export const ASK_AGAIN = "Recheck the current facts and whether this is still needed. Obtain a fresh execution approval before acting.";
+
 /** Turn prompts Perry wrote for itself, rather than the owner's own words. */
 export const SYSTEM_PROMPT = /^\s*(?:🧩|\[|<(?!!--)|A worker finished|Background task|Worker output|An execution approval|The owner's reply|Your last turn)/;
 

@@ -9,6 +9,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { BoardAsk, BoardThread, BoardWaiting } from "@/convex/board";
 import type { UpdateGroup } from "@/convex/lib/updates";
+import { ASK_AGAIN } from "@/convex/lib/plain";
 import { errorText, useNow } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -24,8 +25,6 @@ import { ActionButton, attempt } from "../common";
 const DAY = 86_400_000;
 /** What Retry tells a failed task: carry on, not start over. */
 export const RETRY = "Try again. Keep what is already done and pick up where the last attempt stopped.";
-/** What Ask again tells a task whose approval expired: check it is still wanted, then ask afresh. */
-const ASK_AGAIN = "Recheck the current facts and whether this is still needed. Obtain a fresh execution approval before acting.";
 
 /** "Waiting 4 days" for a question left more than a day; nothing for a fresh one. */
 export function waitingFor(at: number, now: number): string | undefined {

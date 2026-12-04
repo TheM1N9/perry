@@ -90,7 +90,8 @@ const HOUR = 3_600_000, DAY = 24 * HOUR, now = Date.now();
 const chat = (title: string, at: number, taskId?: string) => put("conversations", { externalId: `web:${newId()}`, threadId: `thread-${newId()}`, channel: "web", title, lastMessageAt: at, createdAt: at, taskId });
 const run = (conversationId: string, prompt: string, at: number, status: "ok" | "error" = "ok") =>
   put("runs", { conversationId, prompt, status, startedAt: at, finishedAt: at + 40_000, summary: status === "ok" ? `Done: ${prompt.slice(0, 40)}` : undefined });
-const task = (doc: Record<string, unknown>, id = newId()) => put("tasks", { plan: [], createdAt: now - DAY, updatedAt: now - DAY, ...doc }, id);
+// Every task has its brief (`prompt` is required by the schema); a fixture that names none gets one from its title.
+const task = (doc: Record<string, unknown>, id = newId()) => put("tasks", { plan: [], prompt: `${String(doc.title)}.`, createdAt: now - DAY, updatedAt: now - DAY, ...doc }, id);
 /** A task that runs in a chat of its own, as Perry starts one. */
 const ownChat = (title: string, at: number) => { const id = newId(); return { id, chat: chat(title, at, id) }; };
 
@@ -353,6 +354,7 @@ try {
     assert.equal((text.match(/update a Google Doc/g) ?? []).length, 1, "the expired approval twice on the phone");
     assert.match(text, /Waiting 4 days/);
     assert.ok(await p.js(`[...document.querySelectorAll('[role="button"]')].some(b => b.innerText.trim() === "Yes")`), "no Yes on a yes-or-no question");
+    assert.ok(await p.js(`[...document.querySelectorAll('[role="button"]')].some(b => b.innerText.trim() === "Ask again")`), "no Ask again on the expired approval");
     await p.shot("phone-needs-you-light");
     await theme("dark");
     await sleep(800);

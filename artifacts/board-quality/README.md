@@ -50,5 +50,5 @@ Needs you in light and dark.
   that failed twice (one line), the archive task, and the owner's failed schedule. Updates hides the scheduler noise.
 - `screenshotsLightDarkDesktopPhone`: the screenshots are taken, and at phone width the page does not scroll sideways.
 - `phoneNeedsYouAsksPlainQuestions`: after pairing over the LAN proxy, the phone's Needs you shows the plain question
-  and "Waiting 4 days", shows the expired approval once, gives a yes-or-no question a Yes button, and shows no
+  and "Waiting 4 days", shows the expired approval once, gives a yes-or-no question a Yes button and the expired approval an Ask again button, and shows no
   internal text.

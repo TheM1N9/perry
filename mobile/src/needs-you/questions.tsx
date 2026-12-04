@@ -9,7 +9,7 @@ import { useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 import type { InboxItem } from "@/convex/dashboard";
-import { askOf, isYesNo } from "@/convex/lib/plain";
+import { ASK_AGAIN, askOf, isYesNo } from "@/convex/lib/plain";
 import { errorText } from "@/lib/format";
 import { usePerry } from "~/perry/provider";
 import { usePush } from "~/push/push";
@@ -134,7 +134,11 @@ export function TaskQuestion({ item, focused }: { item: TaskQuestionItem; focuse
         </Pressable>
       ) : null}
       {details && need.details ? <Text variant="muted" selectable>{need.details}</Text> : null}
-      {need.yesNo ? (
+      {"expired" in need && need.expired ? (
+        <View style={styles.choices}>
+          <Button label="Ask again" busy={busy} disabled={thread === undefined} onPress={() => void send(ASK_AGAIN)} />
+        </View>
+      ) : need.yesNo ? (
         <View style={styles.choices}>
           <Button label="Yes" busy={busy} disabled={thread === undefined} onPress={() => void send("Yes.")} />
           <Button label="No" variant="secondary" busy={busy} disabled={thread === undefined} onPress={() => void send("No.")} />
