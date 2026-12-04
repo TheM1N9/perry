@@ -92,3 +92,33 @@ owner.
 Not checked here: a real camera scanning the QR, real push delivery through
 Apple or Google, a notification shown by a phone, the native web view, hold to
 talk, and anything across a real network between two machines.
+
+## The gaps from coverage.md
+
+[coverage.md](coverage.md) lists every feature, contract item and edge case of
+the apps plan and where it is. Two more checks cover what it found missing
+or unchecked. Each runs on a Perry of its own and writes `result.json` to its
+output folder:
+
+```bash
+bun artifacts/apps-integration/desktop-gaps.ts /tmp/perry-desktop-gaps    # Linux, the desktop room as above
+bun artifacts/apps-integration/contract-gaps.ts /tmp/perry-contract-gaps  # Linux or macOS
+```
+
+- `desktop-gaps.ts`: the desktop app, signed in with the owner key, and the
+  windows its dashboard opens. A link to another site inside one goes to the
+  browser (a stand-in `xdg-open` records it), not into the app (E56). They
+  close with the main window (E69). A file from Perry is saved to Downloads,
+  numbered beside one of the same name, with a notification that opens it, and
+  a window opened only for the file closes (E57). A question in the oldest of
+  twelve busy chats is notified; the app used to search only the first ten.
+- `contract-gaps.ts`: no desktop app or phone, only their calls.
+  - A code made for a phone does not pair a computer and stays usable for the
+    phone (C2).
+  - The event stream refuses no key and a wrong one (C6).
+  - A slow reply nobody saw and a due to-do are pushed, without their words
+    when previews are off (C11).
+  - Expo's receipts calling the phone gone delete its token (C10, E42).
+  - `perry remote`, against a stand-in `tailscale`, sets up `serve`, prints the
+    address, shows it in `perry status` and first on the pairing QR, and
+    `perry remote off` takes it away (C12).

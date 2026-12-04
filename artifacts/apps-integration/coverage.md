@@ -2,7 +2,7 @@
 
 The apps plan (4 Dec 2026) has a v1 feature list for each app, a contract (C1–C12) and 78 edge cases (E1–E78). This
 table records, for each one, where the code handling it is and whether it is done. The audit was taken on `main` at
-`00eb5f9`. Each row says whether one of these end-to-end checks covers it:
+`00eb5f9`; rows marked "fixed after the audit" were fixed by the desktop and contract follow-up. Each row says whether one of these end-to-end checks covers it:
 
 | Check | File |
 |---|---|
@@ -11,6 +11,8 @@ table records, for each one, where the code handling it is and whether it is don
 | **DA** | `artifacts/desktop-app/run.ts` (the desktop app on its own) |
 | **DI** | `artifacts/desktop-installers/run.ts`, plus `pet/installer/smoke.mjs` in CI |
 | **DS** | `artifacts/dashboard-session/run.ts` |
+| **G** | `artifacts/apps-integration/desktop-gaps.ts` (the desktop fixes made after the audit) |
+| **K** | `artifacts/apps-integration/contract-gaps.ts` (the contract checks added after the audit) |
 
 AI and MC run the phone app's web export in headless Chrome, never a native build.
 
@@ -74,7 +76,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | D-tray-pet | done | `pet/desktop/index.js:353-354`, `pet/main.js:548-558,647-655` ✓ DA thePetIsAModeOfIt |
 | D-tray-quit | done | `pet/desktop/index.js:357`, `pet/main.js:907-927` ✓ DA aRestartRestoresTheWindow, noAppProcessLeft |
 | D-notify-approval | done | `pet/desktop/alerts.js:58-64` (never a command's text), `pet/desktop/index.js:174-218` ✓ DA newApprovalNotifiesAndTheClickOpensIt, answeredElsewhereTakesItsNotificationDown, quietWhileTheOwnerLooks |
-| D-notify-question | partial | `pet/desktop/alerts.js:65-70`, `pet/desktop/live.js:100-108` ✓ DA aQuestionNotifiesAndTheClickOpensItsChat. Only the first 10 busy chats are searched (`live.js:104`), so a question in an older one is missed |
+| D-notify-question | done (fixed after the audit) | `pet/desktop/alerts.js:65-70`, `pet/desktop/live.js:100-110` (busy chats searched until every waiting question is found) ✓ DA aQuestionNotifiesAndTheClickOpensItsChat; G aQuestionInAnyRunningChatIsNotified |
 | D-notify-reply | done | `pet/desktop/alerts.js:31-38,71-84` ✓ DA answeredElsewhereTakesItsNotificationDown, aDeletedChatsReplyNotificationComesDown |
 | D-notify-click | done | `pet/desktop/index.js:178`, `pet/desktop/alerts.js:15-20` ✓ DA, AI (Windows toasts: needs real device) |
 | D-talk | blocked on #435 | Not on main. PR #435 adds `pet/desktop/talk*` |
@@ -85,7 +87,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | D-installers-mac | done (installing: needs real device) | `pet/installer/build.mjs:33,137-149`, `.github/workflows/desktop.yml` ✓ smoke in CI |
 | D-installers-win | done (installing: needs real device) | `pet/installer/build.mjs:150-152`, `.github/workflows/desktop.yml` ✓ smoke in CI |
 | D-installers-linux | done | `pet/installer/build.mjs:153-169` ✓ DI (all checks) |
-| D-signing-notes | partial | `docs/desktop-install.md:119-201` is complete, but nothing links to it: not `README.md`, not `INSTALL.md`, and neither mentions `perry desktop` |
+| D-signing-notes | done (fixed after the audit) | `docs/desktop-install.md:119-201`, linked from `README.md` (Phone and desktop apps, and `perry desktop` in the commands) and `INSTALL.md` (The desktop app) — |
 | D-pet-mode | done | `pet/main.js:643-656,696-703,898-903` ✓ DA thePetIsAModeOfIt |
 
 ## Contract
@@ -93,17 +95,17 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | id | status | where |
 |---|---|---|
 | C1 | done | `convex/schema.ts:557-585` ✓ AI pairByCode; DA anotherComputerPairsByCode |
-| C2 | partial | `convex/devices.ts:140-219`, `convex/lib/devices.ts:23-30,150-165` ✓ AI pairByQrPayload. `pairStart` ignores `kind`: a code made for a phone pairs a desktop, and Settings always sends `kind: "phone"` (`components/dashboard/devices.tsx:48`) |
+| C2 | done (fixed after the audit) | `convex/devices.ts:140-225`, `convex/lib/devices.ts:23-30,150-165`, `convex/schema.ts` (`petPairing.kind`). A code made for one kind pairs only that kind and stays usable for it; Settings makes one for either ✓ AI pairByQrPayload; K pairingCodeIsForTheKindItWasMadeFor |
 | C3 | done | `server/devices.ts:24-81,125-168` ✓ AI dashboardTabSignedInAsThePhone (one denied call) |
 | C4 | done | `app/api/session/route.ts:31-53`, `server/session.ts:59-171` ✓ AI dashboardTabSignedInAsThePhone; DA anotherComputerPairsByCode |
 | C5 | done | `app/api/version/route.ts` ✓ AI, DA |
-| C6 | done | `app/api/backend/events/route.ts:13-64` ✓ AI revokeThePhone (a removed key is refused). Not checked: a request with no key at all |
+| C6 | done | `app/api/backend/events/route.ts:13-64` ✓ AI revokeThePhone; K eventsNeedAKey (none, wrong, owner, device) |
 | C7 | done | `convex/dashboard.ts:281-302` ✓ MC listFirstPageIs30, listPagesInOnScrollWithoutGapsOrRepeats |
 | C8 | done | `convex/dashboard.ts:1109-1128` ✓ AI attachAPhoto; MC photoAndFileAttachedFromStorage |
 | C9 | done | `lib/voice-note.ts`, `convex/brain.ts:660-673`, `convex/speech.ts`, `server/whatsapp-voice.ts` ✓ AI voiceNoteTranscribed; MC voiceNoteTranscribedThenTurn |
-| C10 | done | `convex/schema.ts:594-605`, `convex/push.ts`, `server/push.ts` ✓ AI pairByCode, approvalPushReachesExpo. Not checked: receipts, and deleting a token Expo calls `DeviceNotRegistered` |
-| C11 | done | `convex/approvals.ts:547`, `convex/questions.ts:87`, `convex/codex.ts:1508-1513`, `convex/notify.ts:80-83,606-735`, `convex/meetings.ts:570` ✓ AI approvalPushReachesExpo. Not checked: reply, to-do and meeting pushes, or push standing in for Telegram and WhatsApp |
-| C12 | done | `scripts/remote.ts`, `scripts/perry.ts:856-857`, `convex/lib/devices.ts:128-157` — no check |
+| C10 | done | `convex/schema.ts:594-605`, `convex/push.ts`, `server/push.ts` ✓ AI pairByCode, approvalPushReachesExpo; K goneTokenDeletedFromReceipts. Not checked: batches of more than 100 |
+| C11 | done | `convex/approvals.ts:547`, `convex/questions.ts:87`, `convex/codex.ts:1508-1513`, `convex/notify.ts:80-83,606-735`, `convex/meetings.ts:570` ✓ AI approvalPushReachesExpo; K replyAndTodoPushed (with previews off). Not checked: meeting pushes, or push standing in for Telegram and WhatsApp |
+| C12 | done | `scripts/remote.ts`, `scripts/perry.ts:856-857`, `convex/lib/devices.ts:128-157` ✓ K perryRemoteOnAndOff (a stand-in `tailscale`) |
 | F-devices-ui | done | `components/dashboard/devices.tsx`, mounted at `components/dashboard/screens/settings.tsx:63` — no check of the page itself |
 
 ## Edge cases
@@ -202,8 +204,8 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | id | status | where |
 |---|---|---|
 | E55 | done | `dashboard/page.ts:16-18`, `dashboard/view.tsx:43,54`, `pet/desktop/index.js:116-129` ✓ AI dashboardTabSignedInAsThePhone; DA opensSignedIn |
-| E56 | partial (desktop) | Phone: done (`dashboard/page.ts:42-47`, `dashboard/view.tsx:113-140`). Desktop: `pet/desktop/window.js:62-64,122-132` guards the main window only. A window the dashboard opens (`window.js:124`) has no such rules: a link inside a preview can load another site in the app, with the dashboard's cookies |
-| E57 | partial (desktop) | Phone: done (`dashboard/page.ts:55-108`, `dashboard/share.ts`). Desktop: `pet/` has no `will-download`. A file gets Electron's save dialog, nothing to open it once saved, and a window opened just to fetch it stays blank |
+| E56 | done (desktop fixed after the audit) | Phone: `dashboard/page.ts:42-47`, `dashboard/view.tsx:113-140`. Desktop: the main window in `pet/desktop/window.js:62-64,122-132`; every window it opens in `pet/desktop/pages.js` (`adopt`), with the same rules ✓ G childWindowLinksOpenInTheBrowser |
+| E57 | done (desktop fixed after the audit) | Phone: `dashboard/page.ts:55-108`, `dashboard/share.ts`. Desktop: `pet/desktop/pages.js` (`onDownload`): to Downloads, numbered beside one of the same name, a notification that opens it, a window opened only for the file closed ✓ G downloadGoesToDownloadsAndSaysSo, aWindowOpenedForAFileClosesAfterIt |
 | E58 | done | `server/devices.ts:155-158`, `components/dashboard/page-error.tsx:21-29` ✓ AI dashboardTabSignedInAsThePhone |
 
 ### Desktop
@@ -218,9 +220,9 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | E64 | done (macOS prompt, Windows toasts: needs real device) | `pet/desktop/index.js:433-443,482-486`, `pet/main.js:682`, `pet/installer/entry.js:13-17` — |
 | E65 | done | `pet/desktop/index.js:31-38,159-164,371-377,497` ✓ DA withNoTrayTheWindowCarriesTheMenu |
 | E66 | done | `pet/desktop/window.js:31-43,86-95` ✓ DA aWindowSavedOffScreenComesBackOnScreen |
-| E67 | partial | `docs/desktop-install.md:9-59` covers Gatekeeper and SmartScreen, but nothing links to it (see D-signing-notes) |
+| E67 | done (fixed after the audit) | `docs/desktop-install.md:9-59`, now linked from `README.md` and `INSTALL.md` — |
 | E68 | done | `pet/main.js:643-656,696-703` ✓ DA thePetIsAModeOfIt |
-| E69 | partial | Teardown: `pet/desktop/index.js:500-523`, `window.js:154-164`, `live.js:212-222`, `pet/main.js:907-927`. The maps and sets are bounded: `index.js:74` holds 20 at most, `live.js:37,42` are cleared on close, and `alerts.js` replaces its sets each time. But windows the dashboard opens are not tracked: they are not closed with the main window or on dispose ✓ DA openingAndClosingPilesNothingUp |
+| E69 | done (fixed after the audit) | Teardown: `pet/desktop/index.js` (`dispose`), `window.js:154-164`, `live.js:212-222`, `pages.js` (`dispose`, `closeAll`), `pet/main.js:907-927`. Bounded maps and sets: `index.js` notifications (20), `pages.js` download notes (5) and open windows (removed as they close), `live.js` cleared on close, `alerts.js` replaced each time ✓ DA openingAndClosingPilesNothingUp; G childWindowsCloseWithTheMain |
 
 ### Security and upgrades
 
@@ -249,9 +251,9 @@ S1–S5 are the plan's latency streams, not the apps. They are listed so the tab
 | | done | partial | missing | needs real device | blocked |
 |---|---|---|---|---|---|
 | Phone features (29) | 26 | 2 | 0 | 1 | 0 |
-| Desktop features (22) | 18 | 2 | 0 | 0 | 2 |
-| Contract (13) | 12 | 1 | 0 | 0 | 0 |
-| Edge cases (78) | 60 | 14 | 1 | 1 | 2 |
+| Desktop features (22) | 20 | 0 | 0 | 0 | 2 |
+| Contract (13) | 13 | 0 | 0 | 0 | 0 |
+| Edge cases (78) | 64 | 10 | 1 | 1 | 2 |
 
 Rows marked "done (… needs real device)" are counted as done; only the part named in brackets waits for a device. The
 partial or missing items, grouped by the agent that owns each area in the current split of the work:
@@ -259,7 +261,7 @@ partial or missing items, grouped by the agent that owns each area in the curren
 - **Pairing and network (E1–E22):** E2, E3, E5, E15, E18.
 - **Replies, sending and voice (E23–E39, E49–E54):** E32, E50, E51, E53, P-dynamic-type, P-voiceover.
 - **Push and Needs you (E40–E48):** E45, E48.
-- **Dashboard view and security (E55–E58, E70–E78):** E56 and E57, both on the desktop's side only. The desktop fixes take them.
-- **Desktop and contract (E59–E69, C1–C12):** E67, E69, D-notify-question, D-signing-notes, C2, and checks for C6, C10,
-  C11 and C12. The desktop fixes take them.
+- **Dashboard view and security (E55–E58, E70–E78):** none left. E56 and E57 (desktop side) were fixed after the audit.
+- **Desktop and contract (E59–E69, C1–C12):** none left. E67, E69, D-notify-question, D-signing-notes and C2 were fixed
+  after the audit, and C6, C10, C11 and C12 got checks.
 - **Hold-to-talk (#435):** D-talk, D-tray-talk, E62, E63.
