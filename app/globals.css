@@ -62,6 +62,30 @@
   --shadow-float: 0 1px 2px rgb(0 0 0 / 0.04), 0 12px 32px -16px rgb(0 0 0 / 0.16);
   --shadow-overlay: 0 16px 40px -12px rgb(0 0 0 / 0.38);
   --drop-shadow-mascot: 0 10px 12px rgb(0 0 0 / 0.16);
+  /* Concentric corners: something inset in a rounded-lg box (a menu's item, a tab in its list, a button in an input)
+     takes the box's radius less the gap between them, so both curves share a centre. `rounded-inset` is for p-1,
+     `rounded-inset-tight` for the tabs list's 3px; anything else computes calc(var(--radius) - <its padding>). */
+  --radius-inset: calc(var(--radius) - 0.25rem);
+  --radius-inset-tight: calc(var(--radius) - 3px);
+}
+
+/*
+ * Perry's motion (lib/motion.ts has the same values for the motion library). Ease-out to enter or respond, as it
+ * answers at once and settles; ease-in only for what leaves; ease-in-out for something moving on screen; the drawer
+ * curve for a sheet. Durations: `instant` for a press or hover, `fast` for small things and anything leaving, `base`
+ * for a popover, menu or dialog arriving, `slow` for a sheet or a panel. Nothing in the dashboard should need longer.
+ */
+@theme {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in: cubic-bezier(0.55, 0, 1, 0.45);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --transition-duration-instant: 100ms;
+  --transition-duration-fast: 150ms;
+  --transition-duration-base: 200ms;
+  --transition-duration-slow: 300ms;
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: var(--ease-out);
 }
 
 /* Perry's palette: the landing page's ink and teal, on white by day and near-black by night. */
@@ -310,16 +334,28 @@ html:is([data-desktop="windows"], [data-desktop="linux"]) [data-sonner-toaster] 
   font-variant-numeric: tabular-nums;
 }
 
+/* Figures that change in place (times, counts, sizes, money) keep one width per digit, so nothing beside them
+   shifts as they tick. Prose keeps proportional figures. */
+@layer base {
+  :is(time, kbd, td, th, progress, meter, output, [data-numeric]) {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
 @layer components {
+  /* A popover, menu, select or dialog: grows from where it was opened (Base UI's --transform-origin, or the trigger
+     for a dialog, components/ui/dialog.tsx) and leaves faster than it came. CSS transitions, so a popup closed while
+     still opening reverses from where it is instead of finishing first. */
   .popup-motion,
   .overlay-motion {
-    transition: opacity 180ms cubic-bezier(0.32, 0.72, 0, 1),
-      scale 180ms cubic-bezier(0.32, 0.72, 0, 1);
+    transition-property: opacity, scale;
+    transition-duration: var(--transition-duration-base);
+    transition-timing-function: var(--ease-out);
   }
   .popup-motion[data-starting-style],
   .popup-motion[data-ending-style] {
     opacity: 0;
-    scale: 0.97;
+    scale: 0.96;
   }
   .overlay-motion[data-starting-style],
   .overlay-motion[data-ending-style] {
@@ -327,23 +363,42 @@ html:is([data-desktop="windows"], [data-desktop="linux"]) [data-sonner-toaster] 
   }
   .popup-motion[data-ending-style],
   .overlay-motion[data-ending-style] {
-    transition-duration: 140ms;
+    transition-duration: var(--transition-duration-fast);
+    transition-timing-function: var(--ease-in);
   }
+  /* Frequent popups get no motion: a tooltip moving between neighbours (Base UI marks it instant), and a select
+     that opens over its own trigger. */
   .popup-motion[data-instant],
   .popup-motion[data-align-trigger=true] {
     transition: none;
   }
   .toaster [data-sonner-toast] {
-    transition-duration: 220ms;
-    transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+    transition-duration: var(--transition-duration-base);
+    transition-timing-function: var(--ease-drawer);
+  }
+  /* Content standing in for content that is loading: a slow breath, not a flash. */
+  [data-slot="skeleton"] {
+    animation: skeleton-breathe 2s var(--ease-in-out) infinite;
   }
 }
+@keyframes skeleton-breathe {
+  50% { opacity: 0.55; }
+}
 
+/*
+ * Reduced motion: nothing moves, but the page still answers. Fades and colour changes stay (they carry meaning, and
+ * don't move anything), while anything that slides, grows, spins up or resizes happens at once. Keyframe
+ * animations stop, except a spinner (`animate-spin`) or anything marked data-motion="essential", which say that
+ * work is still going on, and the scroll-driven fades at a list's edges (`scroll-fade`), which only follow the scroll. The motion library follows the same setting (MotionConfig in app/providers.tsx).
+ */
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after {
-    animation: none !important;
-    transition: none !important;
+    transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke,
+      opacity, box-shadow !important;
     scroll-behavior: auto !important;
+  }
+  :not(.animate-spin, [data-motion="essential"], [class*="scroll-fade"]), ::before, ::after {
+    animation: none !important;
   }
 }
 
