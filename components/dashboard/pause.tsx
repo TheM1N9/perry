@@ -57,14 +57,14 @@ export function BoardPause({ active, compact = false }: { active: boolean; compa
   if (!view || (!paused && !active)) return null;
   if (paused) {
     return (
-      <ActionButton variant="outline" size="sm" className="h-7 gap-1.5 px-2 text-[12px]" aria-label="Resume Perry" data-pause="paused"
+      <ActionButton variant="outline" size="sm" className="h-7 gap-1.5 px-2 text-xs" aria-label="Resume Perry" data-pause="paused"
         action={() => setPaused(false)} success="Perry is back on.">
         <PlayIcon />resume
       </ActionButton>
     );
   }
   return (
-    <ActionButton variant="ghost" size="sm" className="h-7 gap-1.5 px-2 text-[12px] text-muted-foreground" aria-label="Pause all work" data-pause="running"
+    <ActionButton variant="ghost" size="sm" className="h-7 gap-1.5 px-2 text-xs text-muted-foreground" aria-label="Pause all work" data-pause="running"
       confirm={PAUSE_CONFIRM} action={() => setPaused(true)} success={PAUSED_TOAST}>
       <PauseIcon />{compact ? "pause" : "pause all work"}
     </ActionButton>

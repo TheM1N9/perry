@@ -292,7 +292,7 @@ function ModelPickers({ models, model, onModel, modelInfo, effort, onEffort, acc
         </Select>
       )}
       <Popover>
-        <PopoverTrigger render={<Button type="button" variant="ghost" size="sm" className="h-8 rounded-full text-muted-foreground" aria-label="Reply options" />}>
+        <PopoverTrigger render={<Button type="button" variant="ghost" size="sm" className="h-8 rounded-full text-muted-foreground max-sm:text-xs" aria-label="Reply options" />}>
           <SlidersHorizontalIcon className="size-3.5" />Reply options
         </PopoverTrigger>
         <PopoverContent side="top" align="start" className="w-80 gap-4 p-4" aria-label="Reply options">
