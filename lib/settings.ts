@@ -12,6 +12,7 @@ export const SETTINGS_GROUPS = [
     { slug: "devices", label: "Devices" },
   ] },
   { label: "Preferences", sections: [
+    { slug: "chats", label: "Chats" },
     { slug: "notifications", label: "Notifications" },
     { slug: "desktop-pet", label: "Desktop pet" },
   ] },
@@ -58,6 +59,7 @@ export const SETTINGS_ITEMS: ReadonlyArray<{ section: SettingsSection; find: str
   { section: "access", find: "Access for new chats", words: "permissions full access ask approve" },
   { section: "access", find: "Always allowed", words: "rules approvals always allow telegram" },
   { section: "access", find: "Recent requests", words: "approvals history answered declined" },
+  { section: "chats", find: "Settled chats", words: "settle auto-settle archive done tidy delete old chats retention keep clean up" },
   { section: "notifications", find: "Proactive messages", words: "notifications quiet hours reminders messages" },
   { section: "notifications", find: "Delivery app", words: "telegram whatsapp phone push where messages go" },
   { section: "telegram", find: "Bot", words: "telegram bot token pair" },

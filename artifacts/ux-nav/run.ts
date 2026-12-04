@@ -98,7 +98,7 @@ const SCREENS = [
 ] as const;
 /** A chat's row in the sidebar (any build: by its link), or any chat row. */
 const ROW = (id?: string) => id ? `[data-sidebar="sidebar"] a[href="/chat/${id}"]` : `[data-sidebar="sidebar"] a[href^="/chat/"]`;
-const SETTINGS = ["general", "engines", "usage", "computers", "devices", "notifications", "desktop-pet", "telegram", "whatsapp", "people", "access", "logins", "security", "internet", "activity"];
+const SETTINGS = ["general", "engines", "usage", "computers", "devices", "chats", "notifications", "desktop-pet", "telegram", "whatsapp", "people", "access", "logins", "security", "internet", "activity"];
 
 let browser: Awaited<ReturnType<typeof app.openBrowser>> | undefined;
 let connected: any;
