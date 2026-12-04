@@ -41,6 +41,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApprovalCard } from "../approval-card";
 import { DeleteDialog, RenameDialog } from "../app-sidebar";
+import { useChatSummary } from "../chat-list";
 import { APPS, ChannelIcon, EmptyState, TopBar } from "../common";
 import { MoveToProject, NewProjectDialog } from "../projects";
 import { useSkills } from "../screens/skills";
@@ -151,9 +152,9 @@ export function ChatScreen() {
     return () => window.clearTimeout(timer);
   }, [connection]);
   const assistant = status?.assistantName ?? "Perry";
-  const chats = useQuery(api.dashboard.listChats, { key: dashboardKey });
-  const summary = chats?.find((item) => item.id === selectedId);
-  const parent = chats?.find((item) => item.id === summary?.parentConversationId);
+  // Its own row and its parent's, not the whole list: a change to another chat re-renders nothing here (chat-list.ts).
+  const summary = useChatSummary(selectedId) ?? undefined;
+  const parent = useChatSummary(summary?.parentConversationId) ?? undefined;
   const chat = useQuery(api.dashboard.getChat, selectedId ? { key: dashboardKey, id: selectedId } : "skip");
   const chatArgs = selectedId && chat ? { key: dashboardKey, id: selectedId } : "skip";
   const agentQuery = useOptionalQuery(api.dashboard.getChatAgents, chatArgs);
