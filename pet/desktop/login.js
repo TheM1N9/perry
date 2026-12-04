@@ -19,7 +19,8 @@ const label = () => `com.perry.desktop${own()}`;
 const CARRIED_ENV = ["PERRY_HOME", "PERRY_PORT", "PERRY_BUN"];
 
 const xml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const desktopWord = (s) => `"${s.replace(/(["`$\\])/g, "\\$1")}"`;
+/** A word of a desktop entry's Exec line: a literal % is written twice, or it reads as a field code. */
+const desktopWord = (s) => `"${s.replace(/(["`$\\])/g, "\\$1").replace(/%/g, "%%")}"`;
 const reg = (args) => spawnSync("reg", args, { stdio: "ignore", windowsHide: true, timeout: 10_000 }).status === 0;
 
 function entryFile() {

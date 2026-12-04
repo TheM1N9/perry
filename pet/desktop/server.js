@@ -105,7 +105,8 @@ export function serverOrigin(typed) {
   let url;
   try { url = new URL(/^https?:\/\//i.test(text) ? text : `http://${text}`); } catch { return null; }
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
-  if (!url.port && url.protocol === "http:" && !/^http:\/\//i.test(text)) url.port = DEFAULT_PORT;
+  // Read from what was typed: URL drops a port that is the scheme's own, and perry-box:80 means 80.
+  if (!/^https?:\/\//i.test(text) && !/:\d+$/.test(text.split(/[/?#]/)[0])) url.port = DEFAULT_PORT;
   return url.origin;
 }
 
