@@ -269,10 +269,10 @@ export class BackendClient {
         // A server's own Retry-After on a failure is kept as given; a busy wait, and our own backoff, are spread out.
         const own = error.retryAfterMs ?? (serverRetry ? 500 * 2 ** attempt : Math.min(1000 * 2 ** attempt, 5_000));
         const delay = busy || error.retryAfterMs === undefined ? jittered(own) : own;
-        // The jitter never pushes past the deadline a wait as asked would have met.
         const room = until - Date.now();
         if (this.closed || own >= room) throw fail(error);
-        await this.pause(Math.min(delay, room - 1), error);
+        // Jitter may stretch the wait by at most half the time the wait as asked leaves, so the retry keeps real time.
+        await this.pause(Math.min(delay, (own + room) / 2), error);
       }
     }
   }

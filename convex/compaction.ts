@@ -178,10 +178,10 @@ export const applyPendingUpkeep = internalMutation({
   },
 });
 
-/** The owner edited what the lines become before approving (the dashboard). */
 /** The owner's edited lines as they are kept: without list marks, each on one line, the empty ones gone. */
 export const editedLines = (after: string[]) => after.map((text) => text.replace(/^\s*[-*]\s+/, "").replace(/\s+/g, " ").trim()).filter(Boolean);
 
+/** The owner edited what the lines become before approving (the dashboard). */
 export async function editProposal(ctx: MutationCtx, id: Id<"brainProposals">, after: string[]): Promise<boolean> {
   const proposal = await ctx.db.get(id);
   const lines = editedLines(after);
