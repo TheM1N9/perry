@@ -7,8 +7,7 @@
  * read something from outside (mcp.ts) is marked as from outside (origin
  * "tool"), is sent to later turns as data marked unverified, and never goes
  * into About me or the instructions. One that reads as a standing instruction
- * or preference is not written at all: it waits for the owner's yes, as a
- * Brain proposal (compaction.ts, kind "outside").
+ * or preference is saved as reference data (memories.add, "Imported references").
  *
  * Pure, with no server imports.
  */

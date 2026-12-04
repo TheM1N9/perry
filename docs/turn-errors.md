@@ -13,6 +13,7 @@ both `codexTurns` and `runs`. Values are exact, lowercase wire values:
 | `max_time` | The wall-clock watchdog expires | Split the request or ask the engine to take longer |
 | `empty_reply` | Successful completion has no text or files, and isn't stopped, compact, checkpoint or flush | Retry |
 | `restarted` | Startup recovers a running turn without a saved result | Retry; retain partial text |
+| `unreachable` | Claude Code couldn't connect to Anthropic (ECONNREFUSED, ENOTFOUND, …) and Perry's own retries in the same session (about 30 minutes) ran out (#395) | Check the computer's connection, firewall or proxy, and retry |
 | `engine_failed` | Engine failure without a more specific structured reason | Show sanitized detail and retry |
 
 Cancellation remains `stopped`, with no failure code. A code-only failed runner
