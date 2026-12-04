@@ -25,11 +25,14 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { holderOf, installedApp } from "../pet/holder.js";
 import { installMacPetLauncher, removeMacPetLauncher } from "../pet/macos-app.js";
 import { bold, dim, done, red, run, spinner, tail, yellow, type Spinner } from "./lib";
 import { PORT, REPO, dashboardUp, exec, nodePath, readEnvFile, tool, waitFor } from "./perry";
 
 const PET = join(REPO, "pet");
+/** Perry's folder, where the app says whether it is running and where the installed one is (pet/holder.js). */
+export const HOME = process.env.PERRY_HOME ?? join(homedir(), ".perry");
 /**
  * What his start-at-login entry is called. A Perry with its own PERRY_HOME (a
  * second checkout, a test) gets its own, so it never replaces another's.
@@ -226,7 +229,8 @@ export async function off(): Promise<boolean> {
   stopStartingAtLogin();
   if (installed()) {
     const program = await electron();
-    if (program.path) launch(program.path, ["--quit"]);
+    // --keep-app --pet-off: the desktop app, if he is part of it, stays, and only he goes.
+    if (program.path) launch(program.path, ["--quit", "--keep-app", "--pet-off"]);
   }
   await done("stopped, and no longer starts at login");
   return true;
@@ -243,18 +247,42 @@ function startsAtLogin(): boolean {
   return existsSync(autostartFile()!);
 }
 
-/** `perry stop`: he goes with Perry, having nothing behind him. He still starts at login as before. */
+/**
+ * `perry stop`: he goes with Perry, having nothing behind him. He still starts at login as before. The desktop
+ * app stays (--keep-app): it says Perry stopped, and starts him again from its menu.
+ */
 export async function quit() {
   if (!installed()) return;
   const program = await electron();
-  if (program.path) launch(program.path, ["--quit"]);
+  if (program.path) launch(program.path, ["--quit", "--keep-app"]);
 }
 
-/** `perry start`: he starts with Perry, if he is one to start at login. Already running, he just shows. */
+/** The installed desktop app, opened in its tray as at login: on a Mac as an app, through `open`, for its own permissions. */
+export function openInstalled(app: { program: string; args: string[]; bundle?: string }, args = app.args) {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  if (process.platform === "darwin" && app.bundle) {
+    spawn("open", ["-g", "-a", app.bundle, "--args", ...args], { env, detached: true, stdio: "ignore" }).unref();
+    return;
+  }
+  spawn(app.program, args, { env, detached: true, stdio: "ignore", windowsHide: true }).unref();
+}
+
+/**
+ * `perry start`: he starts with Perry, if he is one to start at login. Already running, he just shows. One app,
+ * never two: with Perry's desktop app running, it already does everything he did (pet/duties.js), and keeps him
+ * shown or not as the owner left him there; with it installed and not running, it is what starts, in its tray.
+ */
 export async function resume() {
-  if (!installed() || !startsAtLogin()) return;
+  const running = holderOf(HOME);
+  if (running?.desktop || !startsAtLogin()) return;
+  // Not running: the installed app, rather than Electron from the checkout beside it.
+  const app = running ? null : installedApp(HOME);
+  if (app) return openInstalled(app);
+  if (!installed()) return;
   const program = await electron();
-  if (program.path) launch(program.path);
+  // --resume: a desktop app that started meanwhile is left as it is.
+  if (program.path) launch(program.path, ["--resume"]);
 }
 
 /**

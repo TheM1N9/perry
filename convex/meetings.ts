@@ -347,7 +347,7 @@ export const ask = mutation({
     const waiting = await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "asked").gt("startedAt", Date.now() - ASK_WAIT_MS)).first();
     if (waiting) return { id: waiting._id };
     const [pet] = await runningPets(ctx);
-    if (!pet) return { error: "The desktop pet does the listening, and it isn't running. Turn it on in Settings → Desktop pet." };
+    if (!pet) return { error: "Open the Perry desktop app on the computer you take calls on. It does the listening, with or without the pet on screen." };
     const now = Date.now();
     const event = args.eventId ? await ctx.db.query("upcomingMeetings").withIndex("by_event", (q) => q.eq("eventId", args.eventId!)).first() : null;
     if (args.eventId && (!event || event.endsAt <= now)) return { error: "This calendar meeting has ended or is no longer available. Refresh your calendar." };
