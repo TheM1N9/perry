@@ -1183,7 +1183,8 @@ export const sendChat = mutation({
       : text;
     // The first message titles a new chat at once; a runner names it properly soon after.
     const first = chat.title === "New chat";
-    const title = first ? (text || "Attached files").slice(0, 80) : chat.title;
+    // Cut by characters, not UTF-16 units, so an emoji at the 80th place is never left as half a surrogate pair.
+    const title = first ? Array.from(text || "Attached files").slice(0, 80).join("") : chat.title;
     const computer = args.runnerId ? await chooseComputer(ctx, chat, args.runnerId, args.engine, args.model) : {};
     if (first) await requestTitle(ctx, args.id, text, title!);
     const web = chat.channel === WEB_CHANNEL;
