@@ -19,7 +19,8 @@ device key. A small proxy serves the export and Perry from one origin, as a
 browser needs. It can also cut one send's answer mid-body (E30) or answer 502
 for everything (a cold start without Perry). `PERRY_E2E_SERVER=<checkout>` runs
 another checkout's build instead of this one's. `PERRY_E2E_WEB` reuses a web
-export, and `PERRY_E2E_BROWSER` picks the Chrome binary. The result is
+export, and `PERRY_E2E_BROWSER` picks the Chrome binary. Chrome and the taps it takes are in `phone.ts`, which
+`../apps-integration/run.ts` uses too. The result is
 `result.json` plus screenshots in the output folder. The exit code is 0 only
 when every check passed.
 
