@@ -7,6 +7,9 @@
 
 import { call, reachable } from "./server.js";
 
+/** How often a paired app says it is still here. */
+const CHECK_IN_MS = 5 * 60_000;
+
 /** Bursts of changes (a reply streaming) become one refetch. */
 const SETTLE_MS = 400;
 /** The server sends a keep-alive every 15 seconds; silent this long, the stream is dead (a network that changed). */
@@ -36,6 +39,8 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
   /** Names of the queries still to run again. */
   const due = new Set();
   let closed = false;
+  /** When this paired app last told Perry it is here (devices:checkIn), for Settings → Devices. */
+  let checkedInAt = 0;
 
   const say = (next) => {
     if (closed || next === status) return;
@@ -74,6 +79,11 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
     let wait = SETTLE_MS;
     try {
       for (const name of names) results.set(name, await ask(WATCHED[name]));
+      // The server writes it at most every few minutes; asking with the rest keeps the last-seen time true while open.
+      if (connection.mode === "paired" && Date.now() - checkedInAt >= CHECK_IN_MS) {
+        checkedInAt = Date.now();
+        await ask("devices:checkIn", { platform: process.platform });
+      }
       if (closed) return;
       const value = (name) => results.get(name)?.value;
       // Which chats are asking something: only looked for while something is.

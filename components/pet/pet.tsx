@@ -270,10 +270,11 @@ function Pet() {
   }, []);
   /**
    * On another of the owner's computers, paired with a key of its own (its prefix,
-   * PET_KEY_PREFIX in convex/lib/devices.ts), never the dashboard key. The server
-   * lets that key call only what such a pet needs (server/devices.ts).
+   * PET_KEY_PREFIX in convex/lib/devices.ts, or DEVICE_KEY_PREFIX for the desktop
+   * app's pet), never the dashboard key. The server scopes that key to its kind
+   * (server/devices.ts).
    */
-  const paired = key.startsWith("pet_");
+  const paired = key.startsWith("pet_") || key.startsWith("dev_");
   const board = useQuery(api.todos.board, { key });
   const approvals = useQuery(api.approvals.pending, { key });
   const needs = useNeedsYouCount();
