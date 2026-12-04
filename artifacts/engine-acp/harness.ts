@@ -40,6 +40,8 @@ export async function perry(options: {
   name: string; outDir: string; runnerEnv: (home: string) => Record<string, string>; engine?: "codex" | "claude" | "grok" | "antigravity" | null;
   /** For the server and the runner both, set after the owner's own are taken out: stand-ins for Telegram or WhatsApp. */
   env?: Record<string, string>;
+  /** Where the server listens; unset, Next's default (every address). */
+  host?: string;
 }) {
   mkdirSync(options.outDir, { recursive: true });
   const PORT = await freePort();
@@ -61,7 +63,7 @@ export async function perry(options: {
   const children: ChildProcess[] = [];
   const start = (name: "server" | "runner"): ChildProcess => {
     const [command, args]: [string, string[]] = name === "server"
-      ? ["node", [join(REPO, "node_modules", "next", "dist", "bin", "next"), "start", "-p", String(PORT)]]
+      ? ["node", [join(REPO, "node_modules", "next", "dist", "bin", "next"), "start", "-p", String(PORT), ...(options.host ? ["-H", options.host] : [])]]
       : [process.execPath, [join(REPO, "runner", "index.ts")]];
     const child = spawn(command, args, { cwd: REPO, env: name === "runner" ? { ...env, ...options.runnerEnv(home) } : env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     child.stdout?.on("data", (chunk: Buffer) => { logs[name] += chunk; });

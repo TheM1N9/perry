@@ -64,9 +64,9 @@ function connected(client: BackendClient, signal: AbortSignal) {
   });
 }
 
-/** The connection, not Perry, failed. A success status whose body broke off (the client reports "The server answered 200.") is an answer lost too. */
+/** The connection, not Perry, failed. A success whose body broke off comes as WriteOutcomeUnknownError. */
 const transport = (error: unknown) => !(error instanceof BackendError) || error instanceof WriteOutcomeUnknownError
-  || [0, 502, 503, 504].includes(error.status) || (error.status >= 200 && error.status < 300);
+  || [0, 502, 503, 504].includes(error.status);
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export class Outbox {

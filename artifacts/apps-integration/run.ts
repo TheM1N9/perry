@@ -1,0 +1,558 @@
+/**
+ * The phone app and the desktop app together against one throwaway Perry: the apps plan's "hour 7.5" flow, minus
+ * the physical devices. See README.md for what runs, what stands in for what, and each check.
+ *   bun artifacts/apps-integration/run.ts <outDir>
+ */
+import assert from "node:assert/strict";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, request as forward, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { networkInterfaces, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { desktopApps, openRoom, type DesktopApp, type Room } from "../desktop-app/room";
+import { FAKE_AGENT, perry, REPO, sleep } from "../engine-acp/harness";
+import { openPhone, serveExport, webExport, type Phone } from "../mobile-chats/phone";
+
+const OUT = resolve(process.argv[2] ?? join(REPO, "node_modules", ".cache", "apps-integration"));
+mkdirSync(OUT, { recursive: true });
+const ENV_FILE = join(REPO, ".env.local");
+const DESKTOP = process.platform === "linux" && process.env.PERRY_E2E_NO_DESKTOP !== "1";
+if (DESKTOP && existsSync(ENV_FILE)) throw new Error("This checkout has a .env.local. Run the check in one without (or set PERRY_E2E_NO_DESKTOP=1).");
+
+/** This computer's own addresses beyond loopback, as Perry lists them for pairing (convex/lib/devices.ts). */
+const own = Object.values(networkInterfaces()).flat().filter((a) => a && !a.internal && a.family === "IPv4").map((a) => a!.address);
+if (!own.length) throw new Error("No network address besides loopback: the QR code would list none (E3).");
+
+// Exported first: the room below moves HOME, which pnpm needs.
+const WEB = resolve(webExport(REPO, join(OUT, "web")));
+const room: Room | null = DESKTOP ? await openRoom() : null;
+
+// --- Stand-ins: Expo's push service, and the voice worker ---------------------------------------------------------
+
+type Pushed = { to: string; title: string; body: string; data: Record<string, string>; categoryId?: string; collapseId: string };
+const pushed: Pushed[] = [];
+let tickets = 0;
+const expo = createServer((req, res) => {
+  const chunks: Buffer[] = [];
+  req.on("data", (chunk: Buffer) => chunks.push(chunk));
+  req.on("end", () => {
+    const body = JSON.parse(Buffer.concat(chunks).toString() || "null");
+    res.writeHead(200, { "content-type": "application/json" });
+    if (req.url?.endsWith("/send")) {
+      pushed.push(...body as Pushed[]);
+      res.end(JSON.stringify({ data: (body as Pushed[]).map(() => ({ status: "ok", id: `ticket-${++tickets}` })) }));
+    } else res.end(JSON.stringify({ data: {} }));
+  });
+});
+await new Promise<void>((done) => expo.listen(0, "127.0.0.1", done));
+const EXPO = `http://127.0.0.1:${(expo.address() as { port: number }).port}`;
+
+// --- The runner's world: only the fake Grok agent, no real engine, a home of its own -----------------------------
+
+const world = mkdtempSync(join(tmpdir(), "apps-world-"));
+const [bin, acp, home] = ["bin", "acp", "home"].map((dir) => join(world, dir));
+for (const dir of [bin, acp, home, join(home, ".codex"), join(home, ".claude")]) mkdirSync(dir, { recursive: true });
+writeFileSync(join(bin, "grok"), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_AGENT}" --profile grok "$@"\n`);
+chmodSync(join(bin, "grok"), 0o755);
+writeFileSync(join(acp, "grok-signed-in"), "yes");
+const fixtures = join(world, "files");
+mkdirSync(fixtures);
+writeFileSync(join(fixtures, "photo.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAZElEQVR4nO3PUQkAIBTAwBfFqEYzmiH8OITBAtxm7fN1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY8dgEi+oDxY5fNlAAAAABJRU5ErkJggg==", "base64"));
+
+const app = await perry({
+  name: "apps", outDir: OUT, engine: "grok",
+  // Perry on loopback; the phone reaches it at this computer's network address, where the proxy below listens.
+  host: "127.0.0.1",
+  runnerEnv: () => ({
+    PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`, HOME: home, CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude"),
+    FAKE_ACP_HOME: acp, FAKE_ACP_LOGIN_MS: "300", PERRY_GROK_COMMAND: `${process.execPath} ${FAKE_AGENT} --profile grok`, PERRY_NPM_REGISTRY: "http://127.0.0.1:9", NO_COLOR: "1",
+  }),
+  env: {
+    // Listed as reachable from the network, so the pairing QR names this computer's addresses (C2, E3).
+    PERRY_HOST: "0.0.0.0",
+    PERRY_WAKE_DISABLED: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "", OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", GEMINI_API_KEY: "", GOOGLE_API_KEY: "", GROQ_API_KEY: "",
+    PERRY_EMBED_MODEL: "choose-engine-fixture",
+    NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(join(REPO, "artifacts", "choose-engine", "embedding.mjs")).href}`,
+    PERRY_WHATSAPP_VOICE_WORKER: join(REPO, "artifacts", "mobile-chats", "fake-voice-worker.mjs"),
+    PERRY_VOICE_MODEL: "fake",
+    PERRY_EXPO_PUSH_URL: EXPO,
+  },
+});
+const { BASE, KEY, check, until, notes, rows } = app;
+const PORT = Number(new URL(BASE).port);
+const call = app.call as <T = unknown>(path: string, args?: Record<string, unknown>) => Promise<T>;
+
+// --- One proxy: the app's web export and Perry on the phone's origin; the dashboard, as the web view and a paired
+// computer load it, on another. It records the calls, and can drop one answer right after its headers. ------------
+
+type Sent = { via: "phone" | "dashboard"; path: string; status?: number; body: string; headers: IncomingMessage["headers"] };
+const sent: Sent[] = [];
+/** The next call to this function gets its headers (200), then the connection closes: no body. */
+let cutAfterHeaders: string | null = null;
+const cuts: string[] = [];
+const streams = new Set<ServerResponse>();
+const localPeers = new Set(["127.0.0.1", "::1", ...own]);
+const handler = (via: Sent["via"]) => (req: IncomingMessage, res: ServerResponse) => {
+  // Only this computer: the phone's address is on the network for the length of the run.
+  if (!localPeers.has((req.socket.remoteAddress ?? "").replace(/^::ffff:/, ""))) { res.destroy(); return; }
+  const url = new URL(req.url ?? "/", "http://x");
+  if (via === "phone" && !url.pathname.startsWith("/api/")) { serveExport(WEB, url.pathname, res); return; }
+  const chunks: Buffer[] = [];
+  req.on("data", (chunk: Buffer) => chunks.push(chunk));
+  req.on("end", () => {
+    const raw = Buffer.concat(chunks);
+    let path = url.pathname;
+    if (url.pathname === "/api/backend/call") try { path = String(JSON.parse(raw.toString()).path); } catch { /* not JSON: kept under its address */ }
+    const row: Sent = { via, path, body: raw.toString(), headers: req.headers };
+    sent.push(row);
+    const cut = cutAfterHeaders !== null && path === cutAfterHeaders;
+    if (cut) { cutAfterHeaders = null; cuts.push(path); }
+    const onward = forward({ host: "127.0.0.1", port: PORT, path: req.url, method: req.method, headers: { ...req.headers, "accept-encoding": "identity" } }, (answer) => {
+      row.status = answer.statusCode;
+      if (cut) {
+        // Perry answered; the connection drops after the headers, before any of the body.
+        answer.resume();
+        const headers = { ...answer.headers };
+        delete headers["content-length"];
+        res.writeHead(answer.statusCode ?? 200, headers);
+        res.flushHeaders();
+        setTimeout(() => res.destroy(), 50);
+        return;
+      }
+      res.writeHead(answer.statusCode ?? 502, answer.headers);
+      if (url.pathname.startsWith("/api/backend/events")) streams.add(res);
+      answer.pipe(res);
+    });
+    onward.on("error", () => { try { res.writeHead(502); res.end(); } catch { res.destroy(); } });
+    res.on("close", () => { streams.delete(res); if (!cut) onward.destroy(); });
+    onward.end(raw.length ? raw : undefined);
+  });
+};
+const listeners: Server[] = [];
+const listen = (via: Sent["via"], host: string, port: number) => new Promise<Server>((done, fail) => {
+  const server = createServer(handler(via));
+  server.once("error", fail);
+  server.listen(port, host, () => { listeners.push(server); done(server); });
+});
+
+let phone: Phone | null = null;
+let desktop: DesktopApp | null = null;
+let desktops: ReturnType<typeof desktopApps> | null = null;
+const laptop = mkdtempSync(join(tmpdir(), "apps-laptop-"));
+const step = async (name: string, run: () => Promise<unknown>) => {
+  try { check(name, true, await run()); return true; }
+  catch (error) {
+    check(name, false, String(error instanceof Error ? error.stack ?? error.message : error).slice(0, 1500));
+    if (phone) { notes[`${name}:page`] = await phone.diagnose().catch(() => null); await phone.shot(`failed-${name}`).catch(() => {}); }
+    const window = desktop as DesktopApp | null;
+    if (window) notes[`${name}:desktop`] = await window.page<string>(`document.body.innerText`).then((text) => text.slice(0, 800), () => null);
+    return false;
+  }
+};
+
+try {
+  app.start("server");
+  await until(() => fetch(`${BASE}/api/backend/http/health`).then((r) => r.ok, () => false), "the server", 180);
+  app.start("runner");
+  await until(async () => (await app.computers()).some((c) => c.online && c.engines.some((e) => e.kind === "grok" && e.signedIn)), "the runner with Grok signed in", 120);
+  // Commands wait for the owner: approvals.
+  await call("installation:setDefaultAccess", { access: "supervised" });
+  // Set up already: the dashboard opens on a chat, not the welcome page.
+  await call("dashboard:skipOnboarding", { key: KEY });
+  const version = await (await fetch(`${BASE}/api/version`)).json() as { apiVersion: number; serverId: string; name: string };
+
+  // The QR code's addresses (C2): this computer's, at Perry's port. The proxy takes that port on each of them.
+  const start = await call<{ code: string; qr: string | null; urls: Array<{ url: string; via: string }> }>("devices:pairStart", { key: KEY, kind: "phone" });
+  assert.ok(start.qr, "no QR: Perry thinks nothing can reach it");
+  for (const { url } of start.urls) {
+    const { hostname, port } = new URL(url);
+    if (Number(port) === PORT && own.includes(hostname)) await listen("phone", hostname, PORT);
+  }
+  const ORIGIN = start.urls.find(({ url }) => listeners.some((server) => `http://${(server.address() as { address: string }).address}:${PORT}` === url))?.url;
+  assert.ok(ORIGIN, `none of the QR's addresses is this computer's: ${start.urls.map((u) => u.url).join(", ")}`);
+  const dashboardServer = await listen("dashboard", "127.0.0.1", 0);
+  const DASH = `http://127.0.0.1:${(dashboardServer.address() as { port: number }).port}`;
+  notes.qrAddresses = start.urls.map((u) => u.via);
+
+  // --- The phone ---------------------------------------------------------------------------------------------------
+  phone = await openPhone({ origin: ORIGIN, outDir: OUT, until, secure: ORIGIN });
+  const p = phone;
+  const PUSH_TOKEN = "ExponentPushToken[apps-integration-e2e]";
+  // A browser gets no push: the app's web stand-in (src/push/device.web.ts) gives this token and takes taps.
+  await p.send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__perryPhone = { permission: "granted", token: ${JSON.stringify(PUSH_TOKEN)}, presented: [] };` });
+  const stored = async () => JSON.parse(await p.js(`localStorage.getItem("perry.server")`) as string ?? "null") as { key: string; deviceId: string; urls: string[]; serverId: string } | null;
+  const phones = () => rows("petDevices").filter((d) => d.kind === "phone");
+  const onScreen = (words: string, seconds = 30) => until(async () => (await p.text()).includes(words), `"${words}" on the phone`, seconds);
+  /** A tab, as the owner taps it; the address when the web tab bar has no such button. */
+  const tab = async (label: string, path: string) => {
+    if (await p.js(`[...document.querySelectorAll('[role="tab"], a, [role="button"]')].some(e => e.innerText.trim() === ${JSON.stringify(label)} && e.getBoundingClientRect().height > 0)`)) {
+      await p.js(`(() => { const e = [...document.querySelectorAll('[role="tab"], a, [role="button"]')].find(e => e.innerText.trim() === ${JSON.stringify(label)} && e.getBoundingClientRect().height > 0); e.setAttribute("data-e2e", "tab"); return true; })()`);
+      await p.tap('[data-e2e="tab"]');
+      await p.js(`document.querySelector('[data-e2e="tab"]')?.removeAttribute("data-e2e")`);
+    } else await p.go(path);
+    await until(async () => (await p.js(`location.pathname`) as string).startsWith(path), `the ${label} tab`, 20);
+  };
+  let chatId = "";
+
+  await step("pairByCode", async () => {
+    await p.send("Page.navigate", { url: ORIGIN });
+    await until(() => p.visible('input[aria-label="Pairing code"]'), "the pair screen", 60);
+    await p.type('input[aria-label="Pairing code"]', start.code);
+    await p.type(`input[aria-label="Perry's address"]`, ORIGIN);
+    await p.tapText("Pair");
+    await until(() => p.visible('[aria-label="New chat"]'), "the chat list", 60);
+    const server = await stored();
+    assert.ok(server && server.key !== KEY && server.key.startsWith("dev_"), "the phone holds the owner key or none");
+    assert.equal(server.serverId, version.serverId);
+    assert.equal(phones().length, 1);
+    await until(() => rows("pushTokens").some((t) => t.token === PUSH_TOKEN && t.device === server.deviceId), "push:register on connecting", 30);
+    await p.shot("1-paired-by-code");
+    return { device: server.deviceId, kind: phones()[0].kind, platform: phones()[0].platform };
+  });
+
+  await step("pairByQrPayload", async () => {
+    const first = (await stored())!;
+    await tab("Settings", "/settings");
+    await p.tapText("Unpair this phone");
+    await p.tapText("Tap again to unpair");
+    await until(() => p.visible('input[aria-label="Pairing code"]'), "the pair screen again", 30);
+    // Unpairing stops pushes to it.
+    await until(() => !rows("pushTokens").some((t) => t.device === first.deviceId), "push:unregister on unpairing", 20);
+    const qr = await call<{ qr: string }>("devices:pairStart", { key: KEY, kind: "phone" });
+    const link = new URL(qr.qr.replace(/^perry:/, "http:"));
+    assert.equal(link.searchParams.get("s"), version.serverId);
+    assert.ok(!qr.qr.includes(KEY), "the owner key in the QR (E74)");
+    // What the scanner reads goes to the same handler as a pasted link: the code field takes perry:// links.
+    await p.type('input[aria-label="Pairing code"]', qr.qr);
+    await until(() => p.visible('[aria-label="New chat"]'), "the chat list", 60);
+    const second = (await stored())!;
+    assert.notEqual(second.key, first.key);
+    assert.deepEqual(second.urls, link.searchParams.getAll("u"));
+    // The same install again: its old row replaced, not a ghost beside it (E8).
+    const listed = (await call<{ devices: Array<{ id: string; kind: string }> }>("devices:list", { key: KEY })).devices.filter((d) => d.kind === "phone");
+    assert.deepEqual(listed.map((d) => d.id), [second.deviceId]);
+    await until(() => rows("pushTokens").some((t) => t.token === PUSH_TOKEN && t.device === second.deviceId), "push registered again", 30);
+    await p.shot("2-paired-by-qr");
+    return { addresses: second.urls.length };
+  });
+
+  await step("sendAndWatchItStream", async () => {
+    await p.tap('[aria-label="New chat"]');
+    await until(() => p.visible('textarea[aria-label="Message"]'), "the composer", 20);
+    await p.type('textarea[aria-label="Message"]', "SLOW please count");
+    await p.tap('[aria-label="Send"]');
+    await until(async () => /^\/chat\/[\w-]+$/.test(await p.js(`location.pathname`) as string) && !(await p.js(`location.pathname`) as string).endsWith("/new"), "the chat to open", 30);
+    chatId = (await p.js(`location.pathname`) as string).split("/").pop()!;
+    await until(() => p.visible('[data-testid="live-text"]'), "streamed words", 40);
+    const first = await p.js(`document.querySelector('[data-testid="live-text"]').innerText`) as string;
+    await sleep(1500);
+    const later = await p.js(`document.querySelector('[data-testid="live-text"]')?.innerText ?? ""`) as string;
+    assert.ok(later.length > first.length, `not streaming: ${first} → ${later}`);
+    await p.shot("3-streaming");
+    return { first: first.slice(0, 40), later: later.slice(0, 60) };
+  });
+
+  await step("steerWhileReplying", async () => {
+    await p.type('textarea[aria-label="Message, to steer the reply"]', "steer: also say hello");
+    await p.tap('[aria-label="Send, to steer the reply"]');
+    await until(async () => (await app.messagesOf(chatId)).some((m) => m.text.includes("steer: also say hello")), "the steer at Perry", 20);
+    await until(async () => /Added to the reply|Queued for|Queued ·|Sent to/.test(await p.text()), "the steer's delivery shown", 20);
+    const steers = rows("codexSteers").filter((s) => s.conversationId === chatId).length;
+    assert.ok(steers > 0 || app.turnsOf(chatId).some((t) => String(t.prompt).includes("steer: also say hello")));
+    return { joinedTheRunningReply: steers > 0 };
+  });
+
+  await step("stopTheReply", async () => {
+    await p.tap('[aria-label="Stop the reply"]');
+    await until(async () => !(await app.getChat(chatId)).isRunning, "the reply to stop", 30);
+    await onScreen("Stopped");
+    await until(async () => !(await p.visible('[data-testid="live-reply"]')), "the live reply gone", 20);
+  });
+
+  await step("attachAPhoto", async () => {
+    await p.tap('[aria-label="Add photos or files"]');
+    const chosen = p.pickFile(join(fixtures, "photo.png"));
+    await p.tapText("Photos");
+    await chosen;
+    await until(async () => (await p.text()).includes("photo.png"), "the photo in the composer", 20);
+    await p.type('textarea[aria-label="Message"]', "here is a photo");
+    await p.tap('[aria-label="Send"]');
+    await until(async () => (await app.messagesOf(chatId)).some((m) => m.text === "here is a photo"), "the message", 40);
+    const attached = rows("chatAttachments").filter((a) => a.conversationId === chatId);
+    assert.equal(attached.length, 1);
+    assert.ok(attached[0].storageId && !attached[0].localPath, "not through generateUploadUrl + attachStorage (C8)");
+    assert.ok(sent.some((s) => s.path === "dashboard:attachStorage"));
+    await until(async () => !(await app.getChat(chatId)).isRunning, "its reply", 60);
+    return attached.map((a) => [a.fileName, a.contentType]);
+  });
+
+  await step("voiceNoteTranscribed", async () => {
+    const mic = await p.center('[aria-label="Voice note"]');
+    await p.mouse("mouseMoved", mic.x, mic.y);
+    await p.mouse("mousePressed", mic.x, mic.y);
+    await onScreen("Slide left to cancel", 15);
+    await sleep(2500);
+    await p.mouse("mouseReleased", mic.x, mic.y);
+    await onScreen("Transcribing…");
+    await p.shot("4-transcribing");
+    await until(async () => (await app.messagesOf(chatId)).some((m) => m.role === "user" && m.text.includes("please water the plants")), "the transcript in the message", 60);
+    await onScreen("please water the plants");
+    await until(async () => !(await app.getChat(chatId)).isRunning, "the transcript's turn", 90);
+    const voice = rows("chatAttachments").filter((a) => a.conversationId === chatId && /^voice-note\./.test(a.fileName));
+    assert.equal(voice.length, 1);
+    const reply = await app.lastReply(chatId);
+    assert.ok(reply.includes("please water the plants"), "the turn did not get the transcript");
+    return { file: voice[0].fileName, type: voice[0].contentType };
+  });
+
+  let sessionCookie = "";
+  await step("dashboardTabSignedInAsThePhone", async () => {
+    const server = (await stored())!;
+    await tab("Dashboard", "/dashboard");
+    await sleep(1500);
+    notes.dashboardTabOnTheWeb = (await p.text()).slice(0, 200);
+    // The web view itself is native (react-native-webview), so what it loads is loaded here, from the address it
+    // builds (src/dashboard/page.ts): the dashboard with the device key in the fragment.
+    const from = sent.length;
+    await p.send("Page.navigate", { url: `${DASH}/#key=${encodeURIComponent(server.key)}` });
+    await until(async () => (await p.js(`location.hash`)) === "" && (await p.text()).length > 200, "the dashboard, the fragment scrubbed", 60);
+    const session = await p.js(`fetch("/api/session", { cache: "no-store" }).then((r) => r.json())`) as { unlocked: boolean; device?: { id: string; kind: string } };
+    assert.equal(session.unlocked, true);
+    assert.deepEqual([session.device?.id, session.device?.kind], [server.deviceId, "phone"]);
+    assert.ok(sent.slice(from).some((s) => s.path === "/api/session" && s.body.includes(server.key)), "the key was not traded for a session");
+    assert.equal(await p.js(`localStorage.getItem("perry.dashboard.key")`), null);
+    const cookies = ((await p.send("Storage.getCookies")).cookies as Array<{ name: string; value: string; domain: string }>).filter((c) => c.domain === "127.0.0.1");
+    sessionCookie = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+    assert.ok(cookies.some((c) => decodeURIComponent(c.value).startsWith("d1.")), `not a device session cookie: ${cookies.map((c) => `${c.name}=${c.value.slice(0, 3)}…`).join(", ")}`);
+    // A denied function says so (E12). The dashboard sends "session" for the key (lib/session-key.ts).
+    const denied = await p.js(`fetch("/api/backend/call", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "devices:pairStart", args: { key: "session", kind: "phone" } }) }).then(async (r) => [r.status, (await r.json()).error])`) as [number, string];
+    assert.equal(denied[0], 403);
+    assert.match(denied[1], /^Not available on this device/);
+    // The owner moving in the phone's dashboard is not someone at the desk (E48): pushes still go to the phone.
+    for (let i = 0; i < 3; i++) await p.mouse("mouseMoved", 100 + i * 10, 200);
+    await until(() => sent.some((s) => s.via === "dashboard" && s.path === "push:active" && s.status === 200), "push:active from the phone's dashboard", 20);
+    // A read whose answer is dropped right after its headers: the page keeps going, and shows the change. At
+    // phone width the chat list is behind the sidebar's button.
+    await p.js(`[...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "Toggle Sidebar")?.click(), true`);
+    await until(async () => (await p.text()).includes("SLOW please count"), "the dashboard's chat list", 20);
+    const reads = sent.filter((s) => s.via === "dashboard" && /^dashboard:listChats/.test(s.path)).map((s) => s.path);
+    const listing = reads.at(-1) ?? "dashboard:listChats";
+    cutAfterHeaders = listing;
+    const made = await call<string>("dashboard:createChat", { key: KEY });
+    await call("dashboard:renameChat", { key: KEY, id: made, title: "Made while the answer was cut" });
+    await until(async () => (await p.text()).includes("Made while the answer was cut"), "the new chat in the dashboard after the cut", 40);
+    assert.ok(cuts.includes(listing), `no ${listing} answer was cut`);
+    assert.doesNotMatch(await p.text(), /Something went wrong|The server answered 200/);
+    await p.shot("5-dashboard-as-phone");
+    await call("dashboard:deleteChat", { key: KEY, id: made }).catch(() => {});
+    await p.send("Page.navigate", { url: `${ORIGIN}/` });
+    await until(() => p.visible('[aria-label="New chat"]'), "back in the app", 60);
+    return { cutRead: listing };
+  });
+
+  let approval: { id: string } | null = null;
+  let push: Pushed | undefined;
+  await step("approvalInNeedsYouAfterADroppedAnswer", async () => {
+    await tab("Needs you", "/needs-you");
+    await until(async () => /all caught up|Approvals|To-dos|Nothing/i.test(await p.text()), "Needs you", 30);
+    // The next read of the approvals is answered with headers and no body (the suspected M4 bug).
+    cutAfterHeaders = "approvals:pending";
+    await call("dashboard:sendChat", { key: KEY, id: chatId, text: "RUN echo apps-e2e-secret-cmd" });
+    await until(async () => Boolean(approval = (await call<Array<{ id: string; chat?: { id: string } }>>("approvals:pending", { key: KEY })).find((a) => a.chat?.id === chatId) ?? null), "the approval", 60);
+    await until(async () => (await p.text()).includes("echo apps-e2e-secret-cmd") || /Something went wrong/.test(await p.text()), "the approval or an error on Needs you", 40);
+    const shown = await p.text();
+    await p.shot("6-needs-you");
+    assert.ok(cuts.includes("approvals:pending"), "the approvals' answer was not cut");
+    assert.doesNotMatch(shown, /Something went wrong/, "a dropped answer put Needs you into its error screen");
+    assert.match(shown, /wants to run/);
+  });
+
+  await step("approvalPushReachesExpo", async () => {
+    assert.ok(approval, "no approval");
+    await until(() => Boolean(push = pushed.find((m) => m.data.approvalId === approval!.id)), "the approval's push at the stand-in Expo", 60);
+    assert.equal(push!.to, PUSH_TOKEN);
+    assert.equal(push!.categoryId, "perry_approval");
+    assert.equal(push!.data.kind, "approval");
+    // Never the command (E47).
+    assert.ok(!JSON.stringify(push).includes("apps-e2e-secret-cmd"), "the command in the push");
+    return { title: push!.title, body: push!.body, category: push!.categoryId };
+  });
+
+  await step("approveFromTheNotification", async () => {
+    assert.ok(push && approval);
+    const tapped = (action: string) => p.js(`(() => { const phone = window.__perryPhone; if (typeof phone?.tap !== "function") return false; phone.tap({ id: "push-1", action: ${JSON.stringify(action)}, data: ${JSON.stringify(push!.data)} }); return true; })()`);
+    await p.js(`(() => { window.__perryPhone.presented = [{ id: "push-1", data: ${JSON.stringify(push.data)} }]; return true; })()`);
+    assert.equal(await tapped("approve"), true, "the app does not listen for taps");
+    await until(async () => rows("approvals").find((a) => a._id === approval!.id)?.status === "approved", "the approval approved", 30);
+    await onScreen("Approved. It's going ahead.");
+    await until(async () => (await app.lastReply(chatId)).includes("I ran `echo apps-e2e-secret-cmd`"), "the command's reply", 60);
+    // Answered, so its notification is taken down (E46).
+    await until(async () => (await p.js(`window.__perryPhone.presented.length`)) === 0, "the notification dismissed", 20);
+    await p.shot("7-approved-from-notification");
+    // The same button again: already answered (E45).
+    assert.equal(await tapped("approve"), true);
+    await onScreen("Already answered: approved");
+    const said = (await p.text()).match(/Already answered[^\n]*/)?.[0];
+    await p.shot("8-already-answered");
+    return { second: said, decidedBy: rows("approvals").find((a) => a._id === approval!.id)?.decidedBy };
+  });
+
+  await step("notificationSwitchSavedWithSetPrefs", async () => {
+    await tab("Settings", "/settings");
+    await until(() => p.visible('[aria-label="Finished replies"]'), "the notification switches", 30);
+    const device = (await stored())!.deviceId;
+    const from = sent.length;
+    await p.tap('[aria-label="Finished replies"]');
+    await until(() => rows("petDevices").find((d) => d._id === device)?.notify?.replies === false, "replies off in Perry", 20);
+    assert.ok(sent.slice(from).some((s) => s.path === "push:setPrefs" && s.body.includes('"replies":false')));
+    await p.shot("9-settings");
+  });
+
+  await step("pauseAndResume", async () => {
+    const paused = async () => Boolean((await call<{ paused?: boolean }>("pause:status", { key: KEY })).paused);
+    await p.tapText("Pause Perry");
+    await p.tapText("Pause all work");
+    await until(paused, "Perry paused", 20);
+    await onScreen("Paused. Nothing runs until you resume.");
+    await p.tapText("Resume Perry");
+    await until(async () => !(await paused()), "Perry resumed", 20);
+    await onScreen("Running.");
+  });
+
+  // --- The desktop app, against the same Perry ---------------------------------------------------------------------
+  type Approval = { id: string; chat?: { id: string; title: string } };
+  const askToRun = async (command: string) => {
+    const chat = await call<string>("dashboard:createChat", { key: KEY });
+    await call("dashboard:renameChat", { key: KEY, id: chat, title: `Run ${command.split(" ").pop()}` });
+    await call("dashboard:sendChat", { key: KEY, id: chat, text: `RUN ${command}` });
+    let found: Approval | undefined;
+    await until(async () => Boolean(found = (await call<Approval[]>("approvals:pending", { key: KEY })).find((a) => a.chat?.id === chat)), "an approval", 60);
+    return { chat, approval: found! };
+  };
+  const settle = async ({ chat, approval: row }: { chat: string; approval: Approval }) => {
+    await call("approvals:decide", { key: KEY, id: row.id, approved: true });
+    await until(async () => !(await app.getChat(chat)).isRunning, "the reply finished", 60);
+  };
+  let desktopDevice = "";
+  if (room) {
+    desktops = desktopApps(room, app, OUT);
+    const { launch, notification } = desktops;
+    const { shown, press } = room;
+    await step("desktopLocalOwnerMode", async () => {
+      writeFileSync(ENV_FILE, `# written by artifacts/apps-integration/run.ts, deleted when it ends\nDASHBOARD_KEY=${KEY}\nPERRY_PORT=${PORT}\n`, { mode: 0o600 });
+      desktop = await launch();
+      const one = desktop;
+      await until(() => one.signedIn(), "the dashboard signed in with the owner key", 90);
+      await until(async () => (await one.titles()).includes("Nothing needs you"), "the tray with nothing waiting", 30);
+      await one.close();
+      await until(async () => (await one.state()) === null, "the window closed", 10);
+      const before = shown().length;
+      const asked = await askToRun("echo desktop-local");
+      await until(async () => (await one.titles()).includes("Needs you (1)"), "Needs you (1) in the tray", 30);
+      const note = await notification(before, "Perry needs your approval");
+      press(note);
+      await until(async () => (await one.state())?.url === `${BASE}/chat/${asked.chat}` && one.signedIn(), "the approval's chat opened from the notification", 60);
+      await one.shot("10-desktop-local.png");
+      await settle(asked);
+      await until(async () => (await one.titles()).includes("Nothing needs you"), "the count back to none", 30);
+      return { notification: note.body, pushedToThePhoneToo: pushed.some((m) => m.data.approvalId === asked.approval.id) };
+    });
+
+    await step("desktopPairedAsADesktopDevice", async () => {
+      await desktop?.quit().catch(() => {});
+      desktop = null;
+      rmSync(ENV_FILE, { force: true });
+      desktop = await launch([], { PERRY_HOME: laptop });
+      const one = desktop;
+      const text = () => one.page<string>(`document.body.innerText`);
+      await until(async () => (await text()).includes("Pair with your Perry"), "the desktop's pairing screen", 60);
+      const { code } = await call<{ code: string }>("devices:pairStart", { key: KEY, kind: "desktop" });
+      await one.page(`document.getElementById("address").value = ${JSON.stringify(DASH)}; document.getElementById("code").value = ${JSON.stringify(code)}; document.getElementById("pairing").requestSubmit(), true`);
+      await until(() => one.signedIn(DASH), "the dashboard on the paired desktop", 90);
+      const session = await one.page<{ device?: { id: string; kind: string } }>(`fetch("/api/session", { cache: "no-store" }).then((r) => r.json())`);
+      assert.equal(session.device?.kind, "desktop");
+      desktopDevice = session.device!.id;
+      const kinds = (await call<{ devices: Array<{ kind: string }> }>("devices:list", { key: KEY })).devices.map((d) => d.kind).sort();
+      assert.deepEqual(kinds, ["desktop", "phone"]);
+      await until(() => one.main<boolean>(`return d.status() === "connected";`), "live updates on the device key", 30);
+      await one.close();
+      await until(async () => (await one.state()) === null, "the window closed", 10);
+      const before = shown().length;
+      const asked = await askToRun("echo desktop-paired");
+      await until(async () => (await one.titles()).includes("Needs you (1)"), "Needs you (1) in the paired tray", 30);
+      const note = await notification(before, "Perry needs your approval");
+      await settle(asked);
+      await until(async () => (await one.titles()).includes("Nothing needs you"), "the paired count back to none", 30);
+      return { devices: kinds, notification: note.body };
+    });
+  } else check("desktopSkipped", true, `not on Linux, or PERRY_E2E_NO_DESKTOP=1 (${process.platform})`);
+
+  // --- Revoking ----------------------------------------------------------------------------------------------------
+  await step("revokeThePhone", async () => {
+    const server = (await stored())!;
+    await call("devices:remove", { key: KEY, id: server.deviceId });
+    await until(() => p.visible('input[aria-label="Pairing code"]'), "the phone back at pairing", 60);
+    await onScreen("This phone was removed from Perry");
+    assert.equal(await stored(), null);
+    await p.shot("11-revoked");
+    // Its key, its push tokens and its dashboard session stop working at once (E6, E72, E77).
+    const events = await fetch(`${BASE}/api/backend/events`, { headers: { authorization: `Bearer ${server.key}` } });
+    await events.body?.cancel();
+    const asSession = await (await fetch(`${BASE}/api/session`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: server.key }) })).json().catch(() => null) as { unlocked?: boolean } | null;
+    const oldCookie = await (await fetch(`${BASE}/api/session`, { headers: { cookie: sessionCookie } })).json() as { unlocked?: boolean };
+    const callWithKey = await fetch(`${BASE}/api/backend/call`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "pause:status", args: { key: server.key } }) });
+    await callWithKey.body?.cancel();
+    assert.equal(events.status, 401);
+    assert.notEqual(asSession?.unlocked, true);
+    assert.notEqual(oldCookie.unlocked, true);
+    assert.ok([401, 403].includes(callWithKey.status), `a call with the removed key answered ${callWithKey.status}`);
+    assert.deepEqual(rows("pushTokens").filter((t) => t.device === server.deviceId), []);
+    // The paired desktop is not touched by it.
+    if (desktop) assert.equal(await desktop.main<boolean>(`return d.status() === "connected";`), true, "the desktop lost its connection too");
+    return { events: events.status, call: callWithKey.status };
+  });
+
+  if (desktop && desktopDevice) {
+    const one: DesktopApp = desktop;
+    await step("revokeTheDesktop", async () => {
+      await call("devices:remove", { key: KEY, id: desktopDevice });
+      // Heard on its own, with the window closed: opened, it is back at pairing and says why.
+      await until(() => one.main<boolean>(`return d.status() !== "connected";`), "the desktop to let go of Perry", 60);
+      await one.click("Open Perry");
+      await until(async () => (await one.page<string>(`document.body.innerText`)).includes("This computer was removed from Perry."), "the desktop back at pairing", 60);
+      // The address it had stays filled in, as the phone's does.
+      assert.equal(await one.page<string>(`document.getElementById("address").value`), DASH);
+      await one.shot("12-desktop-removed.png");
+    });
+  }
+
+  await step("noUncaughtPageErrors", async () => {
+    assert.deepEqual(p.pageErrors, []);
+  });
+  await step("noKeyInLogs", async () => {
+    assert.ok(![app.logs.server, app.logs.runner, desktops?.output() ?? ""].some((text) => text.includes(KEY)));
+  });
+} catch (error) {
+  check("ranToTheEnd", false, String(error instanceof Error ? error.stack : error));
+  if (phone) notes.failedAt = await phone.diagnose().catch(() => null);
+} finally {
+  notes.pushes = pushed.map((m) => ({ title: m.title, category: m.categoryId, kind: m.data.kind }));
+  notes.cuts = cuts;
+  notes.calls = sent.filter((s) => s.path !== "/api/backend/events").slice(-300).map((s) => `${s.via} ${s.status ?? "-"} ${s.path}`);
+  await (desktop as DesktopApp | null)?.quit().catch(() => {});
+  for (const child of desktops?.running ?? []) child.kill("SIGKILL");
+  if (existsSync(ENV_FILE) && readFileSync(ENV_FILE, "utf8").includes("artifacts/apps-integration/run.ts")) rmSync(ENV_FILE);
+  await (phone as Phone | null)?.close();
+  for (const stream of streams) stream.destroy();
+  for (const server of listeners) { server.closeAllConnections(); server.close(); }
+  expo.close();
+  for (const dir of [world, laptop]) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  if (room) notes.notifications = room.notes.map((note) => ({ event: note.event, title: note.title }));
+  const passed = await app.finish({ platform: process.platform });
+  if (room) {
+    for (const child of room.helpers.reverse()) child.kill("SIGTERM");
+    await sleep(500);
+    rmSync(room.room, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  }
+  process.exit(passed ? 0 : 1);
+}
