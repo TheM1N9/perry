@@ -1,27 +1,24 @@
-import { hashOf, PET_KEY_PREFIX } from "@/convex/lib/devices";
 import { backend, dashboardShutdownSignal } from "@/server/index";
+import { authorizeDeviceKey } from "@/server/devices";
 import { requestOriginAllowed } from "@/server/request-limits";
-import { ownerKey } from "@/server/session";
-
-/** A paired device's own key: today a desktop pet on another computer (convex/pet.ts). */
-async function deviceKeyAllowed(key: string): Promise<boolean> {
-  if (!key.startsWith(PET_KEY_PREFIX)) return false;
-  const runtime = backend();
-  const keyHash = await hashOf(key);
-  return Boolean(await runtime.exclusive(() => runtime.store.query("petDevices").withIndex("by_key_hash", (q) => q.eq("keyHash", keyHash)).first()));
-}
+import { deviceSessionToken, ownerKey } from "@/server/session";
 
 /**
  * Whether a request may follow the change stream, which tells when things happen
  * even though it carries no data: the owner (the dashboard's session cookie, or
- * the dashboard key), a paired device's key, or a connected runner's token, the
- * last three as `Authorization: Bearer`.
+ * the dashboard key), a paired device's dashboard session, or, as
+ * `Authorization: Bearer`, a paired device's own key (a pet, phone or desktop
+ * app: server/devices.ts) or a connected runner's token.
  */
 async function mayWatch(request: Request): Promise<boolean> {
   if (ownerKey(request)) return true;
+  const session = deviceSessionToken(request);
+  if (session && await authorizeDeviceKey(session)) return true;
   const key = request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
   if (!key) return false;
-  if (await deviceKeyAllowed(key)) return true;
+  const device = await authorizeDeviceKey(key);
+  // A device's key decides alone: a removed device's (null) is not tried as a runner's token.
+  if (device !== undefined) return Boolean(device);
   return Boolean((await backend().runQuery("runner:tokenValid", { token: key }, { internal: true })).value);
 }
 
