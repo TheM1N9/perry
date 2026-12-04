@@ -64,12 +64,17 @@ const mainProcesses = () => spawnSync("ps", ["-eo", "pid=,args="], { encoding: "
 const desktopJson = () => JSON.parse(readFileSync(join(app.home, "desktop.json"), "utf8")) as { pet?: boolean; holder?: { pid: number; desktop: boolean; packaged: boolean }; installed?: unknown };
 const petPages = (one: DesktopApp) => one.main<string[]>(`return electron.webContents.getAllWebContents().map((w) => w.getURL().split("#")[0]).filter((url) => url.endsWith("/pet"));`);
 type Meeting = { _id: string; status: string; segments: number; noteId?: string; device?: string; title: string };
+// The menu's Notetaker items, as pet/main.js names them: title case on macOS, sentence case elsewhere.
+const MAC = process.platform === "darwin";
+const TAKE_NOTES = MAC ? "Take Meeting Notes" : "Take meeting notes";
+const STOP_NOTES = MAC ? "Stop Notes" : "Stop notes";
+const MEETINGS = MAC ? "Meetings…" : "Meetings";
 const meetingRow = (id: string) => app.rows("meetings").find((row) => row._id === id) as Meeting | undefined;
 const transcriptOf = async (id: string) => (await app.call<Array<{ text: string }>>("meetings:transcript", { key: KEY, id })).map((s) => s.text).join(" ");
 /** Once the write-up is done or has given up. */
 const settled = (id: string) => ["done", "failed"].includes(meetingRow(id)?.status ?? "");
 
-/** As the dashboard's Start Notetaker does, then its Stop: the app answers, and writes the notes down. */
+/** As the dashboard's Take notes does, then its Stop: the app answers, and writes the notes down. */
 async function takeNotes(one: DesktopApp, label: string) {
   const asked = await app.call<{ id: string } | { error: string }>("meetings:ask", { key: KEY, title: label });
   assert.ok("id" in asked, `the dashboard was told: ${"error" in asked ? asked.error : ""}`);
@@ -113,12 +118,12 @@ try {
   await step("thePetIsOffAndPerryStillSeesTheApp", async () => {
     assert.equal(await one.main<boolean>(`return globalThis.perryOneApp.petOn();`), false);
     assert.deepEqual(await petPages(one), []);
-    // With no pet page, the app checks in itself: the dashboard's Start Notetaker has a computer to ask.
+    // With no pet page, the app checks in itself: the dashboard's Take notes has a computer to ask.
     await app.until(() => app.rows("petPresence").length > 0, "a check-in from the app", 60);
     const shortcuts = await app.call<{ pet: { running: boolean } }>("dashboard:getShortcuts", { key: KEY });
     assert.equal(shortcuts.pet.running, true);
     const titles = await one.titles();
-    for (const label of ["Start Notetaker", "Meeting notes", "Show pet"]) assert.ok(titles.includes(label), `missing: ${label}`);
+    for (const label of [TAKE_NOTES, MEETINGS, "Show pet"]) assert.ok(titles.includes(label), `missing: ${label}`);
     return { titles };
   });
 
@@ -136,12 +141,12 @@ try {
   });
 
   await step("theMenuStartsAndStopsTheNotetaker", async () => {
-    await one.click("Start Notetaker");
-    await app.until(async () => (await one.titles()).includes("Stop Notetaker"), "Stop Notetaker in the menu", 60);
+    await one.click(TAKE_NOTES);
+    await app.until(async () => (await one.titles()).includes(STOP_NOTES), "Stop notes in the menu", 60);
     const id = await one.main<string>(`return globalThis.perryOneApp.meeting().id;`);
     assert.deepEqual(await petPages(one), [], "the pet's window came up for it");
-    await one.click("Stop Notetaker");
-    await app.until(async () => (await one.titles()).includes("Start Notetaker"), "Start Notetaker again", 60);
+    await one.click(STOP_NOTES);
+    await app.until(async () => (await one.titles()).includes(TAKE_NOTES), "Take meeting notes again", 60);
     // Seconds of the fake microphone, or none: handed over for its write-up, or given up as empty.
     await app.until(() => settled(id) || meetingRow(id)?.status === "writing", "that meeting ended", 90);
     return { id, status: meetingRow(id)?.status };
@@ -155,7 +160,7 @@ try {
     assert.deepEqual(mainProcesses(), [pid]);
     assert.equal(desktopJson().pet, true);
     const withPet = await one.titles();
-    assert.ok(withPet.includes("Pet") && withPet.includes("Start Notetaker"));
+    assert.ok(withPet.includes("Pet") && withPet.includes(TAKE_NOTES));
     await one.click("Show pet");
     await app.until(async () => (await petPages(one)).length === 0, "the pet's window gone", 30);
     assert.equal(desktopJson().pet, false);

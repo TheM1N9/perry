@@ -375,7 +375,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       try { url = new URL(ask.joinUrl); } catch { return { phase: "off", error: "That meeting link is invalid." }; }
       if (url.protocol !== "https:" || url.username || url.password || !/(^|\.)(meet\.google\.com|zoom\.us|teams\.microsoft\.com|teams\.live\.com|webex\.com|whereby\.com)$/i.test(url.hostname)) return { phase: "off", error: "That meeting link isn't supported." };
       try { await shell.openExternal(url.href); }
-      catch { return { phase: "off", error: "The meeting link couldn't be opened. Join the call yourself, then choose Start Notetaker." }; }
+      catch { return { phase: "off", error: "The meeting link couldn't be opened. Join the call yourself, then choose Take notes." }; }
     }
     return meetings.start(ask);
   };
