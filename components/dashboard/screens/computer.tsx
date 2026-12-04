@@ -3,7 +3,7 @@
 import { Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { useMutation, useQuery } from "@/client/react";
+import { useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { ComputeView } from "@/convex/dashboard";
 import { errorText, plural } from "@/lib/format";
@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { ActionButton, EmptyState, List, ListSkeleton, RelativeTime, Section, StatusBadge, TextTip, type Tone } from "../common";
+import { removeWithUndo, useRemoving } from "../undo-remove";
 
 /**
  * Settings → Computers: the computers Perry works on. Each one runs an engine
@@ -74,8 +75,10 @@ function RunnerRow({ runner }: { runner: ComputeView["runners"][number] }) {
 export function ApprovalRules() {
   const { dashboardKey } = useSession();
   const telegram = useQuery(api.dashboard.getCompute, { key: dashboardKey })?.telegramApprovals;
-  const rules = useQuery(api.approvals.rules, { key: dashboardKey });
-  const deleteRule = useMutation(api.approvals.deleteRule);
+  const listed = useQuery(api.approvals.rules, { key: dashboardKey });
+  const removing = useRemoving();
+  const rules = listed?.filter((rule) => !removing.has(rule.id));
+  const client = useConvex();
   const setTelegram = useMutation(api.dashboard.setTelegramApprovals).withOptimisticUpdate((store, args) => {
     const current = store.getQuery(api.dashboard.getCompute, { key: args.key });
     if (current) store.setQuery(api.dashboard.getCompute, { key: args.key }, { ...current, telegramApprovals: { ...current.telegramApprovals, enabled: args.enabled } });
@@ -105,10 +108,11 @@ export function ApprovalRules() {
                   {rule.lastUsedAt && <span>last <RelativeTime at={rule.lastUsedAt} /></span>}
                 </p>
               </div>
-              <ActionButton variant="ghost" size="icon-sm" aria-label="Delete rule" className="shrink-0 text-muted-foreground hover:text-destructive" action={() => deleteRule({ key: dashboardKey, id: rule.id })} success="Rule deleted. Matching requests ask again."
-                confirm={{ title: "Delete this rule?", body: "Matching requests will ask for approval again.", label: "Delete" }}>
+              {/* With Undo rather than a question (undo-remove.ts): it is a click to put back. */}
+              <Button variant="ghost" size="icon-sm" aria-label="Delete rule" className="shrink-0 text-muted-foreground hover:text-destructive"
+                onClick={() => removeWithUndo(client, { id: rule.id, path: "approvals:deleteRule", args: { key: dashboardKey, id: rule.id }, message: "Deleted the rule. Matching requests ask again." })}>
                 <Trash2Icon />
-              </ActionButton>
+              </Button>
             </li>
           ))}
         </List>
