@@ -430,6 +430,24 @@ const pendingSteersOf = (ctx: MutationCtx, turnId: Id<"codexTurns">) => ctx.db.q
   .withIndex("by_turn_status", (q) => q.eq("turnId", turnId).eq("status", "pending"))
   .collect();
 
+/**
+ * Whether another of the chat's turns goes first: one running, or one queued ahead of it (earlier reset work keeps
+ * its place even while its continuation action is between the durable wait and the next queued attempt). claimTurn
+ * refuses such a turn, and queuedTurns leaves it out until it can start.
+ */
+async function heldBack(ctx: Pick<QueryCtx, "db">, job: Doc<"codexTurns">): Promise<boolean> {
+  const running = await ctx.db.query("codexTurns")
+    .withIndex("by_conversation_status", (q) => q.eq("conversationId", job.conversationId).eq("status", "running"))
+    .first();
+  if (running) return true;
+  for (const status of ["queued", "error"] as const) {
+    const ahead = await ctx.db.query("codexTurns").withIndex("by_conversation_status", q => q.eq("conversationId", job.conversationId).eq("status", status)).collect();
+    if (ahead.some(turn => turn._id !== job._id && turn.finalizedAt === undefined
+      && (status === "queued" || turn.retrying) && byQueuePosition(turn, job) < 0)) return true;
+  }
+  return false;
+}
+
 export const queuedTurns = query({
   args: { token: v.string() },
   handler: async (ctx, args) => {
@@ -442,7 +460,11 @@ export const queuedTurns = query({
       .order("asc").take(20);
     const available = await Promise.all(queued.map(async turn => {
       const chat = await ctx.db.get(turn.conversationId);
-      return chat?.projectId && (await ctx.db.get(chat.projectId))?.workspaceRequestId ? null : turn;
+      if (chat?.projectId && (await ctx.db.get(chat.projectId))?.workspaceRequestId) return null;
+      // Held back as claimTurn would hold it: listed once it can start, so the runner hears of it then. A turn listed
+      // while another of its chat's still runs (on another computer, say, whose end has not synced here yet) was
+      // refused once and then never offered again, as the list did not change when the other ended.
+      return await heldBack(ctx, turn) ? null : turn;
     }));
     return available.filter(turn => turn !== null).sort(byQueuePosition);
   },
@@ -667,17 +689,7 @@ export const claimTurn = mutation({
     if (project?.workspaceRequestId) return null;
     const projectRunner = project?.workspace?.runnerId ?? project?.runnerId;
     if (projectRunner && projectRunner !== runner._id) return null;
-    const running = await ctx.db.query("codexTurns")
-      .withIndex("by_conversation_status", (q) => q.eq("conversationId", job.conversationId).eq("status", "running"))
-      .first();
-    if (running) return null;
-    // Earlier reset work keeps its place even while its continuation action
-    // is between the durable wait and the next queued attempt.
-    for (const status of ["queued", "error"] as const) {
-      const ahead = await ctx.db.query("codexTurns").withIndex("by_conversation_status", q => q.eq("conversationId", job.conversationId).eq("status", status)).collect();
-      if (ahead.some(turn => turn._id !== job._id && turn.finalizedAt === undefined
-        && (status === "queued" || turn.retrying) && byQueuePosition(turn, job) < 0)) return null;
-    }
+    if (await heldBack(ctx, job)) return null;
     const now = Date.now();
     // The chat's session, when it is on this turn's engine; a chat moved to another engine since starts one.
     const resumeCursor = resumeOf(conversation, engine)?.cursor;

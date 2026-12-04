@@ -291,10 +291,12 @@ export class Runtime {
     if (def.visibility === "internal" && !internal) throw new NotFound(`No public function named ${name}.`);
   }
 
-  async runQuery(name: string, args: unknown, options: { internal?: boolean } = {}): Promise<{ value: unknown; reads: string[] }> {
+  /** `started` is called in the query's own turn of the connection, from when nothing it reads can change until it ends (server/query-share.ts). */
+  async runQuery(name: string, args: unknown, options: { internal?: boolean; started?: () => void } = {}): Promise<{ value: unknown; reads: string[] }> {
     const def = this.def(name, "query");
     this.visible(def, options.internal, name);
     return this.exclusive(async () => {
+      options.started?.();
       validateArgs(args, def.args, (id) => this.store.idTable(id));
       const tx: Tx = { reads: new Set(), writes: new Set(), scheduled: false };
       const value = await def.handler(this.queryCtx(tx), args);
