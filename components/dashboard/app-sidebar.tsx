@@ -510,7 +510,7 @@ function AccountMenu() {
             <DropdownMenuItem onClick={() => go("/settings/general")}><SettingsIcon />Settings</DropdownMenuItem>
             <DropdownMenuItem onClick={() => window.open("https://github.com/TheM1N9/perry/issues/new", "_blank", "noopener,noreferrer")}><LifeBuoyIcon />Report a problem</DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={lock}><LockIcon />Lock dashboard</DropdownMenuItem>
+            <DropdownMenuItem onClick={lock}><LockIcon />Sign out</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </SidebarMenuItem>

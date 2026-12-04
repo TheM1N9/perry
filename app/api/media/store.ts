@@ -5,6 +5,7 @@ import { Readable } from "node:stream";
 import type { NextRequest } from "next/server";
 import { ensureHome } from "@/runner/home";
 import { isInlineMedia } from "@/lib/media-content";
+import { ownerKey } from "@/server/session";
 
 /**
  * Local media: chat files that stay on this machine.
@@ -20,11 +21,14 @@ export function uploadDir(): string {
 }
 export const MAX_BYTES = 50 * 1024 * 1024;
 
-/** Media requests carry the dashboard key in a path-scoped cookie, never in the URL. */
+/**
+ * The desktop pet's page sends its key (the dashboard key on this computer, its own elsewhere) in a cookie scoped
+ * to /api/media, never in a URL. The dashboard sends nothing of the kind: its HttpOnly session (server/session.ts).
+ */
 export const MEDIA_COOKIE = "perry_media";
 
 export function dashboardKey(request: NextRequest): string | null {
-  return request.cookies.get(MEDIA_COOKIE)?.value || null;
+  return ownerKey(request) ?? (request.cookies.get(MEDIA_COOKIE)?.value || null);
 }
 
 /** Call a public backend function, as the browser would, in this same process; a desktop pet elsewhere, with its own key, too (server/devices.ts). */
@@ -58,6 +62,8 @@ export async function serveFile(request: NextRequest, file: { path: string; file
     "Content-Disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodedName}`,
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "private, max-age=3600",
+    // A copy cached for the dashboard must not answer another port of this host, or this browser after it signs out.
+    Vary: "Cookie, Sec-Fetch-Site",
     "Accept-Ranges": "bytes",
   });
 

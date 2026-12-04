@@ -682,17 +682,35 @@ export function KeyRow({ name, className }: { name: SecretName; className?: stri
   );
 }
 
-/** Settings → Dashboard key: the key that guards the dashboard, and locking this browser. */
+/**
+ * Settings → Dashboard key: a new key, and signing this browser out. The key
+ * itself is never shown here: this page doesn't hold it (server/session.ts).
+ */
 function Security() {
   const { lock } = useSession();
+  const rotate = async () => {
+    const response = await fetch("/api/session/rotate", { method: "POST", cache: "no-store" });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { error?: unknown } | null;
+      throw new Error(typeof body?.error === "string" ? body.error : `Perry's server answered ${response.status}.`);
+    }
+  };
   return (
     <>
-      <Section title="Change key" icon={<KeyRoundIcon />} description={<>Edit <code className="font-mono text-xs">DASHBOARD_KEY</code> in <code className="font-mono text-xs">.env.local</code>, then restart:</>}
-        tip="It can't be changed from here, so a mistake can't lock you out.">
-        <CommandLine>perry stop && perry start</CommandLine>
+      <Section title="Rotate key" icon={<KeyRoundIcon />}
+        description={<>Makes a new <code className="font-mono text-xs">DASHBOARD_KEY</code> in <code className="font-mono text-xs">.env.local</code>. This browser stays signed in; every other browser and phone is signed out.</>}
+        tip="Perry's CLI and the desktop pet on this computer read the new key from .env.local. Connected computers and pets on other computers have keys of their own and keep working.">
+        <div className="space-y-3">
+          <ActionButton variant="outline" action={rotate} success="New dashboard key saved. Other browsers are signed out." error="Couldn't rotate the dashboard key"
+            confirm={{ title: "Rotate the dashboard key?", body: "Every other browser and phone signed in to Perry is signed out. To sign one in again, run perry open on this computer, or use the new key from .env.local.", label: "Rotate key" }}>
+            <RefreshCwIcon />Rotate key
+          </ActionButton>
+          <p className="text-sm text-muted-foreground">To open the dashboard elsewhere afterwards:</p>
+          <CommandLine>perry open</CommandLine>
+        </div>
       </Section>
-      <Section title="Browser session" icon={<LockIcon />} tip="Locking signs this browser out. Enter the dashboard key to unlock it.">
-        <Button variant="outline" onClick={lock}><LockIcon />Lock dashboard</Button>
+      <Section title="Browser session" icon={<LockIcon />} tip="Signing out ends this browser's session. Enter the dashboard key, or run perry open, to sign in again.">
+        <Button variant="outline" onClick={lock}><LockIcon />Sign out</Button>
       </Section>
     </>
   );

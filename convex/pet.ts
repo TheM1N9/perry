@@ -8,7 +8,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { action, internalMutation, mutation, query, type ActionCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
-import { hashOf, PET_KEY_PREFIX, reachableAddresses } from "./lib/devices";
+import { hashOf, listensOnNetwork, PET_KEY_PREFIX, reachableAddresses } from "./lib/devices";
 import { presenceOf } from "./todos";
 import { sync } from "./lib/sync";
 import { ArgumentError } from "../server/validate";
@@ -314,7 +314,7 @@ export type PetDevicesView = {
   /** Where another computer may reach this server: Tailscale first, then the local network. */
   addresses: Array<{ address: string; tailscale: boolean }>;
   port: number;
-  /** PERRY_HOST keeps the server to this computer: no other one can reach it. */
+  /** The server listens on this computer alone (PERRY_HOST unset or loopback): no other one can reach it. */
   loopbackOnly: boolean;
   /** Whether the owner is at any of them (todos.presenceOf): away only when every pet running has seen them gone. */
   presence: "here" | "away" | "unknown";
@@ -334,7 +334,7 @@ export const devices = query({
     };
     const paired = await ctx.db.query("petDevices").order("desc").collect();
     const pairing = await ctx.db.query("petPairing").first();
-    const loopbackOnly = /^(127\.0\.0\.1|localhost|::1)$/.test(process.env.PERRY_HOST ?? "");
+    const loopbackOnly = !listensOnNetwork();
     // Synced, this computer's own pet is a pet device of its own (server/devices.ts), and each other synced
     // computer's own pet is listed as that computer's, not as one paired with a key.
     const local = sync()?.localPet() ?? null;
