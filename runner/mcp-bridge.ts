@@ -14,13 +14,21 @@
  * (runner/index.ts toolsFor); PERRY_MCP_SESSION, when set, the engine session.
  *
  * The endpoint serves a runner only while it has a turn running, as over HTTP.
+ *
+ * PERRY_MCP_TOOLS_FILE instead names a file holding those four (url, token,
+ * chat, grant), read again for every request: for agents that load their MCP
+ * servers once, from their own settings, rather than per session (Pi, Cursor),
+ * the engine rewrites it before each turn (runner/engines/cli-acp.ts).
  */
+import { readFileSync } from "node:fs";
 
-
-const url = process.env.PERRY_MCP_URL;
-const token = process.env.PERRY_MCP_TOKEN;
-const chat = process.env.PERRY_MCP_CHAT;
-if (!url || !token) {
+type Target = { url?: string; token?: string; chat?: string; grant?: string };
+const toolsFile = process.env.PERRY_MCP_TOOLS_FILE;
+function target(): Target {
+  if (!toolsFile) return { url: process.env.PERRY_MCP_URL, token: process.env.PERRY_MCP_TOKEN, chat: process.env.PERRY_MCP_CHAT, grant: process.env.PERRY_MCP_GRANT };
+  try { return JSON.parse(readFileSync(toolsFile, "utf8")) as Target; } catch { return {}; }
+}
+if (!toolsFile && (!process.env.PERRY_MCP_URL || !process.env.PERRY_MCP_TOKEN)) {
   console.error("mcp-bridge: PERRY_MCP_URL and PERRY_MCP_TOKEN must be set.");
   process.exit(2);
 }
@@ -36,15 +44,20 @@ async function relay(line: string) {
   try { message = JSON.parse(line); }
   catch { write(failure(null, -32700, "Parse error")); return; }
   const answers = message.id !== undefined && message.id !== null;
+  const { url, token, chat, grant } = target();
+  if (!url || !token) {
+    if (answers) write(failure(message.id, -32000, "Perry's tools are available during a turn only."));
+    return;
+  }
   try {
-    const response = await fetch(url!, {
+    const response = await fetch(url, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
         authorization: `Bearer ${token}`,
         ...(chat ? { "x-perry-chat": chat } : {}),
-        "x-perry-grant": process.env.PERRY_MCP_GRANT ?? "",
+        "x-perry-grant": grant ?? "",
         ...(process.env.PERRY_MCP_SESSION ? { "x-perry-session": process.env.PERRY_MCP_SESSION } : {}),
         ...(session ? { "mcp-session-id": session } : {}),
       },

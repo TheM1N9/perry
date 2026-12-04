@@ -23,8 +23,9 @@ import { killTree, spawnEngine } from "./process";
 /**
  * Engines that speak the Agent Client Protocol (ACP, v1): a coding agent's own
  * CLI started as `<cli> acp` or the like, driven over stdio with the official
- * SDK (@agentclientprotocol/sdk). Grok Build and Antigravity each
- * extend AcpEngine with how to start their agent, what their modes are called,
+ * SDK (@agentclientprotocol/sdk). Grok Build, Antigravity and the CLIs of
+ * runner/engines/cli-acp.ts each extend AcpEngine with how to start their
+ * agent, what their modes are called,
  * and their own status, sign-in and sign-out, which ACP does not cover without
  * starting a session.
  *
@@ -171,6 +172,23 @@ export type AcpOptions = {
    * ends the turn at end_turn, as ACP says.
    */
   lateReplyMs?: number;
+  /**
+   * The config option that is the agent's mode, when it is not called `mode`
+   * (Kiro's `autopilot`). A yes-or-no option takes "on" or "off" in `modes`.
+   */
+  modeOptionId?: string;
+  /** The first mode write of a session goes out even when it already reads as wanted (fx keeps its last mode across sessions). */
+  forceFirstModeWrite?: boolean;
+  /** The model is set even when the session's list does not name it (fx and Kiro list some models only from their CLI). */
+  allowUnlistedModel?: boolean;
+  /**
+   * How a message sent mid-reply reaches the running turn: a prompt of its own
+   * with this `_meta` (fx), or this request with `{ sessionId, message }`
+   * (Kiro's `_session/steer`). Unset: a plain second prompt.
+   */
+  steerVia?: { meta: Record<string, unknown> } | { method: string };
+  /** Permission option ids never chosen for the owner (Devin's plan_bypass, which leaves plan mode for good). */
+  neverChoose?: string[];
 };
 
 /** A session the agent has loaded, as this process knows it. */
@@ -179,6 +197,8 @@ type Session = {
   cwd: string;
   modes?: SessionModeState | null;
   config: SessionConfigOption[];
+  /** A mode was written to it (forceFirstModeWrite). */
+  modeWritten?: boolean;
   /** The instructions a prompt the session took last gave it, in this process; unset, it has had none. */
   given?: string;
   /** A session/load is replaying it: its updates are dropped. The time of the last one. */
@@ -320,6 +340,11 @@ export abstract class AcpEngine implements Engine {
       sessionMeta: {},
       authMs: options.startupMs ?? 60_000,
       lateReplyMs: 0,
+      modeOptionId: "",
+      forceFirstModeWrite: false,
+      allowUnlistedModel: false,
+      steerVia: { meta: {} },
+      neverChoose: [],
       ...options,
       // The owner's settings win over the engine's own.
       idleMs: Number(process.env.PERRY_ACP_IDLE_MS) || options.idleMs || 5 * 60_000,
@@ -348,6 +373,13 @@ export abstract class AcpEngine implements Engine {
   protected isAuthError(error: unknown): boolean {
     return /auth|sign.?in|log.?in|unauthori[sz]ed|credential/i.test(message(error));
   }
+
+  /**
+   * What a session just showed about the sign-in: a session started (true),
+   * or the agent turned one away for want of it (false). For agents whose CLI
+   * has no way to ask (runner/engines/cli-acp.ts keeps it).
+   */
+  protected onSignIn(_signedIn: boolean): void {}
 
   // --- The agent process ------------------------------------------------------
 
@@ -543,6 +575,7 @@ ${line}`.slice(-4000); this.onText(line); });
       try {
         if (capabilities?.sessionCapabilities?.resume) {
           const resumed = await within(conn.agent.request("session/resume", { sessionId: cursor, cwd, mcpServers, ...this.meta }), this.options.startupMs, `${this.label}'s session/resume`);
+          this.onSignIn(true);
           return this.track(conn, cursor, cwd, resumed);
         }
         if (capabilities?.loadSession) return await this.load(conn, cursor, cwd, mcpServers);
@@ -562,8 +595,32 @@ ${line}`.slice(-4000); this.onText(line); });
     return fresh;
   }
 
+  /**
+   * Whether the agent starts a session in `cwd`, which says it is signed in
+   * for agents whose CLI cannot say. The session is not kept; the models it
+   * offered are.
+   */
+  protected async canStartSession(cwd: string): Promise<boolean> {
+    return (await this.trySession(cwd)) === null;
+  }
+
+  /** A session started in `cwd` and let go (null), or what the agent said turning it away for want of a sign-in. */
+  protected async trySession(cwd: string): Promise<string | null> {
+    try {
+      const conn = await this.ensure();
+      const session = await this.newSession(conn, cwd, []);
+      conn.sessions.delete(session.id);
+      return null;
+    } catch (error) {
+      if (!this.isAuthError(error)) throw error;
+      this.onSignIn(false);
+      return message(error);
+    }
+  }
+
   private async newSession(conn: Connection, cwd: string, mcpServers: McpServer[]): Promise<Session> {
     const created = await within(conn.agent.request("session/new", { cwd, mcpServers, ...this.meta }), this.options.startupMs, `${this.label}'s session/new`);
+    this.onSignIn(true);
     return this.track(conn, created.sessionId, cwd, created, true);
   }
 
@@ -596,7 +653,7 @@ ${line}`.slice(-4000); this.onText(line); });
     const model = this.option(session.config, "model");
     if (input.model && input.model !== DEFAULT_MODEL) {
       if (model?.type !== "select") throw new Error(`${this.label} did not offer model selection for this session. Choose another engine or update it in Settings → Engines, then try again.`);
-      if (this.values(model).some((item) => item.value === input.model)) await this.setOption(conn, session, model, input.model);
+      if (this.options.allowUnlistedModel || this.values(model).some((item) => item.value === input.model)) await this.setOption(conn, session, model, input.model);
       else throw new Error(`${this.label} no longer offers the model ${input.model}. Choose another model for this chat, then try again.`);
     }
     // The model can change which efforts there are, so this is looked up after it.
@@ -610,21 +667,37 @@ ${line}`.slice(-4000); this.onText(line); });
   /** The session's mode for an access. ACP lets it change at any time, a prompt running or not. */
   private async setMode(conn: Connection, session: Session, access: Access) {
     const wanted = this.options.modes[access];
-    const modeOption = this.option(session.config, "mode");
-    if (session.modes?.availableModes.length) {
+    const modeOption = this.options.modeOptionId ? session.config.find((option) => option.id === this.options.modeOptionId) : this.option(session.config, "mode");
+    if (modeOption?.type === "boolean") {
+      const value = wanted[0] === "on";
+      if (wanted.length && modeOption.currentValue !== value) {
+        const answer = await within(conn.agent.request("session/set_config_option", { sessionId: session.id, configId: modeOption.id, type: "boolean", value }), 30_000, `${this.label}'s session/set_config_option`);
+        session.config = answer?.configOptions ?? session.config.map((item) => item.id === modeOption.id ? { ...item, currentValue: value } as SessionConfigOption : item);
+      }
+    } else if (this.options.modeOptionId && modeOption?.type === "select") {
+      const mode = wanted.find((id) => this.values(modeOption).some((item) => item.value === id));
+      if (mode) await this.setOption(conn, session, modeOption, mode, this.firstModeWrite(session));
+    } else if (session.modes?.availableModes.length) {
       const mode = wanted.find((id) => session.modes!.availableModes.some((item) => item.id === id));
-      if (mode && mode !== session.modes.currentModeId) {
+      if (mode && (mode !== session.modes.currentModeId || this.firstModeWrite(session))) {
         await within(conn.agent.request("session/set_mode", { sessionId: session.id, modeId: mode }), 30_000, `${this.label}'s session/set_mode`);
         session.modes = { ...session.modes, currentModeId: mode };
       }
     } else if (modeOption?.type === "select") {
       const mode = wanted.find((id) => this.values(modeOption).some((item) => item.value === id));
-      if (mode) await this.setOption(conn, session, modeOption, mode);
+      if (mode) await this.setOption(conn, session, modeOption, mode, this.firstModeWrite(session));
     }
   }
 
-  private async setOption(conn: Connection, session: Session, option: SessionConfigOption, value: string) {
-    if (option.type !== "select" || option.currentValue === value) return;
+  /** Whether this is a session's first mode write and it must go out whatever the session says (forceFirstModeWrite). */
+  private firstModeWrite(session: Session): boolean {
+    const first = this.options.forceFirstModeWrite && !session.modeWritten;
+    session.modeWritten = true;
+    return first;
+  }
+
+  private async setOption(conn: Connection, session: Session, option: SessionConfigOption, value: string, force = false) {
+    if (option.type !== "select" || (option.currentValue === value && !force)) return;
     const answer = await within(conn.agent.request("session/set_config_option", { sessionId: session.id, configId: option.id, value }), 30_000, `${this.label}'s session/set_config_option`);
     session.config = answer?.configOptions ?? session.config.map((item) => item.id === option.id ? { ...item, currentValue: value } as SessionConfigOption : item);
     this.learn(session.config);
@@ -764,8 +837,8 @@ ${line}`.slice(-4000); this.onText(line); });
   }
 
   /** Send one prompt into the turn's session; the turn waits for it with the others. */
-  private send(conn: Connection, session: Session, turn: Turn, prompt: ContentBlock[]) {
-    const sent = conn.agent.request("session/prompt", { sessionId: session.id, prompt });
+  private send(conn: Connection, session: Session, turn: Turn, prompt: ContentBlock[], meta?: Record<string, unknown>) {
+    const sent = conn.agent.request("session/prompt", { sessionId: session.id, prompt, ...(meta ? { _meta: meta } : {}) });
     turn.prompts.add(sent);
     sent.catch(() => {});
     turn.lastActivity = Date.now();
@@ -775,6 +848,7 @@ ${line}`.slice(-4000); this.onText(line); });
   /** An error as the owner should read it: a sign-in problem says how to sign in. */
   protected explain(error: unknown): Error {
     const text = message(error);
+    if (this.isAuthError(error)) this.onSignIn(false);
     if (this.isAuthError(error)) return new Error(`${this.label} isn't signed in on this computer. Sign in from Settings → Engines. (${text})`);
     return error instanceof Error ? error : new Error(text);
   }
@@ -830,7 +904,16 @@ ${line}`.slice(-4000); this.onText(line); });
     const session = conn?.sessions.get(handle.cursor);
     const turn = session?.turn;
     if (!conn || !session || !turn || turn.id !== handle.turnId || turn.interrupted || turn.stalled) throw new Error("no active turn to steer");
-    this.send(conn, session, turn, await this.blocks(conn, session, { instructions: "", prompt: message.prompt, attachments: message.attachments, cwd: turn.cwd, access: turn.access }, message.prompt, message.attachments));
+    const blocks = await this.blocks(conn, session, { instructions: "", prompt: message.prompt, attachments: message.attachments, cwd: turn.cwd, access: turn.access }, message.prompt, message.attachments);
+    const via = this.options.steerVia;
+    if ("method" in via) {
+      // Into the running prompt: the agent answers it in the same reply.
+      const text = blocks.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n\n");
+      await within(conn.agent.request(via.method, { sessionId: session.id, message: text }), 30_000, `${this.label}'s ${via.method}`);
+      turn.lastActivity = Date.now();
+      return;
+    }
+    this.send(conn, session, turn, blocks, Object.keys(via.meta).length ? via.meta : undefined);
   }
 
   // --- What the agent sends ---------------------------------------------------
@@ -947,7 +1030,7 @@ ${line}`.slice(-4000); this.onText(line); });
   private async onPermission(sessions: Map<string, Session>, request: RequestPermissionRequest): Promise<RequestPermissionResponse> {
     const session = sessions.get(request.sessionId);
     const turn = session?.turn;
-    const options = [...request.options].sort((a, b) => OPTION_ORDER.indexOf(a.kind) - OPTION_ORDER.indexOf(b.kind));
+    const options = request.options.filter((option) => !this.options.neverChoose.includes(option.optionId)).sort((a, b) => OPTION_ORDER.indexOf(a.kind) - OPTION_ORDER.indexOf(b.kind));
     const pick = (kind: RequestOption["kind"]) => options.find((option) => OPTION_KINDS[option.kind] === kind)?.optionId;
     const selected = (optionId: string): RequestPermissionResponse => ({ outcome: { outcome: "selected", optionId } });
     const cancelled: RequestPermissionResponse = { outcome: { outcome: "cancelled" } };

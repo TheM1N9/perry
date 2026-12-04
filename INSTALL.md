@@ -42,7 +42,8 @@ powershell -c "Set-Item Env:PERRY_ENGINE claude; irm https://raw.githubuserconte
 ```
 
 `perry setup --engine <name>` and `PERRY_ENGINE` do the same in a clone. The
-names are `codex`, `claude`, `grok` and `antigravity`. `PERRY_ENGINE` in the
+names are `codex`, `claude`, `grok`, `cursor`, `fx`, `kiro`, `muse`, `pi`,
+`opencode`, `copilot`, `droid`, `kimi`, `devin`, `gemini` and `antigravity`. `PERRY_ENGINE` in the
 environment Perry's server starts in also becomes the default of an install
 with none chosen yet (one already chosen stays); the end-to-end checks in
 `artifacts/` start their test Perrys this way.

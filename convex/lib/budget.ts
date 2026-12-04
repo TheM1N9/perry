@@ -24,6 +24,15 @@ export const CONTEXT_WINDOWS: Record<EngineKind, number> = {
   cursor: 200_000,
   antigravity: 1_000_000,
   opencode: 200_000,
+  fx: 200_000,
+  kiro: 200_000,
+  muse: 256_000,
+  pi: 200_000,
+  copilot: 200_000,
+  droid: 200_000,
+  kimi: 256_000,
+  devin: 200_000,
+  gemini: 1_000_000,
 };
 /** An engine not named, or none yet. */
 const DEFAULT_WINDOW = 200_000;

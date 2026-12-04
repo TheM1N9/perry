@@ -10,7 +10,7 @@ import { noteHref } from "@/convex/lib/notes";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { EngineUpdating, EngineView } from "@/convex/engines";
 import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, type Access } from "@/convex/lib/commands";
-import { CLI_PACKAGES, ENGINE_LABELS, SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteraction } from "@/convex/lib/engines";
+import { ENGINE_LABELS, SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteraction } from "@/convex/lib/engines";
 import type { PetTheme } from "@/convex/pet";
 import type { SecretName } from "@/convex/secrets";
 import type { SettingsSection } from "@/lib/settings";
@@ -166,7 +166,7 @@ export function EngineRow({ runnerId, computer, online, engine }: { runnerId: Id
   const updatingNow = updating?.status === "queued" || updating?.status === "waiting" || updating?.status === "running";
   const pending = request?.status === "queued" || request?.status === "running";
   // Not on that computer: Perry installs it there himself, into his own folder (runner/versions.ts, installPlan).
-  const installable = online && !engine.installed && Boolean(CLI_PACKAGES[engine.kind]);
+  const installable = online && !engine.installed && Boolean(engine.installable);
   const installFailed = installable && updating?.install && updating.status === "error";
   const unavailable = !online ? "This computer is offline." : !engine.installed
     ? installable ? `${engine.label} isn't installed on this computer yet.` : `${engine.label} isn't installed or can't start on this computer.` : null;
@@ -221,6 +221,14 @@ export function EngineRow({ runnerId, computer, online, engine }: { runnerId: Id
                 <ActionButton size="sm" action={() => ask("login", "gemini-api-key")}>Use Gemini API key</ActionButton>
                 <ActionButton variant="outline" size="sm" action={() => ask("login", "oauth-personal")}
                   confirm={{ title: "Sign in with Google? (Experimental)", body: <GoogleWarning />, label: "Sign in anyway" }}>{SIGN_IN_LABELS[engine.kind]}</ActionButton>
+              </div>
+            )
+          : engine.methods?.length
+            ? (
+              <div className="flex flex-wrap gap-2">
+                {engine.methods.map((method, index) => (
+                  <ActionButton key={method.id} variant={index ? "outline" : "default"} size="sm" action={() => ask("login", method.id)}>{method.label}</ActionButton>
+                ))}
               </div>
             )
             : <ActionButton size="sm" action={() => ask("login")}>{SIGN_IN_LABELS[engine.kind]}</ActionButton>}

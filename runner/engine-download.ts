@@ -1,0 +1,121 @@
+#!/usr/bin/env bun
+/**
+ * Install an engine's CLI from the ACP registry (cdn.agentclientprotocol.com)
+ * into Perry's own folder for it, ~/.perry/engines/<engine>, with no admin
+ * rights: the build the registry lists for this computer is downloaded,
+ * checked against its SHA-256 where the registry gives one, unpacked into
+ * dist/, and its command put in bin/ (which the runner puts on PATH, home.ts
+ * engineBins). A download or unpack that fails leaves the CLI that was there.
+ *
+ *   bun runner/engine-download.ts <engine> <registry id>
+ *
+ * The runner runs it from Settings → Engines' Install and Update
+ * (versions.ts installPlan, through runUpdate). PERRY_ACP_REGISTRY names
+ * another registry (tests serve their own).
+ */
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, copyFileSync, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { arch } from "node:os";
+import { basename, join, resolve, sep } from "node:path";
+import { engineDir, engineOwnBin } from "./home";
+import { acpRegistryUrl } from "./versions";
+
+type Build = { archive: string; cmd: string; sha256?: string };
+type Agent = { id: string; version?: string; distribution?: { binary?: Record<string, Build> } };
+
+const [kind, id] = process.argv.slice(2);
+if (!kind || !id || !/^[a-z0-9-]+$/.test(kind)) { console.error("Usage: engine-download.ts <engine> <registry id>"); process.exit(2); }
+/** Stop here, saying why: what was downloaded or unpacked goes (finally, below). */
+const fail = (text: string): never => { throw new Error(text); };
+
+/** This computer as the registry names platforms. */
+const target = `${process.platform === "win32" ? "windows" : process.platform}-${arch() === "arm64" ? "aarch64" : "x86_64"}`;
+const MB = (bytes: number) => Math.round(bytes / 1048576);
+const sweep = (dir: string) => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 2 }); } catch { /* still in use: swept next time */ } };
+/** bsdtar, which reads zips too: Windows' own (a GNU tar from Git earlier on PATH does not), and macOS's. */
+const TAR = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+
+const root = engineDir(kind);
+const download = join(root, "download");
+const partial = join(root, "dist.partial");
+const dist = join(root, "dist");
+
+try {
+  console.log("Looking up the newest release in the ACP registry…");
+  const response = await fetch(acpRegistryUrl(), { headers: { accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
+  if (!response.ok) fail(`The ACP registry answered ${response.status}.`);
+  const agent = ((await response.json()) as { agents?: Agent[] }).agents?.find((item) => item.id === id);
+  if (!agent) fail(`The ACP registry no longer lists ${id}.`);
+  const build = agent!.distribution?.binary?.[target];
+  if (!build) fail(`${id} has no build for this computer (${target}).`);
+  const { archive, cmd, sha256 } = build!;
+  if (!/^https:\/\//.test(archive) && !process.env.PERRY_ACP_REGISTRY) fail(`${id}'s download is not over HTTPS, so it was not taken.`);
+
+  sweep(download);
+  mkdirSync(download, { recursive: true });
+  const file = join(download, "archive");
+  console.log(`Downloading ${id} ${agent!.version ?? ""}…`.replace(" …", "…"));
+  const got = await fetch(archive, { headers: { "accept-encoding": "identity" }, signal: AbortSignal.timeout(20 * 60_000) });
+  if (!got.ok || !got.body) fail(`The download failed (${got.status}).`);
+  const hash = createHash("sha256");
+  const out = createWriteStream(file);
+  let bytes = 0, shown = 0;
+  for await (const chunk of got.body as unknown as AsyncIterable<Uint8Array>) {
+    hash.update(chunk);
+    bytes += chunk.length;
+    if (!out.write(chunk)) await new Promise<void>((done) => out.once("drain", () => done()));
+    if (bytes - shown > 10 * 1048576) { shown = bytes; console.log(`Downloaded ${MB(bytes)} MB…`); }
+  }
+  await new Promise<void>((done, failed) => out.end((error?: Error | null) => error ? failed(error) : done()));
+  const digest = hash.digest("hex");
+  if (sha256 && digest !== sha256.toLowerCase()) fail(`The download does not match the checksum the ACP registry lists for ${id} (SHA-256 ${digest.slice(0, 12)}…), so it was deleted and not run.`);
+
+  console.log("Unpacking…");
+  sweep(partial);
+  mkdirSync(partial, { recursive: true });
+  const path = new URL(archive).pathname.toLowerCase();
+  const command = cmd.replace(/\\/g, "/").replace(/^\.\//, "");
+  if (/\.(tar\.gz|tgz|tar\.xz|tar\.bz2|tar)$/.test(path)) {
+    const ran = spawnSync(TAR, ["-xf", file, "-C", partial], { stdio: "pipe", windowsHide: true });
+    if (ran.status !== 0) fail(`Could not unpack ${id}: ${String(ran.stderr ?? ran.error ?? "").trim().slice(0, 300)}`);
+  } else if (path.endsWith(".zip")) {
+    const ran = process.platform === "linux"
+      ? spawnSync("unzip", ["-q", "-o", file, "-d", partial], { stdio: "pipe", windowsHide: true })
+      : spawnSync(TAR, ["-xf", file, "-C", partial], { stdio: "pipe", windowsHide: true });
+    if (ran.status !== 0) fail(`Could not unpack ${id}: ${String(ran.stderr ?? ran.error ?? "").trim().slice(0, 300)}`);
+  } else {
+    // The program itself (Muse Code's builds).
+    mkdirSync(join(partial, ...command.split("/").slice(0, -1)), { recursive: true });
+    copyFileSync(file, join(partial, ...command.split("/")));
+  }
+  const program = resolve(partial, ...command.split("/"));
+  if (!program.startsWith(resolve(partial) + sep)) fail(`${id}'s command is outside its download.`);
+  if (!existsSync(program)) fail(`${id}'s download has no ${cmd}.`);
+  if (process.platform !== "win32") chmodSync(program, 0o755);
+
+  // Into place: the old build goes only once the new one is whole.
+  sweep(`${dist}.old`);
+  if (existsSync(dist)) renameSync(dist, `${dist}.old`);
+  renameSync(partial, dist);
+  sweep(`${dist}.old`);
+
+  // Its command in bin/, by its own name, running the build in dist/.
+  const bin = engineOwnBin(kind);
+  mkdirSync(bin, { recursive: true });
+  const name = basename(command).replace(/\.(exe|cmd|bat)$/i, "");
+  const installed = join(dist, ...command.split("/"));
+  if (process.platform === "win32") writeFileSync(join(bin, `${name}.cmd`), `@echo off\r\n"${installed}" %*\r\n`);
+  else {
+    writeFileSync(join(bin, name), `#!/bin/sh\nexec '${installed.replace(/'/g, `'\\''`)}' "$@"\n`);
+    chmodSync(join(bin, name), 0o755);
+  }
+  writeFileSync(join(root, "install.json"), JSON.stringify({ id, version: agent!.version, target, archive, sha256: digest, at: new Date().toISOString() }, null, 2));
+  console.log(`Installed ${id} ${agent!.version ?? ""}`.trim());
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+} finally {
+  sweep(download);
+  sweep(partial);
+}

@@ -3,7 +3,7 @@ import { mutation, query, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { isOnline, statusesOf } from "./engines";
 import { assertDashboardKey } from "./lib/auth";
-import { CLI_PACKAGES, ENGINE_LABELS, updateOf, type EngineKind } from "./lib/engines";
+import { canInstall, CLI_SOURCES, ENGINE_LABELS, updateOf, type CliSource, type EngineKind } from "./lib/engines";
 import { authenticate } from "./runner";
 import { vEngine, vEngineUpdateStatus } from "./schema";
 import { ArgumentError } from "../server/validate";
@@ -52,7 +52,7 @@ export const request = mutation({
     const runner = await ctx.db.get(args.runnerId);
     const label = ENGINE_LABELS[args.engine];
     if (!runner || runner.revoked) throw new ArgumentError("That computer isn't connected to Perry.");
-    if (!CLI_PACKAGES[args.engine]) throw new ArgumentError(`${label} comes with Perry, which downloads the version it works with. A newer one comes with an update to Perry.`);
+    if (!CLI_SOURCES[args.engine]) throw new ArgumentError(`${label} comes with Perry, which downloads the version it works with. A newer one comes with an update to Perry.`);
     if (!isOnline(runner)) throw new ArgumentError(`Start Perry on ${runner.name} to update ${label} there.`);
     const status = statusesOf(runner).find((item) => item.kind === args.engine);
     if (!status?.installed && !status?.version) throw new ArgumentError(`${label} isn't installed on ${runner.name}.`);
@@ -80,18 +80,26 @@ export const install = mutation({
     assertDashboardKey(args.key);
     const runner = await ctx.db.get(args.runnerId);
     const label = ENGINE_LABELS[args.engine];
-    const pkg = CLI_PACKAGES[args.engine];
+    const source = CLI_SOURCES[args.engine];
     if (!runner || runner.revoked) throw new ArgumentError("That computer isn't connected to Perry.");
-    if (!pkg) throw new ArgumentError(`${label} can't be installed from Perry.`);
+    if (!source) throw new ArgumentError(`${label} can't be installed from Perry.`);
+    if (!canInstall(args.engine, runner.platform as NodeJS.Platform | undefined)) throw new ArgumentError(`${label} isn't made for ${runner.name}'s system.`);
     if (!isOnline(runner)) throw new ArgumentError(`Start Perry on ${runner.name} to install ${label} there.`);
     if (statusesOf(runner).find((item) => item.kind === args.engine)?.installed) throw new ArgumentError(`${label} is already installed on ${runner.name}.`);
     const rows = await rowsOf(ctx, runner._id, args.engine);
     if (rows.some((row) => OPEN.includes(row.status))) throw new ArgumentError(`${label} is already being installed on ${runner.name}.`);
     for (const row of rows) await ctx.db.delete(row._id);
-    await ctx.db.insert("engineUpdates", { runnerId: runner._id, engine: args.engine, status: "queued", install: true, command: `npm install ${pkg}`, requestedAt: Date.now() });
+    await ctx.db.insert("engineUpdates", { runnerId: runner._id, engine: args.engine, status: "queued", install: true, command: shownInstall(source), requestedAt: Date.now() });
     return null;
   },
 });
+
+/** What Settings shows for an install until the runner says the exact command it runs. Nothing here is ever run. */
+function shownInstall(source: CliSource): string {
+  if (source.type === "npm") return `npm install ${[source.package, ...source.with ?? []].join(" ")}`;
+  if (source.type === "registry") return `download ${source.id} from the ACP registry`;
+  return `curl -fsSL ${source.url} | bash`;
+}
 
 // --- Runner side ------------------------------------------------------------
 

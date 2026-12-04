@@ -9,3 +9,11 @@ client icons in `packages/provider-*/src/client.ts`.
 
 Perry supplies its existing activity data, styling tokens, tool details and
 provider identities. Provider names and marks identify their respective products.
+
+The engines for T3 Code's other providers (`runner/engines/cli-acp.ts` and the
+fx, Kiro, Muse Code, Pi, GitHub Copilot, Factory Droid, Kimi Code, Devin, Gemini
+CLI and Cursor engines beside it) follow how T3 Code drives each CLI: launch
+arguments, status and model commands, modes, thinking levels, steering and sign-in
+(`packages/provider-{fx,kiro,muse,pi,cursor,acp-registry}`), and Claude's per-model
+default thinking levels (`apps/server/src/provider/model-manifest.json`). The
+Kiro and Devin marks are from `apps/web/src/components/Icons.tsx`.

@@ -65,12 +65,29 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
  */
 const SEED_MODELS: EngineModel[] = [
   { id: "default", name: "Default (recommended)", isDefault: true, efforts: EFFORTS, defaultEffort: "high" },
-  { id: "sonnet", name: "Sonnet", isDefault: false, efforts: EFFORTS, defaultEffort: "high" },
-  { id: "opus", name: "Opus", isDefault: false, efforts: EFFORTS, defaultEffort: "high" },
-  { id: "haiku", name: "Haiku", isDefault: false },
-  { id: "claude-sonnet-5", name: "Sonnet 5", isDefault: false, efforts: EFFORTS, defaultEffort: "high" },
-  { id: "claude-haiku-4-5", name: "Haiku 4.5", isDefault: false },
+  { id: "claude-fable-5-2", name: "Fable 5.2", isDefault: false, efforts: EFFORTS, defaultEffort: "medium" },
+  { id: "claude-opus-5-5", name: "Opus 5.5", isDefault: false, efforts: EFFORTS, defaultEffort: "medium" },
+  { id: "claude-sonnet-5-5", name: "Sonnet 5.5", isDefault: false, efforts: EFFORTS, defaultEffort: "high" },
+  { id: "claude-haiku-5-5", name: "Haiku 5.5", isDefault: false, efforts: EFFORTS, defaultEffort: "medium" },
 ];
+
+/**
+ * Claude Code's own thinking level for a model when none is picked, where it
+ * is not "high" (T3 Code's model manifest, apps/server/src/provider/model-manifest.json).
+ * Aliases name the current model of their line.
+ */
+const DEFAULT_EFFORTS: Record<string, string> = {
+  "claude-fable-5-2": "medium", fable: "medium",
+  "claude-opus-5-5": "medium", opus: "medium",
+  "claude-haiku-5-5": "medium", haiku: "medium",
+  "claude-opus-4-7": "xhigh",
+};
+
+/** The level a model starts at: its own, if it offers it, else high. */
+function defaultEffortOf(id: string, levels: readonly string[]): string | undefined {
+  const own = DEFAULT_EFFORTS[id.replace(/\[1m\]$/i, "").toLowerCase()];
+  return own && levels.includes(own) ? own : levels.includes("high") ? "high" : undefined;
+}
 
 /**
  * Tools that need someone at Claude Code's own prompt, or a session that
@@ -291,7 +308,7 @@ const modelOf = (model: ModelInfo): EngineModel => ({
   id: model.value,
   name: model.displayName,
   isDefault: model.value === "default",
-  ...(model.supportedEffortLevels?.length ? { efforts: [...model.supportedEffortLevels], defaultEffort: model.supportedEffortLevels.includes("high") ? "high" : undefined } : {}),
+  ...(model.supportedEffortLevels?.length ? { efforts: [...model.supportedEffortLevels], defaultEffort: defaultEffortOf(model.value, model.supportedEffortLevels) } : {}),
 });
 
 /** A message the owner sent while the turn runs, until Claude has read it or the turn ended without. */

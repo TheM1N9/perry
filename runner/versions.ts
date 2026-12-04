@@ -2,10 +2,11 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { CLI_PACKAGES, versionIn, type EngineKind } from "../convex/lib/engines";
+import { fileURLToPath } from "node:url";
+import { CLI_PACKAGES, CLI_SOURCES, versionIn, type EngineKind } from "../convex/lib/engines";
 import type { EngineStatus } from "./engine";
 import { killTree } from "./engines/process";
-import { engineBins, engineDir, PATHS } from "./home";
+import { engineBins, engineDir, engineOwnBin, PATHS } from "./home";
 
 /**
  * How current each engine's CLI is on this computer: the newest release, and
@@ -42,18 +43,34 @@ function load(): Partial<Record<EngineKind, Looked>> {
 
 const stale = (looked?: Looked) => !looked || Date.now() - looked.at > (looked.found ? CHECK_MS : RETRY_MS);
 
+/** The ACP registry's index (cdn.agentclientprotocol.com), where the CLIs Perry downloads are listed. PERRY_ACP_REGISTRY names another (tests serve their own). */
+export const acpRegistryUrl = () => process.env.PERRY_ACP_REGISTRY || "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
+
+/** The newest release where the CLI is published: its npm package, or its entry in the ACP registry. */
+async function newest(kind: EngineKind, timeoutMs: number): Promise<string | undefined> {
+  const source = CLI_SOURCES[kind];
+  if (source?.type === "npm") {
+    const registry = (process.env.PERRY_NPM_REGISTRY || "https://registry.npmjs.org").replace(/\/+$/, "");
+    const response = await fetch(`${registry}/${source.package}/latest`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
+    if (!response.ok) throw new Error(`${source.package}: ${response.status}`);
+    return versionIn(String((await response.json() as { version?: unknown }).version ?? ""));
+  }
+  if (source?.type === "registry") {
+    const response = await fetch(acpRegistryUrl(), { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
+    if (!response.ok) throw new Error(`ACP registry: ${response.status}`);
+    const agents = (await response.json() as { agents?: Array<{ id?: string; version?: string }> }).agents ?? [];
+    return versionIn(agents.find((agent) => agent.id === source.id)?.version);
+  }
+  return undefined;
+}
+
 /** Look the newest release up now. One that cannot be reached leaves what was known. */
 function lookUp(kind: EngineKind, timeoutMs = 15_000): Promise<string | undefined> {
-  const pkg = CLI_PACKAGES[kind];
-  if (!pkg) return Promise.resolve(undefined);
+  const source = CLI_SOURCES[kind];
+  if (!source || source.type === "script") return Promise.resolve(undefined);
   let pending = looking.get(kind);
   if (pending) return pending;
-  const registry = (process.env.PERRY_NPM_REGISTRY || "https://registry.npmjs.org").replace(/\/+$/, "");
-  pending = fetch(`${registry}/${pkg}/latest`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) })
-    .then(async (response) => {
-      if (!response.ok) throw new Error(`${pkg}: ${response.status}`);
-      return versionIn(String((await response.json() as { version?: unknown }).version ?? ""));
-    })
+  pending = newest(kind, timeoutMs)
     .then((latest) => latest, () => undefined)
     .then((latest) => {
       const all = load();
@@ -115,7 +132,7 @@ function installedBy(file: string, pkg: string): Installer {
   if (path.includes("/pnpm/")) return "pnpm";
   if (path.includes("/node_modules/")) return "npm";
   // npm's shims on Windows sit beside the node_modules they run.
-  if (existsSync(join(dirname(file), "node_modules", ...pkg.split("/")))) return "npm";
+  if (pkg && existsSync(join(dirname(file), "node_modules", ...pkg.split("/")))) return "npm";
   if (/\/(caskroom|cellar|homebrew|linuxbrew)\//.test(path)) return "brew";
   if (path.includes("/winget/")) return "winget";
   return "own";
@@ -129,6 +146,13 @@ const OWN: Partial<Record<EngineKind, Partial<Record<Installer, string>>>> = {
   },
   claude: { brew: "brew upgrade --cask claude-code", winget: "winget upgrade Anthropic.ClaudeCode", own: "claude update" },
   grok: { own: "grok update" },
+  opencode: { brew: "brew upgrade opencode", own: "opencode upgrade" },
+  cursor: { own: "cursor-agent update" },
+  fx: { own: "fx upgrade" },
+  devin: { own: "devin update" },
+  // Kiro and Muse Code update themselves in the background; Copilot and Pi also have their own command.
+  copilot: { own: "copilot update" },
+  pi: { own: "pi update self" },
 };
 
 /**
@@ -142,16 +166,36 @@ function perryNpm(): { command: string; folder?: string } {
   return existsSync(own) ? { command: `"${own}"`, folder } : { command: "npm" };
 }
 
-/** npm installing `pkg` into Perry's own folder for it: no global folder, so nothing needs admin rights. */
-const perryInstall = (kind: EngineKind, pkg: string) => {
-  // PERRY_NPM_REGISTRY: another registry, as for the newest releases above (tests serve their own).
-  const registry = process.env.PERRY_NPM_REGISTRY ? ` --registry "${process.env.PERRY_NPM_REGISTRY}"` : "";
-  return `${perryNpm().command} install --prefix "${engineDir(kind)}" --no-audit --no-fund --loglevel=error${registry} ${pkg}@latest`;
+/** The runtime that runs Perry's own scripts, such as the download below: the runner's own (Bun). */
+const runtime = () => `"${process.execPath}"`;
+const DOWNLOAD = fileURLToPath(new URL("./engine-download.ts", import.meta.url));
+
+/**
+ * Installing an engine into Perry's own folder for it, from its source (convex/lib/engines.ts, CLI_SOURCES): npm
+ * with --prefix, the ACP registry's build for this computer, or its maker's installer told where to put it. No
+ * global folder, so nothing needs admin rights.
+ */
+const perryInstall = (kind: EngineKind): string | undefined => {
+  const source = CLI_SOURCES[kind];
+  if (source?.type === "npm") {
+    // PERRY_NPM_REGISTRY: another registry, as for the newest releases above (tests serve their own).
+    const registry = process.env.PERRY_NPM_REGISTRY ? ` --registry "${process.env.PERRY_NPM_REGISTRY}"` : "";
+    const packages = [source.package, ...source.with ?? []].map((pkg) => `${pkg}@latest`).join(" ");
+    return `${perryNpm().command} install --prefix "${engineDir(kind)}" --no-audit --no-fund --loglevel=error${registry} ${packages}`;
+  }
+  if (source?.type === "registry") return `${runtime()} "${DOWNLOAD}" ${kind} ${source.id}`;
+  if (source?.type === "script") {
+    // PERRY_SCRIPT_<KIND>: another installer (tests serve their own), fetched the same way.
+    const url = process.env[`PERRY_SCRIPT_${kind.toUpperCase()}`] || source.url;
+    return `curl -fsSL "${url}" | ${source.dirVariable}="${engineOwnBin(kind)}" bash`;
+  }
+  return undefined;
 };
 
 /** The command that updates a CLI installed this way. */
-function commandFor(kind: EngineKind, pkg: string, by: Installer): string {
-  if (by === "perry") return perryInstall(kind, pkg);
+function commandFor(kind: EngineKind, pkg: string | undefined, by: Installer): string | undefined {
+  if (by === "perry") return perryInstall(kind);
+  if (!pkg) return OWN[kind]?.[by] ?? OWN[kind]?.own;
   if (by === "npm") return `npm install -g ${pkg}@latest`;
   if (by === "pnpm") return `pnpm add -g ${pkg}@latest`;
   if (by === "bun") return `bun add -g ${pkg}@latest`;
@@ -160,10 +204,10 @@ function commandFor(kind: EngineKind, pkg: string, by: Installer): string {
 
 /** The command that updates an engine's CLI on this computer, for the way it was installed here. */
 export function updateCommand(kind: EngineKind, command: string = kind): string | undefined {
+  if (!CLI_SOURCES[kind]) return undefined;
   const pkg = CLI_PACKAGES[kind];
-  if (!pkg) return undefined;
   const file = onPath(command);
-  return commandFor(kind, pkg, file ? installedBy(file, pkg) : "own");
+  return commandFor(kind, pkg, file ? installedBy(file, pkg ?? "") : "own");
 }
 
 // --- Running it -------------------------------------------------------------------
@@ -193,11 +237,14 @@ export type UpdatePlan = {
 };
 
 export function updatePlan(kind: EngineKind, command: string = kind): UpdatePlan | undefined {
+  if (!CLI_SOURCES[kind]) return undefined;
   const pkg = CLI_PACKAGES[kind];
-  if (!pkg) return undefined;
   const file = onPath(command);
-  const by = file ? installedBy(file, pkg) : "own";
+  const by = file ? installedBy(file, pkg ?? "") : "own";
+  // One Perry installed is put back the way it came, by Perry.
+  if (by === "perry") return installPlan(kind);
   const shown = commandFor(kind, pkg, by);
+  if (!shown) return undefined;
   let real = file;
   if (file) try { real = realpathSync(file); } catch { /* a broken link: use the path as is */ }
   // The global node_modules a package manager's CLI is in: the first in its path.
@@ -224,12 +271,16 @@ export function updatePlan(kind: EngineKind, command: string = kind): UpdatePlan
  * whose CLI isn't an npm package.
  */
 export function installPlan(kind: EngineKind): UpdatePlan | undefined {
-  const pkg = CLI_PACKAGES[kind];
-  if (!pkg) return undefined;
+  const source = CLI_SOURCES[kind];
+  if (!source) return undefined;
+  if ("platforms" in source && source.platforms && !source.platforms.includes(process.platform)) return undefined;
   mkdirSync(engineDir(kind), { recursive: true });
-  const command = perryInstall(kind, pkg);
-  const npm = perryNpm();
-  return { command, run: command, ...(npm.folder ? { folder: npm.folder } : {}), locked: [], elevated: command };
+  const command = perryInstall(kind);
+  if (!command) return undefined;
+  // npm's folder first, or the installer's target, so an installer sees it on PATH and leaves the owner's shell files alone.
+  const folder = source.type === "npm" ? perryNpm().folder : source.type === "script" ? engineOwnBin(kind) : undefined;
+  if (source.type === "script") mkdirSync(engineOwnBin(kind), { recursive: true });
+  return { command, run: command, ...(folder ? { folder } : {}), locked: [], elevated: command };
 }
 
 /** The engines Perry installed, found from now on: their folders go on this process's PATH, after what is there. */
@@ -259,7 +310,7 @@ function writable(folder: string): boolean {
 
 /** An engine's status with the newest release known and the command that updates it here, for a CLI that is here. */
 export function withVersions(status: EngineStatus): EngineStatus {
-  if (!status.version || !CLI_PACKAGES[status.kind]) return status;
+  if (!status.version || !CLI_SOURCES[status.kind]) return status;
   const latest = latestVersion(status.kind);
   const update = status.update ?? updateCommand(status.kind);
   return { ...status, ...(latest ? { latest } : {}), ...(update ? { update } : {}) };

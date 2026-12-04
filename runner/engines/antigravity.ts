@@ -107,7 +107,8 @@ export class AntigravityEngine extends AcpEngine {
         quickTurns: false,
       },
       authMethods: [],
-      modes: { supervised: ["default"], auto: ["default"], full: ["yolo"] },
+      // Auto lets edits go ahead and asks before commands, as Claude Code's acceptEdits does (T3 Code maps it the same way).
+      modes: { supervised: ["default"], auto: ["auto_edit", "default"], full: ["yolo"] },
       toolsVia: "auto",
       startupMs: 120_000,
       authMs: 300_000,
