@@ -1,0 +1,88 @@
+# The phone app and the desktop app together
+
+An on-demand check of the apps plan's "hour 7.5" flow, minus the physical
+devices. One fresh production Perry (temporary `PERRY_HOME`, a spare port, the
+real runner driving the fake Grok agent from `../engine-acp/fake-agent.ts`), the
+phone app's Expo web export in headless Chrome (a fake microphone), and the
+desktop app (`pet/ --desktop`) on a display, session bus and notification
+daemon of its own, all against that one Perry. No model is called.
+
+```bash
+pnpm build
+pnpm --dir mobile install && pnpm --dir pet install
+bun artifacts/apps-integration/run.ts /tmp/perry-apps-e2e     # PERRY_E2E_XVFB=/path/to/Xvfb if it is not on PATH
+```
+
+The output folder gets `result.json` (each check, what it saw, and the pushes
+and notifications that went out) and screenshots. The exit code is 0 only when
+every check passed.
+
+It reuses the other harnesses: Perry from `../engine-acp/harness.ts`, the
+phone's Chrome from `../mobile-chats/phone.ts`, the voice worker stand-in from
+`../mobile-chats/fake-voice-worker.mjs`, and the desktop room and launcher from
+`../desktop-app/room.ts` (so it needs what that README lists: Linux, `Xvfb`,
+`dbus-daemon`, Python's `gi`). Elsewhere, or with `PERRY_E2E_NO_DESKTOP=1`,
+the desktop half is skipped. Like the desktop check, it refuses a checkout with
+a `.env.local`, and writes a throwaway one while the desktop app runs as the
+owner.
+
+## What stands in for what
+
+- **The phone's network.** Perry listens on loopback. The pairing QR names this
+  computer's own addresses (Tailscale, LAN) at Perry's port, as it would for a
+  phone, and a proxy takes that port on each of them. It serves the app's web
+  export and passes `/api/*` on to Perry, so the address in the QR code is the
+  app's own origin, as a browser needs. It answers only this computer. Chrome is
+  told to treat that http address as secure, for the microphone.
+- **The web view.** The Dashboard tab is a native web view, so its address (the
+  dashboard with the device key in the fragment, `mobile/src/dashboard/page.ts`)
+  is loaded in the same Chrome, from a second, pass-through address. The paired
+  desktop app uses that address too.
+- **Push.** `PERRY_EXPO_PUSH_URL` points Perry at a stand-in for Expo's push
+  service, which records each message. The app's web stand-in for the phone's
+  notifications (`mobile/src/push/device.web.ts`, `window.__perryPhone`) gives a
+  push token, and a check taps a notification's Approve button through it.
+- **Voice notes.** `PERRY_WHATSAPP_VOICE_WORKER` is the mobile check's fake
+  worker: no ffmpeg or Whisper, five seconds slow.
+
+## The flow, each a check
+
+1. `pairByCode`: the pair screen, the code from `devices:pairStart` and the
+   address typed. The phone gets its own `dev_` key and registers its push token.
+2. `pairByQrPayload`: unpair in Settings (its push token goes), then the QR's
+   `perry://pair` link into the code field, the scanner's own handler. The same
+   install replaces its row (E8); the link never holds the owner key (E74).
+3. `sendAndWatchItStream`, `steerWhileReplying`, `stopTheReply`.
+4. `attachAPhoto`: through `generateUploadUrl` and `dashboard:attachStorage` (C8).
+5. `voiceNoteTranscribed`: hold the mic, "Transcribing…", the transcript in
+   the message and in the turn (C9).
+6. `dashboardTabSignedInAsThePhone`: the key traded for a device session (C4),
+   the fragment scrubbed, a denied function answering "Not available on this
+   device" (E12), the owner moving in the phone's dashboard not counting as at
+   the desk (E48), and a dashboard read whose answer is dropped right after its
+   headers not breaking the page.
+7. `approvalInNeedsYouAfterADroppedAnswer`: an approval reaches Needs you,
+   though the read that brings it is answered with headers and no body (it used
+   to land on "Something went wrong").
+8. `approvalPushReachesExpo`: one push with category `perry_approval`, and
+   never the command (E47).
+9. `approveFromTheNotification`: the Approve button resolves it, the reply
+   goes on, the notification is dismissed (E46); pressed again it says it was
+   already answered (E45).
+10. `notificationSwitchSavedWithSetPrefs`, `pauseAndResume`.
+11. `desktopLocalOwnerMode`: signed in with the owner key from `.env.local`;
+    the tray's Needs you count and a notification follow an approval; the click
+    opens its chat.
+12. `desktopPairedAsADesktopDevice`: no `.env.local`, so it pairs by code as a
+    desktop; Perry lists a phone and a desktop; its tray and notifications work
+    on the device key.
+13. `revokeThePhone`: `devices:remove`, as Settings → Devices does. The app is
+    back at pairing saying why; its key, its dashboard session and its event
+    stream are refused, its push tokens deleted (E6, E72, E77); the paired
+    desktop stays connected. `revokeTheDesktop`: heard with its window
+    closed; opened, it is back at pairing, saying why, its address filled in.
+14. `noUncaughtPageErrors`, `noKeyInLogs`.
+
+Not checked here: a real camera scanning the QR, real push delivery through
+Apple or Google, a notification shown by a phone, the native web view, hold to
+talk, and anything across a real network between two machines.
