@@ -8,7 +8,7 @@ import {
   LifeBuoyIcon, MoreHorizontalIcon, PencilIcon, PinIcon, PinOffIcon, PowerIcon, PowerOffIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunMoonIcon, Trash2Icon,
   RotateCcwIcon, TimerOffIcon, TimerIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type FocusEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent } from "react";
 import { useAction, useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { ChatSummary } from "@/convex/dashboard";
@@ -56,7 +56,7 @@ export function AppSidebar() {
   const { dashboardKey } = useSession();
   const pathname = usePathname()!;
   const palette = usePalette();
-  const { setOpenMobile } = useSidebar();
+  const { setOpenMobile, isMobile } = useSidebar();
   const { label } = useShortcuts();
   const status = useQuery(api.dashboard.getStatus, { key: dashboardKey });
   const assistant = status?.assistantName ?? "Perry";
@@ -67,12 +67,13 @@ export function AppSidebar() {
   useEffect(() => setOpenMobile(false), [pathname, setOpenMobile]);
 
   return (
-    <Sidebar collapsible="icon" variant="sidebar" peek={peek.open} {...peek.handlers}>
+    <Sidebar collapsible="icon" variant="sidebar" peek={peek.open} {...peek.handlers} {...(isMobile ? {} : { onClick: blurClickedLink })}>
       {/* In the desktop app on macOS, the traffic lights' row (app/globals.css). */}
       <SidebarHeader className="pb-0" data-desktop-bar="sidebar">
         <SidebarMenu>
           <SidebarMenuItem className="flex items-center gap-2 group-data-[collapsible=icon]:flex-col">
-            <SidebarMenuButton size="lg" render={<Link href="/chat" />} tooltip={assistant} className="min-w-0 flex-1 gap-2.5 group-data-[collapsible=icon]:flex-none">
+            {/* Peeking open over the Board, each row stays where its icon was in the rail: the name's row is the mark's height, and Search keeps a row of its own. */}
+            <SidebarMenuButton size="lg" render={<Link href="/chat" />} tooltip={assistant} className="min-w-0 flex-1 gap-2.5 group-data-[collapsible=icon]:flex-none group-data-peek:h-8 group-data-peek:p-0">
               <PerryMark className="size-8" />
               <span className="truncate text-md font-semibold tracking-[-0.01em]" translate="no">{assistant}</span>
             </SidebarMenuButton>
@@ -84,8 +85,8 @@ export function AppSidebar() {
           <SidebarGroupContent>
             <SidebarMenu className="gap-0.5">
               {/* New chat and Search share a row: New chat the most of it, Search an icon beside it; stacked when the sidebar is icons. */}
-              <SidebarMenuItem className="flex items-center gap-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-0.5" data-new-chat-row>
-                <div className="relative min-w-0 flex-1 group-data-[collapsible=icon]:flex-none">
+              <SidebarMenuItem className="flex items-center gap-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-0.5 group-data-peek:flex-col group-data-peek:items-stretch group-data-peek:gap-0.5" data-new-chat-row>
+                <div className="relative min-w-0 flex-1 group-data-[collapsible=icon]:flex-none group-data-peek:flex-none">
                   <SidebarMenuButton render={<Link href="/chat" />} isActive={pathname === "/chat"} tooltip="New chat">
                     <SquarePenIcon />
                     <span>New chat</span>
@@ -95,8 +96,9 @@ export function AppSidebar() {
                   </SidebarMenuBadge>
                 </div>
                 <Tooltip>
-                  <TooltipTrigger render={<SidebarMenuButton onClick={palette.open} aria-label="Search" aria-keyshortcuts="Control+K Meta+K" className="w-11 shrink-0 justify-center" />}>
+                  <TooltipTrigger render={<SidebarMenuButton onClick={palette.open} aria-label="Search" aria-keyshortcuts="Control+K Meta+K" className="w-11 shrink-0 justify-center group-data-peek:w-full group-data-peek:justify-start" />}>
                     <SearchIcon />
+                    <span aria-hidden className="hidden group-data-peek:inline">Search</span>
                   </TooltipTrigger>
                   <TooltipContent side="right">Search · {label("palette")}</TooltipContent>
                 </Tooltip>
@@ -150,6 +152,18 @@ export function AppSidebar() {
 }
 
 /**
+ * A link clicked with a pointer lets go of focus. Otherwise it keeps it, and whatever later hands focus back to it
+ * draws the keyboard's ring there: closing the ⌘K palette or a dialog opened from a shortcut returns focus to it
+ * after a key press, so the page's icon in the rail wore a ring nobody asked for. Tab still carries on from the
+ * link (the browser keeps its place), and Enter on it keeps focus there.
+ */
+function blurClickedLink(event: MouseEvent<HTMLElement>) {
+  if (event.detail === 0) return;
+  const link = (event.target as Element).closest("a");
+  if (link instanceof HTMLElement) link.blur();
+}
+
+/**
  * On the Board the sidebar folds to its icons, so the board's own columns have the room; it unfolds over the
  * page while the pointer or focus is on it, and the toggle (or ⌘B) still opens it for good. Leaving the Board
  * puts it back as it was.
@@ -178,7 +192,8 @@ function useBoardRail(onBoard: boolean) {
       // A short wait, so a pointer passing on its way to the board does not open it.
       onPointerEnter: () => show(true, 150),
       onPointerLeave: () => show(false, 120),
-      onFocus: () => show(true, 0),
+      // The keyboard's focus only: a press focuses the icon too, and opening then would move it from under the pointer.
+      onFocus: (event: FocusEvent) => { if ((event.target as Element).matches(":focus-visible")) show(true, 0); },
       onBlur: (event: FocusEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) show(false, 0); },
     } : {},
   };

@@ -12,9 +12,17 @@ Use your own coding-agent account: Codex with ChatGPT, Claude Code with Claude, 
 
 ## Install
 
-**Works on Windows, macOS and Linux.** Have an account for the engine you want Perry to use. The installer checks for the required tools, adds missing dependencies, and guides you through engine sign-in and setup.
+**Works on Windows, macOS and Linux.** Have an account for the engine you want Perry to use.
 
-### Windows
+### With the desktop app (no terminal)
+
+Install the Perry app for your system ([docs/desktop-install.md](docs/desktop-install.md)), open it and choose **Set up Perry on this computer**. It downloads what Perry runs on (Node.js, Bun and pnpm, pinned and checked against their checksums) and Perry himself into Perry's own folder, builds him and starts him in the background; nothing else on your computer changes and nothing needs an administrator. The dashboard then opens and asks which engine Perry should use, installs it with a button, and signs you in with another. Already running Perry on another computer? Choose **Pair with your Perry on another computer** instead.
+
+### Or with a command
+
+The installer checks for the required tools, adds missing dependencies, and guides you through engine sign-in and setup.
+
+#### Windows
 
 Paste this into **PowerShell or Command Prompt**:
 
@@ -24,7 +32,7 @@ powershell -c "irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.
 
 Open a new terminal after installation to use the `perry` command.
 
-### macOS or Linux
+#### macOS or Linux
 
 Paste this into **Terminal**:
 

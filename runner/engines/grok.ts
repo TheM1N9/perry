@@ -41,7 +41,7 @@ import { commandOf, killTree, runCli, spawnEngine } from "./process";
 const ENV = { GROK_OAUTH2_REFERRER: "perry" };
 /** The efforts Grok offers a model that names none of its own (xai-grok-shell's session_config.rs). */
 const EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];
-const INSTALL ="Install Grok Build on this computer (npm install -g @xai-official/grok), then sign in here.";
+const INSTALL = "Install Grok Build on this computer with the Install button, then sign in here.";
 
 /** What `grok models` says: whether and how it is signed in, and the models. */
 export function parseModels(output: string): { signedIn: boolean; label?: string; models: EngineModel[] } {
@@ -129,7 +129,7 @@ export class GrokEngine extends AcpEngine {
         ...base, installed: true, version, signedIn,
         auth: signedIn ? { type: label === "Grok account" ? "grok" : "api-key", label } : {},
         models: signedIn ? modelsOr(merged.length ? merged : this.learnedModels(), this.label) : [],
-        message: !signedIn ? "Sign in with your Grok account, or run `grok login` on this computer."
+        message: !signedIn ? "Sign in with your Grok account."
           : process.platform === "win32" ? "Grok has no sandbox on Windows: on Ask, each command and edit waits for your approval." : undefined,
       };
     } catch (error) {

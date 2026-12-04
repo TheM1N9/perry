@@ -48,6 +48,7 @@ import { ProviderIcon } from "../provider-icon";
 import { PlanChecklist } from "./plan";
 import { PAUSED_TOAST, usePause } from "../pause";
 import type { Attachment } from "./attachments";
+import { NoEngineNote } from "../default-engine";
 import { ComposerDraft, type ComposerHandle, type DraftHandle, Composer, ComposerNote, MAX_BYTES, MAX_FILES, levelName, type Suggestion } from "./composer";
 import { InteractiveAnswer } from "./interactive-answer";
 import { ChatFiles } from "./markdown";
@@ -60,6 +61,7 @@ import { ClockIcon, Minimize2Icon, UnplugIcon } from "lucide-react";
 
 import { useChatDeadline, useChatEvent, useStableRecords } from "./render-isolation";
 import { useChatScroll } from "./use-chat-scroll";
+import { TimelineMinimap } from "./timeline-minimap";
 
 import { ChatPanel, ChatPanelToggle, useChatPanel } from "./panel/chat-panel";
 import { ChatAnnouncer } from "../chat-announcer";
@@ -929,6 +931,7 @@ export function ChatScreen() {
       </TopBar>
 
       <div className={cn("flex min-h-0 flex-1 flex-col", !selectedId && "justify-center-safe overflow-y-auto")}>
+      <div className={cn("relative flex min-h-0 flex-col", selectedId ? "flex-1" : "shrink-0")}>
       <div ref={scroller} onScroll={onScroll} className={cn("relative min-h-0", selectedId ? "flex-1 overflow-y-auto" : "shrink-0")} id="content" tabIndex={-1}>
         <div className={cn("mx-auto flex w-full max-w-3xl flex-col px-4 sm:px-6", selectedId && "min-h-full")}>
           {detailsUnavailable && <p className="mt-4 text-sm text-muted-foreground" role="status">Some chat details are temporarily unavailable.</p>}
@@ -1030,6 +1033,8 @@ export function ChatScreen() {
             </ChatFiles.Provider>
           )}
         </div>
+      </div>
+      {selectedId && <TimelineMinimap key={selectedId} scroller={scroller} messages={conversation} onNavigate={releaseScroll} />}
       </div>
 
       <div className="relative shrink-0 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-6">
@@ -1154,6 +1159,7 @@ export function ChatScreen() {
                 </ComposerNote>
               )}
               {offline && <ComposerNote tone="warning">Can&apos;t reach Perry&apos;s server. Trying again…</ComposerNote>}
+              {!offline && <NoEngineNote render={(children) => <ComposerNote tone="warning">{children}</ComposerNote>} />}
               {limit && limitSeen !== limitMark && (
                 <ComposerNote tone={limit.level === "out" ? "error" : "warning"} onDismiss={() => setLimitSeen(limitMark)}>
                   <span className="font-medium">{limit.title}.</span> {limit.detail}{" "}

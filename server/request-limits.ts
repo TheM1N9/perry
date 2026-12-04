@@ -10,19 +10,74 @@ const budgets = {
   // Other synced computers: a long-poll each, files, and room for a few at once.
   sync: { active: 0, window: 0, count: 0, concurrent: 12, perMinute: 6000, rejectedAt: 0 },
 };
+type Kind = keyof typeof budgets;
 
-/** Hold admission until the entire handler finishes, not just until its body is buffered. */
-export function requestSlot(kind: keyof typeof budgets): (() => void) | null {
+/**
+ * Calls past `concurrent` wait their turn, in order, instead of being refused: ten phones refetching four queries
+ * after one change are forty calls at once, each answered in a millisecond or two (most from server/query-share.ts).
+ * Only a line longer than WAITING, or a wait longer than WAIT_MS, is refused, and that is what a client is told to
+ * retry later. The line is a fixed-size array, cleared as calls finish or go away.
+ */
+const WAITING = 512;
+const WAIT_MS = 15_000;
+const lines: Record<Kind, Array<() => void>> = { mcp: [], call: [], upload: [], sync: [] };
+
+/** Let go of a slot; `shared` gives back its place in the minute's budget, for a call answered without running anything. */
+export type Release = (outcome?: { shared?: boolean }) => void;
+
+function opened(kind: Kind): Release {
+  const state = budgets[kind];
+  state.active++; state.count++;
+  const window = state.window;
+  let released = false;
+  return (outcome) => {
+    if (released) return;
+    released = true;
+    state.active--;
+    if (outcome?.shared && state.window === window && state.count > 0) state.count--;
+    lines[kind].shift()?.();
+  };
+}
+
+function minuteSpent(kind: Kind): boolean {
   const state = budgets[kind];
   const now = Date.now();
   if (now < state.window || now - state.window >= 60_000) { state.window = now; state.count = 0; }
-  if (state.active >= state.concurrent || state.count >= state.perMinute) return null;
-  state.active++; state.count++;
-  let released = false;
-  return () => { if (!released) { released = true; state.active--; } };
+  return state.count >= state.perMinute;
 }
 
-export function busyResponse(kind: keyof typeof budgets = "call") {
+/** Hold admission until the entire handler finishes, not just until its body is buffered. */
+export function requestSlot(kind: Kind): Release | null {
+  const state = budgets[kind];
+  if (minuteSpent(kind) || state.active >= state.concurrent || lines[kind].length) return null;
+  return opened(kind);
+}
+
+/** requestSlot, waiting in line for a place when every one is taken; null when the line is full or the wait too long. */
+export async function requestSlotInLine(kind: Kind, signal?: AbortSignal): Promise<Release | null> {
+  const now = requestSlot(kind);
+  if (now || minuteSpent(kind) || lines[kind].length >= WAITING || signal?.aborted) return now;
+  return await new Promise<Release | null>((resolve) => {
+    const line = lines[kind];
+    const leave = (granted: Release | null) => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", gone);
+      const at = line.indexOf(turn);
+      if (at >= 0) line.splice(at, 1);
+      resolve(granted);
+    };
+    const turn = () => {
+      if (minuteSpent(kind)) { leave(null); lines[kind].shift()?.(); return; }
+      leave(opened(kind));
+    };
+    const gone = () => leave(null);
+    const timer = setTimeout(gone, WAIT_MS);
+    signal?.addEventListener("abort", gone, { once: true });
+    line.push(turn);
+  });
+}
+
+export function busyResponse(kind: Kind = "call") {
   const state = budgets[kind];
   const rateLimited = state.count >= state.perMinute;
   const retryAfter = rateLimited ? Math.max(1, Math.ceil((state.window + 60_000 - Date.now()) / 1000)) : 1;
