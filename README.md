@@ -104,6 +104,11 @@ Supported engine names are `codex`, `claude`, `grok` and `antigravity`. Setup st
 
 Run `perry pet` to enable the desktop companion. Meetings and voice settings live under **Settings → Desktop pet**. See the [setup guide](INSTALL.md) for supported platforms and remote pet pairing.
 
+## Phone and desktop apps
+
+- **Perry on your phone.** The app in `mobile/` (iPhone and Android) pairs with Perry from **Settings → Devices**: chats, voice notes, what needs you and notifications. See [mobile/README.md](mobile/README.md).
+- **The desktop app.** `perry desktop` opens the dashboard in its own window, with a tray, notifications for what needs you, and the pet as a mode of it. On another computer it pairs by code. Installers for macOS, Windows and Linux are built in CI and are not signed: [docs/desktop-install.md](docs/desktop-install.md) says how to get past Gatekeeper and SmartScreen.
+
 ## What's new
 
 Recent changes on `main` include:
@@ -132,6 +137,7 @@ See [merged pull requests](https://github.com/TheM1N9/perry/pulls?q=is%3Apr+is%3
 | `perry update` | Update and restart Perry through the supported updater. |
 | `perry pet` | Start the desktop pet. |
 | `perry pet off` | Turn the pet off. |
+| `perry desktop` | Open the desktop app: the dashboard in its own window, with a tray. |
 | `perry stop` / `perry start` | Stop or start Perry. |
 
 The dashboard and pet show available updates. Perry can also update around 4 AM in your timezone when idle; control automatic updates in **Settings → General**.
