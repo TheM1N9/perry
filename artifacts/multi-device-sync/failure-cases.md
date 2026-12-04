@@ -79,7 +79,10 @@ homes and exercises each case marked **[replayed]**.
 18. **This computer's runner after the join.** Its runner row was in the replaced
     data, so it is connected again with a new token at once (runner.json). The
     runner exits when its connection changes and connects again when `perry run`
-    starts it (the replay starts it again). **[replayed]**
+    starts it (the replay starts it again). **[replayed]** A runner checks in well
+    before it finishes starting; one still starting when its token is replaced
+    stops on the rejected token instead, so the replay pairs only once both
+    runners have finished starting.
 
 ## Versions and clocks
 

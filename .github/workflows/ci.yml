@@ -4,6 +4,9 @@
 # The replays (scripts/ci-replays.ts holds the list) run after the build in each check job. Windows has the most
 # of them and the slowest machine, so a second Windows job builds on its own and runs the other half; the split
 # accounts for the check job's setup and the second job's browser replay (--start).
+#
+# A job GitHub cancels because it had no runner to give it (macOS arm64, at busy times) is re-run by
+# rerun-unstarted.yml once CI finishes; a job that ran and failed is not.
 name: CI
 
 on:
