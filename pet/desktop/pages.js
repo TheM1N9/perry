@@ -23,12 +23,12 @@ const origin = (url) => { try { return new URL(url).origin; } catch { return nul
 const blank = (url) => !url || url === "about:blank";
 
 /** `name` in `folder`, numbered as browsers do when one of that name is already there. */
-export function freePath(folder, name) {
+export function freePath(folder, name, taken = new Set()) {
   const safe = name.replace(/[/\\]/g, "_").replace(/^\.+/, "") || "download";
   const ext = extname(safe);
   const stem = ext ? safe.slice(0, -ext.length) : safe;
   let path = join(folder, safe);
-  for (let n = 1; existsSync(path); n++) path = join(folder, `${stem} (${n})${ext}`);
+  for (let n = 1; existsSync(path) || taken.has(path); n++) path = join(folder, `${stem} (${n})${ext}`);
   return path;
 }
 
@@ -36,6 +36,8 @@ export function freePath(folder, name) {
 export function dashboardPages({ base, icon, onError }) {
   /** The windows the dashboard opened, still open. */
   const children = new Set();
+  /** Where downloads still in progress are being saved, so two of the same name never share one. */
+  const saving = new Set();
   const notes = new Set();
   let watched = null;
   let disposed = false;
@@ -84,10 +86,12 @@ export function dashboardPages({ base, icon, onError }) {
       // Left to the save dialog Electron shows when no path is set.
       return onError("Could not make the Downloads folder", error);
     }
-    const path = freePath(folder, item.getFilename());
+    const path = freePath(folder, item.getFilename(), saving);
+    saving.add(path);
     item.setSavePath(path);
     const owner = BrowserWindow.fromWebContents(contents);
     item.once("done", (_done, state) => {
+      saving.delete(path);
       // A window of its own that only fetched the file has nothing left to show.
       if (owner && !owner.isDestroyed() && children.has(owner) && blank(owner.webContents.getURL())) owner.close();
       const name = item.getFilename();
@@ -118,6 +122,7 @@ export function dashboardPages({ base, icon, onError }) {
       watched = null;
       for (const child of [...children]) if (!child.isDestroyed()) child.destroy();
       children.clear();
+      saving.clear();
       for (const notification of notes) notification.close();
       notes.clear();
     },
