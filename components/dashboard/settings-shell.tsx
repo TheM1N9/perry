@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Fragment, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { ActivityIcon, BellIcon, BlocksIcon, BrainIcon, ChartNoAxesCombinedIcon, CpuIcon, GlobeIcon, KeyRoundIcon, LockKeyholeIcon, MessageCircleIcon, MonitorIcon, PawPrintIcon, SendIcon, Settings2Icon, ShieldCheckIcon, SmartphoneIcon, UsersIcon } from "lucide-react";
+import { ActivityIcon, BellIcon, BlocksIcon, BrainIcon, ChartNoAxesCombinedIcon, CpuIcon, GlobeIcon, KeyRoundIcon, LockKeyholeIcon, MessageCircleIcon, MessagesSquareIcon, MonitorIcon, PawPrintIcon, SendIcon, Settings2Icon, ShieldCheckIcon, SmartphoneIcon, UsersIcon } from "lucide-react";
 import { SETTINGS_GROUPS, SETTINGS_SECTIONS, type SettingsSection } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -11,7 +11,7 @@ import { Page, PageInPage } from "./common";
 
 const SECTION_ICONS = {
   general: Settings2Icon, engines: CpuIcon, usage: ChartNoAxesCombinedIcon, computers: MonitorIcon, devices: SmartphoneIcon,
-  access: ShieldCheckIcon, notifications: BellIcon, telegram: SendIcon, whatsapp: MessageCircleIcon,
+  access: ShieldCheckIcon, chats: MessagesSquareIcon, notifications: BellIcon, telegram: SendIcon, whatsapp: MessageCircleIcon,
   "desktop-pet": PawPrintIcon, people: UsersIcon, logins: KeyRoundIcon, security: LockKeyholeIcon,
   internet: GlobeIcon, activity: ActivityIcon,
 } satisfies Record<SettingsSection, typeof Settings2Icon>;

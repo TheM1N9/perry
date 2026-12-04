@@ -14,6 +14,10 @@ if (location.protocol === "file:") {
     retry: () => ipcRenderer.invoke("desktop:retry"),
     pairAgain: () => ipcRenderer.invoke("desktop:pair-again"),
     pair: (address, code) => ipcRenderer.invoke("desktop:pair", String(address), String(code)),
+    setUp: () => ipcRenderer.invoke("desktop:setup"),
+    cancelSetup: () => ipcRenderer.invoke("desktop:setup-cancel"),
+    leaveSetup: () => ipcRenderer.invoke("desktop:setup-back"),
+    copy: (text) => ipcRenderer.invoke("desktop:copy", String(text)),
   });
 }
 

@@ -6,8 +6,9 @@ import { useTheme } from "next-themes";
 import {
   BlocksIcon, BrainIcon, CheckCircle2Icon, GaugeIcon, LayoutDashboardIcon, LibraryIcon, LockIcon, HeadphonesIcon, FilePenLineIcon,
   LifeBuoyIcon, MoreHorizontalIcon, PencilIcon, PinIcon, PinOffIcon, PowerIcon, PowerOffIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunMoonIcon, Trash2Icon,
+  RotateCcwIcon, TimerOffIcon, TimerIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type FocusEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent } from "react";
 import { useAction, useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { ChatSummary } from "@/convex/dashboard";
@@ -46,6 +47,7 @@ import { PlatypusArt } from "./platypus-art";
 import { MoveToProject, NewProjectDialog, ProjectFolders } from "./projects";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { deletesIn, deletesInShort, SettledChats, settlesByItself, useSettle, whyNotSettle } from "./settle";
 
 /** How many chats show before "Show all", so a long history stays scannable. */
 const CHAT_PAGE = 25;
@@ -54,7 +56,7 @@ export function AppSidebar() {
   const { dashboardKey } = useSession();
   const pathname = usePathname()!;
   const palette = usePalette();
-  const { setOpenMobile } = useSidebar();
+  const { setOpenMobile, isMobile } = useSidebar();
   const { label } = useShortcuts();
   const status = useQuery(api.dashboard.getStatus, { key: dashboardKey });
   const assistant = status?.assistantName ?? "Perry";
@@ -65,12 +67,13 @@ export function AppSidebar() {
   useEffect(() => setOpenMobile(false), [pathname, setOpenMobile]);
 
   return (
-    <Sidebar collapsible="icon" variant="sidebar" peek={peek.open} {...peek.handlers}>
+    <Sidebar collapsible="icon" variant="sidebar" peek={peek.open} {...peek.handlers} {...(isMobile ? {} : { onClick: blurClickedLink })}>
       {/* In the desktop app on macOS, the traffic lights' row (app/globals.css). */}
       <SidebarHeader className="pb-0" data-desktop-bar="sidebar">
         <SidebarMenu>
           <SidebarMenuItem className="flex items-center gap-2 group-data-[collapsible=icon]:flex-col">
-            <SidebarMenuButton size="lg" render={<Link href="/chat" />} tooltip={assistant} className="min-w-0 flex-1 gap-2.5 group-data-[collapsible=icon]:flex-none">
+            {/* Peeking open over the Board, each row stays where its icon was in the rail: the name's row is the mark's height, and Search keeps a row of its own. */}
+            <SidebarMenuButton size="lg" render={<Link href="/chat" />} tooltip={assistant} className="min-w-0 flex-1 gap-2.5 group-data-[collapsible=icon]:flex-none group-data-peek:h-8 group-data-peek:p-0">
               <PerryMark className="size-8" />
               <span className="truncate text-md font-semibold tracking-[-0.01em]" translate="no">{assistant}</span>
             </SidebarMenuButton>
@@ -82,8 +85,8 @@ export function AppSidebar() {
           <SidebarGroupContent>
             <SidebarMenu className="gap-0.5">
               {/* New chat and Search share a row: New chat the most of it, Search an icon beside it; stacked when the sidebar is icons. */}
-              <SidebarMenuItem className="flex items-center gap-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-0.5" data-new-chat-row>
-                <div className="relative min-w-0 flex-1 group-data-[collapsible=icon]:flex-none">
+              <SidebarMenuItem className="flex items-center gap-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-0.5 group-data-peek:flex-col group-data-peek:items-stretch group-data-peek:gap-0.5" data-new-chat-row>
+                <div className="relative min-w-0 flex-1 group-data-[collapsible=icon]:flex-none group-data-peek:flex-none">
                   <SidebarMenuButton render={<Link href="/chat" />} isActive={pathname === "/chat"} tooltip="New chat">
                     <SquarePenIcon />
                     <span>New chat</span>
@@ -93,8 +96,9 @@ export function AppSidebar() {
                   </SidebarMenuBadge>
                 </div>
                 <Tooltip>
-                  <TooltipTrigger render={<SidebarMenuButton onClick={palette.open} aria-label="Search" aria-keyshortcuts="Control+K Meta+K" className="w-11 shrink-0 justify-center" />}>
+                  <TooltipTrigger render={<SidebarMenuButton onClick={palette.open} aria-label="Search" aria-keyshortcuts="Control+K Meta+K" className="w-11 shrink-0 justify-center group-data-peek:w-full group-data-peek:justify-start" />}>
                     <SearchIcon />
+                    <span aria-hidden className="hidden group-data-peek:inline">Search</span>
                   </TooltipTrigger>
                   <TooltipContent side="right">Search · {label("palette")}</TooltipContent>
                 </Tooltip>
@@ -148,6 +152,18 @@ export function AppSidebar() {
 }
 
 /**
+ * A link clicked with a pointer lets go of focus. Otherwise it keeps it, and whatever later hands focus back to it
+ * draws the keyboard's ring there: closing the ⌘K palette or a dialog opened from a shortcut returns focus to it
+ * after a key press, so the page's icon in the rail wore a ring nobody asked for. Tab still carries on from the
+ * link (the browser keeps its place), and Enter on it keeps focus there.
+ */
+function blurClickedLink(event: MouseEvent<HTMLElement>) {
+  if (event.detail === 0) return;
+  const link = (event.target as Element).closest("a");
+  if (link instanceof HTMLElement) link.blur();
+}
+
+/**
  * On the Board the sidebar folds to its icons, so the board's own columns have the room; it unfolds over the
  * page while the pointer or focus is on it, and the toggle (or ⌘B) still opens it for good. Leaving the Board
  * puts it back as it was.
@@ -176,7 +192,8 @@ function useBoardRail(onBoard: boolean) {
       // A short wait, so a pointer passing on its way to the board does not open it.
       onPointerEnter: () => show(true, 150),
       onPointerLeave: () => show(false, 120),
-      onFocus: () => show(true, 0),
+      // The keyboard's focus only: a press focuses the icon too, and opening then would move it from under the pointer.
+      onFocus: (event: FocusEvent) => { if ((event.target as Element).matches(":focus-visible")) show(true, 0); },
       onBlur: (event: FocusEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) show(false, 0); },
     } : {},
   };
@@ -194,8 +211,11 @@ function ChatGroups() {
   const row = (chat: ChatSummary) => (
     <ChatRow key={chat.id} chat={chat} onRename={() => setRenaming(chat)} onDelete={() => setRemoving(chat)} onNewProject={() => setCreating({ chat: chat.id })} />
   );
+  // Settled chats fold into their own section, out of the folders and the list (settle.tsx).
+  const open = useMemo(() => all?.filter((chat) => chat.settledAt === undefined), [all]);
+  const settled = useMemo(() => all?.filter((chat) => chat.settledAt !== undefined) ?? [], [all]);
   // A project's chats are in its folder, not in the list.
-  const chats = useMemo(() => all?.filter((chat) => !chat.projectId), [all]);
+  const chats = useMemo(() => open?.filter((chat) => !chat.projectId), [open]);
 
   // One plain list, newest first, with the pinned ones on top; a pin marks them, not a heading.
   const { pinned, shown } = useMemo(() => {
@@ -214,11 +234,11 @@ function ChatGroups() {
   }
   return (
     <>
-      <ProjectFolders chats={all} row={row} onNewProject={() => setCreating({})} />
+      <ProjectFolders chats={open} row={row} onNewProject={() => setCreating({})} />
       {/* Headed like Projects above, so the chats outside a project don't read as part of the last one. */}
       <SidebarGroup className="group-data-[collapsible=icon]:hidden">
         <SidebarGroupLabel>Chats</SidebarGroupLabel>
-        {!chats.length && <p className="px-2 py-1 text-sm text-muted-foreground">No chats yet.</p>}
+        {!chats.length && <p className="px-2 py-1 text-sm text-muted-foreground">{settled.length ? "All settled. Start a new chat, or open one from Settled below." : "No chats yet."}</p>}
         {pinned.length > 0 && <SidebarMenu aria-label="Pinned">{pinned.map(row)}</SidebarMenu>}
         {chats.length > 0 && <SidebarMenu aria-label="Chats">{shown.map(row)}</SidebarMenu>}
       </SidebarGroup>
@@ -229,6 +249,7 @@ function ChatGroups() {
           </Button>
         </div>
       )}
+      <SettledChats chats={settled} row={row} />
       <RenameDialog chat={renaming} onClose={() => setRenaming(null)} />
       <DeleteDialog chat={removing} onClose={() => setRemoving(null)} />
       <NewProjectDialog open={creating !== null} chat={creating?.chat} onClose={() => setCreating(null)} />
@@ -255,7 +276,10 @@ function ChatRow({ chat, onRename, onDelete, onNewProject }: { chat: ChatSummary
   const pin = () => void setPinned({ key: dashboardKey, id: chat.id, pinned: !chat.pinned })
     .catch((cause) => toast.error(`Couldn't ${chat.pinned ? "unpin" : "pin"} it: ${errorText(cause)}`));
 
-  const said = statusLabel(chat.status, chat.unseen && !active);
+  const { settle, unsettle, keepOpen } = useSettle();
+  const settled = chat.settledAt !== undefined;
+  const cannotSettle = settled ? null : whyNotSettle(chat);
+  const said = statusLabel(chat.status, chat.unseen && !active) || (chat.deletesAt !== undefined ? deletesIn(chat.deletesAt) : "");
   const row = (
     <SidebarMenuButton render={<Link href={`/chat/${chat.id}`} onPointerEnter={warm} onPointerLeave={cancel} onFocus={warm} onBlur={cancel} />} isActive={active}
       className={cn(chat.unseen && !active && "font-semibold")}
@@ -265,6 +289,7 @@ function ChatRow({ chat, onRename, onDelete, onNewProject }: { chat: ChatSummary
       <span className={cn("min-w-0 flex-1 truncate", chat.naming && "shimmer motion-reduce:shimmer-none")} aria-busy={chat.naming || undefined}>{chat.title}</span>
       {/* Beside the menu, including while the row is hovered; the title truncates first. */}
       <StatusIndicator status={chat.status} unseen={chat.unseen && !active} since={chat.workingSince} tip={false} />
+      {chat.deletesAt !== undefined && <span className="shrink-0 text-xs text-muted-foreground tabular-nums" aria-label={deletesIn(chat.deletesAt)}>{deletesInShort(chat.deletesAt)}</span>}
     </SidebarMenuButton>
   );
 
@@ -283,6 +308,12 @@ function ChatRow({ chat, onRename, onDelete, onNewProject }: { chat: ChatSummary
         <DropdownMenuContent side="right" align="start" className="w-44">
           <DropdownMenuItem onClick={pin}>{chat.pinned ? <PinOffIcon /> : <PinIcon />}{chat.pinned ? "Unpin" : "Pin"}</DropdownMenuItem>
           <DropdownMenuItem onClick={onRename}><PencilIcon />Rename</DropdownMenuItem>
+          {settled
+            ? <DropdownMenuItem onClick={() => void unsettle(chat)}><RotateCcwIcon />Unsettle</DropdownMenuItem>
+            : <DropdownMenuItem disabled={Boolean(cannotSettle)} title={cannotSettle ?? undefined} onClick={() => void settle(chat)}><CheckCircle2Icon />Settle</DropdownMenuItem>}
+          {settlesByItself(chat) && !settled && (
+            <DropdownMenuItem onClick={() => keepOpen(chat)}>{chat.autoSettleOff ? <TimerIcon /> : <TimerOffIcon />}{chat.autoSettleOff ? "Allow auto-settle" : "Don't auto-settle"}</DropdownMenuItem>
+          )}
           {/* A Telegram or WhatsApp chat goes on as long as the app is paired; its messages are already on the phone. */}
           {chat.channel === "web" && <>
             <MoveToProject chat={chat} onNewProject={onNewProject} />

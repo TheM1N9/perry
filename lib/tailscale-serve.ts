@@ -30,7 +30,8 @@ type ServeConfig = {
 /** Where it worked, or why not: `problem` for the owner, `fix` what to do about it, `detail` what Tailscale said. */
 export type RemoteResult =
   | { ok: true; url: string; already: boolean; ours: boolean }
-  | { ok: false; problem: string; fix?: string; detail?: string };
+  /** `command`: what only the owner can run (it needs their password), for the dashboard to offer to copy. */
+  | { ok: false; problem: string; fix?: string; detail?: string; command?: string };
 
 /** What taking it away did. */
 export type RemoteOff = { ok: boolean; message: string; fix?: string; detail?: string };
@@ -162,7 +163,8 @@ export async function remoteOn({ port, host }: { port: number; host: string }): 
       ok: false,
       problem: set.timedOut ? "Tailscale is waiting for you to allow this." : "Tailscale would not set up the address.",
       fix: set.timedOut ? "Follow what Tailscale says below, then try again."
-        : denied ? "Tailscale lets only an allowed user do this. In a terminal, once: sudo tailscale set --operator=$USER" : undefined,
+        : denied ? "On Linux, Tailscale lets only an allowed account change this. Allowing yours takes your password once, so Perry can't do it for you: copy the command, paste it into Terminal and enter your password, then choose “I've done it”." : undefined,
+      ...(denied && !set.timedOut ? { command: "sudo tailscale set --operator=$USER" } : {}),
       detail: set.output,
     };
   }

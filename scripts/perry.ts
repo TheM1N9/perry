@@ -40,7 +40,7 @@ import { z } from "zod";
 import { standing, type UpdateRequest, type UpdateResult } from "../convex/lib/checkout";
 import { listensOnNetwork, networkAccessHint, reachableAddresses } from "../convex/lib/devices";
 import { supervisorCode } from "../lib/supervisor-code";
-import { HOME, PATHS, readRunnerConfig, writeRunnerConfig } from "../runner/home";
+import { HOME, PATHS, readRunnerConfig, runtimeBins, writeRunnerConfig } from "../runner/home";
 import { bold, dim, done, green, red, run, spinner, tail, yellow } from "./lib";
 
 export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -760,17 +760,21 @@ async function petAfterUpdate(from: string, note: (line: string) => void, stoppe
 // --- The launcher on PATH ----------------------------------------------------
 
 /** Put `perry` on PATH: a launcher in ~/.perry/bin that runs this checkout's CLI from anywhere. */
-function link(): boolean {
+/** `quiet`: for the desktop app's setup, whose owner never opens a terminal. */
+function link({ quiet = false } = {}): boolean {
   mkdirSync(BIN_DIR, { recursive: true });
   const script = join(REPO, "scripts", "perry.ts");
-  // A Node the installer put in ~/.perry/node (the owner's was missing or too old) comes first for Perry alone.
-  const ownNode = join(HOME, "node", "bin");
+  // A Node the installer put in ~/.perry/node (the owner's was missing or too old), and the tools the desktop app's
+  // setup keeps in ~/.perry/runtime (Node, Bun, pnpm: pet/desktop/runtime.js), come first for Perry alone: the app is
+  // started with a bare PATH, and whatever this runs (the service, its runner, an engine's install) inherits it.
+  const own = [join(HOME, "node", "bin"), ...runtimeBins()].filter((dir) => existsSync(dir));
   const sh = `#!/bin/sh\n# Perry's command. Written by \`perry setup\`; runs ${REPO}.\n` +
-    (existsSync(ownNode) ? `PATH="${ownNode}:$PATH"; export PATH\n` : "") +
+    (own.length ? `PATH="${own.join(":")}:$PATH"; export PATH\n` : "") +
     `exec "${process.execPath}" --cwd "${REPO}" "${script}" "$@"\n`;
   writeFileSync(join(BIN_DIR, "perry"), sh, { mode: 0o755 });
   if (process.platform === "win32") {
-    const cmd = `@echo off\r\nrem Perry's command. Written by perry setup; runs ${REPO}.\r\n"${process.execPath}" --cwd "${REPO}" "${script}" %*\r\n`;
+    const path = own.length ? `set "PATH=${own.join(";")};%PATH%"\r\n` : "";
+    const cmd = `@echo off\r\nrem Perry's command. Written by perry setup; runs ${REPO}.\r\n${path}"${process.execPath}" --cwd "${REPO}" "${script}" %*\r\n`;
     writeFileSync(join(BIN_DIR, "perry.cmd"), cmd);
   }
   if (process.env.PERRY_NO_PATH === "1") return true;
@@ -805,7 +809,7 @@ function link(): boolean {
       if (!current.includes(BIN_DIR)) appendFileSync(file, `${current && !current.endsWith("\n") ? "\n" : ""}${line}\n`);
     }
   }
-  say(dim(`  Open a new terminal to use the ${bold("perry")} command anywhere.`));
+  if (!quiet) say(dim(`  Open a new terminal to use the ${bold("perry")} command anywhere.`));
   return true;
 }
 
@@ -1100,20 +1104,23 @@ async function pairTelegram() {
 
 /** `args` go on to setup.ts: `--engine <kind>` names the default engine, `--lan` or `--no-lan` where the dashboard listens, without asking. */
 async function setup(args: string[]) {
+  // The desktop app setting Perry up (pet/desktop/setup.js): it is the pet, and it opens the dashboard itself.
+  const fromApp = args.includes("--from-app");
   const configured = exec(bunScript("setup.ts", ["--from-perry", ...args]));
   if (configured.code !== 0) process.exit(configured.code);
 
   if (!(await build({ showProgress: true }))) process.exit(1);
   const { endServiceProcess } = await import("./service");
   if (process.platform === "win32") endServiceProcess();
-  if (!(await start())) process.exit(1);
+  if (!(await start({ pet: !fromApp }))) process.exit(1);
   await pairTelegram();
 
   // An install that kept its data on Convex brings it over with an older Perry first (INSTALL.md).
   if (readEnvFile().CONVEX_DEPLOYMENT) say(yellow(`  This install still names a Convex deployment. To bring its data over, see "Coming from a Convex install" in INSTALL.md.`));
 
   // An engine not signed in was said by setup.ts, where it was checked.
-  link();
+  link({ quiet: fromApp });
+  if (fromApp) return;
   await open();
   say(dim(`  perry status | logs | stop | start | open | update | doctor\n`));
 }

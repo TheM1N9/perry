@@ -1,13 +1,17 @@
 import { Stack, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, TextInput, View } from "react-native";
-import { useConvex } from "@/client/react";
+import { useConvex, useQuery } from "@/client/react";
+import { api } from "@/convex/_generated/api";
+import { isRunnable } from "@/convex/lib/engines";
 import { readCachedChats, writeCachedChats, type CachedChat } from "~/chats/cache";
 import type { ChatListItem } from "~/chats/contract";
 import { chatLabel, when } from "~/chats/labels";
 import { outboxFor, useOutbox } from "~/chats/outbox";
 import { useChatPages } from "~/chats/pages";
+import { settledCountName, Swipeable, UndoBar, useLiveMaybe, useSettleChat } from "~/chats/settle";
 import { ChatStateLabel, chatState, stateWords, useClock } from "~/chats/status";
+import { whyNotSettle } from "@/lib/settled";
 import { usePerry } from "~/perry/provider";
 import { font, radius, size, space, TARGET, useColors } from "~/theme";
 import { Button, ConnectionBanner, Empty, Loading, Notice, Text } from "~/ui";
@@ -16,6 +20,19 @@ export { ScreenError as ErrorBoundary } from "~/ui";
 
 /** Typing pauses this long before the list is searched. */
 const SEARCH_DELAY_MS = 300;
+
+/**
+ * While no engine can answer (none installed and signed in on a connected computer), said before a message goes
+ * nowhere, as the dashboard says it above its composer. A phone doesn't install or sign in to engines (C3), so it
+ * says where that is done: the Perry app on the computer, whose Settings → Engines does it with buttons.
+ */
+function NoEngineNotice({ serverKey }: { serverKey: string }) {
+  const computers = useQuery(api.engines.list, { key: serverKey });
+  if (!computers) return null;
+  const ready = computers.some((computer) => computer.online && computer.engines.some((engine) => isRunnable(engine.kind) && engine.installed && engine.signedIn && engine.update?.need !== "required"));
+  if (ready) return null;
+  return <Notice message="Perry can't answer yet: no engine is installed and signed in on your computer. Open Perry on that computer and choose Settings → Engines to install and sign in to one." />;
+}
 
 export default function Chats() {
   const { session, connection } = usePerry();
@@ -28,7 +45,10 @@ export default function Chats() {
     const timer = setTimeout(() => setSearch(typed.trim()), SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
   }, [typed]);
-  const { chats, loadingFirst, loadingMore, done, error, loadMore } = useChatPages(key, search);
+  // Settled chats fold into their own screen; a search looks through them too (settle.tsx).
+  const { chats, loadingFirst, loadingMore, done, error, loadMore, settledKnown } = useChatPages(key, search, search ? undefined : false);
+  const settledCount = useLiveMaybe<number>(settledCountName, settledKnown ? { key } : null);
+  const { settle, unsettle, undo, dismiss } = useSettleChat(key);
   // Messages that did not get to Perry, the app closed mid-send among them (E50): their chats say so.
   const outbox = outboxFor(session!.server, useConvex());
   const outgoing = useOutbox(outbox);
@@ -76,6 +96,7 @@ export default function Chats() {
         ListHeaderComponent={
           <View style={{ gap: space[3], paddingBottom: space[2] }}>
             <ConnectionBanner />
+            {offline ? undefined : <NoEngineNotice serverKey={key} />}
             <TextInput value={typed} onChangeText={setTyped} placeholder="Search chats" placeholderTextColor={colors.mutedForeground}
               accessibilityLabel="Search chats" autoCorrect={false} clearButtonMode="while-editing" returnKeyType="search" editable={!showCached}
               style={[styles.search, font("regular"), { color: colors.foreground, backgroundColor: colors.secondary }]} />
@@ -94,11 +115,26 @@ export default function Chats() {
         ListEmptyComponent={loadingFirst && !showCached ? <Loading label={search ? "Searching" : "Loading chats"} />
           : error ? undefined
           : search ? <Empty title="Nothing found" message={`No chat has “${search}” in its title or messages.`} />
+          : settledCount.value ? <Empty title="All settled" message="Start a new chat with New, or bring one back from Settled below." />
           : <Empty title="No chats yet" message="Start one with New. Your chats with Perry on any device show up here." />}
         ListFooterComponent={loadingMore ? <ActivityIndicator style={{ padding: space[4] }} color={colors.primary} accessibilityLabel="Loading more chats" />
+          : done && !showCached && !search && settledCount.value ? (
+            <Pressable testID="settled-row" accessibilityRole="button" accessibilityLabel={`Settled, ${settledCount.value} ${settledCount.value === 1 ? "chat" : "chats"}`} onPress={() => router.push("/settled")}
+              style={({ pressed }) => [styles.row, styles.rowTop, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1, marginBottom: space[8] }]}>
+              <Text variant="muted" style={{ flex: 1 }}>Settled</Text>
+              <Text variant="muted" style={{ fontVariant: ["tabular-nums"] }}>{settledCount.value}</Text>
+              <Text variant="muted" importantForAccessibility="no">›</Text>
+            </Pressable>
+          )
           : chats.length > 0 && done && !showCached ? <View style={{ height: space[8] }} /> : undefined}
-        renderItem={({ item }) => <ChatRow chat={item} now={now} unsent={unsent.has(item.id)} readOnly={Boolean(showCached)} onPress={() => router.push(`/chat/${item.id}`)} />}
+        renderItem={({ item }) => {
+          const row = <ChatRow chat={item} now={now} unsent={unsent.has(item.id)} readOnly={Boolean(showCached)} onPress={() => router.push(`/chat/${item.id}`)} />;
+          if (showCached || !settledKnown || !("status" in item)) return row;
+          const settled = item.settledAt !== undefined;
+          return <Swipeable label={settled ? "Unsettle" : "Settle"} disabled={!settled && Boolean(whyNotSettle(item))} onSwipe={() => void (settled ? unsettle(item) : settle(item))}>{row}</Swipeable>;
+        }}
       />
+      <UndoBar undo={undo} onUndo={() => undo && void unsettle(undo, true)} onDismiss={dismiss} />
     </View>
   );
 }
