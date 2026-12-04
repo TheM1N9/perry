@@ -303,7 +303,7 @@ export function createDesktop(host) {
     });
     notification.on("click", () => open(alert.route));
     if (alert.approve) notification.on("action", (details, index) => { if ((details?.actionIndex ?? index) === 0) void approveFrom(alert); });
-    if (reply) notification.on("reply", (details, text) => void replyFrom(alert, details?.reply ?? text));
+    if (reply) notification.on("reply", (details, text) => void replyFrom(alert, details?.reply ?? text, notification));
     notification.on("failed", () => reportError("A notification could not be shown"));
     notifications.set(alert.id, notification);
     while (notifications.size > NOTIFICATIONS_KEPT) dismiss(notifications.keys().next().value);
@@ -332,14 +332,15 @@ export function createDesktop(host) {
   }
 
   /** A reply typed into the notification, sent to its chat once: the same request id however often it arrives. */
-  async function replyFrom(alert, text) {
+  async function replyFrom(alert, text, shown) {
     const words = String(text ?? "").trim();
     if (!words || acting.has(alert.id) || connection.mode === "unpaired") return;
     acting.add(alert.id);
     const mine = life;
     try {
       await call(fetch, connection, "dashboard:sendChat", { id: alert.reply, text: words, requestId: `desktop-notification:${alert.id}:${alert.at ?? 0}`.slice(0, 128) });
-      if (mine === life) dismiss(alert.id);
+      // Only the notification replied to: a newer one under the same id (another reply meanwhile) stays.
+      if (mine === life && notifications.get(alert.id) === shown) dismiss(alert.id);
     } catch {
       if (mine === life) notify({ id: alert.id, title: "Couldn't send your reply", body: "Open the chat to send it there.", route: alert.route, group: alert.group });
     } finally {

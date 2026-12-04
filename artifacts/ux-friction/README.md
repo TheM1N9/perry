@@ -34,11 +34,15 @@ screenshots.
 The ones `friction-log.md` shows are in `shots/`, made small:
 
 ```bash
-python3 -c "from PIL import Image; import sys
-for p in sys.argv[1:]:
-    i = Image.open(p).convert('RGB'); i.thumbnail((960, 960))
-    i.save('artifacts/ux-friction/shots/' + p.rsplit('/', 1)[-1][:-4] + '.webp', quality=70, method=6)" /tmp/ux-walk/new-*.png
+small() { python3 -c "from PIL import Image; import sys
+i = Image.open(sys.argv[1]).convert('RGB'); i.thumbnail((960, 960))
+i.save('artifacts/ux-friction/shots/' + sys.argv[2] + '.webp', quality=70, method=6)" "$1" "$2"; }
+for p in /tmp/ux-walk/new-*.png /tmp/ux-walk/daily-*.png; do n=${p##*/}; small "$p" "${n%.png}"; done
+# The phone's, from wherever ../apps-integration/run.ts wrote them, with "phone-" in front:
+for n in 1-paired-by-code 6-needs-you; do small "/tmp/apps-int/$n.png" "phone-$n"; done
 ```
+
+The log shows only some of them; delete the rest from `shots/`.
 
 ## How it could fail
 
@@ -53,8 +57,10 @@ Written before the walk.
 4. The fake engine never answers: "the first reply" times out at 90 s.
 5. The file input is not in the page: `DOM.querySelector` returns node 0 and
    setting its files throws.
-6. Stopping Perry with `SIGSTOP` matches nothing (its command line changed):
-   the "offline" screenshot shows Perry still answering.
-7. Any step throwing ends the walk: `walk.json` says where, `walk-failure.png`
-   shows it, and the `finally` removes `.env.local`, kills the apps and deletes
-   Perry's home.
+6. Nothing listens on Perry's port when it is stopped with `SIGSTOP` (the
+   server is found by its port with `ss`, not by its command line): the walk
+   stops there. A failed screenshot while it is stopped still continues it
+   (`SIGCONT` in a `finally`).
+7. Any step throwing ends the walk with exit status 1: `walk.json` says where,
+   `walk-failure.png` shows it, and the `finally` removes `.env.local`, kills
+   the apps and deletes Perry's home.

@@ -26,7 +26,7 @@ Fixed here (F) or handed to who owns the file. "Fixed" means fixed in this PR.
 | 3 | First message | Under the first message of a brand-new chat: "Preparing message" and **"Remove from queue"**. Nothing is queued as far as I can tell; "queue" is the first odd word Perry says. ![](shots/new-09-attached-sent.webp) | **B**: `chat/message-delivery.tsx:12`, `chat/queue-remove-button.tsx:37`. Say "Sending…" and only offer removing when something is ahead of it. |
 | 4 | First reply | A "Reply ready" toast lands on the chat I am reading, over my own message. ![](shots/new-05-first-reply.webp) | **C**: `chat-announcer.tsx:77` drops only the action for the open chat; skip the toast too. |
 | 5 | Approval card | The working folder takes three lines of `/tmp/claude-1000/…/workspace`; it pushes the command and the buttons down. "hallpc wants to run a command" names the computer by its host name. ![](shots/new-06-approval.webp) | **B**: `approval-card.tsx:124`. Shorten the middle of the path (full path on hover and copy); with one computer, "Perry wants to run a command on this computer". |
-| 6 | Approvals from a notification | Every approval from an ACP engine that is not a shell command or an edit is filed as a command (`other: assistant__remember`), so the desktop notification can't offer Approve (a command's text is not in it), and the card shows a tool as the command `other: assistant__remember`. | **D**: `runner/engines/acp.ts:1015`. File a tool call as kind `tool` with its title. |
+| 6 | Approvals from a notification | Every approval from an ACP engine that is not a shell command or an edit is filed as a command (`other: assistant__remember`), so the card shows a tool as the command `other: assistant__remember`. (The notification offers Approve only for a message or a contact, whose whole request fits in it; a tool's scope is in its detail, so either way it opens Perry.) | **D**: `runner/engines/acp.ts:1015`. File a tool call as kind `tool` with its title. |
 | 7 | Board | At 1280 px the six columns don't fit: Done, where a new user's results are, is cut off behind a horizontal scroll, and four empty "Nothing here" columns take the screen. "new task" and "pause" are lowercase. A chat that is preparing its turn sits in Queued ("Ready to start · preparing") while the chat says "Working for 3s". Done cards say "grok via hallpc". ![](shots/new-10-board.webp) | **Board agent** (sent to its thread). |
 | 8 | To-dos, Library | Good empty state; the attached file is in the Library at once. | — |
 | 9 | Pairing a phone | Says plainly why a phone can't reach Perry yet and what to turn on, before showing a QR that would not work (E3 holds). ![](shots/new-15-pairing-code.webp) | — |
@@ -56,8 +56,10 @@ Fixed here (F) or handed to who owns the file. "Fixed" means fixed in this PR.
   on a pairing code. Each desktop error screen has one main button and a
   quieter way out, with Perry's own output under a closed "Details".
 - **Pit of success.** Allow once is the main button; "Always allow" is behind
-  "Save a rule for future requests". A command can't be approved blind from a
-  notification: it opens Perry, where the command can be read first.
+  "Save a rule for future requests". Nothing can be approved blind from a
+  notification: only a message or a contact, whose words are the notification's
+  whole text, has Approve there; a command, a tool or a file opens Perry, where
+  it can be read first.
 - **Low floor, high ceiling.** Floor: one button on the welcome page, three
   suggestions under the composer. Ceiling: `/` commands, `$` skills, Ctrl+K,
   Ctrl/⌘+1–6 to each place, projects, access levels and rules.

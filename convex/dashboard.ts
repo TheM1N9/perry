@@ -316,8 +316,11 @@ export const listChats = query({
  * between two pages is neither given twice nor pushes another off the next one.
  */
 export const listChatsPage = query({
-  /** `settled`: only the settled chats (true), or only the rest (false); unset, all of them, as apps from before settling read it. */
-  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()), settled: v.optional(v.boolean()) },
+  /**
+   * `settled`: only the settled chats (true), or only the rest (false); unset, all of them, as apps from before settling read it.
+   * `personal`: only the owner's own chats, without a schedule's, counted before the page is cut (the pet's chat menu).
+   */
+  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()), settled: v.optional(v.boolean()), personal: v.optional(v.boolean()) },
   handler: async (ctx, args): Promise<{ page: Array<ChatSummary & { snippet?: string }>; isDone: boolean; continueCursor: string }> => {
     assertDashboardKey(args.key);
     if (!Number.isInteger(args.numItems) || args.numItems < 1 || args.numItems > 100) throw new ArgumentError("Ask for 1 to 100 chats at a time.");
@@ -327,7 +330,7 @@ export const listChatsPage = query({
       after = [Number(pinnedAt), Number(lastMessageAt), id ?? ""];
       if (!id || !Number.isFinite(after[0]) || !Number.isFinite(after[1])) throw new ArgumentError("This list moved on. Load it again from the start.");
     }
-    let chats = (await listedChats(ctx)).filter((chat) => args.settled === undefined || isSettled(chat) === args.settled).sort((a, b) => byPlace(placeOf(a), placeOf(b)));
+    let chats = (await listedChats(ctx)).filter((chat) => (args.settled === undefined || isSettled(chat) === args.settled) && (!args.personal || !chat.jobId)).sort((a, b) => byPlace(placeOf(a), placeOf(b)));
     const search = args.search?.trim().slice(0, 200) ?? "";
     let snippets = new Map<Id<"conversations">, string>();
     if (search) ({ chats, snippets } = await matching((query) => ctx.runQuery(internal.agentStore.searchThreads, query), chats, search));
@@ -335,6 +338,17 @@ export const listChatsPage = query({
     const shown = rest.slice(0, args.numItems);
     const page = (await chatSummaries(ctx, shown)).map((chat) => snippets.has(chat.id) ? { ...chat, snippet: snippets.get(chat.id) } : chat);
     return { page, isDone: shown.length === rest.length, continueCursor: shown.length ? placeOf(shown[shown.length - 1]).join(":") : args.cursor ?? "" };
+  },
+});
+
+/** One chat as the list shows it (its status above all), for a window that has it open without reading the list. */
+export const chatSummary = query({
+  args: { key: vKey, id: v.string() },
+  handler: async (ctx, args): Promise<ChatSummary | null> => {
+    assertDashboardKey(args.key);
+    const id = ctx.db.normalizeId("conversations", args.id);
+    const chat = id ? await ctx.db.get(id) : null;
+    return chat ? (await chatSummaries(ctx, [chat]))[0] ?? null : null;
   },
 });
 

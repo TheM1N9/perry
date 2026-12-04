@@ -43,21 +43,27 @@ runs), and never touches your display, `~/.perry` or the owner's Perry.
   the window open. Passes when the main process wakes less than half as often,
   with no file poller and no 250 ms or 3 s timer.
 - `coldStart`: spawn to the window visible, and to the dashboard usable (signed
-  in, the sidebar drawn). Median of `UX_STARTS`. Perry is up, so both versions
+  in, the sidebar drawn). Median of `UX_STARTS`. The window's showing is seen
+  from outside the app: `first-window.py` polls the X server every 2 ms for a
+  new viewable window at least the main window's smallest size, so the time
+  does not wait on the harness's own polling. Perry is up, so both versions
   load the dashboard at once and should match: passes when neither time is
   slower by more than a tenth (or 50 ms), and the window opens on the
   skeleton, never blank.
 - `windowState`: bounds set and Ctrl+3 (To-dos) pressed, the app quit and
   started again: the same bounds and page.
 - `notifications`: one approval gives one notification while other chats
-  change; a command's approval has no Approve button (its text isn't in it); a
-  tool's offers one, and pressed twice it approves once and ends on one quiet
-  "Approved"; one finished reply, one notification. Approve is pressed as the
+  change; a command's approval has no Approve button (its text isn't in it);
+  a message's, whose words are the notification's whole text, offers one, with
+  what approving does, and pressed twice it approves once and ends on one
+  quiet "Approved"; one finished reply, one notification. Only a message or a
+  contact whose title fits gets Approve: a tool's, a permission's or a file's
+  scope is in its detail, which a notification can't show. Approve is pressed as the
   daemon's button; a daemon that shows no buttons gets it through the
   notification's own `action` event instead (`approvePressedThrough` says
   which). The fake engine's every
   permission reaches Perry as a command (`runner/engines/acp.ts`), so the
-  REMEMBER approval is relabelled as the tool approval it is while the app is
+  REMEMBER approval is relabelled as a message to send while the app is
   paused (`SIGSTOP`), and the app first hears of it as that.
 - `e48`: the window focused with recent input counts as at the desk (no
   notification); focused but a minute idle does not (notified).
@@ -89,6 +95,9 @@ Written before the check.
    the notification offers Approve, and then presses it through its event.
 8. Xvfb has no idle counter, so `atDesk` never turns false: the E48 check waits
    at most 100 s and fails rather than passing silently.
-9. A failure leaves `.env.local`, Electron or Perry behind: the `finally`
+9. The observer counts the wrong window: only windows that were not there when
+   it started and are at least 480×400 (the main window's smallest size; the
+   pet's is 404 wide) count, and a window that never shows fails the run.
+10. A failure leaves `.env.local`, Electron or Perry behind: the `finally`
    removes the file, kills the apps, deletes the "before" tree, and `finish()`
    stops Perry and deletes its home.

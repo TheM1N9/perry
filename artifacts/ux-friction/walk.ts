@@ -38,6 +38,12 @@ let one: DesktopApp | null = null;
 /** A value as a JavaScript literal inside code the page or the app runs: JSON, with the characters that could end a script or a line escaped. */
 const literal = (value: unknown) => JSON.stringify(value).replace(/[<>\/\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 const text = () => one!.page<string>(`document.body.innerText`).catch(() => "");
+/** The processes listening on Perry's port: Perry's server itself, and nothing else whose command line looks like it. */
+const listeners = (port: string) => {
+  const out = spawnSync("ss", ["-ltnpH", `sport = :${port}`], { encoding: "utf8" }).stdout ?? "";
+  return [...new Set([...out.matchAll(/pid=(\d+)/g)].map((match) => Number(match[1])))];
+};
+let failed = false;
 const shot = async (name: string, what: string) => { await sleep(500); await one!.shot(`${name}.png`); step({ step: what, shot: `${name}.png`, text: (await text()).slice(0, 600) }); };
 const until = (test: () => Promise<boolean>, what: string, seconds = 60) => app.until(test, what, seconds);
 const go = async (path: string) => {
@@ -113,10 +119,16 @@ try {
   await shot("new-16-updates", "Settings → General (updates)");
 
   // Offline: Perry stops, then comes back.
-  spawnSync("pkill", ["-STOP", "-f", `next start -p ${new URL(BASE).port}`]);
-  await sleep(8000);
-  await shot("new-17-offline-dashboard", "Perry not answering, the dashboard open");
-  spawnSync("pkill", ["-CONT", "-f", `next start -p ${new URL(BASE).port}`]);
+  const server = listeners(new URL(BASE).port);
+  if (!server.length) throw new Error(`nothing listens on Perry's port ${new URL(BASE).port}`);
+  try {
+    for (const pid of server) process.kill(pid, "SIGSTOP");
+    await sleep(8000);
+    await shot("new-17-offline-dashboard", "Perry not answering, the dashboard open");
+  } finally {
+    // Even when the screenshot fails: a stopped server would hang everything after it, and app.finish().
+    for (const pid of server) { try { process.kill(pid, "SIGCONT"); } catch {} }
+  }
   await sleep(6000);
   await shot("new-18-back-online", "Perry answering again");
   await one.quit();
@@ -146,6 +158,7 @@ try {
   await shot("daily-04-palette", "the command palette (Ctrl+K)");
   step({ step: "tray menu", text: (await one.titles()).join(" | ") });
 } catch (error) {
+  failed = true;
   console.error(error);
   step({ step: "walk stopped", note: String(error instanceof Error ? error.message : error) });
   if (one) await one.shot("walk-failure.png").catch(() => null);
@@ -155,4 +168,4 @@ try {
   rmSync(ENV_FILE, { force: true });
   await app.finish().catch(() => {});
 }
-process.exit(0);
+process.exit(failed ? 1 : 0);

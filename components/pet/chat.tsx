@@ -24,7 +24,7 @@ import { StatusIndicator } from "@/components/dashboard/status-indicator";
 import { ChatAnnouncer } from "@/components/dashboard/chat-announcer";
 import { describe, holdProblem } from "@/convex/lib/shortcuts";
 import { Empty } from "./empty";
-import { useRecentChats } from "./recent-chats";
+import { useYourChats } from "./recent-chats";
 import { PetTip } from "./tip";
 import { Listening, MicButton, type Voice } from "./voice";
 
@@ -91,7 +91,9 @@ export function PetChat({ chatId, onChatId, draft, onDraft, open, voice, hotkey,
   lookKeys?: string | null;
 }) {
   const key = useDashboardKey();
-  const chats = useRecentChats(key);
+  const yourChats = useYourChats(key);
+  // The open chat as the list shows it, whether or not it is among the newest: its status is what is announced.
+  const summary = useQuery(api.dashboard.chatSummary, chatId ? { key, id: chatId } : "skip");
   const chat = useQuery(api.dashboard.getChat, chatId ? { key, id: chatId } : "skip");
   const stream = useQuery(api.turnStreams.getChatStream, chatId ? { key, id: chatId } : "skip");
   const streaming = useTypewriter(stream ?? "", chatId);
@@ -186,13 +188,13 @@ export function PetChat({ chatId, onChatId, draft, onDraft, open, voice, hotkey,
   };
 
   // Your chats, as the dashboard's sidebar lists them; a schedule's chat is read there.
-  const yours = (chats ?? []).filter((item) => !item.jobId).slice(0, 8);
-  const title = chatId ? chats?.find((item) => item.id === chatId)?.title ?? chat?.title ?? "Chat" : "New chat";
+  const yours = yourChats ?? [];
+  const title = chatId ? summary?.title ?? chat?.title ?? "Chat" : "New chat";
   const running = Boolean(chat?.isRunning);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <ChatAnnouncer chatId={chatId} status={chatId ? chats?.find((item) => item.id === chatId)?.status : undefined} />
+      <ChatAnnouncer chatId={chatId} status={chatId ? summary?.status : undefined} />
       <div className="flex items-center gap-0.5 border-b px-2.5 pb-1.5">
         {/* Your chats, as a menu: arrow keys, Esc and a click outside close it; data-solid, or the window would let its clicks through. */}
         <DropdownMenu>

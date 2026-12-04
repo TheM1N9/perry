@@ -119,15 +119,21 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
       }
       if (closed) return;
       const value = (name) => results.get(name)?.value;
-      // Which chats are asking something: only looked for while something is. Every eligible chat is read, as a
-      // question asked meanwhile could otherwise fill the count and leave another out (and announced again later).
+      // The questions waiting, only looked for while some are: every one questionCount counts, in whichever chat
+      // (questions:pendingForOwner). A Perry from before it is asked chat by chat, as then: the running chats on the
+      // page read, each of them, so a question asked meanwhile is not left out (and announced again later).
       const asked = value("questionCount") ?? 0;
-      let chatQuestions = asked === 0 ? [] : undefined;
+      let chatQuestions = [];
       if (asked > 0) {
-        chatQuestions = [];
-        for (const chat of (value("chats") ?? []).filter((chat) => chat.status === "running" || chat.status === "needs-approval")) {
-          const { value: rows } = await ask("questions:pending", { conversationId: chat.id });
-          for (const row of rows) chatQuestions.push({ id: row._id, chatId: chat.id, chat: chat.title, text: row.questions?.[0]?.question ?? "" });
+        try {
+          chatQuestions = (await ask("questions:pendingForOwner")).value ?? [];
+        } catch (error) {
+          if (!error?.status || error.status === 401 || error.status === 429 || error.status >= 500) throw error;
+          chatQuestions = [];
+          for (const chat of (value("chats") ?? []).filter((chat) => chat.status === "running" || chat.status === "needs-approval")) {
+            const { value: rows } = await ask("questions:pending", { conversationId: chat.id });
+            for (const row of rows) chatQuestions.push({ id: row._id, chatId: chat.id, chat: chat.title, text: row.questions?.[0]?.question ?? "" });
+          }
         }
       }
       if (closed) return;

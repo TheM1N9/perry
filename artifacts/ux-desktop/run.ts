@@ -4,10 +4,11 @@
  * Writes <outDir>/result.json (each check and every number) and the screenshots it names.
  */
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { FAKE_AGENT, perry, REPO, sleep } from "../engine-acp/harness";
 import { desktopApps, openRoom, type DesktopApp, type Note } from "../desktop-app/room";
 
@@ -133,6 +134,21 @@ const usable = async (app_: DesktopApp) => {
   throw new Error("the dashboard never became usable");
 };
 
+/**
+ * When the app's window first shows, seen from outside it (first-window.py polls the X server every 2 ms), so the
+ * time does not wait on apps.launch()'s own polling for the inspector and the app. Resolves once it is watching;
+ * `shownAt` resolves to that moment (epoch ms), or 0 if no window showed.
+ */
+const watchFirstWindow = async () => {
+  const child = spawn("python3", [join(import.meta.dir, "first-window.py")], { stdio: ["ignore", "pipe", "inherit"] });
+  const lines = createInterface({ input: child.stdout! })[Symbol.asyncIterator]();
+  const next = async () => String((await lines.next()).value ?? "");
+  const ready = await next();
+  if (ready !== "ready") { child.kill(); throw new Error(`first-window.py did not start: ${ready}`); }
+  const shownAt = next().then((line) => Number(line) || 0).finally(() => child.kill());
+  return { shownAt };
+};
+
 type Approval = { id: string; kind?: string; chat?: { id: string; title: string } };
 const pending = () => app.call<Approval[]>("approvals:pending", { key: KEY });
 async function ask(text: string) {
@@ -195,14 +211,16 @@ try {
   const starts: Record<Version, Array<{ windowShownMs: number; usableMs: number; firstScreen: string }>> = { before: [], after: [] };
   for (let i = 0; i < STARTS; i++) {
     for (const version of ["before", "after"] as const) {
+      const observer = await watchFirstWindow();
       const spawned = Date.now();
       const app_ = await launch(version);
-      let shown = 0;
+      const shown = await observer.shownAt;
+      if (!shown) throw new Error(`${version}: no window showed`);
+      // What is on screen when the harness first sees the window (later than it showed; the time is the observer's).
       let firstScreen = "";
-      for (const until = Date.now() + 60_000; Date.now() < until && !shown; await sleep(10)) {
+      for (const until = Date.now() + 60_000; Date.now() < until && !firstScreen; await sleep(10)) {
         const state = await app_.state().catch(() => null);
         if (!state?.visible) continue;
-        shown = Date.now();
         // What is on screen as it appears: the app's own screen, the skeleton laid over the loading dashboard
         // (pet/desktop/cover.js), the dashboard drawn, or nothing yet.
         firstScreen = await app_.main<string>(`const w = d.window(); if (w.webContents.getURL().startsWith("file:")) return "app screen";
@@ -293,20 +311,20 @@ try {
     await decide(command.approval);
     await app.until(async () => !(await app.call<{ isRunning: boolean }>("dashboard:getChat", { key: KEY, id: command.chat })).isRunning, "the command's chat done", 60);
 
-    // An approval that says what it is has Approve; pressed twice, it is approved once, and ends on a quiet "Approved".
-    // The fake engine's every permission reaches Perry as a command (runner/engines/acp.ts files any tool call
-    // that is not an edit as one), and a command has no Approve. So the app is paused while the REMEMBER
-    // approval is made, the row is relabelled as the tool approval it is, and the app first hears of it as that.
+    // An approval whose notification shows all of it (a message, its words in the title) has Approve; pressed
+    // twice, it is approved once, and ends on a quiet "Approved". The fake engine's every permission reaches Perry
+    // as a command (runner/engines/acp.ts), and a command has no Approve. So the app is paused while the REMEMBER
+    // approval is made, the row is relabelled as a message to send, and the app first hears of it as that.
     mark = desktopRoom.notes.length;
     process.kill(app_.child.pid!, "SIGSTOP");
     let tool: Awaited<ReturnType<typeof ask>>;
     try {
       tool = await ask("REMEMBER ux-desktop likes quiet notifications");
-      app.sql(`UPDATE "doc_approvals" SET doc = json_set(doc, '$.kind', 'tool', '$.title', ?) WHERE _id = ?`, ["Remember that ux-desktop likes quiet notifications", tool.approval.id]);
+      app.sql(`UPDATE "doc_approvals" SET doc = json_set(doc, '$.kind', 'message', '$.title', ?) WHERE _id = ?`, ['Message Sam: "Quiet notifications, please."', tool.approval.id]);
     } finally {
       process.kill(app_.child.pid!, "SIGCONT");
     }
-    await untilNote(app_, mark, "Perry needs your approval", "the tool approval's notification", 45);
+    await untilNote(app_, mark, "Perry needs your approval", "the message approval's notification", 45);
     const toolNote = notesSince(mark, "Perry needs your approval")[0] as Note;
     const actions = toolNote.actions ?? [];
     const approveKey = actions[actions.findIndex((label, index) => index % 2 === 1 && /approve/i.test(label)) - 1];
@@ -315,7 +333,7 @@ try {
     const key = literal(`approval:${tool.approval.id}`);
     const held = await app_.main<{ offered: boolean; held: string[] }>(`const n = d.notifications.get(${key}); return { offered: Boolean(n) && n.listenerCount("action") > 0, held: [...d.notifications.keys()] };`);
     const offered = held.offered;
-    check("notifications:approveOffered", offered, { daemonActions: actions, body: toolNote.body, approval: tool.approval, held: held.held });
+    check("notifications:approveOffered", offered && /Quiet notifications, please/.test(toolNote.body ?? "") && /Approve sends it/.test(toolNote.body ?? ""), { daemonActions: actions, body: toolNote.body, approval: tool.approval, held: held.held });
     if (approveKey || offered) {
       if (approveKey) {
         desktopRoom.act(toolNote, approveKey);
@@ -329,7 +347,7 @@ try {
       const approved = notesSince(mark, "Approved");
       check("notifications:approvedOnceFromTheNotification", approved.length === 1 && notesSince(mark, "Couldn't approve that").length === 0, approved);
     } else await decide(tool.approval);
-    await app.until(async () => !(await app.call<{ isRunning: boolean }>("dashboard:getChat", { key: KEY, id: tool.chat })).isRunning, "the tool chat done", 60);
+    await app.until(async () => !(await app.call<{ isRunning: boolean }>("dashboard:getChat", { key: KEY, id: tool.chat })).isRunning, "the message approval's chat done", 60);
 
     // A finished reply, notified once.
     mark = desktopRoom.notes.length;

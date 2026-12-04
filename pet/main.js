@@ -693,6 +693,8 @@ if (!app.requestSingleInstanceLock({ argv })) {
     const changed = now.base !== BASE || now.key !== KEY;
     if (changed) meetings?.quit();
     ({ base: BASE, key: KEY, paired: PAIRED, serverId: SERVER_ID } = now);
+    // Paired or unpaired just now: the tray's health check runs only for a computer that is not paired.
+    watchHealth();
     return changed;
   };
 

@@ -6,7 +6,19 @@
  */
 
 const NEEDS_YOU = "tab=needs+you";
-const clip = (text, length = 160) => {
+/** As long as a notification's body is kept: past it, the end of what was asked is cut. */
+const BODY = 160;
+/**
+ * The approvals whose title is the whole request (the words of a message and who it is to, who wrote and what),
+ * with what approving them lets happen, in a line under it. Only these can be approved from the notification, and
+ * only when the title fits: a command, a file change, a tool's or a permission's scope is elsewhere (its text, a
+ * diff, its detail), so those open Perry, where all of it can be read first.
+ */
+const WHOLE_IN_TITLE = {
+  message: "Approve sends it, and Perry may write to them from now on.",
+  contact: "Approve lets them talk with Perry, in a chat of its own.",
+};
+const clip = (text, length = BODY) => {
   const line = String(text ?? "").replace(/\s+/g, " ").trim();
   return line.length > length ? `${line.slice(0, length - 1)}…` : line;
 };
@@ -55,17 +67,21 @@ export function alertTracker() {
       for (const id of known[name] ?? []) if (!ids.has(id)) gone.push(id);
       known[name] = ids;
     };
-    list("approvals", snapshot.approvals, (approval) => ({
-      id: `approval:${approval.id}`,
-      title: "Perry needs your approval",
-      // A command's text can hold anything, so a notification only says there is one.
-      body: clip(approval.kind === "command" ? `A command is waiting${approval.chat ? ` in ${approval.chat.title}` : ""}.` : approval.title),
-      route: routes.approval(approval),
-      group: "approvals",
-      // Approved from the notification only when it says what is approved: a command's text is not in it, so
-      // that one opens Perry, where it can be read first.
-      approve: approval.kind === "command" ? undefined : approval.id,
-    }));
+    list("approvals", snapshot.approvals, (approval) => {
+      const title = String(approval.title ?? "").replace(/\s+/g, " ").trim();
+      const consequence = WHOLE_IN_TITLE[approval.kind];
+      const approvable = Boolean(consequence) && title.length > 0 && title.length <= BODY;
+      return {
+        id: `approval:${approval.id}`,
+        title: "Perry needs your approval",
+        // A command's text can hold anything, so a notification only says there is one.
+        body: approval.kind === "command" ? clip(`A command is waiting${approval.chat ? ` in ${approval.chat.title}` : ""}.`)
+          : approvable ? `${title}\n${consequence}` : clip(title),
+        route: routes.approval(approval),
+        group: "approvals",
+        approve: approvable ? approval.id : undefined,
+      };
+    });
     list("tasks", snapshot.inbox?.filter((item) => item.kind === "question"), (item) => ({
       id: `task:${item.id}`, title: "A task needs your answer", body: clip(item.text || item.title), route: routes.task(item.id), group: "questions",
     }));

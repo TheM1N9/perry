@@ -99,6 +99,20 @@ export const pending = query({
     return live.filter(row => row !== null);
   },
 });
+/**
+ * Every question waiting on the owner, with its chat: the same set pendingCount counts, so the desktop tray lists
+ * each one it counts, whichever chat it is in.
+ */
+export const pendingForOwner = query({
+  args: { key: v.string() },
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    return await Promise.all((await pendingOwnerQuestions(ctx)).map(async (row) => {
+      const chat = await ctx.db.get(row.conversationId);
+      return { id: row._id, chatId: row.conversationId, chat: chat?.title ?? "Chat", text: row.questions[0]?.question ?? "" };
+    }));
+  },
+});
 export const pendingCount = query({
   args: { key: v.string() },
   handler: async (ctx, args) => {
