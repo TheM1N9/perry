@@ -28,6 +28,7 @@
  *   STEPS <json>     one of every kind of step: a command with growing output, a file edit,
  *                    a web search, Perry's browser, another Perry tool, a failed command (steps())
  *   SLOW             a long reply, 30 chunks 400 ms apart, that stops on session/cancel
+ *   FLOOD <chars> <seconds>  a reply of that many characters, a chunk every 50 ms over that many seconds
  *   LINGER <seconds> anywhere in the message (a job's or task's prompt, after Perry's own words): a
  *                    chunk a second for that long, that stops on session/cancel
  *   HANG             one chunk, then nothing, and session/cancel is ignored
@@ -403,6 +404,17 @@ async function turn(client: AgentContext, session: Live, prompt: ContentBlock[],
   if (linger) {
     log({ lingering: Number(linger[1]), prompt: text.slice(0, 80) });
     const finished = await stream(Array.from({ length: Number(linger[1]) }, (_, index) => `second ${index + 1}. `), 1000);
+    return done(finished ? "end_turn" : "cancelled");
+  }
+  const flood = /^FLOOD (\d+) (\d+)/.exec(text);
+  if (flood) {
+    // Paragraphs of words, a chunk every 50 ms, until `chars` have been said over `seconds`.
+    const [chars, seconds] = [Number(flood[1]), Number(flood[2])];
+    const count = Math.max(1, Math.round(seconds * 20));
+    const size = Math.ceil(chars / count);
+    const words = "the quick brown fox jumps over a lazy dog while Perry writes a very long answer ";
+    const body = Array.from({ length: Math.ceil(chars / words.length) }, (_, index) => index % 12 === 11 ? `${words.trim()}.\n\n` : words).join("").slice(0, chars);
+    const finished = await stream(Array.from({ length: Math.ceil(body.length / size) }, (_, index) => body.slice(index * size, (index + 1) * size)), 50);
     return done(finished ? "end_turn" : "cancelled");
   }
   if (text.startsWith("SLOW")) {

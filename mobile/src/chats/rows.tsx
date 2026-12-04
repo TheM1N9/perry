@@ -1,6 +1,6 @@
 /** The thread's rows: messages (yours and Perry's), ones still on their way, the reply being written, and what went wrong. */
 import * as Clipboard from "expo-clipboard";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Image, Pressable, StyleSheet, View } from "react-native";
 import { useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -142,13 +142,42 @@ export function LiveReply({ server, id }: { server: Server; id: Id<"conversation
         <ActivityIndicator size="small" color={colors.primary} />
         <Text variant="muted" testID="live-step">{step ?? (text ? "Writing" : "Thinking")}</Text>
       </View>
-      {text ? <Text selectable style={{ lineHeight: 22 }} testID="live-text">{text}</Text> : null}
+      {text ? <LiveText text={text} /> : null}
       {capped ? <Text variant="muted">This reply is too long to show as it is written. It appears in full when it is done.</Text> : null}
     </View>
   );
 }
 
+/** A block is cut at the first paragraph break this far past where it starts. */
+const BLOCK = 2_000;
+
+/**
+ * Whole paragraphs, about BLOCK characters a block. A block's end depends only on the text before it, so
+ * blocks already cut stay the same as the text grows: the memoized ones are not laid out again, only the last.
+ */
+function blocksOf(text: string): string[] {
+  const blocks: string[] = [];
+  for (let start = 0; start < text.length;) {
+    const brk = text.indexOf("\n\n", start + BLOCK);
+    const end = brk < 0 ? text.length : brk + 2;
+    blocks.push(text.slice(start, end));
+    start = end;
+  }
+  return blocks;
+}
+
+const Block = memo(function Block({ text }: { text: string }) {
+  return <Text selectable style={{ lineHeight: 22 }}>{text.replace(/\n+$/, "")}</Text>;
+});
+
+/** The reply as it streams: a 100,000-character reply is ~50 blocks, and an update redraws one. */
+function LiveText({ text }: { text: string }) {
+  const blocks = useMemo(() => blocksOf(text), [text]);
+  return <View testID="live-text" style={styles.blocks}>{blocks.map((block, index) => <Block key={index} text={block} />)}</View>;
+}
+
 const styles = StyleSheet.create({
+  blocks: { gap: 22 },
   message: { paddingHorizontal: space[4], paddingVertical: space[2], gap: space[1] },
   mine: { alignItems: "flex-end" },
   bubble: { maxWidth: "85%", borderRadius: radius.xl, paddingHorizontal: space[3], paddingVertical: space[2] },

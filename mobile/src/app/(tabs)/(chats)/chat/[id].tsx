@@ -31,8 +31,9 @@ export default function Thread() {
   const { id: param } = useLocalSearchParams<{ id: string }>();
   const fresh = param === "new";
   const { session, connection } = usePerry();
-  const server: Server = { url: session!.server.url, key: session!.server.key };
-  const { key } = server;
+  // One object while the address and key stay, so the memoized rows keep their render.
+  const { url, key } = session!.server;
+  const server = useMemo((): Server => ({ url, key }), [url, key]);
   const client = useConvex();
   const router = useRouter();
   const colors = useColors();
@@ -58,7 +59,8 @@ export default function Thread() {
   // As the dashboard orders them: what is saved, then what is on its way, each oldest first.
   const messages = useMemo(() => [...results].sort((a, b) => Number(Boolean(a.pending)) - Number(Boolean(b.pending)) || a.createdAt - b.createdAt), [results]);
   const listed = useMemo(() => new Set(messages.flatMap((message) => message.attachmentKey ? [message.attachmentKey] : [])), [messages]);
-  const mine = outgoing.filter((item) => fresh ? item.requestId === made?.requestId : item.chatId === id);
+  // Memoized, as are the entries built from them: a render that changed none of them rebuilds no rows.
+  const mine = useMemo(() => outgoing.filter((item) => fresh ? item.requestId === made?.requestId : item.chatId === id), [outgoing, fresh, made?.requestId, id]);
   // Once the chat lists a message this phone sent, its own copy goes: shown once, never twice (E23).
   useEffect(() => {
     for (const item of mine) if (listed.has(item.requestId)) outbox.discard(item.requestId);
@@ -74,7 +76,7 @@ export default function Thread() {
     return () => subscription.remove();
   }, [id, Boolean(chat), isRunning, key, markSeen]);
 
-  const sending = mine.filter((item) => !listed.has(item.requestId));
+  const sending = useMemo(() => mine.filter((item) => !listed.has(item.requestId)), [mine, listed]);
   const replying = Boolean(chat?.isRunning && !chat.waiting);
   const summaries = useMemo(() => new Map((runs ?? []).flatMap((run) => run.summary ? [[run.runId as string, run.summary]] : [])), [runs]);
 
@@ -112,6 +114,11 @@ export default function Thread() {
   }, [fresh, id, outbox, replying]);
   const stop = useCallback(() => { if (id) void stopChat({ key, id }).catch(() => {}); }, [id, key, stopChat]);
 
+  const renderItem = useCallback(({ item }: { item: Entry }) => "message" in item ? <MessageRow message={item.message} server={server} summary={item.message.role === "assistant" && item.message.runId ? summaries.get(item.message.runId) : undefined} />
+    : "outgoing" in item ? <OutgoingRow item={item.outgoing} server={server} onRetry={() => outbox.retry(item.outgoing.requestId)} onDiscard={() => outbox.discard(item.outgoing.requestId)} />
+    : "live" in item ? <LiveReply server={server} id={id!} />
+    : <TurnErrorRow {...item.failure} />, [server, summaries, outbox, id]);
+
   const title = fresh ? "New chat" : chat?.title ?? "";
   if (!fresh && chat === null) {
     return <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -143,10 +150,7 @@ export default function Thread() {
           : status === "Exhausted" && messages.length > PAGE ? <Text variant="muted" style={styles.center}>The start of this chat</Text> : undefined}
         ListEmptyComponent={fresh && !made ? <View style={[styles.flip, { padding: space[8] }]}><Empty title="New chat" message="What would you like to get done?" /></View>
           : status === "LoadingFirstPage" && id ? <View style={styles.flip}><Loading label="Loading the conversation" /></View> : undefined}
-        renderItem={({ item }) => "message" in item ? <MessageRow message={item.message} server={server} summary={item.message.role === "assistant" && item.message.runId ? summaries.get(item.message.runId) : undefined} />
-          : "outgoing" in item ? <OutgoingRow item={item.outgoing} server={server} onRetry={() => outbox.retry(item.outgoing.requestId)} onDiscard={() => outbox.discard(item.outgoing.requestId)} />
-          : "live" in item ? <LiveReply server={server} id={id!} />
-          : <TurnErrorRow {...item.failure} />}
+        renderItem={renderItem}
       />
       {away ? (
         <Pressable accessibilityRole="button" accessibilityLabel={replying ? "Jump to latest, Perry is working" : "Jump to latest"} onPress={() => listRef.current?.scrollToOffset({ offset: 0, animated: true })}
