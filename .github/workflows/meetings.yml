@@ -66,7 +66,7 @@ jobs:
       - run: pnpm run build
       - run: pnpm exec node --experimental-transform-types --import ./artifacts/security-audit-20261028/loader.mjs artifacts/meetings/run.mjs "${{ runner.temp }}/meeting-backend" --backend-only
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: meeting-backend
           path: |
@@ -114,7 +114,7 @@ jobs:
         run: pnpm exec node --experimental-transform-types --import ./artifacts/security-audit-20261028/loader.mjs artifacts/meetings/run.mjs "${{ runner.temp }}/meeting-capture/cloud" --cloud
       - name: Upload capture reports, including failures
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: meeting-capture-${{ runner.os }}
           path: ${{ runner.temp }}/meeting-capture
