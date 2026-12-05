@@ -43,8 +43,10 @@ export function TodoSwipe({ left, right, enabled, children }: { left?: SwipeActi
   // The side whose full-swipe mark the drag is past, as last crossed: the stock swipeable has no release hook, so its
   // opening on release reads this.
   const armed = useRef<Side | null>(null);
-  // When a drag last moved the row, for the web's click that ends it.
+  // When a drag last ended, for the web's click that ends it. Only a drag: the stock swipeable also says "will close"
+  // and "closed" for a plain tap and for close(), and the tap's click must still open the row.
   const draggedAt = useRef(0);
+  const dragging = useRef(false);
   const actions = useRef({ left, right });
   actions.current = { left, right };
 
@@ -59,15 +61,19 @@ export function TodoSwipe({ left, right, enabled, children }: { left?: SwipeActi
     swipeable.current?.close();
     actions.current[side]?.onCommit();
   }, []);
-  const onWillOpen = useCallback(() => {
+  const started = useCallback(() => {
+    dragging.current = true;
     draggedAt.current = Date.now();
-    if (armed.current) commit(armed.current);
-  }, [commit]);
-  const moved = useCallback(() => { draggedAt.current = Date.now(); }, []);
-  const onClose = useCallback(() => {
-    draggedAt.current = Date.now();
-    armed.current = null;
   }, []);
+  const released = useCallback(() => {
+    if (dragging.current) draggedAt.current = Date.now();
+    dragging.current = false;
+  }, []);
+  const onWillOpen = useCallback(() => {
+    released();
+    if (armed.current) commit(armed.current);
+  }, [commit, released]);
+  const onClose = useCallback(() => { armed.current = null; }, []);
 
   // On the web a drag ends in a click on the row under the pointer; that click is the swipe's, not a tap.
   const clickTarget = useRef<ComponentRef<typeof View>>(null);
@@ -98,9 +104,9 @@ export function TodoSwipe({ left, right, enabled, children }: { left?: SwipeActi
         rightThreshold={ACTION_WIDTH * 0.42}
         dragOffsetFromLeft={8}
         dragOffsetFromRight={-8}
-        onSwipeableOpenStartDrag={moved}
-        onSwipeableCloseStartDrag={moved}
-        onSwipeableWillClose={moved}
+        onSwipeableOpenStartDrag={started}
+        onSwipeableCloseStartDrag={started}
+        onSwipeableWillClose={released}
         onSwipeableWillOpen={onWillOpen}
         onSwipeableClose={onClose}
         renderLeftActions={left ? (_progress, translation) => (
