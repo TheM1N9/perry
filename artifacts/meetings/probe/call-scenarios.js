@@ -3,10 +3,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { meetingNotice } from "../../../pet/meeting-notice.js";
 import { callTracker } from "../../../pet/notice-calls.js";
+import { inPage } from "./in-page.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const card = () => BrowserWindow.getAllWindows().find((window) => !window.isDestroyed() && window.getTitle() === "Perry meeting");
-const read = (window, selector) => window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? ""`);
+const read = (window, selector) => inPage(window, (query) => document.querySelector(query)?.textContent ?? "", selector);
 /** The call prompt on screen now, as { title, detail }, or null. */
 const prompt = async () => {
   const window = card();

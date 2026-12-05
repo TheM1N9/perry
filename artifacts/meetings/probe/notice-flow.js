@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { meetingNotice, recordingTrayIcon } from "../../../pet/meeting-notice.js";
 import { noticeCalls } from "../../../pet/notice-calls.js";
+import { inPage } from "./in-page.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** A read that never answers (a page that stopped running) fails the wait like a wrong answer does, instead of hanging the run. */
@@ -85,11 +86,11 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     notice.call({ active: false });
     notice.call({ active: true, app: "Zoom" });
     report.checks.nextCallCanPrompt = banner.isVisible();
-    const text = (selector) => banner.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? ""`);
-    const shown = (selector) => banner.webContents.executeJavaScript(`Boolean(document.querySelector(${JSON.stringify(selector)})) && !document.querySelector(${JSON.stringify(selector)}).hidden`);
-    const click = (selector) => banner.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(selector)}).click()`);
-    const name = (selector) => banner.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(selector)})?.dataset.name ?? ""`);
-    const pointer = (type) => banner.webContents.executeJavaScript(`document.querySelector("#pill").dispatchEvent(new MouseEvent("${type}"))`);
+    const text = (selector) => inPage(banner, (query) => document.querySelector(query)?.textContent ?? "", selector);
+    const shown = (selector) => inPage(banner, (query) => Boolean(document.querySelector(query)) && !document.querySelector(query).hidden, selector);
+    const click = (selector) => inPage(banner, (query) => { document.querySelector(query).click(); }, selector);
+    const name = (selector) => inPage(banner, (query) => document.querySelector(query)?.dataset.name ?? "", selector);
+    const pointer = (type) => inPage(banner, (kind) => document.querySelector("#pill").dispatchEvent(new MouseEvent(kind)), type);
     // Each state as the owner sees it, in light and dark, at this screen's scale (2x on a Mac, 1x on the Windows runner).
     const looks = join(dirname(output), "notice-states");
     mkdirSync(looks, { recursive: true });
@@ -234,9 +235,9 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     // Dragged, it goes where it is put; dropped near home, it goes back to the top centre. Each step waits for a frame,
     // as a real pointer's moves come; a window Chromium stops painting has none, so a frame that does not come in
     // 250 ms is counted (dragFramesMissed) and the drag goes on.
-    const dragTo = (dx, dy) => banner.webContents.executeJavaScript(`new Promise((done) => {
+    const dragTo = (dx, dy) => inPage(banner, (x, y) => new Promise((done) => {
       const pill = document.querySelector("#pill");
-      const at = (type, x, y) => pill.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, button: 0, screenX: x, screenY: y }));
+      const at = (type, left, top) => pill.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, button: 0, screenX: left, screenY: top }));
       const frame = (next) => {
         let ran = false;
         const go = (late) => { if (ran) return; ran = true; if (late) window.dragFramesMissed = (window.dragFramesMissed ?? 0) + 1; next(); };
@@ -244,8 +245,8 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
         setTimeout(() => go(true), 250);
       };
       at("pointerdown", 600, 30); at("pointermove", 606, 36);
-      frame(() => { at("pointermove", ${600 + dx}, ${30 + dy}); frame(() => { at("pointerup", ${600 + dx}, ${30 + dy}); done(true); }); });
-    })`);
+      frame(() => { at("pointermove", 600 + x, 30 + y); frame(() => { at("pointerup", 600 + x, 30 + y); done(true); }); });
+    }), dx, dy);
     step("drag");
     await dragTo(-200, 300);
     await waitFor(() => banner.getBounds().x === at.x - 200 && banner.getBounds().y === at.y + 300);
