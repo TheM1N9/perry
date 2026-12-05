@@ -20,6 +20,7 @@
 
 import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -89,7 +90,9 @@ for (const entry of ENTRIES) {
 step("Tracing the packages the runner, the scripts and the workers load");
 // Next's own tracer (@vercel/nft), the one that chose the dashboard's node_modules.
 const { nodeFileTrace } = createRequire(join(ROOT, "node_modules", "next", "package.json"))("next/dist/compiled/@vercel/nft") as {
-  nodeFileTrace: (files: string[], options: { base: string; processCwd: string }) => Promise<{ fileList: Set<string> }>;
+  nodeFileTrace: (files: string[], options: {
+    base: string; processCwd: string; ignore: (path: string) => boolean; readFile: (path: string) => Promise<string | null>;
+  }) => Promise<{ fileList: Set<string> }>;
 };
 // The dashboard's compiled server too: Turbopack's own traces name a package it requires at run time (Next's route
 // runtime among them) only by its folder, which pnpm makes a link, and the files in it are then left out.
@@ -99,7 +102,21 @@ const { fileList } = await nodeFileTrace([
   ...ENTRIES.map((entry) => join(STAGE, entry.replace(/\.ts$/, ".mjs"))),
   ...AS_IS.filter((path) => /\.[cm]?js$/.test(path)).map((path) => join(ROOT, path)),
   join(ROOT, "runner", "engines", "opencode-permissions", "index.js"),
-], { base: ROOT, processCwd: ROOT });
+], {
+  base: ROOT,
+  processCwd: ROOT,
+  // A path it guessed from code that builds one (a home's Documents folder, on Windows) is nothing Perry ships.
+  ignore: (path) => path.startsWith("..") || isAbsolute(path),
+  // As Next traces: what cannot be read as a file (gone, or a folder) is read as empty, rather than ending the trace.
+  readFile: async (path) => {
+    try { return await readFile(path, "utf8"); } catch (error) { if (missing(error)) return ""; throw error; }
+  },
+});
+
+/** Not there, or a folder where a file was expected: what the tracer may name without it being an error. */
+function missing(error: unknown): boolean {
+  return error instanceof Error && "code" in error && ["ENOENT", "EISDIR", "ENOTDIR"].includes(String(error.code));
+}
 
 let added = 0;
 for (const file of [...fileList].sort()) {
@@ -108,7 +125,9 @@ for (const file of [...fileList].sort()) {
   const to = join(OUT, file);
   const there = (() => { try { return lstatSync(to); } catch { return null; } })();
   if (there) continue;
-  const stats = lstatSync(from);
+  // Named in the trace, read as empty because it is not there: nothing to copy.
+  const stats = (() => { try { return lstatSync(from); } catch (error) { if (missing(error)) return null; throw error; } })();
+  if (!stats) continue;
   mkdirSync(dirname(to), { recursive: true });
   if (stats.isSymbolicLink()) symlinkSync(readlinkSync(from), to, process.platform === "win32" && statSync(from).isDirectory() ? "junction" : undefined);
   else if (stats.isFile()) cpSync(from, to);
