@@ -1,6 +1,7 @@
 /**
- * On an iPhone: SwiftUI's own compact date and time picker (@expo/ui), and No time to clear it. A time picked is set
- * half a second after the last turn of the wheel, not at every step, or at once if the sheet closes before then.
+ * On an iPhone: SwiftUI's own date and time wheels (@expo/ui), in the sheet itself, and No time to clear it. Not the
+ * compact picker: the tap that closes its pop-up also lands on the row under it, which changed the repeat. A time
+ * picked is set half a second after the last turn of the wheel, not at every step, or at once if the sheet closes.
  */
 import { DatePicker, Host } from "@expo/ui/swift-ui";
 import { datePickerStyle, disabled as disabledModifier } from "@expo/ui/swift-ui/modifiers";
@@ -44,10 +45,10 @@ export function WhenField({ dueAt, disabled, onChange }: WhenFieldProps) {
     timer.current = setTimeout(settle, SETTLE_MS);
   };
   return (
-    <View className="flex-row flex-wrap items-center justify-between gap-2">
+    <View className="items-center gap-1">
       <Host matchContents seedColor={colors.primary}>
         <DatePicker selection={new Date(picked ?? dueAt!)} displayedComponents={["date", "hourAndMinute"]} onDateChange={pick}
-          modifiers={[datePickerStyle("compact"), disabledModifier(disabled)]} />
+          modifiers={[datePickerStyle("wheel"), disabledModifier(disabled)]} />
       </Host>
       <Button label="No time" tone="text" size="compact" disabled={disabled} onPress={() => {
         if (timer.current) { clearTimeout(timer.current); timer.current = null; }

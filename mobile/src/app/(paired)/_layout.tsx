@@ -74,7 +74,8 @@ function Screens() {
           contentStyle: { backgroundColor: theme["--color-sheet-solid"] } }} />
       {/* A to-do's sheet, over the To-dos tab: the same, but at 75% first, since its choices scroll rather than fit. */}
       <Stack.Screen name="todo/[id]" options={Platform.OS === "android" ? { presentation: "modal", headerShown: false }
-        : { presentation: "formSheet", sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true, sheetCornerRadius: 24, headerShown: false }} />
+        : { presentation: "formSheet", sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true, sheetCornerRadius: 24, headerShown: false,
+          contentStyle: { backgroundColor: theme["--color-sheet-solid"] } }} />
       <Stack.Screen name="approval/[id]" options={{ headerShown: false, animation: "none" }} />
       <Stack.Screen name="needs-you" options={{ headerShown: false, animation: "none" }} />
     </Stack>
