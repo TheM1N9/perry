@@ -1,5 +1,6 @@
 "use client";
 
+import { MotionConfig } from "motion/react";
 import { ThemeProvider } from "next-themes";
 import { StarIcon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -37,16 +38,21 @@ if (typeof window !== "undefined") {
   window.addEventListener("pageshow", (event) => { if (event.persisted) backend.resume(); });
 }
 
-/** The theme follows the system until the owner picks one, which this browser remembers. */
+/**
+ * The theme follows the system until the owner picks one, which this browser remembers. Motion follows the
+ * system's reduced-motion setting everywhere (transforms off, fades kept), as app/globals.css does for CSS.
+ */
 export function Providers({ children, nonce }: { children: ReactNode; nonce?: string }) {
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange storageKey="perry.theme" nonce={nonce}>
-      <BackendProvider client={backend}>
-        <TooltipProvider delay={400}>
-          {children}
-          <Toaster position="top-right" closeButton />
-        </TooltipProvider>
-      </BackendProvider>
+      <MotionConfig reducedMotion="user" nonce={nonce}>
+        <BackendProvider client={backend}>
+          <TooltipProvider delay={400}>
+            {children}
+            <Toaster position="top-right" closeButton />
+          </TooltipProvider>
+        </BackendProvider>
+      </MotionConfig>
     </ThemeProvider>
   );
 }

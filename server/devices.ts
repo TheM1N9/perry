@@ -123,6 +123,8 @@ async function lookUp(runtime: Runtime, cacheKey: string, find: () => Found | Pr
   if (cache.has(cacheKey)) return cache.get(cacheKey)!;
   // Read and kept in the database's own turn, so no write to petDevices can fall between the two.
   const found = await runtime.exclusive(async () => {
+    // A burst that missed together shares the first lookup.
+    if (cache.has(cacheKey)) return cache.get(cacheKey)!;
     const device = await find();
     if (cache.size >= KEY_CACHE) cache.delete(cache.keys().next().value!);
     cache.set(cacheKey, device);

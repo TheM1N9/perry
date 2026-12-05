@@ -283,7 +283,8 @@ try {
       const streamArgs = { key, id: longChat };
       stops.push(phone.subscribe("turnStreams:getChatStream", streamArgs, () => { values.set(phone, phone.snapshot("turnStreams:getChatStream", streamArgs).value as string | null); }));
     }
-    const settle = async (quietMs = 800) => { let last = statuses.length, quiet = performance.now(); while (performance.now() - quiet < quietMs) { await sleep(50); if (statuses.length !== last) { last = statuses.length; quiet = performance.now(); } } };
+    // Quiet for `quietMs`, or 20 s at most: a client that never stops asking fails the checks below instead of hanging here.
+    const settle = async (quietMs = 800) => { const giveUp = performance.now() + 20_000; let last = statuses.length, quiet = performance.now(); while (performance.now() - quiet < quietMs && performance.now() < giveUp) { await sleep(50); if (statuses.length !== last) { last = statuses.length; quiet = performance.now(); } } };
     await settle();
     const turn = await rt.exclusive(() => {
       const runId = db.insert("runs", { conversationId: longChat, prompt: "stream", status: "running", startedAt: Date.now() });
@@ -314,6 +315,9 @@ try {
     const answer = await fetch(`${BASE}/api/backend/call`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "approvals:pendingCount", args: { key: seeded.iphone.key } }) }).then((response) => response.json()) as { now?: number; at?: number; etag?: string };
     check("freshness: a query's answer says when it was read, and the server's time", typeof answer.now === "number" && typeof answer.at === "number" && typeof answer.etag === "string", answer);
   }
+} catch (error) {
+  // The result file is still written, with this failure in it.
+  check("scenarios ran to the end", false, error instanceof Error ? error.stack : String(error));
 } finally {
   for (const made of clients) made.close();
   for (const socket of sockets) socket.destroy();
@@ -325,7 +329,7 @@ try {
 }
 
 // --- Cold start: seed a home of 5,000 chats, then start the backend in a child process ----------------------------------
-{
+try {
   const home = join(scratch, "cold-home");
   mkdirSync(home, { recursive: true });
   const coldSql = new DatabaseSync(join(home, "perry.sqlite"));
@@ -351,6 +355,8 @@ try {
   }
   const ok = runs.every((run) => (run as { earlyClient?: { status: number } }).earlyClient?.status === 200);
   check("cold start: a client asking while Perry starts is answered, not refused", ok, runs);
+} catch (error) {
+  check("cold start ran to the end", false, error instanceof Error ? error.stack : String(error));
 }
 
 rmSync(scratch, { recursive: true, force: true });
