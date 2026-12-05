@@ -443,5 +443,6 @@ export function recordingTrayIcon(path) {
     }
     marked.addRepresentation({ scaleFactor, width, height, buffer: pixels });
   }
-  return marked;
+  // No resolution could be read: the plain icon, rather than none in the tray.
+  return marked.isEmpty() ? icon : marked;
 }

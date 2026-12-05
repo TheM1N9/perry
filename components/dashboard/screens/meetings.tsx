@@ -153,15 +153,14 @@ function ComingUp() {
   };
   return <section aria-label="Coming up" className="mb-10">
     <h2 className="mb-3 text-xs font-medium text-muted-foreground">Coming up</h2>
-    {events.length > 0 ? <ul className="grid gap-3 sm:grid-cols-3">{shown.map((event) => <li key={event.eventId} className="group flex min-w-0 flex-col rounded-xl border bg-card p-3.5">
+    {events.length > 0 ? <ul className="grid gap-3 sm:grid-cols-3">{shown.map((event) => <li key={event.eventId} className="flex min-w-0 flex-col rounded-xl border bg-card p-3.5">
       <p className={cn("text-xs tabular-nums", event.startsAt <= now ? "font-medium text-primary" : "text-muted-foreground")}>
         <time dateTime={new Date(event.startsAt).toISOString()} title={new Date(event.startsAt).toLocaleString()}>{whenOf(event.startsAt, now)}</time>
       </p>
       <p className="mt-1 truncate font-medium" title={event.title}>{event.title}</p>
       <p className="truncate text-xs text-muted-foreground">{event.attendees?.length ? event.attendees.slice(0, 3).join(", ") : " "}</p>
-      {/* With a mouse, the buttons come up on hover or focus; on touch they are always there. */}
-      <div className="mt-3 flex gap-2 transition-opacity duration-150 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100 motion-reduce:transition-none">
-        <ActionButton size="sm" action={() => takeNotes(event.eventId)}>Take notes</ActionButton>
+      <div className="mt-3 flex gap-2">
+        <ActionButton size="sm" variant="outline" action={() => takeNotes(event.eventId)}>Take notes</ActionButton>
         {event.joinUrl && <Button size="sm" variant="ghost" render={<a href={event.joinUrl} target="_blank" rel="noopener noreferrer" />}><VideoIcon />Join</Button>}
       </div>
     </li>)}</ul> : sources.length > 0 ? <p className="text-sm">No meetings in the next 24 hours.</p> : null}
