@@ -8,13 +8,13 @@ export default function TabsLayout() {
   const { session } = usePerry();
   // Unpairing renders once more before the pairing screen takes over.
   if (!session) return null;
-  return <Tabs chatKey={session.server.key} />;
+  return <Tabs chatKey={session.server.key} serverId={session.server.serverId} />;
 }
 
-function Tabs({ chatKey }: { chatKey: string }) {
+function Tabs({ chatKey, serverId }: { chatKey: string; serverId: string }) {
   const colors = useColors();
   const unseen = useUnseenBadge(chatKey);
-  const needs = useNeedsYouBadge(chatKey);
+  const needs = useNeedsYouBadge(chatKey, serverId);
   return (
     <NativeTabs tintColor={colors.primary} backgroundColor={colors.background} badgeBackgroundColor={colors.destructive} indicatorColor={colors.brandSoft}>
       <NativeTabs.Trigger name="(chats)">

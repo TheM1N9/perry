@@ -13,6 +13,8 @@ export type Outcome = {
   text: string;
   /** The approval or question this settles, so it is not shown again beside these words. */
   about?: string;
+  /** On its way rather than over ("Sending your answer…"): it stays until what follows replaces it. */
+  pending?: true;
 };
 
 const WHERE: Record<string, string> = {
