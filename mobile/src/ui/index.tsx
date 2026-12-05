@@ -1,6 +1,6 @@
 /** The few building blocks the screens share. Text scales with Dynamic Type; touch targets are at least 44. */
 import { useRouter, type ErrorBoundaryProps } from "expo-router";
-import { useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View, type TextInputProps, type TextProps } from "react-native";
 import { usePerry } from "~/perry/provider";
 import { EmptyState } from "~/t3/components/ui/EmptyState";
@@ -58,9 +58,28 @@ export function Notice({ tone = "warning", message, children }: { tone?: "warnin
   );
 }
 
+/** How long "Trying…" shows after Try again, however soon the answer comes, so the tap is seen to have done something. */
+const TRYING_MS = 1_200;
+
+/** Try again, and whether it was just tapped (`trying`, for a second or so). */
+export function useTryAgain(): [boolean, () => void] {
+  const { retry } = usePerry();
+  const [trying, setTrying] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const tryAgain = useCallback(() => {
+    clearTimeout(timer.current);
+    setTrying(true);
+    retry();
+    timer.current = setTimeout(() => setTrying(false), TRYING_MS);
+  }, [retry]);
+  return [trying, tryAgain];
+}
+
 /** What is wrong with the connection, above whatever was last shown. */
 export function ConnectionBanner() {
-  const { connection, retry, unpair } = usePerry();
+  const { connection, unpair } = usePerry();
+  const [trying, retry] = useTryAgain();
   switch (connection.status) {
     case "online":
       return null;
@@ -68,11 +87,11 @@ export function ConnectionBanner() {
       return <Notice tone="quiet" message="Connecting to Perry…" />;
     case "restarting":
       // What was last shown stays; sends wait for the connection (E15).
-      return <Notice message="Perry is restarting. It reconnects on its own."><Button variant="secondary" label="Try again" onPress={retry} /></Notice>;
+      return <Notice message="Perry is restarting. It reconnects on its own."><Button variant="secondary" label={trying ? "Trying…" : "Try again"} busy={trying} onPress={retry} /></Notice>;
     case "offline":
-      return <Notice message={connection.reason}>{connection.cause === "phone" ? null : <Button variant="secondary" label="Try again" onPress={retry} />}</Notice>;
+      return <Notice message={connection.reason}>{connection.cause === "phone" ? null : <Button variant="secondary" label={trying ? "Trying…" : "Try again"} busy={trying} onPress={retry} />}</Notice>;
     case "outdated":
-      return <Notice message={connection.reason}><Button variant="secondary" label="Check again" onPress={retry} /></Notice>;
+      return <Notice message={connection.reason}><Button variant="secondary" label={trying ? "Checking…" : "Check again"} busy={trying} onPress={retry} /></Notice>;
     case "unauthorized":
       return <Notice message={connection.reason}><Button variant="secondary" label="Pair again" onPress={() => void unpair()} /></Notice>;
   }

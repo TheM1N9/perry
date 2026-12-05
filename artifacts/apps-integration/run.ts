@@ -1107,6 +1107,17 @@ try {
     await p.tap('[data-testid="action-sheet"] [aria-label="OK"]');
     await until(async () => !(await p.visible('[data-testid="action-sheet"]')), "the sheet closed", 10);
     await until(() => p.visible('[aria-label="New chat"]'), "still in the app", 30);
+    // A link without the server's id (every link Perry makes has one, a hand-made one may not): the same Perry by the
+    // address this phone already uses, never "Pair with the new Perry?".
+    const bare = new URL("/pair", ORIGIN);
+    for (const [name, value] of [["v", "1"], ["c", code], ["u", ORIGIN]]) bare.searchParams.append(name, value);
+    await p.send("Page.navigate", { url: bare.href });
+    await until(async () => (await p.visible('[data-testid="action-sheet"]')) && (await textOf("action-sheet")).includes("Already paired with this Perry"), "Already paired, from a link without the server id", 60);
+    assert.doesNotMatch(await textOf("action-sheet"), /new Perry/);
+    await p.shot("9h-already-paired-no-id");
+    await p.tap('[data-testid="action-sheet"] [aria-label="OK"]');
+    await until(async () => !(await p.visible('[data-testid="action-sheet"]')), "the sheet closed again", 10);
+    await until(() => p.visible('[aria-label="New chat"]'), "still in the app after the second link", 30);
     const after = (await stored())!;
     assert.deepEqual([after.key, after.deviceId], [before.key, before.deviceId]);
     const listed = (await call<{ devices: Array<{ id: string; kind: string }> }>("devices:list", { key: KEY })).devices.filter((d) => d.kind === "phone");

@@ -1,7 +1,8 @@
 /**
  * Settings → Chats on the phone: the same two numbers as the dashboard's Settings → Chats (convex/settle.ts), after
  * T3 Code's AutoSettleDaysField: settle idle chats after so many days, delete settled chats after so many more.
- * Each change saves at once; a Perry from before settling shows nothing here.
+ * Each change saves at once; a Perry from before settling shows nothing here. Offline, the values last seen this launch
+ * show, read only; never seen, the page says when they show rather than drawing switches that are off.
  */
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -15,32 +16,51 @@ import { AppText as Text } from "~/t3/components/ui/AppText";
 import { ListSection } from "~/t3/components/ui/ListSection";
 import { ListToggleRow } from "~/t3/components/ui/ListToggleRow";
 
+/** The last values Perry gave, for its server: one, replaced by the next, and forgotten on unpairing. */
+let kept: { serverId: string; value: Retention } | null = null;
+
+export function forgetKeptRetention() {
+  kept = null;
+}
+
+/** Perry's settling days as they are now (`live`), or else as last seen this launch (`known`). */
+export function useRetention(key: string, serverId: string) {
+  const live = useLiveMaybe<Retention>(retentionName, { key });
+  useEffect(() => { if (live.value) kept = { serverId, value: live.value }; }, [live.value, serverId]);
+  return { live, known: live.value ?? (kept?.serverId === serverId ? kept.value : undefined) };
+}
+
 export function ChatSettings() {
   const { session, connection } = usePerry();
-  const { key } = session!.server;
-  const live = useLiveMaybe<Retention>(retentionName, { key });
+  const { key, serverId } = session!.server;
+  const { live, known } = useRetention(key, serverId);
   const save = useMutation(api.settle.setRetention);
   // What was just chosen, shown until Perry's own copy says the same.
   const [chosen, setChosen] = useState<Partial<Retention>>({});
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => setChosen({}), [live.value?.autoSettleDays, live.value?.deleteSettledDays]);
   if (live.missing) return <Text textRole="footnote" className="px-4 text-foreground-muted">Update Perry on your computer to settle chats from here.</Text>;
-  const value = live.value ? { ...live.value, ...chosen } : undefined;
   const offline = connection.status !== "online";
+  if (!known) {
+    return <Text textRole="footnote" accessibilityLiveRegion="polite" className="px-4 text-foreground-muted">
+      {live.error ? errorText(live.error) : offline ? "Shown once Perry is connected." : "Checking…"}
+    </Text>;
+  }
+  const value = { ...known, ...chosen };
   const change = (next: Partial<Pick<Retention, "autoSettleDays" | "deleteSettledDays">>) => {
     setChosen((current) => ({ ...current, ...next }));
     setProblem(null);
     save({ key, ...next }).catch((cause: unknown) => { setChosen({}); setProblem(`Couldn't save it: ${errorText(cause)}`); });
   };
-  const cleanup = value?.lastCleanup;
+  const cleanup = value.lastCleanup;
   const trouble = problem ?? (live.error ? errorText(live.error) : null);
   return (
     <View className="gap-6" testID="chat-settings">
-      <Days label="Settle idle chats" detail="days without a new message" range={SETTLE_RANGE} value={value?.autoSettleDays} disabled={!value || offline}
+      <Days label="Settle idle chats" detail="days without a new message" range={SETTLE_RANGE} value={value.autoSettleDays} disabled={offline || !live.value}
         footer={trouble ?? undefined} onChange={(autoSettleDays) => change({ autoSettleDays })} />
-      <Days label="Delete settled chats" detail="days after settling" range={DELETE_RANGE} value={value?.deleteSettledDays} disabled={!value || offline}
+      <Days label="Delete settled chats" detail="days after settling" range={DELETE_RANGE} value={value.deleteSettledDays} disabled={offline || !live.value}
         footer={[
-          value?.deleteSettledDays ? "A deleted chat, its messages and the files only it had can't be brought back. Pinned chats, chats still in progress, and the chats of schedules, tasks and agents are never deleted." : "",
+          value.deleteSettledDays ? "A deleted chat, its messages and the files only it had can't be brought back. Pinned chats, chats still in progress, and the chats of schedules, tasks and agents are never deleted." : "",
           cleanup ? `Last clean-up, ${new Date(cleanup.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}: deleted ${cleanup.chats} settled ${cleanup.chats === 1 ? "chat" : "chats"} and freed ${(cleanup.bytes / 1024 / 1024).toFixed(1)} MB.` : "",
         ].filter(Boolean).join("\n\n") || undefined}
         onChange={(deleteSettledDays) => change({ deleteSettledDays })} />

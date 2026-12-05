@@ -89,7 +89,8 @@ const tsNet = (url: string) => /^https:\/\/[^/]+\.ts\.net(:|$)/i.test(url);
 
 const OUTDATED_PERRY = "Update Perry on your computer: this version does not work with the app. To update, open Perry's dashboard there, find Updates in its Settings, and install the update.";
 
-export async function probeServer(url: string, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<Probe> {
+/** `clock: false`: a Perry that may not be the paired one, whose clock is not taken as Perry's (clock.ts). */
+export async function probeServer(url: string, options: { signal?: AbortSignal; timeoutMs?: number; clock?: boolean } = {}): Promise<Probe> {
   const { signal } = options;
   const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
   const controller = new AbortController();
@@ -114,7 +115,7 @@ export async function probeServer(url: string, options: { signal?: AbortSignal; 
     if (!response.ok || typeof version?.apiVersion !== "number" || typeof version.serverId !== "string") {
       return { kind: "blocked", reason: `${host(url)} answered, but not as Perry. A sign-in page on this network may be in the way.` };
     }
-    noteServerTime(version.now, sentAt, Date.now());
+    if (options.clock !== false) noteServerTime(version.now, sentAt, Date.now());
     if (version.apiVersion < MIN_API_VERSION) return { kind: "outdated", reason: OUTDATED_PERRY, update: "perry" };
     if (version.apiVersion > MAX_API_VERSION) return { kind: "outdated", reason: "Update the app: Perry on your computer is newer than it understands.", update: "app" };
     return { kind: "ok", version: { apiVersion: version.apiVersion, serverId: version.serverId, perryVersion: String(version.perryVersion ?? ""), commit: String(version.commit ?? ""), name: String(version.name ?? "") } };

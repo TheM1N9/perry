@@ -40,6 +40,11 @@ export function handOff(payload: PairPayload) {
   handed = payload;
 }
 
+/** Whether a link is waiting for the pair screen: the paired app shows "Pairing…" while it goes. */
+export function handingOff(): boolean {
+  return handed !== null;
+}
+
 /** The link handed over, once. */
 export function takeHandedOff(): PairPayload | null {
   const payload = handed;

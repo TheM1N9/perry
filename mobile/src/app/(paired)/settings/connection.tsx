@@ -10,12 +10,13 @@ import { connectionWord, SettingsPage } from "~/settings/page";
 import { ListActionRow } from "~/t3/components/ui/ListActionRow";
 import { ListRowLayout } from "~/t3/components/ui/ListRowLayout";
 import { ListSection } from "~/t3/components/ui/ListSection";
-import { Notice } from "~/ui";
+import { Notice, useTryAgain } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
 export default function Connection() {
-  const { session, connection, retry, unpair } = usePerry();
+  const { session, connection, unpair } = usePerry();
+  const [trying, retry] = useTryAgain();
   const { url, urls, name } = session!.server;
   const others = urls.filter((other) => other !== url);
   const why = connection.status === "offline" || connection.status === "unauthorized" || connection.status === "outdated" ? connection.reason
@@ -25,9 +26,9 @@ export default function Connection() {
       <ListSection footer={why}>
         <ListRowLayout icon="desktopcomputer" label={name ? `Perry on ${name}` : "Perry on your computer"} detail={connectionWord(connection)} />
         {connection.status === "unauthorized" ? <ListActionRow icon="qrcode.viewfinder" label="Pair again" onPress={() => void unpair()} />
-          : connection.status === "outdated" ? <ListActionRow icon="arrow.clockwise" label="Check again" onPress={retry} />
+          : connection.status === "outdated" ? <ListActionRow icon="arrow.clockwise" label={trying ? "Checking…" : "Check again"} loading={trying} onPress={retry} />
           : connection.status === "online" || (connection.status === "offline" && connection.cause === "phone") ? null
-          : <ListActionRow icon="arrow.clockwise" label="Try again" onPress={retry} />}
+          : <ListActionRow icon="arrow.clockwise" label={trying ? "Trying…" : "Try again"} loading={trying} onPress={retry} />}
       </ListSection>
       <ListSection>
         <View accessible><ListRowLayout label="Address" description={url} /></View>

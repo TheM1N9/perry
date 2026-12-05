@@ -5,7 +5,7 @@
  * A pairing link opened meanwhile is asked about here (src/perry/pair-link-sheet.tsx).
  */
 import { Stack } from "expo-router";
-import { Platform } from "react-native";
+import { Platform, View } from "react-native";
 import { useEffect } from "react";
 import { BackendProvider, useConvex } from "@/client/react";
 import { clearCachedBoard } from "~/board/cache";
@@ -14,20 +14,24 @@ import { clearKeptLibrary } from "~/library/cache";
 import { clearFiles } from "~/library/files";
 import { clearDrafts } from "~/chats/composer";
 import { outboxFor } from "~/chats/outbox";
+import { handingOff } from "~/perry/pair-link";
 import { PairLinkWhilePaired } from "~/perry/pair-link-sheet";
 import { usePerry } from "~/perry/provider";
+import { forgetKeptRetention } from "~/settings/chats";
 import { clearCachedTodos } from "~/todos/cache";
 import { PushProvider } from "~/push/push";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { font, useColors } from "~/theme";
+import { Loading } from "~/ui";
 
 // A chat opened straight from a link or a notification still has the tabs under it to go back to.
 export const unstable_settings = { initialRouteName: "(tabs)" };
 
 export default function PairedLayout() {
   const { session } = usePerry();
-  // Unpairing renders once more before the pairing screen takes over.
-  if (!session) return null;
+  const colors = useColors();
+  // Unpairing renders once more before the pairing screen takes over; Pair chosen for another Perry says so meanwhile.
+  if (!session) return handingOff() ? <View style={{ flex: 1, backgroundColor: colors.background }}><Loading label="Pairing…" /></View> : null;
   return (
     <BackendProvider client={session.client}>
       <PushProvider>
@@ -56,6 +60,7 @@ function Outbox() {
     clearCachedTodos();
     clearKeptLibrary();
     clearFiles();
+    forgetKeptRetention();
   }, [outbox]);
   return null;
 }

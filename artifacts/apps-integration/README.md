@@ -154,7 +154,8 @@ owner.
     reached and the plain-http warning); `pauseRoundTrips` (Pause and Resume
     from Settings' row through its action sheet); `pairLinkToTheSamePerry` (the
     pairing link at `/pair?…`, opened while paired, says "Already paired with
-    this Perry" and keeps the key and the device); `unpairForgetsTheKey`
+    this Perry" and keeps the key and the device, and so does one without the
+    server id that names the address in use); `unpairForgetsTheKey`
     (Unpair, confirmed, forgets the key, Perry keeps no push token for the
     phone, a reload stays on the pair screen; the phone pairs again for the
     rest).

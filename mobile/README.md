@@ -79,7 +79,11 @@ action sheet (`src/perry/pair-link-sheet.tsx`; `src/app/+native-intent.tsx`
 keeps the router off the pair screen, which is shut while paired): the same
 Perry says "Already paired with this Perry" and nothing changes; another one
 asks "Pair with the new Perry? This phone will forget <name>.", and Pair
-unpairs and pairs with the new one on the pair screen.
+unpairs and pairs with the new one on the pair screen, saying "Pairing…" until
+it shows. The same Perry is told by the link's server id; a link without one
+is the same Perry when it names an address in use or one of its addresses
+answers with this Perry's id, and one whose addresses don't answer says so
+and changes nothing.
 
 The banner tells apart this phone being offline, the network being in the way
 (a Wi-Fi sign-in page, DNS), Tailscale being off on the phone, Perry restarting
