@@ -14,7 +14,7 @@ import type { PendingApproval } from "@/convex/approvals";
 import { decide, describeSettled, type Outcome } from "~/needs-you/decide";
 import { TASK_REPLIES, useQuestionAnswers, useTaskAnswer, type TaskQuestionItem } from "~/needs-you/questions";
 import { usePerry } from "~/perry/provider";
-import { PendingApprovalCard, type ApprovalDecision } from "~/t3/features/threads/PendingApprovalCard";
+import { PendingApprovalCard, type ApprovalDecision, type PendingApprovalCardProps } from "~/t3/features/threads/PendingApprovalCard";
 import { PendingUserInputCard, type PendingUserInputCardProps, type PendingUserInputQuestion } from "~/t3/features/threads/PendingUserInputCard";
 import { USER_INPUT_TOGGLE_DURATION_MS } from "~/t3/features/threads/pendingUserInputLayout";
 
@@ -95,7 +95,14 @@ export function useUserInputMotion(requestId: string | null) {
 }
 
 /** The oldest of this chat's approvals, answered with decide.ts: a late or failed answer comes back as an outcome. */
-export function ApprovalDock({ approvals, offline, onAnswering, onOutcome }: { approvals: PendingApproval[]; offline: boolean; onAnswering: (id: string) => void; onOutcome: (outcome: Outcome) => void }) {
+export function ApprovalDock({ approvals, offline, maxHeight, onAnswering, onOutcome }: {
+  approvals: PendingApproval[];
+  offline: boolean;
+  /** The room for the card (its details scroll inside it). */
+  maxHeight?: PendingApprovalCardProps["maxHeight"];
+  onAnswering: (id: string) => void;
+  onOutcome: (outcome: Outcome) => void;
+}) {
   const client = useConvex();
   const { key } = usePerry().session!.server;
   const [responding, setResponding] = useState<string | null>(null);
@@ -109,7 +116,7 @@ export function ApprovalDock({ approvals, offline, onAnswering, onOutcome }: { a
     if (outcome.tone !== "quiet") setResponding((current) => current === requestId ? null : current);
     onOutcome(outcome);
   };
-  return <PendingApprovalCard canOperateThread={!offline} approval={approval} count={approvals.length} respondingApprovalId={responding} onRespond={respond} />;
+  return <PendingApprovalCard canOperateThread={!offline} approval={approval} count={approvals.length} respondingApprovalId={responding} onRespond={respond} {...(maxHeight ? { maxHeight } : {})} />;
 }
 
 type Layout = Pick<PendingUserInputCardProps, "canOperateThread" | "maxHeight" | "collapsed" | "onToggleCollapsed" | "onStopThread" | "cardProgress" | "cardCoverage" | "onLayout" | "onInputFocusChange">;

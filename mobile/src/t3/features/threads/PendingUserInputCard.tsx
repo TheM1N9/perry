@@ -4,10 +4,11 @@
 // question shows as plain selectable text with a task's details under it (no markdown, links or text direction); the
 // answer box is lifted from T3's QuestionAttachments.tsx without attachments, which Perry's questions don't carry;
 // there is no Dismiss, and a failed answer says so in the card. In a browser, as on Android, the card takes its room
-// in the page rather than rising over the messages.
+// in the page rather than rising over the messages. A focused answer box scrolls whole into view inside the card, as
+// the keyboard shrinks it.
 import { Button } from "../../components/ui/Button";
 import { T, useGT } from "../../lib/gt";
-import { useEffect, useRef, useState } from "react";
+import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent, type TextInputInstance } from "react-native";
 import Animated, {
   useAnimatedStyle,
@@ -23,6 +24,8 @@ import { cn } from "../../lib/cn";
 
 /** iOS lets the card rise over what is above it; elsewhere a touch outside its parent is lost, so it takes its room. */
 const IN_FLOW = Platform.OS !== "ios";
+/** Room kept under a focused answer box when it is scrolled into view. */
+const REVEAL_GAP = 12;
 
 export interface PendingUserInputQuestion {
   readonly id: string;
@@ -119,6 +122,21 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   }));
   const overlayHeightStyle = useAnimatedStyle(() => ({ height: maxHeight.value }));
 
+  // Where each question and its answer box sit in the scroll, so the focused box can be kept in view.
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const view = useRef({ height: 0, y: 0, focused: null as string | null });
+  const blocks = useRef(new Map<string, number>());
+  const boxes = useRef(new Map<string, { y: number; height: number }>());
+  const reveal = (animated: boolean) => {
+    const { focused, height, y } = view.current;
+    const box = focused ? boxes.current.get(focused) : undefined;
+    if (!focused || !box || height <= 0) return;
+    const top = (blocks.current.get(focused) ?? 0) + box.y;
+    const bottom = top + box.height + REVEAL_GAP;
+    if (bottom > y + height) scroll.current?.scrollTo({ y: Math.max(0, Math.min(top - REVEAL_GAP, bottom - height)), animated });
+    else if (top < y) scroll.current?.scrollTo({ y: Math.max(0, top - REVEAL_GAP), animated });
+  };
+
   const stopButton = props.onStopThread ? (
     <ControlPill
       accessibilityLabel={gt`Stop the reply`}
@@ -196,17 +214,29 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         {stopButton}
       </View>
       <ScrollView
+        ref={scroll}
         bounces={false}
         className="min-h-0"
-        contentContainerClassName="gap-2.5 pb-1"
+        contentContainerClassName="gap-2.5 pb-3"
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled
         showsVerticalScrollIndicator
+        scrollEventThrottle={16}
         style={{ flexShrink: 1 }}
+        onScroll={(event) => { view.current.y = event.nativeEvent.contentOffset.y; }}
+        onLayout={(event) => {
+          // The keyboard shrinks the card: keep the box being typed in whole.
+          view.current.height = event.nativeEvent.layout.height;
+          reveal(false);
+        }}
       >
         {props.pendingUserInput.questions.map((question) => {
           return (
-            <View key={question.id} className="gap-2 pt-1">
+            <View
+              key={question.id}
+              className="gap-2 pt-1"
+              onLayout={(event) => { blocks.current.set(question.id, event.nativeEvent.layout.y); }}
+            >
               {question.header ? (
                 <Text className="font-t3-bold text-xs uppercase tracking-[1px] text-foreground-muted">
                   {question.header}
@@ -260,7 +290,16 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                   disabled={responseDisabled}
                   value={props.customAnswer(question)}
                   onChangeText={(value) => props.onChangeCustomAnswer(question, value)}
-                  onInputFocusChange={props.onInputFocusChange}
+                  onInputFocusChange={(focused) => {
+                    if (focused) view.current.focused = question.id;
+                    else if (view.current.focused === question.id) view.current.focused = null;
+                    props.onInputFocusChange?.(focused);
+                    if (focused) reveal(true);
+                  }}
+                  onLayout={(event) => {
+                    const { y, height } = event.nativeEvent.layout;
+                    boxes.current.set(question.id, { y, height });
+                  }}
                 />
               ) : null}
             </View>
@@ -313,6 +352,7 @@ function QuestionAnswerInput(props: {
   value: string;
   onChangeText: (value: string) => void;
   onInputFocusChange?: ((focused: boolean) => void) | undefined;
+  onLayout?: ((event: LayoutChangeEvent) => void) | undefined;
 }) {
   const focusedRef = useRef(false);
   const onInputFocusChange = props.onInputFocusChange;
@@ -353,6 +393,7 @@ function QuestionAnswerInput(props: {
         onInputFocusChange?.(false);
       }}
       placeholder={props.placeholder}
+      onLayout={props.onLayout}
       className="min-h-[54px] rounded-2xl border border-input-border bg-input px-3.5 py-3 font-sans text-base text-foreground"
     />
   );

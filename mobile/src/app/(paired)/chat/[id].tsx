@@ -10,7 +10,7 @@ import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-route
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Platform, useColorScheme, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
-import Animated, { FadeInDown, FadeOut, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue } from "react-native-reanimated";
+import Animated, { FadeInDown, FadeOut, useAnimatedReaction, useDerivedValue, useReducedMotion, useSharedValue } from "react-native-reanimated";
 import { useConvex, useMutation, useOptionalQuery, usePaginatedQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -198,13 +198,10 @@ export default function Thread() {
   const pendingUserInputMaxHeight = useDerivedValue(() => derivePendingUserInputMaxHeight({
     windowHeight: screenAreaHeight, keyboardHeight: -keyboardTranslation.value, navigationHeaderHeight: 0, composerOverlapHeight: composerBottomInset,
   }));
-  // An approval sits above the composer, so it gives up the composer's height.
+  // An approval sits above the composer, so it gives up the composer's height; within that, only its details scroll.
   const composerHeight = useSharedValue(0);
-  const approvalHeightStyle = useAnimatedStyle(() => ({
-    maxHeight: derivePendingUserInputMaxHeight({
-      windowHeight: screenAreaHeight, keyboardHeight: -keyboardTranslation.value, navigationHeaderHeight: 0, composerOverlapHeight: composerHeight.value,
-    }),
-    flexGrow: 0,
+  const approvalMaxHeight = useDerivedValue(() => derivePendingUserInputMaxHeight({
+    windowHeight: screenAreaHeight, keyboardHeight: -keyboardTranslation.value, navigationHeaderHeight: 0, composerOverlapHeight: composerHeight.value,
   }));
   const userInput = useUserInputMotion(asked?.id ?? null);
   // On iOS the question card rises over the list: the list's end and the floating control make room for it.
@@ -284,9 +281,8 @@ export default function Thread() {
           exiting={FadeOut.duration(140)}
         >
           {approval ? (
-            <Animated.ScrollView key={approval.id} style={approvalHeightStyle} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
-              <ApprovalDock approvals={requests.approvals} offline={offline} onAnswering={answering} onOutcome={onApprovalOutcome} />
-            </Animated.ScrollView>
+            // Capped at the room left above the composer: its details scroll, its buttons stay in view.
+            <ApprovalDock key={approval.id} approvals={requests.approvals} offline={offline} maxHeight={approvalMaxHeight} onAnswering={answering} onOutcome={onApprovalOutcome} />
           ) : null}
           {asked ? (
             <QuestionDock asked={asked} onAnswering={answering} onAnswered={clearFocus} layout={{

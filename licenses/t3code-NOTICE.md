@@ -62,9 +62,10 @@ What a reply waits on docks in its chat as T3 Code's thread screen docks a pendi
 Perry's edits at its top: `features/threads/PendingApprovalCard.tsx` (Perry's approval in Needs you's words: who
 wants to do what, the command, folder, paths, details, reviewer or change to Brain, when it is declined unanswered,
 allow once, always allow where a rule can be saved, decline, and how many more wait; without the provider-process,
-push-hooks and full-access notes) and `features/threads/PendingUserInputCard.tsx` (Perry's questions and a task's,
+push-hooks and full-access notes; only its details scroll, so the buttons always show, with the command on a grouped
+surface, Always allow outlined, and a rule's folder said as "this folder") and `features/threads/PendingUserInputCard.tsx` (Perry's questions and a task's,
 in Perry's words, read through Needs you's logic; plain text for the question, no Dismiss, a failed answer said in
-the card, and in a browser the card takes its room as on Android), with its answer box lifted from
+the card, a focused answer box scrolled whole into view, and in a browser the card takes its room as on Android), with its answer box lifted from
 `features/threads/QuestionAttachments.tsx` without attachments, which Perry's questions don't carry.
 `floating-working-control.tsx` keeps T3's lift over a rising question card. How the cards dock above the composer
 (their fade in and out, the question's collapse and keyboard-aware height, the list's room for them, a question in
