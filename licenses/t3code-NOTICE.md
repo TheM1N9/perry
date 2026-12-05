@@ -56,3 +56,26 @@ keyboard handling, landing at the newest, end following and Jump to latest) foll
 T3's `ThreadDetailScreen.tsx` in Perry's own `mobile/src/chats/feed.tsx` and
 `mobile/src/app/(paired)/chat/[id].tsx`, and the `@legendapp/list` 3.9.0 patch in
 `mobile/patches/` is T3 Code's, as is.
+
+The Chats tab is built from T3 Code's home list. As is: `features/threads/threadListAnimations.ts`,
+`features/home/swipe-row-activation.ts`, `features/home/thread-dismissal.ts`,
+`features/home/FabScrollContext.ts`, `features/home/fab-scroll.ts` and
+`components/ui/FloatingActionButton.tsx`, `.android.tsx` and `.types.ts`. Adapted, each naming Perry's
+edits on its second line: `features/home/HomeScreen.tsx` (the list, its swipe coordination and the
+Android button's scroll, with Perry's rows, header, footer and empty state in place of T3's threads,
+shelves, projects, environments, filters and launch splash, and without the row activation and the
+trackpad gesture on the web), `features/threads/thread-list-v2-items.tsx` (the row, its status, the
+section divider as the Settled link, with plain props, Perry's states and words, a spinner for a chat
+that is working, a semibold title for an unseen reply, a chat's kind on the line under the title, no
+long-press menu, snooze, pin or archive, and the swipe's action on the row for VoiceOver and TalkBack),
+`features/home/thread-swipe-actions.tsx` (a full swipe read when the stock gesture handler's swipeable
+opens on release, in place of T3's patched release hook and native vertical-pan refusal; no app-wide
+scrolling flag; the click that ends a swipe swallowed on the web), `features/home/ThreadUndoNotice.tsx`
+(Perry's settle state and words in T3's toast, with refusals and a chat brought back, and no machine load
+pill), `features/home/home-empty-state.ts` (Perry's states and words, offline never a spinner),
+`features/home/AndroidHomeFab.tsx`, `.android.tsx` and `.shared.tsx` (T3's extended floating button with
+the caller's label, collapsing on scroll as T3's `ScrollComposeButton` does, under the system's tab bar),
+`features/threads/thread-search-match.tsx` (Perry's snippet with the searched words lit up, case aside,
+up to two lines, without who wrote it) and subsets of `features/threads/thread-list-v2-row-appearance.ts`
+and `features/threads/thread-row-emphasis.ts` (a working chat recedes). The route that feeds them,
+`mobile/src/app/(paired)/(tabs)/(chats)/index.tsx`, follows T3's `HomeRouteScreen.tsx`.
