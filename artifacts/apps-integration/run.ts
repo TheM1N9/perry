@@ -919,9 +919,25 @@ try {
 
   await step("libraryDeleteConfirmed", async () => {
     assert.ok(madeFile, "no file to delete");
-    await until(() => pressable('[role="button"]', "Delete"), "Delete on the file's page", 20);
-    await p.tap('[aria-label="Delete"]');
-    await until(() => p.visible('[data-testid="action-sheet"]'), "Delete asks first", 10);
+    // The one on top: the screens under the page stay laid out beneath it, with Deletes of their own (a to-do row's
+    // swipe action), so the file's is the Delete that is itself at its middle.
+    const onTop = () => inPage<boolean>(`function () {
+      document.querySelectorAll('[data-e2e="row"]').forEach((other) => other.removeAttribute("data-e2e"));
+      const e = [...document.querySelectorAll('[role="button"][aria-label="Delete"]')].find((e) => {
+        const r = e.getBoundingClientRect();
+        if (!r.height || e.getAttribute("aria-disabled") === "true") return false;
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return Boolean(hit) && e.contains(hit);
+      });
+      if (!e) return false; e.setAttribute("data-e2e", "row"); return true; }`);
+    // Back from the chat, the page may still be sliding in, and a tap mid-slide is lost: tap again until it asks.
+    let asked = false;
+    for (let tries = 0; tries < 3 && !asked; tries++) {
+      await until(onTop, "Delete on the file's page", 20);
+      await p.tap('[data-e2e="row"]');
+      asked = await until(() => p.visible('[data-testid="action-sheet"]'), "Delete asks first", 4).then(() => true, () => false);
+    }
+    assert.ok(asked, "Delete didn't ask first");
     assert.ok((await inPage<string>(`function () { return document.querySelector('[data-testid="action-sheet"]').innerText; }`)).includes(`Delete ${MADE_FILE}?`), "not the file's name in the question");
     await p.shot("34-library-delete-asks");
     await p.tap('[data-testid="action-sheet"] [aria-label="Delete"]');
@@ -948,6 +964,7 @@ try {
     await until(() => Boolean(meetingPush = pushed.slice(from).find((m) => m.data.meetingId === meetingId)), "Meeting notes ready at the stand-in Expo", 30);
     assert.equal(meetingPush!.data.kind, "meeting");
     await tab("Library", "/library");
+    await until(() => p.visible('[role="tab"][aria-label="Meetings"]'), "the Library's switch", 30);
     await p.tap('[role="tab"][aria-label="Meetings"]');
     await until(() => mark('[data-testid="library-meeting"]', MEETING_TITLE), "the meeting under Meetings", 30);
     await p.shot("36-library-meetings");
