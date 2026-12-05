@@ -447,8 +447,11 @@ async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolea
   const recent = threadId ? await ctx.db.query("agentMessages").withIndex("by_thread_order", (q) => q.eq("threadId", threadId)).order("desc").take(3) : [];
   const saved = recent.find((message) => (message.message.role === "user" || message.message.role === "assistant")
     && !taskBrief(chat, message.message.role, message.text) && words(message.text));
-  // What is not saved yet is newest, as getChatMessages shows it after the history, whatever its time says.
-  const newest = sent.filter((item) => words(item.text)).sort((a, b) => b.at - a.at)[0];
+  // What is not saved yet is newest, as getChatMessages shows it after the history, whatever its time says. One whose
+  // saved copy is already here (an outbox entry left behind) is passed over, as getChatMessages drops it.
+  const copied = (item: { text: string; at: number }) => recent.some((message) => message.message.role === "user"
+    && message._creationTime >= item.at && words(message.text) === words(item.text));
+  const newest = sent.filter((item) => words(item.text) && !copied(item)).sort((a, b) => b.at - a.at)[0];
   if (newest) return words(newest.text);
   return saved ? words(saved.text) : undefined;
 }

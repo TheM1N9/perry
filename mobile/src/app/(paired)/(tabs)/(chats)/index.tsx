@@ -296,7 +296,8 @@ export default function Chats() {
         {connection.status === "outdated" || connection.status === "unauthorized" ? <ConnectionBanner /> : null}
         {offline ? null : <NoEngineNotice serverKey={key} />}
         {waitingCount > 0 && !search ? <NeedsYouBanner count={waitingCount} onPress={() => router.push("/needs-you")} /> : null}
-        {readOnly ? null : (
+        {/* A search typed before Perry went out of reach keeps its field, so it can still be cleared. */}
+        {readOnly && !typed ? null : (
           <View className="flex-row">
             <SearchField inputRef={searchRef} autoFocus={false} accessibilityLabel="Search chats" clearAccessibilityLabel="Clear search" placeholder="Search" value={typed} onChangeText={setTyped} />
           </View>
