@@ -69,15 +69,19 @@ export const launcherFile = (home, platform = process.platform) => join(home, "b
  * each time, so a Perry set up or moved while the app runs is found.
  */
 export function checkoutOf({ repo, home, platform = process.platform }) {
-  const isCheckout = (dir) => existsSync(join(dir, "scripts", "perry.ts"));
-  if (isCheckout(repo)) return repo;
+  if (existsSync(join(repo, "scripts", "perry.ts"))) return repo;
+  return launcherCheckout(home, platform) ?? repo;
+}
+
+/** The checkout the `perry` launcher runs on Bun (`--cwd "<checkout>"`), or null: none, or a release's launcher. */
+export function launcherCheckout(home, platform = process.platform) {
   try {
     const named = /--cwd "([^"]+)"/.exec(readFileSync(launcherFile(home, platform), "utf8"))?.[1];
-    if (named && isCheckout(named)) return named;
+    return named && existsSync(join(named, "scripts", "perry.ts")) ? named : null;
   } catch {
     // No launcher: Perry was never set up on this computer.
+    return null;
   }
-  return repo;
 }
 
 /**

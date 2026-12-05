@@ -21,7 +21,7 @@ import { opensAtLogin, setOpenAtLogin } from "./login.js";
 import { dashboardPages } from "./pages.js";
 import { reports } from "./report.js";
 import { bundledPerry } from "./release.js";
-import { setupFlow } from "./setup.js";
+import { oldSetupInUse, setupFlow } from "./setup.js";
 import { call, desktopState, healthy, launcherFile, locate, moveTo, pair, perryCommand, resolveConnection, runPerry, serverVersion, settingsFile, startPerry, unencrypted, unpair } from "./server.js";
 import { watchPath } from "./watch.js";
 import { coverWhileLoading } from "./cover.js";
@@ -106,6 +106,8 @@ export function createDesktop(host) {
   let pairing = false;
   /** Setting Perry up on this computer (setup.js), once asked for: kept, as the window can close and open again meanwhile. */
   let setup = null;
+  /** Whether the move onto the carried release (setup.js, oldSetupInUse) was started this launch (load). */
+  let moveAsked = false;
   let crashTimer = null;
   let retryTimer = null;
   let signInTimer = null;
@@ -166,6 +168,12 @@ export function createDesktop(host) {
     }
     // Setup's settings, once written, make this Perry's own: its checklist stays up until it is done.
     if (setup?.state().running) return showScreen("setup", { setup: setup.state() });
+    // What this app's setup left before it carried Perry (his source, on Bun) moves onto the release it carries, his
+    // data, settings and engines kept: on the first look of each launch, rather than started as he was.
+    if (!setup && !moveAsked && connection.mode === "local" && movable()) {
+      moveAsked = true;
+      return void setUp();
+    }
     const fresh = warm && warm.connection === connection && Date.now() - warm.at < WARM_MS ? warm.found : null;
     warm = null;
     const found = await (fresh ?? locate(fetch, connection));
@@ -891,10 +899,16 @@ export function createDesktop(host) {
     return APPIMAGE && APPDIR && process.execPath.startsWith(join(APPDIR, sep)) ? APPIMAGE : process.execPath;
   }
 
+  /** Installed, with what this app's setup left before it carried Perry still in use: a move is due. */
+  function movable() {
+    return app.isPackaged && bundledPerry({ packaged: true }) !== null && oldSetupInUse(home);
+  }
+
   /** Set Perry up on this computer, or go on where it stopped. Once he runs, the launcher it wrote is how he is found. */
   async function setUp() {
-    // An unfinished setup goes on (Try again) even once its settings made this Perry the one connected to.
-    if ((connection.mode !== "unpaired" && !setup) || pairing) return;
+    // An unfinished setup goes on (Try again) even once its settings made this Perry the one connected to; a Perry the
+    // old setup left is moved onto the carried release.
+    if ((connection.mode !== "unpaired" && !setup && !movable()) || pairing) return;
     setup ??= setupFlow({
       fetch, home, commit: sourceCommit(), onError: reportError,
       // Installed, the Perry the app carries: nothing to download or build.

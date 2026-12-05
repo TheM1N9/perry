@@ -26,6 +26,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, "dist", "out");
 const SMOKE_ARTIFACT = join(HERE, "..", "..", "scripts", "smoke-artifact.mjs");
 const SETUP_STOP = join(HERE, "..", "..", "artifacts", "desktop-setup-stop", "run.mjs");
+const MOVE = join(HERE, "..", "..", "artifacts", "desktop-move", "run.mjs");
 
 /** [program, app.asar, folder name] of each unpacked app electron-builder left beside its installers. */
 const apps = readdirSync(OUT, { withFileTypes: true }).filter((entry) => entry.isDirectory()).flatMap(({ name }) => {
@@ -89,6 +90,8 @@ for (const [program, asar, name] of apps) {
     execFileSync(process.execPath, [SMOKE_ARTIFACT, join(copy, "perry"), "--node", existsSync(own) ? own : program, ...engine], { stdio: "inherit", timeout: 20 * 60_000 });
     // Set up over a Perry that didn't stop, the desktop app's setup never starts this one beside it.
     execFileSync(process.execPath, [SETUP_STOP, join(copy, "perry"), join(process.env.RUNNER_TEMP ?? tmpdir(), "desktop-setup-stop", name)], { stdio: "inherit", timeout: 5 * 60_000 });
+    // What the app's setup left before it carried Perry, moved onto this one (systemd stood in for: Linux).
+    if (process.platform === "linux") execFileSync(process.execPath, [MOVE, join(copy, "perry"), join(process.env.RUNNER_TEMP ?? tmpdir(), "desktop-move", name)], { stdio: "inherit", timeout: 10 * 60_000 });
   } finally {
     // Windows may still hold a file a moment after Perry's processes are ended (a terminal's ConPTY agent): with the
     // checks passed, a copy left in the temporary folder is only said.

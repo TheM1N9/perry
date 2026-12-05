@@ -115,6 +115,14 @@ jobs:
           name: desktop-setup-stop-${{ matrix.name }}
           path: ${{ runner.temp }}/desktop-setup-stop
           if-no-files-found: ignore
+      # And the move from what the app's old setup left (artifacts/desktop-move), on Linux.
+      - if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: 14
+          name: desktop-move-linux
+          path: ${{ runner.temp }}/desktop-move
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 14

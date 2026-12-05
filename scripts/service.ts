@@ -319,6 +319,24 @@ export function servicePid(ctx = serviceContext(), file = join(ctx.home, "servic
   }
 }
 
+/**
+ * Whether the service written on this computer is the one this Perry would write: its files as servicePlan has them.
+ * One written by another Perry (an earlier setup that ran a checkout on Bun, before the desktop app carried Perry)
+ * starts that one, so it is written again rather than started.
+ */
+export function serviceCurrent(ctx = serviceContext()): boolean {
+  return servicePlan(ctx).files.every((file) => {
+    try {
+      const written = readFileSync(file.path);
+      const content = file.encoding === "utf16le" ? written.toString("utf16le").replace(/^\ufeff/, "") : written.toString("utf8");
+      return content === file.content;
+    } catch {
+      // Not there (or unreadable): not this one.
+      return false;
+    }
+  });
+}
+
 /** What the service manager says, in a word or two. Reads only. */
 export function serviceState(ctx = serviceContext()): ServiceState {
   const plan = servicePlan(ctx);

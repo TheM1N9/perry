@@ -16,6 +16,17 @@ Perry starts from where the app is. The dashboard's first page then installs an
 engine (Settings → Engines, **Install**) and signs in to it. When the app opens
 and Perry isn't running, it starts him.
 
+An app from before it carried Perry set him up differently: it downloaded
+Node.js, Bun and pnpm into `~/.perry/runtime`, his source into `~/.perry/app`
+(his settings in its `.env.local`), and built him there. Opening a newer app
+over that moves him by itself, with the same checklist titled **Updating
+Perry**: it stops him, keeps his settings (as `~/.perry/settings.env`, the
+dashboard key and port unchanged, so paired phones and computers keep working),
+starts the carried Perry in his place, and then removes `~/.perry/app` and
+those three tools. His chats, files and engines in `~/.perry` stay where they
+are. A `~/.perry/settings.env` that was there already, and differs, is kept as
+`settings.env.before-move`.
+
 It does not update itself; to update, install a newer build over the old one.
 `perry pet`, which runs the same app from source, works as before.
 

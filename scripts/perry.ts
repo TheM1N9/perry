@@ -1063,7 +1063,7 @@ function step(phase: "settings" | "build" | "service" | "ready" | "finish") {
 }
 
 async function start({ pet = true } = {}): Promise<boolean> {
-  const { install, serviceState, serviceContext, servicePlan, runSteps } = await import("./service");
+  const { install, serviceState, serviceContext, servicePlan, runSteps, serviceCurrent } = await import("./service");
   if (!readEnvFile().DASHBOARD_KEY) {
     say(`\n${red("Perry is not set up yet.")} Run ${bold("perry setup")} first.\n`);
     return false;
@@ -1074,8 +1074,10 @@ async function start({ pet = true } = {}): Promise<boolean> {
   const state = serviceState(ctx);
   // Replace the old PowerShell launcher when an existing Windows install is next started/updated.
   const legacy = ctx.platform === "win32" && !existsSync(join(HOME, "service", "runner.exe"));
+  // A stopped service another Perry wrote (an earlier desktop setup's checkout on Bun) is written again for this one,
+  // rather than started; a running one is left running.
   const ok = state.installed && state.running && !legacy ? true
-    : ctx.platform === "win32" || !state.installed ? install() : runSteps(servicePlan(ctx).start, false);
+    : ctx.platform === "win32" || !state.installed || !serviceCurrent(ctx) ? install() : runSteps(servicePlan(ctx).start, false);
   if (!ok) return false;
   step("ready");
   const waiting = await spinner("Starting Perry…");
