@@ -16,7 +16,7 @@ import { Button, Field, Loading, Text } from "~/ui";
 import { Card, Section } from "./parts";
 
 /** Rows go "late" or "due soon" while the screen stays open, by Perry's clock rather than this phone's (E22). */
-function useNow(intervalMs: number) {
+export function useNow(intervalMs: number) {
   const [now, setNow] = useState(serverNow);
   useEffect(() => {
     const timer = setInterval(() => setNow(serverNow()), intervalMs);

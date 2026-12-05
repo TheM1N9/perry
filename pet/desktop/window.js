@@ -7,7 +7,7 @@
  * the last move, nothing read from a minimized window.
  */
 
-import { BrowserWindow, ipcMain, nativeTheme, screen, session, shell } from "electron";
+import { BrowserWindow, ipcMain, nativeTheme, screen, session, shell, systemPreferences } from "electron";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -35,6 +35,8 @@ const BAR_HEIGHT = 48;
 const MAC_BUTTON = { x: 16, radius: 7 };
 /** Perry's colours (app/globals.css): the window's own until the page paints, and the caption buttons' on it. */
 const LOOK = { light: { background: "#ffffff", symbols: "#1d1d1f" }, dark: { background: "#0c0c0e", symbols: "#f2f2f4" } };
+/** The window's background in the theme now: what shows before a page draws. */
+export const windowBackground = () => LOOK[nativeTheme.shouldUseDarkColors ? "dark" : "light"].background;
 /** How the preload names the platform to the page, as `<html data-desktop>`. */
 export const FRAME_NAMES = { darwin: "mac", win32: "windows", linux: "linux" };
 
@@ -88,7 +90,16 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
 
   const partition = session.fromPartition(PARTITION);
   const allowed = (permission, url) => PERMISSIONS.has(permission) && origin(url) === origin(base());
-  partition.setPermissionRequestHandler((_contents, permission, callback, details) => callback(allowed(permission, details.requestingUrl)));
+  partition.setPermissionRequestHandler((_contents, permission, callback, details) => {
+    if (!allowed(permission, details.requestingUrl)) { callback(false); return; }
+    // The microphone for the first time on a Mac (Riff's dictation, voice notes): macOS asks the person, once, for
+    // the whole app, rather than the page being told no without anyone being asked.
+    if (permission === "media" && process.platform === "darwin" && details.mediaTypes?.includes("audio") && systemPreferences.getMediaAccessStatus("microphone") === "not-determined") {
+      systemPreferences.askForMediaAccess("microphone").then(callback, () => callback(false));
+      return;
+    }
+    callback(true);
+  });
   partition.setPermissionCheckHandler((_contents, permission, requestingOrigin) => allowed(permission, requestingOrigin));
 
   const external = (url) => {

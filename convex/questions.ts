@@ -12,6 +12,7 @@ import { authenticate } from "./runner";
 import { assertDashboardKey } from "./lib/auth";
 import { pushReplaces } from "./push";
 import { saveMessages } from "./lib/agent";
+import { titleOf } from "./dashboard";
 
 const question = v.object({ id: v.string(), header: v.string(), question: v.string(), options: v.array(v.object({ label: v.string(), description: v.string() })), multiple: v.optional(v.boolean()) });
 
@@ -99,6 +100,20 @@ export const pending = query({
     const rows = await ctx.db.query("userQuestions").withIndex("by_chat", q => q.eq("conversationId", conversationId).eq("status", "pending")).collect();
     const live = await Promise.all(rows.map(async row => { const turn = await ctx.db.get(row.turnId); return turn?.status === "running" && !turn.stopRequested ? row : null; }));
     return live.filter(row => row !== null);
+  },
+});
+/**
+ * Every question waiting on the owner, with its chat: the same set pendingCount counts, so the desktop tray lists
+ * each one it counts, whichever chat it is in.
+ */
+export const pendingForOwner = query({
+  args: { key: v.string() },
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    return await Promise.all((await pendingOwnerQuestions(ctx)).map(async (row) => {
+      const chat = await ctx.db.get(row.conversationId);
+      return { id: row._id, chatId: row.conversationId, chat: chat ? titleOf(chat) : "Chat", text: row.questions[0]?.question ?? "" };
+    }));
   },
 });
 export const pendingCount = query({

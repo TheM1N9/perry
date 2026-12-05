@@ -3,7 +3,7 @@
 import { Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { useConvex, useMutation, useQuery } from "@/client/react";
+import { useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { ComputeView } from "@/convex/dashboard";
 import { errorText, plural } from "@/lib/format";
@@ -12,7 +12,6 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { ActionButton, EmptyState, List, ListSkeleton, RelativeTime, Section, StatusBadge, TextTip, type Tone } from "../common";
-import { removeWithUndo, useRemoving } from "../undo-remove";
 
 /**
  * Settings → Computers: the computers Perry works on. Each one runs an engine
@@ -29,9 +28,9 @@ export function Computers() {
   const revoked = compute?.runners.filter((runner) => runner.revoked) ?? [];
 
   return (
-    <Section title="Computers" tip="Add one by installing Perry on it and starting it from the Perry app there. Each computer dials out, so none can be reached from the internet.">
+    <Section title="Connected computers" tip="Add one by installing Perry there and starting it from the Perry app. Each computer dials out, so none is open to the internet.">
       {compute === undefined ? <ListSkeleton rows={2} /> : active.length === 0
-        ? <EmptyState title={compute.runners.length ? "Every computer here was revoked" : "No computer connected"}>Open the Perry app’s menu on your computer (its icon in the menu bar or tray): choose Start Perry if it says Perry isn’t running, or Restart Perry if it says he is.</EmptyState>
+        ? <EmptyState title={compute.runners.length ? "Every computer here was revoked" : "No computer connected"}>In the Perry app’s menu, choose Start Perry, or Restart Perry if it says he’s running.</EmptyState>
         : <List label="Computers">{[...active, ...(showRevoked ? revoked : [])].map((runner) => <RunnerRow key={runner.id} runner={runner} />)}</List>}
       {revoked.length > 0 && active.length > 0 && (
         <Button variant="link" size="sm" className="mt-2 px-0 text-muted-foreground" aria-expanded={showRevoked} onClick={() => setShowRevoked(!showRevoked)}>
@@ -59,7 +58,7 @@ function RunnerRow({ runner }: { runner: ComputeView["runners"][number] }) {
           {runner.workdir && <TextTip tip={runner.workdir} className="max-w-full truncate font-mono text-xs leading-5">{runner.workdir}</TextTip>}
           {runner.lastSeenAt && <span>Seen <RelativeTime at={runner.lastSeenAt} /></span>}
         </p>
-        {!runner.revoked && !runner.online && <p className="mt-1 text-sm text-muted-foreground">In the Perry app’s menu on that computer, choose Start Perry if it says Perry isn’t running, or Restart Perry if it says he is.</p>}
+        {!runner.revoked && !runner.online && <p className="mt-1 text-xs text-muted-foreground">In the Perry app’s menu there, choose Start Perry, or Restart Perry if it says he’s running.</p>}
       </div>
       {!runner.revoked && (
         <ActionButton variant="ghost" size="sm" className="shrink-0 text-muted-foreground hover:text-destructive" action={() => revoke({ key: dashboardKey, runnerId: runner.id })} success={`${runner.name} can no longer run anything.`}
@@ -75,17 +74,19 @@ function RunnerRow({ runner }: { runner: ComputeView["runners"][number] }) {
 export function ApprovalRules() {
   const { dashboardKey } = useSession();
   const telegram = useQuery(api.dashboard.getCompute, { key: dashboardKey })?.telegramApprovals;
-  const listed = useQuery(api.approvals.rules, { key: dashboardKey });
-  const removing = useRemoving();
-  const rules = listed?.filter((rule) => !removing.has(rule.id));
-  const client = useConvex();
+  const rules = useQuery(api.approvals.rules, { key: dashboardKey });
+  // Removed on the server at once, not after an Undo window: a rule waiting to be deleted would still allow requests.
+  const deleteRule = useMutation(api.approvals.deleteRule).withOptimisticUpdate((store, args) => {
+    const current = store.getQuery(api.approvals.rules, { key: args.key });
+    if (current) store.setQuery(api.approvals.rules, { key: args.key }, current.filter((rule) => rule.id !== args.id));
+  });
   const setTelegram = useMutation(api.dashboard.setTelegramApprovals).withOptimisticUpdate((store, args) => {
     const current = store.getQuery(api.dashboard.getCompute, { key: args.key });
     if (current) store.setQuery(api.dashboard.getCompute, { key: args.key }, { ...current, telegramApprovals: { ...current.telegramApprovals, enabled: args.enabled } });
   });
 
   return (
-    <Section title="Always allowed" tip="Saved when you answer Always allow: a matching request then runs without asking. A decline is never remembered.">
+    <Section title="Always allowed" tip="Saved when you answer Always allow; a matching request then runs without asking. A decline is never remembered.">
       {telegram?.ownerOnTelegram && (
         <label className="mb-4 flex cursor-pointer items-start justify-between gap-4">
           <span className="text-sm font-medium">Ask me on Telegram too</span>
@@ -108,9 +109,10 @@ export function ApprovalRules() {
                   {rule.lastUsedAt && <span>last <RelativeTime at={rule.lastUsedAt} /></span>}
                 </p>
               </div>
-              {/* With Undo rather than a question (undo-remove.ts): it is a click to put back. */}
+              {/* No question and no Undo: taking a permission away is the safe direction, and Always allow saves it again. */}
               <Button variant="ghost" size="icon-sm" aria-label="Delete rule" className="shrink-0 text-muted-foreground hover:text-destructive"
-                onClick={() => removeWithUndo(client, { id: rule.id, path: "approvals:deleteRule", args: { key: dashboardKey, id: rule.id }, message: "Deleted the rule. Matching requests ask again." })}>
+                onClick={() => void deleteRule({ key: dashboardKey, id: rule.id })
+                  .then(() => toast.success("Deleted the rule. Matching requests ask again."), (cause) => toast.error(errorText(cause)))}>
                 <Trash2Icon />
               </Button>
             </li>

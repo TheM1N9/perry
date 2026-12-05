@@ -3,14 +3,15 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
-  CircleCheckIcon, CircleDashedIcon, CircleDotIcon, CircleIcon, CircleMinusIcon, CirclePauseIcon, CircleSlashIcon, CircleXIcon, ChevronDownIcon, ListFilterIcon,
-  ChevronRightIcon, FileTextIcon, ListChecksIcon, SearchIcon, XIcon, Columns3Icon, ListIcon, ActivityIcon, BellIcon, ArrowUpRightIcon, type LucideIcon,
+  CircleCheckIcon, CircleDashedIcon, CircleDotIcon, CircleIcon, CircleMinusIcon, CircleSlashIcon, ChevronDownIcon, ListFilterIcon,
+  ChevronRightIcon, FileTextIcon, ListChecksIcon, SearchIcon, XIcon, Columns3Icon, ListIcon, ActivityIcon, BellIcon, type LucideIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useConnection, useQuery } from "@/client/react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useConnection, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { BoardEvent, BoardHolder, BoardStatus, BoardThread, BoardView, BoardWaiting, FeedItem, ThreadView } from "@/convex/board";
 import type { InboxItem } from "@/convex/dashboard";
+import type { Id } from "@/convex/_generated/dataModel";
 import { ENGINE_LABELS } from "@/convex/lib/engines";
 import { PICKED_BY, routeLabel } from "@/convex/lib/routing";
 import { tickText, useNow } from "@/lib/format";
@@ -32,6 +33,11 @@ import { ApprovalCard } from "../approval-card";
 import { TaskSteering } from "../task-steering";
 import { BoardPause } from "../pause";
 import { ChannelActions, MarkUpdateRead, noticeThread, ThreadActions, type Notice } from "./board-actions";
+import { DoneToggle, GoalProgress, HealthLine, QuickActions, RECENT_DONE_MS, RETRY, useDoneFold, WaitingAge } from "./board-needs";
+import { attempt } from "../common";
+import { groupUpdates, type UpdateGroup } from "@/convex/lib/updates";
+import { plainReason } from "@/convex/lib/plain";
+import { StatusRing } from "./board-status";
 
 /** Rows drawn at a time; the rest are a click away. */
 const PAGE = 60;
@@ -40,23 +46,20 @@ const ACTIVITY = 60;
 
 // --- State: one glyph and word, everywhere ---------------------------------------------------------------------
 
-const GLYPH: Record<BoardStatus, LucideIcon> = {
-  queued: CircleIcon, blocked: CircleDashedIcon, working: CircleDotIcon, waiting: CirclePauseIcon, done: CircleCheckIcon, failed: CircleXIcon,
-};
 /** Labels that share a status but not a meaning get a glyph of their own: paused is not done, stopped did not finish. */
-const LABEL_GLYPH: Record<string, LucideIcon> = { paused: CircleMinusIcon, stopped: CircleSlashIcon, cancelled: CircleSlashIcon, tracked: ListChecksIcon, "result ready": FileTextIcon };
-const WORD: Record<BoardStatus, string> = { queued: "queued", blocked: "waiting", working: "working", waiting: "needs you", done: "done", failed: "failed" };
+const LABEL_GLYPH: Record<string, LucideIcon> = { paused: CircleMinusIcon, stopped: CircleSlashIcon, cancelled: CircleSlashIcon, tracked: ListChecksIcon, "ready for review": FileTextIcon };
+const WORD: Record<BoardStatus, string> = { queued: "queued", blocked: "held up", working: "working", waiting: "needs you", review: "ready for review", done: "done", failed: "failed" };
 const TONE: Partial<Record<BoardStatus, string>> = { waiting: "text-warning", failed: "text-destructive" };
 /** A label short enough for the state column says more than the bare state ("paused", "stopped"); a longer one goes on line 2. */
 const wordOf = (status: BoardStatus, label?: string) => label && label.length <= 12 ? label.toLowerCase() : WORD[status];
 
 /** `compact`: in a narrow list the glyph stands alone, its word still there for a screen reader and on hover. */
 function State({ status, label, live = true, compact = false, className }: { status: BoardStatus; label?: string; live?: boolean; compact?: boolean; className?: string }) {
-  const Glyph = (label && LABEL_GLYPH[label.toLowerCase()]) || GLYPH[status];
+  const Glyph = label ? LABEL_GLYPH[label.toLowerCase()] : undefined;
   const word = wordOf(status, label);
   return (
     <span className={cn("inline-flex min-w-0 items-center gap-1.5", TONE[status], className)} data-state={status} title={compact ? word : undefined}>
-      <Glyph aria-hidden className={cn("size-3.5 shrink-0", status === "working" && live && "motion-safe:[&>circle:last-child]:animate-pulse")} />
+      {Glyph ? <Glyph aria-hidden className="size-3.5 shrink-0" /> : <StatusRing status={status} className={cn(status === "working" && live && "motion-safe:[&>path]:animate-pulse")} />}
       <span className={cn("truncate", compact && "@max-[36rem]:sr-only")}>{word}</span>
     </span>
   );
@@ -90,8 +93,11 @@ function Ticking({ since, format = span, className }: { since: number; format?: 
 }
 
 const going = (status: BoardStatus) => status === "working" || status === "waiting" || status === "blocked";
-/** Who did it, as the viewer names an agent: "codex via PC". */
-const actor = (holder?: BoardHolder) => holder?.engine ? `${holder.engine}${holder.machine ? ` via ${holder.machine}` : ""}` : holder?.machine ?? "perry";
+/** Who did it, in words: "Grok on studio-mac", or just "Grok" where there is one computer and naming it says nothing. */
+const actor = (holder?: BoardHolder, solo = false) => {
+  const machine = solo ? undefined : holder?.machine;
+  return holder?.engine ? `${ENGINE_LABELS[holder.engine] ?? holder.engine}${machine ? ` on ${machine}` : ""}` : machine ?? "Perry";
+};
 
 // --- Channels: as the viewer lists them, grouped -----------------------------------------------------------------
 
@@ -103,6 +109,8 @@ const KIND_CHANNELS: Channel[] = [
   { id: "heartbeat", name: "Heartbeat", group: "Work", has: (thread) => thread.kind === "heartbeat" },
   { id: "watches", name: "Page watches", group: "Work", has: (thread) => thread.kind === "watch" },
   { id: "goals", name: "Goals", group: "Work", has: (thread) => thread.kind === "goal" },
+  // Perry's own upkeep (its schedules and its own ideas): off the rest of the board, here and behind the health line.
+  { id: "health", name: "Perry's upkeep", group: "Work", has: (thread) => Boolean(thread.system) },
 ];
 /** The channel a thread is shown in: its project's, else its kind's. */
 function channelName(thread: BoardThread, projects: BoardView["projects"]): string {
@@ -115,14 +123,14 @@ function channelName(thread: BoardThread, projects: BoardView["projects"]): stri
 
 // --- Tabs: the states the list can be narrowed to ----------------------------------------------------------------
 
-const TABS = ["open", "needs you", "updates", "working", "queued", "waiting", "done", "failed", "all"] as const;
+const TABS = ["open", "needs you", "review", "updates", "working", "queued", "waiting", "done", "failed", "all"] as const;
 type Tab = (typeof TABS)[number];
-const TAB_STATUS: Partial<Record<Tab, BoardStatus>> = { "needs you": "waiting", working: "working", queued: "queued", waiting: "blocked", done: "done", failed: "failed" };
+const TAB_STATUS: Partial<Record<Tab, BoardStatus>> = { "needs you": "waiting", review: "review", working: "working", queued: "queued", waiting: "blocked", done: "done", failed: "failed" };
 /** How a thread stands on the board: one with something waiting on the owner needs them, whatever its last turn did. */
 const standing = (thread: BoardThread, waiting?: BoardWaiting): BoardStatus => waiting ? "waiting" : thread.status;
 /** Ongoing rather than at work: a watch or a goal is always on, so it counts as open only in its own channel. */
 const ongoing = (thread: BoardThread) => thread.kind === "watch" || thread.kind === "goal";
-const savedTask = (thread: BoardThread) => thread.kind === "task" && (thread.label === "Tracked" || thread.label === "Result ready");
+const savedTask = (thread: BoardThread) => thread.kind === "task" && thread.label === "Tracked";
 /** Open work can progress or needs a decision; passive records remain in Waiting and All. */
 const isOpen = (status: BoardStatus, thread: BoardThread, channel?: string) => status !== "done" && status !== "failed" && (status === "waiting" || !savedTask(thread)) && (!ongoing(thread) || channel === (thread.kind === "watch" ? "watches" : "goals"));
 const inTab = (status: BoardStatus, thread: BoardThread, tab: Tab, channel?: string) =>
@@ -223,16 +231,18 @@ export function Board() {
   /** What Needs you listed besides questions: a failure, a schedule's news, a watch that fired; each on its thread. */
   const notices = useMemo(() => (inbox ?? []).filter((item): item is Notice => item.kind !== "question"), [inbox]);
   const noticeFor = useMemo(() => new Map(notices.flatMap((item) => { const thread = noticeThread(item); return thread ? [[thread, item] as const] : []; })), [notices]);
-  const updates = useMemo(() => notices.filter(item => {
-    const thread = board?.threads.find(thread => thread.id === noticeThread(item));
-    return searchText(place.q, `${item.title} ${item.text}`) && (!channel || Boolean(thread && channel.has(thread)))
+  // The same news once: deliveries by chat or day, repeated failures once, Perry's own upkeep under health.
+  const grouped = useMemo(() => groupUpdates(inbox ?? []), [inbox]);
+  const updates = useMemo(() => grouped.updates.filter(group => {
+    const thread = board?.threads.find(thread => thread.id === noticeThread(group.items[0]));
+    return searchText(place.q, `${group.title} ${group.text}`) && (!channel || Boolean(thread && channel.has(thread)))
       && (!place.computer || Boolean(thread && onComputer(thread, place.computer)));
-  }), [notices, board, place.q, place.computer, channel]);
+  }), [grouped, board, place.q, place.computer, channel]);
 
   const openedThread = useRef<string | null>(null);
   if (place.thread) openedThread.current = place.thread;
   const pane = !place.thread ? null : place.thread.startsWith("update:")
-    ? <UpdatePane id={place.thread} notices={inbox === undefined ? undefined : notices} close={place.href({ thread: null })} />
+    ? <UpdatePane id={place.thread} groups={inbox === undefined ? undefined : [...grouped.updates, ...grouped.health]} close={place.href({ thread: null })} />
     : place.thread.startsWith("approval:")
     ? <ApprovalPane key={place.thread} id={place.thread} close={place.href({ thread: null })} />
     : <Pane key={place.thread} id={place.thread} close={place.href({ thread: null })} projects={board?.projects ?? []} notice={noticeFor.get(place.thread)} onSeen={mark} overlay place={(thread) => place.href({ thread })} />;
@@ -242,21 +252,29 @@ export function Board() {
   return (
     <div className="flex h-svh min-h-0 min-w-0 text-sm leading-5" data-board>
       <main id="content" tabIndex={-1} className="@container flex min-w-0 flex-1 flex-col outline-none">
-        <Header place={place} board={board} updates={updates.length}
+        <Header place={place} board={board} updates={grouped.actionable}
           actions={<>
-            <ChannelActions channel={channel?.id} updates={place.view === "tasks" && place.tab === "updates"} notices={updates} compact={false} onCreated={id => place.go({ view: "tasks", channel: "tasks", tab: "all", thread: `task:${id}`, q: null, computer: null })} />
+            <ChannelActions channel={channel?.id} updates={place.view === "tasks" && place.tab === "updates"} notices={updates.flatMap(group => group.items)} compact={false} onCreated={id => place.go({ view: "tasks", channel: "tasks", tab: "all", thread: `task:${id}`, q: null, computer: null })} />
             <BoardPause active={busy} compact />
           </>} />
         <SearchWork place={place} channels={channels} board={board} />
         {place.view === "tasks"
-          ? <Tasks board={board} place={place} channel={channel} waitingFor={waitingFor} loose={loose} noticeFor={noticeFor} updates={inbox === undefined ? undefined : updates} unseen={unseen} />
+          ? <Tasks board={board} place={place} channel={channel} waitingFor={waitingFor} loose={loose} updates={inbox === undefined ? undefined : updates} health={grouped.health} unseen={unseen} />
           : <Activity board={board} place={place} channel={channel} />}
       </main>
       <Sheet open={Boolean(place.thread)} onOpenChange={open => { if (!open) place.go({ thread: null }); }}>
         <SheetContent showCloseButton={false} className="gap-0 text-sm outline-none data-[side=right]:w-full data-[side=right]:sm:max-w-xl" aria-describedby={undefined}
+          aria-keyshortcuts="J K"
+          onKeyDown={event => {
+            // J and K step to the next card on the board without closing the pane, as a preview does.
+            if (event.metaKey || event.ctrlKey || event.altKey || (event.key !== "j" && event.key !== "k")) return;
+            if ((event.target as HTMLElement).closest("input, textarea, select, [contenteditable=true], [role=menu]")) return;
+            const next = nextCard(place.thread, event.key === "j" ? 1 : -1);
+            if (next) { event.preventDefault(); place.go({ thread: next }); }
+          }}
           finalFocus={() => {
             const id = CSS.escape(openedThread.current ?? "");
-            return document.querySelector<HTMLElement>(`[data-card="${id}"] > a, [data-row="${id}"] > a`)
+            return document.querySelector<HTMLElement>(`[data-card="${id}"] [data-card-link], [data-row="${id}"] > a`)
               ?? document.querySelector<HTMLInputElement>("[data-board-search] input");
           }}>
           <SheetTitle className="sr-only">Work details</SheetTitle>
@@ -277,7 +295,7 @@ const searchText = (query: string | null, text: string) => {
 const matchesSearch = (thread: BoardThread, query: string | null, projects: BoardView["projects"] = []) => !query?.trim() || searchText(query,
   [thread.title, thread.ask, thread.now, thread.label, thread.kind, thread.holder?.engine, thread.holder?.model, thread.holder?.machine, projects.find(project => project.id === thread.projectId)?.name].filter(Boolean).join(" "));
 
-const TAB_LABEL: Record<Tab, string> = { all: "All work", open: "Active work", "needs you": "Needs you", updates: "Updates", working: "Working", queued: "Queued", waiting: "Waiting", done: "Done", failed: "Failed" };
+const TAB_LABEL: Record<Tab, string> = { all: "All work", open: "Active work", "needs you": "Needs you", review: "Ready for review", updates: "Updates", working: "Working", queued: "Queued", waiting: "Held up", done: "Done", failed: "Failed" };
 
 function SearchWork({ place, channels, board }: { place: ReturnType<typeof useAddress>; channels: Channel[]; board?: BoardView }) {
   const [draft, setDraft] = useState(place.q ?? "");
@@ -309,7 +327,7 @@ function SearchWork({ place, channels, board }: { place: ReturnType<typeof useAd
     {place.view === "tasks" && place.tab !== "updates" && <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="outline" className="h-10" aria-label="Filter by status" />}><span>{TAB_LABEL[place.tab]}</span><ChevronDownIcon /></DropdownMenuTrigger>
       <DropdownMenuContent align="start"><DropdownMenuRadioGroup value={place.tab} onValueChange={value => place.go({ tab: value as Tab })}>
-        {(["all", "open", "needs you", "working", "queued", "waiting", "done", "failed"] as const).map(tab => <DropdownMenuRadioItem closeOnClick key={tab} value={tab}>{TAB_LABEL[tab]}</DropdownMenuRadioItem>)}
+        {(["all", "open", "needs you", "review", "working", "queued", "waiting", "done", "failed"] as const).map(tab => <DropdownMenuRadioItem closeOnClick key={tab} value={tab}>{TAB_LABEL[tab]}</DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup></DropdownMenuContent>
     </DropdownMenu>}
     {(board?.machines.length ?? 0) > 1 && <DropdownMenu>
@@ -339,13 +357,14 @@ function Header({ place, board, updates, actions }: { place: ReturnType<typeof u
     { label: "Updates", icon: BellIcon, active: place.view === "tasks" && place.tab === "updates", href: place.href({ view: "tasks", tab: "updates", thread: null }) },
     { label: "Activity", icon: ActivityIcon, active: place.view === "activity", href: place.href({ view: "activity", thread: null }) },
   ];
-  // The top bar every page has (TopBar in common.tsx): one 3rem row level with the desktop app's window buttons, then the views.
-  return <header data-desktop-bar="" className="shrink-0 border-b">
-    <div className="flex h-12 items-center gap-2 pl-[calc(0.75rem+var(--desktop-inset-left,0px))] pr-[calc(0.75rem+var(--desktop-inset-right,0px))]">
+  // The top bar every page has (TopBar in common.tsx): one 3rem row level with the desktop app's window buttons, which
+  // alone drags the window, as on every other page; then the views.
+  return <div className="shrink-0 border-b">
+    <header data-desktop-bar="" className="flex h-12 items-center gap-2 pl-[calc(0.75rem+var(--desktop-inset-left,0px))] pr-[calc(0.75rem+var(--desktop-inset-right,0px))]">
       <SidebarTrigger className="text-muted-foreground" />
       <h1 className="min-w-0 flex-1 truncate text-sm font-medium">Board</h1>
       <div className="flex shrink-0 items-center gap-1">{actions}</div>
-    </div>
+    </header>
     <div className="flex min-w-0 items-center justify-between gap-2 px-4 sm:px-6">
       {/* Each view's word lines up with the board's own left edge below. */}
       <nav aria-label="Board views" className="-ml-2.5 flex min-w-0 gap-1 overflow-x-auto">
@@ -361,18 +380,21 @@ function Header({ place, board, updates, actions }: { place: ReturnType<typeof u
         {board && <span className="sr-only">, {board.machines.filter(machine => machine.online).length} computers online</span>}
       </span>
     </div>
-  </header>;
+  </div>;
 }
 
 /** Whether a thread passes the computer filter: what holds it now, or held it last. */
 const onComputer = (thread: BoardThread, computer: string | null) => !computer || thread.holder?.machine === computer;
 
-function Tasks({ board, place, channel, waitingFor, loose, noticeFor, updates, unseen }: {
+function Tasks({ board, place, channel, waitingFor, loose, updates, health, unseen }: {
   board?: BoardView; place: ReturnType<typeof useAddress>; channel?: Channel; waitingFor: Map<string, BoardWaiting>; loose: BoardWaiting[];
-  noticeFor: Map<string, Notice>; updates?: Notice[]; unseen: (thread: BoardThread) => boolean;
+  updates?: UpdateGroup[]; health: UpdateGroup[]; unseen: (thread: BoardThread) => boolean;
 }) {
+  const [doneOpen, setDoneOpen] = useDoneFold();
+  const [olderDone, setOlderDone] = useState(false);
   const [shown, setShown] = useState(PAGE);
-  useEffect(() => setShown(PAGE), [place.channel, place.tab, place.computer, place.q, place.sort]);
+  const [doneLimit, setDoneLimit] = useState(PAGE);
+  useEffect(() => { setShown(PAGE); setDoneLimit(PAGE); setOlderDone(false); }, [place.channel, place.tab, place.computer, place.q, place.sort]);
   // Sub-agents are listed under the thread that started them, never on their own.
   const agentsOf = useMemo(() => {
     const map = new Map<string, BoardThread[]>();
@@ -391,10 +413,15 @@ function Tasks({ board, place, channel, waitingFor, loose, noticeFor, updates, u
   const toggle = (thread: BoardThread) => setToggled((current) => ({
     ...Object.fromEntries(Object.entries(current).filter(([id]) => agentsOf.has(id))), [thread.id]: !expanded(thread),
   }));
-  const scoped = (board?.threads ?? []).filter(thread => !thread.parent && (!channel || channel.has(thread)));
+  const inHealth = channel?.id === "health";
+  // Perry's own upkeep is off the owner's board; the health line counts it, and its channel lists it. Upkeep that waits
+  // on the owner (one of Perry's own ideas asking, or its result to review) stays on the board, where they decide.
+  const decides = (thread: BoardThread) => { const status = standing(thread, waitingFor.get(thread.id)); return status === "waiting" || status === "review"; };
+  const scoped = (board?.threads ?? []).filter(thread => !thread.parent && (!channel || channel.has(thread)) && (inHealth || !thread.system || decides(thread)));
+  const upkeep = (board?.threads ?? []).filter(thread => thread.system && !thread.parent);
   const needsOwner = (thread: BoardThread) => standing(thread, waitingFor.get(thread.id)) === "waiting"
     || Boolean(agentsOf.get(thread.id)?.some(agent => standing(agent, waitingFor.get(agent.id)) === "waiting"));
-  const priority: Record<BoardStatus, number> = { waiting: 0, working: 1, blocked: 2, queued: 3, failed: 4, done: 4 };
+  const priority: Record<BoardStatus, number> = { waiting: 0, review: 1, working: 2, blocked: 3, queued: 4, failed: 5, done: 5 };
   const threads = scoped.filter(thread => matches(thread) || Boolean(agentsOf.get(thread.id)?.some(agent => matches(agent))))
     // What needs the owner leads, whatever the order its threads came in.
     .sort((a, b) => place.sort === "updated" ? b.updatedAt - a.updatedAt : place.sort === "oldest" ? a.startedAt - b.startedAt
@@ -404,7 +431,14 @@ function Tasks({ board, place, channel, waitingFor, loose, noticeFor, updates, u
   const matchingLoose = !channel && !place.computer ? loose.filter(item => searchText(place.q, `${item.text} ${item.where ?? ""}`)) : [];
 
   const looseShown = place.tab === "open" || place.tab === "needs you" || place.tab === "all" ? matchingLoose : [];
-  const updatesShown = place.tab === "updates" ? updates ?? [] : [];
+  const updatesShown = place.tab === "updates" ? updates ?? [] : inHealth ? health : [];
+  // Done folds away in the list unless asked for by name: opened, the last few days; the rest behind Show older.
+  const foldDone = place.tab !== "done";
+  const now = useNow(60_000);
+  const openThreads = foldDone ? threads.filter(thread => standing(thread, waitingFor.get(thread.id)) !== "done") : threads;
+  const doneThreads = foldDone ? threads.filter(thread => standing(thread, waitingFor.get(thread.id)) === "done") : [];
+  const recentDone = doneThreads.filter(thread => now - (thread.finishedAt ?? thread.updatedAt) < RECENT_DONE_MS);
+  const doneShown = !doneOpen ? [] : olderDone ? doneThreads : recentDone;
   const counts = Object.fromEntries(TABS.map(tab => [tab, tab === "updates" ? updates?.length ?? 0 : scoped.filter(thread => matches(thread, tab) || agentsOf.get(thread.id)?.some(agent => matches(agent, tab))).length
     + (["open", "needs you", "all"].includes(tab) ? matchingLoose.length : 0)]));
   const fresh = useArrivals(board ? [...looseShown.map((item) => item.id), ...threads.map((thread) => thread.id)] : undefined);
@@ -413,13 +447,14 @@ function Tasks({ board, place, channel, waitingFor, loose, noticeFor, updates, u
   return (
     <>
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm sm:px-6">
-        <p className="text-muted-foreground" role="status">{board ? `${total} ${noun}${total === 1 ? "" : "s"}` : "Loading your work..."}</p>
+        <p className="text-muted-foreground tabular-nums" role="status">{board ? `${total} ${noun}${total === 1 ? "" : "s"}` : "Loading your work..."}</p>
+        {board && !inHealth && <HealthLine threads={upkeep} health={health} href={place.href({ channel: "health", tab: "all", thread: null })} />}
         {place.tab !== "updates" && (counts["needs you"] > 0 || place.tab === "needs you") && <Link href={place.href({ tab: place.tab === "needs you" ? "all" : "needs you" })} scroll={false}
           className="inline-flex min-h-10 items-center gap-2 rounded-md bg-warning/10 px-3 font-medium text-warning outline-none focus-visible:ring-2 focus-visible:ring-ring" data-needs-you-tab>
-          <CirclePauseIcon aria-hidden className="size-4" />Needs you <span className="tabular-nums">{counts["needs you"]}</span>{place.tab === "needs you" && <XIcon aria-hidden className="size-3.5" />}
+          <StatusRing status="waiting" className="size-4" />Needs you <span className="tabular-nums">{counts["needs you"]}</span>{place.tab === "needs you" && <XIcon aria-hidden className="size-3.5" />}
         </Link>}
       </div>
-      {place.layout === "kanban" && place.tab !== "updates" ? <Kanban board={board} threads={threads} loose={looseShown} place={place} waitingFor={waitingFor} noticeFor={noticeFor} agentsOf={agentsOf} expanded={expanded} toggle={toggle} matches={matches} unseen={unseen} fresh={fresh} allCount={counts.all} /> :
+      {place.layout === "kanban" && place.tab !== "updates" && !inHealth ? <Kanban board={board} threads={threads} loose={looseShown} place={place} waitingFor={waitingFor} agentsOf={agentsOf} expanded={expanded} toggle={toggle} matches={matches} unseen={unseen} fresh={fresh} allCount={counts.all} doneOpen={doneOpen} setDoneOpen={setDoneOpen} /> :
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1.5">
         {(!board || place.tab === "updates" && updates === undefined) && <div className="space-y-3 px-4 py-2" role="status" aria-label="Loading">{[0, 1, 2, 3].map((index) => <Skeleton key={index} className="h-9" />)}</div>}
         {board && (place.tab !== "updates" || updates !== undefined) && threads.length + looseShown.length + updatesShown.length === 0 && <div className="space-y-1 px-4 py-6 text-muted-foreground" data-empty>
@@ -431,17 +466,33 @@ function Tasks({ board, place, channel, waitingFor, loose, noticeFor, updates, u
           </div>
             : place.tab !== "all" ? <Link href={place.href({ tab: "all" })} className="text-foreground underline underline-offset-4">View all work</Link> : <p className="text-xs">Create a task above to give Perry something to work on.</p>}
         </div>}
-        {place.tab === "open" && scoped.some(savedTask) && <p className="px-4 py-2 text-xs text-muted-foreground" data-saved-plans>Saved plans and results are in <Link href={place.href({ tab: "waiting", thread: null })} scroll={false} className="underline underline-offset-4">Waiting</Link>.</p>}
+        {place.tab === "open" && scoped.some(savedTask) && <p className="px-4 py-2 text-xs text-muted-foreground" data-saved-plans>Saved plans are in <Link href={place.href({ tab: "waiting", thread: null })} scroll={false} className="underline underline-offset-4">Held up</Link>.</p>}
         <ul aria-label="Threads" className="max-w-[54rem]" data-rows>
           {looseShown.map((item) => <WaitingRow key={item.id} item={item} href={item.kind === "question" ? item.href : place.href({ thread: item.id })} selected={place.thread === item.id} fresh={fresh(item.id)} />)}
-          {threads.slice(0, shown).map((thread) => (
+          {updatesShown.slice(0, shown).map((group) => <UpdateRow key={group.key} group={group} href={place.href({ thread: updateId(group.items[0]) })} selected={group.items.some(item => place.thread === updateId(item))} />)}
+          {openThreads.slice(0, shown).map((thread) => (
             <ThreadRow key={thread.id} thread={thread} href={place.href({ thread: thread.id })} selected={place.thread === thread.id} waiting={waitingFor.get(thread.id)}
               channel={channel ? "" : channelName(thread, board!.projects)} fresh={fresh(thread.id)} changed={unseen(thread)}
               agents={agentsOf.get(thread.id)} expanded={expanded(thread)} onToggle={() => toggle(thread)} agentHref={(id) => place.href({ thread: id })} openThread={place.thread} />
           ))}
-          {updatesShown.slice(0, shown).map((item) => <UpdateRow key={`${item.kind}:${item.id}`} item={item} href={place.href({ thread: updateId(item) })} selected={place.thread === updateId(item)} />)}
         </ul>
-        {Math.max(threads.length, updatesShown.length) > shown && <button type="button" className="mx-4 my-2 min-h-11 text-muted-foreground hover:text-foreground" onClick={() => setShown(shown + PAGE)}>show more</button>}
+        {Math.max(openThreads.length, updatesShown.length) > shown && <button type="button" className="mx-4 my-2 min-h-11 text-muted-foreground hover:text-foreground" onClick={() => setShown(shown + PAGE)}>Show more</button>}
+        {doneThreads.length > 0 && <section aria-label="Done" className="max-w-[54rem] border-t px-2 pt-1" data-done-section data-open={doneOpen || undefined}>
+          <DoneToggle count={doneThreads.length} open={doneOpen} onToggle={() => setDoneOpen(!doneOpen)}>
+            <span className="flex-1"><span className="font-semibold">Done</span>{doneOpen && !olderDone && doneThreads.length > recentDone.length && <span className="ml-2 text-xs text-muted-foreground">last 3 days</span>}</span>
+          </DoneToggle>
+          {doneOpen && <ul aria-label="Done work" className="-mx-2" data-rows>
+            {doneShown.slice(0, doneLimit).map((thread) => (
+              <ThreadRow key={thread.id} thread={thread} href={place.href({ thread: thread.id })} selected={place.thread === thread.id} waiting={waitingFor.get(thread.id)}
+                channel={channel ? "" : channelName(thread, board!.projects)} fresh={false} changed={unseen(thread)}
+                agents={agentsOf.get(thread.id)} expanded={expanded(thread)} onToggle={() => toggle(thread)} agentHref={(id) => place.href({ thread: id })} openThread={place.thread} />
+            ))}
+          </ul>}
+          {doneOpen && doneShown.length > doneLimit && <button type="button" className="mx-2 my-2 min-h-11 text-sm text-muted-foreground hover:text-foreground" onClick={() => setDoneLimit(doneLimit + PAGE)}>Show more</button>}
+          {doneOpen && !olderDone && doneThreads.length > recentDone.length && <button type="button" data-show-older className="mx-2 my-2 min-h-11 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" onClick={() => setOlderDone(true)}>
+            Show older <span className="tabular-nums">({doneThreads.length - recentDone.length})</span>
+          </button>}
+        </section>}
       </div>}
     </>
   );
@@ -450,29 +501,49 @@ function Tasks({ board, place, channel, waitingFor, loose, noticeFor, updates, u
 const CARD_PAGE = 10;
 const COLUMNS: Array<{ status: BoardStatus; label: string; hint: string }> = [
   { status: "waiting", label: "Needs you", hint: "Questions and approvals" },
+  { status: "review", label: "Ready for review", hint: "Results to accept or send back" },
   { status: "working", label: "Working", hint: "Running work and active monitors" },
   { status: "queued", label: "Queued", hint: "Ready to start" },
-  { status: "blocked", label: "Waiting", hint: "Plans, results and other waits" },
+  { status: "blocked", label: "Held up", hint: "Waiting on other work, a reset or a computer" },
   { status: "failed", label: "Failed", hint: "Something went wrong" },
   { status: "done", label: "Done", hint: "Finished, stopped or cancelled" },
 ];
 
-function Kanban({ board, threads, loose, place, waitingFor, noticeFor, agentsOf, expanded, toggle, matches, unseen, fresh, allCount }: {
+function Kanban({ board, threads, loose, place, waitingFor, agentsOf, expanded, toggle, matches, unseen, fresh, allCount, doneOpen, setDoneOpen }: {
   board?: BoardView; threads: BoardThread[]; loose: BoardWaiting[]; place: ReturnType<typeof useAddress>;
-  waitingFor: Map<string, BoardWaiting>; noticeFor: Map<string, Notice>; agentsOf: Map<string, BoardThread[]>;
+  waitingFor: Map<string, BoardWaiting>; agentsOf: Map<string, BoardThread[]>;
   expanded: (thread: BoardThread) => boolean; toggle: (thread: BoardThread) => void;
   matches: (thread: BoardThread) => boolean; unseen: (thread: BoardThread) => boolean; fresh: (id: string) => boolean;
-  allCount: number;
+  allCount: number; doneOpen: boolean; setDoneOpen: (open: boolean) => void;
 }) {
   const [shown, setShown] = useState<Partial<Record<BoardStatus, number>>>({});
-  useEffect(() => setShown({}), [place.channel, place.tab, place.computer, place.q, place.sort]);
+  const [olderDone, setOlderDone] = useState(false);
+  const [dragging, setDragging] = useState<Dragging>(null);
+  const now = useNow(60_000);
+  // A card that leaves the board mid-drag (the work moved on its own) never gets its dragend: the page's ends it.
+  useEffect(() => {
+    if (!dragging) return;
+    const end = () => setDragging(null);
+    window.addEventListener("dragend", end);
+    window.addEventListener("drop", end);
+    return () => { window.removeEventListener("dragend", end); window.removeEventListener("drop", end); };
+  }, [dragging]);
+  const dropFor = (status: BoardStatus) => {
+    if (!dragging || dragging.to !== status) return undefined;
+    const move = dragging;
+    return () => { setDragging(null); void attempt(move.act, { success: move.done }); };
+  };
+  useEffect(() => { setShown({}); setOlderDone(false); }, [place.channel, place.tab, place.computer, place.q, place.sort]);
   const requestAgentOf = (thread: BoardThread) => agentsOf.get(thread.id)?.find(agent => matches(agent) && standing(agent, waitingFor.get(agent.id)) === "waiting");
   const columnOf = (thread: BoardThread) => requestAgentOf(thread) ? "waiting" : standing(thread, waitingFor.get(thread.id));
   const groups = COLUMNS.map(column => ({ ...column, threads: threads.filter(thread => columnOf(thread) === column.status) }));
+  // Done folds away unless it is the view asked for: opened, its last few days; the rest behind Show older.
+  const foldDone = place.tab !== "done";
   const empty = board && threads.length + loose.length === 0;
   const filtered = Boolean(place.q?.trim() || place.channel || place.computer);
   const columns = groups.filter(column => !filtered && place.tab === "all" || column.threads.length > 0 || column.status === "waiting" && loose.length > 0 || column.status === TAB_STATUS[place.tab]);
-  return <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-muted/25 px-4 pb-5 sm:px-6" data-kanban tabIndex={0} role="region" aria-label="Kanban board">
+  return <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain px-4 pb-5 sm:px-6" data-kanban tabIndex={0} role="region" aria-label="Kanban board"
+    aria-keyshortcuts="J K H L Space" onKeyDown={moveFocus}>
     {!board ? <div className="grid gap-4 py-3 sm:grid-cols-3" role="status" aria-label="Loading">{[0, 1, 2].map(index => <Skeleton key={index} className="h-52 rounded-xl" />)}</div>
       : empty ? <div className="mx-auto max-w-md py-16 text-center" data-empty>
         <CircleCheckIcon className="mx-auto mb-3 size-8 text-muted-foreground" aria-hidden />
@@ -486,33 +557,57 @@ function Kanban({ board, threads, loose, place, waitingFor, noticeFor, agentsOf,
       : <div className="flex min-h-full flex-col gap-4 pt-1 @min-[48rem]:h-full @min-[48rem]:flex-row @min-[48rem]:items-start">
         {columns.map(column => {
           const requests = column.status === "waiting" ? loose : [];
+          const folded = foldDone && column.status === "done";
+          const recent = folded ? column.threads.filter(thread => now - (thread.finishedAt ?? thread.updatedAt) < RECENT_DONE_MS) : column.threads;
+          const listed = !folded ? column.threads : !doneOpen ? [] : olderDone ? column.threads : recent;
           const count = column.threads.length + requests.length;
           const limit = shown[column.status] ?? CARD_PAGE;
-          const Glyph = GLYPH[column.status];
-          return <section key={column.status} aria-label={column.label} data-kanban-column={column.status}
-            className={cn("flex min-w-0 shrink-0 flex-col rounded-xl p-2 @min-[48rem]:h-full @min-[48rem]:w-72", count === 0 && "@min-[48rem]:w-44")}>
-            <div className="flex items-center gap-2 px-2 pt-2" data-column-heading>
-              <Glyph aria-hidden className="size-4" />
-              <h2 className="flex-1 font-semibold">{column.label}</h2><span className="rounded-md px-2 py-0.5 text-xs tabular-nums" data-column-count>{count}</span>
-            </div>
-            <p className="mb-3 mt-1 px-2 text-xs text-muted-foreground">{column.hint}</p>
-            <ul className="space-y-2 @min-[48rem]:min-h-0 @min-[48rem]:flex-1 @min-[48rem]:overflow-y-auto" aria-label={`${column.label} work`}>
-              {requests.slice(0, limit).map(item => <li key={item.id} data-card={item.id}>
-                <Link href={item.kind === "question" ? item.href : place.href({ thread: item.id })} scroll={false} className={cn(CARD, place.thread === item.id && "ring-2 ring-ring")}>
-                  <span className="text-xs font-medium text-warning">{item.kind === "question" ? "Question" : "Approval"}</span>
-                  <h3 className="mt-2 line-clamp-2 font-semibold [overflow-wrap:anywhere]">{item.where ?? "Request in chat"}</h3>
-                  <p className={cn("mt-2 line-clamp-3 text-sm text-muted-foreground [overflow-wrap:anywhere]", item.command && "font-mono text-xs")} data-command={item.command || undefined}>{item.text}</p>
-                  <div className="mt-4 flex items-center justify-between gap-2 text-xs"><span className="font-medium">{item.kind === "question" ? "Answer question" : "Review approval"}</span><Age at={item.at} /></div>
-                </Link>
-              </li>)}
-              {column.threads.slice(0, Math.max(0, limit - requests.length)).map(thread => <WorkCard key={thread.id} thread={thread} place={place} waiting={waitingFor.get(thread.id)} notice={noticeFor.get(thread.id)}
+          const drop = dropFor(column.status);
+          // Empty, on a wide board: a narrow rail with its name, so the columns that hold work fit on the screen.
+          const rail = count === 0 && !folded;
+          return <section key={column.status} aria-label={column.label} data-kanban-column={column.status} data-open={folded ? doneOpen || undefined : undefined}
+            data-drop={dragging ? drop ? "yes" : "no" : undefined} title={column.hint}
+            onDragOver={drop ? (event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; } : undefined}
+            onDrop={drop ? (event) => { event.preventDefault(); drop(); } : undefined}
+            className={cn("relative flex min-w-0 shrink-0 flex-col rounded-xl p-1.5 transition-shadow motion-reduce:transition-none @min-[48rem]:h-full @min-[48rem]:w-[17.5rem]",
+              rail ? "@min-[48rem]:w-11 @min-[48rem]:items-center" : folded && !doneOpen && "@min-[48rem]:w-48", dragging && drop && "ring-2 ring-ring/40")}>
+            {dragging && !drop && <div aria-hidden className="pointer-events-none absolute inset-0 z-20 rounded-xl bg-background/60 bg-[repeating-linear-gradient(135deg,transparent_0_8px,var(--color-border)_8px_9px)]" />}
+            {dragging && drop && !rail && <p className="pointer-events-none absolute inset-x-2 bottom-2 z-20 rounded-lg border border-dashed border-ring bg-card px-3 py-3 text-center text-xs text-muted-foreground shadow-sm">{dragging.hint}</p>}
+            {folded ? <DoneToggle count={count} open={doneOpen} onToggle={() => setDoneOpen(!doneOpen)} className="px-1.5">
+              <StatusRing status="done" /><h2 className="flex-1 text-xs font-semibold">{column.label}</h2>
+            </DoneToggle> : <div className={cn("flex min-h-9 items-center gap-2 px-1.5", rail && "@min-[48rem]:flex-col @min-[48rem]:px-0 @min-[48rem]:pt-2")} data-column-heading>
+              <StatusRing status={column.status} />
+              <h2 className={cn("text-xs font-semibold", rail && "@min-[48rem]:[writing-mode:vertical-rl]")}>{column.label}</h2><span className="text-xs text-muted-foreground tabular-nums" data-column-count>{count}</span>
+            </div>}
+            {folded && doneOpen && !olderDone && column.threads.length > recent.length && <p className="mb-1.5 px-1.5 text-xs text-muted-foreground">The last 3 days</p>}
+            <ul className="space-y-1.5 @min-[48rem]:min-h-0 @min-[48rem]:flex-1 @min-[48rem]:overflow-y-auto" aria-label={`${column.label} work`}>
+              {requests.slice(0, limit).map(item => {
+                const open = item.kind === "question" ? item.href : place.href({ thread: item.id });
+                return <li key={item.id} data-card={item.id} data-status="waiting" className={cn(CARD, place.thread === item.id && "ring-2 ring-ring")}>
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <StatusRing status="waiting" /><span className="min-w-0 truncate">{item.kind === "question" ? "Question" : "Approval"}</span>
+                    {item.count && item.count > 1 ? <span className="ml-auto shrink-0 tabular-nums">asked {item.count} times</span> : null}
+                  </div>
+                  <h3 className="mt-1.5 line-clamp-2 text-sm font-medium leading-5 [overflow-wrap:anywhere]">
+                    <Link href={open} scroll={false} className={CARD_LINK} data-card-link aria-current={place.thread === item.id ? "true" : undefined}>{item.where ?? "Request in chat"}</Link>
+                  </h3>
+                  <p className="mt-1 line-clamp-3 text-sm text-foreground [overflow-wrap:anywhere]" data-line data-need-question>{item.need.question}</p>
+                  <div className="mt-2 flex items-center justify-end gap-2 text-xs text-muted-foreground" data-meta><span data-age>{waitedLong(item.at) ? <WaitingAge at={item.at} /> : <Age at={item.at} />}</span></div>
+                  <QuickActions waiting={item} open={open} className={CARD_ACTIONS} />
+                </li>;
+              })}
+              {listed.slice(0, Math.max(0, limit - requests.length)).map(thread => <WorkCard key={thread.id} thread={thread} place={place} onDrag={setDragging} solo={board.machines.length <= 1} waiting={waitingFor.get(thread.id)}
                 channel={channelName(thread, board.projects)} agents={agentsOf.get(thread.id) ?? []} expanded={expanded(thread)} toggle={() => toggle(thread)}
                 matches={matches} waitingFor={waitingFor} requestAgent={requestAgentOf(thread)} changed={unseen(thread)} fresh={fresh(thread.id)} />)}
             </ul>
-            {count === 0 && <p className="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">Nothing here</p>}
-            {count > limit && <button type="button" className="mt-2 flex min-h-11 w-full items-center justify-center rounded-lg text-sm font-medium text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            {count === 0 && <p className={cn("rounded-lg border border-dashed px-3 py-3 text-center text-xs text-muted-foreground", rail && "@min-[48rem]:sr-only")}>Nothing here</p>}
+            {folded && doneOpen && !olderDone && column.threads.length > recent.length && <button type="button" data-show-older onClick={() => setOlderDone(true)}
+              className="mt-2 flex min-h-11 w-full items-center justify-center rounded-lg text-sm font-medium text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+              Show older <span className="ml-1 text-xs font-normal tabular-nums">({column.threads.length - recent.length})</span>
+            </button>}
+            {(!folded || doneOpen) && listed.length + requests.length > limit && <button type="button" className="mt-2 flex min-h-11 w-full items-center justify-center rounded-lg text-sm font-medium text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
               onClick={() => setShown(current => ({ ...current, [column.status]: limit + CARD_PAGE }))} aria-label={`Show more ${column.label}`}>
-              Show {Math.min(CARD_PAGE, count - limit)} more <span className="ml-1 text-xs font-normal">({count - limit} remaining)</span>
+              Show {Math.min(CARD_PAGE, listed.length + requests.length - limit)} more <span className="ml-1 text-xs font-normal tabular-nums">({listed.length + requests.length - limit} remaining)</span>
             </button>}
           </section>;
         })}
@@ -520,42 +615,128 @@ function Kanban({ board, threads, loose, place, waitingFor, noticeFor, agentsOf,
   </div>;
 }
 
-const CARD = "block min-w-0 rounded-lg border bg-background p-4 text-foreground shadow-xs outline-none transition-[border-color,box-shadow] hover:border-foreground/25 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none";
+/** When a schedule runs next, kept current while the card stays on screen. */
+function NextIn({ at }: { at: number }) {
+  const now = useNow(60_000);
+  return <span className="shrink-0" data-next-run>Next in {ahead(at - now)}</span>;
+}
 
-function WorkCard({ thread, place, waiting, notice, channel, agents, expanded, toggle, matches, waitingFor, requestAgent, changed, fresh }: {
-  thread: BoardThread; place: ReturnType<typeof useAddress>; waiting?: BoardWaiting; notice?: Notice; channel: string;
+/** Left more than a day: its age says how long it has been waiting. */
+const waitedLong = (at: number) => Date.now() - at >= 86_400_000;
+
+/** One surface per card; its title's link covers the whole card, and the buttons inside sit above that link. */
+const CARD = "group/card relative block min-w-0 rounded-lg border border-border/80 bg-card px-3 py-2.5 text-card-foreground shadow-xs transition-[border-color,background-color] hover:border-foreground/20 focus-within:border-foreground/25 motion-reduce:transition-none";
+const CARD_LINK = "outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring";
+const CARD_ACTIONS = "relative z-10 mt-2.5 border-t pt-2.5";
+
+const STEPS: Record<string, "down" | "up" | "left" | "right"> = { j: "down", ArrowDown: "down", k: "up", ArrowUp: "up", h: "left", ArrowLeft: "left", l: "right", ArrowRight: "right" };
+/**
+ * The board by keyboard: J and K (or the arrows) move between the cards of a column, H and L to the next column over,
+ * at the same height; Space or Enter opens the card. Arrows only move once a card has focus, so they still scroll.
+ */
+function moveFocus(event: ReactKeyboardEvent<HTMLElement>) {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const target = event.target as HTMLElement;
+  if (target.closest("input, textarea, select, [contenteditable=true], [role=menu]")) return;
+  const card = target.closest<HTMLElement>("[data-card]");
+  const link = card?.querySelector<HTMLAnchorElement>("[data-card-link]");
+  if (event.key === " " && link && target === link) { event.preventDefault(); link.click(); return; }
+  const step = STEPS[event.key];
+  if (!step || !card && event.key.startsWith("Arrow")) return;
+  const columns = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-kanban-column]")]
+    .map(column => [...column.querySelectorAll<HTMLAnchorElement>("[data-card-link]")]).filter(links => links.length);
+  if (!columns.length) return;
+  event.preventDefault();
+  let col = columns.findIndex(links => link && links.includes(link));
+  if (col < 0) { columns[0][0].focus(); return; }
+  let row = columns[col].indexOf(link!);
+  if (step === "down") row = Math.min(row + 1, columns[col].length - 1);
+  if (step === "up") row = Math.max(row - 1, 0);
+  if (step === "left" || step === "right") { col = Math.max(0, Math.min(columns.length - 1, col + (step === "left" ? -1 : 1))); row = Math.min(row, columns[col].length - 1); }
+  columns[col][row].focus();
+  columns[col][row].closest("[data-card]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+/** The cards on the board in reading order, column by column: what J and K step through with a card open. */
+export function nextCard(current: string | null, step: 1 | -1): string | undefined {
+  // A chat's own question opens in its chat, not in the pane, so stepping passes over it.
+  const ids = [...document.querySelectorAll<HTMLElement>("[data-kanban] [data-card], [data-rows] [data-row]")].map(item => item.dataset.card ?? item.dataset.row ?? "")
+    .filter(id => id && !id.startsWith("native-question:"));
+  const at = current ? ids.indexOf(current) : -1;
+  return at < 0 ? undefined : ids[at + step];
+}
+
+/** The one move a card can be dragged to: Accept by dropping a result on Done, Retry by dropping a failure on Queued. */
+function useCardMove(thread: BoardThread, status: BoardStatus): Dragging {
+  const { dashboardKey } = useSession();
+  const resolve = useMutation(api.tasks.resolveCompletionFromDashboard);
+  const answer = useMutation(api.tasks.answerFromDashboard);
+  const runNow = useMutation(api.jobs.runNow);
+  const raw = thread.id.slice(thread.id.indexOf(":") + 1);
+  if (status === "review" && thread.reviewVersion) {
+    const version = thread.reviewVersion;
+    return { from: thread.id, to: "done", hint: "Drop to accept the result", done: "Accepted. The task is done.", act: () => resolve({ key: dashboardKey, id: raw as Id<"tasks">, version, action: "complete" }) };
+  }
+  if (status === "failed" && thread.fix?.action === "retry") return { from: thread.id, to: "queued", hint: "Drop to try again", done: "Trying again from where it stopped.", act: () => answer({ key: dashboardKey, id: raw as Id<"tasks">, answer: RETRY }) };
+  if (status === "failed" && thread.fix?.action === "run") return { from: thread.id, to: "working", hint: "Drop to run it again", done: `Running “${thread.title}” again.`, act: () => runNow({ key: dashboardKey, id: raw as Id<"jobs"> }) };
+  return null;
+}
+
+/** Where a card can be dragged, and what dropping it there does: the moves that are a single decision. */
+type Dragging = { from: string; to: BoardStatus; hint: string; done: string; act: () => Promise<unknown> } | null;
+
+function WorkCard({ thread, place, waiting, channel, agents, expanded, toggle, matches, waitingFor, requestAgent, changed, fresh, onDrag, solo = false }: {
+  thread: BoardThread; place: ReturnType<typeof useAddress>; waiting?: BoardWaiting; channel: string;
   agents: BoardThread[]; expanded: boolean; toggle: () => void; matches: (thread: BoardThread) => boolean;
   waitingFor: Map<string, BoardWaiting>; changed: boolean; fresh: boolean;
-  requestAgent?: BoardThread;
+  requestAgent?: BoardThread; onDrag?: (dragging: Dragging) => void;
+  /** One computer: its name is left out of who did the work. */
+  solo?: boolean;
 }) {
   const status = standing(thread, waiting);
   const relevantAgents = agents.filter(agent => matches(agent) || agent.id === place.thread);
   const [agentLimit, setAgentLimit] = useState(CARD_PAGE);
   useEffect(() => setAgentLimit(CARD_PAGE), [place.q, place.tab, place.computer]);
   const agentRequests = agents.filter(agent => standing(agent, waitingFor.get(agent.id)) === "waiting").length;
-  const action = waiting ? waiting.kind === "approval" ? "Review approval" : "Answer question"
-    : status === "waiting" ? "Answer question" : thread.label === "Result ready" ? "Review result"
-    : status === "failed" ? "View error" : status === "done" && !["Stopped", "Cancelled"].includes(thread.label) ? "Open result" : "View details";
-  const summary = waiting?.text ?? thread.question ?? thread.now ?? firstLine(thread.ask);
-  return <li data-card={thread.id} data-status={status} className={cn(fresh && "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150")}>
-    <Link href={place.href({ thread: thread.id })} scroll={false} aria-current={place.thread === thread.id ? "true" : undefined} className={cn(CARD, place.thread === thread.id && "ring-2 ring-ring")}>
-      <div className="flex items-center justify-between gap-2 text-xs"><span className="min-w-0 truncate text-muted-foreground">{channel}</span>{changed && <span className="shrink-0 font-medium">New activity</span>}</div>
-      <h3 className="mt-2 line-clamp-2 text-sm font-semibold leading-5 [overflow-wrap:anywhere]">{thread.title}</h3>
-      {requestAgent && <p className="mt-2 text-xs font-medium text-warning [overflow-wrap:anywhere]">Decision needed by {requestAgent.title}</p>}
-      <p className={cn("mt-2 line-clamp-3 min-h-5 text-sm text-muted-foreground [overflow-wrap:anywhere]", waiting?.command && "font-mono text-xs")} title={summary} data-line>{summary}</p>
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        <State status={status} label={waiting ? undefined : thread.label} live={!ongoing(thread)} />
-        {thread.inLine ? <span data-in-line>{thread.inLine === 1 ? "Next in line" : `${thread.inLine} in line`}</span> : null}
-        {thread.nextAt && status !== "failed" ? <span data-next-run>Next in {ahead(thread.nextAt - Date.now())}</span> : null}
-      </div>
-      {thread.holder?.machine && <p className="mt-1 truncate text-xs text-muted-foreground">{actor(thread.holder)}</p>}
-      {!matches(thread) && relevantAgents.length > 0 && <p className="mt-2 text-xs font-medium">Matching work in {relevantAgents.length === 1 ? "1 agent" : `${relevantAgents.length} agents`}</p>}
-      <div className="mt-4 flex items-center justify-between gap-2 border-t pt-3 text-xs">
-        <span className="inline-flex items-center gap-1 font-medium">{action}<ArrowUpRightIcon aria-hidden className="size-3.5" /></span>
-        <span className="shrink-0 text-muted-foreground" data-age>{status === "working" && !ongoing(thread) ? <Ticking since={thread.startedAt} format={short} /> : <Age at={thread.updatedAt} />}</span>
-      </div>
-    </Link>
-    {agents.length > 0 && <div className="mx-1 rounded-b-lg border border-t-0 bg-background px-3" data-agents={agents.length}>
+  const move = useCardMove(thread, status);
+  // What the owner reads: the question in a sentence, a failure's reason, else where it stands.
+  const asks = Boolean(waiting || thread.need);
+  // A goal's progress bar says how far along it is; its line would only say it again.
+  const progressShown = thread.kind === "goal" && Boolean(thread.progress?.total);
+  const summary = waiting?.need.question ?? thread.need?.question ?? thread.fix?.reason ?? (progressShown ? undefined : thread.now ?? firstLine(thread.ask));
+  const open = place.href({ thread: thread.id });
+  const selected = place.thread === thread.id;
+  const running = status === "working" && !ongoing(thread);
+  // A label that says more than its column does: "Stopped", "Interrupted", "Paused".
+  const label = !waiting && thread.kind !== "goal" && thread.label && wordOf(status, thread.label) !== WORD[status] ? thread.label : undefined;
+  return <li data-card={thread.id} data-status={status} draggable={move ? true : undefined}
+    onDragStart={move ? (event) => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", thread.title); onDrag?.(move); } : undefined}
+    onDragEnd={move ? () => onDrag?.(null) : undefined}
+    className={cn(CARD, selected && "ring-2 ring-ring", move && "cursor-grab active:cursor-grabbing", fresh && "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150")}>
+    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+      <StatusRing status={status} className={cn(running && "motion-safe:[&>path]:animate-pulse")} />
+      <span className="min-w-0 truncate">{channel}</span>
+      {changed && <span className="ml-auto flex shrink-0 items-center gap-1 font-medium text-foreground"><span aria-hidden className="size-1.5 rounded-full bg-foreground" />New</span>}
+    </div>
+    <h3 className="mt-1.5 line-clamp-2 text-sm font-medium leading-5 [overflow-wrap:anywhere]">
+      <Link href={open} scroll={false} aria-current={selected ? "true" : undefined} className={CARD_LINK} data-card-link>{thread.title}</Link>
+    </h3>
+    {requestAgent && <p className="mt-1 text-xs font-medium text-warning [overflow-wrap:anywhere]">Decision needed by {requestAgent.title}</p>}
+    {summary && <p className={cn("mt-1 line-clamp-2 text-sm [overflow-wrap:anywhere]", asks ? "text-foreground" : "text-muted-foreground")} title={summary} data-line {...(asks ? { "data-need-question": "" } : {})}>{summary}</p>}
+    {thread.progress && thread.kind === "goal" && <GoalProgress progress={thread.progress} className="mt-2" />}
+    {!matches(thread) && relevantAgents.length > 0 && <p className="mt-1.5 text-xs font-medium">Matching work in {relevantAgents.length === 1 ? "1 agent" : `${relevantAgents.length} agents`}</p>}
+    <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground" data-meta>
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        {running ? <span className="min-w-0 truncate"><span className="shimmer font-medium text-foreground motion-reduce:shimmer-none">Working</span>{thread.holder ? ` · ${actor(thread.holder, solo)}` : ""}</span>
+          : label ? <span className={cn("min-w-0 truncate", TONE[status])}>{label}</span>
+          : thread.holder?.engine || thread.holder?.machine && !solo ? <span className="min-w-0 truncate">{actor(thread.holder, solo)}</span> : null}
+        {thread.inLine ? <span className="shrink-0" data-in-line>{thread.inLine === 1 ? "Next in line" : `${thread.inLine} in line`}</span> : null}
+        {thread.nextAt && status !== "failed" ? <NextIn at={thread.nextAt} /> : null}
+      </span>
+      <span className="ml-auto shrink-0 tabular-nums" data-age>{running ? <Ticking since={thread.startedAt} format={short} /> : status === "waiting" && waitedLong(waiting?.at ?? thread.updatedAt) ? <WaitingAge at={waiting?.at ?? thread.updatedAt} /> : <Age at={thread.updatedAt} />}</span>
+    </div>
+    <QuickActions thread={thread} waiting={waiting} open={open} className={CARD_ACTIONS} />
+    {agents.length > 0 && <div className="relative z-10 mt-2.5 border-t" data-agents={agents.length}>
       <button type="button" className="flex min-h-11 w-full items-center gap-1 text-left text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={expanded} onClick={toggle} data-agents-toggle>
         <ChevronRightIcon className={cn("size-3.5 shrink-0", expanded && "rotate-90")} aria-hidden /><span>{agentsWord(agents)}{agentRequests ? `, ${agentRequests} need you` : ""}</span>
       </button>
@@ -578,9 +759,7 @@ const ROW = "grid grid-cols-[6rem_minmax(0,1fr)_auto] items-baseline gap-x-3 gap
 
 /** A command or a question waiting on the owner, as line 2 says it: a command on one line, as code. */
 function Wants({ item }: { item: BoardWaiting }) {
-  return item.command
-    ? <code className="inline-block max-w-full truncate rounded bg-muted px-1.5 align-bottom text-xs" title={item.text} data-command>{item.text}</code>
-    : <span className="block truncate" title={item.text}>{item.text}</span>;
+  return <span className="block truncate text-foreground" title={item.need.question} data-need-question>{item.need.question}</span>;
 }
 
 function ThreadRow({ thread, href, selected, waiting, notice, channel, fresh, changed, agents, expanded = false, onToggle, agentHref, openThread }: {
@@ -590,6 +769,8 @@ function ThreadRow({ thread, href, selected, waiting, notice, channel, fresh, ch
 }) {
   const status = standing(thread, waiting);
   const line: ReactNode = waiting ? <Wants item={waiting} />
+    : thread.need ? <span className="block truncate text-foreground" data-need-question>{thread.need.question}</span>
+    : thread.fix ? <span className="block truncate">{thread.fix.reason}</span>
     : notice ? <span className="block truncate">{firstLine(notice.text)}</span>
     : thread.status === "working" && !ongoing(thread) ? <span className="block truncate"><span className="font-mono">{actor(thread.holder)}</span>{thread.now ? ` · ${thread.now}` : ""}</span>
       : thread.now ? <span className="block truncate">{thread.status === "blocked" && thread.label.length > 12 ? `${thread.label.toLowerCase()} · ${thread.now}` : thread.now}</span> : null;
@@ -601,7 +782,7 @@ function ThreadRow({ thread, href, selected, waiting, notice, channel, fresh, ch
         {/* Inside a channel every row is in it: the column stays, empty, so the rows still line up. */}
         <span className="truncate font-mono text-xs text-muted-foreground @max-[36rem]:hidden">{channel && channel}</span>
         <span className="justify-self-end font-mono text-xs text-muted-foreground" data-age>
-          {waiting ? <Age at={thread.updatedAt} />
+          {waiting ? waitedLong(waiting.at) ? <WaitingAge at={waiting.at} /> : <Age at={waiting.at} />
             : thread.inLine ? <span data-in-line>{thread.inLine === 1 ? "next" : `${thread.inLine} in line`}</span>
               // A schedule that failed says so first, and when: its next run is in its pane, not competing with the failure.
               : thread.nextAt && thread.status !== "failed" ? <span data-next-run title={new Date(thread.nextAt).toLocaleString()}>next {ahead(thread.nextAt - Date.now())}</span>
@@ -609,6 +790,7 @@ function ThreadRow({ thread, href, selected, waiting, notice, channel, fresh, ch
         </span>
         {line && <span className="col-start-2 col-end-[-1] min-w-0 text-xs text-muted-foreground" data-line>{line}</span>}
       </Link>
+      <QuickActions thread={thread} waiting={waiting} open={href} className="border-b border-border/50 px-4 pb-3 pl-[calc(6rem+1.75rem)] @min-[36rem]:pl-[calc(7.5rem+1.75rem)]" />
       {agents && agents.length > 0 && <Agents agents={agents} expanded={expanded} onToggle={onToggle!} href={agentHref!} open={openThread ?? null} parent={thread.title} />}
     </li>
   );
@@ -676,50 +858,58 @@ function WaitingRow({ item, href, selected, fresh }: { item: BoardWaiting; href:
     <li data-row={item.id} data-status="waiting" className={cn(fresh && "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150 motion-safe:ease-out")}>
       <Link href={href} scroll={false} aria-current={selected ? "true" : undefined} className={cn(ROW, selected && "bg-muted")}>
         <State status="waiting" className="text-xs" />
-        <span className="truncate font-medium">{item.where ?? (item.kind === "question" ? "Question in chat" : "approval")}</span>
-        <span className="font-mono text-xs text-muted-foreground @max-[36rem]:hidden">{item.kind}</span>
-        <span className="justify-self-end font-mono text-xs text-muted-foreground"><Age at={item.at} /></span>
+        <span className="truncate font-medium">{item.where ?? (item.kind === "question" ? "Question in chat" : "Approval")}</span>
+        <span className="text-xs text-muted-foreground @max-[36rem]:hidden">{item.kind === "question" ? "question" : "approval"}</span>
+        <span className="justify-self-end font-mono text-xs text-muted-foreground">{waitedLong(item.at) ? <WaitingAge at={item.at} /> : <Age at={item.at} />}</span>
         <span className="col-start-2 col-end-[-1] min-w-0 text-xs text-muted-foreground" data-line><Wants item={item} /></span>
       </Link>
+      <QuickActions waiting={item} open={href} className="border-b border-border/50 px-4 pb-3 pl-[calc(6rem+1.75rem)] @min-[36rem]:pl-[calc(7.5rem+1.75rem)]" />
     </li>
   );
 }
 
-const STRAY: Partial<Record<InboxItem["kind"], string>> = { delivery: "delivery" };
+const STRAY: Partial<Record<InboxItem["kind"], string>> = { delivery: "message", "task-failed": "task", "job-error": "schedule", "job-result": "schedule", watch: "page watch" };
 
 const updateId = (item: Notice) => `update:${item.kind}:${item.id}`;
 
 /** News stays readable without claiming the owner must make a decision. */
-function UpdateRow({ item, href, selected }: { item: Notice; href: string; selected: boolean }) {
+function UpdateRow({ group, href, selected }: { group: UpdateGroup; href: string; selected: boolean }) {
+  const item = group.items[0];
   return (
-    <li data-row={updateId(item)} data-update-row className={cn("flex items-center", selected && "bg-muted")}>
-      <Link href={href} scroll={false} aria-current={selected ? "true" : undefined} className={cn(ROW, "min-w-0 flex-1")}>
-        <span className="flex items-center gap-1.5 text-muted-foreground"><CircleIcon className="size-3.5 shrink-0" aria-hidden /><span className="@max-[36rem]:sr-only">update</span></span>
-        <span className="truncate font-medium">{item.title}</span>
-        <span className="font-mono text-xs text-muted-foreground @max-[36rem]:hidden">{STRAY[item.kind] ?? "update"}</span>
-        <span className="justify-self-end font-mono text-xs text-muted-foreground"><Age at={item.at} /></span>
-        <span className="col-start-2 col-end-[-1] min-w-0 truncate text-xs text-muted-foreground" data-line>{firstLine(item.text)}</span>
+    <li data-row={updateId(item)} data-update-row={group.key} data-count={group.count} data-actionable={group.actionable || undefined} className={cn("flex items-center border-b border-border/50", selected && "bg-muted")}>
+      <Link href={href} scroll={false} aria-current={selected ? "true" : undefined} className={cn(ROW, "min-w-0 flex-1 border-b-0")}>
+        <span className={cn("flex items-center gap-1.5", group.actionable ? "text-warning" : "text-muted-foreground")}><CircleIcon className="size-3.5 shrink-0" aria-hidden /><span className="@max-[36rem]:sr-only">{group.actionable ? "needs a look" : "update"}</span></span>
+        <span className="truncate font-medium">{group.title}{group.count > 1 && <span className="ml-1.5 font-normal text-muted-foreground tabular-nums">· {group.count} times</span>}</span>
+        <span className="text-xs text-muted-foreground @max-[36rem]:hidden">{STRAY[item.kind] ?? "update"}</span>
+        <span className="justify-self-end font-mono text-xs text-muted-foreground"><Age at={group.at} /></span>
+        <span className="col-start-2 col-end-[-1] min-w-0 truncate text-xs text-muted-foreground" data-line>{plainReason(group.text) ?? firstLine(group.text)}</span>
       </Link>
-      <MarkUpdateRead notice={item} className="mr-3 min-h-11 shrink-0" />
+      <MarkUpdateRead notices={group.items} className="mr-3 min-h-11 shrink-0" />
     </li>
   );
 }
 
-function UpdatePane({ id, notices, close }: { id: string; notices?: Notice[]; close: string }) {
-  const notice = notices?.find(item => updateId(item) === id);
+function UpdatePane({ id, groups, close }: { id: string; groups?: UpdateGroup[]; close: string }) {
+  const group = groups?.find(item => item.items.some(notice => updateId(notice) === id));
+  const notice = group?.items.find(item => updateId(item) === id) ?? group?.items[0];
   const thread = notice && noticeThread(notice);
   const chat = notice && "chatId" in notice && notice.chatId;
+  const reason = notice ? plainReason(notice.text) : undefined;
   return <article aria-label="Update" className="flex min-h-0 flex-1 flex-col" data-pane={id}>
     <div className={HEADER}>
       <h2 className="min-w-0 flex-1 truncate font-semibold">Update</h2>
       <Button variant="ghost" size="icon-sm" aria-label="Close" render={<Link href={close} scroll={false} />}><XIcon /></Button>
     </div>
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-      {notices === undefined ? <Skeleton className="h-24" /> : !notice ? <p role="status" className="text-muted-foreground">This update was marked read or is no longer available.</p> : <>
-        <div><h3 className="font-medium">{notice.title}</h3><p className="mt-1 text-xs text-muted-foreground">For your information. No decision is waiting here.</p></div>
-        <Markdown text={notice.text} />
+      {groups === undefined ? <Skeleton className="h-24" /> : !notice || !group ? <p role="status" className="text-muted-foreground">This update was marked read or is no longer available.</p> : <>
+        <div>
+          <h3 className="font-medium">{group.title}{group.count > 1 && <span className="ml-1.5 font-normal text-muted-foreground tabular-nums">· {group.count} times</span>}</h3>
+          <p className="mt-1 text-xs text-muted-foreground">{group.actionable ? "Worth a look. Nothing is waiting on your answer." : "For your information. No decision is waiting here."}</p>
+        </div>
+        {reason && <p className="text-sm">{reason}</p>}
+        <details className="text-sm" data-update-details><summary className="min-h-11 w-fit cursor-pointer py-2 text-muted-foreground underline-offset-4 hover:underline">{group.count > 1 ? "Show the latest in full" : "Show in full"}</summary><Markdown text={notice.text} /></details>
         <div className="flex flex-wrap gap-2">
-          <MarkUpdateRead notice={notice} />
+          <MarkUpdateRead notices={group.items} />
           {thread && <Button variant="outline" render={<Link href={`/board?thread=${encodeURIComponent(thread)}`} />}>Open related work</Button>}
           {chat && <Button variant="outline" render={<Link href={`/chat/${chat}`} />}>Open chat</Button>}
           {notice.kind === "watch" && <Button variant="outline" render={<a href={notice.url} target="_blank" rel="noopener noreferrer" />}>Open page</Button>}
@@ -889,7 +1079,13 @@ function Pane({ id, close, projects, notice, onSeen, overlay, place }: {
               {dependency.status === "missing" ? <span>{dependency.title}</span> : <Link href={place(`task:${dependency.id}`)} scroll={false} className="min-w-0 flex-1 truncate underline underline-offset-4">{dependency.title}</Link>}
               <span className={cn("shrink-0 text-muted-foreground", (dependency.status === "failed" || dependency.status === "cancelled" || dependency.status === "missing") && "text-warning")}>{dependency.status}</span>
             </li>)}</ul></Field>}
-            {error && <Field label="reason"><span className="whitespace-pre-wrap">{error.text}</span></Field>}
+            {(error || thread.fix) && <Field label="reason"><div className="space-y-2" data-fix>
+              <p className="text-sm" data-fix-reason>{thread.fix?.reason ?? plainReason(error?.text) ?? error?.text}</p>
+              {error && error.text.trim() !== (thread.fix?.reason ?? plainReason(error.text)) && <details className="text-muted-foreground"><summary className="min-h-8 w-fit cursor-pointer py-1 underline-offset-4 hover:underline">Show the full error</summary><p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{error.text}</p></details>}
+              <QuickActions thread={thread} open={place(thread.id)} />
+            </div></Field>}
+            {thread.kind === "goal" && thread.progress && thread.progress.total > 0 && <Field label="progress"><GoalProgress progress={thread.progress} /></Field>}
+            {thread.agentTitle && <Field label="Perry called it"><span className="text-muted-foreground">{thread.agentTitle}</span></Field>}
             {error?.step && <Field label="last step"><span data-last-step>{error.step}</span></Field>}
             {result && !error && <Field label={result.reply ? "reply" : "result"}><Clamp><div className="text-sm [&_.prose-chat]:text-sm"><Markdown text={result.text} /></div></Clamp></Field>}
             {view.parent && <Field label="part of"><Link href={place(view.parent.id)} scroll={false} className="underline decoration-muted-foreground/40 underline-offset-2 hover:decoration-foreground" data-parent-link>{view.parent.title}</Link></Field>}

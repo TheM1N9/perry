@@ -195,12 +195,14 @@
 [data-kanban-column="working"] { --board-accent: var(--color-blue-700); }
 [data-kanban-column="queued"] { --board-accent: var(--color-violet-700); }
 [data-kanban-column="blocked"] { --board-accent: var(--color-slate-600); }
+[data-kanban-column="review"] { --board-accent: var(--color-teal-700); }
 [data-kanban-column="failed"] { --board-accent: var(--destructive); }
 [data-kanban-column="done"] { --board-accent: var(--success); }
 
 .dark [data-kanban-column="working"] { --board-accent: var(--color-blue-300); }
 .dark [data-kanban-column="queued"] { --board-accent: var(--color-violet-300); }
 .dark [data-kanban-column="blocked"] { --board-accent: var(--color-slate-300); }
+.dark [data-kanban-column="review"] { --board-accent: var(--color-teal-300); }
 
 /*
  * In the desktop app, whose window then draws no title bar (pet/desktop/window.js, `desktopFrame` in

@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { CheckIcon, PlusIcon, SmartphoneIcon, TriangleAlertIcon } from "lucide-react";
+import { CheckIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { useAction, useMutation, useQuery } from "@/client/react";
@@ -11,7 +11,7 @@ import { errorText, useNow } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ActionButton, CodeDisplay, CopyButton, List, ListSkeleton, RelativeTime, Section, StatusBadge } from "./common";
+import { ActionButton, CodeDisplay, CopyButton, EmptyState, List, ListSkeleton, RelativeTime, Section, StatusBadge } from "./common";
 import { NetworkAccess } from "./network-access";
 
 const PLATFORMS: Record<string, string> = { ios: "iPhone", android: "Android", win32: "Windows", darwin: "macOS", linux: "Linux" };
@@ -71,7 +71,7 @@ export function Devices() {
   }, [asked, view]);
 
   return (
-    <Section title="Devices" icon={<SmartphoneIcon />} tip="Phones and computers with the Perry app. Each has a key of its own, which can do everything but pair or remove devices, change keys, logins and connections, sync or update Perry."
+    <Section title="Paired devices" tip="Phones and computers with the Perry app. Each has its own key, which can't pair or remove devices, change keys, logins or connections, sync or update Perry."
       actions={!pairing && view ? <Button variant="outline" disabled={making} onClick={() => void pair()}><PlusIcon />Pair a phone or computer</Button> : undefined}>
       {view === undefined ? <ListSkeleton rows={1} /> : (
         <>
@@ -80,7 +80,7 @@ export function Devices() {
             <List label="Paired devices" className={pairing ? "mt-6" : undefined}>
               {view.devices.map((device) => <DeviceRow key={device.id} device={device} />)}
             </List>
-          ) : !pairing && <p className="text-sm text-muted-foreground">No phone or computer is paired yet.</p>}
+          ) : !pairing && <EmptyState title="No devices yet" />}
         </>
       )}
       <div className="mt-6 border-t pt-6" id="reach">
@@ -131,8 +131,8 @@ function PairingPanel({ pairing, closed, onClose, onAgain }: { pairing: PairStar
           <div className="grid gap-2">
             <p>
               {pairing.urls.length
-                ? "None of Perry's addresses answered just now, so there's no QR code yet. Check that Perry can be reached below, then check again."
-                : <>A phone can&apos;t reach Perry yet: it listens on this computer alone, and Tailscale isn&apos;t serving it. Set up “Reach Perry from anywhere” below (recommended), or turn on “Let other devices reach Perry”, then make a new code.</>}
+                ? "None of Perry's addresses answered. Check that Perry can be reached below, then check again."
+                : <>A phone can&apos;t reach Perry yet. Set up “Reach Perry from anywhere” below, or turn on “Let other devices reach Perry”, then make a new code.</>}
             </p>
             <div><Button size="sm" variant="outline" onClick={onAgain}>Check again</Button></div>
           </div>
@@ -144,7 +144,7 @@ function PairingPanel({ pairing, closed, onClose, onAgain }: { pairing: PairStar
         <ul className="mt-3 grid gap-1 text-sm" aria-label="Where the app finds Perry">
           {pairing.urls.map((url) => (
             <li key={url.url} className="flex flex-wrap items-baseline gap-x-2" data-pairing-url={answered.includes(url.url) ? "answered" : "silent"}>
-              <span className="font-mono text-xs">{url.url}</span>
+              <span className="min-w-0 font-mono text-xs break-all">{url.url}</span>
               <span className="text-xs text-muted-foreground">{VIA[url.via]}</span>
               {pairing.answered && (answered.includes(url.url)
                 ? <span className="inline-flex items-center gap-0.5 text-xs text-success"><CheckIcon aria-hidden className="size-3" />Answers</span>
@@ -155,13 +155,13 @@ function PairingPanel({ pairing, closed, onClose, onAgain }: { pairing: PairStar
       )}
       {pairing.qr && !ended && (
         <p className="mt-3 flex flex-wrap items-center gap-x-1 text-xs text-pretty text-muted-foreground">
-          Pairing the desktop app on another computer? Paste this link there as Perry&apos;s address.
+          For the desktop app, paste this link as Perry&apos;s address.
           <CopyButton value={pairing.qr} label="Copy pairing link" size="icon-xs" />
         </p>
       )}
       {pairing.urls.length > 0 && !httpsOnly && !ended && (
         <p className="mt-3 text-xs text-pretty text-muted-foreground">
-          On a local network what the app sends isn&apos;t encrypted on the way: pair over one you trust, or use Tailscale.
+          Not encrypted on a local network: pair on one you trust, or use Tailscale.
         </p>
       )}
       {!ended && (

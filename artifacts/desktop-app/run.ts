@@ -677,11 +677,12 @@ try {
     writeFileSync(join(app.home, "start-fails"), "");
     // The port from .env.local, so that a change there is a change of Perry.
     desktop = one = await launch([], { PERRY_PORT: undefined });
-    const text = () => one.page<string>(`document.body.innerText`);
+    // What Perry's own commands printed is under "Details", closed (innerText leaves it out): read with the screen.
+    const text = () => one.page<string>(`document.body.innerText + "\\n" + document.getElementById("details-text").textContent`);
     await app.until(async () => (await text()).includes("Perry isn't running") && one.page<boolean>(`!document.getElementById("start").hidden`), "the not-running screen", 60);
     await one.shot("not-running.png");
     await one.page(`document.getElementById("start").click(), true`);
-    await app.until(async () => (await text()).includes("synthetic start failure"), "why it did not start", 60);
+    await app.until(async () => (await text()).includes("Perry didn't start") && (await text()).includes("synthetic start failure"), "why it did not start", 60);
     rmSync(join(app.home, "start-fails"));
     const asked = () => readFileSync(join(app.home, "start-asked"), "utf8").trim().split("\n");
     // The connection changes while a start is running: it is given up, and says nothing afterwards.
@@ -970,11 +971,12 @@ try {
     drop();
     await app.until(async () => (await one.titles()).includes("A different Perry answers"), "the tray saying so", 60);
     await one.click("Open Perry");
-    await app.until(async () => (await text()).includes("A different Perry answers here"), "the screen saying so", 30);
+    await app.until(async () => (await text()).includes("This isn't your Perry"), "the screen saying so", 30);
     await sleep(5_000);
     const toOther = sent.filter((row) => row.to === otherPort);
     const asked = [...new Set(toOther.map((row) => row.path))].sort();
-    assert.deepEqual(asked, ["/api/backend/http/health", "/api/version"]);
+    // Who it is (its version, with its id), and at most whether it is up: nothing that carries the key.
+    assert.ok(asked.includes("/api/version") && asked.every((path) => ["/api/backend/http/health", "/api/version"].includes(path)), JSON.stringify(asked));
     assert.ok(!toOther.some((row) => row.text.includes(deviceKey) || row.text.includes("perry_session=")), "a key or session sent to the other Perry");
 
     // The desktop pet is on the device key too: not loaded from the other Perry, loaded from its own, and taken
@@ -994,7 +996,7 @@ try {
     await one.main(`d.menu().find((item) => item.label === "Show pet").click({ checked: false }); d.window()?.close(); return true;`);
     await app.until(async () => (await one.state()) === null, "closed", 10);
     await one.click("Open Perry");
-    await app.until(async () => (await text()).includes("A different Perry answers here"), "the screen saying so again", 30);
+    await app.until(async () => (await text()).includes("This isn't your Perry"), "the screen saying so again", 30);
 
     // "Pair again" on its own Perry: the same install replaces its old row.
     await one.page(`document.getElementById("pair-again").click(), true`);

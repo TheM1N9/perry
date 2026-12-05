@@ -15,6 +15,7 @@ import type { Choice } from "./lib/routing";
 import { choose, jobAsk, routeOf, type Route } from "./routing";
 import { assertRunning, missedPatch, pausedAt } from "./pause";
 import { ArgumentError } from "../server/validate";
+import { clip } from "./lib/plain";
 
 /**
  * Proactivity: named jobs that run a prompt as a Codex turn, either on a cron
@@ -463,7 +464,7 @@ export const failedStart = internalMutation({
       const chat = await ctx.db.get(job.conversationId);
       if (chat) await ctx.db.patch(chat._id, { pendingTurns: Math.max(0, (chat.pendingTurns ?? 0) - 1) });
     }
-    await ctx.db.patch(job._id, { lastRunAt: Date.now(), lastError: args.error.slice(0, 500), waiting: undefined });
+    await ctx.db.patch(job._id, { lastRunAt: Date.now(), lastError: clip(args.error, 500), waiting: undefined });
     return null;
   },
 });
@@ -581,7 +582,7 @@ export const finished = internalMutation({
       if (thread && !thread.tags.includes("asked")) await ctx.db.patch(thread._id, { tags: [...thread.tags, "asked"] });
     }
     const report = files.length ? `Files prepared; delivery is not confirmed yet.\n\nRun report (written before delivery):\n${result}` : result;
-    await ctx.db.patch(job._id, { lastResult: report?.slice(0, 500), lastError: args.error?.slice(0, 500), ...(args.error ? {} : { recovery: undefined }) });
+    await ctx.db.patch(job._id, { lastResult: report === undefined ? undefined : clip(report, 500), lastError: args.error === undefined ? undefined : clip(args.error, 500), ...(args.error ? {} : { recovery: undefined }) });
     // Stopped by a plan's limit: it runs again where there is room, or after the reset.
     const recovering = args.error && LIMIT_HIT.test(args.error) && await recoverJob(ctx, (await ctx.db.get(job._id))!);
     if (job.activeFiles?.length && !recovering) {
