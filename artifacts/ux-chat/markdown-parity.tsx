@@ -59,13 +59,18 @@ export function parity() {
   const long = markdownReply(20_000);
   for (let cut = 97; cut <= long.length; cut += 97) compare(long.slice(0, cut));
   compare(long);
-  // Growing text through the incremental cache cuts where a whole scan does.
-  let cache: BlockCache | null = null;
+  // Growing text through the incremental cache cuts where a whole scan does: the long reply 50 characters at a time,
+  // and each tricky case one at a time, so a cut made before a line shows what it is ("2" before ". second") is caught.
   let cacheMismatches = 0;
-  for (let cut = 50; cut <= long.length; cut += 50) {
-    cache = growMarkdownBlocks(cache, long.slice(0, cut));
-    if (JSON.stringify(cache.blocks) !== JSON.stringify(splitMarkdownBlocks(long.slice(0, cut)))) cacheMismatches++;
-  }
+  const grow = (text: string, step: number) => {
+    let cache: BlockCache | null = null;
+    for (let cut = step; cut <= text.length; cut += step) {
+      cache = growMarkdownBlocks(cache, text.slice(0, cut));
+      if (JSON.stringify(cache.blocks) !== JSON.stringify(splitMarkdownBlocks(text.slice(0, cut)))) cacheMismatches++;
+    }
+  };
+  grow(long, 50);
+  for (const text of TRICKY) grow(text, 1);
   return { compared, mismatches, failures, cacheMismatches };
 }
 

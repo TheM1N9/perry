@@ -33,8 +33,11 @@ export function splitMarkdownBlocks(text: string): string[] | null {
     } else if (BLANK.test(line)) {
       afterBlank = true;
     } else {
-      // A last line still arriving ("1" before ". item") may yet turn out to continue the block, so it is not cut at.
-      if (afterBlank && lineStart > blockStart && lineStart + line.length < text.length && !CONTINUATION.test(line)) {
+      // A last line still arriving as bare digits ("1" before ". item") may yet continue a list, so it is not cut at.
+      // Any other start already shows whether it continues; holding every last line back would re-render the block
+      // before each new paragraph on every tick, since a paragraph is one line.
+      const listNumberSoFar = lineStart + line.length >= text.length && /^\d{1,9}$/.test(line);
+      if (afterBlank && lineStart > blockStart && !CONTINUATION.test(line) && !listNumberSoFar) {
         blocks.push(text.slice(blockStart, lineStart));
         blockStart = lineStart;
       }
