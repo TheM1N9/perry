@@ -154,8 +154,8 @@ export function ShimmeringWorkContent(props: {
   const reducedMotion = useReduceMotionEnabled();
   const screenIsFocused = useIsFocused();
   // Native from creation, so each setValue updates the view without a React render.
-  // Perry: useAnimatedValue's own body, since react-native-web doesn't export it.
-  const [progress] = useState(() => new NativeAnimated.Value(0, { useNativeDriver: true }));
+  // Perry: useAnimatedValue's own body, since react-native-web lacks it (and the native driver: no shimmer there).
+  const [progress] = useState(() => new NativeAnimated.Value(0, { useNativeDriver: SHIMMER_SUPPORTED }));
   const gradientId = `work-shimmer-${useId().replaceAll(":", "")}`;
   const contentWidth = Math.min(
     availableWidth,
