@@ -13,7 +13,7 @@
  *     Notetaker here; Stop there stops it;
  *   - the calendar heads-up and "On a call?" settings go to the recording card
  *     (meeting-notice.js), which the pet's page used to keep fresh;
- *   - "Your notes are ready" is said for a meeting recorded here;
+ *   - "Notes ready" is said for a meeting recorded here;
  *   - the Notetaker shortcut follows Settings;
  *   - while no page of the pet's is up, this computer checks in once a minute
  *     (todos:presence), so Perry knows someone is at it and that it can listen.

@@ -64,7 +64,10 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     assert.equal(title, "Zoom call");
     report.checks.petLooksUpAtTheQuestion = reactions.at(-1) === "ask";
     notice.configure({ ...config, paused: true });
-    report.checks.pauseHidesPrompt = !banner.isVisible();
+    // The pill starts to leave at once; the window hides when its 200 ms exit is over.
+    const leaving = await banner.webContents.executeJavaScript("document.querySelector('#pill').classList.contains('gone')");
+    await sleep(400);
+    report.checks.pauseHidesPrompt = leaving && !banner.isVisible();
     notice.configure(config);
     foreign = new BrowserWindow({ show: false });
     ipcMain.emit("meeting-notice:action", { sender: foreign.webContents }, "start", "call:1");
@@ -217,7 +220,7 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     await sleep(300);
     report.checks.readyOnlyForOwnRecordings = !banner.isVisible();
     notice.written({ id: "meeting-b", title: "Product planning" });
-    await waitFor(async () => banner.isVisible() && await text("#title") === "Your notes are ready");
+    await waitFor(async () => banner.isVisible() && await text("#title") === "Notes ready");
     // Top centre, just under the menu bar, on the screen it came up on, with or without the pet.
     const at = banner.getBounds();
     const area = screen.getDisplayMatching(at).workArea;
@@ -311,6 +314,7 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     // The actual click starts the production capture window, worker and backend meeting.
     await banner.webContents.executeJavaScript("document.querySelector('#primary').click()");
     await waitFor(() => result);
+    await sleep(400); // the pill's exit
     report.checks.promptClickStartsCapture = started && result.phase === "listening" && !banner.isVisible();
     save();
     return result;
