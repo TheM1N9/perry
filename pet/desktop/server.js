@@ -332,20 +332,21 @@ export function moveTo(home, base) {
 export const unpair = (home) => desktopState(home).save({ server: undefined, servers: undefined, key: undefined, serverId: undefined });
 
 /**
- * Perry's own command for this home (written by `perry setup`), else the release in use (release.js), else Bun running
- * this checkout's CLI; `args` what it is asked. [program, args, env it needs besides].
+ * Perry's own command for this home (written by `perry setup`), else Bun running this checkout's CLI, else the release
+ * in use (release.js); `args` what it is asked. [program, args, env it needs besides].
  */
 export function perryCommand({ repo, home, env = process.env, platform = process.platform, args = ["start"], execPath = process.execPath }) {
   const launcher = launcherFile(home, platform);
   if (existsSync(launcher)) {
     return platform === "win32" ? [env.COMSPEC || "cmd.exe", ["/d", "/s", "/c", `""${launcher}" ${args.join(" ")}"`]] : [launcher, args];
   }
+  // A checkout's own CLI first, as its .env.local is the settings read (settingsFile); else the release in use.
+  const script = join(repo, "scripts", "perry.ts");
   const release = currentDir(home);
-  if (existsSync(join(release, "scripts", "perry.mjs"))) {
+  if (!existsSync(script) && existsSync(join(release, "scripts", "perry.mjs"))) {
     const { program, env: needs } = releaseProgram(release, { platform, execPath });
     return [program, [join(release, "scripts", "perry.mjs"), ...args], needs];
   }
-  const script = join(repo, "scripts", "perry.ts");
   if (!existsSync(script)) return null;
   const own = join(homedir(), ".bun", "bin", platform === "win32" ? "bun.exe" : "bun");
   return [env.PERRY_BUN || (existsSync(own) ? own : "bun"), ["--cwd", repo, script, ...args]];

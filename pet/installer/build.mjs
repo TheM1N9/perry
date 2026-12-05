@@ -14,10 +14,10 @@
  * its node_modules are left as they are. Nothing is signed with a certificate;
  * a Mac build is signed ad hoc, without which Apple Silicon calls it damaged.
  *
- * PERRY_PREBUILT names a folder holding Perry prebuilt for each system and
- * processor built, as <platform>-<arch>/perry (scripts/build-artifact.ts; on
- * Linux the perry command's release, with its own Node: pet/desktop/release.js
- * says why). Each app carries its own in its resources, as `perry`, and
+ * PERRY_PREBUILT names a folder holding the perry command's release for each
+ * system and processor built, as <platform>-<arch>/perry: Perry prebuilt with
+ * a Node and npm of his own (scripts/pack-cli.ts; pet/desktop/release.js says
+ * why). Each app carries its own in its resources, as `perry`, and
  * "Set up Perry on this computer" installs that, with nothing to download or
  * build. Without PERRY_PREBUILT the app carries none and sets Perry up from
  * source, as an app run from a checkout does.
@@ -51,8 +51,8 @@ function prebuiltFor(arch) {
   if (!existsSync(join(dir, "perry-artifact.json"))) throw new Error(`No Perry prebuilt for ${platform}-${arch} in ${dir}.`);
   const built = json(join(dir, "perry-artifact.json"));
   if (built.platform !== platform || built.arch !== arch) throw new Error(`${dir} is Perry prebuilt for ${built.platform}-${built.arch}, not ${platform}-${arch}.`);
-  // Linux runs it on its own Node (pet/desktop/release.js): an AppImage starts Electron with --no-sandbox, which Electron run as Node refuses.
-  if (platform === "linux" && !existsSync(join(dir, "node", "bin", "node"))) throw new Error(`${dir} has no Node of its own: the Linux app carries the perry command's release.`);
+  // He runs on the Node he carries, whose npm installs engines (pet/desktop/release.js): the perry command's release.
+  if (!existsSync(join(dir, "node", platform === "win32" ? "node.exe" : join("bin", "node")))) throw new Error(`${dir} has no Node of its own: an app carries the perry command's release.`);
   return { dir, version: built.version };
 }
 const pet = json(join(PET, "package.json"));

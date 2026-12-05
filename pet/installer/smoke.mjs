@@ -7,8 +7,7 @@
  * Intel Mac library, so that app is checked without it and transformers.js.
  *
  * The Perry an app carries (build.mjs, PERRY_PREBUILT) is then started as the
- * app starts him, on its own Electron run as Node, or on Linux on the Node he
- * carries, and checked end to end (scripts/smoke-artifact.mjs: the dashboard,
+ * app starts him, on the Node he carries, and checked end to end (scripts/smoke-artifact.mjs: the dashboard,
  * the runner, a page, a terminal) on a port of its own, in a throwaway home.
  * The app for this computer's own processor only: the other Mac one would run
  * under Rosetta, and its Perry is checked on an Intel Mac (prebuilt.yml).
@@ -74,14 +73,19 @@ for (const [program, asar, name] of apps) {
     continue;
   }
   // As pet/desktop/release.js runs him: copied out of the app (and out of this checkout, whose packages a Perry
-  // missing one of his own would find), on the Node he carries, else on this app's Electron.
+  // missing one of his own would find), on the Node he carries. With PERRY_SMOKE_ENGINE, an engine is installed from
+  // Settings too, with no Node on PATH (scripts/smoke-artifact.mjs, --engine).
   const copy = mkdtempSync(join(tmpdir(), "perry-carried-"));
   try {
     cpSync(perry, join(copy, "perry"), { recursive: true, verbatimSymlinks: true });
-    const own = join(copy, "perry", "node", "bin", "node");
-    const runner = process.platform === "linux" && existsSync(own) ? own : program;
-    execFileSync(process.execPath, [SMOKE_ARTIFACT, join(copy, "perry"), "--node", runner], { stdio: "inherit", timeout: 15 * 60_000 });
+    const own = join(copy, "perry", "node", process.platform === "win32" ? "node.exe" : join("bin", "node"));
+    if (!existsSync(own) && process.env.PERRY_PREBUILT) throw new Error(`${program} carries Perry without his Node.`);
+    const engine = process.env.PERRY_SMOKE_ENGINE ? ["--engine", process.env.PERRY_SMOKE_ENGINE] : [];
+    execFileSync(process.execPath, [SMOKE_ARTIFACT, join(copy, "perry"), "--node", existsSync(own) ? own : program, ...engine], { stdio: "inherit", timeout: 20 * 60_000 });
   } finally {
-    rmSync(copy, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+    // Windows may still hold a file a moment after Perry's processes are ended (a terminal's ConPTY agent): with the
+    // checks passed, a copy left in the temporary folder is only said.
+    try { rmSync(copy, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
+    catch (error) { console.warn(`  left ${copy} in the temporary folder: ${error instanceof Error ? error.message : error}`); }
   }
 }

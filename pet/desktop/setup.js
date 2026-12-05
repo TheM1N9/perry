@@ -41,6 +41,8 @@ import { appDir, ensureSource, ensureTool, manifest, MIN_DARWIN, runProgram, Set
 
 /** pnpm install and the dashboard's build each get this long. */
 const LONG_MS = 45 * 60_000;
+/** How long a Perry that was asked to stop may take to stop answering. */
+const STOP_WAIT_MS = 20_000;
 /** How often the checklist is sent to the screen while a download runs. */
 const SAY_EVERY_MS = 250;
 
@@ -159,6 +161,30 @@ export function setupFlow({ fetch, home, commit, bundled = null, execPath = proc
     return runProgram(bun, ["--cwd", appDir(home), join(appDir(home), "scripts", "perry.ts"), ...args], { cwd: appDir(home), env: childEnv, signal, timeoutMs: LONG_MS, onOutput });
   };
 
+  /** This computer's Perry's address, from his settings (PERRY_PORT), as the service will use it. */
+  const localBase = () => {
+    let port = env.PERRY_PORT;
+    // KEY=value, spaces around either let be, as Perry reads it.
+    try { port ||= /^\s*PERRY_PORT\s*=\s*(\d+)\s*$/m.exec(readFileSync(join(home, "settings.env"), "utf8"))?.[1]; } catch { /* no settings yet */ }
+    return `http://127.0.0.1:${port || 7377}`;
+  };
+  /** Whether a Perry still answers there after STOP_WAIT_MS, looked at each second. */
+  async function stillAnswers(signal) {
+    const until = Date.now() + STOP_WAIT_MS;
+    while (!signal.aborted) {
+      let up = false;
+      try {
+        const response = await fetch(`${localBase()}/api/backend/http/health`, { signal: AbortSignal.any([AbortSignal.timeout(3000), signal]), redirect: "error" });
+        const body = await response.json().catch(() => null);
+        up = response.ok && body?.service === "perry";
+      } catch { /* nothing answers */ }
+      if (!up) return false;
+      if (Date.now() >= until) return true;
+      await new Promise((done) => setTimeout(done, 1000));
+    }
+    return false;
+  }
+
   const work = {
     /** Installed, the Perry the app carries, put where the perry command's releases go. */
     async bundled(signal) {
@@ -175,7 +201,13 @@ export function setupFlow({ fetch, home, commit, bundled = null, execPath = proc
         const { program, env: programEnv } = releaseProgram(copied.previous, { platform, execPath });
         const childEnv = { ...env, NO_COLOR: "1", CI: "1" };
         delete childEnv.ELECTRON_RUN_AS_NODE;
-        await runProgram(program, [join(copied.previous, "scripts", "perry.mjs"), "stop", "--keep-pet"], { cwd: home, env: { ...childEnv, ...programEnv }, signal, timeoutMs: 60_000 });
+        const stopped = await runProgram(program, [join(copied.previous, "scripts", "perry.mjs"), "stop", "--keep-pet"], { cwd: home, env: { ...childEnv, ...programEnv }, signal, timeoutMs: 60_000 });
+        if (signal.aborted) return;
+        // Whatever its stop said (it may not run at all), what counts is that no Perry still answers: the new release
+        // never starts beside one. One that is not running, or cannot run, lets setup go on.
+        if (await stillAnswers(signal)) {
+          throw new SetupError("The Perry already running on this computer didn't stop. Quit it, or restart this computer, then try again.", { details: stopped.output.slice(-3000) || null });
+        }
         if (signal.aborted) return;
       }
       await useRelease({ home, target: copied.target, previous: copied.previous, platform });

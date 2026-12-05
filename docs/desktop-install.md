@@ -7,9 +7,10 @@ screen sets Perry up here. The app carries Perry prebuilt, built for its system
 from the same commit: **Set up Perry on this computer** copies him into
 `~/.perry/runtime/versions/<version>` (where the `perry` command's releases go,
 so the app and the command share one Perry), saves his settings in
-`~/.perry/settings.env`, and starts him in the background on the app's own
-Electron (on Linux, on the Node.js he carries), with progress, plain words when
-a step fails, and Try again. Nothing is downloaded or built: no terminal, no
+`~/.perry/settings.env`, and starts him in the background on the Node.js he
+carries, whose npm also installs engines (Codex, Claude Code, Pi, …) on a
+computer with no Node.js of its own, with progress, plain words when a step
+fails, and Try again. Nothing is downloaded or built: no terminal, no
 git and no administrator. On a Mac, move the app to Applications first, since
 Perry starts from where the app is. The dashboard's first page then installs an
 engine (Settings → Engines, **Install**) and signs in to it. When the app opens

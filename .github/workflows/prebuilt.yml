@@ -101,11 +101,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "perry help exited $LASTEXITCODE" }
           # UTF-8 without the byte-order mark Windows PowerShell's Out-File would put first.
           [IO.File]::AppendAllText($env:GITHUB_ENV, "PERRY_RELEASE=$env:PERRY_HOME\runtime\current`nPERRY_RELEASE_NODE=$env:PERRY_HOME\runtime\current\node\node.exe`n")
+      # With pi installed from Settings, as on a computer with no Node: the release's npm installs it, its Node runs it.
       - name: Smoke test the installed perry command on its own Node
         run: |
           set -euo pipefail
           node=$(cygpath -u "$PERRY_RELEASE_NODE" 2>/dev/null || printf '%s' "$PERRY_RELEASE_NODE")
-          "$node" scripts/smoke-artifact.mjs "$PERRY_RELEASE" --out "$RUNNER_TEMP/out/smoke-cli-${{ matrix.target }}.json"
+          "$node" scripts/smoke-artifact.mjs "$PERRY_RELEASE" --engine pi --out "$RUNNER_TEMP/out/smoke-cli-${{ matrix.target }}.json"
       # The desktop app's Electron, at the version pet/package.json pins, fetched on its own.
       - name: Get the desktop app's Electron
         run: |

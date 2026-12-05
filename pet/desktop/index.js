@@ -164,6 +164,8 @@ export function createDesktop(host) {
       if (setup && (screenState?.view === "setup" || setup.state().running)) return showScreen("setup", { setup: setup.state() });
       return showScreen("pair", screenState?.view === "pair" ? { notice: screenState.notice, address: screenState.address } : {});
     }
+    // Setup's settings, once written, make this Perry's own: its checklist stays up until it is done.
+    if (setup?.state().running) return showScreen("setup", { setup: setup.state() });
     const fresh = warm && warm.connection === connection && Date.now() - warm.at < WARM_MS ? warm.found : null;
     warm = null;
     const found = await (fresh ?? locate(fetch, connection));
@@ -544,7 +546,8 @@ export function createDesktop(host) {
 
   /** `inChore`: a tray chore (restart, update) starting Perry as its last step, holding the menu until it is done. */
   async function start({ inChore = false } = {}) {
-    if (starting || (chore && !inChore) || connection.mode !== "local") return;
+    // Not while setup runs, which starts Perry itself.
+    if (starting || (chore && !inChore) || connection.mode !== "local" || setup?.state().running) return;
     const abort = starting = new AbortController();
     refreshMenu();
     showScreen("starting");
@@ -593,8 +596,9 @@ export function createDesktop(host) {
     }
   }
 
-  /** `perry stop`, leaving this app (the pet's own process) running. */
+  /** `perry stop`, leaving this app (the pet's own process) running; opening the window then leaves him stopped. */
   const stopPerry = () => runChore("stopping", ["stop", "--keep-pet"], {}, (result) => {
+    startedOnOpen = true;
     // Now, rather than when the stream next notices.
     connect();
     if (win?.window()) showScreen("down", result.ok ? {} : { reason: "Perry didn't stop cleanly.", details: result.output });
@@ -882,12 +886,13 @@ export function createDesktop(host) {
 
   /** Set Perry up on this computer, or go on where it stopped. Once he runs, the launcher it wrote is how he is found. */
   async function setUp() {
-    if (connection.mode !== "unpaired" || pairing) return;
+    // An unfinished setup goes on (Try again) even once its settings made this Perry the one connected to.
+    if ((connection.mode !== "unpaired" && !setup) || pairing) return;
     setup ??= setupFlow({
       fetch, home, commit: sourceCommit(), onError: reportError,
       // Installed, the Perry the app carries: nothing to download or build.
       bundled: bundledPerry({ packaged: app.isPackaged }), execPath: appProgram(),
-      onChange: (next) => { if (enabled && connection.mode === "unpaired" && (screenState?.view === "setup" || next.running)) showScreen("setup", { setup: next }); },
+      onChange: (next) => { if (enabled && (screenState?.view === "setup" || next.running)) showScreen("setup", { setup: next }); },
     });
     showScreen("setup", { setup: setup.state() });
     const ok = await setup.run();
@@ -896,6 +901,8 @@ export function createDesktop(host) {
     setup = null;
     wantedRoute = "/";
     readAgain();
+    // Found mid-way (its settings written), this Perry is already the one connected to: its dashboard, now.
+    if (connection.mode !== "unpaired") void load(wantedRoute);
     // Set up, but not found by the launcher (an unwritable home): said, rather than left on a finished checklist.
     if (connection.mode === "unpaired") showScreen("pair", { reason: "Perry was set up, but this app can't find him. Quit Perry and open it again." });
   }

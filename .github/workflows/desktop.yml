@@ -2,10 +2,10 @@
 # installer, and a Linux AppImage and deb, built by pet/installer from pet/ and kept as workflow artifacts.
 # Unsigned, so it needs no secrets.
 #
-# Each app carries Perry prebuilt for its system and processor (prebuilt.yml, called here first; on Linux the perry
-# command's release, with its own Node), which "Set up Perry on this computer" installs with nothing to download or
-# build, and which the smoke test starts as the app would. So every installer waits for every system's build: one that
-# fails holds them all back. A pull request's installers are built from its own head commit, never from the temporary
+# Each app carries the perry command's release for its system and processor (prebuilt.yml, called here first): Perry
+# prebuilt with a Node and npm of his own, which "Set up Perry on this computer" installs with nothing to download or
+# build. The smoke test starts it as the app would and installs an engine with it, with no Node on PATH. Every
+# installer waits for every system's build, so one that fails holds them all back. A pull request's installers are built from its own head commit, never from the temporary
 # merge commit.
 #
 # Each build of main is also published as the "nightly" pre-release, so its installers have public links that need
@@ -53,9 +53,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # What each carries: Perry prebuilt for each Mac processor; for Windows; on Linux the perry command's release.
-          - { name: macOS, os: macos-latest, perry: perry-prebuilt-darwin-* }
-          - { name: Windows, os: windows-latest, perry: perry-prebuilt-win32-x64 }
+          # What each carries: the perry command's release, for each Mac processor, for Windows, for Linux.
+          - { name: macOS, os: macos-latest, perry: perry-cli-darwin-* }
+          - { name: Windows, os: windows-latest, perry: perry-cli-win32-x64 }
           - { name: Linux, os: ubuntu-latest, perry: perry-cli-linux-x64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -81,24 +81,32 @@ jobs:
           path: ${{ runner.temp }}/downloads
           pattern: ${{ matrix.perry }}
           merge-multiple: true
-      # Each archive into PERRY_PREBUILT/<platform>-<arch>/perry, as build.mjs looks for it. The shell's own tar reads
-      # the temporary folder as cygpath names it on Windows.
-      - name: Unpack Perry prebuilt
+      # Each archive into PERRY_PREBUILT/<platform>-<arch>/perry, as build.mjs looks for it: Windows' own tar (bsdtar)
+      # for its zip, reading the temporary folder as Windows names it; the shell's tar, as cygpath names it, for the rest.
+      - name: Unpack the perry command's releases
         shell: bash
         run: |
           set -euo pipefail
           temp=$(cygpath -u "$RUNNER_TEMP" 2>/dev/null || printf '%s' "$RUNNER_TEMP")
-          for archive in "$temp"/downloads/perry-*.tar.gz; do
-            target=$(basename "$archive" .tar.gz); target=${target#perry-prebuilt-}; target=${target#perry-}
+          for archive in "$temp"/downloads/perry-*.tar.gz "$temp"/downloads/perry-*.zip; do
+            [ -f "$archive" ] || continue
+            name=$(basename "$archive"); target=${name#perry-}; target=${target%.tar.gz}; target=${target%.zip}
             mkdir -p "$temp/prebuilt/$target"
-            tar -xzf "$archive" -C "$temp/prebuilt/$target"
-            echo "$target: $(cat "$temp/prebuilt/$target/perry/perry-artifact.json" | tr -d '\n ')"
+            if [ "${name%.zip}" != "$name" ]; then
+              "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$archive")" -C "$(cygpath -w "$temp/prebuilt/$target")"
+            else
+              tar -xzf "$archive" -C "$temp/prebuilt/$target"
+            fi
+            echo "$target: $(tr -d '\n ' < "$temp/prebuilt/$target/perry/perry-artifact.json")"
           done
           echo "PERRY_PREBUILT=$RUNNER_TEMP/prebuilt" >> "$GITHUB_ENV"
       - run: pnpm --dir pet/installer run dist
       # Each packaged app's own program loads its native libraries (the Intel one under Rosetta on an Apple Silicon runner).
       # uiohook-napi needs a display to load on Linux, which the runner gets from Xvfb.
+      # Pi, an npm engine that is a Node script, installed by the carried Perry with no Node on PATH (smoke-artifact.mjs).
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}pnpm --dir pet/installer run smoke
+        env:
+          PERRY_SMOKE_ENGINE: pi
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 14

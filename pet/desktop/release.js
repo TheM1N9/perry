@@ -9,9 +9,9 @@
  *
  * The release in use and the one before it are kept; older ones go. Nothing is built or downloaded.
  *
- * A release runs on its own Node when it carries one (the perry command's archives, and the Linux app's, whose
- * AppImage starts Electron with Chromium's --no-sandbox, which Electron run as Node refuses), else on this app's
- * Electron run as Node.
+ * A release runs on the Node it carries (the perry command's release, which every app carries too: its npm installs
+ * engines, and an engine that is a Node script runs on it, on a computer with no Node; and Linux's AppImage starts
+ * Electron with Chromium's --no-sandbox, which Electron run as Node refuses), else on this app's Electron run as Node.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -91,9 +91,13 @@ export async function copyRelease({ bundle, home, signal }) {
   return { version, target, previous, fresh: true };
 }
 
-/** `current` pointed at `target`, and the releases other than it and `previous` removed. */
+/**
+ * `current` pointed at `target`, and the releases other than it and `previous` removed. The release in use chosen
+ * again (a setup run again) changes nothing, so the one kept from before it stays.
+ */
 export async function useRelease({ home, target, previous, platform = process.platform }) {
   const current = currentDir(home);
+  if (await releaseInUse(home) === target) return;
   if (platform === "win32") {
     // A junction needs no administrator; it is replaced, never renamed over.
     await unlink(current).catch((error) => { if (error?.code !== "ENOENT") throw error; });

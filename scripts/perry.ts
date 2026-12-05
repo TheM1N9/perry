@@ -37,7 +37,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Readable } from "node:stream";
 import { z } from "zod";
@@ -51,6 +51,15 @@ export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const PREBUILT = isPrebuilt(REPO);
 // Set before anything reads the settings, and inherited by all Perry starts: the service, the runner, the dashboard.
 if (PREBUILT) process.env.PERRY_ENV_FILE ||= join(HOME, "settings.env");
+// A release's own Node and npm (scripts/pack-cli.ts) first on PATH, by the link to the release in use, for all Perry
+// starts: an engine installed with npm, and one that is a Node script (#!/usr/bin/env node), on a computer with no
+// Node of its own. The service on Windows keeps no PATH of its own, so this is where it gets it too.
+if (PREBUILT && !process.versions.bun && !process.versions.electron && existsSync(join(dirname(process.execPath), process.platform === "win32" ? "npm.cmd" : "npm"))) {
+  const key = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
+  const own = steady(dirname(process.execPath));
+  const rest = (process.env[key] ?? "").split(delimiter).filter((dir) => dir && dir !== own && dir !== dirname(process.execPath));
+  process.env[key] = [own, ...rest].join(delimiter);
+}
 export const PORT = Number(process.env.PERRY_PORT ?? 7377);
 const BIN_DIR = join(HOME, "bin");
 const NEXT_CLI = join(REPO, "node_modules", "next", "dist", "bin", "next");
