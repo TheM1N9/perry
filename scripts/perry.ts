@@ -60,7 +60,14 @@ if (PREBUILT && !process.versions.bun && !process.versions.electron && existsSyn
   const rest = (process.env[key] ?? "").split(delimiter).filter((dir) => dir && dir !== own && dir !== dirname(process.execPath));
   process.env[key] = [own, ...rest].join(delimiter);
 }
-export const PORT = Number(process.env.PERRY_PORT ?? 7377);
+/**
+ * Where the dashboard listens: PERRY_PORT, the environment's, else his settings', else 7377. Prebuilt, his settings
+ * are read here: Bun loads a checkout's .env.local into the environment, and Node, prebuilt, loads nothing.
+ */
+export const PORT = Number(process.env.PERRY_PORT ?? (PREBUILT ? settingsPort(process.env.PERRY_ENV_FILE!) : undefined) ?? 7377);
+function settingsPort(file: string): string | undefined {
+  try { return /^\s*PERRY_PORT\s*=\s*(\d+)\s*$/m.exec(readFileSync(file, "utf8"))?.[1]; } catch { return undefined; }
+}
 const BIN_DIR = join(HOME, "bin");
 const NEXT_CLI = join(REPO, "node_modules", "next", "dist", "bin", "next");
 const BUILD_ID = join(REPO, ".next", "BUILD_ID");
@@ -279,15 +286,14 @@ function perryProcessAlive(file: string): boolean {
 /**
  * `perry running`: whether Perry runs in this home, as one JSON line, for the desktop app's setup (pet/desktop/setup.js),
  * which starts a new release only once the one before has stopped: { supervisor, service, detail }. `supervisor` is
- * whether a `perry run` holds this home's lock, or the Windows task's runner is there; `service` is the service
- * manager's word (launchd, systemd, the task), a unit still stopping or starting counting as running.
+ * whether a `perry run` holds this home's lock, or the Windows task's runner is there; `service`, whether the service
+ * manager (launchd, systemd, the task) runs Perry, will start him again by itself, or is still stopping him.
  */
 async function running() {
   const supervisor = perryProcessAlive(join(HOME, "perry.pid")) || (process.platform === "win32" && perryProcessAlive(join(HOME, "service", "runner.pid")));
   const { serviceState } = await import("./service");
   const state = serviceState();
-  const service = state.running || /^(activating|deactivating|reloading)\b/.test(state.detail);
-  console.log(JSON.stringify({ supervisor, service, detail: state.detail }));
+  console.log(JSON.stringify({ supervisor, service: state.held, detail: state.detail }));
 }
 
 /** The runner already running with this token, if another process holds its lock. */
@@ -1064,7 +1070,7 @@ function step(phase: "settings" | "build" | "service" | "ready" | "finish") {
 }
 
 async function start({ pet = true } = {}): Promise<boolean> {
-  const { install, serviceState, serviceContext, servicePlan, runSteps } = await import("./service");
+  const { install, serviceState, serviceContext, servicePlan, runSteps, serviceCurrent } = await import("./service");
   if (!readEnvFile().DASHBOARD_KEY) {
     say(`\n${red("Perry is not set up yet.")} Run ${bold("perry setup")} first.\n`);
     return false;
@@ -1075,8 +1081,10 @@ async function start({ pet = true } = {}): Promise<boolean> {
   const state = serviceState(ctx);
   // Replace the old PowerShell launcher when an existing Windows install is next started/updated.
   const legacy = ctx.platform === "win32" && !existsSync(join(HOME, "service", "runner.exe"));
+  // A stopped service another Perry wrote (an earlier desktop setup's checkout on Bun) is written again for this one,
+  // rather than started; a running one is left running.
   const ok = state.installed && state.running && !legacy ? true
-    : ctx.platform === "win32" || !state.installed ? install() : runSteps(servicePlan(ctx).start, false);
+    : ctx.platform === "win32" || !state.installed || !serviceCurrent(ctx) ? install() : runSteps(servicePlan(ctx).start, false);
   if (!ok) return false;
   step("ready");
   const waiting = await spinner("Starting Perry…");

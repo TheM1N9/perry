@@ -21,7 +21,7 @@ import { opensAtLogin, setOpenAtLogin } from "./login.js";
 import { dashboardPages } from "./pages.js";
 import { reports } from "./report.js";
 import { bundledPerry } from "./release.js";
-import { setupFlow } from "./setup.js";
+import { oldSetupInUse, removeOldSetup, setupFlow } from "./setup.js";
 import { call, desktopState, healthy, launcherFile, locate, moveTo, pair, perryCommand, resolveConnection, runPerry, serverVersion, settingsFile, startPerry, unencrypted, unpair } from "./server.js";
 import { watchPath } from "./watch.js";
 import { coverWhileLoading } from "./cover.js";
@@ -106,6 +106,10 @@ export function createDesktop(host) {
   let pairing = false;
   /** Setting Perry up on this computer (setup.js), once asked for: kept, as the window can close and open again meanwhile. */
   let setup = null;
+  /** Whether the move onto the carried release (setup.js, oldSetupInUse) was started this launch (load). */
+  let moveAsked = false;
+  /** Whether what a move left behind was looked for this launch (load): once, and only with no move due. */
+  let tidied = false;
   let crashTimer = null;
   let retryTimer = null;
   let signInTimer = null;
@@ -166,6 +170,17 @@ export function createDesktop(host) {
     }
     // Setup's settings, once written, make this Perry's own: its checklist stays up until it is done.
     if (setup?.state().running) return showScreen("setup", { setup: setup.state() });
+    // What this app's setup left before it carried Perry (his source, on Bun) moves onto the release it carries, his
+    // data, settings and engines kept: on the first look of each launch, rather than started as he was.
+    if (!setup && !moveAsked && !chore && !starting && connection.mode === "local" && movable()) {
+      moveAsked = true;
+      return void setUp();
+    }
+    // Moved before, what a removal then couldn't take (a file held on Windows) goes now.
+    if (!setup && !tidied && app.isPackaged && bundledPerry({ packaged: true }) && !movable()) {
+      tidied = true;
+      void removeOldSetup(home);
+    }
     const fresh = warm && warm.connection === connection && Date.now() - warm.at < WARM_MS ? warm.found : null;
     warm = null;
     const found = await (fresh ?? locate(fetch, connection));
@@ -597,7 +612,7 @@ export function createDesktop(host) {
   }
 
   /** `perry stop`, leaving this app (the pet's own process) running; opening the window then leaves him stopped. */
-  const stopPerry = () => runChore("stopping", ["stop", "--keep-pet"], {}, (result) => {
+  const stopPerry = () => setup?.state().running ? null : runChore("stopping", ["stop", "--keep-pet"], {}, (result) => {
     startedOnOpen = true;
     // Now, rather than when the stream next notices.
     connect();
@@ -605,9 +620,10 @@ export function createDesktop(host) {
     return result.ok;
   });
 
-  /** Stop, then start, as one chore: nothing else from the menu runs between the two. */
+  /** Stop, then start, as one chore: nothing else from the menu runs between the two. Not while setup runs, which
+   * starts Perry itself and would leave him stopped. */
   async function restart() {
-    if (connection.mode !== "local") return;
+    if (connection.mode !== "local" || setup?.state().running) return;
     wantedRoute = currentRoute();
     await runChore("restarting", ["stop", "--keep-pet"], {}, async (result, gone) => {
       connect();
@@ -625,7 +641,7 @@ export function createDesktop(host) {
    * update` is run here, and Perry started again on the new version, all one chore.
    */
   async function update() {
-    if (connection.mode !== "local" || chore || starting || !enabled) return;
+    if (connection.mode !== "local" || chore || starting || !enabled || setup?.state().running) return;
     const mine = life;
     try {
       if (status === "connected") {
@@ -748,15 +764,17 @@ export function createDesktop(host) {
     const plain = connection.mode === "paired" && unencrypted(connection.base) ? "Not encrypted: local network (http)" : null;
     const local = connection.mode === "local";
     const free = !chore && !starting;
+    // Setup starts Perry itself: Start, Restart, Stop and Update wait for it.
+    const canRun = free && !setup?.state().running;
     const here = local ? [
       ...(chore ? [{ label: CHORES[chore.what], enabled: false }] : starting ? [{ label: "Starting Perry…", enabled: false }] : connected ? [{ label: "Perry is running", enabled: false }] : []),
-      ...(status === "down" ? [{ label: "Start Perry", enabled: free, click: () => void start() }] : []),
+      ...(status === "down" ? [{ label: "Start Perry", enabled: canRun, click: () => void start() }] : []),
       ...(connected ? [
-        { label: "Restart Perry", enabled: free, click: () => void restart() },
-        { label: "Stop Perry", enabled: free, click: () => void stopPerry() },
+        { label: "Restart Perry", enabled: canRun, click: () => void restart() },
+        { label: "Stop Perry", enabled: canRun, click: () => void stopPerry() },
         { label: "Open in browser", click: openInBrowser },
       ] : []),
-      { label: "Update Perry…", enabled: free, click: () => void update() },
+      { label: "Update Perry…", enabled: canRun, click: () => void update() },
       { label: "Check Perry for problems", enabled: free, click: () => void report("doctor") },
       { label: "Show logs", enabled: free, click: () => void report("logs") },
       // Perry's command in a terminal, for whoever wants one: setup adds it; this puts it back if it went.
@@ -843,10 +861,14 @@ export function createDesktop(host) {
     },
     "desktop:setup": () => setUp(),
     "desktop:setup-cancel": () => setup?.cancel(),
-    /** Back to pairing from a setup that is not running: what it got so far stays, for next time. */
+    /**
+     * Back from a setup that is not running: to pairing, or, once its settings made this Perry the one connected to,
+     * to him. What it got so far stays, for next time.
+     */
     "desktop:setup-back": () => {
-      if (connection.mode !== "unpaired" || setup?.state().running) return;
-      showScreen("pair");
+      if (setup?.state().running) return;
+      if (connection.mode === "unpaired") showScreen("pair");
+      else if (connection.mode === "local") void load(wantedRoute);
     },
     /** A command from the setup's checklist, for the owner to paste (Linux build tools). */
     "desktop:copy": (text) => { if (typeof text === "string" && text.length <= 500) clipboard.writeText(text); },
@@ -884,15 +906,26 @@ export function createDesktop(host) {
     return APPIMAGE && APPDIR && process.execPath.startsWith(join(APPDIR, sep)) ? APPIMAGE : process.execPath;
   }
 
+  /** Installed, with what this app's setup left before it carried Perry still in use: a move is due. */
+  function movable() {
+    return app.isPackaged && bundledPerry({ packaged: true }) !== null && oldSetupInUse(home);
+  }
+
   /** Set Perry up on this computer, or go on where it stopped. Once he runs, the launcher it wrote is how he is found. */
   async function setUp() {
-    // An unfinished setup goes on (Try again) even once its settings made this Perry the one connected to.
-    if ((connection.mode !== "unpaired" && !setup) || pairing) return;
+    // An unfinished setup goes on (Try again) even once its settings made this Perry the one connected to; a Perry the
+    // old setup left is moved onto the carried release.
+    if ((connection.mode !== "unpaired" && !setup && !movable()) || pairing) return;
     setup ??= setupFlow({
       fetch, home, commit: sourceCommit(), onError: reportError,
       // Installed, the Perry the app carries: nothing to download or build.
       bundled: bundledPerry({ packaged: app.isPackaged }), execPath: appProgram(),
-      onChange: (next) => { if (enabled && (screenState?.view === "setup" || next.running)) showScreen("setup", { setup: next }); },
+      onChange: (next) => {
+        if (!enabled) return;
+        if (screenState?.view === "setup" || next.running) showScreen("setup", { setup: next });
+        // Start, Restart, Stop and Update are held while it runs (unchanged, the menu is left as it is).
+        refreshMenu();
+      },
     });
     showScreen("setup", { setup: setup.state() });
     const ok = await setup.run();
