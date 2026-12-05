@@ -3,9 +3,11 @@
 A Perry installed from a release (the desktop app's, or the perry command's)
 updates from his channel's newest release (`pet/desktop/version.js`): its
 `release.json` names it, and this computer's perry command archive, checked
-against `SHA256SUMS`, becomes `~/.perry/runtime/versions/<version>`. Three
-things move Perry onto it, and all three are run here, one after another, on
-one home:
+against `SHA256SUMS`, becomes `~/.perry/runtime/versions/<version>`. The home is first set up the way an app
+that carries no Perry sets him up (`perry pet`, from a checkout): it downloads
+the channel's newest release the same way (`pet/desktop/setup.js`). Then three
+things move Perry onto a newer one, and all three are run here, one after
+another, on that home:
 
 1. `perry update` in a terminal (`scripts/perry.ts`, `updateRelease`).
 2. The dashboard's Update (Settings → General → Updates): `perry run` gets the
@@ -35,6 +37,12 @@ What could go wrong, and the check that catches it:
   real `~/.perry`, if either port is 7377, or if the service it writes would
   run the real `systemctl` (the shims must come first on the unit's PATH).
   `INVOCATION_ID` is removed, so nothing reaches for `systemd-run`.
+- **The app's setup installs a download that doesn't match its checksum.** The
+  first setup is served a corrupt archive: it must stop on Download Perry with
+  "Perry's download didn't check out" (the checksum in its details) and Try again, leaving
+  no release in `versions/`, no `runtime/current` and no `runtime/.update-*`.
+  Tried again with the right one, it must finish, Perry running from the
+  release it downloaded.
 - **A download that doesn't match its checksum is installed.** A corrupt
   archive is served first. `perry update` must fail and say so, with the
   release in use, the service and `versions/` left as they were, and no

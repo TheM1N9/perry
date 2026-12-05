@@ -532,8 +532,9 @@ line again with a new code pairs him again and updates him.
 (Needs you, pause, the pet) and notifications for approvals, questions and
 finished replies. On another computer, install it from the desktop
 installers and pair it by code from Settings → Devices. The installers are
-not signed; [docs/desktop-install.md](docs/desktop-install.md) says where to
-get them and how to open them past Gatekeeper and SmartScreen.
+unsigned until the signing certificates are added;
+[docs/desktop-install.md](docs/desktop-install.md) says where to get them and
+how to open them past Gatekeeper and SmartScreen meanwhile.
 
 ## Other commands
 

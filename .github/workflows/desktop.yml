@@ -1,6 +1,8 @@
 # The Perry desktop app's installers (docs/desktop-install.md): a dmg for each Mac processor, a Windows
 # installer, and a Linux AppImage and deb, built by pet/installer from pet/ and kept as workflow artifacts.
-# Unsigned, so it needs no secrets.
+# Unsigned until the owner adds the signing certificates as repository secrets (docs/desktop-install.md, "Signing"):
+# then a build of main or a tag is signed, and the Mac app notarised, with a zip beside each dmg that the installed
+# app updates itself from. A pull request is never handed them.
 #
 # Each app carries the perry command's release for its system and processor (prebuilt.yml, called here first): Perry
 # prebuilt with a Node and npm of his own, which "Set up Perry on this computer" installs with nothing to download or
@@ -108,7 +110,23 @@ jobs:
             echo "$target: $(tr -d '\n ' < "$temp/prebuilt/$target/perry/perry-artifact.json")"
           done
           echo "PERRY_PREBUILT=$RUNNER_TEMP/prebuilt" >> "$GITHUB_ENV"
+      # The signing secrets (pet/installer/build.mjs), as electron-builder's own variables, for this system only, and
+      # only for a build of main or a v* tag, never a pull request's or another branch's; a secret not added comes
+      # through empty, and the app is built unsigned.
       - run: pnpm --dir pet/installer run dist
+        env:
+          CSC_LINK: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && (runner.os == 'macOS' && secrets.MAC_CERTIFICATE || runner.os == 'Windows' && secrets.WINDOWS_CERTIFICATE) || '' }}
+          CSC_KEY_PASSWORD: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && (runner.os == 'macOS' && secrets.MAC_CERTIFICATE_PASSWORD || runner.os == 'Windows' && secrets.WINDOWS_CERTIFICATE_PASSWORD) || '' }}
+          APPLE_ID: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'macOS' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+          AZURE_TENANT_ID: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_CLIENT_SECRET || '' }}
+          AZURE_SIGNING_ENDPOINT: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_SIGNING_ENDPOINT || '' }}
+          AZURE_SIGNING_ACCOUNT: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_SIGNING_ACCOUNT || '' }}
+          AZURE_SIGNING_PROFILE: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_SIGNING_PROFILE || '' }}
+          AZURE_SIGNING_PUBLISHER: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_SIGNING_PUBLISHER || '' }}
       # Each packaged app's own program loads its native libraries (the Intel one under Rosetta on an Apple Silicon runner).
       # uiohook-napi needs a display to load on Linux, which the runner gets from Xvfb.
       # Pi, an npm engine that is a Node script, installed by the carried Perry with no Node on PATH (smoke-artifact.mjs).
@@ -160,6 +178,7 @@ jobs:
           name: perry-desktop-${{ matrix.name }}
           path: |
             pet/installer/dist/out/*.dmg
+            pet/installer/dist/out/*.zip
             pet/installer/dist/out/*.exe
             pet/installer/dist/out/*.AppImage
             pet/installer/dist/out/*.deb
@@ -215,21 +234,37 @@ jobs:
           (cd out && sha256sum -- * > SHA256SUMS)
           cat out/release.json out/SHA256SUMS
           echo "PERRY_VERSION=$version" >> "$GITHUB_ENV"
+      # What the release says, with how to open an app that isn't signed (or, on a Mac, notarised) only while it isn't:
+      # the build job signed with the same secrets, which a build of main or a tag is handed.
+      - name: Write the release notes
+        env:
+          # Notarised, which takes the certificate and all three of Apple's; signed, with a .pfx or all of Azure's.
+          MAC_NOTARISED: ${{ secrets.MAC_CERTIFICATE != '' && secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+          WINDOWS_SIGNED: ${{ secrets.WINDOWS_CERTIFICATE != '' || (secrets.AZURE_TENANT_ID != '' && secrets.AZURE_CLIENT_ID != '' && secrets.AZURE_CLIENT_SECRET != '' && secrets.AZURE_SIGNING_ENDPOINT != '' && secrets.AZURE_SIGNING_ACCOUNT != '' && secrets.AZURE_SIGNING_PROFILE != '' && secrets.AZURE_SIGNING_PUBLISHER != '') }}
+          STABLE: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          set -euo pipefail
+          mac="Mac (macOS 13 or later): use the arm64 dmg on Apple Silicon and x64 on an Intel Mac."
+          [ "$MAC_NOTARISED" = true ] || mac="$mac Not notarised yet: the first time it's blocked, open System Settings › Privacy & Security and choose Open Anyway."
+          windows="Windows: run the exe."
+          [ "$WINDOWS_SIGNED" = true ] || windows="Windows: not signed yet, so choose More info › Run anyway."
+          if [ "$STABLE" = true ]; then
+            app="The Perry desktop app. $mac $windows The app keeps itself up to date from the stable releases."
+            sh='`curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | PERRY_CHANNEL=stable sh`'
+            ps="\`\$env:PERRY_CHANNEL='stable'; irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.ps1 | iex\`"
+          else
+            app="The Perry desktop app, built from main. $mac $windows The app keeps itself up to date from here."
+            sh='`curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | sh`'
+            ps='`irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.ps1 | iex`'
+          fi
+          printf '%s\n\nThe perry command, the same version, for a terminal or a server: on macOS or Linux, %s; on Windows, %s. Each file'"'"'s SHA-256 is in SHA256SUMS.\n' "$app" "$sh" "$ps" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
       # Updated in place, never deleted first: if a step fails, the last nightly stays up.
       - name: Update the nightly pre-release
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          NOTES: >-
-            The Perry desktop app, built from main. Not signed yet. Mac (macOS 13 or later): use the arm64 dmg on
-            Apple Silicon and x64 on an Intel Mac; the first time it's blocked, open System Settings › Privacy &
-            Security and choose Open Anyway. Windows: choose More info › Run anyway. The app keeps itself up to date
-            from here.
-            The perry command, the same version, for a terminal or a server: on macOS or Linux,
-            `curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | sh`; on Windows,
-            `irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.ps1 | iex`. Each file's SHA-256 is in
-            SHA256SUMS.
         run: |
           set -euo pipefail
           title="Nightly $PERRY_VERSION (${GITHUB_SHA::7})"
@@ -251,9 +286,9 @@ jobs:
             gh release view nightly --json assets --jq '.assets[].name' | while read -r name; do
               grep -qxF "$name" <<<"$keep" || gh release delete-asset nightly "$name" --yes
             done
-            gh release edit nightly --prerelease --title "$title" --notes "$NOTES"
+            gh release edit nightly --prerelease --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
           else
-            gh release create nightly out/* --prerelease --target "$GITHUB_SHA" --title "$title" --notes "$NOTES"
+            gh release create nightly out/* --prerelease --target "$GITHUB_SHA" --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
           fi
       # A new release for each tag, made whole as a draft and then published, so GitHub's latest release (which the
       # stable channel follows) is never one with files missing. Run again after a failure, it finishes the same
@@ -265,19 +300,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-          NOTES: >-
-            The Perry desktop app. Not signed yet. Mac (macOS 13 or later): use the arm64 dmg on Apple Silicon and x64
-            on an Intel Mac; the first time it's blocked, open System Settings › Privacy & Security and choose Open
-            Anyway. Windows: choose More info › Run anyway. The app keeps itself up to date from the stable releases.
-            The perry command, the same version, for a terminal or a server: on macOS or Linux,
-            `curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | PERRY_CHANNEL=stable sh`; on
-            Windows, `$env:PERRY_CHANNEL='stable'; irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.ps1 | iex`.
-            Each file's SHA-256 is in SHA256SUMS.
         run: |
           set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
             find out -type f -exec gh release upload "$TAG" --clobber {} +
           else
-            gh release create "$TAG" out/* --draft --verify-tag --title "Perry $PERRY_VERSION" --notes "$NOTES"
+            gh release create "$TAG" out/* --draft --verify-tag --title "Perry $PERRY_VERSION" --notes-file "$RUNNER_TEMP/notes.md"
           fi
           gh release edit "$TAG" --draft=false

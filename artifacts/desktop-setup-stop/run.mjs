@@ -61,7 +61,7 @@ try {
   let flow = null;
   let last = null;
   flow = setupFlow({
-    fetch, home, commit: "test", bundled: release, execPath: process.execPath, env,
+    fetch, home, bundled: release, execPath: process.execPath, env,
     onChange: (state) => {
       last = state;
       // Only the perry step is under test: `perry setup` after it would start a Perry.
