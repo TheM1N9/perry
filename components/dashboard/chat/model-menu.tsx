@@ -136,19 +136,29 @@ export function ModelMenu({ models, model, onModel, modelInfo, effort, onEffort 
     ...efforts.map((level) => ({ value: level as string | undefined, label: levelName(level), title: undefined }))];
   const heading = searching ? `${shown.length} ${shown.length === 1 ? "model" : "models"}` : tab === "recent" ? "Recent" : tab ? ENGINE_LABELS[tab] : "";
   const listId = `${id}-models`;
+  /** The rail is one stop on Tab; the arrow keys, Home and End move between engines. */
+  const railKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+    const at = tab ? tabs.indexOf(tab) : -1;
+    const next = event.key === "ArrowDown" ? (at + 1) % tabs.length : event.key === "ArrowUp" ? (at - 1 + tabs.length) % tabs.length
+      : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    go(tabs[next]);
+    event.currentTarget.querySelector<HTMLElement>(`[data-model-tab="${tabs[next]}"]`)?.focus();
+  };
 
   return (
     <div data-model-menu className="flex w-full min-w-0 flex-col md:flex-row">
       <div className="flex min-h-0 min-w-0 md:flex-1">
         {rail && (
-          <div role="tablist" aria-orientation="vertical" aria-label="Engines" className="flex shrink-0 flex-col gap-1 border-r bg-muted/40 p-1.5">
+          <div role="tablist" aria-orientation="vertical" aria-label="Engines" onKeyDown={railKeys} className="flex shrink-0 flex-col gap-1 border-r bg-muted/40 p-1.5">
             {tabs.map((item) => {
               const label = item === "recent" ? "Recent" : ENGINE_LABELS[item];
               const on = !searching && item === tab;
               return (
                 <Tooltip key={item}>
                   <TooltipTrigger render={
-                    <button type="button" role="tab" aria-selected={on} aria-controls={listId} aria-label={label} data-model-tab={item} onClick={() => go(item)}
+                    <button type="button" role="tab" aria-selected={on} aria-controls={listId} aria-label={label} data-model-tab={item} tabIndex={item === tab ? 0 : -1} onClick={() => go(item)}
                       className={cn("relative flex size-11 items-center justify-center rounded-md text-muted-foreground outline-none transition-[background-color,color,translate] duration-150 ease-out motion-reduce:transition-none hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:translate-y-px md:size-9",
                         on && "bg-background text-foreground shadow-xs hover:bg-background")} />
                   }>

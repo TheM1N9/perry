@@ -714,7 +714,7 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
 }
 
 function HistoryList({ versions, preview, onPick }: { versions: RiffVersion[] | undefined; preview: RiffVersion | null; onPick: (version: RiffVersion) => void }) {
-  if (versions === undefined) return <div aria-busy aria-label="Loading versions" className="grid gap-1 p-1">{[0, 1, 2].map((row) => <Skeleton key={row} className="h-9 rounded-md" />)}</div>;
+  if (versions === undefined) return <div role="status" aria-busy aria-label="Loading versions" className="grid gap-1 p-1">{[0, 1, 2].map((row) => <Skeleton key={row} className="h-9 rounded-md" />)}</div>;
   if (!versions.length) return <p className="px-2.5 py-2 text-sm text-muted-foreground">Each change you and Perry make is kept here.</p>;
   return (
     <ol aria-label="Versions" className="max-h-[min(26rem,60vh)] overflow-y-auto">

@@ -134,9 +134,8 @@ export async function transcribePiece(pcm: Buffer, options: DictationOptions): P
   return await new Promise<string>((done, fail) => {
     const timer = setTimeout(() => {
       current.waiting.delete(id);
-      // A worker stuck this long is ended, with what queued behind it: the next piece starts a fresh one.
-      if (!current.waiting.size) idle(current);
-      else stopWorker(current, "Writing that down took too long. Try again, or type it below.");
+      // A worker stuck this long is ended, with anything queued behind it: the next piece starts a fresh one.
+      stopWorker(current, "Writing that down took too long. Try again, or type it below.");
       fail(new Error("Writing that down took too long. Try again, or type it below."));
     }, PIECE_MS);
     current.waiting.set(id, { done, fail, timer });

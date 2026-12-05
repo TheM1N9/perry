@@ -151,41 +151,48 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     if (mounted.current) setFailed(kept.current.length);
   };
 
-  /** Write one piece down, after those before it. */
-  const write = (audio: Promise<string | null>) => {
+  /** Send one piece to be written down. After a failure, the pieces after it wait with it, in order. */
+  const send = async (pcm: string) => {
+    if (kept.current.length) { keep(pcm); return; }
+    try {
+      const result = await dictate({ key, audio: pcm });
+      if (!mounted.current) return;
+      if ("missing" in result) {
+        keep(pcm);
+        setModel((was) => ({ state: "missing", size: was?.size ?? "" }));
+        if (session.current) close(session.current, true);
+        return;
+      }
+      if (result.text) words.current(result.text);
+    } catch (cause) {
+      if (!mounted.current) return;
+      keep(pcm);
+      setError(`Couldn't write down what you said: ${errorText(cause)}`);
+      if (session.current) close(session.current, true);
+    }
+  };
+
+  /** Run one step of writing down, after those before it, so the words land in the order they were said. */
+  const enqueue = (step: () => Promise<void>) => {
     pending.current++;
     settle();
-    queue.current = queue.current.then(async () => {
-      let pcm: string | null = null;
-      try {
-        try { pcm = await audio; }
-        catch {
-          // One piece the browser can't read is skipped; dictation goes on with the next.
-          if (mounted.current) setError("Part of what you said couldn't be read, so it was left out.");
-          return;
-        }
-        if (!pcm || !mounted.current) return;
-        if (kept.current.length) { keep(pcm); return; } // after a failure, the rest wait with it, in order
-        const result = await dictate({ key, audio: pcm });
-        if (!mounted.current) return;
-        if ("missing" in result) {
-          keep(pcm);
-          setModel((was) => ({ state: "missing", size: was?.size ?? "" }));
-          if (session.current) close(session.current, true);
-          return;
-        }
-        if (result.text) words.current(result.text);
-      } catch (cause) {
-        if (!mounted.current) return;
-        if (pcm) keep(pcm);
-        setError(`Couldn't write down what you said: ${errorText(cause)}`);
-        if (session.current) close(session.current, true);
-      } finally {
-        pending.current--;
-        settle();
-      }
+    queue.current = queue.current.then(step).finally(() => {
+      pending.current--;
+      settle();
     });
   };
+
+  /** Write one piece down, after those before it. */
+  const write = (audio: Promise<string | null>) => enqueue(async () => {
+    let pcm: string | null;
+    try { pcm = await audio; }
+    catch {
+      // One piece the browser can't read is skipped; dictation goes on with the next.
+      if (mounted.current) setError("Part of what you said couldn't be read, so it was left out.");
+      return;
+    }
+    if (pcm && mounted.current) await send(pcm);
+  });
 
   /** Stop a piece's recorder; what it recorded is written down when `keep`. */
   const finish = (piece: Piece, keepIt: boolean) => {
@@ -265,7 +272,11 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
   useEffect(() => {
     mounted.current = true;
     setSupported(Boolean(navigator.mediaDevices?.getUserMedia) && typeof MediaRecorder !== "undefined" && typeof OfflineAudioContext !== "undefined");
-    const hidden = () => { if (document.hidden && session.current) closer.current(session.current, true); };
+    const hidden = () => {
+      if (!document.hidden) return;
+      if (opening.current) { opening.current.cancelled = true; opening.current = null; }
+      if (session.current) closer.current(session.current, true);
+    };
     document.addEventListener("visibilitychange", hidden);
     return () => {
       mounted.current = false;
@@ -288,7 +299,14 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     let stream: MediaStream | undefined;
     // Made now, in the click or key press: a page may only start audio while the person's gesture is fresh, and the
     // checks below can outlast it. Its meter is what finds the pauses.
-    const context = new AudioContext();
+    let context: AudioContext;
+    try { context = new AudioContext(); }
+    catch (cause) {
+      if (opening.current === request) opening.current = null;
+      setError(`Couldn't start dictation: ${errorText(cause)}`);
+      settle();
+      return;
+    }
     let opened = false;
     try {
       // The model first: without it there is nothing to write the words down with. Asking also loads it, so the
@@ -307,6 +325,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       analyser.fftSize = 1024;
       context.createMediaStreamSource(stream).connect(analyser);
       if (context.state === "suspended") await context.resume().catch(() => { /* the meter only; the recorder still records */ });
+      if (request.cancelled || !mounted.current) { for (const track of stream.getTracks()) track.stop(); return; }
       const current: Session = { stream, context, analyser, timer: 0, piece: null, closed: false, cancelled: false, noise: FLOOR / 2, lastVoice: performance.now() };
       current.piece = record(stream);
       const wave = new Float32Array(analyser.fftSize);
@@ -350,12 +369,15 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
 
   /** Write down again what failed, in the order it was said. */
   const retry = () => {
-    const pieces = kept.current;
-    kept.current = [];
-    window.clearTimeout(keptTimer.current);
     setFailed(0);
     setError("");
-    for (const piece of pieces) write(Promise.resolve(piece));
+    // Taken from inside the queue: pieces still ahead of this step join what failed first, and keep their order.
+    enqueue(async () => {
+      const pieces = kept.current;
+      kept.current = [];
+      window.clearTimeout(keptTimer.current);
+      for (const pcm of pieces) if (mounted.current) await send(pcm);
+    });
   };
   const discard = () => {
     kept.current = [];
