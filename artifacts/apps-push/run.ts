@@ -1,5 +1,5 @@
 /**
- * Push to the phone app and its Needs you screen, end to end (the apps plan's E40–E48 and C10–C11), against one
+ * Push to the phone app and its Board, end to end (the apps plan's E40–E48 and C10–C11), against one
  * throwaway Perry, the phone app's web export in headless Chrome, a stand-in Expo push service and a stand-in
  * Telegram. See README.md for each check and what stands in for what.
  *   bun artifacts/apps-push/run.ts <outDir>
@@ -524,8 +524,8 @@ try {
   });
 
   // --- E40: refused ---------------------------------------------------------------------------------------------------
-  await step("E40_refusedBannerNeedsYouStillWorks", async () => {
-    await launch({ permission: "denied", token: TOKEN }, "/needs-you");
+  await step("E40_refusedBannerBoardStillWorks", async () => {
+    await launch({ permission: "denied", token: TOKEN }, "/board");
     await onScreen("Notifications are off for Perry", 60);
     await onScreen("Open phone settings");
     // A token Perry still held would stand in for Telegram, for pushes the phone never shows.
@@ -537,7 +537,7 @@ try {
     assert.equal(pushesSince(from).length, 0, "pushed to a phone that refused");
     await call("approvals:decide", { key: KEY, id: asked.id, approved: false });
     // Not asked yet: the offer, and turning it on registers.
-    await launch({ permission: "undetermined", token: TOKEN }, "/needs-you");
+    await launch({ permission: "undetermined", token: TOKEN }, "/board");
     await onScreen("Turn on notifications", 60);
     await p.tapText("Turn on notifications");
     await until(() => tokensOf(device).length === 1, "registered once allowed", 30);
@@ -547,7 +547,7 @@ try {
   // --- E43: a build that can't have push ------------------------------------------------------------------------------
   await step("E43_noPushBuildSaysWhy", async () => {
     // No token to give, as an iPhone build made with PERRY_IOS_PUSH=off: no permission asked, Settings says why.
-    await launch({ permission: "undetermined" }, "/needs-you");
+    await launch({ permission: "undetermined" }, "/board");
     await until(async () => /Nothing needs you|Needs you|Working|Up next|Done today/.test(await p.text()), "the Board", 60);
     await sleep(2_000);
     assert.doesNotMatch(await p.text(), /Turn on notifications/);

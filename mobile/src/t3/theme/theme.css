@@ -79,6 +79,8 @@
       --color-md-user-fence-text: #27272a;
       --color-md-hr: #e4e4e7;
       --color-user-bubble: #efeff1;
+      --color-control: #efeff1;
+      --color-control-border: #d4d4d8;
       --color-user-bubble-foreground: #27272a;
       --color-user-bubble-foreground-muted: rgba(39, 39, 42, 0.78);
       --color-user-bubble-skill-foreground: #0c7a70;
@@ -187,7 +189,7 @@
       --color-border: #191919;
       --color-focus: #5fd4c8;
       --color-border-subtle: rgba(25, 25, 25, 0.7);
-      --color-separator: rgba(25, 25, 25, 0.55);
+      --color-separator: rgba(255, 255, 255, 0.08);
       --color-subtle: #111111;
       --color-subtle-strong: #111111;
       --color-inline-skill-background: #141414;
@@ -241,6 +243,8 @@
       --color-md-user-fence-text: #f5f5f5;
       --color-md-hr: #191919;
       --color-user-bubble: #242424;
+      --color-control: #2a2b2b;
+      --color-control-border: #3d3e3e;
       --color-user-bubble-foreground: #f5f5f5;
       --color-user-bubble-foreground-muted: rgba(245, 245, 245, 0.78);
       --color-user-bubble-skill-foreground: #4678f2;

@@ -20,8 +20,10 @@ import type { MeetingSummary } from "@/convex/meetings";
 import { readKeptFiles, readKeptMeetings, writeKeptFiles, writeKeptMeetings } from "~/library/cache";
 import type { Server } from "~/library/files";
 import { byRecency, filesShown, meetingDays, WHO, type Who } from "~/library/list";
+import { LibraryNotice } from "~/library/notice";
 import { FileTile, GroupHeader, MeetingRow } from "~/library/rows";
 import { useKept } from "~/library/use-kept";
+import { serverNow } from "~/perry/clock";
 import { usePerry } from "~/perry/provider";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { Button } from "~/t3/components/ui/Button";
@@ -86,6 +88,7 @@ export default function Library() {
           ? <Files items={shownFiles} total={files.value?.total} server={server} now={now} checking={checking} unavailable={unavailable && !shownFiles} />
           : <Meetings meetings={shownMeetings} now={now} checking={checking} unavailable={unavailable && !shownMeetings} />}
       </Animated.View>
+      <LibraryNotice />
     </View>
   );
 }
@@ -177,13 +180,13 @@ function Meetings({ meetings, now, checking, unavailable }: { meetings: MeetingS
   );
 }
 
-/** The time now, every minute while the tab is in focus, and at once when it comes back into focus. */
+/** The time now by Perry's clock, every minute while the tab is in focus, and at once when it comes back into focus. */
 function useClock(focused: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(serverNow);
   useEffect(() => {
     if (!focused) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), CLOCK_MS);
+    setNow(serverNow());
+    const timer = setInterval(() => setNow(serverNow()), CLOCK_MS);
     return () => clearInterval(timer);
   }, [focused]);
   return now;

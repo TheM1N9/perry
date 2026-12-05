@@ -637,7 +637,7 @@ try {
   let desktopKey = "";
   await scenario("B40", "Allow once tapped twice: approved, and not told it was already answered", async () => {
     const approval = await askToRun(chatId, "echo double-tap");
-    await p.go("/needs-you");
+    await p.go("/board");
     await onScreen("echo double-tap", 40);
     const from = sent.length;
     await multiTap(await markText("Allow once"), 2);
@@ -653,7 +653,7 @@ try {
   await scenario("B41", "Two devices answer the same approval at the same moment: one wins, the other is told who", async () => {
     desktopKey ||= (await pairDevice("desktop", "Race laptop")).key;
     const approval = await askToRun(chatId, "echo race-two-devices");
-    await p.go("/needs-you");
+    await p.go("/board");
     await onScreen("echo race-two-devices", 40);
     const button = await markText("Allow once");
     const [laptop_] = await Promise.all([asDevice<boolean>(desktopKey, "approvals:decide", { id: approval.id, approved: false }), p.tap(button)]);
@@ -756,7 +756,7 @@ try {
     const { identifier } = await p.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => { const shift = 36 * 3600e3; const Real = Date; class Shifted extends Real { constructor(...a) { super(...(a.length ? a : [Real.now() + shift])); } static now() { return Real.now() + shift; } } globalThis.Date = Shifted; })();` }) as { identifier: string };
     try {
       const approval = await askToRun(chatId, "echo clock-skew");
-      await p.send("Page.navigate", { url: `${ORIGIN}/needs-you` });
+      await p.send("Page.navigate", { url: `${ORIGIN}/board` });
       await onScreen("echo clock-skew", 60);
       const shown = await text();
       assert.doesNotMatch(shown, /Invalid Date|NaN|expired/i);

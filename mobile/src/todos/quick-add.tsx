@@ -10,6 +10,7 @@ import { readTodo } from "@/lib/when";
 import { serverNow } from "~/perry/clock";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "~/t3/components/ui/AppText";
+import { Action } from "~/board/button";
 import { Button } from "~/t3/components/ui/Button";
 import { useTodoActions } from "./actions";
 import { endOfDay } from "./list";
@@ -27,8 +28,9 @@ export function readingOf(dueAt: number, now: number): string {
   return `${day}, ${clock}`;
 }
 
-export function QuickAdd({ disabled }: { disabled: boolean }) {
-  const actions = useTodoActions();
+/** `zone`: Perry's timezone, for a repeat said with it (src/todos/actions.ts). */
+export function QuickAdd({ disabled, zone }: { disabled: boolean; zone: string | undefined }) {
+  const actions = useTodoActions(zone);
   const [draft, setDraft] = useState<Draft>({ text: "", literal: false });
   const [error, setError] = useState("");
   const flight = useRef(false);
@@ -55,10 +57,10 @@ export function QuickAdd({ disabled }: { disabled: boolean }) {
   return (
     <View className="gap-1.5">
       <View className="flex-row items-center gap-2">
-        <AppTextInput testID="todo-add" className="flex-1" accessibilityLabel="Add a to-do" placeholder="Add a to-do: “call Sam 2pm”"
+        <AppTextInput testID="todo-add" className="flex-1 border-control-border" accessibilityLabel="Add a to-do" placeholder="Add a to-do: “call Sam 2pm”"
           value={draft.text} editable={!disabled} autoCapitalize="sentences" autoCorrect returnKeyType="done" submitBehavior="submit"
           onChangeText={(value) => { setDraft({ text: value, literal: false }); setError(""); }} onSubmitEditing={() => void submit()} />
-        <View><Button label="Add" accessibilityLabel="Add to-do" tone="secondary" disabled={!read || disabled} onPress={() => void submit()} /></View>
+        <View><Action label="Add" accessibilityLabel="Add to-do" disabled={!read || disabled} onPress={() => void submit()} /></View>
       </View>
       <View accessibilityLiveRegion="polite" className="min-h-5 flex-row flex-wrap items-center gap-x-1.5 gap-y-1 px-1">
         {read ? (

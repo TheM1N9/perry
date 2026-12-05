@@ -93,6 +93,8 @@ function MeetingDetail({ meeting, serverKey: key, offline }: { meeting: MeetingV
   const [said, setSaid] = useState<string | null>(null);
   const titleBox = useRef<TextInputInstance>(null);
   const editing = useRef(false);
+  // Typed in since the box took focus: only then is a rename sent, so a tap in and out keeps another device's rename.
+  const edited = useRef(false);
   const [dock, setDock] = useState(0);
   // Another device's rename shows here, unless the title is being typed.
   useEffect(() => { if (!editing.current) setTitle(meeting.title); }, [meeting.title]);
@@ -103,8 +105,10 @@ function MeetingDetail({ meeting, serverKey: key, offline }: { meeting: MeetingV
 
   const commitTitle = () => {
     editing.current = false;
+    const typed = edited.current;
+    edited.current = false;
     const next = title.trim();
-    if (!next || next === meeting.title) { setTitle(meeting.title); return; }
+    if (!typed || !next || next === meeting.title) { setTitle(meeting.title); return; }
     void rename({ key, id: meeting.id, title: next }).catch((cause: unknown) => { setTitle(meeting.title); setSaid(`Couldn't rename it: ${errorText(cause)}`); });
   };
   const askDelete = () => ask({
@@ -126,7 +130,7 @@ function MeetingDetail({ meeting, serverKey: key, offline }: { meeting: MeetingV
           <ConnectionBanner />
           <View className="gap-1.5">
             <TextInput ref={titleBox} testID="meeting-title" accessibilityLabel="Meeting title" value={title} maxLength={160} editable={!offline}
-              onFocus={() => { editing.current = true; }} onChangeText={setTitle} onBlur={commitTitle} onSubmitEditing={() => titleBox.current?.blur()}
+              onFocus={() => { editing.current = true; edited.current = false; }} onChangeText={(text) => { edited.current = true; setTitle(text); }} onBlur={commitTitle} onSubmitEditing={() => titleBox.current?.blur()}
               returnKeyType="done" submitBehavior="blurAndSubmit" multiline={false}
               style={{ ...font("semibold"), fontSize: 22, color: theme["--color-foreground"], paddingVertical: 2, ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}) }} />
             <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
@@ -270,8 +274,9 @@ function AskBar({ meetingId, disabled, onHeight }: { meetingId: string; disabled
       setAsking(null);
       setText("");
       router.push({ pathname: "/chat/[id]", params: { id: item.chatId } });
-    } else if (item?.stage === "failed") {
-      // A new chat that never became one is taken back, and the question stays in the field to try again.
+    } else if (item?.stage === "failed" && !item.transient) {
+      // A new chat that never became one is taken back, and the question stays in the field to try again. One cut off
+      // by the connection stays asking: the outbox sends it again once Perry is back.
       outbox.discard(asking);
       setAsking(null);
       setFailed(item.error ? `Couldn't ask: ${item.error}` : "Couldn't ask. Try again.");
@@ -299,7 +304,7 @@ function AskBar({ meetingId, disabled, onHeight }: { meetingId: string; disabled
       <View className="w-full max-w-[640px] gap-1.5 self-center px-4 pt-2">
         {failed ? <Text accessibilityRole="alert" className="px-1 text-sm text-danger-foreground">{failed}</Text> : null}
         {shownAsking ? <Text accessibilityLiveRegion="polite" className="px-1 text-sm text-foreground-muted">Asking Perry…</Text> : null}
-        <View className="flex-row items-center gap-2 rounded-full border border-input-border bg-input pl-4 pr-1">
+        <View className="flex-row items-center gap-2 rounded-full border border-control-border bg-input pl-4 pr-1">
           <TextInput value={text} onChangeText={setText} editable={!disabled && !asking} placeholder={disabled ? "Ask when Perry is back" : "Ask about this meeting…"}
             accessibilityLabel="Ask about this meeting" returnKeyType="send" submitBehavior="blurAndSubmit" onSubmitEditing={send}
             placeholderTextColor={theme["--color-foreground-muted"]} cursorColor={theme["--color-focus"]} selectionColor={theme["--color-focus"]}

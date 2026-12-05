@@ -1,47 +1,44 @@
 /**
  * The to-do list in the phone's sections, from Perry's list (`todos.board`, convex/todos.ts): Today (late first, as
  * the list comes soonest first), Later (dated after today, then those with no time, in the desktop's order), and
- * Done today. "Today" ends at midnight on Perry's clock, as the desktop pet's "left today" does (components/pet).
+ * Done today. Days are Perry's (src/todos/zone.ts): today ends at midnight on the owner's clock, as the desktop pet's
+ * "left today" does (components/pet), and Done today is the day Perry counts it in.
  */
 import type { Board, TodoView } from "@/convex/todos";
+import { dayAtIn, dayStartIn } from "./zone";
 
 export type Sections = { today: TodoView[]; later: TodoView[]; done: TodoView[] };
 
-/** Midnight at the end of the day `now` falls in. */
+/** Midnight at the end of the phone's own day: for the days a time is said in ("Today, 2:00 PM"), as the clock shows it. */
 export function endOfDay(now: number): number {
   const midnight = new Date(now);
   midnight.setHours(24, 0, 0, 0);
   return midnight.getTime();
 }
 
-/** Due before midnight: today's, late ones included. A to-do with no time is no day's. */
-export const dueToday = (todo: TodoView, now: number) => todo.dueAt !== undefined && todo.dueAt < endOfDay(now);
+/** Due before midnight on Perry's clock: today's, late ones included. A to-do with no time is no day's. */
+const dueBy = (end: number) => (todo: TodoView) => todo.dueAt !== undefined && todo.dueAt < end;
 
 export function sectionsOf(board: Board, now: number): Sections {
+  const today = dueBy(dayStartIn(now, board.timezone, 1));
+  // Perry's Done today as it sends it; a copy kept from an earlier day keeps only what is still today's.
+  const start = dayStartIn(now, board.timezone);
   return {
-    today: board.open.filter((todo) => dueToday(todo, now)),
-    later: board.open.filter((todo) => !dueToday(todo, now)),
-    // A kept copy from an earlier day has that day's ticks: only today's are Done today.
-    done: board.doneToday.filter((todo) => todo.doneAt !== undefined && endOfDay(todo.doneAt) === endOfDay(now)),
+    today: board.open.filter(today),
+    later: board.open.filter((todo) => !today(todo)),
+    done: board.doneToday.filter((todo) => todo.doneAt === undefined || todo.doneAt >= start),
   };
 }
 
-/** What the tab's badge counts: open to-dos due today or late, the desktop pet's "N left today". */
-export const leftToday = (board: Board, now: number) => board.open.filter((todo) => dueToday(todo, now)).length;
+/** What the tab's badge counts: open to-dos due today on Perry's clock or late, the desktop pet's "N left today". */
+export const leftToday = (board: Board, now: number) => board.open.filter(dueBy(dayStartIn(now, board.timezone, 1))).length;
 
 /**
- * Tomorrow, for a swipe: its own time of day on the day after today; 9 in the morning for one with no time, as a
- * day typed with no time reads (lib/when.ts).
+ * Tomorrow, for a swipe: the day after today on Perry's clock, at its own time of day there; 9 in the morning for one
+ * with no time, as a day typed with no time reads (lib/when.ts).
  */
-export function tomorrowOf(todo: TodoView, now: number): number {
-  const at = new Date(endOfDay(now));
-  if (todo.dueAt === undefined) at.setHours(9, 0, 0, 0);
-  else {
-    const due = new Date(todo.dueAt);
-    at.setHours(due.getHours(), due.getMinutes(), 0, 0);
-  }
-  return at.getTime();
-}
+export const tomorrowOf = (todo: TodoView, now: number, zone: string | undefined): number =>
+  dayAtIn(now, zone, 1, todo.dueAt ?? { hour: 9 });
 
 /** Timed ones first, soonest first; then the rest, oldest first, as Perry sorts them. */
 const byDue = (a: TodoView, b: TodoView) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) || a.createdAt - b.createdAt;

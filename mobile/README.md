@@ -97,16 +97,20 @@ needs you (approvals, chats' and tasks' questions, changes to Brain, results
 to review), what Perry is working on (with a timer that counts on its own),
 what is up next (queued tasks, schedules with their time, and schedules missed
 while paused, to run or skip), what was done today, and what failed. Its badge
-counts what needs you. An approval is answered on its row (Decline, Allow
+counts approvals waiting, tasks' questions and replies' questions, as the
+desktop's Needs you count does (not results to review or failures). An approval is answered on its row (Decline, Allow
 once; its folder, the reviewer and Always allow under Details); a chat's
 question opens its chat; a task's question and a change to Brain open in a
 sheet (`/ask/<question|approval>:<id>`); everything else opens its work page
 (`/work/<id>`): how long it has worked, what was asked, the engine and
-computer, what it did, and Stop, Add a note, Answer, Run now or Skip. Making
+computer, what its latest run did, and Stop, Add a note (to a running task,
+or to a running reply, which takes it in), Answer, Run now or Skip. Making
 or editing tasks and schedules stays on the computer, as do Perry's upkeep,
 sub-agents, page watches and goals. The header's Pause pauses and resumes
-Perry. The Board paints at once from the copy kept on the phone, and offline
-shows that copy, read only.
+Perry; while it is paused the header's title says so. What an answer led to
+is one line that goes by itself. The Board paints at once from the copy kept
+on the phone, and offline shows that copy, read only, and keeps the badge's
+last count.
 
 An open chat docks what its reply waits on above the composer, as T3 Code's
 thread screen does (`src/chats/dock.tsx`, `src/t3/features/threads`): the
@@ -139,8 +143,8 @@ from the copy kept on the phone and offline shows it, read only.
 ## The Library
 
 The Library tab has Perry's Library and Meetings, switched by a segmented
-control at the top (SwiftUI's on an iPhone, T3's flat one on Android and the
-web).
+control at the top (SwiftUI's on an iPhone, T3's flat one on Android and in a
+browser).
 
 Files is a grid of every file you gave Perry and every file it made: a
 picture shows itself, anything else its kind and the end of its name, each
@@ -151,7 +155,8 @@ filter. A file opens its page (`/file/<id>`): a picture full width (pinch to
 zoom on an iPhone), any other file opened in the phone's own viewer (Quick
 Look on an iPhone, the app that opens it on Android), its size, when it came,
 who made it, and the chat it came from, which opens. Share downloads it and
-opens the share sheet; Delete asks first, in the desktop's words.
+opens the share sheet; Delete asks first, in the desktop's words, and says so
+when the file stays on the computer.
 
 A file's bytes come from Perry's `/api/media/library/<id>` with this phone's
 key in a bearer header, never in the address, as a chat's photos do. Pictures
@@ -286,7 +291,7 @@ share sheet need a simulator or a phone.
 | `src/chats/` | The Chats tab's parts: list pages, the outbox that sends each message once, uploads, voice notes, settling, and the chat screen's message list (`feed.tsx`, on Legend List: `feed-list.tsx` on the phone, `feed-list.web.tsx` in a browser), run folds (`work.tsx`), composer, and the approvals and questions docked above it (`dock.tsx`) |
 | `src/board/` | The Board's parts: lanes from Perry's Board (`lanes.ts`), rows, the kept copy, the badge's count, Pause, the shared one-second tick, motion, and the action sheet (`ask.tsx`, drawn in the page on the web) |
 | `src/needs-you/` | The answering the Board and a chat's docked cards share (`decide.ts`, `useQuestionAnswers`, `useTaskAnswer`) |
-| `src/todos/` | The To-dos tab's parts: sections and the badge's count (`list.ts`), the calls with their Undo (`actions.ts`, `undo.tsx`), quick add, rows and their swipe, the kept copy, and the sheet's date and time picker (`when-field.tsx`, `.ios.tsx`, `.android.tsx`) |
+| `src/todos/` | The To-dos tab's parts: sections and the badge's count (`list.ts`), days and repeats on Perry's clock, the owner's timezone (`zone.ts`), the calls with their Undo (`actions.ts`, `undo.tsx`), quick add, rows and their swipe, the kept copy, and the sheet's date and time picker (`when-field.tsx`, `.ios.tsx`, `.android.tsx`) |
 | `src/library/` | The Library tab's parts: filters, recency groups and meeting words (`list.ts`), tiles and rows, the kept lists, the downloads with their cap and share (`files.ts`, `files.web.ts` in a browser), and the meeting's header menu |
 | `src/push/` | Registering for push, taps and notification buttons |
 | `src/ui/` | The shared building blocks, the thin progress line and the steady status (`progress-line.tsx`, `steady.ts`) |

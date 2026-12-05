@@ -81,18 +81,21 @@ owner.
     composer's place; a choice (Teal) and words of its own (`Your answer to
     Size`) go with Continue, and Perry has both answers.
 12. The Board (`boardLanes` and the steps after it), each ending in a
-    screenshot (`10-` to `17-`). `boardLanes`: a running chat in Working with
-    a timer that moves between Perry's updates, a task stopped on a question
-    (`FINISH blocked …`) in Needs you, a schedule in Up next with its time.
-    `boardAnswersATaskFromItsSheet`: the question's row opens its sheet
-    (`/ask/question:<id>`), the answer goes with Continue, and the task leaves
-    Needs you for Working (or, the fake engine being quick, Done today).
+    screenshot (`10-` to `17-`). `boardLanes`: a task stopped on a question
+    (`FINISH blocked …`) in Needs you (made first: a running reply would hold
+    the engine it needs), then a running chat in Working with a timer that
+    moves between Perry's updates, and a schedule in Up next with its time.
     `boardStopsARunningItem`: the chat's row opens its work page ("Working
     for …"); Stop asks in an action sheet (drawn in the page on the web) and
-    the reply stops. `boardPausesAndResumes`: the header's Pause and Resume,
-    "Perry is paused" between, `pause:status` read back each way.
+    the reply stops. `boardAnswersATaskFromItsSheet`: the question's row opens
+    its sheet (`/ask/question:<id>`), the answer goes with Continue, and the
+    task leaves Needs you for Working (or, the fake engine being quick, Done
+    today). `boardPausesAndResumes`: the header's Pause and Resume, "Perry is
+    paused" between, `pause:status` read back each way; Perry is resumed
+    whatever happens, so later steps don't run paused.
     `oldNeedsYouLinkLandsOnTheBoard`: `/needs-you?approval=<id>` lands on the
-    Board with that approval at its top, answered there.
+    Board with that approval at its top, answered there. `tab()` reads a tab's
+    label from its first line, since a badge adds its count under it.
 13. The To-dos tab (`todosTab…` and the steps after it), each ending in a
     screenshot (`18-` to `29-`). `todosTabQuickAddReadsTheTime`: "call Sam
     2pm" in "Add a to-do" (`[data-testid="todo-add"]`) reads "Today, 2:00 PM"
@@ -101,8 +104,9 @@ owner.
     in Perry's timezone, in Today (or Later). `todosTickThenUndo`: its circle
     (`Done: “call Sam”`) moves it to Done today with `todos:setDone` sent, and
     the Undo notice (`[data-testid="todo-undo"]`) brings it back.
-    `todosSwipeToTomorrowThenUndo`: a mouse drag right across its row moves it
-    to tomorrow at 2 pm (`todos:edit`), and Undo puts back its time.
+    `todosSwipeToTomorrowThenUndo`: made today's first if it was added for
+    tomorrow, a mouse drag right across its row moves it to tomorrow at 2 pm
+    (a `todos:edit` sent), and Undo puts back its time (a second one).
     `todosEditSheetRenamesAndRepeats`: its row opens the sheet (`/todo/<id>`,
     `[data-testid="todo-sheet"]`); a new title (`[data-testid="todo-title"]`)
     and Every day read back as "Call Sam back" repeating `0 14 * * *`.
@@ -139,9 +143,7 @@ owner.
     meeting's notification, opened from the Chats tab, lands on
     `/meeting/<id>`; Rename (in the header, `[data-testid="meeting-menu"]`, on
     the web) renames it in place (`meetings:get` reads it back), and Delete,
-    asked first, deletes it. If a Board step failed and left Perry paused,
-    Perry is resumed before these steps, since a paused Perry neither replies
-    nor writes notes.
+    asked first, deletes it.
 15. `settingsAndOnYourComputer_*`, each with a screenshot: `gearOpensSettings`
     (the gear on Chats opens Settings with its rows and where each stands, and
     On your computer lists every desktop-only area, none of them a button);

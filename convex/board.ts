@@ -221,6 +221,17 @@ function loader(ctx: QueryCtx, now: number) {
     if (!turns.has(runId)) turns.set(runId, turnForRun(ctx, runId));
     return turns.get(runId)!;
   };
+  /**
+   * Whether a run is a message that joined a reply already running (codex.enqueueTurn's steer), not a turn of its own:
+   * that reply stays the chat's item, with its prompt, start and engine, however the two end.
+   */
+  const joinedRuns = new Map<Id<"runs">, Promise<boolean>>();
+  const joined = (runId: Id<"runs">) => {
+    if (!joinedRuns.has(runId)) {
+      joinedRuns.set(runId, ctx.db.query("codexSteers").withIndex("by_run", (q) => q.eq("runId", runId)).first().then((steer) => Boolean(steer) && steer!.status !== "queued"));
+    }
+    return joinedRuns.get(runId)!;
+  };
   const allRunners = () => runners ??= ctx.db.query("runners").collect().then((rows) => new Map(rows.map((row) => [row._id, row])));
   /** Approvals still waiting for the owner, as Needs you lists them. */
   const pending = () => asking ??= ctx.db.query("approvals")
@@ -572,7 +583,7 @@ function loader(ctx: QueryCtx, now: number) {
     })));
   }
 
-  return { chat, turnOf, allRunners, pending, nativeQuestions, latestRun, holderOf, runState, replyOf, runThread, taskThread, jobThread, watchThread, goalThread, threadIdOf, agentThread, agentsIn };
+  return { chat, turnOf, joined, allRunners, pending, nativeQuestions, latestRun, holderOf, runState, replyOf, runThread, taskThread, jobThread, watchThread, goalThread, threadIdOf, agentThread, agentsIn };
 }
 
 export const get = query({
@@ -634,6 +645,8 @@ export const get = query({
     // A chat is listed once, as its latest turn; a turn still going wins over a newer one queued behind it.
     const latestOf = new Map<Id<"conversations">, Doc<"runs">>();
     for (const run of runs) {
+      // A message that joined a running reply is part of that reply, not the chat's latest turn.
+      if (await load.joined(run._id)) continue;
       const held = latestOf.get(run.conversationId);
       // Two running turns: the older is the one at work and the newer waits behind it, as the chat view opens it.
       const running = run.status === "running";
@@ -836,7 +849,10 @@ export const thread = query({
       const id = ctx.db.normalizeId("conversations", raw);
       const conversation = id ? await ctx.db.get(id) : null;
       if (!conversation || conversation.taskId || conversation.jobId || conversation.providerAgent) return null;
-      const runs = await runsOf(conversation._id, TASK_RUNS);
+      // Messages that joined a running reply are part of it, not turns of their own.
+      const all = await runsOf(conversation._id, TASK_RUNS);
+      const joinedTo = await Promise.all(all.map((run) => load.joined(run._id)));
+      const runs = all.filter((_, index) => !joinedTo[index]);
       const latest = runs.find((run) => run.status === "running") ?? runs.at(-1);
       if (!latest) return null;
       for (const run of runs) await runFeed(run, true);

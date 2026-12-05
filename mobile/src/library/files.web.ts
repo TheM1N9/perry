@@ -32,6 +32,9 @@ export async function fetchFile(server: Server, file: FileRef, signal: AbortSign
   if (!response.ok) throw new Error((await response.text().catch(() => "")) || `Perry answered ${response.status}.`);
   const blob = await response.blob();
   signal.throwIfAborted();
+  // Another fetch of it finished first: that copy, and no second one to let go of.
+  const raced = kept.get(file.id);
+  if (raced) return raced;
   const url = URL.createObjectURL(new Blob([blob], { type: file.contentType }));
   kept.set(file.id, url);
   while (kept.size > MAX_FILES) {

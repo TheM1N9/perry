@@ -226,11 +226,24 @@ try {
   /** A link scanned (the scanner and a pasted link take the same way). */
   const scan = async (text: string) => { await p.js(`(() => { const e = document.querySelector('input[aria-label="Pairing code"]'); e.focus(); e.select?.(); return true; })()`); await p.type('input[aria-label="Pairing code"]', text); };
   const paired = () => until(() => p.visible('[aria-label="New chat"]'), "the chat list", 90);
+  /** A function run in the phone's page with JSON arguments: values are never spliced into a script's text. */
+  const inPage = async <T,>(fn: string, ...args: unknown[]) => {
+    const { result: global } = await p.send("Runtime.evaluate", { expression: "globalThis" });
+    const done = await p.send("Runtime.callFunctionOn", { objectId: global.objectId, functionDeclaration: fn, arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true });
+    if (done.exceptionDetails) throw new Error(done.exceptionDetails.exception?.description ?? done.exceptionDetails.text);
+    return done.result.value as T;
+  };
+  /** Marks the tab whose first line is `label` (a badge adds a count under it); false when the tab bar has none. */
+  const MARK_TAB = `function (label) {
+    const e = [...document.querySelectorAll('[role="tab"], a, [role="button"]')].find((e) => e.innerText.trim().split("\\n")[0] === label && e.getBoundingClientRect().height > 0);
+    if (!e) return false;
+    e.setAttribute("data-e2e", "tab");
+    return true;
+  }`;
   const tab = async (label: string, path: string) => {
-    if (await p.js(`[...document.querySelectorAll('[role="tab"], a, [role="button"]')].some(e => e.innerText.trim() === ${JSON.stringify(label)} && e.getBoundingClientRect().height > 0)`)) {
-      await p.js(`(() => { const e = [...document.querySelectorAll('[role="tab"], a, [role="button"]')].find(e => e.innerText.trim() === ${JSON.stringify(label)} && e.getBoundingClientRect().height > 0); e.setAttribute("data-e2e", "tab"); return true; })()`);
+    if (await inPage<boolean>(MARK_TAB, label)) {
       await p.tap('[data-e2e="tab"]');
-      await p.js(`document.querySelector('[data-e2e="tab"]')?.removeAttribute("data-e2e")`);
+      await inPage<boolean>(`function () { document.querySelector('[data-e2e="tab"]')?.removeAttribute("data-e2e"); return true; }`);
     } else await p.go(path);
     await until(async () => (await p.js(`location.pathname`) as string).startsWith(path), `the ${label} tab`, 20);
   };

@@ -4,7 +4,7 @@
 // stretches under the finger, and its light haptic as the full swipe arms; the stock swipeable's opening on release
 // read as the full swipe, as PR4's port does; and on the web the click that ends a drag swallowed so it doesn't open
 // the row. Screen readers get the same actions from the row itself (src/todos/rows.tsx).
-import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Platform, Pressable, View } from "react-native";
 import ReanimatedSwipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import Animated, { Extrapolation, interpolate, runOnJS, useAnimatedReaction, useAnimatedStyle, type SharedValue } from "react-native-reanimated";
@@ -48,7 +48,7 @@ export function TodoSwipe({ left, right, enabled, children }: { left?: SwipeActi
   const draggedAt = useRef(0);
   const dragging = useRef(false);
   const actions = useRef({ left, right });
-  actions.current = { left, right };
+  useLayoutEffect(() => { actions.current = { left, right }; });
 
   const onArmed = useCallback((side: Side, on: boolean) => {
     if (on) {

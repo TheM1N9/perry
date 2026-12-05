@@ -7,6 +7,7 @@
  * it stands; the details are a page down.
  */
 import Constants from "expo-constants";
+import { useState } from "react";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { useAsk } from "~/board/ask";
@@ -30,10 +31,11 @@ export default function Settings() {
   const { status } = usePush();
   const online = connection.status === "online";
   const view = useOptionalQuery(api.pause.status, { key }).value;
-  const pause = usePauseControl({ serverKey: key, view, disabled: !online });
+  const [pauseError, setPauseError] = useState("");
+  const pause = usePauseControl({ serverKey: key, view, disabled: !online, onError: setPauseError });
   const retention = useLiveMaybe<Retention>(retentionName, { key });
   const [ask, sheet] = useAsk();
-  const missed = !pause.paused ? view?.missed.length ?? 0 : 0;
+  const missed = !pause.isPaused ? view?.missed.length ?? 0 : 0;
   const app = Constants.expoConfig?.version ?? "";
   const about = [app && `App ${app}`, online && connection.version.perryVersion && `Perry ${connection.version.perryVersion}`].filter(Boolean).join(" · ");
   const settle = retention.value ? retention.value.autoSettleDays === null ? "Settle by hand" : `Settle after ${days(retention.value.autoSettleDays)}` : undefined;
@@ -47,10 +49,10 @@ export default function Settings() {
 
   return (
     <SettingsPage testID="settings">
-      <ListSection footer={pause.error ? `Couldn't change it: ${pause.error}` : undefined}>
+      <ListSection footer={pauseError || undefined}>
         <SettingsRow testID="settings-perry" icon="desktopcomputer" label={name ? `Perry on ${name}` : "Perry on your computer"} value={connectionWord(connection)} href="/settings/connection" />
-        <ListActionRow testID="settings-pause" icon={pause.paused ? "play" : "pause"} label={pause.paused ? "Resume Perry" : "Pause Perry"}
-          detail={view ? pause.paused ? "Paused" : "Running" : undefined} disabled={pause.off} loading={pause.busy} onPress={pause.open} />
+        <ListActionRow testID="settings-pause" icon={pause.isPaused ? "play" : "pause"} label={pause.isPaused ? "Resume Perry" : "Pause Perry"}
+          detail={view ? pause.isPaused ? "Paused" : "Running" : undefined} disabled={pause.off} loading={pause.busy} onPress={() => { setPauseError(""); pause.open(); }} />
         {missed ? (
           <SettingsRow testID="settings-missed" icon="calendar.badge.clock" label={`${missed === 1 ? "1 schedule" : `${missed} schedules`} missed a run`}
             value="Run now or Skip them on the Board" valuePosition="below" href="/board" />
