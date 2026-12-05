@@ -93,7 +93,6 @@ function Ticking({ since, format = span, className }: { since: number; format?: 
 }
 
 const going = (status: BoardStatus) => status === "working" || status === "waiting" || status === "blocked";
-/** Who did it, as the viewer names an agent: "codex via PC". */
 /** Who did it, in words: "Grok on studio-mac", or just "Grok" where there is one computer and naming it says nothing. */
 const actor = (holder?: BoardHolder, solo = false) => {
   const machine = solo ? undefined : holder?.machine;
