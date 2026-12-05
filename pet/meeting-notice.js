@@ -65,6 +65,9 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
   let solid = false;
   /** On Windows, while a card shows: a quarter-second tick whose gaps say the pointer's hook may have gone (applyMouse). */
   let pointerTimer = null;
+  /** Linux: the window's shape (reshape), and the timer that shrinks it once the pill has. */
+  let shaped = null;
+  let shapeTimer = null;
   /**
    * Where the owner dragged the pill, kept by `place` (pet/main.js keeps it with his other settings): the window's
    * middle from the screen's middle, and its top from the top of the screen's work area. Null is home, top centre.
@@ -141,6 +144,23 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
     if (process.platform === "linux" || (solid && prompt)) return window.setIgnoreMouseEvents(false);
     window.setIgnoreMouseEvents(true, { forward: false });
     if (prompt) window.setIgnoreMouseEvents(true, { forward: true });
+  };
+  /**
+   * Linux takes clicks over the whole window (applyMouse), so there the window is cut to the pill (its close badge
+   * and some of its shadow) and the clear margin lets clicks through. It grows at once, and shrinks once the pill's
+   * 340 ms morph is over, so the pill is never clipped on the way.
+   */
+  const reshape = (event, width, height) => {
+    if (process.platform !== "linux" || event.sender !== window?.webContents || !Number.isFinite(width) || !Number.isFinite(height)) return;
+    const size = { width: Math.min(WINDOW_WIDTH, Math.max(0, Math.round(width)) + 12), height: Math.min(WINDOW_HEIGHT, Math.max(0, Math.round(height)) + 22) };
+    const cut = (to) => {
+      if (!window || window.isDestroyed()) return;
+      shaped = to;
+      window.setShape([{ x: Math.round((WINDOW_WIDTH - to.width) / 2), y: 0, width: to.width, height: to.height }]);
+    };
+    clearTimeout(shapeTimer);
+    cut({ width: Math.max(size.width, shaped?.width ?? 0), height: Math.max(size.height, shaped?.height ?? 0) });
+    if (shaped && (shaped.width !== size.width || shaped.height !== size.height)) shapeTimer = setTimeout(() => cut(size), 360);
   };
   const watchPointer = () => {
     if (prompt && !pointerTimer && process.platform === "win32") {
@@ -395,6 +415,7 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
   };
   ipcMain.on("meeting-notice:action", action);
   ipcMain.on("meeting-notice:move", move);
+  ipcMain.on("meeting-notice:shape", reshape);
   screen.on("display-metrics-changed", metricsChanged);
   screen.on("display-removed", displaysChanged);
   const timer = setInterval(render, 15_000);
@@ -442,6 +463,8 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
       clearTimeout(expiryTimer);
       clearTimeout(hideTimer);
       clearInterval(pointerTimer);
+      clearTimeout(shapeTimer);
+      ipcMain.off("meeting-notice:shape", reshape);
       ipcMain.off("meeting-notice:action", action);
       ipcMain.off("meeting-notice:move", move);
       screen.off("display-metrics-changed", metricsChanged);

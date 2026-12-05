@@ -154,7 +154,9 @@ const widthOf = (element) => Math.min(420, Math.ceil(parseFloat(getComputedStyle
 function fit() {
   if (!layer || pill.classList.contains("gone")) return;
   const width = widthOf(layer);
-  if (Math.abs(width - parseFloat(pill.style.width || "0")) >= 1) pill.style.width = `${width}px`;
+  if (Math.abs(width - parseFloat(pill.style.width || "0")) < 1) return;
+  pill.style.width = `${width}px`;
+  window.meetingNotice.shape(width, parseFloat(pill.style.height || "36"));
 }
 
 /** The three bars move only with what was heard in the last second (the recorder's level), and lie flat in silence. */
@@ -209,6 +211,7 @@ function show(state) {
     pill.style.width = `${width}px`;
     pill.style.height = `${height}px`;
     pill.classList.toggle("tall", height === 56);
+    window.meetingNotice.shape(width, height);
     if (old) {
       // Leaving contents keep no ids or focus, so nothing (a click, a check) reaches them while they fade.
       old.inert = true;
