@@ -57,7 +57,8 @@ export function Collapse({ leaving, gap = 0, onGone, children }: { leaving: bool
   useEffect(() => { gone.current = onGone; }, [onGone]);
   const done = useCallback(() => gone.current?.(), []);
   useEffect(() => {
-    if (!leaving) return;
+    // Not going after all (something new came in while it went): shown again whole, and measured again.
+    if (!leaving) { cancelAnimation(progress); progress.set(0); return; }
     progress.set(withSequence(
       withTiming(1, { duration: FADE_OUT_MS, easing: Easing.out(Easing.quad), reduceMotion: ReduceMotion.Never }),
       withTiming(2, { duration: CLOSE_MS, easing: Easing.inOut(Easing.quad), reduceMotion: ReduceMotion.System }, (finished) => { if (finished) runOnJS(done)(); }),
@@ -66,7 +67,7 @@ export function Collapse({ leaving, gap = 0, onGone, children }: { leaving: bool
   }, [leaving, progress, done]);
   const style = useAnimatedStyle(() => {
     const p = progress.value;
-    if (p <= 0) return { opacity: 1 };
+    if (p <= 0) return { opacity: 1, height: "auto", marginBottom: 0 };
     const closing = Math.max(0, p - 1);
     // Its height held from the moment it starts to go, so nothing inside changes what follows until it closes.
     return { opacity: Math.max(0, 1 - p), height: height.value * (1 - closing), marginBottom: -gap * closing };

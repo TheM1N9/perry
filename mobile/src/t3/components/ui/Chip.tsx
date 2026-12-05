@@ -1,4 +1,5 @@
 // From T3 Code's apps/mobile/src/components/ui/Chip.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
+// Perry's edits: an unselected chip takes the control fill, which shows in the dark too.
 import { GlassView } from "expo-glass-effect";
 import { Pressable, View } from "react-native";
 import { withUniwind } from "uniwind";
@@ -67,7 +68,7 @@ export function Chip(props: {
       <View
         className={cn(
           layout,
-          props.selected ? "bg-primary" : small ? "bg-grouped-card" : "bg-subtle",
+          props.selected ? "bg-primary" : small ? "bg-grouped-card" : "bg-control",
         )}
       >
         {content}

@@ -83,8 +83,8 @@ const { BASE, KEY, check, until, notes, rows } = app;
 const PORT = Number(new URL(BASE).port);
 const call = app.call as <T = unknown>(path: string, args?: Record<string, unknown>) => Promise<T>;
 
-// --- One proxy: the app's web export and Perry on the phone's origin; the dashboard, as the web view and a paired
-// computer load it, on another. It records the calls, and can drop one answer right after its headers. ------------
+// --- One proxy: the app's web export and Perry on the phone's origin; the dashboard, as a paired computer loads it,
+// on another. It records the calls, and can drop one answer right after its headers. ------------
 
 type Sent = { via: "phone" | "dashboard"; path: string; status?: number; body: string; headers: IncomingMessage["headers"] };
 const sent: Sent[] = [];
@@ -830,6 +830,28 @@ try {
     return { lit, after };
   });
 
+  // A relaunch paints the list kept on the phone first; the first delete then, by a full swipe, Undone at once.
+  await step("todosUndoTheFirstDeleteAfterARelaunch", async () => {
+    const title = "Buy milk";
+    const id = await call("todos:add", { key: KEY, title }) as string;
+    await tab("To-dos", "/todos");
+    await onScreen(title);
+    await until(() => inPage<boolean>(`function (title) { return Object.keys(localStorage).some((k) => (localStorage.getItem(k) ?? "").includes(title)); }`, title), "the list kept on the phone", 20);
+    await p.send("Page.navigate", { url: `${ORIGIN}/todos` });
+    await until(() => inSection("later", title), "the kept list after the relaunch", 30);
+    await until(() => rowOpens(title), "its row, once Perry's list is read", 30);
+    assert.ok(await mark('[data-testid="todo-row"]', title), "the to-do's row");
+    await swipeRow(-1);
+    await until(async () => !(await todoNamed(title)), "deleted from Perry's list", 20);
+    await until(() => p.visible('[data-testid="todo-undo"]'), "the Undo notice", 10);
+    await p.tapText("Undo");
+    await until(async () => Boolean(await todoNamed(title)), "restored on Perry's list", 20);
+    await until(() => inSection("later", title), "back on the list", 20);
+    await until(async () => !(await p.visible('[data-testid="todo-undo"]')), "the notice gone", 10);
+    await p.shot("30-todos-undo-after-relaunch");
+    await call("todos:remove", { key: KEY, id: (await todoNamed(title))?.id ?? id }).catch(() => {});
+  });
+
   // --- The Library tab: a file Perry made, its page, Share and Delete; a meeting's notes, Ask, and its notification ---
   type LibraryRow = { id: string; name: string; by: string; size: number; source: { label: string; href?: string } };
   const libraryList = async (by?: string) => (await call<{ items: LibraryRow[] }>("library:list", { key: KEY, ...(by ? { by } : {}) })).items;
@@ -884,7 +906,8 @@ try {
     const asks = sent.filter((s) => s.path === `/api/media/library/${madeFile!.id}`);
     assert.ok(asks.length, "the file was not fetched from Perry");
     const asked = asks.find((s) => s.headers.authorization === `Bearer ${server.key}`);
-    assert.ok(asked, `not with the phone's own key: ${asks.map((s) => s.headers.authorization ?? "none").join(", ")}`);
+    // Which key each carried, never the key itself.
+    assert.ok(asked, `not with the phone's own key: ${asks.map((s) => s.headers.authorization === undefined ? "none" : s.headers.authorization === `Bearer ${server.key}` ? "the phone's" : "another").join(", ")}`);
     await p.shot("33-library-shared");
     // Where it came from opens that chat.
     await p.tap('[data-testid="library-file-source"]');
@@ -931,6 +954,8 @@ try {
     await p.tap('[data-e2e="row"]');
     await until(async () => (await p.js(`location.pathname`)) === `/meeting/${meetingId}`, "the meeting's page", 20);
     await until(async () => (await inPage<string>(`function () { return document.querySelector('[data-testid="meeting-summary"]')?.innerText ?? ""; }`)).includes("ship the Library tab on Friday"), "its summary", 20);
+    // Its notes and transcript kept on the phone, for the next look and for offline.
+    await until(() => inPage<boolean>(`function (id) { const kept = localStorage.getItem("perry.library-meeting-pages") ?? ""; return kept.includes(id) && kept.includes("ship the Library tab") && kept.includes("Sam sends the release notes."); }`, meetingId), "the meeting's notes and transcript kept on the phone", 20);
     const actions = await inPage<string>(`function () { return document.querySelector('[data-testid="meeting-actions"]')?.innerText ?? ""; }`);
     assert.ok(actions.includes(MEETING_ACTION) && actions.includes("Sam"), `not its action item with who: ${actions}`);
     await p.tap(`[aria-label="Add to to-dos: ${MEETING_ACTION}"]`);
@@ -952,7 +977,9 @@ try {
     const asked = (await p.js(`location.pathname`) as string).split("/").pop()!;
     assert.notEqual(asked, chatId);
     const question = (await app.messagesOf(asked)).find((m) => m.role === "user")?.text ?? "";
-    assert.ok(question.includes(`Let's review meeting ${meetingId}`) && question.includes("What did we agree?"), `not the meeting's question: ${question}`);
+    assert.ok(question.startsWith(`“${MEETING_TITLE}” (`) && question.includes("What did we agree?"), `not the meeting's question: ${question}`);
+    // Its id last, for Perry to open it by (read_meeting_transcript), after what the owner reads.
+    assert.ok(question.trimEnd().endsWith(`(Meeting id: ${meetingId})`), `not the meeting's id at the end: ${question}`);
     await until(async () => !(await app.getChat(asked)).isRunning && (await app.lastReply(asked)).length > 0, "Perry's answer", 90);
     const answer = await app.lastReply(asked);
     await onScreen(answer.slice(0, 20));

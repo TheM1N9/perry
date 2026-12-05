@@ -80,11 +80,14 @@ function Item({ view, thread, serverKey }: { view: ThreadView; thread: BoardThre
   const raw = thread.id.slice(thread.id.indexOf(":") + 1);
   const models = useOptionalQuery(api.models.options, thread.holder?.model ? { key: serverKey } : "skip").value?.models;
   const engine = engineWords(thread.holder, models);
-  // What it did this time: the latest run's steps; for a chat, nothing from its earlier replies either.
+  // What it did this time: the latest run's steps; nothing from earlier runs either (their errors and replies included).
   const latest = [...view.feed].reverse().find((item) => item.kind === "run");
-  const feed = thread.kind === "chat" && latest ? view.feed.slice(view.feed.indexOf(latest)) : view.feed.filter((item) => item.kind !== "run" || item === latest);
-  // Said after Ask for changes sent, kept here: the box goes once the task carries on.
-  const [changed, setChanged] = useState("");
+  const earlier = (item: (typeof view.feed)[number]) => Boolean(latest) && item !== latest && (item.kind === "run" || (item.id.startsWith("run:") && !item.id.startsWith(`${latest!.id}:`)));
+  const feed = thread.kind === "chat" && latest ? view.feed.slice(view.feed.indexOf(latest)) : view.feed.filter((item) => !earlier(item));
+  // Said after Ask for changes sent, kept here: the box goes once the task carries on. Only for the result it was sent
+  // about: once a newer result is up for review, it says nothing more.
+  const [changed, setChanged] = useState<{ text: string; version: string } | null>(null);
+  if (changed && thread.status === "review" && thread.reviewVersion !== changed.version) setChanged(null);
   const running = thread.status === "working" || thread.status === "waiting";
   return (
     <>
@@ -118,9 +121,9 @@ function Item({ view, thread, serverKey }: { view: ThreadView; thread: BoardThre
         send={(text, requestId) => ({ kind: "steer", id: raw as Id<"tasks">, text, requestId })} /> : null}
       {thread.kind === "chat" && thread.chatId && running ? <Note label="Add a note" placeholder="Tell Perry something for this reply…" sent="Sent. Perry takes it into this reply." max={NOTE_MAX}
         send={(text, requestId) => ({ kind: "chat", id: thread.chatId as Id<"conversations">, text, requestId })} /> : null}
-      {thread.status === "review" && thread.reviewVersion ? <Note label="Ask for changes" placeholder="What should change?" sent="Sent. Perry carries on from the saved result." max={CHANGES_MAX} onSent={setChanged}
+      {thread.status === "review" && thread.reviewVersion ? <Note label="Ask for changes" placeholder="What should change?" sent="Sent. Perry carries on from the saved result." max={CHANGES_MAX} onSent={(text) => setChanged({ text, version: thread.reviewVersion! })}
         send={(text) => ({ kind: "changes", id: raw as Id<"tasks">, text, version: thread.reviewVersion! })} />
-        : changed ? <Text accessibilityLiveRegion="polite" className="px-1 text-sm text-foreground-muted">{changed}</Text> : null}
+        : changed ? <Text accessibilityLiveRegion="polite" className="px-1 text-sm text-foreground-muted">{changed.text}</Text> : null}
     </>
   );
 }
@@ -199,7 +202,7 @@ function Actions({ view, thread, raw, serverKey }: { view: ThreadView; thread: B
       // False: it no longer waits, run or skipped elsewhere.
       run: async () => { if (!await runMissed({ key: serverKey, id: missed.id })) throw new Error("It isn't waiting any more: it was run or skipped already."); },
     });
-    acts.push({ label: "Skip", run: () => skipMissed({ key: serverKey, id: missed.id }), done: "Skipped. It runs again at its next time." });
+    acts.push({ label: "Skip", run: async () => { if (!await skipMissed({ key: serverKey, id: missed.id })) throw new Error("It isn't waiting any more: it was run or skipped already."); }, done: "Skipped. It runs again at its next time." });
   } else if (isJob && thread.status !== "working" && thread.status !== "waiting") {
     acts.push({ label: thread.status === "failed" ? "Run again" : "Run now", tone: thread.status === "failed" ? "primary" : "secondary", run: () => runNow({ key: serverKey, id: raw as Id<"jobs"> }), done: `Running ${thread.title} now.` });
   }

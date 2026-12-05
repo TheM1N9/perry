@@ -7,9 +7,9 @@
  * A file is downloaded to open or share it (src/library/files.ts), and the download stops if the page closes first.
  * Offline, the page shows what the kept list knows, and a file not yet on the phone says it needs Perry.
  */
-import { router, Stack, useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Image, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Image, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { useAction, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { LibraryDetail, LibraryItem } from "@/convex/library";
@@ -17,7 +17,7 @@ import { BY, HOW, KINDS, previewOf } from "@/convex/lib/library";
 import { bytes, errorText, fullDate } from "@/lib/format";
 import { useAsk } from "~/board/ask";
 import { readKeptFiles } from "~/library/cache";
-import { fetchFile, forgetFile, imageSource, keptFile, openFile, OPENS_FILES, shareFile, type Server } from "~/library/files";
+import { fetchFile, forgetFile, keptFile, openFile, OPENS_FILES, shareFile, type Server } from "~/library/files";
 import { fromLabel, sourceChat } from "~/library/list";
 import { sayLibrary } from "~/library/notice";
 import { Thumb } from "~/library/rows";
@@ -54,6 +54,13 @@ export default function FilePage() {
   // Perry's answer; until then the kept copy paints at once; gone only once Perry says so, or offline with no copy.
   const item: Shown | null | undefined = detail.value !== undefined ? detail.value : kept ? kept : kept === null && (offline || detail.unavailable) ? null : undefined;
   const opening = useSteady(item === undefined && !offline);
+  // Whether this page is the one showing: a delete that ends after the owner left it (its chat opened, or back) must
+  // not go back from another screen. Kept here, not in the file's view, which Perry's answer that the file is gone
+  // replaces before the delete itself has answered.
+  const focused = useIsFocused();
+  const here = useRef(focused);
+  useEffect(() => { here.current = focused; }, [focused]);
+  useEffect(() => () => { here.current = false; }, []);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -62,13 +69,13 @@ export default function FilePage() {
         <ConnectionBanner />
         {item === undefined ? opening ? <Loading label="Opening" /> : null
           : item === null ? <Empty title="This file isn't here" message={offline ? "Can't reach Perry, and this file isn't in the list kept on this phone." : "It may have been deleted."} />
-            : <FileView key={item.id} item={item} live={detail.value != null} server={server} offline={offline} />}
+            : <FileView key={item.id} item={item} live={detail.value != null} server={server} offline={offline} here={here} />}
       </ScrollView>
     </View>
   );
 }
 
-function FileView({ item, live, server, offline }: { item: Shown; live: boolean; server: Server; offline: boolean }) {
+function FileView({ item, live, server, offline, here }: { item: Shown; live: boolean; server: Server; offline: boolean; here: RefObject<boolean> }) {
   const { key } = server;
   const preview = previewOf(item.contentType, item.name);
   const chat = sourceChat(item);
@@ -81,6 +88,8 @@ function FileView({ item, live, server, offline }: { item: Shown; live: boolean;
   const flight = useRef<AbortController | null>(null);
   useEffect(() => () => flight.current?.abort(), []);
   const onPhone = keptFile(item.id) !== null;
+  // The page's own width, which the picture fills as the details card does.
+  const [width, setWidth] = useState<number | null>(null);
   const reachable = !offline || onPhone;
 
   const run = (what: "open" | "share") => {
@@ -90,7 +99,8 @@ function FileView({ item, live, server, offline }: { item: Shown; live: boolean;
     setBusy(what);
     setSaid(null);
     const file = { id: item.id, name: item.name, contentType: item.contentType };
-    const job = what === "share" ? shareFile(server, file, controller.signal)
+    // Share is done once the share sheet is up: the sheet is the answer, and Open and Delete wait no longer for it.
+    const job = what === "share" ? shareFile(server, file, controller.signal, () => { if (!controller.signal.aborted) setBusy(null); })
       : fetchFile(server, file, controller.signal).then((uri) => openFile(uri, file)).then((opened) => {
         if (!opened) setSaid({ tone: "quiet", text: "No app on this phone opens this kind of file. Share it to save it or send it on." });
       });
@@ -113,7 +123,7 @@ function FileView({ item, live, server, offline }: { item: Shown; live: boolean;
         forgetFile(item.id);
         // Perry couldn't delete it from the computer (open elsewhere), or it was never Perry's to delete: said so.
         if (done.kept) sayLibrary("Removed from the Library. The file is still on your computer.");
-        router.back();
+        if (here.current) router.back();
       }, (cause: unknown) => {
         setSaid({ tone: "error", text: `Couldn't delete it: ${errorText(cause)}` });
         setBusy(null);
@@ -125,8 +135,8 @@ function FileView({ item, live, server, offline }: { item: Shown; live: boolean;
   return (
     <>
       <Text testID="library-file-name" selectable className="font-t3-bold text-xl text-foreground">{item.name}</Text>
-      <View testID="library-preview" accessibilityLabel={preview === "image" ? item.name : undefined}>
-        {preview === "image" ? <Picture item={item} server={server} offline={offline} />
+      <View testID="library-preview" accessibilityLabel={preview === "image" ? item.name : undefined} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+        {preview === "image" ? <Picture item={item} server={server} offline={offline} width={width} />
           : (
             <View className="h-44 overflow-hidden rounded-[20px] bg-grouped-card">
               <Thumb item={item} server={server} large />
@@ -136,21 +146,22 @@ function FileView({ item, live, server, offline }: { item: Shown; live: boolean;
       {!reachable ? <Text className="text-sm text-foreground-muted">This file isn't on this phone yet. It needs Perry to open or share it.</Text> : null}
       <View className="flex-row flex-wrap gap-2">
         {preview !== "image" && OPENS_FILES ? <Button label="Open" loading={busy === "open"} tone="primary" disabled={!reachable || busy !== null} onPress={() => run("open")} /> : null}
-        <Button label="Share" loading={busy === "share"} tone={preview === "image" || !OPENS_FILES ? "primary" : "secondary"} disabled={!reachable || busy !== null} onPress={() => run("share")} />
+        <Button label="Share" loading={busy === "share"} tone={preview === "image" || !OPENS_FILES ? "primary" : "outline"} disabled={!reachable || busy !== null} onPress={() => run("share")} />
         <Button label="Delete" loading={busy === "delete"} tone="danger" disabled={offline || !live || busy !== null} onPress={askDelete} />
       </View>
-      {working ? <Text accessibilityLiveRegion="polite" className="text-sm text-foreground-muted">{onPhone ? "Opening the file…" : "Getting the file from Perry…"}</Text> : null}
+      {/* Share from the phone's own copy needs no word: the share sheet is the answer. */}
+      {working && (!onPhone || busy === "open") ? <Text accessibilityLiveRegion="polite" className="text-sm text-foreground-muted">{onPhone ? "Opening the file…" : "Getting the file from Perry…"}</Text> : null}
       {said ? <Text accessibilityRole={said.tone === "error" ? "alert" : undefined} accessibilityLiveRegion="polite" className={`text-sm ${said.tone === "error" ? "text-danger-foreground" : "text-foreground-muted"}`}>{said.text}</Text> : null}
       <View accessibilityLabel="Details" className="overflow-hidden rounded-[20px] bg-grouped-card">
         <Fact first label="Size" value={`${bytes(item.size)} · ${noun(item)}`} />
         <Fact label="Added" value={fullDate(item.createdAt)} />
         <Fact label="By" value={`${BY[item.by]} · ${HOW[item.how]}`} />
         {chat ? (
-          <Pressable testID="library-file-source" accessibilityRole="link" accessibilityLabel={`From the chat ${item.source.label}`} accessibilityHint="Opens the chat"
+          <Pressable testID="library-file-source" accessibilityRole="link" accessibilityLabel={`Chat: ${item.source.label}`} accessibilityHint="Opens the chat"
             onPress={() => router.push({ pathname: "/chat/[id]", params: { id: chat } })}
             className="min-h-12 flex-row items-center gap-3 border-t border-separator px-4 py-3 active:bg-row-hover">
-            <Text className="w-[72px] text-sm text-foreground-muted">From</Text>
-            <Text numberOfLines={2} className="min-w-0 flex-1 text-sm text-foreground">From the chat “{item.source.label}”</Text>
+            <Text className="w-[72px] text-sm text-foreground-muted">Chat</Text>
+            <Text numberOfLines={2} className="min-w-0 flex-1 text-sm text-foreground">{item.source.label}</Text>
             <SymbolView name="chevron.right" size={13} tintColorClassName="accent-icon-muted" type="monochrome" />
           </Pressable>
         ) : <Fact testID="library-file-source" label="From" value={fromLabel(item)} />}
@@ -172,27 +183,29 @@ function Fact({ label, value, first = false, mono = false, testID }: { label: st
 }
 
 /**
- * The picture, full width. On an iPhone the scroll view pinches to zoom; on Android it shows as it is. It loads from
- * the copy on the phone when there is one, else from Perry; in a browser it is fetched with the phone's key, which
- * React Native Web's Image can't send.
+ * The picture, full width; on an iPhone the scroll view pinches to zoom, on Android it shows as it is. It is
+ * downloaded as Open and Share do (src/library/files.ts), so a picture viewed once shows offline later, within the
+ * download cache's cap; one already on the phone shows at once. In a browser it is fetched with the phone's key,
+ * which React Native Web's Image can't send.
  */
-function Picture({ item, server, offline }: { item: Shown; server: Server; offline: boolean }) {
+function Picture({ item, server, offline, width }: { item: Shown; server: Server; offline: boolean; width: number | null }) {
   const { width: screen } = useWindowDimensions();
-  const side = Math.min(screen, 640) - 32;
-  const [fetched, setFetched] = useState<string | null>(null);
+  // Until the page is measured, the screen less the page's sides (px-4, at Perry's 14-point rem).
+  const side = width ?? Math.min(screen, 640) - 28;
+  const [shown, setShown] = useState<string | null>(() => keptFile(item.id));
   const [failed, setFailed] = useState(false);
+  // A copy that won't load (the system cleared it) is fetched once more, which downloads it again.
+  const refetched = useRef(false);
+  // Perry back: a picture that failed is tried again.
+  useEffect(() => { if (!offline) setFailed(false); }, [offline]);
   useEffect(() => {
-    if (offline) return;
-    // Perry back, or another picture: tried again.
-    setFailed(false);
-    if (Platform.OS !== "web") return;
+    if (shown || offline || failed) return;
     const controller = new AbortController();
     fetchFile(server, { id: item.id, name: item.name, contentType: item.contentType }, controller.signal)
-      .then(setFetched, () => { if (!controller.signal.aborted) setFailed(true); });
+      .then(setShown, () => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [server, item.id, item.name, item.contentType, offline]);
-  const kept = keptFile(item.id);
-  const source = Platform.OS === "web" ? (fetched ? { uri: fetched } : null) : kept ? { uri: kept } : offline ? null : imageSource(server, item.id);
+  }, [server, item.id, item.name, item.contentType, offline, shown, failed]);
+  const source = shown ? { uri: shown } : null;
   if (failed || !source) {
     return (
       <View className="items-center justify-center gap-2 rounded-[20px] bg-grouped-card px-6" style={{ height: side * 0.75 }}>
@@ -204,7 +217,7 @@ function Picture({ item, server, offline }: { item: Shown; server: Server; offli
   return (
     <ScrollView maximumZoomScale={4} minimumZoomScale={1} bouncesZoom centerContent showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}
       style={{ width: side, height: side }} className="rounded-[20px] bg-grouped-card">
-      <Image testID="library-picture" accessibilityLabel={item.name} accessibilityIgnoresInvertColors resizeMode="contain" onError={() => setFailed(true)}
+      <Image testID="library-picture" accessibilityLabel={item.name} accessibilityIgnoresInvertColors resizeMode="contain" onError={() => { if (refetched.current) setFailed(true); else { refetched.current = true; setShown(null); } }}
         source={source} style={{ width: side, height: side }} />
     </ScrollView>
   );

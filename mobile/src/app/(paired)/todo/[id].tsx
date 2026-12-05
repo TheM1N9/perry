@@ -2,6 +2,9 @@
  * A to-do's sheet, over the To-dos tab: its title, when it is due (the phone's own picker, src/todos/when-field*.tsx),
  * how it repeats (the desktop's choices, lib/when.ts REPEATS), and Delete, asked first in a native action sheet.
  * A new time or repeat is set at once; a new title when the title is left or the sheet closes, however it closes.
+ *
+ * The sheet holds one scroll view with Done at its top, as iOS's form sheet wants (at most a header and a scroll view
+ * under it, which it lays out itself); the root isn't flattened away, so the scroll view stays its only child.
  */
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -24,7 +27,6 @@ import { isPending, useTodoActions } from "~/todos/actions";
 import { findTodo } from "~/todos/list";
 import { sayTodo } from "~/todos/undo";
 import { WhenField } from "~/todos/when-field";
-import { useColors } from "~/theme";
 import { Loading } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
@@ -32,19 +34,20 @@ export { ScreenError as ErrorBoundary } from "~/ui";
 export default function TodoSheet() {
   const { id = "" } = useLocalSearchParams<{ id: string }>();
   const { session, connection } = usePerry();
-  const colors = useColors();
   const board = useOptionalQuery(api.todos.board, { key: session!.server.key });
   const todo = findTodo(board.value, id);
   return (
-    <View testID="todo-sheet" style={{ flex: 1, backgroundColor: colors.background }}>
-      <View className="flex-row items-center justify-end px-3 pt-2">
-        <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={() => router.back()} hitSlop={8} className="min-h-[44px] justify-center px-2 active:opacity-60">
-          <Text className="font-t3-semibold text-base text-primary-text">Done</Text>
-        </Pressable>
-      </View>
-      {board.value === undefined ? <Loading label="Opening the to-do" />
-        : !todo ? <View className="flex-1 items-center justify-center px-6"><Text className="text-center text-base text-foreground-muted">That to-do is gone.</Text></View>
-          : <Editor key={todo.id} todo={todo} zone={board.value.timezone} readOnly={connection.status !== "online" || isPending(todo)} />}
+    <View testID="todo-sheet" collapsable={false} className="flex-1 bg-sheet-solid">
+      <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={{ flexGrow: 1 }} contentContainerClassName="gap-5 px-4 pb-10 pt-2">
+        <View className="-mb-3 flex-row items-center justify-end">
+          <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={() => router.back()} hitSlop={8} className="min-h-[44px] justify-center px-2 active:opacity-60">
+            <Text className="font-t3-semibold text-base text-primary-text">Done</Text>
+          </Pressable>
+        </View>
+        {board.value === undefined ? <Loading label="Opening the to-do" />
+          : !todo ? <View className="flex-1 items-center justify-center px-6"><Text className="text-center text-base text-foreground-muted">That to-do is gone.</Text></View>
+            : <Editor key={todo.id} todo={todo} zone={board.value.timezone} readOnly={connection.status !== "online" || isPending(todo)} />}
+      </ScrollView>
     </View>
   );
 }
@@ -91,7 +94,7 @@ function Editor({ todo, zone, readOnly }: { todo: TodoView; zone: string; readOn
   });
 
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerClassName="gap-5 px-4 pb-10 pt-1">
+    <>
       <AppTextInput testID="todo-title" className="border-control-border" accessibilityLabel="Title" value={words} editable={!readOnly} maxLength={200} multiline={false}
         autoCapitalize="sentences" autoCorrect returnKeyType="done" submitBehavior="blurAndSubmit"
         onChangeText={(value) => { setWords(value); setProblem(""); }} onSubmitEditing={save} onBlur={save} />
@@ -118,7 +121,7 @@ function Editor({ todo, zone, readOnly }: { todo: TodoView; zone: string; readOn
         <ListActionRow icon="trash" label="Delete" tone="danger" disabled={readOnly} onPress={remove} />
       </ListSection>
       {askSheet}
-    </ScrollView>
+    </>
   );
 }
 

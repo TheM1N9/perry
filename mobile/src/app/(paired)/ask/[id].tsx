@@ -5,7 +5,7 @@
  * sheet closes; one that no longer waits says what became of it.
  */
 import { router, useLocalSearchParams } from "expo-router";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useConvex, useQuery } from "@/client/react";
@@ -91,6 +91,16 @@ function TaskQuestion({ taskId }: { taskId: string }) {
   return <TaskForm key={`${current.updatedAt}`} item={item} onAnswering={setAnswering} />;
 }
 
+/** Whether the sheet is still up: one closed while its answer was sending must not go back from the screen under it. */
+function useShown() {
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => { shown.current = false; };
+  }, []);
+  return shown;
+}
+
 function TaskForm({ item, onAnswering }: { item: TaskQuestionItem; onAnswering: (answering: boolean) => void }) {
   const { connection } = usePerry();
   const task = useTaskAnswer(item);
@@ -99,14 +109,21 @@ function TaskForm({ item, onAnswering }: { item: TaskQuestionItem; onAnswering: 
   const offline = connection.status !== "online";
   const options = task.expired ? ["Ask again"] : task.need.yesNo ? ["Yes", "No"] : [];
   const answer = own.trim() || (choice ? TASK_REPLIES[choice] ?? choice : "");
-  const ready = Boolean(answer) && task.ready && !task.busy && !offline;
+  // From the press until the sheet has gone: "Sending…" never turns back into Continue while it closes.
+  const [sending, setSending] = useState(false);
+  const shown = useShown();
+  const ready = Boolean(answer) && task.ready && !sending && !offline;
   const send = async () => {
     if (!ready) return;
+    setSending(true);
     onAnswering(true);
     if (await task.send(answer)) {
       haptic.success();
-      router.back();
-    } else onAnswering(false);
+      if (shown.current) router.back();
+    } else {
+      setSending(false);
+      onAnswering(false);
+    }
   };
   return (
     <View testID="ask-question" className="gap-4">
@@ -128,10 +145,10 @@ function TaskForm({ item, onAnswering }: { item: TaskQuestionItem; onAnswering: 
         </View>
       ) : null}
       <AppTextInput accessibilityLabel={`Your answer to ${task.title}`} placeholder={options.length ? "Or say it in your words" : "Your answer"}
-        value={own} onChangeText={(text) => { setChoice(null); setOwn(text); }} multiline maxLength={4000} editable={!task.busy} className="max-h-40 border-control-border" />
+        value={own} onChangeText={(text) => { setChoice(null); setOwn(text); }} multiline maxLength={4000} editable={!sending} className="max-h-40 border-control-border" />
       {task.error ? <Text accessibilityRole="alert" className="text-sm text-danger-foreground">{task.error}</Text> : null}
       {offline ? <Text className="text-sm text-foreground-muted">You can answer once Perry is connected.</Text> : null}
-      <Action fullWidth tone="primary" label={task.busy ? "Sending…" : "Continue"} accessibilityLabel="Continue" disabled={!ready} loading={task.busy} onPress={() => void send()} />
+      <Action fullWidth tone="primary" label={sending ? "Sending…" : "Continue"} accessibilityLabel="Continue" disabled={!ready} loading={sending} onPress={() => void send()} />
     </View>
   );
 }
@@ -158,6 +175,7 @@ function ApprovalForm({ approval, onAnswering }: { approval: PendingApproval; on
   const { say } = usePush();
   const offline = connection.status !== "online";
   const [answering, setAnswering] = useState<Choice | null>(null);
+  const shown = useShown();
   // What went wrong stays in the sheet, beside what it is about, not on the Board behind it.
   const [warning, setWarning] = useState("");
   const brain = approval.proposal ? { ...approval, proposal: approval.proposal } : null;
@@ -171,7 +189,7 @@ function ApprovalForm({ approval, onAnswering }: { approval: PendingApproval; on
     if (outcome.tone === "quiet" || outcome.about) {
       say(outcome);
       if (outcome.tone === "quiet" && choice !== "decline") haptic.success();
-      router.back();
+      if (shown.current) router.back();
     } else {
       setWarning(outcome.text);
       setAnswering(null);

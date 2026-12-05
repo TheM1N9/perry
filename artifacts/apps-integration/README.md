@@ -114,6 +114,9 @@ owner.
     deletes, and Undo restores it with its time and repeat.
     `todoNotificationOpensTheTab`: a to-do's notification, opened from the
     Chats tab, lands on `/todos` with the row lit for a moment.
+    `todosUndoTheFirstDeleteAfterARelaunch`: a reload paints the list kept on
+    the phone first; a full swipe left on "Buy milk" deletes it, and Undo at
+    once brings it back.
 14. The Library tab (`libraryFileMadeByPerry` and the steps after it), each
     ending in a screenshot (`30-` to `41-`). `libraryFileMadeByPerry`: the
     fake agent shows a file in its reply (`TOOL share_file {"path": …}`),
@@ -121,7 +124,7 @@ owner.
     (`[data-testid="library-file"]`) shows under Files and, with the Made by
     Perry chip, without the photo the owner sent; it opens its page
     (`/file/<id>`) with the picture, fetched with the phone's key
-    (`[data-testid="library-picture"]`), and "From the chat …"
+    (`[data-testid="library-picture"]`), and the chat it came from
     (`[data-testid="library-file-source"]`).
     `libraryFileSharedAndOpensItsChat`: Share, which on the web downloads it
     (the clicked link is recorded instead of followed), hands over the whole
@@ -136,10 +139,11 @@ owner.
     Meetings (the segmented control's `[role="tab"]`) its row
     (`[data-testid="library-meeting"]`) opens `/meeting/<id>` with its summary
     and action item and who (`[data-testid="meeting-summary"]`,
-    `meeting-actions`); Add to to-dos puts it on `todos:board`; Transcript opens
+    `meeting-actions`), its notes and transcript kept on the phone
+    (`perry.library-meeting-pages`); Add to to-dos puts it on `todos:board`; Transcript opens
     `/meeting/<id>/transcript` with what was said; "Ask about this meeting"
-    opens a new chat that starts "Let's review meeting <id>" with the question,
-    and the fake engine answers there. `meetingNotificationOpensItsPage`: the
+    opens a new chat that starts "“Phone sync” (<when>):" with the
+    question and ends with "(Meeting id: <id>)", and the fake engine answers there. `meetingNotificationOpensItsPage`: the
     meeting's notification, opened from the Chats tab, lands on
     `/meeting/<id>`; Rename (in the header, `[data-testid="meeting-menu"]`, on
     the web) renames it in place (`meetings:get` reads it back), and Delete,

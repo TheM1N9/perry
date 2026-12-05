@@ -16,7 +16,7 @@ function Tabs({ chatKey, serverId }: { chatKey: string; serverId: string }) {
   const colors = useColors();
   const unseen = useUnseenBadge(chatKey);
   const needs = useNeedsYouBadge(chatKey, serverId);
-  const todos = useTodosBadge(chatKey);
+  const todos = useTodosBadge(chatKey, serverId);
   return (
     <NativeTabs tintColor={colors.primary} backgroundColor={colors.background} badgeBackgroundColor={colors.destructive} indicatorColor={colors.brandSoft}>
       <NativeTabs.Trigger name="(chats)">

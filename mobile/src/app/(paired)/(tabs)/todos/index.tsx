@@ -9,7 +9,7 @@
  */
 import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { Platform, ScrollView, View } from "react-native";
 import { LayoutAnimationConfig } from "react-native-reanimated";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -23,6 +23,7 @@ import { readCachedTodos, writeCachedTodos } from "~/todos/cache";
 import { findTodo, sectionsOf } from "~/todos/list";
 import { QuickAdd } from "~/todos/quick-add";
 import { Section, Streak, TodoRow, type RowActions } from "~/todos/rows";
+import { closeOpenRow } from "~/todos/swipe";
 import { sayTodo, TodoUndoNotice } from "~/todos/undo";
 import { useColors } from "~/theme";
 import { ConnectionBanner } from "~/ui";
@@ -112,14 +113,14 @@ export default function Todos() {
   }, [lit]);
 
   const row = (todo: TodoView, index: number) => (
-    <TodoRow key={todo.id} todo={todo} now={now} first={index === 0} readOnly={readOnly} highlighted={todo.id === lit} actions={rowActions} />
+    <TodoRow key={todo.id} todo={todo} now={now} first={index === 0} readOnly={readOnly} offline={offline} highlighted={todo.id === lit} actions={rowActions} />
   );
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <Stack.Screen options={{ headerRight: () => shown ? <Streak days={shown.streak} /> : null }} />
+      <Stack.Screen options={{ headerRight: shown?.streak ? () => <Streak days={shown.streak} bare={Platform.OS === "ios"} /> : undefined }} />
       {lining ? <ProgressLine label="Updating your to-dos" /> : <View style={{ height: 2 }} />}
-      <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
+      <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets onScrollBeginDrag={closeOpenRow}
         contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-28 pt-3">
         <ConnectionBanner />
         {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">Can't reach Perry. This is your list as last seen, and nothing can be changed until Perry is back.</Text> : null}
