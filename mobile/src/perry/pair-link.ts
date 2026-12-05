@@ -3,14 +3,38 @@
  * paired app asks about it instead (pair-link-sheet.tsx), and +native-intent.tsx keeps the router from going to the
  * shut screen. A link to another Perry, once the owner says Pair, is handed to the pair screen through `handOff`.
  *
+ * From Pair until the new pairing's tabs are up, the app is switching: app/_layout.tsx shows one "Pairing…" over
+ * everything then, and swaps the screens under it without sliding, so neither the closing app, the pair screen nor
+ * an empty frame shows.
+ *
  * One value each, replaced rather than kept: whether the paired app is up, whether the link the app was opened with
- * has been seen, and the link handed over.
+ * has been seen, the link handed over, and whether the app is switching (with whoever shows it, until they go).
  */
+import { useSyncExternalStore } from "react";
 import { parsePairLink, type PairPayload } from "./pairing";
 
 let pairedUp = false;
 let launchSeen = false;
 let handed: PairPayload | null = null;
+let switching = false;
+const watching = new Set<() => void>();
+
+/** Starts or ends the switch to another Perry. */
+export function setSwitching(on: boolean) {
+  if (switching === on) return;
+  switching = on;
+  for (const changed of [...watching]) changed();
+}
+
+/** Whether the app is switching to another Perry, re-rendering when that changes. */
+export function useSwitching(): boolean {
+  return useSyncExternalStore(watch, () => switching);
+}
+
+function watch(changed: () => void) {
+  watching.add(changed);
+  return () => { watching.delete(changed); };
+}
 
 /** perry://pair?…, or the same at /pair in a browser; null for any other address. */
 export function pairLinkOf(url: string): PairPayload | Error | null {
@@ -38,9 +62,10 @@ export function takeLaunchLink(): boolean {
 
 export function handOff(payload: PairPayload) {
   handed = payload;
+  setSwitching(true);
 }
 
-/** Whether a link is waiting for the pair screen: the paired app shows "Pairing…" while it goes. */
+/** Whether a link is waiting for the pair screen, which starts on "Pairing…" then rather than on its form. */
 export function handingOff(): boolean {
   return handed !== null;
 }

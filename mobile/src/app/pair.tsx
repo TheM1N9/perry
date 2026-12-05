@@ -3,7 +3,7 @@ import { useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Linking, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { takeHandedOff, takeLaunchLink } from "~/perry/pair-link";
+import { handingOff, setSwitching, takeHandedOff, takeLaunchLink } from "~/perry/pair-link";
 import { parsePairLink, pairPayload, plainCode, shownCode, type PairPayload } from "~/perry/pairing";
 import { PairError, usePerry } from "~/perry/provider";
 import { serverUrl, unencrypted, UNENCRYPTED_WARNING } from "~/perry/server";
@@ -12,6 +12,7 @@ import { Button, Field, Loading, Notice, Screen, Text } from "~/ui";
 
 const HEADINGS = { offline: "Can't connect", restarting: "Perry is restarting", unauthorized: "Wrong Perry", outdated: "Update needed", code: "That code didn't work" };
 const CODE_LENGTH = 8;
+type Via = "typed" | "scan" | "switch";
 
 /**
  * Pairing: scan the QR code from Perry's Settings → Devices, open its link, or
@@ -25,11 +26,13 @@ export default function Pair() {
   const [scanning, setScanning] = useState(false);
   const [code, setCode] = useState("");
   const [address, setAddress] = useState(notice?.url ?? "");
-  const [busy, setBusy] = useState(false);
+  // Pair chosen for another Perry in the paired app: busy from the first frame, so the form never shows first.
+  const [busy, setBusy] = useState(handingOff);
   /** How the running pairing began: the Pair button (typed), a scan or a link, or Pair chosen for another Perry in the paired app. */
-  const [via, setVia] = useState<"typed" | "scan" | "switch">("scan");
+  const [via, setVia] = useState<Via>(() => handingOff() ? "switch" : "scan");
   const [problem, setProblem] = useState<PairError | null>(null);
-  const last = useRef<PairPayload | null>(null);
+  /** The last pairing tried and how it began, for Try again. */
+  const last = useRef<{ payload: PairPayload; how: Via } | null>(null);
   const url = serverUrl(address);
 
   // One pairing at a time: two redeems from this install would revoke each other's key on the server, and
@@ -37,7 +40,7 @@ export default function Pair() {
   // waits, the newest one only, and is tried if the running one fails.
   const running = useRef(false);
   const waiting = useRef<PairPayload | Error | null>(null);
-  const start = useCallback(async (first: PairPayload | Error, how: "typed" | "scan" | "switch" = "scan") => {
+  const start = useCallback(async (first: PairPayload | Error, how: Via = "scan") => {
     if (running.current) {
       waiting.current = first;
       return;
@@ -53,8 +56,11 @@ export default function Pair() {
           if (!failed) setProblem(new PairError(payload.message, "code"));
           continue;
         }
-        last.current = payload;
-        setVia(payload === first ? how : "scan");
+        const began = payload === first ? how : "scan";
+        last.current = { payload, how: began };
+        setVia(began);
+        // A switch to another Perry is covered by one "Pairing…" until its tabs are up (src/perry/pair-link.ts).
+        if (began === "switch") setSwitching(true);
         setBusy(true);
         setProblem(null);
         try {
@@ -64,6 +70,7 @@ export default function Pair() {
         } catch (error) {
           setProblem(error instanceof PairError ? error : new PairError(error instanceof Error ? error.message : String(error), "offline"));
           setBusy(false);
+          setSwitching(false);
           failed = true;
         }
       }
@@ -115,7 +122,7 @@ export default function Pair() {
           <Text>{problem.message}</Text>
           {problem.update === "app" ? null : <Text variant="muted">On your computer, open Perry's dashboard, find Updates in its Settings, and install the update. When Perry is back, try again.</Text>}
         </View>
-        <Button label={busy ? "Checking…" : "Try again"} busy={busy} onPress={() => { if (last.current) void start(last.current); else setProblem(null); }} />
+        <Button label={busy ? "Checking…" : "Try again"} busy={busy} onPress={() => { if (last.current) void start(last.current.payload, last.current.how); else setProblem(null); }} />
         <Button variant="secondary" label="Back" onPress={() => setProblem(null)} />
       </Frame>
     );

@@ -12,6 +12,7 @@ import { StyleSheet, useColorScheme, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { OverlayPortalHost } from "~/t3/components/ui/OverlayPortal";
+import { useSwitching } from "~/perry/pair-link";
 import { PerryProvider, usePerry } from "~/perry/provider";
 import { useColors } from "~/theme";
 import { Loading } from "~/ui";
@@ -38,20 +39,28 @@ export default function RootLayout() {
   );
 }
 
-/** Pairing until there is a server, the tabs after. */
+/**
+ * Pairing until there is a server, the tabs after. Switching to another Perry (src/perry/pair-link.ts), one "Pairing…"
+ * covers both swaps, which happen without sliding, until the new pairing's tabs are up.
+ */
 function Navigation() {
   const { ready, session } = usePerry();
+  const switching = useSwitching();
   const colors = useColors();
   if (!ready) return <View style={{ flex: 1, backgroundColor: colors.background }}><Loading label="Opening Perry" /></View>;
+  const animation = switching ? "none" : undefined;
   return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
-      <Stack.Protected guard={session !== null}>
-        <Stack.Screen name="(paired)" />
-      </Stack.Protected>
-      <Stack.Protected guard={session === null}>
-        <Stack.Screen name="pair" />
-      </Stack.Protected>
-    </Stack>
+    <View style={styles.root}>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
+        <Stack.Protected guard={session !== null}>
+          <Stack.Screen name="(paired)" options={{ animation }} />
+        </Stack.Protected>
+        <Stack.Protected guard={session === null}>
+          <Stack.Screen name="pair" options={{ animation }} />
+        </Stack.Protected>
+      </Stack>
+      {switching ? <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}><Loading label="Pairing…" /></View> : null}
+    </View>
   );
 }
 

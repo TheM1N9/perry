@@ -79,8 +79,10 @@ action sheet (`src/perry/pair-link-sheet.tsx`; `src/app/+native-intent.tsx`
 keeps the router off the pair screen, which is shut while paired): the same
 Perry says "Already paired with this Perry" and nothing changes; another one
 asks "Pair with the new Perry? This phone will forget <name>.", and Pair
-unpairs and pairs with the new one on the pair screen, saying "Pairing…" until
-it shows. The same Perry is told by the link's server id; a link without one
+unpairs and pairs with the new one on the pair screen, under one "Pairing…"
+from the tap until the new Chats is up; the screens swap under it without
+sliding (`src/perry/pair-link.ts`, `src/app/_layout.tsx`). If the pairing fails,
+the pair screen shows why. The same Perry is told by the link's server id; a link without one
 is the same Perry when it names an address in use or one of its addresses
 answers with this Perry's id, and one whose addresses don't answer says so
 and changes nothing.

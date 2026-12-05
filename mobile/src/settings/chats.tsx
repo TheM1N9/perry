@@ -30,6 +30,9 @@ export function useRetention(key: string, serverId: string) {
   return { live, known: live.value ?? (kept?.serverId === serverId ? kept.value : undefined) };
 }
 
+/** Under switches kept from before while Perry can't be reached. */
+export const BACK = "Can be changed when Perry is back.";
+
 export function ChatSettings() {
   const { session, connection } = usePerry();
   const { key, serverId } = session!.server;
@@ -57,7 +60,7 @@ export function ChatSettings() {
   return (
     <View className="gap-6" testID="chat-settings">
       <Days label="Settle idle chats" detail="days without a new message" range={SETTLE_RANGE} value={value.autoSettleDays} disabled={offline || !live.value}
-        footer={trouble ?? undefined} onChange={(autoSettleDays) => change({ autoSettleDays })} />
+        footer={trouble ?? (offline ? BACK : undefined)} onChange={(autoSettleDays) => change({ autoSettleDays })} />
       <Days label="Delete settled chats" detail="days after settling" range={DELETE_RANGE} value={value.deleteSettledDays} disabled={offline || !live.value}
         footer={[
           value.deleteSettledDays ? "A deleted chat, its messages and the files only it had can't be brought back. Pinned chats, chats still in progress, and the chats of schedules, tasks and agents are never deleted." : "",

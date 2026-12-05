@@ -60,7 +60,7 @@ export default function Settings() {
         ) : null}
       </ListSection>
       <ListSection title="This phone">
-        <SettingsRow testID="settings-notifications" icon="bell.badge" label="Notifications" value={pushWord(status)} href="/settings/notifications" />
+        <SettingsRow testID="settings-notifications" icon="bell.badge" label="Notifications" value={status.kind === "checking" && !online ? undefined : pushWord(status)} href="/settings/notifications" />
         {retention.live.missing ? null : <SettingsRow testID="settings-chats" icon="bubble.left.and.bubble.right" label="Chats" value={settle} href="/settings/chats" />}
         <SettingsRow testID="settings-connection" icon="wifi" label="Connection" value={addressKind(url)} href="/settings/connection" />
       </ListSection>

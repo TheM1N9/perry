@@ -12,6 +12,7 @@ import { useConvex } from "@/client/react";
 import { errorText } from "@/lib/format";
 import { usePerry } from "~/perry/provider";
 import { usePush } from "~/push/push";
+import { BACK } from "~/settings/chats";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { ListActionRow } from "~/t3/components/ui/ListActionRow";
 import { ListRowLayout } from "~/t3/components/ui/ListRowLayout";
@@ -24,7 +25,7 @@ const SETTINGS = [
   { name: "replies", label: "Finished replies", detail: "A long reply finished in a chat you weren't looking at.", initial: true },
   { name: "todos", label: "To-do reminders", detail: "A to-do is due.", initial: true },
   { name: "meetings", label: "Meeting notes", detail: "Notes from a meeting are ready.", initial: true },
-  { name: "alsoChannels", label: "Telegram and WhatsApp too", detail: "Also send there, instead of to this phone alone.", initial: false },
+  { name: "alsoChannels", label: "Telegram and WhatsApp too", detail: "Send them there as well as to this phone.", initial: false },
 ] as const;
 
 type Name = (typeof SETTINGS)[number]["name"];
@@ -86,7 +87,7 @@ export function NotificationSettings() {
     <>
       <PushStatus />
       {!shown ? null : prefs ? (
-        <ListSection title="Notify this phone about" footer={problem ?? undefined}>
+        <ListSection title="Notify this phone about" footer={problem ?? (online ? undefined : BACK)}>
           {SETTINGS.map((setting) => (
             <ListToggleRow key={setting.name} label={setting.label} description={setting.detail}
               value={prefs[setting.name] ?? setting.initial} disabled={!online || saving !== null} onValueChange={(value) => change(setting.name, value)} />
@@ -122,7 +123,8 @@ function PushStatus() {
   };
   return (
     <ListSection footer={why}>
-      <ListRowLayout icon="bell.badge" label="Notifications" detail={STATE[status.kind]} />
+      {/* Not "Checking…" while Perry can't be reached: nothing is being checked then. */}
+      <ListRowLayout icon="bell.badge" label="Notifications" detail={status.kind === "checking" && !online ? undefined : STATE[status.kind]} />
       {status.kind === "ask" ? <ListActionRow label="Turn on notifications" loading={asking} onPress={() => { setAsking(true); void turnOn().finally(() => setAsking(false)); }} /> : null}
       {status.kind === "denied" ? <ListActionRow label="Open phone settings" onPress={() => { void Linking.openSettings(); }} /> : null}
       {status.kind === "on" && status.previews !== undefined ? (
