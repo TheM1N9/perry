@@ -46,7 +46,7 @@ export function useSettleChat(key: string) {
   const [undo, setUndo] = useState<Undo | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const show = (next: typeof undo, ms = 6000) => {
+  const show = (next: typeof undo, ms = 5000) => {
     clearTimeout(timer.current);
     setUndo(next);
     if (next) timer.current = setTimeout(() => setUndo(null), ms);

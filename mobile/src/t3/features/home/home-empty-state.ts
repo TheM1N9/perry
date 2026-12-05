@@ -1,6 +1,7 @@
 // From T3 Code's apps/mobile/src/features/home/home-empty-state.ts, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 // Perry's edits: Perry's states and words in place of T3's environments and projects: loading or searching, Perry
-// out of reach with nothing kept on the phone (never a spinner then), nothing found, all settled, and no chats yet.
+// out of reach with nothing kept on the phone (never a spinner then), nothing found, all settled, and no chats yet,
+// which names the button that starts one (the pencil in the header, or Android's New chat button).
 export interface HomeEmptyState {
   readonly title: string;
   readonly detail: string;
@@ -14,10 +15,12 @@ export function deriveHomeEmptyState(input: {
   readonly loading: boolean;
   readonly search: string;
   readonly settledCount: number;
+  /** What the button that starts a chat is called on this phone. */
+  readonly newChatButton: string;
 }): HomeEmptyState {
   if (input.offline) {
     return {
-      title: "Perry isn't reachable",
+      title: "Can't reach Perry",
       detail: "Your chats show here once Perry is back.",
       loading: false,
     };
@@ -40,14 +43,14 @@ export function deriveHomeEmptyState(input: {
   if (input.settledCount > 0) {
     return {
       title: "All settled",
-      detail: "Start a new chat, or bring one back from Settled below.",
+      detail: `Tap ${input.newChatButton} to ask Perry something, or bring a chat back from Settled below.`,
       loading: false,
     };
   }
 
   return {
     title: "No chats yet",
-    detail: "Start a new chat. Your chats with Perry on any device show up here.",
+    detail: `Tap ${input.newChatButton} to ask Perry something.`,
     loading: false,
   };
 }

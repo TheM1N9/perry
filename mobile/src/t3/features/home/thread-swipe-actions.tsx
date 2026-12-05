@@ -4,7 +4,8 @@
 // vertical pans are not refused natively (the scroll gate still closes rows while the list scrolls); there is no
 // app-wide list-scrolling flag; the words are plain strings (lib/gt); and on the web, where a drag ends in a click,
 // the click that ends a swipe is swallowed so it doesn't open the chat. Delete is optional: Perry's rows pass no
-// secondary action, so a full swipe is always the primary one.
+// secondary action, so a full swipe is always the primary one. The haptic as the full swipe arms is light, as
+// Perry's motion table has it, in place of T3's medium.
 import { useGT } from "../../lib/gt";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -478,7 +479,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     (armed: boolean) => {
       armedRef.current = armed;
       if (mountedRef.current && contentRef.current === content && armed) {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       }
     },
     [content],

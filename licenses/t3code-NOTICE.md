@@ -65,14 +65,16 @@ edits on its second line: `features/home/HomeScreen.tsx` (the list, its swipe co
 Android button's scroll, with Perry's rows, header, footer and empty state in place of T3's threads,
 shelves, projects, environments, filters and launch splash, and without the row activation and the
 trackpad gesture on the web), `features/threads/thread-list-v2-items.tsx` (the row, its status, the
-section divider as the Settled link, with plain props, Perry's states and words, a spinner for a chat
-that is working, a semibold title for an unseen reply, a chat's kind on the line under the title, no
+section divider as the Settled link, with plain props, Perry's states and words in T3's order (Approval,
+Question, Working, Failed, Not sent, New reply), what an approval wants on the line under the title, a
+spinner for a chat that is working, a semibold title for an unseen reply, a chat's kind on the line under the title, no
 long-press menu, snooze, pin or archive, and the swipe's action on the row for VoiceOver and TalkBack),
 `features/home/thread-swipe-actions.tsx` (a full swipe read when the stock gesture handler's swipeable
 opens on release, in place of T3's patched release hook and native vertical-pan refusal; no app-wide
-scrolling flag; the click that ends a swipe swallowed on the web), `features/home/ThreadUndoNotice.tsx`
+scrolling flag; the click that ends a swipe swallowed on the web; a light haptic as a full swipe arms), `features/home/ThreadUndoNotice.tsx`
 (Perry's settle state and words in T3's toast, with refusals and a chat brought back, and no machine load
-pill), `features/home/home-empty-state.ts` (Perry's states and words, offline never a spinner),
+pill), `features/home/home-empty-state.ts` (Perry's states and words, offline never a spinner, no chats naming the
+button that starts one),
 `features/home/AndroidHomeFab.tsx`, `.android.tsx` and `.shared.tsx` (T3's extended floating button with
 the caller's label, collapsing on scroll as T3's `ScrollComposeButton` does, under the system's tab bar),
 `features/threads/thread-search-match.tsx` (Perry's snippet with the searched words lit up, case aside,

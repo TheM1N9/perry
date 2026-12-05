@@ -107,14 +107,21 @@ and why, and everything else works, Needs you included. Android builds ignore it
 ## Chats
 
 The Chats tab lists chats as T3 Code's home list does: a chat's title, the time of
-its last message, and where it stands in words (Working and for how long, Needs you,
-Failed or Not sent, Done for a reply not yet seen), a guest or group chat marked read
-only. Search looks through titles and messages. Swiping a chat left past the middle
-settles it, with Undo in the notice at the foot; a shorter swipe shows the Settle
-button. Settled chats wait under Settled at the end of the list, each a swipe from
-coming back. New chat is in the header on iPhone and the floating button on Android.
-Without Perry, the list as last seen shows, read only; with nothing kept, the tab
-says Perry isn't reachable.
+its last message, and where it stands in words, status first in T3's order: Approval
+(with what Perry wants, "Perry wants to run a command"), Question, Working and for how
+long, Failed, Not sent, and New reply for a reply not yet seen; a guest or group chat
+is marked read only. A banner on top, "Needs you · 2 things are waiting", opens Needs
+you while approvals or questions wait. When something is wrong, Perry's status takes
+the title's place after 0.8 s ("Reconnecting…", "Can't reach Perry", "Perry is
+paused"); loading lines and spinners wait 0.4 s and then stay at least 0.4 s
+(`src/ui/steady.ts`). Search looks through titles and messages. Swiping a chat left
+past the middle settles it, with a light haptic as it arms and Undo in the notice at
+the foot for 5 s; a shorter swipe shows the Settle button. Settled chats wait under
+Settled, a shelf with its count at the end of the list, each a swipe from coming
+back. New chat is the pencil in the header on iPhone and the floating button on
+Android. A cold start paints the list as last seen at once, with a thin line under
+the header while Perry's comes (`src/ui/progress-line.tsx`); without Perry that list
+stays, read only, and says it can't reach Perry; with nothing kept, the tab says so.
 
 ## Dashboard and Settings
 
@@ -155,7 +162,7 @@ pnpm --dir mobile export    # bundles for iOS and Android
 | `src/perry/` | `usePerry()`, pairing, finding the server's address, the connection, where the key is kept |
 | `src/dashboard/` | The dashboard's web view, its links and downloads |
 | `src/settings/` | Pause and the notification switches |
-| `src/chats/` | The Chats tab's parts: list pages and search (`pages.ts`), the list kept for offline (`cache.ts`), the outbox that sends each message once, uploads, voice notes, settling and its Undo (`settle.tsx`), states in words (`status.tsx`), and the chat screen's message list (`feed.tsx`, on Legend List: `feed-list.tsx` on the phone, `feed-list.web.tsx` in a browser), run folds (`work.tsx`) and composer |
+| `src/chats/` | The Chats tab's parts: list pages and search (`pages.ts`), the list as last seen, painted at once and kept for offline (`cache.ts`), the outbox that sends each message once, uploads, voice notes, settling and its Undo (`settle.tsx`), states in words with what waits on the owner (`status.tsx`), and the chat screen's message list (`feed.tsx`, on Legend List: `feed-list.tsx` on the phone, `feed-list.web.tsx` in a browser), run folds (`work.tsx`) and composer |
 | `src/t3/features/home/` | The Chats list, T3 Code's home list: the list (`HomeScreen.tsx`, on Legend List), swipe to settle (`thread-swipe-actions.tsx`), the Undo notice, the empty states and Android's New chat button; its rows are `src/t3/features/threads/thread-list-v2-items.tsx` |
 | `src/needs-you/` | Approvals, questions and to-dos |
 | `src/push/` | Registering for push, taps and notification buttons |

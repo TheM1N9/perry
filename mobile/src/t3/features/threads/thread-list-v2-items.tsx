@@ -3,9 +3,10 @@
 // run status at the top right, the kept line under it, the divider, the receding working row, the status icons and
 // tones, the section divider and the swipe to settle. Perry's edits: the row takes plain props (a chat's title,
 // time, state in words, label and search snippet) in place of T3's thread shell, project, provider, branch and pull
-// request; the statuses are Perry's (working with a spinner and how long, needs you, failed or not sent, done); an
-// unseen reply's title is semibold; a chat's kind (a guest, a project, a job) takes the kept line; there is no
-// long-press menu, snooze, pin or archive; and VoiceOver and TalkBack get the swipe's action on the row itself.
+// request; the statuses are Perry's, in T3's order (approval, question, working with a spinner and how long, failed
+// or not sent, new reply); an unseen reply's title is semibold; the kept line says what an approval wants, or else
+// a chat's kind (a guest, a project, a job); there is no long-press menu, snooze, pin or archive; and VoiceOver and
+// TalkBack get the swipe's action on the row itself.
 import { memo, useCallback, useMemo, useState, type ComponentProps } from "react";
 import { Platform, Pressable, useWindowDimensions, View, type TextLayoutEvent } from "react-native";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -27,7 +28,7 @@ import {
 import { shouldRecedeThreadRow } from "./thread-row-emphasis";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
 
-export type ThreadRowStatusKind = "working" | "needs-you" | "failed" | "done";
+export type ThreadRowStatusKind = "approval" | "question" | "working" | "failed" | "done";
 
 interface StatusLabel {
   readonly icon: AppSymbolName;
@@ -35,16 +36,21 @@ interface StatusLabel {
   readonly iconTintClassName: string;
 }
 const STATUS_LABEL_BY_STATUS: Record<ThreadRowStatusKind, StatusLabel> = {
+  approval: {
+    icon: "exclamationmark.shield",
+    className: "text-warning-foreground",
+    iconTintClassName: "accent-warning-foreground",
+  },
+  // T3's input status.
+  question: {
+    icon: "questionmark.bubble",
+    className: "text-adaptive-indigo-600-300",
+    iconTintClassName: "accent-adaptive-indigo-600-300",
+  },
   working: {
     icon: "circle.dashed",
     className: "text-adaptive-sky-600-400",
     iconTintClassName: "accent-adaptive-sky-600-400",
-  },
-  // T3's approval status.
-  "needs-you": {
-    icon: "exclamationmark.shield",
-    className: "text-warning-foreground",
-    iconTintClassName: "accent-warning-foreground",
   },
   failed: {
     icon: "exclamationmark.circle",
@@ -63,7 +69,7 @@ const TABULAR_DURATION_STYLE = {
   fontVariant: ["tabular-nums"],
 } as const;
 
-/** A row's status: what it is, in the words the row shows ("Working · 4m", "Needs you"). */
+/** A row's status: what it is, in the words the row shows ("Approval", "Working · 4m"). */
 export type ThreadRowStatusValue = { readonly kind: ThreadRowStatusKind; readonly word: string };
 
 /**

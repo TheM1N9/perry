@@ -15,6 +15,7 @@ import { withThreadDismissal } from "~/t3/features/home/thread-dismissal";
 import { ThreadUndoNotice } from "~/t3/features/home/ThreadUndoNotice";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { ConnectionBanner } from "~/ui";
+import { useSteady } from "~/ui/steady";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -30,6 +31,9 @@ export default function Settled() {
   const { chats, loadingFirst, loadingMore, error, loadMore } = useChatPages(key, "", true);
   const { unsettle, undo, dismiss } = useSettleChat(key);
   const offline = connection.status !== "online" && connection.status !== "connecting";
+  // Spinners wait a moment and then stay a moment, so a quick answer never flashes one.
+  const loadingShown = useSteady(loadingFirst && !offline);
+  const loadingMoreShown = useSteady(loadingMore);
   const sorted = [...chats].sort((a, b) => (b.settledAt ?? 0) - (a.settledAt ?? 0));
   const unsettleRow = (chat: ChatListItem) => void withThreadDismissal(chat.id, () => unsettle(chat), (ok) => ok);
   const rows = sorted.map((chat): HomeListRow => {
@@ -61,11 +65,11 @@ export default function Settled() {
     </View>
   );
   // Never a spinner without a connection.
-  const empty = error ? null : (
+  const empty = error || (loadingFirst && !offline && !loadingShown) ? null : (
     <View className="flex-1 items-center justify-center px-8 py-8">
       <View className="w-full max-w-[430px]">
-        {offline ? <EmptyState variant="plain" title="Perry isn't reachable" detail="Your settled chats show here once Perry is back." />
-          : loadingFirst ? (
+        {offline ? <EmptyState variant="plain" title="Can't reach Perry" detail="Your settled chats show here once Perry is back." />
+          : loadingShown ? (
             <>
               <EmptyState variant="plain" title="Loading settled chats" detail="Getting them from Perry." />
               <View className="mt-4 items-center" accessible accessibilityRole="progressbar" accessibilityLabel="Loading settled chats"><AppActivityIndicator colorClassName="accent-icon-muted" /></View>
@@ -78,7 +82,7 @@ export default function Settled() {
     <>
       <Stack.Screen options={{ title: "Settled", headerBackTitle: "Chats", headerStyle: { backgroundColor: theme["--color-screen"] } }} />
       <HomeScreen rows={rows} header={header} empty={empty} onEndReached={loadMore}
-        footer={loadingMore ? <View className="items-center py-4"><AppActivityIndicator colorClassName="accent-icon-muted" accessibilityLabel="Loading more chats" /></View> : null}>
+        footer={loadingMoreShown ? <View className="items-center py-4"><AppActivityIndicator colorClassName="accent-icon-muted" accessibilityLabel="Loading more chats" /></View> : null}>
         <ThreadUndoNotice notice={undo} onDismiss={dismiss} />
       </HomeScreen>
     </>
