@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { ACCESSES } from "../../convex/lib/commands";
 import type { LoginFlow, PerryTools } from "../engine";
 import { engineBin, engineDir } from "../home";
+import { onPath } from "../versions";
 import type { AcpLaunch } from "./acp";
 import { CliAcpEngine, type Account, type Cli } from "./cli-acp";
 import { commandOf } from "./process";
@@ -85,6 +86,12 @@ export class PiEngine extends CliAcpEngine {
   }
 
   private get dir() { return engineDir("pi"); }
+
+  /** Pi counts as there only with pi-acp beside it: without it no chat can start, and Install brings both. */
+  protected async find() {
+    const found = await super.find();
+    return found && (process.env.PERRY_PI_ACP_COMMAND || onPath(this.adapter().command)) ? found : null;
+  }
 
   /** pi-acp: the override, else the one Perry installed beside Pi, else on PATH. */
   private adapter(): Cli {

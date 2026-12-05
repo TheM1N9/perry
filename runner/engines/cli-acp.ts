@@ -76,12 +76,13 @@ export async function cliSignIn(cli: Cli, args: string[], options: { env?: Recor
   let printed = "";
   let status: number | null | undefined;
   let pressed = false;
-  const exited = new Promise<number | null>((done) => { terminal.onExit(({ exitCode }) => { status = exitCode; done(exitCode); }); });
+  // All it prints is kept until it exits, so a failure after the link says the CLI's own last words.
+  const keep = terminal.onData((chunk) => { printed = (printed + chunk).slice(-20_000); });
+  const exited = new Promise<number | null>((done) => { terminal.onExit(({ exitCode }) => { keep.dispose(); status = exitCode; done(exitCode); }); });
   const shown = await new Promise<{ url?: string; code?: string } | null>((done) => {
     let settle: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => finish(), 30_000);
-    const reading = terminal.onData((chunk) => {
-      printed = (printed + chunk).slice(-20_000);
+    const reading = terminal.onData(() => {
       const text = strip(printed);
       // "Press Enter to open the browser": it is opened here, as asked.
       if (!pressed && /press (enter|return)/i.test(text)) { pressed = true; terminal.write("\r"); }
@@ -156,7 +157,7 @@ export abstract class CliAcpEngine extends AcpEngine {
       const ran = await runCli(cli, ["--version"], 15_000, { ...process.env, ...this.spec.env }).catch(() => null);
       if (ran?.code !== 0) continue;
       const output = strip(`${ran.stdout}\n${ran.stderr}`);
-      const version = this.spec.version?.(output) ?? versionIn(output);
+      const version = this.spec.version ? this.spec.version(output) : versionIn(output);
       if (!version) continue;
       this.cli = cli;
       return { cli, version };
@@ -238,7 +239,8 @@ export abstract class CliAcpEngine extends AcpEngine {
     const said = this.asked.account;
     if (said) return said;
     const key = this.key();
-    if (key) return { signedIn: true, label: key };
+    // A key the agent turned away (GH_TOKEN set for something else) is not a sign-in.
+    if (key && this.seen() !== false) return { signedIn: true, label: key };
     return { signedIn: this.seen() === true };
   }
 

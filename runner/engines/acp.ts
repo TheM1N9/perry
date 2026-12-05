@@ -679,7 +679,8 @@ ${line}`.slice(-4000); this.onText(line); });
       if (mode) await this.setOption(conn, session, modeOption, mode, this.firstModeWrite(session));
     } else if (session.modes?.availableModes.length) {
       const mode = wanted.find((id) => session.modes!.availableModes.some((item) => item.id === id));
-      if (mode && (mode !== session.modes.currentModeId || this.firstModeWrite(session))) {
+      const forced = mode ? this.firstModeWrite(session) : false;
+      if (mode && (mode !== session.modes.currentModeId || forced)) {
         await within(conn.agent.request("session/set_mode", { sessionId: session.id, modeId: mode }), 30_000, `${this.label}'s session/set_mode`);
         session.modes = { ...session.modes, currentModeId: mode };
       }

@@ -105,8 +105,10 @@ process.stdout.write(JSON.stringify(/^\\s*select/i.test(process.argv[2]) ? state
   type Chat = { isRunning: boolean; streaming?: string; lastError?: string; engine: string; model?: string; title: string };
   // The streaming text is its own query (turnStreams.getChatStream), not part of getChat.
   const getChat = async (id: string): Promise<Chat> => {
-    const chat = await call<Chat>("dashboard:getChat", { key: KEY, id });
-    const streaming = chat?.isRunning ? await call<string | null>("turnStreams:getChatStream", { key: KEY, id }) : null;
+    const chat = await call<Chat | null>("dashboard:getChat", { key: KEY, id });
+    // A chat that isn't there fails the wait for it, never reads as idle.
+    if (!chat) throw new Error(`no chat ${id}`);
+    const streaming = chat.isRunning ? await call<string | null>("turnStreams:getChatStream", { key: KEY, id }) : null;
     return { ...chat, ...(streaming ? { streaming } : {}) };
   };
   const messagesOf = async (id: string) => (await call<{ page: Array<{ role: string; text: string; createdAt: number }> }>("dashboard:getChatMessages", { key: KEY, id, paginationOpts: { numItems: 50, cursor: null } }))

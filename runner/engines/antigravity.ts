@@ -32,8 +32,8 @@ import { AcpEngine, modelsOr, type AcpLaunch } from "./acp";
  *     on Windows).
  *   - Its home (GEMINI_HOME) is Perry's own too, so its sessions and settings
  *     are apart from the owner's Gemini CLI and the agy CLI.
- *   - Modes are a session config option: default (asks) and yolo, which only
- *     a Full access chat gets. It resumes with session/resume, back on its
+ *   - Modes are a session config option: default (asks), auto_edit (edits go
+ *     ahead, an Auto access chat), and yolo, which only a Full access chat gets. It resumes with session/resume, back on its
  *     default model, which is set again. Replies can hang and cancel may do
  *     nothing: the idle watchdog ends it and the session resumes. A reply can
  *     also end (end_turn) before any of it is sent, and arrive after: such a

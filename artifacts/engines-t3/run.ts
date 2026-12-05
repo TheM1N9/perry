@@ -206,15 +206,18 @@ try {
       await call("engines:requestAuth", { key: KEY, runnerId, engine: kind, kind: "login", ...(engine.method ? { method: engine.method } : {}) });
       let shown: Record<string, string> | undefined;
       let last: View | undefined;
+      let failed: string | undefined;
       await until(async () => {
         const view = last = await engineOf(kind);
         shown ??= view?.request?.interaction;
-        if (view?.request?.status === "error") throw new Error(`sign-in failed: ${JSON.stringify(view.request)}`);
-        return Boolean(view?.signedIn);
+        // until() takes a throw for "not yet": the failure is kept, and the wait ends.
+        if (view?.request?.status === "error") failed = `sign-in failed: ${JSON.stringify(view.request)}`;
+        return Boolean(view?.signedIn || failed);
       }, `${kind} signed in`, 120).catch((error) => {
         // What it was showing, and what the agent last did, to say why.
         throw new Error(`${error instanceof Error ? error.message : error}: ${JSON.stringify({ last, agent: log().filter((entry) => entry.profile === kind).slice(-8) }).slice(0, 1200)}`);
       });
+      if (failed) throw new Error(failed);
       return shown?.type === engine.shows && { shown, methods, account: (await engineOf(kind))?.auth };
     });
     await step(`${kind}: its models and thinking levels for the picker`, async () => {

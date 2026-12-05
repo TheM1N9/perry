@@ -1,5 +1,5 @@
 {
-  "ranAt": "2026-12-05T07:37:24.981Z",
+  "ranAt": "2026-12-05T08:01:12.300Z",
   "engines": [
     "fx",
     "kiro",
@@ -257,7 +257,7 @@
       ]
     },
     "kiro: a turn on the model picked, streamed": {
-      "streamedSnapshots": 11,
+      "streamedSnapshots": 10,
       "model": "kiro-fake-sonnet"
     },
     "kiro: Perry's tools reach it": {
@@ -497,7 +497,7 @@
       "asked": "execute"
     },
     "droid: a reply stopped": {
-      "reply": "step 1. step 2. step 3. step 4."
+      "reply": "step 1. step 2. step 3. step 4. step 5."
     },
     "droid: a message sent mid-reply reaches it": {
       "how": "answered next"
@@ -541,7 +541,7 @@
       ]
     },
     "kimi: a turn on the model picked, streamed": {
-      "streamedSnapshots": 11,
+      "streamedSnapshots": 10,
       "model": "kimi-fake-k3-turbo"
     },
     "kimi: Perry's tools reach it": {
@@ -591,7 +591,7 @@
       ]
     },
     "devin: a turn on the model picked, streamed": {
-      "streamedSnapshots": 10,
+      "streamedSnapshots": 11,
       "model": "devin-fake-2",
       "mode": "accept-edits"
     },
@@ -651,7 +651,7 @@
       ]
     },
     "gemini: a turn on the model picked, streamed": {
-      "streamedSnapshots": 13,
+      "streamedSnapshots": 12,
       "model": "gemini-cli-fake-flash",
       "mode": "default"
     },
@@ -703,7 +703,7 @@
       ]
     },
     "cursor: a turn on the model picked, streamed": {
-      "streamedSnapshots": 13,
+      "streamedSnapshots": 12,
       "model": "cursor-fake-sonnet",
       "mode": "agent"
     },
@@ -773,32 +773,32 @@
     "runnerLog": [
       "\u001b[2m    approve or decline it in the dashboard or on Telegram\u001b[0m",
       "\u001b[2m  approved in the dashboard or on Telegram.\u001b[0m",
-      "\u001b[2m  saved turn kvfmdas2sr8pcb1ftbxe0yep8x\u001b[0m",
+      "\u001b[2m  saved turn 12p8y9tc90xqdecqqdbdg4djxy\u001b[0m",
       "\u001b[33m  stopping the Gemini CLI turn, as asked\u001b[0m",
-      "\u001b[2m  saved turn y471hyaz1v37473y5j2z87b5wy\u001b[0m",
-      "\u001b[2m  saved turn he3kfr87qe49hfxzk37pnxm6zs\u001b[0m",
-      "\u001b[2m  saved turn ryjrbpsasd31qg0msb2hv0ha5x\u001b[0m",
+      "\u001b[2m  saved turn 20ags3n7h5xh26bv0whaey1rgx\u001b[0m",
+      "\u001b[2m  saved turn 7772a04jq7tdpaga00mk09casb\u001b[0m",
+      "\u001b[2m  saved turn j4jd75w2fqyxgksvhnv9f18j6y\u001b[0m",
       "\u001b[2m  installing Cursor: \"/home/owner/.bun/bin/bun\" \"/home/owner/.t3/worktrees/perry/t3-4ac92f57-35cd8792e131fde3/runner/engine-download.ts\" cursor cursor\u001b[0m",
       "\u001b[32m  installed Cursor 2026.09.18\u001b[0m",
-      "\u001b[2m  saved turn 3c7ctr37be9rdxmr29dc3x79kf\u001b[0m",
-      "\u001b[2m  saved turn x17v0eyywfk45ygx4836x8sn1p\u001b[0m",
+      "\u001b[2m  saved turn emq2tczhp8zzwv2jcsh74wb7j3\u001b[0m",
+      "\u001b[2m  saved turn f56m0gmy0j43t3ztcd15a40drv\u001b[0m",
       "\u001b[1m  Assistant wants to run:\u001b[0m",
       "    \u001b[36mecho approved-cursor\u001b[0m",
-      "\u001b[2m    in /tmp/perry-engines-t3-FoF83K/workspace\u001b[0m",
+      "\u001b[2m    in /tmp/perry-engines-t3-imh7x3/workspace\u001b[0m",
       "\u001b[2m    The owner asked for it\u001b[0m",
       "\u001b[2m    approve or decline it in the dashboard or on Telegram\u001b[0m",
       "\u001b[2m  approved in the dashboard or on Telegram.\u001b[0m",
-      "\u001b[2m  saved turn 3rf9z8p42x6k0ps1tee6tfrvx1\u001b[0m",
+      "\u001b[2m  saved turn 95t090qajnx28tnd23c5192sca\u001b[0m",
       "\u001b[33m  stopping the Cursor turn, as asked\u001b[0m",
-      "\u001b[2m  saved turn jdt4kpr6w7593fk3r12bp6q4bk\u001b[0m",
-      "\u001b[2m  saved turn f42xdmcrzxr7v49sa395w62wvc\u001b[0m",
-      "\u001b[2m  saved turn anjh16t0f6qph56rg97sw5vjj8\u001b[0m",
+      "\u001b[2m  saved turn teg2f51p1t2a7brmmcv9dytdta\u001b[0m",
+      "\u001b[2m  saved turn b4e4amh15p78my23qsd2k7r0cs\u001b[0m",
+      "\u001b[2m  saved turn v9vy42e88apkvqy106absv45m4\u001b[0m",
       "\u001b[2m",
       "  runner stopped. Assistant has no hands here now.",
       "\u001b[0m",
       "\u001b[1mAssistant runner\u001b[0m",
       "\u001b[2m  machine    THIS-PC (linux)\u001b[0m",
-      "\u001b[2m  directory  /tmp/perry-engines-t3-FoF83K/workspace\u001b[0m",
+      "\u001b[2m  directory  /tmp/perry-engines-t3-imh7x3/workspace\u001b[0m",
       "\u001b[2m  access     set per chat: Ask, Auto or Full access, from the chat or Settings\u001b[0m",
       "\u001b[2m  connection outbound only, nothing is listening here\u001b[0m",
       "\u001b[2m",
@@ -806,18 +806,18 @@
       "\u001b[0m",
       "\u001b[32m  connected.",
       "\u001b[0m",
-      "\u001b[2m  saved turn bcm2522qr2qmhtdnpp21f10pwt\u001b[0m",
+      "\u001b[2m  saved turn s5s01dkjad1fqgcyny8aedtxa6\u001b[0m",
       "\u001b[33m  Kiro could not resume this chat's session (Kiro cannot resume a session.); starting a new one.\u001b[0m",
-      "\u001b[2m  saved turn f3f26hk78a23n98c81hj7ykgbb\u001b[0m",
-      "\u001b[2m  saved turn jnnxfnv2gczr8c12p279cftrdx\u001b[0m",
-      "\u001b[2m  saved turn cqnwe212edgqfpz58zsrceencm\u001b[0m",
-      "\u001b[2m  saved turn 89wwrfqyrzjexqcys4a5p5fr66\u001b[0m",
-      "\u001b[2m  saved turn ghhc5qk9a0dnzpvsf7txbq7v2v\u001b[0m",
-      "\u001b[2m  saved turn znszrwbphg76gthpa3k66spf17\u001b[0m",
-      "\u001b[2m  saved turn vfwpwmqk6k2gvyh3046zj6ej73\u001b[0m",
-      "\u001b[2m  saved turn s91zcz6465rnvrsxngwdxdz165\u001b[0m",
-      "\u001b[2m  saved turn qh9yccvd8rx3qd5xbhsb6fz0k8\u001b[0m",
-      "\u001b[2m  saved turn b20bzykd00rszspk7qnv36xkg4\u001b[0m",
+      "\u001b[2m  saved turn yqad4wkxd9zzhr2d67ynq6034s\u001b[0m",
+      "\u001b[2m  saved turn zyyrb7hp5037e6p92nhprs68cd\u001b[0m",
+      "\u001b[2m  saved turn se0geq9ehptewemxmxw97ec4wp\u001b[0m",
+      "\u001b[2m  saved turn 2pzcqvfv7nmn0man1hcnez7ee7\u001b[0m",
+      "\u001b[2m  saved turn 4f6eyaa32ytydyra620r4jspc2\u001b[0m",
+      "\u001b[2m  saved turn 02serdj58k5cer7wdcf9shph56\u001b[0m",
+      "\u001b[2m  saved turn 5f3jkwvz5y95360nrjczww8stm\u001b[0m",
+      "\u001b[2m  saved turn jz0869zbdcxpwtppnj7x03yvds\u001b[0m",
+      "\u001b[2m  saved turn j0yg8wdw7n13vwj0e53mg9e7rk\u001b[0m",
+      "\u001b[2m  saved turn qms5p33w2w21em4ftxhnyzjhh3\u001b[0m",
       "\u001b[2m",
       "  runner stopped. Assistant has no hands here now.",
       "\u001b[0m"

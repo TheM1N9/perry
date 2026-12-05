@@ -26,8 +26,9 @@ import { ArgumentError } from "../server/validate";
  * one comes with an update to Perry itself.
  *
  * An engine that isn't on a computer at all is installed the same way
- * (install, below): a row marked `install`, which the runner fills from npm
- * into Perry's own folder for it.
+ * (install, below): a row marked `install`, which the runner fills from the
+ * CLI's source (npm, the ACP registry or its maker's installer script) into
+ * Perry's own folder for it.
  */
 
 type EngineUpdateStatus = Infer<typeof vEngineUpdateStatus>;
@@ -70,7 +71,8 @@ export const request = mutation({
 
 /**
  * Install an engine's CLI on a computer where it isn't, from Settings or the dashboard's first page: its runner
- * puts the npm package in a folder of Perry's own (runner/versions.ts, installPlan), as T3 Code manages its Codex,
+ * puts the CLI from its source (npm, the ACP registry or its maker's installer) in a folder of Perry's own
+ * (runner/versions.ts, installPlan), as T3 Code manages its Codex,
  * so nobody opens a terminal and nothing needs admin rights. Settings shows how it goes, as for an update.
  */
 export const install = mutation({

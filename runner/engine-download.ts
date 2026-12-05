@@ -60,11 +60,15 @@ try {
   if (!got.ok || !got.body) fail(`The download failed (${got.status}).`);
   const hash = createHash("sha256");
   const out = createWriteStream(file);
+  // A write that fails (a full disk) ends the download through the catch below.
+  let broken: Error | undefined;
+  out.on("error", (error) => { broken = error; out.emit("drain"); });
   let bytes = 0, shown = 0;
   for await (const chunk of got.body as unknown as AsyncIterable<Uint8Array>) {
     hash.update(chunk);
     bytes += chunk.length;
-    if (!out.write(chunk)) await new Promise<void>((done) => out.once("drain", () => done()));
+    if (!out.write(chunk) && !broken) await new Promise<void>((done) => out.once("drain", () => done()));
+    if (broken) fail(`Could not save the download: ${broken.message}`);
     if (bytes - shown > 10 * 1048576) { shown = bytes; console.log(`Downloaded ${MB(bytes)} MB…`); }
   }
   await new Promise<void>((done, failed) => out.end((error?: Error | null) => error ? failed(error) : done()));
@@ -78,7 +82,7 @@ try {
   const command = cmd.replace(/\\/g, "/").replace(/^\.\//, "");
   const program = resolve(partial, ...command.split("/"));
   if (!program.startsWith(resolve(partial) + sep)) fail(`${id}'s command is outside its download.`);
-  if (/\.(tar\.gz|tgz|tar\.xz|tar\.bz2|tar)$/.test(path)) {
+  if (/\.(tar\.gz|tgz|tar\.xz|tar\.bz2|tbz2|tar)$/.test(path)) {
     const ran = spawnSync(TAR, ["-xf", file, "-C", partial], { stdio: "pipe", windowsHide: true });
     if (ran.status !== 0) fail(`Could not unpack ${id}: ${String(ran.stderr ?? ran.error ?? "").trim().slice(0, 300)}`);
   } else if (path.endsWith(".zip")) {
