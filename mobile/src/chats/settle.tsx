@@ -76,8 +76,10 @@ export function useSettleChat(key: string) {
   };
   const unsettle = async (chat: { id: string; title: string }, asUndo = false): Promise<boolean> => {
     // An Undo of a settle Perry refused, or of a chat that was already settled, has nothing to undo; the notice says so.
+    // Numbered before the wait: a settle that starts meanwhile is newer, and keeps its notice.
+    const before = latest.current;
     if (asUndo && !(await pending.current)) return true;
-    const op = ++latest.current;
+    const op = latest.current === before ? ++latest.current : -1;
     try {
       await unsettleChat({ key, id: chat.id, ...(asUndo ? { undo: true } : {}) });
       if (op === latest.current) show(asUndo ? null : { id: chat.id, title: chat.title, settled: false }, 3000);
