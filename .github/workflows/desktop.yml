@@ -89,19 +89,38 @@ jobs:
       group: desktop-nightly
       cancel-in-progress: false
     steps:
-      - uses: actions/download-artifact@v4
+      # Pinned to a commit: this job can write to the repository.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: out
           pattern: perry-desktop-*
           merge-multiple: true
-      - name: Replace the nightly pre-release
+      # Version-free names (Perry-mac-arm64.dmg), so a link to releases/download/nightly/<file> survives a version bump.
+      - name: Name the installers without their version
+        run: |
+          set -euo pipefail
+          for file in out/Perry-*; do mv "$file" "out/$(basename "$file" | sed -E 's/^Perry-[0-9][^-]*-/Perry-/')"; done
+          ls -la out
+      # Updated in place, never deleted first: if a step fails, the last nightly stays up.
+      - name: Update the nightly pre-release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          NOTES: >-
+            The Perry desktop app, built from main. Not signed yet. Mac (macOS 13 or later): use the arm64 dmg on
+            Apple Silicon and x64 on an Intel Mac; the first time it's blocked, open System Settings › Privacy &
+            Security and choose Open Anyway. Windows: choose More info › Run anyway.
         run: |
           set -euo pipefail
-          ls -la out
-          gh release delete nightly --cleanup-tag --yes || true
-          gh release create nightly out/* --prerelease --target "$GITHUB_SHA" \
-            --title "Nightly (${GITHUB_SHA::7})" \
-            --notes "The Perry desktop app, built from main at ${GITHUB_SHA::7}. Not signed yet: on a Mac, right-click Perry and choose Open the first time (macOS 13 or later). Use the arm64 dmg on Apple Silicon and x64 on an Intel Mac."
+          title="Nightly (${GITHUB_SHA::7})"
+          if gh release view nightly >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release upload nightly out/* --clobber
+            keep=$(cd out && ls)
+            gh release view nightly --json assets --jq '.assets[].name' | while read -r name; do
+              grep -qxF "$name" <<<"$keep" || gh release delete-asset nightly "$name" --yes
+            done
+            gh release edit nightly --prerelease --title "$title" --notes "$NOTES"
+          else
+            gh release create nightly out/* --prerelease --target "$GITHUB_SHA" --title "$title" --notes "$NOTES"
+          fi
