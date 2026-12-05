@@ -724,6 +724,8 @@ async function serve() {
   const needAuth = () => {
     if (CLI_SIGN_IN.includes(profile)) { if (!signedIn()) throw new RequestError(-32000, "Authentication required: log in before opening a session"); return; }
     if (profile === "devin") return;
+    // Droid: a paired computer opens every session, as an API key does.
+    if (profile === "droid" && signedIn()) return;
     if (!authenticated) throw new RequestError(-32000, "Authentication required");
   };
   const connection = agent({ name: `fake-${profile}` })

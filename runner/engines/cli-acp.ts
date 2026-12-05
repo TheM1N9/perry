@@ -294,7 +294,11 @@ export abstract class CliAcpEngine extends AcpEngine {
     const flow = await this.signIn(cli, method);
     return {
       ...flow,
-      done: flow.done.then(() => { this.onSignIn(true); }).finally(() => { this.asked = null; this.listed = null; this.kill(); }),
+      done: flow.done.then(async () => {
+        this.onSignIn(true);
+        // A CLI with no model list of its own: one session now, so the picker has its models before the first chat.
+        if (!this.learnedModels().length && !(await this.models(cli).catch(() => [])).length) await this.trySession(HOME).catch(() => null);
+      }).finally(() => { this.asked = null; this.listed = null; this.kill(); }),
     };
   }
 

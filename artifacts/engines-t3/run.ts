@@ -169,9 +169,14 @@ const log = () => app.fakeLog(FAKE_HOME);
 type View = Awaited<ReturnType<typeof app.computers>>[number]["engines"][number] & { installable?: boolean; methods?: Array<{ id: string; label: string }> };
 const engineOf = async (kind: string) => (await app.computers())[0]?.engines.find((engine) => engine.kind === kind) as View | undefined;
 const modelsOf = (kind: string) => (rows("runners")[0]?.engines as Array<{ kind: string; models: Array<{ id: string; efforts?: string[] }> }> | undefined)?.find((engine) => engine.kind === kind)?.models ?? [];
+/** A failed step keeps what its engine's agent and the runner last did, to say why. */
+const why = (name: string) => {
+  const kind = name.split(":")[0];
+  return { agent: log().filter((entry) => entry.profile === kind).slice(-10).map((entry) => JSON.stringify(entry).slice(0, 300)), runner: app.logs.runner.split("\n").filter(Boolean).slice(-12) };
+};
 const step = async (name: string, run: () => Promise<unknown>) => {
-  try { const note = await run(); check(name, note !== false, note); }
-  catch (error) { check(name, false, String(error instanceof Error ? error.stack ?? error.message : error).slice(0, 1500)); }
+  try { const note = await run(); check(name, note !== false, note === false ? why(name) : note); }
+  catch (error) { check(name, false, { error: String(error instanceof Error ? error.stack ?? error.message : error).slice(0, 1500), ...why(name) }); }
 };
 const chats: Partial<Record<Engine["kind"], string>> = {};
 
@@ -200,12 +205,16 @@ try {
       const methods = (await engineOf(kind))?.methods?.map((method) => method.id);
       await call("engines:requestAuth", { key: KEY, runnerId, engine: kind, kind: "login", ...(engine.method ? { method: engine.method } : {}) });
       let shown: Record<string, string> | undefined;
+      let last: View | undefined;
       await until(async () => {
-        const view = await engineOf(kind);
+        const view = last = await engineOf(kind);
         shown ??= view?.request?.interaction;
         if (view?.request?.status === "error") throw new Error(`sign-in failed: ${JSON.stringify(view.request)}`);
         return Boolean(view?.signedIn);
-      }, `${kind} signed in`, 120);
+      }, `${kind} signed in`, 120).catch((error) => {
+        // What it was showing, and what the agent last did, to say why.
+        throw new Error(`${error instanceof Error ? error.message : error}: ${JSON.stringify({ last, agent: log().filter((entry) => entry.profile === kind).slice(-8) }).slice(0, 1200)}`);
+      });
       return shown?.type === engine.shows && { shown, methods, account: (await engineOf(kind))?.auth };
     });
     await step(`${kind}: its models and thinking levels for the picker`, async () => {
