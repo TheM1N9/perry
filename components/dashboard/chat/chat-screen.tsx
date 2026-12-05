@@ -273,7 +273,12 @@ export function ChatScreen() {
   const [uploading, setUploading] = useState<{ index: number; total: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const submitting = useRef<{ id: ChatId | null; scope: string; controller: AbortController } | null>(null);
-  useEffect(() => () => submitting.current?.controller.abort(), []);
+  /** The chat page has gone (another page of the dashboard opened): a send it stops is kept, not taken back. */
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => { left.current = true; submitting.current?.controller.abort(); };
+  }, []);
   const [editing, setEditing] = useState<ChatMessage | null>(null);
   useEffect(() => setEditing(null), [selectedId]);
   const [queueEdit, setQueueEdit] = useState<QueueEdit | null>(null);
@@ -789,6 +794,13 @@ export function ChatScreen() {
       return true;
     } catch (cause) {
       setUploading(null);
+      if (submission.controller.signal.aborted && left.current) {
+        // Left mid-send: there is no composer to put the words back in, so the message stays in the outbox and goes
+        // again by itself when the chat is next open.
+        Object.assign(job, { error: "Not sent: the page closed before Perry confirmed it.", retryable: true });
+        void saveOutboxJob(job);
+        return false;
+      }
       if (submission.controller.signal.aborted && job.scope === draftScopeNow.current) {
         // Stopped while sending: the words go back in the composer, as they were.
         unsend(requestId);

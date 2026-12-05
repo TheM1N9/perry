@@ -389,7 +389,7 @@ try {
       await shot("state-approval-wait.png");
     } finally {
       const approval = (await call<Array<{ id: string }>>("approvals:pending", { key: KEY }).catch(() => []))[0];
-      if (approval) await call("approvals:resolve", { key: KEY, id: approval.id, approved: false }).catch(() => { /* resolving is cleanup only */ });
+      if (approval) await call("approvals:decide", { key: KEY, id: approval.id, approved: false }).catch(() => { /* resolving is cleanup only */ });
       await call("dashboard:stopChat", { key: KEY, id: chatA }).catch(() => { /* already stopped */ });
       // A chat that does not settle is reported by the steps that use it next; the step's own failure is kept.
       await until(() => idle(chatA), "the approval chat to settle", 60).catch(() => { /* as above */ });
@@ -494,6 +494,7 @@ try {
   if (error !== "perf only") check("completed", false, String(error instanceof Error ? error.stack : error).slice(0, 1500));
 } finally {
   // The runner is stopped first, so nothing still writes inside the world while it is deleted.
-  await app.finish(results);
+  const passed = await app.finish(results);
   rmSync(world, { recursive: true, force: true });
+  process.exitCode = passed ? 0 : 1;
 }

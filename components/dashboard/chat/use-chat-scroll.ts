@@ -158,6 +158,8 @@ export function useChatScroll(scope: string | null, ready = true) {
     following.current = true;
     previousTop.current = 0;
     setAtBottom(true);
+    // Each arrival in a chat puts its place back, also after a visit to the new-chat screen (no scope) in between.
+    restored.current = null;
   }, [scope]);
 
   // Back in a chat left mid-history, the row read last is put back where it was, once the chat is on screen.
