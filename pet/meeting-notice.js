@@ -110,7 +110,9 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
     const bounds = window.getBounds();
     const display = screen.getDisplayMatching(bounds);
     const area = display.workArea;
-    const at = { x: bounds.x + WINDOW_WIDTH / 2 - (area.x + area.width / 2), y: bounds.y - area.y };
+    // From the corner the pill has at home, rounded as placed() rounds it, so a spot comes back to the same pixel.
+    const home = placed(area, null);
+    const at = { x: bounds.x - home.x, y: bounds.y - home.y };
     spot = Math.abs(at.x) <= SNAP_PT && at.y <= SNAP_PT ? null : { x: Math.round(at.x), y: Math.round(at.y) };
     displayId = display.id;
     position();
