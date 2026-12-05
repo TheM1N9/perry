@@ -1,4 +1,4 @@
-# Push to the phone, and Needs you
+# Push to the phone, and the Board
 
 An on-demand check of the apps plan's push edge cases (E40–E48) and what is
 pushed (C10–C11): one fresh production Perry (temporary `PERRY_HOME`, a spare
@@ -68,13 +68,13 @@ reuses an earlier web export.
 11. `E46_expiredNotificationReplaced`: expiry sends "Approval expired" with the
     same collapse id, passive and without buttons; the open app takes the old
     one out of the list; tapping it says it expired.
-12. `E40_refusedBannerNeedsYouStillWorks`: refused, Needs you shows the banner
+12. `E40_refusedBannerBoardStillWorks`: refused, the Board shows the banner
     and "Open phone settings", the token is unregistered, an approval still
     shows there and nothing is pushed; not asked yet, "Turn on notifications"
     registers.
 13. `E43_noPushBuildSaysWhy`: a build with no token to give (as an iPhone app
     built with `PERRY_IOS_PUSH=off`) asks for nothing, keeps no token, and
-    Settings says why and that Needs you still works.
+    Settings says why and that the Board still works.
 14. `C11_pushReplacesTelegramUnlessBoth`: escalating an approval to Telegram
     sends nothing there while push works; with "Telegram and WhatsApp too" on,
     the approval and a to-do go to both.

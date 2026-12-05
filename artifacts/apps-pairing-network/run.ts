@@ -227,8 +227,8 @@ try {
   const scan = async (text: string) => { await p.js(`(() => { const e = document.querySelector('input[aria-label="Pairing code"]'); e.focus(); e.select?.(); return true; })()`); await p.type('input[aria-label="Pairing code"]', text); };
   const paired = () => until(() => p.visible('[aria-label="New chat"]'), "the chat list", 90);
   const tab = async (label: string, path: string) => {
-    if (await p.js(`[...document.querySelectorAll('[role="tab"], a, [role="button"]')].some(e => e.innerText.trim() === ${JSON.stringify(label)} && e.getBoundingClientRect().height > 0)`)) {
-      await p.js(`(() => { const e = [...document.querySelectorAll('[role="tab"], a, [role="button"]')].find(e => e.innerText.trim() === ${JSON.stringify(label)} && e.getBoundingClientRect().height > 0); e.setAttribute("data-e2e", "tab"); return true; })()`);
+    if (await p.js(`[...document.querySelectorAll('[role="tab"], a, [role="button"]')].some(e => e.innerText.trim().split("\\n")[0] === ${JSON.stringify(label)} && e.getBoundingClientRect().height > 0)`)) {
+      await p.js(`(() => { const e = [...document.querySelectorAll('[role="tab"], a, [role="button"]')].find(e => e.innerText.trim().split("\\n")[0] === ${JSON.stringify(label)} && e.getBoundingClientRect().height > 0); e.setAttribute("data-e2e", "tab"); return true; })()`);
       await p.tap('[data-e2e="tab"]');
       await p.js(`document.querySelector('[data-e2e="tab"]')?.removeAttribute("data-e2e")`);
     } else await p.go(path);
@@ -325,7 +325,7 @@ try {
     assert.ok(Math.abs(await p.js(`Date.now()`) as number - Date.now() - 2 * 3600_000) < 60_000, "the phone's clock is not shifted");
     await call("todos:add", { key: KEY, title: "Due soon e2e", dueAt: Date.now() + 30 * 60_000 });
     await call("todos:add", { key: KEY, title: "Late e2e", dueAt: Date.now() - 30 * 60_000 });
-    await tab("Needs you", "/needs-you");
+    await tab("Board", "/board");
     await onScreen("Due soon e2e");
     await onScreen("Late e2e");
     const colors = await p.js(`(() => {
