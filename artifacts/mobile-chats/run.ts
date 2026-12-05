@@ -158,10 +158,15 @@ try {
   check("pairedAsAPhoneWithItsOwnKey", phones.length === 1 && Boolean(stored.deviceId) && stored.key !== KEY, { phones: phones.length, deviceId: Boolean(stored.deviceId) });
 
   // --- Chat list: pages of 30, more on scrolling, search (C7) -----------------------------------------
-  // The web FlatList renders only the rows near the screen, so pages are read at the proxy.
+  // Each row says its chat's title and state to a screen reader, never its test id (the simulator found "chat-row").
+  const firstRowLabel = await js(`document.querySelector('[data-testid="chat-row"]')?.getAttribute("aria-label") ?? null`) as string | null;
+  check("rowAccessibilityLabelIsTheChatsTitle", Boolean(firstRowLabel) && firstRowLabel !== "chat-row" && /^(Seed chat \d\d|Zebra crossing plans|Long chat), /.test(firstRowLabel ?? ""), { firstRowLabel });
+  await shot("1-row-label");
+  // Legend List draws only the rows near the screen and reuses their views, so pages are read at the proxy, and the
+  // list is scrolled by its own scroller.
   check("listFirstPageIs30", listCalls[0]?.cursor === null && listCalls[0]?.numItems === 30, listCalls[0]);
   for (let i = 0; i < 8 && !(await text()).includes("Seed chat 01"); i++) {
-    await js(`(() => { const rows = document.querySelectorAll('[data-testid="chat-row"]'); rows[rows.length - 1].scrollIntoView(); return true; })()`);
+    await js(`(() => { const e = [...document.querySelectorAll('div')].filter(e => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.querySelector('[data-testid="chat-row"]')).pop(); e.scrollTop = e.scrollHeight; return true; })()`);
     await sleep(1500);
   }
   const titles = await js(`[...document.querySelectorAll('[data-testid="chat-row"]')].map(e => e.getAttribute("aria-label").split(",")[0])`) as string[];
@@ -172,7 +177,7 @@ try {
   check("searchFindsByTitle", (await text()).includes("Zebra crossing plans"));
   await type('input[aria-label="Search chats"]', "");
   await js(`(() => { const e = document.querySelector('input[aria-label="Search chats"]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(e, ""); e.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
-  await until(async () => (await count('[data-testid="chat-row"]')) >= 30, "the list back", 20);
+  await until(async () => (await count('[data-testid="chat-row"]')) >= 20, "the list back", 20);
   await shot("1-list");
 
   // --- New chat, a reply streams in live, steer it, stop it ---------------------------------------------
@@ -340,6 +345,16 @@ try {
   await until(async () => (await text()).includes("as last seen"), "the offline list", 60);
   check("offlineColdStartShowsLastList", (await count('[data-testid="chat-row"]')) >= 20);
   await shot("10-offline");
+
+  // --- Cold start without Perry and nothing kept: a plain offline state, never an endless "Loading chats" -------
+  await js(`(() => { localStorage.removeItem("perry.chats"); return true; })()`);
+  await go("/");
+  await until(async () => (await text()).includes("Your chats show here once Perry is back"), "the offline state without a kept list", 60);
+  await sleep(3000);
+  const offlineSpinners = await count('[role="progressbar"]');
+  const offlineText = await text();
+  check("offlineWithoutKeptListShowsNoSpinner", offlineSpinners === 0 && !offlineText.includes("Loading chats") && (await count('[data-testid="chat-row"]')) === 0, { offlineSpinners, text: offlineText.slice(0, 300) });
+  await shot("11-offline-nothing-kept");
   offline = false;
 
   notes.pageErrors = pageErrors.slice(0, 20);
