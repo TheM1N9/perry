@@ -6,6 +6,7 @@ import { Stack } from "expo-router";
 import { useEffect } from "react";
 import { BackendProvider, useConvex } from "@/client/react";
 import { clearCachedChats } from "~/chats/cache";
+import { clearDrafts } from "~/chats/composer";
 import { outboxFor } from "~/chats/outbox";
 import { usePerry } from "~/perry/provider";
 import { PushProvider } from "~/push/push";
@@ -35,9 +36,10 @@ function Outbox() {
   const outbox = outboxFor(server, client);
   // The session swaps its client when the phone moves to another of the server's addresses: messages on their way go on over it.
   useEffect(() => outbox.attach(client), [outbox, client]);
-  // Unpairing ends the session: so do the messages being sent and the chat list kept for offline.
+  // Unpairing ends the session: so do the messages being sent, the drafts and the chat list kept for offline.
   useEffect(() => () => {
     outbox.close();
+    clearDrafts();
     void clearCachedChats();
   }, [outbox]);
   return null;

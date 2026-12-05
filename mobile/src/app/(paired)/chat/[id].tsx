@@ -1,46 +1,51 @@
+/**
+ * One chat, laid out as T3 Code's ThreadDetailScreen: the messages (~/chats/feed.tsx) fill the screen, and the
+ * composer floats over their end, riding the keyboard (KeyboardStickyView); the list keeps room for it and its end
+ * above the keyboard. Scrolled up, a button over the composer brings the newest back, beside "Working for…" while
+ * a reply runs. The screen opens over the tabs, so no tab bar is under the composer.
+ */
+import * as Haptics from "expo-haptics";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-// The header's height as the native stack measured it (status bar included), which expo-router keeps here.
-import { useHeaderHeight } from "expo-router/build/react-navigation/elements/Header/useHeaderHeight";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { AppState, Platform, useColorScheme, View, type LayoutChangeEvent } from "react-native";
+import { useReducedMotion, useSharedValue } from "react-native-reanimated";
 import { useConvex, useMutation, useOptionalQuery, usePaginatedQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import type { ChatMessage } from "@/convex/dashboard";
+import type { Work } from "@/convex/dashboard";
 import { Composer } from "~/chats/composer";
-import { outboxFor, useOutbox, type Outgoing } from "~/chats/outbox";
-import { LiveReply, MessageRow, OutgoingRow, TurnErrorRow, type Server } from "~/chats/rows";
+import { ChatFeed, type Entry, type Server } from "~/chats/feed";
+import { COMPOSER_OVERLAYS, ComposerDock, useScrollToEnd, type FeedListRef } from "~/chats/feed-list";
+import { outboxFor, useOutbox } from "~/chats/outbox";
 import { SettleControl, SettledLine } from "~/chats/settle";
+import { hasFold, took, useSecondClock } from "~/chats/work";
 import { usePerry } from "~/perry/provider";
-import { font, radius, size, space, useColors } from "~/theme";
-import { ConnectionBanner, Empty, Loading, Text } from "~/ui";
+import { useComposerBottomInset } from "~/t3/components/ComposerSurface";
+import { AppText } from "~/t3/components/ui/AppText";
+import { FLOATING_WORKING_CONTROL_COVERAGE, FloatingWorkingControl } from "~/t3/features/threads/floating-working-control";
+import { ReadOnlyComposerBar } from "~/t3/features/threads/ReadOnlyComposerBar";
+import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
+import { ConnectionBanner, Empty, Loading } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
 type ChatId = Id<"conversations">;
-type Entry =
-  | { key: string; message: ChatMessage }
-  | { key: string; outgoing: Outgoing }
-  | { key: string; live: true }
-  | { key: string; failure: { error?: string; errorCode?: string } };
 
 /** The dashboard's page size, so the client keeps the same small first page for a quick return (client/recent-chat.ts). */
 const PAGE = 50;
-/** Scrolled up this far, a button brings the newest back. */
-const JUMP_AFTER = 600;
+/** The feed's last row keeps this gap above the composer (T3's FEED_END_GAP). */
+const FEED_END_GAP = 12;
 
 export default function Thread() {
   const { id: param } = useLocalSearchParams<{ id: string }>();
   const fresh = param === "new";
   const { session, connection } = usePerry();
-  const server: Server = { url: session!.server.url, key: session!.server.key };
+  const server: Server = useMemo(() => ({ url: session!.server.url, key: session!.server.key }), [session]);
   const { key } = server;
   const client = useConvex();
   const router = useRouter();
-  const colors = useColors();
-  const insets = useSafeAreaInsets();
-  const headerHeight = useHeaderHeight();
+  const theme = useUniwindTheme();
+  const colorScheme = useColorScheme() === "dark" ? "dark" : "light";
   const outbox = outboxFor(session!.server, client);
   const outgoing = useOutbox(outbox);
   // A new chat's first message makes it: then this screen becomes that chat.
@@ -80,30 +85,78 @@ export default function Thread() {
 
   const sending = mine.filter((item) => !listed.has(item.requestId));
   const replying = Boolean(chat?.isRunning && !chat.waiting);
-  const summaries = useMemo(() => new Map((runs ?? []).flatMap((run) => run.summary ? [[run.runId as string, run.summary]] : [])), [runs]);
+  const works = useMemo(() => new Map<string, Work>((runs ?? []).map((run) => [run.runId as string, run])), [runs]);
+  const runningSince = runs?.findLast((run) => run.status === "running")?.startedAt;
 
-  // Oldest first, then turned over for the list, which starts at the newest.
+  // A reply that lands while the chat is open gets a light tap (it is not when it ends in an error).
+  const wasReplying = useRef(replying);
+  useEffect(() => {
+    if (wasReplying.current && !replying && !chat?.lastError && Platform.OS !== "web" && AppState.currentState === "active") {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+    }
+    wasReplying.current = replying;
+  }, [replying, chat?.lastError]);
+
+  // Oldest first: each finished run's fold above its first reply; what waits behind the reply, or joins it, after it.
   const entries = useMemo((): Entry[] => {
     const list: Entry[] = [];
     const later: Entry[] = [];
     const lastOfRun = new Map<string, string>();
     for (const message of messages) if (message.runId) lastOfRun.set(message.runId, message.id);
+    const folded = new Set<string>();
     for (const message of messages) {
-      // What waits behind the reply, or joins it, goes after it.
       const behind = replying && message.pending && (message.queued || message.steer?.status === "pending" || message.steer?.status === "preparing");
-      (behind ? later : list).push({ key: message.id, message });
-      if (message.failure && message.runId && lastOfRun.get(message.runId) === message.id) list.push({ key: `failure:${message.id}`, failure: message.failure });
+      const runId = message.role === "assistant" ? message.runId : undefined;
+      const work = runId ? works.get(runId) : undefined;
+      if (runId && !folded.has(runId) && hasFold(work)) {
+        folded.add(runId);
+        list.push({ kind: "work", key: `work:${runId}`, work });
+      }
+      const terminal = !message.runId || lastOfRun.get(message.runId) === message.id;
+      (behind ? later : list).push({ kind: "message", key: message.id, message, terminal });
+      if (message.failure && message.runId && lastOfRun.get(message.runId) === message.id) list.push({ kind: "failure", key: `failure:${message.id}`, failure: message.failure });
     }
     if (chat?.lastError && !chat.isRunning && !messages.some((message) => message.failure && message.runId === chat.lastErrorRunId)) {
-      list.push({ key: `failure:${chat.lastErrorRunId ?? "last"}`, failure: { error: chat.lastError, errorCode: chat.lastErrorCode } });
+      list.push({ kind: "failure", key: `failure:${chat.lastErrorRunId ?? "last"}`, failure: { error: chat.lastError, errorCode: chat.lastErrorCode } });
     }
-    for (const item of sending) (item.duringReply && replying ? later : list).push({ key: `outgoing:${item.requestId}`, outgoing: item });
-    if (replying && id) list.push({ key: `live:${id}`, live: true });
-    return [...list, ...later].reverse();
-  }, [messages, sending, replying, chat, id]);
+    for (const item of sending) (item.duringReply && replying ? later : list).push({ kind: "outgoing", key: `outgoing:${item.requestId}`, outgoing: item });
+    if (replying && id) list.push({ kind: "live", key: `live:${id}`, id, ...(runningSince !== undefined ? { since: runningSince } : {}) });
+    return [...list, ...later];
+  }, [messages, sending, replying, chat, id, works, runningSince]);
 
-  const listRef = useRef<FlatList<Entry>>(null);
-  const [away, setAway] = useState(false);
+  // --- The list -------------------------------------------------------------------------------------------------
+  const listRef = useRef<FeedListRef>(null);
+  const { freeze, scrollMessageToEnd } = useScrollToEnd({ listRef });
+  const reduceMotion = useReducedMotion();
+  const [atEnd, setAtEnd] = useState(true);
+  // One request per page: the list can report its start more than once before the page arrives.
+  const askedAt = useRef(-1);
+  const older = useCallback(() => {
+    if (status !== "CanLoadMore" || askedAt.current === results.length) return;
+    askedAt.current = results.length;
+    loadMore(PAGE);
+  }, [status, results.length, loadMore]);
+  const header = status === "LoadingMore" ? "Loading earlier messages…" : status === "Exhausted" && messages.length > PAGE ? "The start of this chat" : null;
+
+  // The composer's measured height is the list's end inset, plus a gap, or the working capsule's room (T3).
+  const composerBottomInset = useComposerBottomInset();
+  const contentInsetEndAdjustment = useSharedValue(160);
+  const overlayHeight = useRef(0);
+  const showWorking = replying && !atEnd;
+  const endGap = showWorking ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP;
+  const onOverlayLayout = (event: LayoutChangeEvent) => {
+    overlayHeight.current = event.nativeEvent.layout.height;
+    contentInsetEndAdjustment.set(overlayHeight.current + endGap);
+  };
+  useEffect(() => {
+    if (overlayHeight.current) contentInsetEndAdjustment.set(overlayHeight.current + endGap);
+  }, [endGap, contentInsetEndAdjustment]);
+
+  const toLatest = useCallback(() => {
+    if (Platform.OS !== "web") void Haptics.selectionAsync().catch(() => undefined);
+    void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => { freeze.set(false); });
+  }, [scrollMessageToEnd, freeze, reduceMotion]);
+
   const busy = sending.some((item) => item.stage === "creating" || item.stage === "uploading" || item.stage === "sending");
   const offline = connection.status !== "online";
   const readOnly = Boolean(chat?.contact);
@@ -112,73 +165,69 @@ export default function Thread() {
     if (!fresh && !id) return;
     const requestId = outbox.send({ chatId: id ?? null, text, files, duringReply: replying });
     if (fresh) setMade({ requestId });
-    listRef.current?.scrollToOffset({ offset: 0, animated: true });
-  }, [fresh, id, outbox, replying]);
+    void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => { freeze.set(false); });
+  }, [fresh, id, outbox, replying, scrollMessageToEnd, freeze, reduceMotion]);
   const stop = useCallback(() => { if (id) void stopChat({ key, id }).catch(() => {}); }, [id, key, stopChat]);
 
+  const now = useSecondClock(showWorking);
   const title = fresh ? "New chat" : chat?.title ?? "";
   if (!fresh && chat === null) {
-    return <View style={{ flex: 1, backgroundColor: colors.background }}>
+    return <View style={{ flex: 1, backgroundColor: theme["--color-screen"] }}>
       <Stack.Screen options={{ title: "Chat" }} />
       <Empty title="This chat isn't here" message="It may have been deleted, or not synced to this computer yet." />
     </View>;
   }
 
-  return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === "ios" ? "padding" : undefined} keyboardVerticalOffset={Platform.OS === "ios" ? headerHeight : 0}>
-      <Stack.Screen options={{ title, headerBackTitle: "Chats", ...(id && chat ? { headerRight: () => <SettleControl id={id} title={title} settled={chat.settledAt !== undefined} running={chat.isRunning} offline={offline} /> } : {}) }} />
-      <View style={styles.banner}><ConnectionBanner />{id && chat?.settledAt !== undefined ? <SettledLine id={id} title={title} settledAt={chat.settledAt} deletesAt={chat.deletesAt} offline={offline} /> : null}</View>
-      <FlatList
-        ref={listRef}
-        inverted
-        data={entries}
-        keyExtractor={(entry) => entry.key}
-        style={{ flex: 1 }}
-        contentContainerStyle={styles.list}
-        keyboardDismissMode="interactive"
-        keyboardShouldPersistTaps="handled"
-        // Older pages join the far end of the list, so what is on screen stays where it is (E28).
-        maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-        onEndReachedThreshold={0.4}
-        onEndReached={() => { if (status === "CanLoadMore") loadMore(PAGE); }}
-        onScroll={(event) => setAway(event.nativeEvent.contentOffset.y > JUMP_AFTER)}
-        scrollEventThrottle={100}
-        ListFooterComponent={status === "LoadingMore" ? <Text variant="muted" style={styles.center}>Loading earlier messages…</Text>
-          : status === "Exhausted" && messages.length > PAGE ? <Text variant="muted" style={styles.center}>The start of this chat</Text> : undefined}
-        ListEmptyComponent={fresh && !made ? <View style={[styles.flip, { padding: space[8] }]}><Empty title="New chat" message="What would you like to get done?" /></View>
-          : status === "LoadingFirstPage" && id ? <View style={styles.flip}><Loading label="Loading the conversation" /></View> : undefined}
-        renderItem={({ item }) => "message" in item ? <MessageRow message={item.message} server={server} summary={item.message.role === "assistant" && item.message.runId ? summaries.get(item.message.runId) : undefined} />
-          : "outgoing" in item ? <OutgoingRow item={item.outgoing} server={server} onRetry={() => outbox.retry(item.outgoing.requestId)} onDiscard={() => outbox.discard(item.outgoing.requestId)} />
-          : "live" in item ? <LiveReply server={server} id={id!} />
-          : <TurnErrorRow {...item.failure} />}
+  const overlay = (
+    <View onLayout={onOverlayLayout} className="w-full">
+      <FloatingWorkingControl
+        colorScheme={colorScheme}
+        status={showWorking ? { label: runningSince !== undefined ? `Working for ${took(Math.max(0, now - runningSince))}` : "Working" } : null}
+        showScrollToEnd={!atEnd && entries.length > 0}
+        scrollToEndLabel={replying ? "Jump to latest, Perry is working" : "Jump to latest"}
+        onScrollToEnd={toLatest}
       />
-      {away ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={replying ? "Jump to latest, Perry is working" : "Jump to latest"} onPress={() => listRef.current?.scrollToOffset({ offset: 0, animated: true })}
-          style={[styles.jump, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Text style={{ ...font("medium"), fontSize: size.sm }}>↓ Jump to latest{replying ? " · Working" : ""}</Text>
-        </Pressable>
-      ) : undefined}
-      <View style={{ paddingBottom: Platform.OS === "ios" ? insets.bottom : 0 }}>
-        {readOnly ? (
-          <View style={[styles.readOnly, { borderTopColor: colors.border }]} accessibilityRole="text">
-            <Text variant="heading">Perry's chat with {chat!.contact!.name}{chat!.contact!.group ? " (a group)" : ""}</Text>
-            <Text variant="muted">Read only: what you write here would reach them. Ask in your own chat to tell them something.</Text>
+      {readOnly ? (
+        <View className="px-[12px]" style={{ paddingTop: 6, paddingBottom: composerBottomInset + 6 }}>
+          <ReadOnlyComposerBar>
+            <View accessibilityRole="text" className="min-w-0 flex-1 gap-0.5 py-1.5 pe-2">
+              <AppText className="font-t3-semibold text-sm text-foreground">Perry's chat with {chat!.contact!.name}{chat!.contact!.group ? " (a group)" : ""}</AppText>
+              <AppText className="text-xs text-foreground-muted">Read only: what you write here would reach them. Ask in your own chat to tell them something.</AppText>
+            </View>
+          </ReadOnlyComposerBar>
+        </View>
+      ) : (
+        <Composer key={id ?? param} draftKey={id ?? "new"} busy={busy} replying={replying} bottomInset={composerBottomInset}
+          disabled={offline || (!fresh && !chat) || Boolean(fresh && made)} onSend={send} onStop={stop} />
+      )}
+    </View>
+  );
+
+  const empty = entries.length === 0;
+  return (
+    <View style={{ flex: 1, backgroundColor: theme["--color-screen"] }}>
+      <Stack.Screen options={{ title, headerBackTitle: "Chats", ...(id && chat ? { headerRight: () => <SettleControl id={id} title={title} settled={chat.settledAt !== undefined} running={chat.isRunning} offline={offline} /> } : {}) }} />
+      <View className="px-4"><ConnectionBanner />{id && chat?.settledAt !== undefined ? <SettledLine id={id} title={title} settledAt={chat.settledAt} deletesAt={chat.deletesAt} offline={offline} /> : null}</View>
+      <View style={{ flex: 1 }}>
+        <ChatFeed listRef={listRef} chatKey={id ?? param} entries={entries} server={server} header={header}
+          onRetry={(requestId) => outbox.retry(requestId)} onDiscard={(requestId) => outbox.discard(requestId)}
+          onAtEndChange={setAtEnd} onStartReached={older} freeze={freeze}
+          {...(COMPOSER_OVERLAYS ? { contentInsetEndAdjustment, keyboardOffset: composerBottomInset } : {})} />
+        {empty ? (
+          <View pointerEvents="none" style={{ position: "absolute", inset: 0, paddingBottom: COMPOSER_OVERLAYS ? 160 : 0 }}>
+            {fresh && !made ? <Empty title="New chat" message="What would you like to get done?" />
+              : status === "LoadingFirstPage" && id ? <Loading label="Loading the conversation" /> : null}
           </View>
-        ) : (
-          <Composer busy={busy} replying={replying} disabled={offline || (!fresh && !chat) || Boolean(fresh && made)} onSend={send} onStop={stop} />
-        )}
+        ) : null}
       </View>
-    </KeyboardAvoidingView>
+      {COMPOSER_OVERLAYS ? (
+        <ComposerDock offset={composerBottomInset}>
+          {/* The fixed sticky host gives this bottom-anchored child a stable coordinate space (T3). */}
+          <View pointerEvents="box-none" style={{ position: "absolute", bottom: 0, left: 0, right: 0, paddingTop: FLOATING_WORKING_CONTROL_COVERAGE }}>
+            {overlay}
+          </View>
+        </ComposerDock>
+      ) : overlay}
+    </View>
   );
 }
-
-const styles = StyleSheet.create({
-  list: { flexGrow: 1, width: "100%", maxWidth: 720, alignSelf: "center", paddingVertical: space[3] },
-  banner: { paddingHorizontal: space[4] },
-  center: { textAlign: "center", padding: space[4] },
-  // ListEmptyComponent is drawn upside down in an inverted list.
-  flip: { flex: 1, transform: [{ scaleY: -1 }] },
-  jump: { position: "absolute", alignSelf: "center", bottom: 110, paddingHorizontal: space[4], paddingVertical: space[2], borderRadius: radius.xl, borderWidth: StyleSheet.hairlineWidth },
-  readOnly: { borderTopWidth: StyleSheet.hairlineWidth, padding: space[4], gap: space[1] },
-});
-
