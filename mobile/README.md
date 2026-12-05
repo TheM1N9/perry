@@ -80,7 +80,6 @@ Chats tab's screen. `perry://approval/<id>` opens that approval.
 | Development build, Android | Needs a project id and Firebase (FCM). |
 | Development build, iPhone | Needs a project id and a paid Apple Developer account. |
 
-
 For a push token:
 
 1. `pnpm --dir mobile dlx eas-cli init` once, signed in to Expo: it writes

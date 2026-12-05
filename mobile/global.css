@@ -51,6 +51,12 @@
   font-weight: 500;
 }
 
+/* Perry's addition: T3's Toast asks for it, and T3's own sheet doesn't define it. */
+@utility font-t3-semibold {
+  font-family: var(--font-bold);
+  font-weight: 600;
+}
+
 @utility font-t3-bold {
   font-family: var(--font-bold);
   font-weight: 700;
