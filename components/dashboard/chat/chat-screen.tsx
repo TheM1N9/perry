@@ -829,7 +829,8 @@ export function ChatScreen() {
     void removeOutboxJob(requestId);
     setPending(items => items.filter(item => item.requestId !== requestId));
     if (!job || !edit) return job;
-    if (job.scope === draftScopeNow.current && draftControl.current) {
+    // A new chat's message whose chat was made before it failed is shown in that chat, so it is edited there.
+    if ((job.scope === draftScopeNow.current || (job.chatId !== null && job.chatId === draftScopeNow.current)) && draftControl.current) {
       setFiles(items => [...job.files, ...items].slice(0, MAX_FILES));
       setDraft([job.draftText, draftControl.current.read()].filter(Boolean).join("\n\n"));
       draftControl.current.writeCitations([...job.citations, ...draftControl.current.citations()]);
@@ -880,7 +881,8 @@ export function ChatScreen() {
     let live = true;
     void (async () => {
       for (const job of [...outbox.current.values()].sort((a, b) => a.createdAt - b.createdAt)) {
-        if (!live || !job.error || !job.retryable) continue;
+        // One discarded or taken back to edit while the round ran is no longer in the outbox, and is not sent.
+        if (!live || !job.error || !job.retryable || outbox.current.get(job.requestId) !== job) continue;
         // Perry out of reach again stops the round; one message refused for itself does not hold back the rest.
         if (!await deliver(job) && job.retryable) break;
       }
