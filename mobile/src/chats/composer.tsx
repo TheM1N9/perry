@@ -9,8 +9,9 @@
  * runs.
  */
 import * as Haptics from "expo-haptics";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
 import { Linking, Platform, Pressable, TextInput, View, type TextInputInstance } from "react-native";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { ComposerAttachmentStrip } from "~/t3/components/ComposerAttachmentStrip";
 import { COMPOSER_BOTTOM_GUTTER, ComposerSurface } from "~/t3/components/ComposerSurface";
 import { ComposerActionButton, ComposerToolbarButton } from "~/t3/components/ComposerToolbar";
@@ -37,6 +38,29 @@ function keepDraft(key: string, text: string) {
 export function clearDrafts() {
   drafts.clear();
 }
+
+/**
+ * The messages fade into the screen behind the composer and under it, to the bottom edge, as T3's composer has them.
+ * T3 draws it with uniwind's bg-linear classes, which draw nothing in this build; an SVG gradient does the same.
+ */
+function ComposerFade({ color }: { color: string }) {
+  const id = `composer-fade-${useId().replace(/:/g, "")}`;
+  return (
+    <View pointerEvents="none" style={{ position: "absolute", top: -FADE_ABOVE, bottom: 0, left: 0, right: 0 }}>
+      <Svg width="100%" height="100%">
+        <Defs>
+          <LinearGradient id={id} x1="0%" x2="0%" y1="0%" y2="100%">
+            <Stop offset={0} stopColor={color} stopOpacity={0} />
+            <Stop offset={0.35} stopColor={color} stopOpacity={0.9} />
+            <Stop offset={0.55} stopColor={color} stopOpacity={1} />
+          </LinearGradient>
+        </Defs>
+        <Rect width="100%" height="100%" fill={`url(#${id})`} />
+      </Svg>
+    </View>
+  );
+}
+const FADE_ABOVE = 24;
 
 /** The composer's widest, as the messages above it (feed.tsx). */
 const CONTENT_MAX_WIDTH = 720;
@@ -134,11 +158,7 @@ export const Composer = memo(function Composer({ draftKey, busy, replying, disab
 
   return (
     <View className="px-[12px]" style={{ paddingTop: 6, paddingBottom: bottomInset + COMPOSER_BOTTOM_GUTTER }}>
-      {/* Use a plain View: Reanimated Animated.View drops experimental_backgroundImage on Android. */}
-      <View
-        className={Platform.OS === "ios" ? "absolute inset-0 bg-linear-to-b from-screen/0 via-screen/70 to-screen" : "hidden"}
-        pointerEvents="none"
-      />
+      <ComposerFade color={theme["--color-screen"]} />
       <View className="relative w-full self-center" style={{ maxWidth: CONTENT_MAX_WIDTH }}>
         {attaching && Platform.OS === "web" ? (
           <View className="flex-row gap-2 pb-2">
