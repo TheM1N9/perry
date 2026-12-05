@@ -34,13 +34,9 @@ owner.
   export and passes `/api/*` on to Perry, so the address in the QR code is the
   app's own origin, as a browser needs. It answers only this computer. Chrome is
   told to treat that http address as secure, for the microphone.
-- **The web view.** On a phone the Dashboard tab is a native web view. The web
-  build has none and the dashboard refuses frames, so its tab
-  (`mobile/src/dashboard/view.web.tsx`) has a button that opens the dashboard in
-  a new tab. The check records the address that button opens (the dashboard with
-  the device key in the fragment, `mobile/src/dashboard/page.ts`, as the native
-  view loads it) and loads it in the same Chrome, from a second, pass-through
-  address. The paired desktop app uses that address too.
+- **The dashboard as a device.** The paired desktop app loads the dashboard
+  from a second, pass-through address of the same proxy. The phone app has no
+  web view: the dashboard stays on the computer.
 - **Push.** `PERRY_EXPO_PUSH_URL` points Perry at a stand-in for Expo's push
   service, which records each message. The app's web stand-in for the phone's
   notifications (`mobile/src/push/device.web.ts`, `window.__perryPhone`) gives a
@@ -52,20 +48,18 @@ owner.
 
 1. `pairByCode`: the pair screen, the code from `devices:pairStart` and the
    address typed. The phone gets its own `dev_` key and registers its push token.
-2. `pairByQrPayload`: unpair in Settings (its push token goes), then the QR's
+2. `pairByQrPayload`: unpair in Settings, from the gear on Chats and confirmed
+   in its action sheet (its push token goes), then the QR's
    `perry://pair` link into the code field, the scanner's own handler. The same
    install replaces its row (E8); the link never holds the owner key (E74).
 3. `sendAndWatchItStream`, `steerWhileReplying`, `stopTheReply`.
 4. `attachAPhoto`: through `generateUploadUrl` and `dashboard:attachStorage` (C8).
 5. `voiceNoteTranscribed`: hold the mic, "Transcribing…", the transcript in
    the message and in the turn (C9).
-6. `dashboardTabSignedInAsThePhone`: the web build's tab opens the dashboard
-   in a new tab, at the phone's sign-in address and never with the owner key;
-   the key traded for a device session (C4),
-   the fragment scrubbed, a denied function answering "Not available on this
-   device" (E12), the owner moving in the phone's dashboard not counting as at
-   the desk (E48), and a dashboard read whose answer is dropped right after its
-   headers not breaking the page.
+6. `dashboardTabGoneAndNoWebView`: the tab bar is Chats, Board, To-dos and
+   Library, and neither the web export nor an iPhone export (`expo export
+   --platform ios`, made and deleted in the step) holds `react-native-webview`
+   or `RNCWebView`.
 7. `approvalOnTheBoardAfterADroppedAnswer`: an approval reaches the Board's
    Needs you lane with Decline and Allow once, though the read that brings it is
    answered with headers and no body (it used to land on "Something went
@@ -148,7 +142,20 @@ owner.
     asked first, deletes it. If a Board step failed and left Perry paused,
     Perry is resumed before these steps, since a paused Perry neither replies
     nor writes notes.
-15. `notificationSwitchSavedWithSetPrefs`, `pauseAndResume` (from Settings).
+15. `settingsAndOnYourComputer_*`, each with a screenshot: `gearOpensSettings`
+    (the gear on Chats opens Settings with its rows and where each stands, and
+    On your computer lists every desktop-only area, none of them a button);
+    `noPerryCommandOnAnyScreen` (the four tabs, Settings and each of its pages
+    hold no "perry " followed by a command); `pagesSave` (a notification switch
+    saved with `push:setPrefs`, a day more on settling read back from
+    `settle:getRetention`, and Connection showing the address, how it is
+    reached and the plain-http warning); `pauseRoundTrips` (Pause and Resume
+    from Settings' row through its action sheet); `pairLinkToTheSamePerry` (the
+    pairing link at `/pair?…`, opened while paired, says "Already paired with
+    this Perry" and keeps the key and the device); `unpairForgetsTheKey`
+    (Unpair, confirmed, forgets the key, Perry keeps no push token for the
+    phone, a reload stays on the pair screen; the phone pairs again for the
+    rest).
 16. `desktopLocalOwnerMode`: signed in with the owner key from `.env.local`;
     the tray's Needs you count and a notification follow an approval; the click
     opens its chat.
@@ -157,14 +164,14 @@ owner.
     on the device key; an approval answered in its chat is recorded as the
     desktop's, and Settings → Access & approvals says who answered each.
 18. `revokeThePhone`: `devices:remove`, as Settings → Devices does. The app is
-    back at pairing saying why; its key, its dashboard session and its event
-    stream are refused, its push tokens deleted (E6, E72, E77); the paired
+    back at pairing saying why; its key and its event stream are refused, its
+    push tokens deleted (E6, E72); the paired
     desktop stays connected. `revokeTheDesktop`: heard with its window
     closed; opened, it is back at pairing, saying why, its address filled in.
 19. `noUncaughtPageErrors`, `noKeyInLogs`.
 
 Not checked here: a real camera scanning the QR, real push delivery through
-Apple or Google, a notification shown by a phone, the native web view, hold to
+Apple or Google, a notification shown by a phone, native action sheets, hold to
 talk, and anything across a real network between two machines.
 
 ## The gaps from coverage.md

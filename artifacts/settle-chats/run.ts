@@ -238,7 +238,7 @@ try {
   await p.send("Emulation.setEmulatedMedia", { features: [] });
 
   // Settings → Chats on the phone: shows what the dashboard set, and a day fewer saves.
-  await p.go("/settings");
+  await p.go("/settings/chats");
   await until(() => p.visible('[data-testid="chat-settings"]'), "the phone's Settings → Chats", 30);
   await until(async () => (await p.js(`document.querySelector('[data-testid="Delete settled chats-days"]')?.innerText`)) === "31", "the dashboard's 31 days on the phone", 20).then(() => true, () => false);
   const shownOnPhone = await p.js(`document.querySelector('[data-testid="Delete settled chats-days"]')?.innerText`);

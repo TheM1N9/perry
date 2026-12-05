@@ -1,10 +1,10 @@
-# The phone's Dashboard tab, and the apps' security
+# The dashboard signed in as a device, and the apps' security
 
 An on-demand check of the apps plan's E55–E58 and E70–E78. It runs one fresh
 production Perry (temporary `PERRY_HOME`, a spare port, no runner) and a
-headless Chrome. Chrome loads the dashboard the way the phone's web view does,
-and it also runs the phone app's Expo web export. No model is called, and Expo's
-push service is never contacted.
+headless Chrome. Chrome loads the dashboard signed in as a paired device, the way
+the desktop app does, and it also runs the phone app's Expo web export. No model
+is called, and Expo's push service is never contacted.
 
 ```bash
 pnpm build
@@ -38,8 +38,8 @@ from `../mobile-chats/phone.ts`.
    keeps working.
 5. `eventStreamNeedsAuth` (E71): the change stream refuses no auth and a wrong
    key (401). It lets in a phone's key, a phone's session and the owner.
-6. `signedInByTheFragmentAsThePhone` (E55): `/#key=<device key>`, as the web
-   view loads it, becomes a device session. The key is gone from the address and
+6. `signedInByTheFragmentAsThePhone` (E55): `/#key=<device key>`, as a paired
+   device's link opens it, becomes a device session. The key is gone from the address and
    the history. The cookie is HttpOnly, and no key sits in the page's storage.
 7. `everyPageWithoutRawRefusals` (E58): every page, at phone width, as the
    phone: Home, Chat, a chat, Board, To-dos, Work, Brain, Library, Meetings, a
@@ -63,11 +63,10 @@ from `../mobile-chats/phone.ts`.
     removed from Perry" without the owner's form. The desktop app stays paired.
 12. `olderPerryAsksToUpdatePerry` (E76): the app pairs against a Perry that
     answers `/api/version` with Next's own not-found page, as a Perry from before
-    it does, and shows "Update Perry" with `perry update`. Once `/api/version`
-    answers, Try again pairs.
+    it does, and shows "Update Perry" and where Updates are in its Settings,
+    with no command to type. Once `/api/version` answers, Try again pairs.
 13. `noOwnerKeyOnThePhone` (E78): the app holds a `dev_` key. The owner key is
     nowhere in its local or session storage, its cookies or its IndexedDB names.
 
-Not checked here (needs a real device): the native web view's link and download
-handling (`mobile/src/dashboard/view.tsx`, the iOS/Android share sheet), and
-Keychain/Keystore storage.
+Not checked here (needs a real device): Keychain/Keystore storage. The phone app
+has no web view since the Dashboard tab went; the dashboard is on the computer.

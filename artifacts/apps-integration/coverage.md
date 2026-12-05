@@ -55,11 +55,11 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | P-push-kinds | done (delivery: needs real device) | `push/payload.ts:15,27-55`, `convex/notify.ts:606-683` ✓ AI approvalPushReachesExpo (an approval), libraryMeetingNotesAndAsk (Meeting notes ready); its tap: todoNotificationOpensTheTab, meetingNotificationOpensItsPage |
 | P-push-tap | done | `push/push.tsx:152-161`, `push/device.ts:69-81` ✓ AI approveFromTheNotification (the web stand-in) |
 | P-push-actions | done (native buttons: needs real device) | `push/device.ts:22-25`, `push/push.tsx:165-180` ✓ AI approveFromTheNotification (Approve only; Deny not checked) |
-| P-dashboard | done (native web view: needs real device) | `dashboard/view.tsx`, `dashboard/page.ts:16-18` ✓ AI dashboardTabSignedInAsThePhone (the web build's link) |
-| P-pause | done | `settings/pause.tsx:20-46` ✓ AI pauseAndResume |
+| P-dashboard | replaced | The Dashboard tab and its web view went: Settings opens from the gear on Chats (`app/(paired)/settings/`), and what needs the computer is listed on its On your computer page (`settings/computer.tsx`) ✓ AI dashboardTabGoneAndNoWebView (no `react-native-webview` in the web or iPhone bundle), settingsAndOnYourComputer_gearOpensSettings, settingsAndOnYourComputer_noPerryCommandOnAnyScreen |
+| P-pause | done | `board/pause.tsx` (the Board's header and Settings' row share its sheet), `app/(paired)/settings/index.tsx` ✓ AI boardPausesAndResumes, settingsAndOnYourComputer_pauseRoundTrips |
 | P-banner | done | `ui/index.tsx:61-90`, `perry/connection.ts` — |
-| P-notif-settings | done | `settings/notifications.tsx:18-100`, `push/cards.tsx:29-47` ✓ AI notificationSwitchSavedWithSetPrefs |
-| P-unpair | done | `app/(tabs)/settings/index.tsx:23-47`, `perry/provider.tsx:78-84`, `dashboard/sign-out.tsx` ✓ AI pairByQrPayload (the push token goes). The key stays valid on the server until the phone is removed in Settings → Devices, and the screen says so. |
+| P-notif-settings | done | `settings/notifications.tsx` (Settings → Notifications) ✓ AI settingsAndOnYourComputer_pagesSave |
+| P-unpair | done | `app/(paired)/settings/index.tsx` (asked first in an action sheet), `perry/provider.tsx`, `push/push.tsx` (`forgetToken`) ✓ AI pairByQrPayload, settingsAndOnYourComputer_unpairForgetsTheKey (the push token goes, a reload stays on Pair). The key stays valid on the server until the phone is removed in Settings → Devices. A pairing link opened while paired asks first (`perry/pair-link-sheet.tsx`) ✓ AI settingsAndOnYourComputer_pairLinkToTheSamePerry |
 | P-dark | done | `theme.ts:28-30`, `app/_layout.tsx:16-21`, `mobile/app.json` (`userInterfaceStyle: automatic`) — |
 | P-dynamic-type | partial | Text scales: nothing sets `allowFontScaling`. These boxes keep a fixed size: the 44×44 composer buttons (`chats/composer.tsx:153`), the 22×22 to-do check (`todos/rows.tsx`, in a 56×56 target) and the jump pill, fixed at `bottom:110` (`[id].tsx:177`) |
 | P-voiceover | partial | Labelled in `(chats)/index.tsx`, `chats/composer.tsx`, `chats/rows.tsx` and `todos/rows.tsx` (a to-do's row has Done, Tomorrow and Delete as actions). "Jump to latest" is about 34 pt tall (`[id].tsx:151-156`). `accessibilityLiveRegion` (`chats/rows.tsx:34,140`) works on Android only, so on iOS streaming text and "Copied" are not announced |
@@ -97,8 +97,8 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 |---|---|---|
 | C1 | done | `convex/schema.ts:557-585` ✓ AI pairByCode; DA anotherComputerPairsByCode |
 | C2 | done (fixed after the audit) | `convex/devices.ts:140-225`, `convex/lib/devices.ts:23-30,150-165`, `convex/schema.ts` (`petPairing.kind`). A code made for one kind pairs only that kind and stays usable for it; Settings makes one for either ✓ AI pairByQrPayload; K pairingCodeIsForTheKindItWasMadeFor |
-| C3 | done | `server/devices.ts:24-81,125-168` ✓ AI dashboardTabSignedInAsThePhone (one denied call) |
-| C4 | done | `app/api/session/route.ts:31-53`, `server/session.ts:59-171` ✓ AI dashboardTabSignedInAsThePhone; DA anotherComputerPairsByCode |
+| C3 | done | `server/devices.ts:24-81,125-168` ✓ apps-dashboard-security deviceNeverReachesOwnerOnlyPlaces |
+| C4 | done | `app/api/session/route.ts:31-53`, `server/session.ts:59-171` ✓ apps-dashboard-security signedInByTheFragmentAsThePhone; DA anotherComputerPairsByCode |
 | C5 | done | `app/api/version/route.ts` ✓ AI, DA |
 | C6 | done | `app/api/backend/events/route.ts:13-64` ✓ AI revokeThePhone; K eventsNeedAKey (none, wrong, owner, device) |
 | C7 | done | `convex/dashboard.ts:281-302` ✓ MC listFirstPageIs30, listPagesInOnScrollWithoutGapsOrRepeats |
@@ -126,7 +126,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | E9 | done (Keychain over a reinstall: needs real device) | `perry/provider.tsx:93-106`, `perry/connection.ts:137-139,162` — |
 | E10 | done | `perry/server.ts:134,143,202`, `perry/connection.ts:124-126`, `pet/desktop/server.js:143-149` ✓ DA anotherComputerPairsByCode |
 | E11 | done | No `console.*` in `mobile/src`; `server/devices.ts:149,156`, `pet/main.js:48-58` ✓ AI noKeyInLogs; DA theKeyIsInNoOutputOrLog |
-| E12 | done | `server/devices.ts:155-158`, `components/dashboard/page-error.tsx:21-29` ✓ AI dashboardTabSignedInAsThePhone (a phone's session only) |
+| E12 | done | `server/devices.ts:155-158`, `components/dashboard/page-error.tsx:21-29` ✓ apps-dashboard-security deviceNeverReachesOwnerOnlyPlaces |
 | E13 | done | `server/sync/core.ts:17-21`, `convex/lib/devices.ts:54`, one server in `perry/store.ts` — |
 
 ### Network
@@ -137,7 +137,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | E15 | partial | `ui/index.tsx:68-70`, `chats/outbox.ts:85-98`, `chats/rows.tsx:103-108`. While the app is not online, "connecting" included, the composer is disabled (`[id].tsx:104,164`): a new message can't be written and left to wait |
 | E16 | done | `client/backend.ts:205-250,464-475`, `chats/outbox.ts:192-210`, `convex/dashboard.ts:1148-1157,1217-1224` ✓ MC lostAnswerSendsOnceByRequestId |
 | E17 | done | `server/request-limits.ts:25-34`, `perry/connection.ts:129,155-165`, `client/backend.ts:189-213`, `pet/desktop/live.js:125` — |
-| E18 | partial | `app/api/backend/events/route.ts:40-44`, `perry/provider.tsx:112-151`. The Dashboard tab's web view keeps its own live connection, open for up to 5 minutes while the tab is out of sight (`dashboard/view.tsx:23,56-61`) and not closed in the background: two streams per app |
+| E18 | done | `app/api/backend/events/route.ts:40-44`, `perry/provider.tsx:112-151`. One stream per app since the Dashboard tab's web view, which kept a second, went |
 | E19 | done | `perry/server.ts:81-102`, `perry/connection.ts:130-131` — |
 | E20 | done | `perry/server.ts:12,132` — |
 | E21 | done (iOS's local network prompt: needs real device) | `mobile/app.json`, `perry/server.ts:41-45,148-149`, `app/pair.tsx:99` — |
@@ -187,7 +187,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | E45 | partial | `convex/approvals.ts:632-641,950-955`, `needs-you/decide.ts:24-69` ✓ AI approveFromTheNotification, desktopPairedAsADesktopDevice. Only the kind of device that answered is recorded ("phone", "desktop"), not which one |
 | E46 | done | `convex/notify.ts:737-758`, `convex/approvals.ts:325`, `push/push.tsx:183-197` ✓ AI approveFromTheNotification (after an answer; the push for an approval that ran out is not checked) |
 | E47 | done | `convex/notify.ts:595-626,685-693`, `push/cards.tsx:39-44` ✓ AI approvalPushReachesExpo (no command; turning previews off is not checked) |
-| E48 | partial | `convex/push.ts:138-153`, `convex/notify.ts:720-726`, `components/dashboard/shell.tsx:110-123` ✓ AI dashboardTabSignedInAsThePhone. A focused but idle desktop window does not count as being at the desk: only keys and the mouse in its page do. The desk time is kept in memory |
+| E48 | partial | `convex/push.ts:138-153`, `convex/notify.ts:720-726`, `components/dashboard/shell.tsx:110-123` ✓ apps-push E48_quietWhileAtTheDesk. A focused but idle desktop window does not count as being at the desk: only keys and the mouse in its page do. The desk time is kept in memory |
 
 ### Phone lifecycle and UI
 
@@ -197,17 +197,17 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | E50 | missing | The outbox lives in memory only (`chats/outbox.ts:73`). If the app is killed during an upload, the message is gone, and the next launch shows nothing failed |
 | E51 | partial | `theme.ts:39` (44 pt), `ui/index.tsx:138`. See P-dynamic-type and P-voiceover |
 | E52 | done | `app/(paired)/approval/[id].tsx`, the `/chat/[id]` route, `scheme: perry` in `mobile/app.json` — |
-| E53 | partial | `[id].tsx:124,157`, `dashboard/view.tsx:213`, `ui/index.tsx:81-90`, `supportsTablet: false`. The iOS keyboard offset is fixed at 90 (`[id].tsx:124`) whatever the header's height, Android sets no `behavior`, and the jump pill is fixed at `bottom:110` |
+| E53 | partial | `[id].tsx:124,157`, `ui/index.tsx:81-90`, `supportsTablet: false`. The iOS keyboard offset is fixed at 90 (`[id].tsx:124`) whatever the header's height, Android sets no `behavior`, and the jump pill is fixed at `bottom:110` |
 | E54 | done | `perry/server.ts:7-8,84,93-94`, `perry/connection.ts:121-123`, `app/pair.tsx:69-81`, `ui/index.tsx:73-74` — |
 
 ### Dashboard view
 
 | id | status | where |
 |---|---|---|
-| E55 | done | `dashboard/page.ts:16-18`, `dashboard/view.tsx:43,54`, `pet/desktop/index.js:116-129` ✓ AI dashboardTabSignedInAsThePhone; DA opensSignedIn |
-| E56 | done (desktop fixed after the audit) | Phone: `dashboard/page.ts:42-47`, `dashboard/view.tsx:113-140`. Desktop: the main window in `pet/desktop/window.js:62-64,122-132`; every window it opens in `pet/desktop/pages.js` (`adopt`), with the same rules ✓ G childWindowLinksOpenInTheBrowser |
-| E57 | done (desktop fixed after the audit) | Phone: `dashboard/page.ts:55-108`, `dashboard/share.ts`. Desktop: `pet/desktop/pages.js` (`onDownload`): to Downloads, numbered beside one of the same name, a notification that opens it, a window opened only for the file closed ✓ G downloadGoesToDownloadsAndSaysSo, aWindowOpenedForAFileClosesAfterIt |
-| E58 | done | `server/devices.ts:155-158`, `components/dashboard/page-error.tsx:21-29` ✓ AI dashboardTabSignedInAsThePhone |
+| E55 | done | `pet/desktop/index.js:116-129` (the phone's Dashboard tab, which also signed in this way, went) ✓ apps-dashboard-security signedInByTheFragmentAsThePhone; DA opensSignedIn |
+| E56 | done (desktop fixed after the audit) | Phone: no web view since the Dashboard tab went. Desktop: the main window in `pet/desktop/window.js:62-64,122-132`; every window it opens in `pet/desktop/pages.js` (`adopt`), with the same rules ✓ G childWindowLinksOpenInTheBrowser |
+| E57 | done (desktop fixed after the audit) | Phone: no web view since the Dashboard tab went. Desktop: `pet/desktop/pages.js` (`onDownload`): to Downloads, numbered beside one of the same name, a notification that opens it, a window opened only for the file closed ✓ G downloadGoesToDownloadsAndSaysSo, aWindowOpenedForAFileClosesAfterIt |
+| E58 | done | `server/devices.ts:155-158`, `components/dashboard/page-error.tsx:21-29` ✓ apps-dashboard-security deviceNeverReachesOwnerOnlyPlaces |
 
 ### Desktop
 
@@ -229,7 +229,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 
 | id | status | where |
 |---|---|---|
-| E70 | done | `server/api.ts:63-70`, `app/api/session/rotate/route.ts:21`, `server/session.ts:112-130`, `server/devices.ts:63-64` ✓ AI dashboardTabSignedInAsThePhone; DS. Not checked: a device session refused at `/api/backend/admin` and at rotation |
+| E70 | done | `server/api.ts:63-70`, `app/api/session/rotate/route.ts:21`, `server/session.ts:112-130`, `server/devices.ts:63-64` ✓ apps-dashboard-security deviceNeverReachesOwnerOnlyPlaces; DS. Not checked: a device session refused at `/api/backend/admin` and at rotation |
 | E71 | done | Same code as C6 ✓ AI revokeThePhone |
 | E72 | done | `convex/devices.ts:75-82` ✓ AI revokeThePhone |
 | E73 | done | `convex/devices.ts:60-69`, `server/request-limits.ts:8` — |

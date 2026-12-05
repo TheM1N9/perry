@@ -1,5 +1,5 @@
 /**
- * The phone's Dashboard tab and the apps' security against one throwaway Perry: the apps plan's E55–E58 and
+ * The dashboard signed in as a device, and the apps' security, against one throwaway Perry: the apps plan's E55–E58 and
  * E70–E78. See README.md for what runs and each check.
  *   bun artifacts/apps-dashboard-security/run.ts <outDir>
  */
@@ -9,7 +9,6 @@ import { createServer, request as forward, type IncomingMessage, type ServerResp
 import { join, resolve } from "node:path";
 import { perry, REPO, sleep } from "../engine-acp/harness";
 import { openPhone, serveExport, webExport, type Phone } from "../mobile-chats/phone";
-import { pageScript } from "../../mobile/src/dashboard/page";
 
 const OUT = resolve(process.argv[2] ?? join(REPO, "node_modules", ".cache", "apps-dashboard-security"));
 mkdirSync(OUT, { recursive: true });
@@ -46,7 +45,7 @@ async function pair(kind: "phone" | "desktop", name: string): Promise<{ key: str
   if (!value?.key?.startsWith("dev_") || value.key === KEY || !value.device) throw new Error(`not a device key: ${JSON.stringify(body)}`);
   return { key: value.key, id: value.device };
 }
-/** A dashboard session for a device's key, as the web view's page makes one: the cookie it sets. */
+/** A dashboard session for a device's key, as a device's signed-in page makes one: the cookie it sets. */
 async function deviceSession(key: string): Promise<string> {
   const response = await fetch(`${BASE}/api/session`, { method: "POST", headers: { "content-type": "application/json", origin: BASE }, body: JSON.stringify({ key }) });
   assert.equal(response.status, 200, await response.text());
@@ -255,28 +254,6 @@ try {
     return { history: history.entries.length };
   });
 
-  await step("downloadsGoToTheShareSheet", async () => {
-    // The browser half of E57: the script the native web view puts into the dashboard (mobile/src/dashboard/page.ts)
-    // reads a download with the phone's session and hands it to the app, which opens the share sheet with it.
-    const content = `a file for the share sheet ${Date.now()}`;
-    const ticket = await call<string>("dashboard:generateUploadUrl", { key: KEY });
-    const uploaded = await fetch(new URL(ticket, BASE), { method: "POST", headers: { "content-type": "text/plain" }, body: content });
-    const { storageId } = await uploaded.json() as { storageId: string };
-    const before = await p.js(`location.href`);
-    await p.js(`(() => { window.__posted = []; window.ReactNativeWebView = { postMessage: (m) => window.__posted.push(m) }; return true; })()`);
-    await p.js(pageScript("share-token"));
-    await p.js(`(() => { const a = document.createElement("a"); a.href = "/api/backend/storage/${storageId}"; a.download = "notes.txt"; a.textContent = "Download"; a.id = "e2e-download"; document.body.append(a); a.click(); return true; })()`);
-    await until(async () => (await p.js(`window.__posted.length`)) > 0, "the file handed to the app", 15);
-    const [message] = (await p.js(`window.__posted`) as string[]).map((m) => JSON.parse(m) as { type: string; token: string; name: string; data: string; reason?: string });
-    assert.equal(message.type, "perry-file", message.reason);
-    assert.equal(message.token, "share-token");
-    assert.equal(message.name, "notes.txt");
-    assert.equal(Buffer.from(message.data, "base64").toString(), content);
-    // The page stayed where it was: a web view cannot download, so nothing navigated.
-    assert.equal(await p.js(`location.href`), before);
-    return { name: message.name, bytes: content.length };
-  });
-
   // E58: every dashboard page a phone or desktop app can reach, at phone width, looked at for raw refusals.
   const BAD = /answered 40[13]|\b403\b|Wrong dashboard key|wrong or missing dashboard key|Unlock Perry|Unlock again|This browser was signed out|This page couldn.t load|Perry could not complete this request|A desktop pet on another computer|Couldn.t update Perry/i;
   const pages = ["/", "/chat", `/chat/${chat}`, "/board", "/todos", "/work", "/brain", "/library", "/meetings", `/projects/${project}`, "/live", "/apps/connectors", "/apps/skills", "/welcome",
@@ -404,7 +381,7 @@ try {
     await p.send("Page.navigate", { url: `${BASE}/` });
     await until(async () => (await p.text()).includes("This device was removed from Perry"), "the removed notice on reload", 30);
     assert.equal(await p.js(`Boolean(document.querySelector("#dashboard-key"))`), false);
-    // A fresh load, as the web view makes one: from the same page, a change of fragment alone would not reload it.
+    // A fresh load, as a reopened page makes one: from the same page, a change of fragment alone would not reload it.
     await p.send("Page.navigate", { url: "about:blank" });
     await p.send("Page.navigate", { url: `${BASE}/#key=${encodeURIComponent(phoneDevice.key)}` });
     await until(async () => (await p.js(`location.hash`)) === "" && (await p.text()).includes("This device was removed from Perry"), "the removed notice from the old key", 30);
