@@ -275,6 +275,7 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     report.checks.readySaidOnce = !banner.isVisible();
     notice.call({ active: false });
     step("morphs");
+    notice.configure(config);
     // The morphs, frame by frame as the window paints them, for review (notice-states/morph-*): while it is on screen,
     // since a pill that leaves hides its window 200 ms on.
     const film = async (label, change) => {
