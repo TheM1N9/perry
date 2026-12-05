@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
@@ -22,7 +22,9 @@ import { fileURLToPath } from "node:url";
  *   update-request.json  an update the dashboard asked for, for `perry run` to do
  *   update-result.json   how the last one went, for the dashboard to show
  *   default-engine.json  the default engine `perry setup` chose while Perry was not running, for its server to take when it starts
- *   runtime/        Node.js, Bun and pnpm, when the desktop app set Perry up (pet/desktop/runtime.js)
+ *   runtime/        Node.js, Bun and pnpm, when the desktop app set Perry up (pet/desktop/runtime.js); and
+ *     versions/     the releases of Perry the perry command was installed from (install.sh, install.ps1), and
+ *     current       a link to the one it runs (RELEASES)
  *   app/            Perry's own files, when the desktop app set him up
  *   settings.env    Perry's settings when he runs prebuilt (the release archive or the desktop app); a checkout keeps
  *                   them in its .env.local (envFile)
@@ -78,6 +80,23 @@ export function perryFile(folder: "runner" | "scripts", name: string, root = per
  * which an engine does not pass on to the MCP servers it starts.
  */
 export const asNode = (): Record<string, string> => (process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {});
+
+/** The releases install.sh and install.ps1 put in Perry's home, one folder a version, and the link to the one in use. */
+export const RELEASES = { versions: join(HOME, "runtime", "versions"), current: join(HOME, "runtime", "current") };
+
+/**
+ * `path` inside an installed release, by the link to the release in use rather than its version's own folder, so what
+ * keeps it (the perry command's launcher, the background service) moves on when a newer release is installed. Any
+ * other path, a checkout's among them, is returned as it is.
+ */
+export function steady(path: string): string {
+  // Node hands over its own paths with links resolved: Perry's home may be under one.
+  let versions = RELEASES.versions;
+  try { versions = realpathSync(versions); } catch { /* not there: no release to be in */ }
+  const inside = relative(versions, path);
+  if (!inside || inside.startsWith("..") || isAbsolute(inside)) return path;
+  return join(RELEASES.current, ...inside.split(/[\\/]/).slice(1));
+}
 
 /** Whether Perry runs prebuilt: the artifact's dashboard is its standalone server.js, with nothing to build. */
 export const isPrebuilt = (root = perryRoot()) => existsSync(/*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ root, "server.js"));

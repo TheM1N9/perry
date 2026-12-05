@@ -17,17 +17,30 @@ curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | sh 
 powershell -c "irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.ps1 | iex"   # Windows: Command Prompt or PowerShell
 ```
 
-The installer adds what is missing: Git (Windows, through winget), Node.js 22.13
-or newer (winget on Windows; on macOS and Linux, Node's own build in
-`~/.perry/node`, checked against its published checksum), pnpm and Bun. No
-engine: `perry setup` asks which one Perry thinks with and installs that one.
-On macOS and Linux nothing it installs needs sudo. It clones Perry into
-`~/perry` (`PERRY_DIR` changes that), installs the packages, and runs `perry
-setup`, which walks the steps below, connects this computer, builds the
-dashboard, starts Perry in the background, and opens the dashboard already
-unlocked. Run the installer again to update; `perry update` does the same from
-then on. On Windows the installer runs in a PowerShell of its own, so open a new
-terminal afterwards for the `perry` command.
+The installer downloads Perry's prebuilt release for this computer (macOS on
+Apple Silicon or Intel, Linux x64, Windows x64) from GitHub: the dashboard, its
+server, the runner and the `perry` command, with a Node.js and npm of their own.
+It checks the download against the release's `SHA256SUMS`, puts it in
+`~/.perry/runtime/versions/<version>`, points `~/.perry/runtime/current` at it,
+and puts the `perry` command in `~/.perry/bin`. Nothing is compiled, nothing
+else is installed, and nothing needs sudo or an administrator. No engine:
+`perry setup` asks which one Perry thinks with and installs that one. Then it
+runs `perry setup`, which walks the steps below, connects this computer, starts
+Perry in the background, and opens the dashboard already unlocked. Run the
+installer again to update: it installs the newest release, keeps the one before
+it, and starts Perry on the new one. On Windows the installer runs in
+a PowerShell of its own, so open a new terminal afterwards for the `perry`
+command.
+
+From source instead, for a checkout of Perry you can change: `sh -s -- --source`
+on macOS and Linux, `Set-Item Env:PERRY_SOURCE 1` before the installer on
+Windows. Then it adds what is missing: Git (Windows, through winget), Node.js
+22.13 or newer (winget on Windows; on macOS and Linux, Node's own build in
+`~/.perry/node`, checked against its published checksum), pnpm and Bun. It
+clones Perry into `~/perry` (`PERRY_DIR` changes that), installs the packages,
+and runs `perry setup`, which also builds the dashboard; `perry update` updates
+it from then on. A checkout an earlier run made, `PERRY_DIR`, `PERRY_REPO` and
+`PERRY_BRANCH` mean from source too.
 
 Where nobody can answer questions (a server, CI, a script), name the default
 engine, and setup goes on without asking; without one it stops rather than
