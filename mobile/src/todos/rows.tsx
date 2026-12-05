@@ -8,7 +8,7 @@
  * tomorrow, left it is deleted; a screen reader gets the same three as actions. A tap anywhere else opens its sheet.
  */
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
-import { Pressable, View, type AccessibilityActionEvent } from "react-native";
+import { View, type AccessibilityActionEvent } from "react-native";
 import Animated, { Easing, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import type { TodoView } from "@/convex/todos";
 import { dueLabel, repeatLabel } from "@/lib/when";
@@ -17,7 +17,7 @@ import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { cn } from "~/t3/lib/cn";
 import { isPending } from "./actions";
-import { TodoSwipe } from "./swipe";
+import { RowButton, TodoSwipe } from "./swipe";
 
 /** A section: its name and count, then its rows on one grouped surface. */
 export function Section({ id, title, count, children }: { id: string; title: string; count: number; children: ReactNode }) {
@@ -32,12 +32,15 @@ export function Section({ id, title, count, children }: { id: string; title: str
   );
 }
 
-/** Days in a row with something done, in the header; none shows nothing. */
-export function Streak({ days }: { days: number }) {
+/**
+ * Days in a row with something done, in the header; none shows nothing. `bare` leaves off its own pill, where the
+ * header already puts it in one (iOS's).
+ */
+export function Streak({ days, bare = false }: { days: number; bare?: boolean }) {
   if (!days) return null;
   return (
     <View testID="todo-streak" accessible accessibilityLabel={`${days} ${days === 1 ? "day" : "days"} in a row with something done`}
-      className="flex-row items-center gap-1 rounded-full bg-warning px-2.5 py-1">
+      className={cn("flex-row items-center gap-1", !bare && "rounded-full bg-warning px-2.5 py-1")}>
       <SymbolView name="flame.fill" size={13} tintColorClassName="accent-warning-foreground" type="monochrome" />
       <Text className="font-t3-semibold text-xs tabular-nums text-warning-foreground">{days} {days === 1 ? "day" : "days"}</Text>
     </View>
@@ -92,9 +95,9 @@ export const TodoRow = memo(function TodoRow({ todo, now, first, readOnly, highl
       <TodoSwipe enabled={!locked}
         left={done ? undefined : { label: "Tomorrow", icon: "calendar.badge.clock", tone: "primary", onCommit: () => actions.tomorrow(todo) }}
         right={{ label: "Delete", icon: "trash", tone: "danger", onCommit: () => actions.remove(todo) }}>
-        <View testID="todo-row" className={cn("min-h-14 flex-row items-center bg-grouped-card", highlighted && "bg-subtle-strong")}>
+        <View testID="todo-row" className={cn("min-h-14 flex-row items-center bg-grouped-card", highlighted && "bg-update")}>
           <Check done={done || ticking} disabled={locked} title={todo.title} onPress={tick} />
-          <Pressable accessibilityRole="button" accessibilityLabel={spoken} accessibilityHint={locked ? undefined : "Opens it to edit"}
+          <RowButton accessibilityRole="button" accessibilityLabel={spoken} accessibilityHint={locked ? undefined : "Opens it to edit"}
             accessibilityActions={accessibilityActions} onAccessibilityAction={onAccessibilityAction}
             disabled={locked} onPress={() => actions.open(todo)}
             className="min-w-0 flex-1 flex-row items-center gap-2 py-3 pr-4 active:bg-row-hover">
@@ -113,7 +116,7 @@ export const TodoRow = memo(function TodoRow({ todo, now, first, readOnly, highl
               ) : null}
             </View>
             {todo.by === "assistant" ? <SymbolView name="sparkles" size={14} tintColorClassName="accent-primary-text" type="monochrome" /> : null}
-          </Pressable>
+          </RowButton>
         </View>
       </TodoSwipe>
     </Animated.View>
@@ -129,13 +132,13 @@ function Check({ done, disabled, title, onPress }: { done: boolean; disabled: bo
   }, [done, fill]);
   const style = useAnimatedStyle(() => ({ opacity: fill.value, transform: [{ scale: reduce ? 1 : 0.4 + fill.value * 0.6 }] }));
   return (
-    <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: done, disabled }} accessibilityLabel={done ? `Put back “${title}”` : `Done: “${title}”`}
+    <RowButton accessibilityRole="checkbox" accessibilityState={{ checked: done, disabled }} accessibilityLabel={done ? `Put back “${title}”` : `Done: “${title}”`}
       disabled={disabled} onPress={onPress} hitSlop={4} className="h-14 w-14 items-center justify-center">
       <View className={cn("h-[22px] w-[22px] items-center justify-center rounded-full border-[1.5px]", done ? "border-primary" : "border-icon-muted")}>
         <Animated.View className="absolute h-[22px] w-[22px] items-center justify-center rounded-full bg-primary" style={style}>
           <SymbolView name="checkmark" size={12} weight="bold" tintColorClassName="accent-primary-foreground" type="monochrome" />
         </Animated.View>
       </View>
-    </Pressable>
+    </RowButton>
   );
 }
