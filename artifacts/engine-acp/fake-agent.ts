@@ -49,6 +49,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -808,7 +809,7 @@ async function serve() {
         }
         rmSync(pairing, { force: true });
       } else needAuth();
-      const session: Live = { id: `fake-${profile}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, cwd: params.cwd, model: MODELS[profile][0], effort: "medium", messages: [], mcpServers: params.mcpServers, queue: Promise.resolve() };
+      const session: Live = { id: `fake-${profile}-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`, cwd: params.cwd, model: MODELS[profile][0], effort: "medium", messages: [], mcpServers: params.mcpServers, queue: Promise.resolve() };
       if (PROFILES.modes) session.mode = PROFILES.modes.currentModeId;
       sessions.set(session.id, session);
       save(session);
