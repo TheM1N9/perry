@@ -8,6 +8,8 @@
 
 const DRAFT_PREFIX = "perry.prompt.";
 const DRAFT_INDEX = "perry.prompt.index";
+/** The suffix of a draft's quoted passages (composer.tsx), kept beside its words. */
+const CITATIONS = ".citations";
 /** Drafts kept at most; the least recently written go first. */
 const MAX_DRAFTS = 100;
 /** File drafts (up to 100 MB each) and unsent messages kept at most, and how long. */
@@ -34,7 +36,7 @@ function indexDraft(key: string, present: boolean) {
   if (present) index[key] = Date.now(); else delete index[key];
   const keys = Object.keys(index).sort((a, b) => index[b] - index[a]);
   for (const old of keys.slice(MAX_DRAFTS)) {
-    localStorage.removeItem(old); localStorage.removeItem(`${old}.citations`); delete index[old];
+    localStorage.removeItem(old); localStorage.removeItem(`${old}${CITATIONS}`); delete index[old];
   }
   localStorage.setItem(DRAFT_INDEX, JSON.stringify(index));
 }
@@ -44,7 +46,7 @@ export function writeDraft(key: string, text: string) {
   try {
     if (text) localStorage.setItem(key, text); else localStorage.removeItem(key);
     try { sessionStorage.removeItem(key); } catch { /* the old copy only shadows nothing once localStorage has it */ }
-    indexDraft(key, Boolean(text));
+    indexDraft(key, Boolean(text) || localStorage.getItem(`${key}${CITATIONS}`) !== null);
   } catch { /* storage full or blocked: the draft lives for this visit only */ }
 }
 
@@ -57,8 +59,9 @@ export function writeDraftJson(key: string, value: unknown | null) {
   try {
     if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, JSON.stringify(value));
     try { sessionStorage.removeItem(key); } catch { /* as above */ }
-    // Indexed too, so quoted passages left without words are dropped with the oldest drafts.
-    indexDraft(key, value !== null);
+    // A draft's quoted passages share its slot in the index, so ones left without words go with the oldest drafts.
+    const owner = key.endsWith(CITATIONS) ? key.slice(0, -CITATIONS.length) : key;
+    indexDraft(owner, value !== null || localStorage.getItem(owner) !== null);
   } catch { /* storage full or blocked: kept for this visit only */ }
 }
 

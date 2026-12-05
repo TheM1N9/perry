@@ -797,7 +797,7 @@ export function ChatScreen() {
       }
       // Lost on the way, refused for load, or Perry's own fault: sending again may work. Anything else Perry said no to.
       const retryable = !submission.controller.signal.aborted
-        && (!(cause instanceof BackendError) || cause instanceof WriteOutcomeUnknownError || cause.status === 429 || cause.status >= 500);
+        && (!(cause instanceof BackendError) || cause instanceof WriteOutcomeUnknownError || cause.status === 408 || cause.status === 429 || cause.status >= 500);
       const error = submission.controller.signal.aborted ? "Sending cancelled." : cause instanceof WriteOutcomeUnknownError ? "Perry couldn't confirm it arrived." : errorText(cause);
       Object.assign(job, { error, retryable });
       void saveOutboxJob(job);
