@@ -104,7 +104,7 @@ function Steps({ work, serverKey, rowSizing }: { work: Work; serverKey: string; 
 
 function StepRow({ step, rowSizing }: { step: WorkStep; rowSizing: ReturnType<typeof deriveThreadWorkLogSizing> }) {
   const iconColor = useUniwindTheme()["--color-icon-subtle"]!;
-  const failed = step.status === "error";
+  const failed = step.status === "error" || step.status === "declined";
   if (step.status === "running") {
     return (
       <View className="flex-row items-center gap-1.5 px-0.5" style={{ minHeight: rowSizing.estimatedRowHeight }}>
