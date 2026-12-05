@@ -1,0 +1,92 @@
+/**
+ * The Library tab's parts: a group's heading, a file's tile (its picture for an image, else an icon with the end of
+ * its name, then its name and date, with a sparkle when Perry made it, as the desktop's gallery shows it), and a
+ * meeting's row (its time, title and first words, then its length or how its write-up stands, as the desktop's list).
+ */
+import { memo, useState } from "react";
+import { Image, Pressable, View } from "react-native";
+import type { LibraryItem } from "@/convex/library";
+import type { LibraryKind } from "@/convex/lib/library";
+import type { MeetingSummary } from "@/convex/meetings";
+import { SymbolView, type AppSymbolName } from "~/t3/components/ui/AppSymbol";
+import { AppText as Text } from "~/t3/components/ui/AppText";
+import { cn } from "~/t3/lib/cn";
+import { imageSource, keptFile, type Server } from "./files";
+import { extension, fileDate, lengthOf, MEETING_STATUS, timeOf } from "./list";
+
+/** A group's name and how many are in it. */
+export function GroupHeader({ title, count }: { title: string; count: number }) {
+  return (
+    <View accessible accessibilityRole="header" accessibilityLabel={`${title}, ${count}`} className="flex-row items-center gap-2 px-2 pb-2 pt-5">
+      <Text textRole="footnote" className="font-t3-medium text-foreground-muted">{title}</Text>
+      <Text textRole="footnote" className="tabular-nums text-foreground-muted">{count}</Text>
+    </View>
+  );
+}
+
+const KIND_SYMBOL: Record<LibraryKind, AppSymbolName> = { image: "photo", document: "doc.text", media: "play", other: "doc" };
+
+/** What a tile shows of a file: the picture itself, or its kind and the end of its name. */
+export function Thumb({ item, server, large = false }: { item: Pick<LibraryItem, "id" | "name" | "kind" | "contentType">; server: Server; large?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  const picture = item.kind === "image" && item.contentType !== "image/svg+xml" && !failed;
+  if (picture) {
+    const kept = keptFile(item.id);
+    return (
+      // Decoded at the tile's size: Android scales it down as it loads; iOS draws it at the view's size.
+      <Image accessibilityIgnoresInvertColors resizeMode="cover" resizeMethod="resize" onError={() => setFailed(true)}
+        source={kept ? { uri: kept } : imageSource(server, item.id)} style={{ width: "100%", height: "100%" }} />
+    );
+  }
+  const ext = extension(item.name);
+  return (
+    <View className="h-full w-full items-center justify-center gap-1">
+      <SymbolView name={KIND_SYMBOL[item.kind]} size={large ? 40 : 24} tintColorClassName="accent-icon-muted" type="monochrome" />
+      {ext ? <Text className={cn("font-t3-medium tracking-wide text-foreground-muted", large ? "text-sm" : "text-[11px]")}>{ext}</Text> : null}
+    </View>
+  );
+}
+
+/** One file in the grid: tap opens its page. */
+export const FileTile = memo(function FileTile({ item, server, now, width, onOpen }: {
+  item: LibraryItem; server: Server; now: number; width: number; onOpen: (item: LibraryItem) => void;
+}) {
+  const date = fileDate(item.createdAt, now);
+  return (
+    <Pressable testID="library-file" accessibilityRole="button" accessibilityLabel={`${item.name}, ${item.by === "perry" ? "made by Perry, " : ""}${date}`}
+      onPress={() => onOpen(item)} style={{ width }} className="gap-1.5 active:opacity-70">
+      <View className="aspect-square overflow-hidden rounded-[16px] bg-grouped-card">
+        <Thumb item={item} server={server} />
+      </View>
+      <View className="gap-0.5 px-0.5">
+        <Text numberOfLines={1} className="font-t3-medium text-sm text-foreground">{item.name}</Text>
+        <View className="flex-row items-center gap-1">
+          {item.by === "perry" ? <SymbolView name="sparkles" size={11} tintColorClassName="accent-primary-text" type="monochrome" /> : null}
+          <Text numberOfLines={1} className="text-xs tabular-nums text-foreground-muted">{date}</Text>
+        </View>
+      </View>
+    </Pressable>
+  );
+});
+
+/** One meeting in its day: its time, title and first words, then its length or how its write-up stands. */
+export const MeetingRow = memo(function MeetingRow({ meeting, first, onOpen }: { meeting: MeetingSummary; first: boolean; onOpen: (meeting: MeetingSummary) => void }) {
+  const status = MEETING_STATUS[meeting.status];
+  const length = meeting.endedAt !== undefined ? lengthOf(meeting.endedAt - meeting.startedAt) : null;
+  const time = timeOf(meeting.startedAt);
+  return (
+    <Pressable testID="library-meeting" accessibilityRole="button"
+      accessibilityLabel={[meeting.title, time, status ?? length].filter(Boolean).join(", ")}
+      onPress={() => onOpen(meeting)}
+      className={cn("min-h-14 flex-row items-start gap-3 bg-grouped-card px-4 py-3 active:bg-row-hover", !first && "border-t border-separator")}>
+      <Text className="w-[62px] pt-0.5 text-sm tabular-nums text-foreground-muted">{time}</Text>
+      <View className="min-w-0 flex-1 gap-0.5">
+        <Text numberOfLines={2} className="font-t3-medium text-base text-foreground">{meeting.title}</Text>
+        {meeting.preview ? <Text numberOfLines={1} className="text-sm text-foreground-muted">{meeting.preview}</Text> : null}
+      </View>
+      {status ? (
+        <Text className={cn("pt-0.5 text-sm", meeting.status === "failed" ? "font-t3-medium text-warning-foreground" : "text-primary-text")}>{status}</Text>
+      ) : length ? <Text className="pt-0.5 text-sm tabular-nums text-foreground-muted">{length}</Text> : null}
+    </Pressable>
+  );
+});

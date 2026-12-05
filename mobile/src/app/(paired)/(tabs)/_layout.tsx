@@ -34,6 +34,10 @@ function Tabs({ chatKey }: { chatKey: string }) {
         <NativeTabs.Trigger.Label>To-dos</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Badge hidden={!todos}>{todos}</NativeTabs.Trigger.Badge>
       </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="library">
+        <NativeTabs.Trigger.Icon sf="books.vertical" md="folder_open" />
+        <NativeTabs.Trigger.Label>Library</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
       <NativeTabs.Trigger name="dashboard">
         <NativeTabs.Trigger.Icon sf="square.grid.2x2" md="dashboard" />
         <NativeTabs.Trigger.Label>Dashboard</NativeTabs.Trigger.Label>
