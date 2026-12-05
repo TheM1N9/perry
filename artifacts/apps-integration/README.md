@@ -149,9 +149,7 @@ owner.
     meeting's notification, opened from the Chats tab, lands on
     `/meeting/<id>`; Rename (in the header, `[data-testid="meeting-menu"]`, on
     the web) renames it in place (`meetings:get` reads it back), and Delete,
-    asked first, deletes it. If a Board step failed and left Perry paused,
-    Perry is resumed before these steps, since a paused Perry neither replies
-    nor writes notes.
+    asked first, deletes it.
 15. `notificationSwitchSavedWithSetPrefs`, `pauseAndResume` (from Settings).
 16. `desktopLocalOwnerMode`: signed in with the owner key from `.env.local`;
     the tray's Needs you count and a notification follow an approval; the click

@@ -830,10 +830,6 @@ try {
   let madeFile: LibraryRow | undefined;
   let meetingId = "";
   let meetingPush: Pushed | undefined;
-  // A Board step that failed midway can leave Perry paused, which would stop every reply and note below.
-  if ((await call<{ paused?: boolean }>("pause:status", { key: KEY }).catch(() => ({ paused: false }))).paused) {
-    await call("pause:set", { key: KEY, paused: false });
-  }
 
   await step("libraryFileMadeByPerry", async () => {
     // Perry shows a file in its reply (share_file, as an engine does), which puts it in the Library as made by Perry.
