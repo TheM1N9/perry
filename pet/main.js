@@ -319,7 +319,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
    */
   const applyMouse = () => {
     if (!win || win.isDestroyed()) return;
-    if (ghost) return win.setIgnoreMouseEvents(true);
+    // Hidden, he forwards nothing: a window that forwards keeps Windows' hook from coming back for the others (the Notetaker's pill).
+    if (ghost || !win.isVisible()) return win.setIgnoreMouseEvents(true);
     if (solid) return win.setIgnoreMouseEvents(false);
     win.setIgnoreMouseEvents(true, { forward: false });
     // The Notetaker's pill forwards too, and the hook comes back only once no window does.
@@ -514,9 +515,9 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       },
     });
     win = self;
-    // His timers run only while he is on screen.
-    self.on("show", watchPet);
-    self.on("hide", watchPet);
+    // His timers run only while he is on screen, and he hears the pointer only then (applyMouse).
+    self.on("show", () => { watchPet(); applyMouse(); });
+    self.on("hide", () => { watchPet(); applyMouse(); });
     self.setAlwaysOnTop(true, "floating");
     // skipTransformProcessType: otherwise macOS turns him back into a regular app for this, and his Dock icon comes back.
     self.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false, skipTransformProcessType: true });
