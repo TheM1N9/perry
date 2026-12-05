@@ -7,6 +7,7 @@
  * does not allow in one.
  */
 import type { Href } from "expo-router";
+import { LIBRARY_TAB } from "~/library/tab";
 
 export const APPROVAL_CATEGORY = "perry_approval";
 export const APPROVE = "approve";
@@ -60,6 +61,8 @@ export function hrefFor({ kind, chatId, approvalId, questionId, todoId, meetingI
     case "reply":
       return (chatId ? `/chat/${chatId}` : "/") as Href;
     case "meeting":
-      return meetingId ? { pathname: "/meeting/[id]", params: { id: meetingId } } : { pathname: "/library", params: { view: "meetings" } };
+      if (meetingId) return { pathname: "/meeting/[id]", params: { id: meetingId } };
+      // Without its id: the Meetings list, where the Library is a tab; Chats on Android until it is one there.
+      return LIBRARY_TAB ? { pathname: "/library", params: { view: "meetings" } } : "/";
   }
 }

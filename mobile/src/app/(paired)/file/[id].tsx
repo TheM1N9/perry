@@ -19,6 +19,7 @@ import { useAsk } from "~/board/ask";
 import { readKeptFiles } from "~/library/cache";
 import { fetchFile, forgetFile, imageSource, keptFile, openFile, OPENS_FILES, shareFile, type Server } from "~/library/files";
 import { fromLabel, sourceChat } from "~/library/list";
+import { sayLibrary } from "~/library/notice";
 import { Thumb } from "~/library/rows";
 import { usePerry } from "~/perry/provider";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
@@ -108,8 +109,10 @@ function FileView({ item, live, server, offline }: { item: Shown; live: boolean;
     onChoose: () => {
       setBusy("delete");
       setSaid(null);
-      remove({ key, id: item.id }).then(() => {
+      remove({ key, id: item.id }).then((done) => {
         forgetFile(item.id);
+        // Perry couldn't delete it from the computer (open elsewhere), or it was never Perry's to delete: said so.
+        if (done.kept) sayLibrary("Removed from the Library. The file is still on your computer.");
         router.back();
       }, (cause: unknown) => {
         setSaid({ tone: "error", text: `Couldn't delete it: ${errorText(cause)}` });
@@ -179,7 +182,10 @@ function Picture({ item, server, offline }: { item: Shown; server: Server; offli
   const [fetched, setFetched] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (Platform.OS !== "web" || offline) return;
+    if (offline) return;
+    // Perry back, or another picture: tried again.
+    setFailed(false);
+    if (Platform.OS !== "web") return;
     const controller = new AbortController();
     fetchFile(server, { id: item.id, name: item.name, contentType: item.contentType }, controller.signal)
       .then(setFetched, () => { if (!controller.signal.aborted) setFailed(true); });

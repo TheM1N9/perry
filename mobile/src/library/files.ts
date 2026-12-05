@@ -33,8 +33,9 @@ export function imageSource(server: Server, id: string) {
 /** A name that stays inside its folder. */
 const safeName = (name: string) => name.replace(/[/\\:\0]/g, "_").replace(/^\.+/, "").slice(0, 120) || "file";
 
-/** The file's copy on this phone, already downloaded, or null. */
+/** The file's copy on this phone, already downloaded, or null (while it is still downloading, too). */
 export function keptFile(id: string): string | null {
+  if (flights.has(id)) return null;
   try {
     const folder = new Directory(root(), safeName(id));
     if (!folder.exists) return null;
@@ -57,9 +58,15 @@ export function fetchFile(server: Server, file: FileRef, signal: AbortSignal): P
   if (kept) return Promise.resolve(kept);
   if (signal.aborted) return Promise.reject(stopped());
   let flight = flights.get(file.id);
+  // One stopped a moment ago (its page closed) is still ending: a new one starts once it has cleared its folder.
+  const ending = flight?.controller.signal.aborted ? flight.promise.then(() => {}, () => {}) : Promise.resolve();
+  if (flight?.controller.signal.aborted) flight = undefined;
   if (!flight) {
     const controller = new AbortController();
-    const promise = download(server, file, controller.signal).finally(() => {
+    const promise = ending.then(() => {
+      if (controller.signal.aborted) throw stopped();
+      return download(server, file, controller.signal);
+    }).finally(() => {
       if (flights.get(file.id)?.controller === controller) flights.delete(file.id);
     });
     flight = { controller, promise, waiting: 0 };
@@ -102,10 +109,11 @@ async function download(server: Server, file: FileRef, signal: AbortSignal): Pro
   }
 }
 
-/** Keeps the newest downloads within the caps; `keep` (the one just made) always stays. */
+/** Keeps the newest downloads within the caps; `keep` (the one just made) counts toward them but always stays. */
 function evict(keep: string) {
   try {
-    const folders = root().list().filter((entry): entry is Directory => entry instanceof Directory && !flights.has(entry.name))
+    const kept = safeName(keep);
+    const folders = root().list().filter((entry): entry is Directory => entry instanceof Directory && (entry.name === kept || !flights.has(entry.name)))
       .map((folder) => {
         const file = folder.list().find((entry): entry is File => entry instanceof File);
         return { folder, size: file?.size ?? 0, at: file?.modificationTime ?? 0 };
@@ -116,7 +124,7 @@ function evict(keep: string) {
     for (const { folder, size } of folders) {
       count += 1;
       bytes += size;
-      if (folder.name !== safeName(keep) && (count > MAX_FILES || bytes > MAX_BYTES)) folder.delete();
+      if (folder.name !== kept && (count > MAX_FILES || bytes > MAX_BYTES)) folder.delete();
     }
   } catch {
     // The cache can't be read: the system clears it in time.

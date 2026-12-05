@@ -161,8 +161,10 @@ and why, and everything else works, the Board included. Android builds ignore it
 ## The Library
 
 The Library tab has Perry's Library and Meetings, switched by a segmented
-control at the top (SwiftUI's on an iPhone, T3's flat one on Android and the
-web).
+control at the top (SwiftUI's on an iPhone, T3's flat one in a browser). It is
+not a tab on Android yet, whose tab bar holds five (`src/library/tab.ts`); it
+comes there when the tabs are four. "Meeting notes ready" still opens the
+meeting there, and one without a meeting opens Chats.
 
 Files is a grid of every file you gave Perry and every file it made: a
 picture shows itself, anything else its kind and the end of its name, each
@@ -173,7 +175,8 @@ filter. A file opens its page (`/file/<id>`): a picture full width (pinch to
 zoom on an iPhone), any other file opened in the phone's own viewer (Quick
 Look on an iPhone, the app that opens it on Android), its size, when it came,
 who made it, and the chat it came from, which opens. Share downloads it and
-opens the share sheet; Delete asks first, in the desktop's words.
+opens the share sheet; Delete asks first, in the desktop's words, and says so
+when the file stays on the computer.
 
 A file's bytes come from Perry's `/api/media/library/<id>` with this phone's
 key in a bearer header, never in the address, as a chat's photos do. Pictures
