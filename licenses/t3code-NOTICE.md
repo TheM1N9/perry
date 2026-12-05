@@ -78,3 +78,12 @@ The Board tab copies no further T3 files. It asks a task's question and a change
 with detents and a grabber, and on Android as a modal, as T3 Code's route options present its sheets. Its lanes,
 words and what each item offers follow Perry's desktop Board (`components/dashboard/screens/board*.tsx`), in Perry's
 own `mobile/src/board/`.
+
+The To-dos tab copies no further T3 files. Its rows' swipe (`mobile/src/todos/swipe.tsx`) lifts pieces of T3 Code's
+`features/home/thread-swipe-actions.tsx`, naming Perry's edits at its top: an action on each side (Tomorrow and
+Delete), T3's spring, full-swipe mark, stretching action circle and light haptic as the full swipe arms, and the web's
+click after a drag swallowed. Its Undo notice uses T3's `Toast`, placed above the tab bar as PR4's port of
+`ThreadUndoNotice.tsx` places it, and its sheet (`mobile/src/app/(paired)/todo/[id].tsx`) T3's `ListSection`,
+`ListRowLayout`, `ListActionRow`, `RowPressable` and `RadioIndicator`, presented as the Board's sheet is.
+`components/ui/AppSymbol.android.tsx` gains three symbols for it (flame, repeat, sparkles). Its words, sections and
+calls follow Perry's desktop to-dos (`components/todos/todos.tsx`, `components/pet/pet.tsx`).

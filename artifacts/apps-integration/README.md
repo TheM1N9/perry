@@ -99,20 +99,37 @@ owner.
     "Perry is paused" between, `pause:status` read back each way.
     `oldNeedsYouLinkLandsOnTheBoard`: `/needs-you?approval=<id>` lands on the
     Board with that approval at its top, answered there.
-13. `notificationSwitchSavedWithSetPrefs`, `pauseAndResume` (from Settings).
-14. `desktopLocalOwnerMode`: signed in with the owner key from `.env.local`;
+13. The To-dos tab (`todosTab…` and the steps after it), each ending in a
+    screenshot (`18-` to `29-`). `todosTabQuickAddReadsTheTime`: "call Sam
+    2pm" in "Add a to-do" (`[data-testid="todo-add"]`) reads "Today, 2:00 PM"
+    (or "Tomorrow, 2:00 PM" once 2 pm has passed on the owner's clock) in
+    `[data-testid="todo-reading"]`; Add to-do puts it on `todos:board` at 2 pm
+    in Perry's timezone, in Today (or Later). `todosTickThenUndo`: its circle
+    (`Done: “call Sam”`) moves it to Done today with `todos:setDone` sent, and
+    the Undo notice (`[data-testid="todo-undo"]`) brings it back.
+    `todosSwipeToTomorrowThenUndo`: a mouse drag right across its row moves it
+    to tomorrow at 2 pm (`todos:edit`), and Undo puts back its time.
+    `todosEditSheetRenamesAndRepeats`: its row opens the sheet (`/todo/<id>`,
+    `[data-testid="todo-sheet"]`); a new title (`[data-testid="todo-title"]`)
+    and Every day read back as "Call Sam back" repeating `0 14 * * *`.
+    `todosDeleteConfirmedThenUndo`: the sheet's Delete asks in an action sheet,
+    deletes, and Undo restores it with its time and repeat.
+    `todoNotificationOpensTheTab`: a to-do's notification, opened from the
+    Chats tab, lands on `/todos` with the row lit for a moment.
+14. `notificationSwitchSavedWithSetPrefs`, `pauseAndResume` (from Settings).
+15. `desktopLocalOwnerMode`: signed in with the owner key from `.env.local`;
     the tray's Needs you count and a notification follow an approval; the click
     opens its chat.
-15. `desktopPairedAsADesktopDevice`: no `.env.local`, so it pairs by code as a
+16. `desktopPairedAsADesktopDevice`: no `.env.local`, so it pairs by code as a
     desktop; Perry lists a phone and a desktop; its tray and notifications work
     on the device key; an approval answered in its chat is recorded as the
     desktop's, and Settings → Access & approvals says who answered each.
-16. `revokeThePhone`: `devices:remove`, as Settings → Devices does. The app is
+17. `revokeThePhone`: `devices:remove`, as Settings → Devices does. The app is
     back at pairing saying why; its key, its dashboard session and its event
     stream are refused, its push tokens deleted (E6, E72, E77); the paired
     desktop stays connected. `revokeTheDesktop`: heard with its window
     closed; opened, it is back at pairing, saying why, its address filled in.
-17. `noUncaughtPageErrors`, `noKeyInLogs`.
+18. `noUncaughtPageErrors`, `noKeyInLogs`.
 
 Not checked here: a real camera scanning the QR, real push delivery through
 Apple or Google, a notification shown by a phone, the native web view, hold to
