@@ -22,6 +22,8 @@ export type MeetingBridge = {
   stopMeeting?: () => Promise<ListeningState>;
   /** What the paste shortcut pastes: the words as he wrote them down, learned spellings and all. */
   setLastHeard?: (text: string) => void;
+  /** The microphone chosen in his menu, by name, which meetings hear too ("" for the computer's default). */
+  setMicrophone?: (name: string) => void;
   setPasteHotkey?: (accelerator: string) => Promise<HotkeyState>;
   /** The paste shortcut was pressed: what came of it. */
   onPasted?: (listener: (how: "pasted" | "copied" | "nothing" | "failed") => void) => () => void;
