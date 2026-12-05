@@ -178,7 +178,11 @@ export function setupFlow({ fetch, home, commit, env = process.env, platform = p
         set(PHASES[at], { state: "running", detail: lastLine(output).slice(0, 160) }, true);
       };
       const ran = await perry(["setup", "--from-app"], signal, follow);
-      if (signal.aborted) return;
+      if (signal.aborted) {
+        // The run loop marks this line stopped; the part that was running is stopped too, not left spinning.
+        if (at > 0) set(PHASES[at], { state: "todo", detail: "Stopped" });
+        return;
+      }
       follow(ran.output);
       if (ran.code !== 0) throw new SetupError(PHASE_FAILED[PHASES[at]], { details: ran.output.slice(-3000) });
       for (const phase of PHASES.slice(1)) set(phase, { state: "done", detail: "" });
