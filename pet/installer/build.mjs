@@ -11,16 +11,17 @@
  *
  * The app is pet/ itself, copied to dist/app-<arch> with only what it needs to
  * run, installed there from pet's own lockfile for that processor. pet/ and
- * its node_modules are left as they are. Nothing is signed with a certificate;
- * a Mac build is signed ad hoc, without which Apple Silicon calls it damaged.
+ * its node_modules are left as they are. Signed with the certificates given
+ * (signing, below); without them, a Mac build is signed ad hoc, without which
+ * Apple Silicon calls it damaged.
  *
  * PERRY_PREBUILT names a folder holding the perry command's release for each
  * system and processor built, as <platform>-<arch>/perry: Perry prebuilt with
  * a Node and npm of his own (scripts/pack-cli.ts; pet/desktop/release.js says
  * why). Each app carries its own in its resources, as `perry`, and
  * "Set up Perry on this computer" installs that, with nothing to download or
- * build. Without PERRY_PREBUILT the app carries none and sets Perry up from
- * source, as an app run from a checkout does.
+ * build. Without PERRY_PREBUILT the app carries none and downloads his
+ * channel's newest release to set him up, as an app run from a checkout does.
  *
  * An app that carries Perry is his version (1.2.0 from a v1.2.0 tag, 1.2.0-nightly.41 from main), and updates itself
  * from that version's channel (pet/desktop/version.js, pet/desktop/updater.js): electron-builder names the channel's
@@ -35,7 +36,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Arch, Platform, build } from "electron-builder";
 import sharp from "sharp";
-import { channelBase, channelOf, compareVersions } from "../desktop/version.js";
+import { channelBase, channelOf, isVersion } from "../desktop/version.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PET = dirname(HERE);
@@ -51,6 +52,36 @@ for (const arch of archs) if (!["arm64", "x64"].includes(arch)) throw new Error(
 
 const json = (file) => JSON.parse(readFileSync(file, "utf8"));
 
+/**
+ * Signing (docs/desktop-install.md), from the certificates the owner adds as the repository's secrets, which
+ * desktop.yml hands over as electron-builder's own variables. A secret not added comes through empty, and is no
+ * certificate: without one, the app is unsigned (ad hoc on a Mac), as it always was.
+ *
+ *   macOS    CSC_LINK and CSC_KEY_PASSWORD: a Developer ID Application certificate (.p12, base64). Signed, the app runs
+ *            under the hardened runtime (entitlements.mac.plist) and gets a zip beside each dmg, which is what an
+ *            installed app updates itself from (Squirrel takes only a signed app). Notarised as well with APPLE_ID,
+ *            APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID.
+ *   Windows  CSC_LINK and CSC_KEY_PASSWORD: a code signing certificate (.pfx, base64); or Azure Trusted Signing, with
+ *            AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET (an app registration allowed to sign) and
+ *            AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT, AZURE_SIGNING_PROFILE and AZURE_SIGNING_PUBLISHER (the
+ *            certificate's subject name).
+ */
+const APPLE = ["APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID"];
+const AZURE = ["AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "AZURE_SIGNING_ENDPOINT", "AZURE_SIGNING_ACCOUNT", "AZURE_SIGNING_PROFILE", "AZURE_SIGNING_PUBLISHER"];
+for (const name of ["CSC_LINK", "CSC_KEY_PASSWORD", ...APPLE, ...AZURE]) if (!process.env[name]?.trim()) delete process.env[name];
+const given = (names) => names.every((name) => process.env[name]);
+const signing = {
+  mac: platform === "darwin" && given(["CSC_LINK"]),
+  notarized: platform === "darwin" && given(["CSC_LINK", ...APPLE]),
+  windows: platform === "win32" && (given(["CSC_LINK"]) || given(AZURE)),
+  azure: platform === "win32" && !given(["CSC_LINK"]) && given(AZURE),
+};
+if (platform === "darwin" && !signing.notarized && APPLE.some((name) => process.env[name])) {
+  console.warn(`Not notarised: ${signing.mac ? APPLE.filter((name) => !process.env[name]).join(", ") : "CSC_LINK"} missing.`);
+}
+if (platform === "win32" && !signing.windows && AZURE.some((name) => process.env[name])) console.warn(`Not signed: ${AZURE.filter((name) => !process.env[name]).join(", ")} missing.`);
+console.log(signing.mac ? `Signing with a Developer ID${signing.notarized ? ", and notarising" : ", not notarised"}` : signing.windows ? `Signing${signing.azure ? " with Azure Trusted Signing" : ""}` : "Not signed: no certificate given");
+
 /** The Perry prebuilt this processor's app carries, checked to be for it; null without PERRY_PREBUILT. */
 function prebuiltFor(arch) {
   if (!process.env.PERRY_PREBUILT) return null;
@@ -61,24 +92,11 @@ function prebuiltFor(arch) {
   // He runs on the Node he carries, whose npm installs engines (pet/desktop/release.js): the perry command's release.
   if (!existsSync(join(dir, "node", platform === "win32" ? "node.exe" : join("bin", "node")))) throw new Error(`${dir} has no Node of its own: an app carries the perry command's release.`);
   // electron-builder takes the app's version as a semantic version, and the app's updates compare them.
-  if (compareVersions(built.version, built.version) === null) throw new Error(`${dir} is Perry ${built.version}, not a version an app can update from.`);
+  if (!isVersion(built.version)) throw new Error(`${dir} is Perry ${built.version}, not a version an app can update from.`);
   return { dir, version: built.version };
 }
 const pet = json(join(PET, "package.json"));
 const { version: repoVersion } = json(join(REPO, "package.json"));
-/**
- * The commit this app is built from: "Set up Perry on this computer" (pet/desktop/setup.js) downloads Perry's
- * source at it, so the server set up beside the app is the one it was made with. None outside a git checkout.
- */
-const commit = (() => {
-  try {
-    return execSync("git rev-parse HEAD", { cwd: REPO, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
-  } catch {
-    // A source archive: setup takes the latest Perry instead.
-    return null;
-  }
-})();
-
 /** The app's icons, from the dashboard's (app/icon.svg, the same platypus): pet/icon.png is only tray sized. */
 async function icons() {
   mkdirSync(RESOURCES, { recursive: true });
@@ -150,10 +168,11 @@ function stage(arch, version) {
     main: "packaged.js",
     // The name its windows give the Linux desktop, to be matched with the installed launcher.
     desktopName: "perry-desktop.desktop",
-    ...(commit ? { perrySource: { commit } } : {}),
     scripts: undefined,
     dependencies,
     devDependencies: { electron },
+    // A signed Mac app can put a newer one in its own place (pet/desktop/updater.js); an unsigned one can't.
+    ...(signing.mac ? { perryUpdates: { replaces: true } } : {}),
   }, null, 2)}\n`);
   return dir;
 }
@@ -181,17 +200,30 @@ const config = {
   mac: {
     category: "public.app-category.productivity",
     icon: join(RESOURCES, "icon-mac.png"),
-    // Ad hoc, with no certificate. docs/desktop-install.md says what to change to sign and notarise.
-    identity: "-",
-    hardenedRuntime: false,
-    notarize: false,
+    // Ad hoc, with no certificate; signed with the one given (signing, above), under the hardened runtime.
+    ...(signing.mac ? {
+      hardenedRuntime: true,
+      entitlements: join(HERE, "entitlements.mac.plist"),
+      entitlementsInherit: join(HERE, "entitlements.mac.plist"),
+      notarize: signing.notarized,
+    } : { identity: "-", hardenedRuntime: false, notarize: false }),
     extendInfo: {
       NSMicrophoneUsageDescription: "Perry listens when you talk to him, and when you ask him to take meeting notes.",
       NSAudioCaptureUsageDescription: "Perry hears the other side of a call to take meeting notes, when you ask him to.",
       NSLocalNetworkUsageDescription: "Perry connects to your Perry server on your own network.",
     },
   },
-  win: { icon: join(RESOURCES, "icon.png") },
+  win: {
+    icon: join(RESOURCES, "icon.png"),
+    ...(signing.azure ? {
+      azureSignOptions: {
+        publisherName: process.env.AZURE_SIGNING_PUBLISHER,
+        endpoint: process.env.AZURE_SIGNING_ENDPOINT,
+        codeSigningAccountName: process.env.AZURE_SIGNING_ACCOUNT,
+        certificateProfileName: process.env.AZURE_SIGNING_PROFILE,
+      },
+    } : {}),
+  },
   // Per user, no administrator prompt.
   nsis: { oneClick: true, perMachine: false },
   linux: {
@@ -214,7 +246,8 @@ const config = {
 };
 
 await icons();
-const [system, targets] = platform === "darwin" ? [Platform.MAC, ["dmg"]]
+// A signed Mac app updates itself from a zip; the dmg is for a first install.
+const [system, targets] = platform === "darwin" ? [Platform.MAC, signing.mac ? ["dmg", "zip"] : ["dmg"]]
   : platform === "win32" ? [Platform.WINDOWS, ["nsis"]]
   : [Platform.LINUX, ["AppImage", "deb"]];
 rmSync(join(DIST, "out"), { recursive: true, force: true });
@@ -226,7 +259,7 @@ const filesList = (text) => /^files:\n((?:[ ]{2}.*\n)+)/m.exec(text)?.[1] ?? "";
 for (const arch of archs) {
   const prebuilt = prebuiltFor(arch);
   if (prebuilt) console.log(`Carrying Perry ${prebuilt.version} for ${platform}-${arch}`);
-  else console.warn(`No PERRY_PREBUILT: the ${arch} app carries no Perry, and sets him up from source.`);
+  else console.warn(`No PERRY_PREBUILT: the ${arch} app carries no Perry, and downloads his channel's newest release to set him up.`);
   const projectDir = stage(arch, prebuilt?.version ?? repoVersion);
   // A copy each time: electron-builder rewrites the config it is given, which broke the second Mac build.
   const own = structuredClone(config);

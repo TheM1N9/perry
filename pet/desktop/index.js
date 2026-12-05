@@ -13,7 +13,7 @@
 
 import { app, clipboard, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, shell, Tray } from "electron";
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, sep } from "node:path";
 import { alertTracker, needsYouCount, routes } from "./alerts.js";
 import { watchPerry } from "./live.js";
@@ -895,16 +895,6 @@ export function createDesktop(host) {
     },
   };
 
-  /** The commit of Perry's source this app was built from (pet/installer/build.mjs), for setup to download. */
-  function sourceCommit() {
-    try {
-      return JSON.parse(readFileSync(join(app.getAppPath(), "package.json"), "utf8")).perrySource?.commit ?? null;
-    } catch {
-      // Run from a checkout: no commit, so setup takes the latest.
-      return null;
-    }
-  }
-
   /** This app's own program, for Perry to run on as Node: an AppImage's file, not its mount, which goes when it quits. */
   function appProgram() {
     const { APPIMAGE, APPDIR } = process.env;
@@ -926,8 +916,8 @@ export function createDesktop(host) {
     // old setup left is moved onto the carried release.
     if ((connection.mode !== "unpaired" && !setup && !movable()) || pairing) return;
     setup ??= setupFlow({
-      fetch, home, commit: sourceCommit(), onError: reportError,
-      // Installed, the Perry the app carries: nothing to download or build.
+      fetch, home, onError: reportError,
+      // Installed, the Perry the app carries: nothing to download. Run from a checkout, his channel's newest is.
       bundled: bundledPerry({ packaged: app.isPackaged }), execPath: appProgram(),
       onChange: (next) => {
         if (!enabled) return;

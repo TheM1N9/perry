@@ -68,7 +68,7 @@ jobs:
           case "$REF" in
             refs/tags/v*)
               version=${REF#refs/tags/v}
-              node --input-type=module -e "import { channelOf } from './pet/desktop/version.js'; if (channelOf(process.argv[1]) !== 'stable') process.exit(1)" "$version" \
+              node --input-type=module -e "import { channelOf, isVersion } from './pet/desktop/version.js'; if (!isVersion(process.argv[1]) || channelOf(process.argv[1]) !== 'stable') process.exit(1)" "$version" \
                 || { echo "::error::$REF is not a stable version (v1.2.0)"; exit 1; }
               echo "PERRY_VERSION=$version" >> "$GITHUB_ENV" ;;
             refs/heads/main) echo "PERRY_VERSION=$base-nightly.$RUN" >> "$GITHUB_ENV" ;;

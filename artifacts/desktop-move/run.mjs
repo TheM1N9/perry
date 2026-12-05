@@ -86,7 +86,7 @@ try {
 
   // The app's setup, as it starts itself on the first look.
   let last = null;
-  flow = setupFlow({ fetch, home, commit: "test", bundled: release, execPath: process.execPath, env, onChange: (state) => { last = state; }, onError: (message, cause) => console.error(message, cause) });
+  flow = setupFlow({ fetch, home, bundled: release, execPath: process.execPath, env, onChange: (state) => { last = state; }, onError: (message, cause) => console.error(message, cause) });
   const started = Date.now();
   const ok = await flow.run();
   const state = flow.state();
