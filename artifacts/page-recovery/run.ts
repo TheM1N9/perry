@@ -70,6 +70,9 @@ try {
     // meets the failed read waiting to retry and is not counted as a second retry on a slow runner.
     let streamOpened: Promise<unknown> = Promise.resolve();
     page.on("request", (request: any) => { if (request.url().endsWith("/api/backend/events")) streamOpened = request.response().catch(() => null); });
+    // A recovered read waits out the injected failure, which is held up to 5 s for the change stream (above), then the
+    // client's retry: on a slow Windows runner the hold alone used up a 5 s budget.
+    const RECOVERY_MS = 20_000;
     const pendingResponses = new Set<Promise<void>>();
     const responseReadFailures: Array<{ path: string; error: string }> = [];
     await page.route("**/api/backend/call", async (route: any) => {
@@ -106,14 +109,14 @@ try {
       for (const status of [500, 502, 503, 504]) {
         const before = count("notes:list");
         fault = { path: "notes:list", status, error: "Synthetic temporary server failure", remaining: 1 };
-        await gotoBrain(); await noteLink().waitFor({ timeout: 5_000 });
+        await gotoBrain(); await noteLink().waitFor({ timeout: RECOVERY_MS });
         assert.equal(await boundary().count(), 0);
         assert.equal(count("notes:list") - before, 2);
         check(`transientRead${status}RecoversWithoutBoundary`, true);
       }
       const beforeShell = count("dashboard:listChats");
       fault = { path: "dashboard:listChats", status: 500, error: "Synthetic temporary shared-shell failure", remaining: 1 };
-      const shellRecovered = page.waitForResponse((reply: any) => reply.url().endsWith("/api/backend/call") && reply.request().postDataJSON()?.path === "dashboard:listChats" && reply.status() === 200, { timeout: 5_000 });
+      const shellRecovered = page.waitForResponse((reply: any) => reply.url().endsWith("/api/backend/call") && reply.request().postDataJSON()?.path === "dashboard:listChats" && reply.status() === 200, { timeout: RECOVERY_MS });
       await gotoBrain(); await shellRecovered; await noteLink().waitFor();
       assert.equal(await boundary().count(), 0);
       assert.equal(count("dashboard:listChats") - beforeShell, 2);
@@ -121,7 +124,7 @@ try {
 
       const beforeChat = count("dashboard:getChatMessages");
       fault = { path: "dashboard:getChatMessages", status: 500, error: "Synthetic temporary chat-history failure", remaining: 1 };
-      const chatRecovered = page.waitForResponse((reply: any) => reply.url().endsWith("/api/backend/call") && reply.request().postDataJSON()?.path === "dashboard:getChatMessages" && reply.status() === 200, { timeout: 5_000 });
+      const chatRecovered = page.waitForResponse((reply: any) => reply.url().endsWith("/api/backend/call") && reply.request().postDataJSON()?.path === "dashboard:getChatMessages" && reply.status() === 200, { timeout: RECOVERY_MS });
       await page.goto(`${BASE}/chat/${chatId}`); await chatRecovered; await page.locator("#composer").waitFor();
       assert.equal(await boundary().count(), 0);
       assert.equal(count("dashboard:getChatMessages") - beforeChat, 2);
@@ -183,8 +186,16 @@ try {
       await noteLink().waitFor();
       check("changedDashboardBuildOffersReloadAndRecovers", true);
 
-      fault = { path: "notes:list", status: 500, error: "Synthetic failure before navigation", retryAfter: "2.137" };
-      const beforeLeave = count("notes:list");
+      // Armed when /brain commits, not before the navigation: the page being left can still refresh notes:list, and the
+      // timer patch below would then run in a document that the navigation is tearing down.
+      let beforeLeave = 0;
+      const arm = (frame: any) => {
+        if (frame !== page.mainFrame() || !frame.url().endsWith("/brain")) return;
+        page.off("framenavigated", arm);
+        beforeLeave = count("notes:list");
+        fault = { path: "notes:list", status: 500, error: "Synthetic failure before navigation", retryAfter: "2.137" };
+      };
+      page.on("framenavigated", arm);
       beforeFaultResponse = () => page.evaluate(() => {
         const nativeTimeout = window.setTimeout, nativeClearTimeout = window.clearTimeout;
         const observation = { timer: undefined as number | undefined, cancelled: false };
@@ -209,6 +220,7 @@ try {
         notes.navigationRetryCancelled = true;
         assert.equal(count("notes:list") - beforeLeave, 1);
       } finally {
+        page.off("framenavigated", arm);
         beforeFaultResponse = undefined;
         await page.evaluate(() => {
           (window as any).__restoreNavigationTimer?.();
