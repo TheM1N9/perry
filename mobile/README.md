@@ -245,8 +245,10 @@ row a label and where it stands, the details a page down:
   and open the Board.
 - **This phone:** Notifications (On or Off), Chats ("Settle after 7 days": the
   settle and delete days, `settle:setRetention`), and Connection (Tailscale,
-  Wi-Fi or Internet: the address in use, the others, the warning for one not
-  encrypted, and Try again).
+  Wi-Fi, which counts private and link-local addresses and names only the
+  local network knows, or Internet: the address in use, the others, the
+  warning for one not encrypted, and, while Perry doesn't answer, Try again,
+  Check again for an update, or Pair again when a different Perry answers).
 - **On your computer**, which lists what stays on the computer, each with a
   line on what it is. Its rows open nothing.
 - **About**: the app's and Perry's versions on the row, Perry's build on its

@@ -12,8 +12,10 @@ import { usePerry } from "./provider";
 export function PairLinkWhilePaired() {
   const { session, unpair } = usePerry();
   const [ask, sheet] = useAsk();
-  const current = useRef({ serverId: session!.server.serverId, name: session!.server.name, unpair, ask });
-  current.current = { serverId: session!.server.serverId, name: session!.server.name, unpair, ask };
+  const { serverId, name } = session!.server;
+  // What a link is checked against, kept current for the listener below, which is added once.
+  const current = useRef({ serverId, name, unpair, ask });
+  useEffect(() => { current.current = { serverId, name, unpair, ask }; }, [serverId, name, unpair, ask]);
 
   useEffect(() => {
     let mounted = true;

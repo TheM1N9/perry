@@ -106,16 +106,27 @@ const STATE = { checking: "Checking…", ask: "Not turned on", denied: "Off in t
 /** Whether this phone gets push, and why not (E43); the previews switch while it does. */
 function PushStatus() {
   const { status, turnOn, setPreviews } = usePush();
+  const online = usePerry().connection.status === "online";
   const [asking, setAsking] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
   const why = status.kind === "unavailable" || status.kind === "server" ? `${status.reason} The Board still works.`
-    : status.kind === "error" ? `${status.reason} The app tries again when it reconnects.` : undefined;
+    : status.kind === "error" ? `${status.reason} The app tries again when it reconnects.`
+    : status.kind === "on" && refused ? refused : undefined;
+  const changePreviews = (value: boolean) => {
+    setRefused(null);
+    setPreviewing(true);
+    setPreviews(value)
+      .catch((error: unknown) => setRefused(`Couldn't change notification previews: ${errorText(error)}`))
+      .finally(() => setPreviewing(false));
+  };
   return (
     <ListSection footer={why}>
       <ListRowLayout icon="bell.badge" label="Notifications" detail={STATE[status.kind]} />
       {status.kind === "ask" ? <ListActionRow label="Turn on notifications" loading={asking} onPress={() => { setAsking(true); void turnOn().finally(() => setAsking(false)); }} /> : null}
       {status.kind === "denied" ? <ListActionRow label="Open phone settings" onPress={() => { void Linking.openSettings(); }} /> : null}
       {status.kind === "on" && status.previews !== undefined ? (
-        <ListToggleRow label="Show previews in notifications" value={status.previews} onValueChange={(value) => void setPreviews(value)} />
+        <ListToggleRow label="Show previews in notifications" value={status.previews} disabled={!online || previewing} onValueChange={changePreviews} />
       ) : null}
     </ListSection>
   );

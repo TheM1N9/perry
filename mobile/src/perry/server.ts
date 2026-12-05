@@ -40,34 +40,49 @@ export function serverUrl(typed: string): string | null {
 
 /** Plain HTTP to anything but this device or a Tailscale address (Tailscale encrypts everything it carries) (E21). */
 export function unencrypted(url: string): boolean {
-  return url.startsWith("http:") && !/^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(url) && !tailnet(url);
+  const kind = addressKind(url);
+  return url.startsWith("http:") && kind !== "This device" && kind !== "Tailscale";
 }
 
 export const UNENCRYPTED_WARNING = "This address is not encrypted (http): others on this network could read your key and messages. Use it only on a network you trust, or pair over Tailscale.";
 
-const host = (url: string) => url.replace(/^[a-z]+:\/\//i, "").replace(/[:/].*$/, "").replace(/^\[|\]$/g, "");
+/** The host of an address, lower case: a name, an IPv4 address, or an IPv6 address without its brackets. */
+const host = (url: string) => {
+  const rest = url.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/^[^/?#]*@/, "");
+  const ipv6 = /^\[([^\]]+)\]/.exec(rest);
+  return (ipv6 ? ipv6[1]! : rest.replace(/[:/?#].*$/, "")).toLowerCase();
+};
+
+const ipv4 = (name: string) => /^\d+\.\d+\.\d+\.\d+$/.test(name) ? name.split(".").map(Number) : null;
 
 /** A ts.net name, or an address in Tailscale's 100.64.0.0/10 or fd7a:115c:a1e0::/48. */
 export function tailnet(url: string): boolean {
-  const name = host(url).toLowerCase();
+  const name = host(url);
   if (name.endsWith(".ts.net") || name.startsWith("fd7a:115c:a1e0:")) return true;
-  const [a, b] = name.split(".").map(Number);
-  return a === 100 && b !== undefined && b >= 64 && b < 128 && /^\d+\.\d+\.\d+\.\d+$/.test(name);
+  const four = ipv4(name);
+  return four !== null && four[0] === 100 && four[1]! >= 64 && four[1]! < 128;
 }
 
-/** 10/8, 172.16/12, 192.168/16, or a .local name. */
-function privateAddress(url: string): boolean {
-  const name = host(url).toLowerCase();
-  if (name.endsWith(".local")) return true;
-  const [a, b] = name.split(".").map(Number);
-  return /^\d+\.\d+\.\d+\.\d+$/.test(name) && (a === 10 || (a === 172 && b! >= 16 && b! < 32) || (a === 192 && b === 168));
+/**
+ * The local network: 10/8, 172.16/12, 192.168/16 and link-local 169.254/16; IPv6's unique local fc00::/7 and link-local
+ * fe80::/10; and a name only the local network knows (one without a dot, .local, .lan, .home.arpa, .internal).
+ */
+function localNetwork(name: string): boolean {
+  const four = ipv4(name);
+  if (four) {
+    const [a, b] = four as [number, number];
+    return a === 10 || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168) || (a === 169 && b === 254);
+  }
+  if (name.includes(":")) return /^f[cd][0-9a-f]{0,2}:/.test(name) || /^fe[89ab][0-9a-f]?:/.test(name);
+  return !name.includes(".") || /\.(local|lan|home\.arpa|internal)$/.test(name);
 }
 
 /** How this phone reaches Perry at `url`, in a word: over Tailscale, the Wi-Fi it shares with the computer, or the internet. */
 export function addressKind(url: string): "Tailscale" | "Wi-Fi" | "This device" | "Internet" {
   if (tailnet(url)) return "Tailscale";
-  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(url)) return "This device";
-  return privateAddress(url) ? "Wi-Fi" : "Internet";
+  const name = host(url);
+  if (name === "localhost" || name === "::1" || ipv4(name)?.[0] === 127) return "This device";
+  return localNetwork(name) ? "Wi-Fi" : "Internet";
 }
 
 const tsNet = (url: string) => /^https:\/\/[^/]+\.ts\.net(:|$)/i.test(url);
@@ -156,7 +171,7 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
   if (blocked) return { kind: "blocked", reason: blocked.probe.reason };
   const allTailnet = urls.length > 0 && urls.every(tailnet);
   // iOS asks once before the app may reach the local network; turned down, every LAN address fails like a dead one (E21).
-  const localNetwork = Platform.OS === "ios" && urls.some((url) => !tailnet(url) && privateAddress(url))
+  const localHint = Platform.OS === "ios" && urls.some((url) => addressKind(url) === "Wi-Fi")
     ? " If you turned off Local Network for Perry, turn it on in the iPhone's Settings → Perry." : "";
   // Away from home, only the Tailscale addresses can work: worth saying when the phone has some to try (E5).
   const awayHint = !allTailnet && urls.some(tailnet) ? " Away from your home network? Turn on Tailscale on this phone." : "";
@@ -165,7 +180,7 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
     tailnet: allTailnet,
     reason: allTailnet ? "Can't reach Perry over Tailscale. Turn on Tailscale on this phone."
       : (urls.length === 1 ? failures[0]?.probe.reason ?? `Can't reach ${host(urls[0]!)}.`
-        : "Can't reach Perry at any of its addresses. Check that your computer is on and Perry is running.") + awayHint + localNetwork,
+        : "Can't reach Perry at any of its addresses. Check that your computer is on and Perry is running.") + awayHint + localHint,
   };
 }
 

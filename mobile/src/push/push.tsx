@@ -38,6 +38,7 @@ type Push = {
   status: PushStatus;
   /** Ask the phone for permission, then register. */
   turnOn: () => Promise<void>;
+  /** Shows previews or not; on a refusal the switch goes back and the refusal is thrown, for the caller to say. */
   setPreviews: (previews: boolean) => Promise<void>;
   /** The last thing an answer led to, shown on the Board in a line: a quiet one goes by itself, a warning when dismissed. */
   outcome: Outcome | null;
@@ -151,7 +152,7 @@ export function PushProvider({ children }: { children: ReactNode }) {
       await call(client, "push:setPrefs", { key, notify: { previews } });
     } catch (error) {
       setStatus({ kind: "on", previews: !previews });
-      say({ tone: "warning", text: `Couldn't change notification previews: ${errorText(error)}` });
+      throw error;
     }
   }, [client, key]);
 
