@@ -116,7 +116,11 @@ export default function Thread() {
       (behind ? later : list).push({ kind: "message", key: message.id, message, terminal });
       if (message.failure && message.runId && lastOfRun.get(message.runId) === message.id) list.push({ kind: "failure", key: `failure:${message.id}`, failure: message.failure });
     }
-    if (chat?.lastError && !chat.isRunning && !messages.some((message) => message.failure && message.runId === chat.lastErrorRunId)) {
+    // The chat's last error, unless a message already shows it: its own run's, or (a reply stopped after a steer
+    // joined it, two runs ending as one) the same words just above.
+    const shown = list.at(-1);
+    const repeated = shown?.kind === "failure" && shown.failure.error === chat?.lastError;
+    if (chat?.lastError && !chat.isRunning && !repeated && !messages.some((message) => message.failure && message.runId === chat.lastErrorRunId)) {
       list.push({ kind: "failure", key: `failure:${chat.lastErrorRunId ?? "last"}`, failure: { error: chat.lastError, errorCode: chat.lastErrorCode } });
     }
     for (const item of sending) (item.duringReply && replying ? later : list).push({ kind: "outgoing", key: `outgoing:${item.requestId}`, outgoing: item });
@@ -206,7 +210,7 @@ export default function Thread() {
   const empty = entries.length === 0;
   return (
     <View style={{ flex: 1, backgroundColor: theme["--color-screen"] }}>
-      <Stack.Screen options={{ title, headerBackTitle: "Chats", ...(id && chat ? { headerRight: () => <SettleControl id={id} title={title} settled={chat.settledAt !== undefined} running={chat.isRunning} offline={offline} /> } : {}) }} />
+      <Stack.Screen options={{ title, headerBackTitle: "Chats", headerStyle: { backgroundColor: theme["--color-screen"] }, ...(id && chat ? { headerRight: () => <SettleControl id={id} title={title} settled={chat.settledAt !== undefined} running={chat.isRunning} offline={offline} /> } : {}) }} />
       <View className="px-4"><ConnectionBanner />{id && chat?.settledAt !== undefined ? <SettledLine id={id} title={title} settledAt={chat.settledAt} deletesAt={chat.deletesAt} offline={offline} /> : null}</View>
       <View style={{ flex: 1 }}>
         <ChatFeed listRef={listRef} chatKey={id ?? param} entries={entries} server={server} header={header}

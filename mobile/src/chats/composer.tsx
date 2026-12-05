@@ -142,7 +142,7 @@ export const Composer = memo(function Composer({ draftKey, busy, replying, disab
     <View className="px-[12px]" style={{ paddingTop: 6, paddingBottom: bottomInset + COMPOSER_BOTTOM_GUTTER }}>
       {/* Use a plain View: Reanimated Animated.View drops experimental_backgroundImage on Android. */}
       <View
-        className={Platform.OS === "ios" ? "absolute inset-0 bg-linear-to-b from-screen/0 via-screen/60 to-screen/90" : "hidden"}
+        className={Platform.OS === "ios" ? "absolute inset-0 bg-linear-to-b from-screen/0 via-screen/70 to-screen" : "hidden"}
         pointerEvents="none"
       />
       <View className="relative w-full self-center" style={{ maxWidth: CONTENT_MAX_WIDTH }}>
@@ -188,7 +188,7 @@ export const Composer = memo(function Composer({ draftKey, busy, replying, disab
               )}
               <View className="min-w-0 flex-1">
                 <TextInput ref={input} defaultValue={text.current} onChangeText={onChangeText} multiline
-                  placeholder={replying ? "Steer the reply…" : "Message Perry"} placeholderTextColor={theme["--color-foreground-muted"]}
+                  placeholder={replying ? "Steer the reply…" : "Message Perry"} placeholderTextColor={theme["--color-foreground-muted"]} cursorColor={theme["--color-focus"]} selectionColor={theme["--color-focus"]}
                   accessibilityLabel={replying ? "Message, to steer the reply" : "Message"} editable={!disabled}
                   style={{
                     fontFamily: fontFamilies.regular, fontSize: textRole.fontSize, lineHeight: textRole.lineHeight, color: theme["--color-foreground"],

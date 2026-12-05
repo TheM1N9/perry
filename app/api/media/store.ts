@@ -5,6 +5,7 @@ import { Readable } from "node:stream";
 import type { NextRequest } from "next/server";
 import { ensureHome } from "@/runner/home";
 import { isInlineMedia } from "@/lib/media-content";
+import { DEVICE_KEY_PREFIX } from "@/convex/lib/devices";
 import { deviceSessionToken, ownerKey } from "@/server/session";
 
 /**
@@ -29,7 +30,16 @@ export const MEDIA_COOKIE = "perry_media";
 
 export function dashboardKey(request: NextRequest): string | null {
   // A phone's or desktop app's dashboard view has a device session instead, checked and scoped like its key (server/devices.ts).
-  return ownerKey(request) ?? deviceSessionToken(request) ?? (request.cookies.get(MEDIA_COOKIE)?.value || null);
+  return ownerKey(request) ?? deviceSessionToken(request) ?? deviceKey(request) ?? (request.cookies.get(MEDIA_COOKIE)?.value || null);
+}
+
+/**
+ * A paired app's own key, as the phone app sends it for a chat's photos (`Authorization: Bearer dev_…`). Only its
+ * shape is checked here: query() lets it in, or refuses it, through asDevice like any of its other calls.
+ */
+function deviceKey(request: NextRequest): string | null {
+  const bearer = request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
+  return bearer?.startsWith(DEVICE_KEY_PREFIX) ? bearer : null;
 }
 
 /** Call a public backend function, as the browser would, in this same process; a paired device, with its own key or session, too (server/devices.ts). */

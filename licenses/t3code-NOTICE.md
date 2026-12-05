@@ -33,7 +33,7 @@ sheet lacks, Inter Tight, Perry's typeface, in place of T3's fonts in
 unchanged, `ListToggleRow` passes `leading` and `meta` on, and `Menu` takes touch
 start on the menu view, so a trigger that doesn't forward it still works. Perry's stand-ins for T3
 modules it does not ship say so at the top of each file, and the theme colours
-are recoloured to Perry's teal.
+are recoloured to Perry's teal, with the dark theme's user bubble a little lighter.
 
 The chat screen is built from T3 Code's thread screen. As is: the user-message fold
 (`features/threads/CollapsibleUserMessageBody.tsx`), the work-log layout and shimmer
