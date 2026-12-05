@@ -58,6 +58,9 @@ export default function Board() {
   const board = useOptionalQuery(api.board.get, args);
   const approvals = useOptionalQuery(api.approvals.pending, args);
   const pause = useOptionalQuery(api.pause.status, args);
+  // The last pause state read stays while a sheet covers the Board, so Pause doesn't look disabled behind it.
+  const [pauseSeen, setPauseSeen] = useState(pause.value);
+  if (pause.value && pause.value !== pauseSeen) setPauseSeen(pause.value);
   const offline = connection.status !== "online";
 
   // Today, moved on at midnight, so Done today lets go of yesterday on a Board left open.
@@ -140,7 +143,7 @@ export default function Board() {
   const navigation = useNavigation();
   const close = () => { say(null); navigation.setParams({ approval: undefined, question: undefined, chat: undefined, answering: undefined } as never); };
 
-  const control = usePauseControl({ serverKey: key, view: pause.value, disabled: readOnly, onError: (text) => say({ tone: "warning", text }) });
+  const control = usePauseControl({ serverKey: key, view: pause.value ?? pauseSeen, disabled: readOnly, onError: (text) => say({ tone: "warning", text }) });
   const needs = useMemo(() => mergeNeeds(lanes?.needs ?? [], settling, gone, shownApproval?.id), [lanes, settling, gone, shownApproval?.id]);
   // Counted at once: an answered approval saying what became of it is no longer waiting on you.
   const waiting = needs.filter((need) => need.kind !== "approval" || !settling.get(need.approval.id)?.text).length;

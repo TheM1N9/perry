@@ -5,7 +5,7 @@
  * sheet closes; one that no longer waits says what became of it.
  */
 import { router, useLocalSearchParams } from "expo-router";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useConvex, useQuery } from "@/client/react";
@@ -91,6 +91,16 @@ function TaskQuestion({ taskId }: { taskId: string }) {
   return <TaskForm key={`${current.updatedAt}`} item={item} onAnswering={setAnswering} />;
 }
 
+/** Whether the sheet is still up: one closed while its answer was sending must not go back from the screen under it. */
+function useShown() {
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => { shown.current = false; };
+  }, []);
+  return shown;
+}
+
 function TaskForm({ item, onAnswering }: { item: TaskQuestionItem; onAnswering: (answering: boolean) => void }) {
   const { connection } = usePerry();
   const task = useTaskAnswer(item);
@@ -101,6 +111,7 @@ function TaskForm({ item, onAnswering }: { item: TaskQuestionItem; onAnswering: 
   const answer = own.trim() || (choice ? TASK_REPLIES[choice] ?? choice : "");
   // From the press until the sheet has gone: "Sending…" never turns back into Continue while it closes.
   const [sending, setSending] = useState(false);
+  const shown = useShown();
   const ready = Boolean(answer) && task.ready && !sending && !offline;
   const send = async () => {
     if (!ready) return;
@@ -108,7 +119,7 @@ function TaskForm({ item, onAnswering }: { item: TaskQuestionItem; onAnswering: 
     onAnswering(true);
     if (await task.send(answer)) {
       haptic.success();
-      router.back();
+      if (shown.current) router.back();
     } else {
       setSending(false);
       onAnswering(false);
@@ -164,6 +175,7 @@ function ApprovalForm({ approval, onAnswering }: { approval: PendingApproval; on
   const { say } = usePush();
   const offline = connection.status !== "online";
   const [answering, setAnswering] = useState<Choice | null>(null);
+  const shown = useShown();
   // What went wrong stays in the sheet, beside what it is about, not on the Board behind it.
   const [warning, setWarning] = useState("");
   const brain = approval.proposal ? { ...approval, proposal: approval.proposal } : null;
@@ -177,7 +189,7 @@ function ApprovalForm({ approval, onAnswering }: { approval: PendingApproval; on
     if (outcome.tone === "quiet" || outcome.about) {
       say(outcome);
       if (outcome.tone === "quiet" && choice !== "decline") haptic.success();
-      router.back();
+      if (shown.current) router.back();
     } else {
       setWarning(outcome.text);
       setAnswering(null);

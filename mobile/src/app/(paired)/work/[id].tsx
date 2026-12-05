@@ -80,9 +80,10 @@ function Item({ view, thread, serverKey }: { view: ThreadView; thread: BoardThre
   const raw = thread.id.slice(thread.id.indexOf(":") + 1);
   const models = useOptionalQuery(api.models.options, thread.holder?.model ? { key: serverKey } : "skip").value?.models;
   const engine = engineWords(thread.holder, models);
-  // What it did this time: the latest run's steps; for a chat, nothing from its earlier replies either.
+  // What it did this time: the latest run's steps; nothing from earlier runs either (their errors and replies included).
   const latest = [...view.feed].reverse().find((item) => item.kind === "run");
-  const feed = thread.kind === "chat" && latest ? view.feed.slice(view.feed.indexOf(latest)) : view.feed.filter((item) => item.kind !== "run" || item === latest);
+  const earlier = (item: (typeof view.feed)[number]) => Boolean(latest) && item !== latest && (item.kind === "run" || (item.id.startsWith("run:") && !item.id.startsWith(`${latest!.id}:`)));
+  const feed = thread.kind === "chat" && latest ? view.feed.slice(view.feed.indexOf(latest)) : view.feed.filter((item) => !earlier(item));
   // Said after Ask for changes sent, kept here: the box goes once the task carries on. Only for the result it was sent
   // about: once a newer result is up for review, it says nothing more.
   const [changed, setChanged] = useState<{ text: string; version: string } | null>(null);
