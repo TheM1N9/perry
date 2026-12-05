@@ -1,6 +1,6 @@
 "use client";
 
-import { GlobeIcon, TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useAction } from "@/client/react";
@@ -85,7 +85,7 @@ export function NetworkAccess({ compact = false, onChange }: { compact?: boolean
     }
   };
 
-  if (!view) return <div className="flex items-center gap-2 text-sm text-muted-foreground" data-network-access="loading"><Spinner />Checking who can reach Perry…</div>;
+  if (!view) return <div className="flex items-center gap-2 text-sm text-muted-foreground" data-network-access="loading"><Spinner />Checking access…</div>;
   const on = wanted ? wanted.on : view.network;
   return (
     <div className="grid gap-4" data-network-access={view.network ? "network" : "local"}>
@@ -93,9 +93,8 @@ export function NetworkAccess({ compact = false, onChange }: { compact?: boolean
         <label className="flex cursor-pointer items-start justify-between gap-4">
           <span className="min-w-0">
             <span className="block text-sm font-medium">Let other devices reach Perry</span>
-            <span className="mt-0.5 block text-sm text-pretty text-muted-foreground">
-              {on ? "Phones and computers on your network or Tailscale can reach Perry. Each still needs its own key."
-                : "Perry listens on this computer alone, so no phone or other computer can reach it."}
+            <span className="mt-0.5 block text-xs text-pretty text-muted-foreground">
+              {on ? "Your network and Tailscale can reach Perry. Each device still needs its own key." : "Only this computer can reach Perry."}
             </span>
           </span>
           <Switch checked={on} disabled={Boolean(wanted) || view.fromEnvironment} aria-label="Let other devices reach Perry" data-network-switch
@@ -109,14 +108,14 @@ export function NetworkAccess({ compact = false, onChange }: { compact?: boolean
         {stuck && (
           <p className="mt-2 flex items-start gap-1.5 text-sm text-muted-foreground" role="alert">
             <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" />
-            Perry hasn&apos;t restarted by himself. On this computer, open the Perry app&apos;s menu and choose Restart Perry.
+            Perry didn&apos;t restart. Choose Restart Perry in the Perry app&apos;s menu.
           </p>
         )}
         {view.fromEnvironment && (
-          <p className="mt-2 text-sm text-muted-foreground">PERRY_HOST is set where Perry is started from, so it can&apos;t be changed here.</p>
+          <p className="mt-2 text-xs text-muted-foreground">Set where Perry is started, so it can&apos;t be changed here.</p>
         )}
         {!compact && view.network && view.addresses.length > 0 && (
-          <p className="mt-2 text-xs text-muted-foreground" data-network-addresses>Also at {view.addresses.join(", ")}</p>
+          <p className="mt-2 text-xs break-all text-muted-foreground" data-network-addresses>Also at {view.addresses.join(", ")}</p>
         )}
       </div>
       {!compact && <RemoteAccess />}
@@ -125,7 +124,7 @@ export function NetworkAccess({ compact = false, onChange }: { compact?: boolean
           <AlertDialogHeader>
             <AlertDialogTitle>Let other devices reach Perry?</AlertDialogTitle>
             <AlertDialogDescription>
-              Anyone on your network can reach Perry&apos;s page and try a key. On a local network what is sent isn&apos;t encrypted, so do this on one you trust, or use Tailscale. Perry restarts, which takes a few seconds.
+              Anyone on your network can open Perry&apos;s page and try a key, and a local network isn&apos;t encrypted. Use one you trust, or Tailscale. Perry restarts.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -175,13 +174,13 @@ function RemoteAccess() {
     <div className="border-t pt-4" data-remote-access={state?.url ? "on" : "off"}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-1.5 text-sm font-medium"><GlobeIcon className="size-4" />Reach Perry from anywhere</p>
-          <p className="mt-0.5 text-sm text-pretty text-muted-foreground">
-            {state?.url ? <>Perry is at <span className="font-mono text-xs" data-remote-url>{state.url}</span>, for devices signed in to your Tailscale network.</>
-              : "An https address over your own Tailscale network, for your phone away from home. Perry itself stays on this computer."}
+          <p className="text-sm font-medium">Reach Perry from anywhere</p>
+          <p className="mt-0.5 text-xs text-pretty text-muted-foreground">
+            {state?.url ? <>At <span className="break-all font-mono" data-remote-url>{state.url}</span>, on your Tailscale network.</>
+              : "A private HTTPS address on your Tailscale network."}
           </p>
-          {state?.stale && <p className="mt-1 text-sm text-muted-foreground">{state.stale} no longer reaches Perry. Set it up again.</p>}
-          {state && !state.installed && <p className="mt-1 text-sm text-muted-foreground">Needs Tailscale on this computer and your phone: <a className="link" href="https://tailscale.com/download" target="_blank" rel="noreferrer">tailscale.com/download</a>.</p>}
+          {state?.stale && <p className="mt-1 text-xs text-muted-foreground">{state.stale} no longer reaches Perry. Set it up again.</p>}
+          {state && !state.installed && <p className="mt-1 text-xs text-muted-foreground">Needs <a className="link" href="https://tailscale.com/download" target="_blank" rel="noreferrer">Tailscale</a> on this computer and your phone.</p>}
         </div>
         {state?.url ? (
           state.ours && <Button variant="outline" disabled={busy} onClick={() => void turn(false)}>{busy && <Spinner />}Turn off</Button>

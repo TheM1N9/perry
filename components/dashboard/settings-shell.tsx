@@ -39,7 +39,7 @@ export function SettingsShell({ children }: { children: ReactNode }) {
         <SectionSwitcher current={current} />
         <div className="min-w-0 max-w-2xl text-sm [&_input]:text-base [&_textarea]:text-base md:pointer-fine:[&_input]:text-sm md:pointer-fine:[&_textarea]:text-sm">
           <h2 className="mb-6 hidden text-xl font-semibold tracking-tight lg:block">{selected?.label}</h2>
-          <PageInPage variant="settings">{children}</PageInPage>
+          <PageInPage variant="settings" title={selected?.label}>{children}</PageInPage>
           <Suspense><FindBlock /></Suspense>
         </div>
       </div>
@@ -163,7 +163,7 @@ function SectionLink({ slug, label, current, className }: { slug: SettingsSectio
 }
 
 /**
- * A link from search (here or ⌘K) names the block it is for, ?find=<its title>: it is scrolled to and marked for
+ * A link from search (here or ⌘K) names the block it is for, ?find=<its title or setting's name>: it is scrolled to and marked for
  * a moment once it has rendered, then the address is left clean, so reloading does not do it again.
  */
 function FindBlock() {
@@ -175,7 +175,8 @@ function FindBlock() {
     let timer: number | undefined;
     let unmark: number | undefined;
     const look = () => {
-      const block = [...document.querySelectorAll<HTMLElement>("section[aria-label]")].find((section) => section.getAttribute("aria-label") === find);
+      // A block is a section, by its title, or one setting's row, by its name.
+      const block = [...document.querySelectorAll<HTMLElement>("section[aria-label], [data-find]")].find((element) => (element.getAttribute("aria-label") ?? element.dataset.find) === find);
       if (!block) { if (++tries < 40) timer = window.setTimeout(look, 100); return; }
       const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       block.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
