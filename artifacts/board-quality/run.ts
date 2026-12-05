@@ -376,8 +376,8 @@ try {
         : `(() => { document.querySelectorAll('[data-e2e="ask"]').forEach((x) => x.removeAttribute("data-e2e")); const e = [...document.querySelectorAll('[data-testid="board-task-question"]')].find((e) => e.innerText.includes("update a Google Doc") && e.getBoundingClientRect().height > 0); e?.setAttribute("data-e2e", "ask"); return Boolean(e); })()`) as Promise<boolean>;
       await until(mark, `the row for the ${row} question`, 20);
       await p.tap('[data-e2e="ask"]');
-      await until(() => p.visible('[data-testid="question-dock"]'), "the question's sheet", 30);
-      const options = await p.js(`[...document.querySelectorAll('[data-testid="question-dock"] [role="radio"], [data-testid="question-dock"] [role="button"]')].map((e) => e.innerText.trim())`) as string[];
+      await until(() => p.visible('[data-testid="ask-question"]'), "the question's sheet", 30);
+      const options = await p.js(`[...document.querySelectorAll('[data-testid="ask-question"] [role="radio"], [data-testid="ask-question"] [role="button"]')].map((e) => e.innerText.trim())`) as string[];
       await p.js(`history.back(), true`);
       await until(async () => (await p.js(`location.pathname`) as string).startsWith("/board"), "back on the Board", 20);
       return options;

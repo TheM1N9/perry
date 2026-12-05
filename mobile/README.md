@@ -80,11 +80,14 @@ once; its folder, the reviewer and Always allow under Details); a chat's
 question opens its chat; a task's question and a change to Brain open in a
 sheet (`/ask/<question|approval>:<id>`); everything else opens its work page
 (`/work/<id>`): how long it has worked, what was asked, the engine and
-computer, what it did, and Stop, Add a note, Answer, Run now or Skip. Making
+computer, what its latest run did, and Stop, Add a note (to a running task,
+or to a running reply, which takes it in), Answer, Run now or Skip. Making
 or editing tasks and schedules stays on the computer, as do Perry's upkeep,
 sub-agents, page watches and goals. The header's Pause pauses and resumes
-Perry. The Board paints at once from the copy kept on the phone, and offline
-shows that copy, read only. To-dos are at its end.
+Perry; while it is paused the header's title says so. What an answer led to
+is one line that goes by itself. The Board paints at once from the copy kept
+on the phone, and offline shows that copy, read only, and keeps the badge's
+last count. To-dos are at its end, read only offline.
 
 An open chat docks what its reply waits on above the composer, as T3 Code's
 thread screen does (`src/chats/dock.tsx`, `src/t3/features/threads`): the
