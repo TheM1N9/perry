@@ -19,6 +19,12 @@ const waitFor = async (read) => {
   }
   throw new Error("Meeting prompt did not reach the expected state.");
 };
+/** Every other wait on the window is bounded too, so a step that never answers fails with its name. */
+const bounded = async (promise, what, ms = 5_000) => {
+  let timer;
+  const late = new Promise((_, fail) => { timer = setTimeout(() => fail(new Error(`No answer in ${ms} ms: ${what}`)), ms); });
+  try { return await Promise.race([promise, late]); } finally { clearTimeout(timer); }
+};
 
 export async function noticeFlow({ root, output, call, ears, report, save }) {
   // Where the flow is, saved as it goes: a run that stops part way says where.
@@ -94,12 +100,17 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     // Each state as the owner sees it, in light and dark, at this screen's scale (2x on a Mac, 1x on the Windows runner).
     const looks = join(dirname(output), "notice-states");
     mkdirSync(looks, { recursive: true });
+    // capturePage never answers for a hidden window on Windows: a picture is taken only of a window on screen.
+    const capture = (what) => {
+      if (!banner.isVisible()) throw new Error(`The pill was not on screen for its picture: ${what}`);
+      return bounded(banner.webContents.capturePage(), `capturePage for ${what}`);
+    };
     const look = async (state) => {
       await sleep(450);
       for (const theme of ["light", "dark"]) {
         nativeTheme.themeSource = theme;
         await sleep(250);
-        const image = await banner.webContents.capturePage();
+        const image = await capture(`${state} (${theme})`);
         writeFileSync(join(looks, `${state}-${theme}@${screen.getPrimaryDisplay().scaleFactor}x.png`), image.toPNG());
       }
       nativeTheme.themeSource = "system";
@@ -151,7 +162,7 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     notice.listening({ phase: "listening", title: "Product planning", startedAt: Date.now() - 65_000, speech: "Local transcription", mic: "live", system: "live", level: 0.7 });
     await waitFor(async () => await shown(".meter"));
     await look("recording");
-    writeFileSync(join(dirname(output), "recording-controls.png"), (await banner.webContents.capturePage()).toPNG());
+    writeFileSync(join(dirname(output), "recording-controls.png"), (await capture("recording-controls")).toPNG());
     writeFileSync(join(looks, "tray-recording.png"), recordingTrayIcon(join(root, "pet/icon.png")).toPNG({ scaleFactor: 2 }));
     await click("#primary");
     await waitFor(() => finished === 2);
@@ -162,7 +173,7 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     await waitFor(async () => /^Notes stop in \d+s$/.test(await text("#detail")));
     report.checks.callEndShowsCountdown = true;
     await look("call-ended");
-    writeFileSync(join(dirname(output), "call-ended.png"), (await banner.webContents.capturePage()).toPNG());
+    writeFileSync(join(dirname(output), "call-ended.png"), (await capture("call-ended")).toPNG());
     await pointer("mouseenter");
     await pointer("mouseleave");
     await waitFor(() => holds.length === 2);
@@ -190,7 +201,7 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     // The ring shows the 15 s before it keeps the recording, and holds still under the pointer.
     report.checks.mistakeCountsDown = await shown(".ring");
     await look("started-by-mistake");
-    writeFileSync(join(dirname(output), "started-by-mistake.png"), (await banner.webContents.capturePage()).toPNG());
+    writeFileSync(join(dirname(output), "started-by-mistake.png"), (await capture("started-by-mistake")).toPNG());
     // Discard can be undone for a few seconds; only then does the meeting go.
     // As the real listener does, once told to forget: the offer is over either way.
     await click("#secondary");
@@ -255,7 +266,7 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     await waitFor(() => banner.getBounds().x === at.x && banner.getBounds().y === at.y);
     report.checks.pillSnapsHome = true;
     await look("notes-ready");
-    writeFileSync(join(dirname(output), "notes-ready.png"), (await banner.webContents.capturePage()).toPNG());
+    writeFileSync(join(dirname(output), "notes-ready.png"), (await capture("notes-ready")).toPNG());
     await click("#primary");
     await waitFor(() => opened.length === 1 && !banner.isVisible());
     report.checks.readyOpensNotes = opened[0] === "/meetings/meeting-b";
@@ -264,13 +275,19 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     report.checks.readySaidOnce = !banner.isVisible();
     notice.call({ active: false });
     step("morphs");
-    // The morphs, frame by frame as the window paints them, for review (notice-states/morph-*).
+    // The morphs, frame by frame as the window paints them, for review (notice-states/morph-*): while it is on screen,
+    // since a pill that leaves hides its window 200 ms on.
     const film = async (label, change) => {
       const frames = join(looks, `morph-${label}`);
       mkdirSync(frames, { recursive: true });
       change();
       const from = Date.now();
-      for (let frame = 0; Date.now() - from < 700; frame++) writeFileSync(join(frames, `${String(frame).padStart(3, "0")}.png`), (await banner.webContents.capturePage()).toPNG());
+      for (let frame = 0; Date.now() - from < 700 && banner.isVisible(); frame++) {
+        let image;
+        // A picture asked for just before the window hid may never come: then the film is over, not failed.
+        try { image = await capture(`morph-${label} frame ${frame}`); } catch (error) { if (!banner.isVisible()) break; throw error; }
+        writeFileSync(join(frames, `${String(frame).padStart(3, "0")}.png`), image.toPNG());
+      }
     };
     await film("appear", () => notice.call({ active: true, app: "Zoom" }));
     await film("ask-to-starting", () => notice.listening({ phase: "starting", title: "Product planning" }));
@@ -281,8 +298,8 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     await waitFor(() => !banner.isVisible());
     // Twenty questions asked and closed: no window, listener, timer-held layer or page node builds up.
     const counts = async () => ({ ipc: ipcMain.listenerCount("meeting-notice:action"), screen: screen.listenerCount("display-metrics-changed") + screen.listenerCount("display-removed"),
-      windows: BrowserWindow.getAllWindows().length, nodes: await banner.webContents.executeJavaScript("document.getElementsByTagName('*').length"),
-      layers: await banner.webContents.executeJavaScript("document.querySelectorAll('.layer').length") });
+      windows: BrowserWindow.getAllWindows().length, nodes: await bounded(banner.webContents.executeJavaScript("document.getElementsByTagName('*').length"), "counting the page's nodes"),
+      layers: await bounded(banner.webContents.executeJavaScript("document.querySelectorAll('.layer').length"), "counting the pill's layers") });
     step("close-after-morphs");
     notice.call({ active: true, app: "Zoom" });
     await waitFor(() => banner.isVisible());
@@ -307,7 +324,7 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     await click("#close");
     await waitFor(() => !banner.isVisible());
     notice.call({ active: false });
-    report.dragFramesMissed = await banner.webContents.executeJavaScript("window.dragFramesMissed ?? 0");
+    report.dragFramesMissed = await bounded(banner.webContents.executeJavaScript("window.dragFramesMissed ?? 0"), "reading the missed drag frames");
     step("twenty-cycles");
     const first = await counts();
     for (let cycle = 0; cycle < 20; cycle++) {
@@ -331,7 +348,7 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     await waitFor(() => banner.webContents.executeJavaScript("document.querySelector('#title').textContent === 'CI <b>calendar</b> meeting'"));
     report.checks.calendarTitleIsText = await banner.webContents.executeJavaScript("document.querySelector('#title b') === null");
     await look("calendar");
-    writeFileSync(join(dirname(output), "meeting-prompt.png"), (await banner.webContents.capturePage()).toPNG());
+    writeFileSync(join(dirname(output), "meeting-prompt.png"), (await capture("meeting-prompt")).toPNG());
     step("start-capture");
     // The actual click starts the production capture window, worker and backend meeting.
     await banner.webContents.executeJavaScript("document.querySelector('#primary').click()");
