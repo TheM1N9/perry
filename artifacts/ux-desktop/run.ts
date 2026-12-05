@@ -44,7 +44,11 @@ const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floo
 // --- The app as it was (BEFORE_REF's pet/), beside this checkout's ----------------------------
 
 const beforeRoot = mkdtempSync(join(tmpdir(), "perry-ux-before-"));
-execFileSync("sh", ["-c", `git -C "${REPO}" archive "${BEFORE_REF}" pet | tar -x -C "${beforeRoot}"`]);
+// Gone however the run ends, setup failing included (the finally below starts later).
+process.on("exit", () => rmSync(beforeRoot, { recursive: true, force: true }));
+// Archived to a file first, so a ref that does not exist fails here rather than inside a pipe.
+execFileSync("git", ["-C", REPO, "archive", "-o", join(beforeRoot, "pet.tar"), BEFORE_REF, "pet"]);
+execFileSync("tar", ["-x", "-f", join(beforeRoot, "pet.tar"), "-C", beforeRoot]);
 symlinkSync(join(REPO, "pet", "node_modules"), join(beforeRoot, "pet", "node_modules"));
 const VERSIONS = { before: join(beforeRoot, "pet"), after: join(REPO, "pet") } as const;
 type Version = keyof typeof VERSIONS;
@@ -385,7 +389,7 @@ try {
     const accelerators = menu.flatMap((m) => m.items.map((i) => i.accelerator)).filter(Boolean);
     check("menu:standardShortcuts", ["CmdOrCtrl+,", "CmdOrCtrl+N", "CmdOrCtrl+W", "CmdOrCtrl+1", "CmdOrCtrl+6"].every((key) => accelerators.includes(key)), menu);
     const tray = await app_.titles();
-    check("tray:mostUsedFirst", tray.indexOf("Open Perry") === 0 && tray.indexOf("New chat") < tray.indexOf("Talk to Perry") && tray.indexOf("Talk to Perry") < tray.indexOf("Quit Perry"), tray);
+    check("tray:mostUsedFirst", tray.indexOf("Open Perry") === 0 && tray.includes("New chat") && tray.indexOf("New chat") < tray.indexOf("Talk to Perry") && tray.indexOf("Talk to Perry") < tray.indexOf("Quit Perry"), tray);
     check("tray:noEmptyGroup", !tray.some((label, index) => label === "-" && tray[index - 1] === "-"), tray);
 
     // --- Every screen the window can show instead of the dashboard ---

@@ -38,7 +38,7 @@ const WATCHED = {
 /** Its path and arguments, and the part of its answer kept. */
 const watched = (name) => {
   const entry = WATCHED[name];
-  return Array.isArray(entry) ? { path: entry[0], args: entry[1], pick: (value) => value?.page } : { path: entry, args: undefined, pick: (value) => value };
+  return Array.isArray(entry) ? { path: entry[0], args: entry[1], pick: (value) => value?.page, done: (value) => value?.isDone === true } : { path: entry, args: undefined, pick: (value) => value };
 };
 /** Read when the server has them: an older Perry without one still gets the tray, and is not asked again until it reconnects. */
 const OPTIONAL = new Set(["shortcuts", "meetings"]);
@@ -118,12 +118,12 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
     let wait = SETTLE_MS;
     try {
       for (const name of names) {
-        const { path, args, pick } = watched(name);
+        const { path, args, pick, done } = watched(name);
         const answer = await ask(path, args).catch((error) => {
           if (!OPTIONAL.has(name) || error?.status === 401 || error?.status === 429 || !error?.status) throw error;
           return { value: undefined, reads: [] };
         });
-        results.set(name, { ...answer, value: pick(answer.value) });
+        results.set(name, { ...answer, value: pick(answer.value), ...(done ? { done: done(answer.value) } : {}) });
       }
       if (closed) return;
       const value = (name) => results.get(name)?.value;
@@ -154,6 +154,8 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
         questionCount: value("questionCount"),
         chatQuestions,
         chats: value("chats"),
+        // The page holds every chat: one missing from it is gone, not pushed down (alerts.js).
+        allChats: results.get("chats")?.done === true,
         paused: value("pause") ? Boolean(value("pause").paused) : undefined,
         shortcuts: value("shortcuts"),
         meetings: value("meetings"),

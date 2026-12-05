@@ -102,12 +102,13 @@ export function alertTracker() {
         else if (before && ((before.unseen && !chat.unseen) || (chat.status === "running" && before.status !== "running"))) gone.push(id);
         chats.set(chat.id, { status: chat.status, lastMessageAt: chat.lastMessageAt, unseen: chat.unseen });
       }
-      // Off the page: deleted (or settled) when it was newer than the oldest still on it, else only pushed down.
+      // Off the page: deleted (or settled) when the page holds every chat, or when it was newer than the oldest
+      // still on it; otherwise only pushed down by newer ones.
       const oldest = Math.min(...snapshot.chats.filter((chat) => !chat.pinned).map((chat) => chat.lastMessageAt ?? 0));
       const off = [];
       for (const [id, before] of known.chats ?? []) {
         if (chats.has(id)) continue;
-        if ((before.lastMessageAt ?? 0) > oldest) gone.push(`reply:${id}`);
+        if (snapshot.allChats || (before.lastMessageAt ?? 0) > oldest) gone.push(`reply:${id}`);
         else off.push([id, before]);
       }
       // A bounded memory of those, newest kept.

@@ -682,7 +682,8 @@ export function createDesktop(host) {
         { label: "New Chat", ...keys("CmdOrCtrl+N"), click: () => void go("/chat") },
         ...(mac ? [] : [settings]),
         { type: "separator" },
-        { label: "Close Window", ...keys("CmdOrCtrl+W"), click: () => win?.window()?.close() },
+        // The window the owner is in (a log, a page opened from the dashboard), else the dashboard's.
+        { label: "Close Window", ...keys("CmdOrCtrl+W"), click: (_item, focused) => (focused ?? win?.window())?.close() },
         ...(mac || hasTray === false ? [] : [{ label: "Quit Perry", ...keys("CmdOrCtrl+Q"), click: () => host.quit() }]),
       ] },
       { role: "editMenu" },
