@@ -170,6 +170,8 @@ export type EngineStatus = {
   update?: string;
   /** capabilities.guestLockdown, as the runner reports it with the status. */
   guestLockdown?: boolean;
+  /** The ways in the owner picks from in Settings, when there are several (login's `method`). */
+  methods?: Array<{ id: string; label: string }>;
 };
 
 export type LoginFlow = {

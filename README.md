@@ -6,7 +6,7 @@
 
 A personal AI assistant that runs on your computer. Chat on the web, WhatsApp or Telegram. Perry remembers your preferences, works with your files and connected accounts, and keeps track of work between conversations.
 
-Use your own coding-agent account: Codex with ChatGPT, Claude Code with Claude, Grok Build, or Antigravity (experimental). Usage counts against the engine's plan. Optional integrations and cloud services can have their own costs.
+Use your own coding-agent account: Codex with ChatGPT, Claude Code with Claude, Grok Build, Cursor, fx, Kiro, Muse Code, Pi, OpenCode, GitHub Copilot, Factory Droid, Kimi Code, Devin, the Gemini CLI, or Antigravity (experimental). Perry installs any of them from Settings → Engines. Usage counts against the engine's plan. Optional integrations and cloud services can have their own costs.
 
 [Install](#install) · [What's new](#whats-new) · [Setup guide](INSTALL.md) · [Download source ZIP](https://github.com/TheM1N9/perry/archive/refs/heads/main.zip) · [Report an issue](https://github.com/TheM1N9/perry/issues)
 
@@ -81,7 +81,7 @@ On Windows:
 powershell -c "Set-Item Env:PERRY_ENGINE claude; irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.ps1 | iex"
 ```
 
-Supported engine names are `codex`, `claude`, `grok` and `antigravity`. Setup stops if an unattended install has no engine selected. See [INSTALL.md](INSTALL.md) for remote computers, network access and the optional desktop pet.
+Supported engine names are `codex`, `claude`, `grok`, `cursor`, `fx`, `kiro`, `muse`, `pi`, `opencode`, `copilot`, `droid`, `kimi`, `devin`, `gemini` and `antigravity`. Setup stops if an unattended install has no engine selected. See [INSTALL.md](INSTALL.md) for remote computers, network access and the optional desktop pet.
 
 </details>
 

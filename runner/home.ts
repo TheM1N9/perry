@@ -59,11 +59,13 @@ export function runtimeBins(platform: NodeJS.Platform = process.platform): strin
 /** Where Perry installs an engine's CLI himself, and the folder its programs land in. */
 export const engineDir = (kind: string) => join(PATHS.engines, kind);
 export const engineBin = (kind: string) => join(engineDir(kind), "node_modules", ".bin");
+/** Where an engine downloaded from the ACP registry, or put there by its maker's installer, keeps its command. */
+export const engineOwnBin = (kind: string) => join(engineDir(kind), "bin");
 
 /** The folders of the engines Perry installed himself, those that are there. */
 export function engineBins(): string[] {
   try {
-    return readdirSync(PATHS.engines).map(engineBin).filter((dir) => existsSync(dir));
+    return readdirSync(PATHS.engines).flatMap((kind) => [engineBin(kind), engineOwnBin(kind)]).filter((dir) => existsSync(dir));
   } catch {
     // None installed yet.
     return [];

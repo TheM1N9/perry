@@ -41,7 +41,7 @@ export const SECRET_LABELS: Record<SecretName, { label: string; hint: string }> 
   },
   GEMINI_API_KEY: {
     label: "Gemini API key",
-    hint: "For Antigravity, from aistudio.google.com/apikey. Only Antigravity's server on your computer gets it.",
+    hint: "For Antigravity and the Gemini CLI, from aistudio.google.com/apikey. Only those engines on your computer get it.",
   },
 };
 
