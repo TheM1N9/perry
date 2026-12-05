@@ -64,13 +64,16 @@ export default function WorkItem() {
   );
 }
 
-/** The engine and model as the desktop's composer names them ("Grok Build · Grok Fast · medium"), not Perry's model key. */
+/**
+ * The engine and model as the desktop's composer names them ("Grok Build · Grok Fast"), not Perry's model key. The
+ * effort is left out: Perry's record of it comes and goes as a run ends, and the engine should read the same throughout.
+ */
 function engineWords(holder: BoardThread["holder"], models: ModelOption[] | undefined): string | undefined {
   if (!holder?.engine && !holder?.model) return undefined;
-  const [modelKey = "", effort] = (holder.model ?? "").split(" · ");
+  const [modelKey = ""] = (holder.model ?? "").split(" · ");
   const { engine = holder.engine, id } = parseModelKey(modelKey);
   const named = id ? models?.find((model) => model.id === id || model.id === modelKey)?.name ?? id : undefined;
-  return [engine ? ENGINE_LABELS[engine] ?? engine : undefined, named, effort].filter(Boolean).join(" · ");
+  return [engine ? ENGINE_LABELS[engine] ?? engine : undefined, named].filter(Boolean).join(" · ");
 }
 
 function Item({ view, thread, serverKey }: { view: ThreadView; thread: BoardThread; serverKey: string }) {
@@ -94,7 +97,7 @@ function Item({ view, thread, serverKey }: { view: ThreadView; thread: BoardThre
       <Actions view={view} thread={thread} raw={raw} serverKey={serverKey} />
       <Section title="What was asked"><Clamp text={thread.ask || thread.title} /></Section>
       {engine || thread.holder?.machine ? (
-        <View className="flex-row gap-3">
+        <View className="gap-3">
           {engine ? <Fact label="Engine" value={engine} /> : null}
           {thread.holder?.machine ? <Fact label="Computer" value={thread.holder.machine} /> : null}
         </View>
@@ -184,7 +187,7 @@ function Actions({ view, thread, raw, serverKey }: { view: ThreadView; thread: B
     acts.push({ label: "Answer", tone: "primary", run: () => router.push({ pathname: "/ask/[id]", params: { id: `question:${raw}` } }) });
   } else if (thread.status === "waiting" && thread.chatId) {
     const param = asking?.id.startsWith("approval:") ? { approval: asking.id.slice("approval:".length) } : asking?.id.startsWith("native-question:") ? { question: asking.id.slice("native-question:".length) } : {};
-    acts.push({ label: "Answer", tone: "primary", run: () => router.push({ pathname: "/chat/[id]", params: { id: thread.chatId!, ...param } }) });
+    acts.push({ label: "Answer", tone: "primary", run: () => router.push({ pathname: "/chat/[id]", params: { id: thread.chatId!, from: "work", ...param } }) });
   }
   if (thread.status === "review" && thread.reviewVersion) {
     const version = thread.reviewVersion;
@@ -240,7 +243,7 @@ function Actions({ view, thread, raw, serverKey }: { view: ThreadView; thread: B
 function OpenChat({ id }: { id: string }) {
   const theme = useUniwindTheme();
   return (
-    <Pressable accessibilityRole="link" accessibilityLabel="Open the chat" onPress={() => router.push({ pathname: "/chat/[id]", params: { id } })}
+    <Pressable accessibilityRole="link" accessibilityLabel="Open the chat" onPress={() => router.push({ pathname: "/chat/[id]", params: { id, from: "work" } })}
       hitSlop={6} className="min-h-[44px] flex-row items-center gap-1 self-start active:opacity-60">
       <Text className="font-t3-medium text-base text-primary-text">Open the chat</Text>
       <SymbolView name="chevron.right" size={13} tintColor={theme["--color-primary-text"]} type="monochrome" weight="semibold" />
@@ -287,9 +290,10 @@ function Section({ title, docked, children }: { title: string; docked?: boolean;
 
 function Fact({ label, value }: { label: string; value: string }) {
   return (
-    <View className="min-w-0 flex-1 gap-0.5 rounded-2xl bg-grouped-card px-4 py-3">
+    <View className="min-w-0 gap-0.5 rounded-2xl bg-grouped-card px-4 py-3">
       <Text className="text-xs text-foreground-muted">{label}</Text>
-      <Text selectable numberOfLines={2} className="text-sm text-foreground">{value}</Text>
+      {/* One line, cut short with an ellipsis: never a model's name broken at its hyphen. */}
+      <Text selectable numberOfLines={1} ellipsizeMode="tail" className="text-sm text-foreground">{value}</Text>
     </View>
   );
 }
@@ -366,7 +370,7 @@ function Note({ label, placeholder, sent, max, onSent, send }: { label: string; 
     <Section title={label} docked>
       <TextInput accessibilityLabel={label} value={text} onChangeText={setText} placeholder={placeholder} placeholderTextColor={theme["--color-placeholder"]}
         multiline maxLength={max} editable={!busy && !offline}
-        className="min-h-[54px] rounded-2xl border border-input-border bg-input px-3.5 py-3 font-sans text-base text-foreground" />
+        className={`min-h-[54px] rounded-2xl border border-control-border bg-input px-3.5 py-3 font-sans text-base text-foreground ${busy || offline ? "opacity-50" : ""}`} />
       <View className="flex-row items-center gap-3">
         <Action label={busy ? "Sending…" : "Send"} accessibilityLabel={`Send: ${label}`} tone="primary" disabled={!text.trim() || busy || offline} loading={busy} onPress={() => void submit()} />
         {/* How much is left, once it starts to matter. */}

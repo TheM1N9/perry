@@ -6,7 +6,8 @@
  * It paints at once from the Board kept on the phone, with a thin line while it updates, and offline shows that copy
  * read only. Its reads run only while the tab is in focus, so the tab stays small while another one is open.
  * A notification or link opens it with the item named in the address (src/push/payload.ts). What an answer led to
- * is one line that goes by itself; lanes and rows fade in and out and the rest moves with them, never over them.
+ * is one line that goes by itself. Lanes and rows fade in where they land, and what goes collapses in place
+ * (~/board/motion.tsx), so nothing ever draws over anything else.
  */
 import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -18,7 +19,7 @@ import type { PendingApproval } from "@/convex/approvals";
 import { Action } from "~/board/button";
 import { readCachedBoard, writeCachedBoard } from "~/board/cache";
 import { lanesOf, startOfToday, type Lanes, type Need } from "~/board/lanes";
-import { FADE_IN, ProgressLine, ROW_EXIT, ROW_LAYOUT, useSteady } from "~/board/motion";
+import { Collapse, FADE_IN, ProgressLine, useSteady } from "~/board/motion";
 import { usePauseControl } from "~/board/pause";
 import { ApprovalRow, Lane, MissedRow, NeedRow, Slot, WorkRow } from "~/board/rows";
 import { describeSettled, type Outcome } from "~/needs-you/decide";
@@ -37,6 +38,10 @@ export { ScreenError as ErrorBoundary } from "~/ui";
 const KEEP_AFTER_MS = 3000;
 /** An answered approval's one line stays this long before its row goes. */
 const SETTLED_MS = 1600;
+/** If its row was not on screen to collapse, it is let go this long after that. */
+const SETTLED_LATEST_MS = SETTLED_MS + 1000;
+/** The space between the Board's blocks (the column's gap-5), closed with whatever collapses above it. */
+const GAP = 20;
 /** A quiet outcome's line goes by itself after this long. */
 const OUTCOME_MS = 4000;
 
@@ -89,22 +94,31 @@ export default function Board() {
     setGone((before) => before.size ? new Set([...before].filter((id) => approvals.value?.some((approval) => approval.id === id))) : before);
   }, [approvals.value]);
   const hide = useCallback((id: string) => setGone((before) => new Set(before).add(id)), []);
-  // Answered and saying so in a line, until its row goes: kept here, since Perry's list drops it at once.
-  const [settling, setSettling] = useState<ReadonlyMap<string, { approval: PendingApproval; text: string }>>(new Map());
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  // Answered and saying so in a line, until its row has gone: kept here, since Perry's list drops it at once.
+  // `leaving`: the line has been read and its row is collapsing (motion.tsx); once collapsed, `finish` lets it go.
+  const [settling, setSettling] = useState<ReadonlyMap<string, Settling>>(new Map());
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>[]>());
   useEffect(() => {
     const pending = timers.current;
-    return () => { for (const timer of pending.values()) clearTimeout(timer); pending.clear(); };
+    return () => { for (const list of pending.values()) list.forEach(clearTimeout); pending.clear(); };
   }, []);
-  const settle = useCallback((approval: PendingApproval, result: Outcome) => {
-    setSettling((before) => new Map(before).set(approval.id, { approval, text: result.text }));
-    clearTimeout(timers.current.get(approval.id));
-    timers.current.set(approval.id, setTimeout(() => {
-      timers.current.delete(approval.id);
-      hide(approval.id);
-      setSettling((before) => { const after = new Map(before); after.delete(approval.id); return after; });
-    }, SETTLED_MS));
+  const finish = useCallback((id: string) => {
+    timers.current.get(id)?.forEach(clearTimeout);
+    timers.current.delete(id);
+    hide(id);
+    setSettling((before) => { if (!before.has(id)) return before; const after = new Map(before); after.delete(id); return after; });
   }, [hide]);
+  const settle = useCallback((approval: PendingApproval, result: Outcome) => {
+    setSettling((before) => new Map(before).set(approval.id, { approval, text: result.text, leaving: false }));
+    timers.current.get(approval.id)?.forEach(clearTimeout);
+    timers.current.set(approval.id, [
+      setTimeout(() => setSettling((before) => {
+        const entry = before.get(approval.id);
+        return entry ? new Map(before).set(approval.id, { ...entry, leaving: true }) : before;
+      }), SETTLED_MS),
+      setTimeout(() => finish(approval.id), SETTLED_LATEST_MS),
+    ]);
+  }, [finish]);
 
   // What a notification or link opened: a task's question or a change to Brain in its sheet, an approval above the lanes.
   const opened = useOpened(focus, key, focused);
@@ -118,6 +132,12 @@ export default function Board() {
 
   const control = usePauseControl({ serverKey: key, view: pause.value, disabled: readOnly, onError: (text) => say({ tone: "warning", text }) });
   const needs = useMemo(() => mergeNeeds(lanes?.needs ?? [], settling, gone, shownApproval?.id), [lanes, settling, gone, shownApproval?.id]);
+  // Counted at once: an answered approval saying what became of it is no longer waiting on you.
+  const waiting = needs.filter((need) => need.kind !== "approval" || !settling.has(need.approval.id)).length;
+  // Nothing left in Needs you but lines on their way out: the lane goes as one.
+  const needsLeaving = needs.length > 0 && needs.every((need) => need.kind === "approval" && settling.get(need.approval.id)?.leaving);
+  const finishNeeds = () => { for (const need of needs) if (need.kind === "approval") finish(need.approval.id); };
+  const openedSettling = shownApproval ? settling.get(shownApproval.id) : undefined;
   const empty = lanes !== null && !shownApproval && !needs.length && !lanes.working.length && !lanes.next.length && !lanes.done.length && !lanes.failed.length;
 
   return (
@@ -133,56 +153,60 @@ export default function Board() {
       <ProgressLine active={updating} />
       <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
         contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-10 pt-3">
-        {/* Lanes there at first paint just show; ones that come and go later fade. */}
+        {/* Lanes there at first paint just show; ones that come later fade in where they land; going, they collapse. */}
         <LayoutAnimationConfig skipEntering>
           <ConnectionBanner />
           <PushCard />
           {outcome ? <OutcomeLine key={outcome.text} outcome={outcome} onDone={close} /> : null}
           {settledText ? <OutcomeLine key={settledText} outcome={{ tone: "quiet", text: settledText }} onDone={close} /> : null}
           {shownApproval ? (
-            <Animated.View entering={FADE_IN} exiting={ROW_EXIT} layout={ROW_LAYOUT} className="gap-2">
-              <Lane id="opened" title="Opened" count={1}>
-                <ApprovalRow approval={shownApproval} offline={readOnly} focused settled={settling.get(shownApproval.id)?.text} onSettled={settle} />
-              </Lane>
-              {settling.has(shownApproval.id) ? null : <Action fullWidth label="Close" onPress={close} />}
-            </Animated.View>
+            <Collapse key={shownApproval.id} leaving={Boolean(openedSettling?.leaving)} gap={GAP} onGone={() => finish(shownApproval.id)}>
+              <Animated.View entering={FADE_IN} className="gap-2">
+                <Lane id="opened" title="Opened" count={openedSettling ? 0 : 1}>
+                  <ApprovalRow approval={shownApproval} offline={readOnly} focused settled={openedSettling?.text} onSettled={settle} />
+                </Lane>
+                {openedSettling ? null : <Action fullWidth label="Close" onPress={close} />}
+              </Animated.View>
+            </Collapse>
           ) : null}
           {!lanes ? checking ? <Text accessibilityLiveRegion="polite" className="px-2 text-sm text-foreground-muted">Checking what Perry is doing…</Text> : null
-            : empty ? <Animated.View entering={FADE_IN} layout={ROW_LAYOUT} className="py-6"><EmptyState variant="plain" title="Nothing needs you" detail="Perry isn't working on anything right now." /></Animated.View> : (
+            : empty ? <Animated.View entering={FADE_IN} className="py-6"><EmptyState variant="plain" title="Nothing needs you" detail="Perry isn't working on anything right now." /></Animated.View> : (
               <>
                 {needs.length ? (
-                  <Lane id="needs" title="Needs you" count={needs.length}>
-                    {needs.map((need, index) => (
-                      <Slot key={need.id} first={index === 0}>
-                        {need.kind === "approval"
-                          ? <ApprovalRow approval={need.approval} offline={readOnly} settled={settling.get(need.approval.id)?.text} onSettled={settle} />
-                          : <NeedRow need={need} offline={readOnly} />}
-                      </Slot>
-                    ))}
-                  </Lane>
+                  <Collapse leaving={needsLeaving} gap={GAP} onGone={finishNeeds}>
+                    <Lane id="needs" title="Needs you" count={waiting}>
+                      {needs.map((need, index) => need.kind === "approval" ? (
+                        <Collapse key={need.id} leaving={Boolean(settling.get(need.approval.id)?.leaving)} onGone={() => finish(need.approval.id)}>
+                          <Slot first={index === 0}>
+                            <ApprovalRow approval={need.approval} offline={readOnly} settled={settling.get(need.approval.id)?.text} onSettled={settle} />
+                          </Slot>
+                        </Collapse>
+                      ) : <Slot key={need.id} first={index === 0}><NeedRow need={need} offline={offline} /></Slot>)}
+                    </Lane>
+                  </Collapse>
                 ) : null}
                 {lanes.working.length ? (
                   <Lane id="working" title="Working" count={lanes.working.length}>
-                    {lanes.working.map((work, index) => <Slot key={work.id} first={index === 0}><WorkRow work={work} lane="working" /></Slot>)}
+                    {lanes.working.map((work, index) => <Slot key={work.id} first={index === 0}><WorkRow work={work} lane="working" offline={offline} /></Slot>)}
                   </Lane>
                 ) : null}
                 {lanes.next.length ? (
                   <Lane id="next" title="Up next" count={lanes.next.length}>
                     {lanes.next.map((item, index) => (
                       <Slot key={item.id} first={index === 0}>
-                        {item.kind === "missed" ? <MissedRow missed={item.missed} offline={readOnly} /> : <WorkRow work={item.work} lane="next" />}
+                        {item.kind === "missed" ? <MissedRow missed={item.missed} offline={readOnly} /> : <WorkRow work={item.work} lane="next" offline={offline} />}
                       </Slot>
                     ))}
                   </Lane>
                 ) : null}
                 {lanes.done.length ? (
                   <Lane id="done" title="Done today" count={lanes.done.length}>
-                    {lanes.done.map((work, index) => <Slot key={work.id} first={index === 0}><WorkRow work={work} lane="done" /></Slot>)}
+                    {lanes.done.map((work, index) => <Slot key={work.id} first={index === 0}><WorkRow work={work} lane="done" offline={offline} /></Slot>)}
                   </Lane>
                 ) : null}
                 {lanes.failed.length ? (
                   <Lane id="failed" title="Failed" count={lanes.failed.length}>
-                    {lanes.failed.map((work, index) => <Slot key={work.id} first={index === 0}><WorkRow work={work} lane="failed" /></Slot>)}
+                    {lanes.failed.map((work, index) => <Slot key={work.id} first={index === 0}><WorkRow work={work} lane="failed" offline={offline} /></Slot>)}
                   </Lane>
                 ) : null}
               </>
@@ -194,30 +218,33 @@ export default function Board() {
   );
 }
 
+type Settling = { approval: PendingApproval; text: string; leaving: boolean };
+
 /**
  * What an answer led to, in one line under the header. A quiet one goes by itself after a few seconds; one on its
- * way stays until what follows replaces it; a warning stays until OK.
+ * way stays until what follows replaces it; a warning stays until OK. Going, it collapses (motion.tsx).
  */
 function OutcomeLine({ outcome, onDone }: { outcome: Outcome; onDone: () => void }) {
   const leaves = outcome.tone === "quiet" && !outcome.pending;
-  const done = useRef(onDone);
-  useEffect(() => { done.current = onDone; }, [onDone]);
+  const [leaving, setLeaving] = useState(false);
   useEffect(() => {
     if (!leaves) return;
-    const timer = setTimeout(() => done.current(), OUTCOME_MS);
+    const timer = setTimeout(() => setLeaving(true), OUTCOME_MS);
     return () => clearTimeout(timer);
   }, [leaves]);
   return (
-    <Animated.View entering={FADE_IN} exiting={ROW_EXIT} layout={ROW_LAYOUT} accessibilityLiveRegion="polite"
+    <Collapse leaving={leaving} gap={GAP} onGone={onDone}>
+    <Animated.View entering={FADE_IN} accessibilityLiveRegion="polite"
       className="min-h-9 flex-row items-center gap-3 px-2">
       <Text accessibilityRole={outcome.tone === "warning" ? "alert" : undefined} numberOfLines={3}
         className={`min-w-0 flex-1 text-sm ${outcome.tone === "warning" ? "text-warning-foreground" : "text-foreground-secondary"}`}>{outcome.text}</Text>
       {leaves ? null : (
-        <Pressable accessibilityRole="button" accessibilityLabel={outcome.tone === "warning" ? "OK" : "Close"} onPress={onDone} hitSlop={10} className="min-h-9 justify-center active:opacity-60">
+        <Pressable accessibilityRole="button" accessibilityLabel={outcome.tone === "warning" ? "OK" : "Close"} onPress={() => setLeaving(true)} hitSlop={10} className="min-h-9 justify-center active:opacity-60">
           <Text className="font-t3-medium text-sm text-primary-text">{outcome.tone === "warning" ? "OK" : "Close"}</Text>
         </Pressable>
       )}
     </Animated.View>
+    </Collapse>
   );
 }
 

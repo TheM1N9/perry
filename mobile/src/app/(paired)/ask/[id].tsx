@@ -34,7 +34,7 @@ export default function AskSheet() {
   // On iOS the sheet fits what it holds (_layout.tsx), so the form is never stretched; elsewhere it fills the modal.
   const fits = Platform.OS === "ios";
   return (
-    <KeyboardAvoidingView automaticOffset behavior="padding" collapsable={false} className={cn("bg-sheet", !fits && "flex-1")}>
+    <KeyboardAvoidingView automaticOffset behavior="padding" collapsable={false} className={cn("bg-sheet-solid", !fits && "flex-1")}>
       <ScrollView keyboardShouldPersistTaps="handled" className="grow-0" style={{ maxHeight: height * 0.85 }}
         contentContainerClassName="gap-4 px-5 pb-8 pt-4">
         {id.startsWith("question:") ? <TaskQuestion taskId={raw} />
@@ -120,7 +120,7 @@ function TaskForm({ item, onAnswering }: { item: TaskQuestionItem; onAnswering: 
             return (
               <Pressable key={label} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={label}
                 onPress={() => { setOwn(""); setChoice(label); }}
-                className={cn("min-h-[44px] justify-center rounded-full border px-5 active:opacity-70", on ? "border-primary bg-primary/12" : "border-input-border bg-user-bubble")}>
+                className={cn("min-h-[44px] justify-center rounded-full border px-5 active:opacity-70", on ? "border-primary bg-primary/12" : "border-control-border bg-control")}>
                 <Text className={cn("font-t3-medium text-base", on ? "text-primary-text" : "text-secondary-foreground")}>{label}</Text>
               </Pressable>
             );
@@ -128,7 +128,7 @@ function TaskForm({ item, onAnswering }: { item: TaskQuestionItem; onAnswering: 
         </View>
       ) : null}
       <AppTextInput accessibilityLabel={`Your answer to ${task.title}`} placeholder={options.length ? "Or say it in your words" : "Your answer"}
-        value={own} onChangeText={(text) => { setChoice(null); setOwn(text); }} multiline maxLength={4000} editable={!task.busy} className="max-h-40" />
+        value={own} onChangeText={(text) => { setChoice(null); setOwn(text); }} multiline maxLength={4000} editable={!task.busy} className="max-h-40 border-control-border" />
       {task.error ? <Text accessibilityRole="alert" className="text-sm text-danger-foreground">{task.error}</Text> : null}
       {offline ? <Text className="text-sm text-foreground-muted">You can answer once Perry is connected.</Text> : null}
       <Action fullWidth tone="primary" label={task.busy ? "Sending…" : "Continue"} accessibilityLabel="Continue" disabled={!ready} loading={task.busy} onPress={() => void send()} />
