@@ -90,20 +90,47 @@ try {
     await call("codex:finishTurn",{token,id:turn,stopped:true});
   }
   await go(chat);
-  // The actual send handler runs; only its transport is held, then rejected.
-  await browser.evaluate(`(()=>{const original=window.fetch;window.__deliveryTransport={};window.fetch=(url,options)=>{if(url==='/api/backend/call'&&JSON.parse(options?.body||'{}').path==='dashboard:sendChat')return new Promise(resolve=>{window.__deliveryTransport.release=()=>resolve(new Response(JSON.stringify({error:'Synthetic send rejected'}),{status:400,headers:{'content-type':'application/json'}}));});return original(url,options);};document.querySelector('#composer').focus();return true;})()`);
-  await browser.send("Input.insertText",{text:"Transport message"});
-  await pageUntil("document.querySelector('button[aria-label=\"Send message\"]')?.disabled===false");
-  await browser.evaluate("document.querySelector('button[aria-label=\"Send message\"]').click()");
-  await stage("Transport message","sending");
-  await browser.evaluate("window.__deliveryTransport.release();true");
-  await pageUntil("document.querySelector('#composer').textContent.includes('Transport message')&&!document.querySelector('[data-pending]')");
-  check("failed transport restores the draft and removes the optimistic bubble",true);
+  // The actual send handler runs; only its transport is held, then rejected (until `pass` lets sends through).
+  await browser.evaluate(`(()=>{const original=window.fetch;window.__deliveryTransport={};window.fetch=(url,options)=>{if(url==='/api/backend/call'&&!window.__deliveryTransport.pass&&JSON.parse(options?.body||'{}').path==='dashboard:sendChat')return new Promise(resolve=>{window.__deliveryTransport.release=()=>resolve(new Response(JSON.stringify({error:'Synthetic send rejected'}),{status:400,headers:{'content-type':'application/json'}}));});return original(url,options);};document.querySelector('#composer').focus();return true;})()`);
+  // A rejected send stays in the chat as it was written, with Retry, Edit and Discard; nothing goes back silently.
+  const failed=text=>`Array.from(document.querySelectorAll('[data-pending=failed]')).find(el=>el.textContent.includes(${JSON.stringify(text)}))`;
+  const unsentAction=(text,label)=>browser.evaluate(`(()=>{Array.from(${failed(text)}.querySelectorAll('[data-unsent] button')).find(button=>button.textContent.trim()===${JSON.stringify(label)}).click();return true;})()`);
+  const sendRejected=async text=>{
+    await browser.evaluate("document.querySelector('#composer').focus();true");
+    await browser.send("Input.insertText",{text});
+    await pageUntil("document.querySelector('button[aria-label=\"Send message\"]')?.disabled===false");
+    await browser.evaluate("document.querySelector('button[aria-label=\"Send message\"]').click()");
+    await stage(text,"sending");
+    await browser.evaluate("window.__deliveryTransport.release();true");
+    await pageUntil(`${failed(text)}?.textContent.includes('Synthetic send rejected')`,`${text}: kept as failed`);
+  };
+  const shown=text=>browser.evaluate(`Array.from(document.querySelectorAll('[data-role=user], [data-up-next] li')).filter(el=>el.textContent.includes(${JSON.stringify(text)})).length`);
+  await sendRejected("Transport message");
+  check("a rejected send stays in the chat with Retry, Edit and Discard",await browser.evaluate(`(()=>{const labels=Array.from(${failed("Transport message")}.querySelectorAll('[data-unsent] button')).map(button=>button.textContent.trim());return ['Retry','Edit','Discard'].every(label=>labels.includes(label))&&!document.querySelector('#composer').textContent.includes('Transport message');})()`));
+  await shot("desktop-rejected-send.png");
+  await browser.evaluate("window.__deliveryTransport.pass=true;true");
+  await unsentAction("Transport message","Retry");
+  await pageUntil(`!${failed("Transport message")}&&!Array.from(document.querySelectorAll('[data-pending]')).some(el=>el.textContent.includes('Transport message'))`,"Transport message: sent on Retry");
+  await sleep(1500);
+  check("Retry sends the rejected message once",await shown("Transport message")===1);
+  await browser.evaluate("window.__deliveryTransport.pass=false;true");
+  await sendRejected("Discarded message");
+  await unsentAction("Discarded message","Discard");
+  await pageUntil(`!${failed("Discarded message")}&&document.body.innerText.includes('Message discarded.')`,"Discarded message: removed, with Undo");
+  check("Discard removes the rejected message and offers Undo",await shown("Discarded message")===0&&await browser.evaluate("Array.from(document.querySelectorAll('[data-sonner-toast] button')).some(button=>button.textContent.trim()==='Undo')"));
+  await sendRejected("Edited message");
+  await unsentAction("Edited message","Edit");
+  await pageUntil("document.querySelector('#composer').textContent.includes('Edited message')&&!document.querySelector('[data-pending]')","Edited message: back in the composer");
+  check("Edit puts the rejected words back in the composer and removes the row",true);
   await browser.send("Page.navigate",{url:`${base}/chat`});await pageUntil("document.querySelector('#composer')&&document.readyState==='complete'");
   await browser.evaluate(`(()=>{const original=window.fetch;window.fetch=(url,options)=>{if(url==='/api/backend/call'&&JSON.parse(options?.body||'{}').path==='dashboard:createChat')return new Promise(resolve=>{window.__releaseCreate=()=>resolve(new Response(JSON.stringify({error:'Synthetic create rejected'}),{status:400,headers:{'content-type':'application/json'}}));});return original(url,options);};document.querySelector('#composer').focus();return true;})()`);
   await browser.send("Input.insertText",{text:"New chat message"});await pageUntil("document.querySelector('button[aria-label=\"Send message\"]')?.disabled===false");await browser.evaluate("document.querySelector('button[aria-label=\"Send message\"]').click()");
   await stage("New chat message","sending");check("new-chat creation keeps the optimistic words visible",true);
-  await browser.evaluate("window.__releaseCreate();true");await pageUntil("document.querySelector('#composer').textContent.includes('New chat message')&&!document.querySelector('[data-pending]')");
+  await browser.evaluate("window.__releaseCreate();true");
+  await pageUntil(`${failed("New chat message")}?.textContent.includes('Synthetic create rejected')`,"New chat message: kept as failed");
+  check("a rejected new chat keeps its message with the reason",true);
+  await unsentAction("New chat message","Edit");
+  await pageUntil("document.querySelector('#composer').textContent.includes('New chat message')&&!document.querySelector('[data-pending]')","New chat message: back in the composer");
   await go(chat);
   await browser.evaluate(`(()=>{const original=window.fetch;window.fetch=(url,options)=>{if(url==='/api/media')return new Promise((resolve,reject)=>{const abort=()=>reject(new DOMException('Aborted','AbortError'));if(options.signal.aborted)abort();else options.signal.addEventListener('abort',abort,{once:true});});return original(url,options);};const files=new DataTransfer();files.items.add(new File(['synthetic bytes'],'delivery.txt',{type:'text/plain'}));const picker=document.querySelector('input[type=file]');picker.files=files.files;picker.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('#composer').focus();return true;})()`);
   for(const type of ["keyDown","keyUp"])await browser.send("Input.dispatchKeyEvent",{type,key:"a",code:"KeyA",windowsVirtualKeyCode:65,modifiers:2});
