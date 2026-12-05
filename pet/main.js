@@ -322,7 +322,9 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     if (ghost) return win.setIgnoreMouseEvents(true);
     if (solid) return win.setIgnoreMouseEvents(false);
     win.setIgnoreMouseEvents(true, { forward: false });
-    win.setIgnoreMouseEvents(true, { forward: true });
+    // The Notetaker's pill forwards too, and the hook comes back only once no window does.
+    if (meetingPrompt) meetingPrompt.reforward(() => win.setIgnoreMouseEvents(true, { forward: true }));
+    else win.setIgnoreMouseEvents(true, { forward: true });
   };
   /**
    * His two ticks, which run only while he is on screen (his window's show and hide, and its going, call this):
@@ -719,9 +721,9 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       { label: words("Take meeting notes"), enabled: Boolean(meetings), click: () => void listenNow(), ...keys },
       { label: mac ? "Meetings…" : "Meetings", click: () => openDashboard("/meetings") },
     ];
-    const minutes = Math.max(0, Math.floor((Date.now() - (state.startedAt ?? Date.now())) / 60_000));
     return [
-      ...(state.phase === "listening" ? [{ label: `● ${state.title ?? "New meeting"} · ${minutes} min`, enabled: false }] : []),
+      // No running time here: a label that changes rebuilds the menu, which closes it under the pointer.
+      ...(state.phase === "listening" ? [{ label: `● Recording · ${state.title ?? "New meeting"}`, enabled: false }] : []),
       state.phase === "starting" ? { label: words("Cancel notes"), click: () => void meetings.stop() }
         : state.phase === "stopping" ? { label: words("Finishing transcript…"), enabled: false }
         : { label: words("Stop notes"), click: () => void meetings.stop(), ...keys },

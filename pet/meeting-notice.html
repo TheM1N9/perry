@@ -19,7 +19,7 @@ body{font:13px/16px -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Var
 #pill{position:relative;width:132px;height:36px;border-radius:18px;background:var(--bg);box-shadow:var(--shadow),inset 0 0 0 .5px var(--edge);
   transition:width 340ms var(--morph),height 340ms var(--morph),border-radius 340ms var(--morph),transform 320ms var(--out),opacity 220ms var(--out)}
 #pill.tall{border-radius:22px}
-#pill.gone{opacity:0;transform:translateY(-8px) scale(.96);transition-duration:180ms,180ms,180ms,180ms,180ms}
+#pill.gone{pointer-events:none;opacity:0;transform:translateY(-8px) scale(.96);transition-duration:180ms,180ms,180ms,180ms,180ms}
 #pill.instant{transition:none}
 #pill.dragging{cursor:grabbing;transform:scale(1.02);transition:transform 120ms var(--out)}
 .clip{position:absolute;inset:0;border-radius:inherit;overflow:hidden}

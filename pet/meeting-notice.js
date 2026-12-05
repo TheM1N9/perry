@@ -61,6 +61,10 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
   /** The screen the pill came up on; it stays there until it goes, so it never jumps while the owner reaches for it. */
   let displayId = null;
   let hideTimer = null;
+  /** Whether the page last said the pointer is on the pill (hover): the window takes clicks then. */
+  let solid = false;
+  /** On Windows, while a card shows: a quarter-second tick whose gaps say the pointer's hook may have gone (applyMouse). */
+  let pointerTimer = null;
   /**
    * Where the owner dragged the pill, kept by `place` (pet/main.js keeps it with his other settings): the window's
    * middle from the screen's middle, and its top from the top of the screen's work area. Null is home, top centre.
@@ -120,7 +124,36 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
   };
   const displaysChanged = () => {
     if (displayId !== null && !screen.getAllDisplays().some((item) => item.id === displayId)) displayId = null;
-    position();
+    if (prompt) position();
+  };
+  // A screen is picked when a card shows: one picked while none does would stick for the next.
+  const metricsChanged = () => { if (prompt) position(); };
+  /**
+   * Only the pill takes clicks; elsewhere they go through, while the pointer's moves still reach the page (forward),
+   * so it can say when the pointer comes onto the pill. Linux forwards no moves, so there the window takes clicks
+   * while a card shows, as the old card did. On Windows the moves come through one low-level hook shared by every
+   * forwarding window, which Windows drops when this process stalls, and which comes back only once no window
+   * forwards (pet/main.js applyMouse): so this window forwards only while a card shows, puts the hook back after a
+   * stall, and lets the pet's own repair take it along (reforward).
+   */
+  const applyMouse = () => {
+    if (!window || window.isDestroyed()) return;
+    if (process.platform === "linux" || (solid && prompt)) return window.setIgnoreMouseEvents(false);
+    window.setIgnoreMouseEvents(true, { forward: false });
+    if (prompt) window.setIgnoreMouseEvents(true, { forward: true });
+  };
+  const watchPointer = () => {
+    if (prompt && !pointerTimer && process.platform === "win32") {
+      let tick = Date.now();
+      pointerTimer = setInterval(() => {
+        const now = Date.now();
+        if (now - tick > 500) applyMouse();
+        tick = now;
+      }, 250);
+    } else if (!prompt && pointerTimer) {
+      clearInterval(pointerTimer);
+      pointerTimer = null;
+    }
   };
   const send = () => {
     if (!window || window.isDestroyed()) return;
@@ -223,8 +256,9 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
     const seen = kind && `${kind}:${prompt?.id}`;
     if (seen !== reacted) { reacted = seen; react?.(kind); }
     if (JSON.stringify(prompt) === previous) return;
-    // A card that goes while the pointer is on it never hears the pointer leave: the window lets clicks through again.
-    if (!prompt && window && !window.isDestroyed()) window.setIgnoreMouseEvents(true, { forward: true });
+    // A card that goes while the pointer is on it may never hear the pointer leave: the window lets clicks through again.
+    if (!prompt) solid = false;
+    if (Boolean(prompt) !== hadCard) { applyMouse(); watchPointer(); }
     if (window && prompt && !hadCard) position();
     if (prompt && !window) {
       window = new BrowserWindow({ width: WINDOW_WIDTH, height: WINDOW_HEIGHT, show: false, frame: false, transparent: true, resizable: false, movable: false,
@@ -233,7 +267,7 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
       // Meeting titles and the fact of recording are not for whoever the owner is sharing their screen with.
       window.setContentProtection(true);
       // Only the pill takes the pointer; the page says when it is over it.
-      window.setIgnoreMouseEvents(true, { forward: true });
+      applyMouse();
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       if (process.platform === "darwin") window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
       window.webContents.on("will-navigate", (event) => event.preventDefault());
@@ -341,7 +375,7 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
   const action = (event, name, id) => {
     if (event.sender !== window?.webContents) return;
     // The page says when the pointer is over the pill: only then does the window take clicks.
-    if (name === "hover" || name === "leave") window.setIgnoreMouseEvents(name === "leave", { forward: true });
+    if (name === "hover" || name === "leave") { solid = name === "hover"; applyMouse(); }
     if (!prompt || id !== prompt.id) return;
     if (name === "hover" || name === "leave") hover(name === "hover");
     else if (name === "menu") {
@@ -361,7 +395,7 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
   };
   ipcMain.on("meeting-notice:action", action);
   ipcMain.on("meeting-notice:move", move);
-  screen.on("display-metrics-changed", position);
+  screen.on("display-metrics-changed", metricsChanged);
   screen.on("display-removed", displaysChanged);
   const timer = setInterval(render, 15_000);
   return {
@@ -379,6 +413,13 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
       listening = state;
       if (state.id && !recorded.includes(state.id)) recorded = [...recorded, state.id].slice(-10);
       render();
+    },
+    /** The pet's repair of the pointer's hook on Windows (pet/main.js applyMouse): it comes back only once no window forwards. */
+    reforward(between) {
+      const forwarding = Boolean(window && !window.isDestroyed() && prompt && !solid && process.platform !== "linux");
+      if (forwarding) window.setIgnoreMouseEvents(true, { forward: false });
+      between();
+      if (forwarding) window.setIgnoreMouseEvents(true, { forward: true });
     },
     /** The Notetaker shortcut, pressed while a question is up: it answers the question, keeping the calendar meeting's title. */
     answer() {
@@ -400,9 +441,10 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
       clearInterval(timer);
       clearTimeout(expiryTimer);
       clearTimeout(hideTimer);
+      clearInterval(pointerTimer);
       ipcMain.off("meeting-notice:action", action);
       ipcMain.off("meeting-notice:move", move);
-      screen.off("display-metrics-changed", position);
+      screen.off("display-metrics-changed", metricsChanged);
       screen.off("display-removed", displaysChanged);
       window?.destroy();
       window = null;
