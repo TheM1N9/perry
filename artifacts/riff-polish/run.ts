@@ -103,9 +103,20 @@ try {
     const image = await send("Page.captureScreenshot", { format: "png" }) as { data: string };
     writeFileSync(join(outDir, name), Buffer.from(image.data, "base64"));
   };
-  const waitFor = (expression: string, what: string, seconds = 30) => until(() => evaluate(`Boolean(${expression})`), what, seconds);
+  /**
+   * Runs `fn` in the page with `args`, as Playwright's page.evaluate(fn, arg) does: the function's own source and its
+   * arguments as values, never code built from them.
+   */
+  const inPage = async <A extends unknown[], R>(fn: (...args: A) => R, ...args: A): Promise<Awaited<R>> => {
+    const { result: global } = await send("Runtime.evaluate", { expression: "globalThis" }) as { result: { objectId: string } };
+    const result = await send("Runtime.callFunctionOn", { functionDeclaration: fn.toString(), objectId: global.objectId,
+      arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true }) as { result: { value: Awaited<R> }; exceptionDetails?: { text: string; exception?: { description?: string } } };
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+    return result.result.value;
+  };
+  const waitFor = (selector: string, what: string, seconds = 30) => until(() => inPage((query: string) => Boolean(document.querySelector(query)), selector), what, seconds);
   const typeInto = async (selector: string, text: string) => {
-    await evaluate(`(() => { const box = document.querySelector(${JSON.stringify(selector)}); box.focus(); box.select?.(); return true; })()`);
+    await inPage((query: string) => { const box = document.querySelector<HTMLInputElement>(query)!; box.focus(); box.select?.(); return true; }, selector);
     await send("Input.insertText", { text });
   };
   const key = async (key: string, code = key, modifiers = 0, extra: Record<string, unknown> = {}) => {
@@ -115,11 +126,11 @@ try {
   const optionKeys = () => evaluate(`[...document.querySelectorAll('[data-model-menu] [role="option"]')].map((option) => option.dataset.model)`) as Promise<string[]>;
 
   await send("Page.navigate", { url: `${BASE}/live/${docId}` });
-  await waitFor(`document.querySelector('[data-riff-model-chip]')`, "Riff's model chip", 60);
+  await waitFor(`[data-riff-model-chip]`, "Riff's model chip", 60);
 
   await step("pickerOpensOnTheCurrentEngine", async () => {
     await evaluate(`document.querySelector('[data-riff-model-chip]').click(); true`);
-    await waitFor(`document.querySelector('[data-model-menu]')`, "the model menu");
+    await waitFor(`[data-model-menu]`, "the model menu");
     await sleep(400);
     await shot("picker-desktop.png");
     const shown = await optionKeys();
@@ -170,7 +181,7 @@ try {
     const seen = new Set<string>();
     const tabs = await evaluate(`[...document.querySelectorAll('[data-model-tab]')].map((tab) => tab.dataset.modelTab)`) as string[];
     for (const tab of tabs) {
-      await evaluate(`document.querySelector('[data-model-tab="${tab}"]').click(); true`);
+      await inPage((name: string) => { [...document.querySelectorAll<HTMLElement>("[data-model-tab]")].find((button) => button.dataset.modelTab === name)!.click(); return true; }, tab);
       await sleep(150);
       for (const item of await optionKeys()) seen.add(item);
     }
@@ -196,7 +207,7 @@ try {
     await key("Escape");
     await sleep(300);
     await evaluate(`document.querySelector('[data-riff-model-chip]').click(); true`);
-    await waitFor(`document.querySelector('[data-model-tab="recent"]')`, "the Recent tab");
+    await waitFor(`[data-model-tab="recent"]`, "the Recent tab");
     await evaluate(`document.querySelector('[data-model-tab="recent"]').click(); true`);
     await sleep(200);
     const recent = await optionKeys();
@@ -212,10 +223,10 @@ try {
     await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await send("Emulation.setTouchEmulationEnabled", { enabled: true });
     await send("Page.reload", {});
-    await waitFor(`document.querySelector('[data-riff-model-chip]')`, "Riff's model chip on a phone", 60);
+    await waitFor(`[data-riff-model-chip]`, "Riff's model chip on a phone", 60);
     await sleep(600);
     await evaluate(`document.querySelector('[data-riff-model-chip]').click(); true`);
-    await waitFor(`document.querySelector('[role="dialog"][data-riff-models] [data-model-menu]')`, "the model sheet");
+    await waitFor(`[role="dialog"][data-riff-models] [data-model-menu]`, "the model sheet");
     await sleep(600);
     await shot("picker-phone.png");
     const fit = await evaluate(`(() => { const sheet = document.querySelector('[role="dialog"][data-riff-models]').getBoundingClientRect(); const menu = document.querySelector('[data-model-menu]');
@@ -233,10 +244,10 @@ try {
   await step("composerUsesTheSamePicker", async () => {
     const chat = await call<string>("dashboard:createChat", { key: KEY });
     await send("Page.navigate", { url: `${BASE}/chat/${chat}` });
-    await waitFor(`document.querySelector('[data-model-chip]')`, "the composer's model chip", 60);
+    await waitFor(`[data-model-chip]`, "the composer's model chip", 60);
     const chip = await evaluate(`document.querySelector('[data-model-chip]').innerText`) as string;
     await evaluate(`document.querySelector('[data-model-chip]').click(); true`);
-    await waitFor(`document.querySelector('[data-model-menu]')`, "the composer's model menu");
+    await waitFor(`[data-model-menu]`, "the composer's model menu");
     await sleep(400);
     await shot("composer-picker.png");
     await evaluate(`document.querySelector('[data-model-tab="codex"]').click(); true`);
@@ -254,22 +265,28 @@ try {
     writeFileSync(speechFile, speech);
     const { desktopApps } = await import("../desktop-app/room");
     const { launch } = desktopApps(room, app, outDir);
-    const one = await launch([], { PERRY_PET_FAKE_MIC: speechFile });
+    // The document's address goes in as the app's environment, so no script here is built from a value.
+    const one = await launch([], { PERRY_PET_FAKE_MIC: speechFile, PERRY_E2E_RIFF_URL: `${BASE}/live/${docId}` });
     desktopApp = one;
     await until(() => one.main<boolean>(`return d.status() === "connected";`), "the app connected", 60);
     // Back to Grok, so the document's dictation reaches an engine this computer drives.
     await call("dashboard:setChatModel", { key: KEY, id: doc.liveChatId, engine: "grok", model: "grok-fake-fast" });
-    await one.main(`await d.window().loadURL(${JSON.stringify(`${BASE}/live/${docId}`)}); return true;`);
+    await one.main(`await d.window().loadURL(process.env.PERRY_E2E_RIFF_URL); return true;`);
     await until(() => one.page<boolean>(`Boolean(document.querySelector('[data-riff-mic]:not(:disabled)'))`), "Riff's mic in the app", 60);
     const phase = () => one.page<string>(`document.querySelector('[data-riff-mic]').dataset.phase`);
-    const input = (type: string, keyCode: string, modifiers: string[] = []) => one.main(`d.window().webContents.sendInputEvent({ type: ${JSON.stringify(type)}, keyCode: ${JSON.stringify(keyCode)}, modifiers: ${JSON.stringify(modifiers)} }); return true;`);
-    const altM = async () => { await input("keyDown", "M", ["alt"]); await sleep(60); await input("keyUp", "M", ["alt"]); };
+    const altM = async () => {
+      await one.main(`d.window().webContents.sendInputEvent({ type: "keyDown", keyCode: "M", modifiers: ["alt"] }); return true;`);
+      await sleep(60);
+      await one.main(`d.window().webContents.sendInputEvent({ type: "keyUp", keyCode: "M", modifiers: ["alt"] }); return true;`);
+    };
 
     await step("theShortcutIsShownWhereItIsUsed", async () => {
       const hint = await one.page<string>(`document.querySelector('[data-riff-hotkey]').innerText.replace(/\\s+/g, " ")`);
       const aria = await one.page<string>(`document.querySelector('[data-riff-mic]').getAttribute('aria-keyshortcuts')`);
-      const box = await one.page<{ x: number; y: number }>(`(() => { const r = document.querySelector('[data-riff-mic]').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
-      await one.main(`d.window().focus(); d.window().webContents.sendInputEvent({ type: "mouseMove", x: ${box.x}, y: ${box.y} }); return true;`);
+      // The pointer onto the mic, measured and moved in the app itself.
+      await one.main(`const w = d.window();
+        const box = await w.webContents.executeJavaScript("(() => { const r = document.querySelector('[data-riff-mic]').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()");
+        w.focus(); w.webContents.sendInputEvent({ type: "mouseMove", x: box.x, y: box.y }); return true;`);
       await until(() => one.page<boolean>(`Boolean(document.querySelector('[data-riff-mic-tip]'))`), "the mic's tooltip", 10);
       await sleep(300);
       const tip = await one.page<string>(`document.querySelector('[data-riff-mic-tip]').innerText.replace(/\\s+/g, " ")`);
