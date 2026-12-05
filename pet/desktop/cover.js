@@ -11,13 +11,30 @@
 
 import { WebContentsView } from "electron";
 
-/** Looked at this often while the dashboard loads. */
-const LOOK_MS = 100;
 /** Past this, anything at all the page shows (an error's text, say) takes the skeleton off; only an empty page stays covered. */
 const PATIENT_MS = 10_000;
-/** Something of the dashboard's own on screen: its sidebar, a page, the welcome page, the lock screen. */
-const PAINTED = `Boolean(document.querySelector('[data-sidebar="sidebar"], main, h1, h2, form'))`;
-const ANYTHING = `Boolean(document.querySelector('[data-sidebar="sidebar"], main, h1, h2, form, img, svg, video, canvas') || document.body?.innerText.trim())`;
+
+/**
+ * Run in the page: settles once it has drawn something of the dashboard's own (its sidebar, a page, the welcome
+ * page, the lock screen), or anything at all after PATIENT_MS. One watch per document, however often it is asked
+ * (a second ask gets the same promise): a MutationObserver, no polling, and one timer for the patient check.
+ * `__perryCoverStop` ends it early, when the skeleton came off for another reason.
+ */
+const WAIT_FOR_DRAWN = `window.__perryCoverWait ??= new Promise((resolve) => {
+  const started = Date.now();
+  const own = () => Boolean(document.querySelector('[data-sidebar="sidebar"], main, h1, h2, form'));
+  const any = () => Boolean(document.querySelector('img, svg, video, canvas') || document.body?.innerText.trim());
+  const drawn = () => own() || (Date.now() - started >= ${PATIENT_MS} && any());
+  let watch = null;
+  let patient = null;
+  // Settled, it is forgotten: a later skeleton over this same document (an anchor) looks afresh.
+  const stop = (value) => { watch?.disconnect(); clearTimeout(patient); window.__perryCoverStop = window.__perryCoverWait = undefined; resolve(value); };
+  if (drawn()) return stop(true);
+  watch = new MutationObserver(() => { if (drawn()) stop(true); });
+  watch.observe(document, { childList: true, subtree: true, characterData: true });
+  patient = setTimeout(() => { if (drawn()) stop(true); }, ${PATIENT_MS});
+  window.__perryCoverStop = () => stop(false);
+})`;
 
 /** Covers `window` with the skeleton of `file` until its page has drawn. Returns the way to take it off now. */
 export function coverWhileLoading(window, file, background) {
@@ -31,47 +48,39 @@ export function coverWhileLoading(window, file, background) {
   window.contentView.addChildView(view);
   void view.webContents.loadFile(file).catch(() => {});
 
-  let timer = null;
   let off = false;
-  let late = false;
   const page = window.webContents;
-  const look = () => {
-    timer = null;
+  // Each new document (dom-ready), or the same one moved to an anchor (no dom-ready follows), is asked once; a
+  // document that goes away mid-watch rejects, and the next one's dom-ready asks again.
+  const watch = () => {
     if (off) return;
-    void page.executeJavaScript(late ? ANYTHING : PAINTED, true).then((drawn) => {
-      if (off) return;
-      if (drawn) remove();
-      else timer = setTimeout(look, LOOK_MS);
-    }, () => { if (!off) timer = setTimeout(look, LOOK_MS); });
+    void page.executeJavaScript(WAIT_FOR_DRAWN, true).then((drawn) => { if (drawn) remove(); }, () => {});
   };
-  const onLoad = () => { clearTimeout(timer); look(); };
-  // An anchor on the page already open moves within it: no dom-ready follows, and what it shows is already drawn.
-  const onInPage = (_event, _url, mainFrame) => { if (mainFrame) onLoad(); };
+  const onInPage = (_event, _url, mainFrame) => { if (mainFrame) watch(); };
   // A page that did not load shows the app's own screen (window.js): nothing to wait for. Not a navigation given
   // up for a newer one (-3, as a second load does), nor a frame inside the page.
   const onFail = (_event, code, _description, _url, mainFrame) => { if (code !== -3 && mainFrame) remove(); };
-  const patient = setTimeout(() => { late = true; onLoad(); }, PATIENT_MS);
 
   function remove() {
     if (off) return;
     off = true;
-    clearTimeout(timer);
-    clearTimeout(patient);
     if (!window.isDestroyed()) {
       window.off("resize", fit);
       window.off("closed", remove);
-      page.off("dom-ready", onLoad);
+      page.off("dom-ready", watch);
       page.off("did-navigate-in-page", onInPage);
       page.off("did-fail-load", onFail);
       page.off("render-process-gone", remove);
       window.contentView.removeChildView(view);
+      // Off for another reason (a failed load, the caller): the page's watch ends too.
+      if (!page.isDestroyed()) void page.executeJavaScript("window.__perryCoverStop?.()", true).catch(() => {});
     }
     if (!view.webContents.isDestroyed()) view.webContents.close();
   }
 
   window.on("resize", fit);
   window.once("closed", remove);
-  page.on("dom-ready", onLoad);
+  page.on("dom-ready", watch);
   page.on("did-navigate-in-page", onInPage);
   page.on("did-fail-load", onFail);
   // A page that crashed shows the app's own screen too (window.js).
