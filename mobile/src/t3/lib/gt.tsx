@@ -6,10 +6,19 @@ import type { ReactNode } from "react";
 
 // T3 translates its strings with gt-react-native; Perry's app is in English, so the words are given back as written.
 
+/** One ${value}: gt-react-native names a variable as `${{ label: value }}`, so an object with one key gives its value. */
+function shown(value: unknown): string {
+  if (value && typeof value === "object") {
+    const entries = Object.values(value);
+    if (entries.length === 1) return String(entries[0]);
+  }
+  return String(value);
+}
+
 /** `gt\`Dismiss message\``: the text, with any ${values} put in. */
 export function useGT() {
   return (strings: TemplateStringsArray | string, ...values: unknown[]): string =>
-    typeof strings === "string" ? strings : String.raw({ raw: strings }, ...values);
+    typeof strings === "string" ? strings : strings.reduce((text, part, i) => text + part + (i < values.length ? shown(values[i]) : ""), "");
 }
 
 /** `<T>words</T>`: the words. */
