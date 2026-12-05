@@ -18,16 +18,28 @@ const STALL_MS = 45_000;
 const STEADY_MS = 20_000;
 const BACKOFF_MS = [1000, 2000, 5000, 10_000, 30_000];
 
+/**
+ * The most recently active chats, not all of them: what finished, or is asking, was just active, so it is at the
+ * top, pinned or not (`newest`). All of them was every chat Perry has (1.3 MB at 5,000) read again on every
+ * change, for days.
+ */
+const CHATS_READ = 50;
+
 const WATCHED = {
   approvals: "approvals:pending",
   approvalCount: "approvals:pendingCount",
   inbox: "dashboard:getInbox",
   questionCount: "questions:pendingCount",
-  chats: "dashboard:listChats",
+  chats: ["dashboard:listChatsPage", { cursor: null, numItems: CHATS_READ, newest: true }],
   pause: "pause:status",
   shortcuts: "dashboard:getShortcuts",
   // What the Notetaker answers whether or not the pet is on screen (pet/duties.js).
   meetings: "meetings:pet",
+};
+/** Its path and arguments, and the part of its answer kept. */
+const watched = (name) => {
+  const entry = WATCHED[name];
+  return Array.isArray(entry) ? { path: entry[0], args: entry[1], pick: (value) => value?.page, done: (value) => value?.isDone === true } : { path: entry, args: undefined, pick: (value) => value };
 };
 /** Read when the server has them: an older Perry without one still gets the tray, and is not asked again until it reconnects. */
 const OPTIONAL = new Set(["shortcuts", "meetings"]);
@@ -54,6 +66,8 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
   let closed = false;
   /** Reads that failed in a row, for how long to wait before the next. */
   let retries = 0;
+  /** Calls this Perry refused as too old for them, asked again only once the stream connects again (it may have been updated). */
+  const refusedHere = new Set();
 
   const say = (next, why) => {
     if (closed || (next === status && why === reason)) return;
@@ -98,6 +112,26 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
   };
   const checkInTimer = connection.mode === "paired" ? setInterval(checkIn, CHECK_IN_MS) : null;
 
+  /** Refused as too old for it (403 to a device key, 404, or 400/500 for an unknown function or argument), not failed. */
+  const tooOld = (error) => Boolean(error?.status) && error.status !== 401 && error.status !== 429 && error.status <= 500;
+  /**
+   * The chats, from the newest Perry has: the page by activity; from before `newest`, its pinned-first page; from
+   * before the page, the whole list as it was read then. Each refusal remembered until the stream connects again.
+   */
+  async function askChats(path, args) {
+    const tries = [["newest", path, args], [path, path, { cursor: null, numItems: args.numItems }]];
+    for (const [mark, askPath, askArgs] of tries) {
+      if (refusedHere.has(mark)) continue;
+      try {
+        return await ask(askPath, askArgs);
+      } catch (error) {
+        if (!tooOld(error)) throw error;
+        refusedHere.add(mark);
+      }
+    }
+    return { ...(await ask("dashboard:listChats")), fallback: true };
+  }
+
   async function refresh() {
     // Not while the stream is down: connecting again reads everything, once it is known who answers.
     if (closed || running || status !== "connected") return;
@@ -107,22 +141,33 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
     let wait = SETTLE_MS;
     try {
       for (const name of names) {
-        results.set(name, await ask(WATCHED[name]).catch((error) => {
-          if (!OPTIONAL.has(name) || error?.status === 401 || error?.status === 429 || !error?.status) throw error;
+        const { path, args, pick, done } = watched(name);
+        const answer = name === "chats" ? await askChats(path, args) : await ask(path, args).catch(async (error) => {
+          if (!tooOld(error) || !OPTIONAL.has(name)) throw error;
           return { value: undefined, reads: [] };
-        }));
+        });
+        results.set(name, answer.fallback ? { ...answer, done: true } : { ...answer, value: pick(answer.value), ...(done ? { done: done(answer.value) } : {}) });
       }
       if (closed) return;
       const value = (name) => results.get(name)?.value;
-      // Which chats are asking something: only looked for while something is. Every eligible chat is read, as a
-      // question asked meanwhile could otherwise fill the count and leave another out (and announced again later).
+      // The questions waiting, only looked for while some are: every one questionCount counts, in whichever chat
+      // (questions:pendingForOwner). A Perry from before it is asked chat by chat, as then: the running chats on the
+      // page read, each of them, so a question asked meanwhile is not left out (and announced again later).
       const asked = value("questionCount") ?? 0;
-      let chatQuestions = asked === 0 ? [] : undefined;
+      let chatQuestions = [];
       if (asked > 0) {
-        chatQuestions = [];
-        for (const chat of (value("chats") ?? []).filter((chat) => chat.status === "running" || chat.status === "needs-approval")) {
-          const { value: rows } = await ask("questions:pending", { conversationId: chat.id });
-          for (const row of rows) chatQuestions.push({ id: row._id, chatId: chat.id, chat: chat.title, text: row.questions?.[0]?.question ?? "" });
+        try {
+          if (refusedHere.has("questions:pendingForOwner")) throw Object.assign(new Error("refused before"), { status: 404 });
+          chatQuestions = (await ask("questions:pendingForOwner")).value ?? [];
+        } catch (error) {
+          // A Perry from before it: 404, or 500 from builds that answered an unknown function so (server/api.ts).
+          if (!tooOld(error)) throw error;
+          refusedHere.add("questions:pendingForOwner");
+          chatQuestions = [];
+          for (const chat of (value("chats") ?? []).filter((chat) => chat.status === "running" || chat.status === "needs-approval")) {
+            const { value: rows } = await ask("questions:pending", { conversationId: chat.id });
+            for (const row of rows) chatQuestions.push({ id: row._id, chatId: chat.id, chat: chat.title, text: row.questions?.[0]?.question ?? "" });
+          }
         }
       }
       if (closed) return;
@@ -134,6 +179,8 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
         questionCount: value("questionCount"),
         chatQuestions,
         chats: value("chats"),
+        // The page holds every chat: one missing from it is gone, not pushed down (alerts.js).
+        allChats: results.get("chats")?.done === true,
         paused: value("pause") ? Boolean(value("pause").paused) : undefined,
         shortcuts: value("shortcuts"),
         meetings: value("meetings"),
@@ -199,6 +246,7 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
           clearTimeout(timer);
           timer = null;
           retries = 0;
+          refusedHere.clear();
           invalidate(null);
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
