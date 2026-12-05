@@ -319,9 +319,10 @@ try {
     here = "/";
     await p.send("Page.navigate", { url: `${BASE}/` });
     await until(async () => (await p.text()).length > 100, "the dashboard", 30);
-    // Sign out from ⌘K (Ctrl+K here), as from the sidebar's menu.
-    await p.send("Input.dispatchKeyEvent", { type: "keyDown", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 });
-    await p.send("Input.dispatchKeyEvent", { type: "keyUp", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 });
+    // Sign out from ⌘K (Ctrl+K off a Mac), as from the sidebar's menu.
+    const modifiers = process.platform === "darwin" ? 4 : 2;
+    await p.send("Input.dispatchKeyEvent", { type: "keyDown", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers });
+    await p.send("Input.dispatchKeyEvent", { type: "keyUp", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers });
     await until(() => p.js(`Boolean(document.querySelector('[role="dialog"] input'))`), "the command palette", 10);
     await p.send("Input.insertText", { text: "Sign out" });
     await sleep(300);
