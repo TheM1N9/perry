@@ -3,6 +3,7 @@ import { useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Linking, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { takeHandedOff, takeLaunchLink } from "~/perry/pair-link";
 import { parsePairLink, pairPayload, plainCode, shownCode, type PairPayload } from "~/perry/pairing";
 import { PairError, usePerry } from "~/perry/provider";
 import { serverUrl, unencrypted, UNENCRYPTED_WARNING } from "~/perry/server";
@@ -14,7 +15,8 @@ const CODE_LENGTH = 8;
 
 /**
  * Pairing: scan the QR code from Perry's Settings → Devices, open its link, or
- * type the code and Perry's address. Each way ends in the same pair().
+ * type the code and Perry's address. Each way ends in the same pair(). A link
+ * opened while already paired is asked about first (src/perry/pair-link-sheet.tsx).
  */
 export default function Pair() {
   const { pair, notice } = usePerry();
@@ -66,6 +68,14 @@ export default function Pair() {
       running.current = false;
     }
   }, [pair]);
+
+  // The link the app was opened with arrives as this screen's parameters, so the paired app doesn't ask about it
+  // later; another Perry's link, once Pair was chosen in the paired app, is handed here (src/perry/pair-link.ts).
+  useEffect(() => {
+    takeLaunchLink();
+    const handed = takeHandedOff();
+    if (handed) void start(handed);
+  }, [start]);
 
   // perry://pair?… opened from the camera app or another app lands here with its fields as parameters.
   // Once per link: a second, different link opened while this screen is up is taken too.

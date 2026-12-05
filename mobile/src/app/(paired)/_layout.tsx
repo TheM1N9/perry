@@ -2,6 +2,7 @@
  * Everything behind a pairing: the backend and push for the session, the tabs, and the screens that open over
  * them. A chat, a piece of the Board's work, a meeting and Settings open here rather than inside their tabs, so the
  * tab bar is not under a composer or the meeting's Ask field; a task's question or a change to Brain opens as a sheet.
+ * A pairing link opened meanwhile is asked about here (src/perry/pair-link-sheet.tsx).
  */
 import { Stack } from "expo-router";
 import { Platform } from "react-native";
@@ -13,6 +14,7 @@ import { clearKeptLibrary } from "~/library/cache";
 import { clearFiles } from "~/library/files";
 import { clearDrafts } from "~/chats/composer";
 import { outboxFor } from "~/chats/outbox";
+import { PairLinkWhilePaired } from "~/perry/pair-link-sheet";
 import { usePerry } from "~/perry/provider";
 import { clearCachedTodos } from "~/todos/cache";
 import { PushProvider } from "~/push/push";
@@ -29,6 +31,7 @@ export default function PairedLayout() {
     <BackendProvider client={session.client}>
       <PushProvider>
         <Outbox />
+        <PairLinkWhilePaired />
         <Screens />
       </PushProvider>
     </BackendProvider>
