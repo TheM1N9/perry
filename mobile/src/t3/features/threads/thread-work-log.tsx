@@ -1,7 +1,7 @@
 // From T3 Code's apps/mobile/src/features/threads/thread-work-log.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 // Perry lifts the disclosure chevron, the shimmering label and the thinking row. Its edits: a symbol name or a node
-// as the icon (no T3 tool, browser or provider icons), and on the web, where there is no mask, the label without
-// its shimmer.
+// as the icon (no T3 tool, browser or provider icons), on the web, where there is no mask, the label without
+// its shimmer, and the shimmer's animated value made in place of useAnimatedValue, which the web lacks.
 import { MaskedView } from "@expo/ui/community/masked-view";
 import { useIsFocused } from "expo-router";
 import { useEffect, useId, useLayoutEffect, useState, type ComponentProps, type ReactNode } from "react";
@@ -9,7 +9,6 @@ import {
   Animated as NativeAnimated,
   Platform,
   StyleSheet,
-  useAnimatedValue,
   View,
   type ColorValue,
 } from "react-native";
@@ -155,7 +154,8 @@ export function ShimmeringWorkContent(props: {
   const reducedMotion = useReduceMotionEnabled();
   const screenIsFocused = useIsFocused();
   // Native from creation, so each setValue updates the view without a React render.
-  const progress = useAnimatedValue(0, { useNativeDriver: true });
+  // Perry: useAnimatedValue's own body, since react-native-web doesn't export it.
+  const [progress] = useState(() => new NativeAnimated.Value(0, { useNativeDriver: true }));
   const gradientId = `work-shimmer-${useId().replaceAll(":", "")}`;
   const contentWidth = Math.min(
     availableWidth,

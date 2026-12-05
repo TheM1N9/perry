@@ -42,7 +42,8 @@ steps, the feed's end-follow settings (`threadFeedEndFollow.ts`), the read-only 
 Adapted, each naming Perry's edits on its second line: `ThreadFeed.tsx` (the rows,
 taking Perry's messages as plain props), `thread-work-log.tsx` (the chevron, the
 shimmering label and the thinking row, without T3's tool and provider icons, and
-without the shimmer on the web, which has no mask), `floating-working-control.tsx`
+without the shimmer on the web, which has no mask, and its animated value made
+in place of `useAnimatedValue`, which the web lacks), `floating-working-control.tsx`
 (the working status and Jump to latest only), `CopyTextButton.tsx`,
 `components/ComposerSurface.tsx`, `components/ComposerAttachmentStrip.tsx` (Perry's
 photos, files and voice notes), `native/EnrichedMarkdownText.tsx` (no file embeds,
