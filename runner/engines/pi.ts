@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { ACCESSES } from "../../convex/lib/commands";
 import type { LoginFlow, PerryTools } from "../engine";
-import { engineBin, engineDir, perryFile } from "../home";
+import { asNode, engineBin, engineDir, perryFile } from "../home";
 import { onPath } from "../versions";
 import type { AcpLaunch } from "./acp";
 import { CliAcpEngine, type Account, type Cli } from "./cli-acp";
@@ -53,7 +53,7 @@ const asks = new Set(${JSON.stringify(ASKS)});
 
 export default function (pi) {
   if (bridge && toolsFile) {
-    try { pi.registerMcpServer("assistant", { command: bridge.command, args: bridge.args, env: { PERRY_MCP_TOOLS_FILE: toolsFile } }); }
+    try { pi.registerMcpServer("assistant", { command: bridge.command, args: bridge.args, env: { ...bridge.env, PERRY_MCP_TOOLS_FILE: toolsFile } }); }
     catch (error) { console.error("perry: Perry's tools are not available in Pi: " + (error && error.message || error)); }
   }
   pi.on("tool_call", async (event, ctx) => {
@@ -122,7 +122,7 @@ export class PiEngine extends CliAcpEngine {
     const adapter = this.adapter();
     return {
       command: adapter.command, args: adapter.args,
-      env: { PI_ACP_PI_COMMAND: this.launcher(pi), PERRY_MCP_TOOLS_FILE: this.toolsFile, PERRY_PI_BRIDGE: JSON.stringify({ command: process.execPath, args: [bridgeFile()] }) },
+      env: { PI_ACP_PI_COMMAND: this.launcher(pi), PERRY_MCP_TOOLS_FILE: this.toolsFile, PERRY_PI_BRIDGE: JSON.stringify({ command: process.execPath, args: [bridgeFile()], env: asNode() }) },
     };
   }
 

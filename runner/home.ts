@@ -56,7 +56,7 @@ export const PATHS = {
 
 /**
  * Perry's own files, wherever they are: a checkout, whose scripts Bun runs as TypeScript, or the prebuilt artifact
- * (scripts/build-artifact.mjs), laid out the same way with each script bundled beside it as .mjs for Node. In a
+ * (scripts/build-artifact.ts), laid out the same way with each script bundled beside it as .mjs for Node. In a
  * bundle every module's import.meta.url is the bundle's, so a path is found from Perry's root, never relative to
  * the file asking.
  */
@@ -72,6 +72,12 @@ export function perryFile(folder: "runner" | "scripts", name: string, root = per
   const bundled = join(/*turbopackIgnore: true*/ root, folder, `${name}.mjs`);
   return existsSync(/*turbopackIgnore: true*/ bundled) ? bundled : join(/*turbopackIgnore: true*/ root, folder, `${name}.ts`);
 }
+
+/**
+ * What a program started with process.execPath needs to run as Node: on the desktop app's Electron, ELECTRON_RUN_AS_NODE,
+ * which an engine does not pass on to the MCP servers it starts.
+ */
+export const asNode = (): Record<string, string> => (process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {});
 
 /** Whether Perry runs prebuilt: the artifact's dashboard is its standalone server.js, with nothing to build. */
 export const isPrebuilt = (root = perryRoot()) => existsSync(/*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ root, "server.js"));

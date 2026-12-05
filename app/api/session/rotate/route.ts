@@ -33,7 +33,7 @@ export async function POST(request: Request) {
     const text = existsSync(file) ? readFileSync(file, "utf8") : "";
     // A key that comes from elsewhere (the environment that starts Perry) would win again at the next start.
     if (parseEnv(text).DASHBOARD_KEY !== process.env.DASHBOARD_KEY || (text.match(LINE)?.length ?? 0) !== 1) {
-      return Response.json({ error: "DASHBOARD_KEY is set outside .env.local (in the environment that starts Perry), so it can't be changed from here. Change it there and restart Perry." }, { status: 409, headers });
+      return Response.json({ error: "DASHBOARD_KEY is set outside Perry's settings file (in the environment that starts Perry), so it can't be changed from here. Change it there and restart Perry." }, { status: 409, headers });
     }
     const key = randomBytes(24).toString("base64url");
     const next = `${file}.${randomUUID()}.tmp`;

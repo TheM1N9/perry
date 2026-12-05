@@ -12,7 +12,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 
@@ -63,7 +63,7 @@ async function check(name, run) {
   }
 }
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-async function until(what, seconds, test) {
+async function until(what, seconds, test, { whilePerryRuns = true } = {}) {
   const deadline = Date.now() + seconds * 1000;
   let last = "";
   while (Date.now() < deadline) {
@@ -71,7 +71,7 @@ async function until(what, seconds, test) {
       const value = await test();
       if (value) return value;
     } catch (error) { last = error instanceof Error ? error.message : String(error); }
-    if (perry?.exitCode !== null && perry?.exitCode !== undefined) throw new Error(`perry run exited (${perry.exitCode}) before ${what}`);
+    if (whilePerryRuns && perry?.exitCode !== null && perry?.exitCode !== undefined) throw new Error(`perry run exited (${perry.exitCode}) before ${what}`);
     await sleep(1000);
   }
   throw new Error(`no ${what} within ${seconds}s${last ? ` (${last})` : ""}`);
@@ -93,6 +93,7 @@ await check("perry run starts", () => {
   // From a folder of the owner's, not Perry's: the command finds its own.
   perry = spawn(NODE, perryArgv("run"), { cwd: scratch, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   const keep = (chunk) => { log = (log + chunk.toString("utf8")).slice(-200_000); };
+  perry.on("error", (error) => keep(`could not start: ${error.message}\n`));
   perry.stdout.on("data", keep);
   perry.stderr.on("data", keep);
   return `pid ${perry.pid}`;
@@ -134,6 +135,7 @@ await check("a terminal opens", () => new Promise((done, fail) => {
   let output = "";
   let errors = "";
   const timer = setTimeout(() => { host.kill(); fail(new Error(`no output in 30s: ${(errors || output).slice(-600)}`)); }, 30_000);
+  host.on("error", (error) => { clearTimeout(timer); fail(error); });
   host.stderr.on("data", (chunk) => { errors += chunk; });
   host.stdout.on("data", (chunk) => {
     output += chunk;
@@ -158,7 +160,7 @@ await check("perry run stops", async () => {
   if (perry.exitCode === null && perry.signalCode === null) throw new Error("still running after 30s");
   await until("free port", 30, async () => {
     try { await fetch(url("/api/backend/http/health"), { signal: AbortSignal.timeout(1000) }); return false; } catch { return true; }
-  });
+  }, { whilePerryRuns: false });
 });
 
 if (perry && perry.exitCode === null) {

@@ -138,6 +138,12 @@ const perryScript = (name: string, args: string[] = []) => [process.execPath, pe
 /** Perry's settings: .env.local in a checkout, settings.env in his home prebuilt (runner/home.ts envFile). */
 export const settingsFile = () => process.env.PERRY_ENV_FILE || join(REPO, ".env.local");
 
+/**
+ * An environment with Perry's settings in it, the environment's own values first, for a script of his to start in.
+ * Bun loads a checkout's .env.local into each script it runs; Node, prebuilt, loads nothing, so they are handed over.
+ */
+export const withSettings = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv => PREBUILT ? { ...readEnvFile(), ...env } : env;
+
 export function readEnvFile(): Record<string, string> {
   const file = settingsFile();
   const values: Record<string, string> = {};
@@ -283,7 +289,8 @@ export function nodePath(): string {
 
 // --- perry run: the runner and the dashboard, kept running ------------------
 
-type Managed = { name: string; argv: string[]; env: NodeJS.ProcessEnv; proc?: ChildProcess; ending?: Promise<void>; failures: number; startedAt: number; retry?: ReturnType<typeof setTimeout> };
+/** `env` as a function: worked out again at each start, from the settings as they are then. */
+type Managed = { name: string; argv: string[]; env: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv); proc?: ChildProcess; ending?: Promise<void>; failures: number; startedAt: number; retry?: ReturnType<typeof setTimeout> };
 
 /** End a process and everything it started; on Windows a plain kill leaves the children. */
 export function killTree(pid: number) {
@@ -369,11 +376,13 @@ async function runForeground(background = false) {
     ...(PREBUILT ? readEnvFile() : {}),
     ...childEnv, ...(PREBUILT ? { PORT: String(PORT), HOSTNAME: host } : {}), NODE_ENV: "production", PERRY_HOST: host, PERRY_HOST_SOURCE: process.env.PERRY_HOST?.trim() ? "environment" : "file", PERRY_PORT: String(PORT), PERRY_BUN: process.execPath, PERRY_SUPERVISOR: String(process.pid),
   });
-  const dashboard: Managed = { name: "dashboard", argv: dashboardArgv(HOST), env: dashboardEnv(HOST), failures: 0, startedAt: 0 };
+  // Read again at each start: a dashboard started after a crash or an update gets a key rotated meanwhile.
+  let dashboardHost = HOST;
+  const dashboard: Managed = { name: "dashboard", argv: dashboardArgv(HOST), env: () => dashboardEnv(dashboardHost), failures: 0, startedAt: 0 };
   // A request left from before this start is already done: this start reads .env.local afresh.
   rmSync(PATHS.restartRequest, { force: true });
   const children: Managed[] = [
-    { name: "runner", argv: [process.execPath, perryFile("runner", "index", REPO)], env: childEnv, failures: 0, startedAt: 0 },
+    { name: "runner", argv: [process.execPath, perryFile("runner", "index", REPO)], env: () => withSettings(childEnv), failures: 0, startedAt: 0 },
     dashboard,
   ];
   let stopping = false;
@@ -406,7 +415,7 @@ async function runForeground(background = false) {
       dashboardWasUp = false;
       missedDashboardChecks = 0;
     }
-    const proc = spawn(child.argv[0], child.argv.slice(1), { cwd: REPO, env: child.env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    const proc = spawn(child.argv[0], child.argv.slice(1), { cwd: REPO, env: typeof child.env === "function" ? child.env() : child.env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     child.proc = proc;
     const prefix = (chunk: Buffer) => chunk.toString("utf8").split(/\r?\n/).filter((line) => line.trim()).map((line) => `${stamp()} [${child.name}] ${line}\n`).join("");
     // Runner output includes private chat titles, command arguments and approvals. Detailed output is explicit: perry run.
@@ -496,7 +505,7 @@ async function runForeground(background = false) {
     void endChild(dashboard).then(() => {
       restarting = false;
       dashboard.argv = dashboardArgv(host);
-      dashboard.env = dashboardEnv(host);
+      dashboardHost = host;
       dashboard.failures = 0;
       if (!stopping && !paused) launch(dashboard);
     });
@@ -709,7 +718,7 @@ function link({ quiet = false } = {}): boolean {
   writeFileSync(join(BIN_DIR, "perry"), sh, { mode: 0o755 });
   if (process.platform === "win32") {
     const path = own.length ? `set "PATH=${own.join(";")};%PATH%"\r\n` : "";
-    const cmd = `@echo off\r\nrem Perry's command. Written by perry setup; runs ${REPO}.\r\n${path}${asNode.cmd}${runs} "${script}" %*\r\n`;
+    const cmd = `@echo off\r\nsetlocal\r\nrem Perry's command. Written by perry setup; runs ${REPO}.\r\n${path}${asNode.cmd}${runs} "${script}" %*\r\n`;
     writeFileSync(join(BIN_DIR, "perry.cmd"), cmd);
   }
   if (process.env.PERRY_NO_PATH === "1") return true;
@@ -867,7 +876,8 @@ async function uninstall(args: string[]): Promise<boolean> {
   unlink();
   if (choice === "1") {
     say(dim(`  Removed the perry command from ${BIN_DIR}. Perry itself is kept at ${REPO}, and its data in ${HOME}.`));
-    say(dim(`  To start it again: ${PREBUILT ? `"${process.execPath}" "${perryFile("scripts", "perry", REPO)}"` : `bun --cwd "${REPO}" scripts/perry.ts`} start\n`));
+    const asNode = process.versions.electron ? (process.platform === "win32" ? "set ELECTRON_RUN_AS_NODE=1 && " : "ELECTRON_RUN_AS_NODE=1 ") : "";
+    say(dim(`  To start it again: ${PREBUILT ? `${asNode}"${process.execPath}" "${perryFile("scripts", "perry", REPO)}"` : `bun --cwd "${REPO}" scripts/perry.ts`} start\n`));
     return true;
   }
 
@@ -1055,7 +1065,7 @@ async function setup(args: string[]) {
   // The desktop app setting Perry up (pet/desktop/setup.js): it is the pet, and it opens the dashboard itself.
   const fromApp = args.includes("--from-app");
   step("settings");
-  const configured = exec(perryScript("setup", ["--from-perry", ...args]));
+  const configured = exec(perryScript("setup", ["--from-perry", ...args]), { env: withSettings() });
   if (configured.code !== 0) process.exit(configured.code);
 
   step("build");
@@ -1148,7 +1158,7 @@ async function main() {
     case "start": return process.exit((await start({ pet: !rest.includes("--keep-pet") })) ? 0 : 1);
     case "stop": return stop({ pet: !rest.includes("--keep-pet") });
     case "status": return status();
-    case "logs": return process.exit(exec(perryScript("service", ["logs", ...rest])).code);
+    case "logs": return process.exit(exec(perryScript("service", ["logs", ...rest]), { env: withSettings() }).code);
     case "open": return process.exit((await open()) ? 0 : 1);
     case "remote": return process.exit((await (await import("./remote")).remote(rest)) ? 0 : 1);
     case "update": return update();
@@ -1157,8 +1167,8 @@ async function main() {
       if (rest[0] !== "register") { say("Use perry worker register --name <worker> --result <file> [--chat <id>]"); process.exit(1); }
       return process.exit((await (await import("./notify")).notify(rest, readEnvFile())) ? 0 : 1);
     }
-    case "doctor": return process.exit(exec(perryScript("doctor", rest)).code);
-    case "pair": return process.exit(exec(perryScript("pair")).code);
+    case "doctor": return process.exit(exec(perryScript("doctor", rest), { env: withSettings() }).code);
+    case "pair": return process.exit(exec(perryScript("pair"), { env: withSettings() }).code);
     case "pet": return process.exit((await (await import("./pet")).pet(rest)) ? 0 : 1);
     case "desktop": return process.exit((await (await import("../pet/desktop/cli")).desktop(rest)) ? 0 : 1);
     case "run": return runForeground(rest.includes("--background"));

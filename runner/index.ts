@@ -74,7 +74,7 @@ import { readable } from "./readable";
 import { review } from "./review";
 import { writeUpMeeting } from "./meeting-notes";
 import { nameChat } from "./title";
-import { ensureHome, HOME, PATHS, perryFile, readRunnerConfig, writeRunnerConfig, type RunnerConfig } from "./home";
+import { asNode, ensureHome, HOME, PATHS, perryFile, readRunnerConfig, writeRunnerConfig, type RunnerConfig } from "./home";
 import { installCoreSkills } from "./core-skills";
 import { TurnTrace } from "./trace";
 import { addEngineBins, installPlan, runUpdate, updatePlan, withVersions } from "./versions";
@@ -890,7 +890,7 @@ ${text}` } : asked;
     return {
       name: "assistant",
       http: { url: address, headers: { Authorization: `Bearer ${token}`, "X-Perry-Chat": chat, "X-Perry-Grant": grant } },
-      stdio: { command: process.execPath, args: [MCP_BRIDGE], env: { PERRY_MCP_URL: address, PERRY_MCP_TOKEN: token, PERRY_MCP_CHAT: chat, PERRY_MCP_GRANT: grant } },
+      stdio: { command: process.execPath, args: [MCP_BRIDGE], env: { ...asNode(), PERRY_MCP_URL: address, PERRY_MCP_TOKEN: token, PERRY_MCP_CHAT: chat, PERRY_MCP_GRANT: grant } },
       chat,
       grant,
     };

@@ -31,7 +31,7 @@ import { randomBytes } from "node:crypto";
 import { trackInstallation } from "./telemetry";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { listensOnNetwork } from "../convex/lib/devices";
 import { ENGINE_LABELS, isRunnable, RUNNABLE_ENGINES, updateOf, type EngineKind } from "../convex/lib/engines";
 import type { Engine, EngineStatus } from "../runner/engine";

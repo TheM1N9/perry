@@ -21,7 +21,8 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -57,6 +58,9 @@ if (!args.includes("--skip-next")) {
 if (!existsSync(join(STANDALONE, "server.js"))) fail(`No ${relative(ROOT, STANDALONE)}/server.js: build with PERRY_STANDALONE=1 first`);
 
 step(`Laying Perry out in ${OUT}`);
+// Emptied first, so never a folder with more in it than a build: the checkout, a folder above it, or a home.
+const holdsCheckout = !relative(OUT, ROOT).startsWith("..") && !isAbsolute(relative(OUT, ROOT));
+if ([homedir(), dirname(OUT)].some((dir) => resolve(dir) === OUT) || holdsCheckout) fail(`Not building into ${OUT}: choose an empty folder of its own`);
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 // Its symlinks (pnpm's node_modules) kept as links, relative as Next wrote them.

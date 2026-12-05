@@ -556,7 +556,7 @@ export class SyncEngine implements SyncControl {
     const otherKey = setupCopy && [`.env.${mode}.local`, `.env.${mode}`, ".env"].some((file) =>
       existsSync(file) && parseEnv(readFileSync(file, "utf8")).PERRY_CREDENTIAL_KEY !== undefined);
     if (otherKey || (!setupCopy && ((credentialKeyConfigured() && !this.clearedSetupCredentialKey) || envKey !== undefined))) {
-      throw new ArgumentError("PERRY_CREDENTIAL_KEY is set where Perry starts (.env.local or the environment that launches it). Remove it (its key stays in ~/.perry/credential-key) and restart Perry before joining, since joining changes this computer's key.");
+      throw new ArgumentError(`PERRY_CREDENTIAL_KEY is set where Perry starts (${settingsFile} or the environment that launches it). Remove it (its key stays in ~/.perry/credential-key) and restart Perry before joining, since joining changes this computer's key.`);
     }
     const invalidCode = () => new ArgumentError("That is not a Perry sync code. Copy the whole code from Settings → Computers on the other computer.");
     const match = /^perry-sync-([A-Za-z0-9_-]+)$/.exec(code);
