@@ -579,8 +579,10 @@ export const renameChat = mutation({
     const chat = ownerChat(await ctx.db.get(args.id));
     const title = args.title.trim().slice(0, 100);
     if (!title) throw new Error("Enter a chat name.");
-    if (chat.title === title) return null;
-    if (args.previous !== undefined && args.previous !== chat.title) throw new ArgumentError(`This chat was renamed to “${titleOf(chat)}” meanwhile.`);
+    // Already so: nothing to write, but a name Perry is still choosing must not replace the owner's.
+    if (chat.title === title) { await cancelTitle(ctx, args.id); return null; }
+    // `previous` is what the device showed, so a chat without its own title compares by the name shown for it.
+    if (args.previous !== undefined && args.previous !== titleOf(chat)) throw new ArgumentError(`This chat was renamed to “${titleOf(chat)}” meanwhile.`);
     await ctx.db.patch(args.id, { title });
     await cancelTitle(ctx, args.id);
     return null;
