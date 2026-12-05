@@ -26,7 +26,15 @@ pnpm exec expo run:ios                         # builds, installs on the simulat
 `expo run:ios --device` builds for an iPhone plugged into the Mac. Xcode signs it
 with the Apple ID signed in under Xcode → Settings → Accounts; the iPhone needs
 Developer Mode on (Settings → Privacy & Security). With a free Apple ID the app
-stays installed for 7 days and can't have push (see below: `PERRY_IOS_PUSH=off`).
+stays installed for 7 days and can't have push. The push switch is read when
+`ios/` is generated, and `expo run:ios` doesn't regenerate an existing `ios/`, so
+set it on the prebuild step:
+
+```bash
+PERRY_IOS_PUSH=off pnpm exec expo prebuild --platform ios --clean
+pnpm exec expo run:ios --device --configuration Release
+```
+
 A debug build loads its JavaScript from Metro on the Mac. For a phone that should
 work away from the Mac, add `--configuration Release`, which builds the
 JavaScript into the app.

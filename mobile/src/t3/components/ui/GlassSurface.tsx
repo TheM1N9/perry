@@ -73,7 +73,7 @@ export function GlassSurface({
           className,
         )}
         glassEffectStyle={glassEffectStyle}
-        tintColor={tintColor == null ? undefined : String(tintColor)}
+        tintColor={tintColor ?? undefined}
         tintColorClassName={
           tintColorClassName ?? (tintColor === undefined ? "accent-glass-tint" : undefined)
         }

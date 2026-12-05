@@ -28,7 +28,9 @@ MIT license, along with `mobile/global.css`, its theme variables and the
 its source on its first line (the patch, which pnpm reads as is, is named here
 instead). Perry's edits to them are the translation import (`lib/gt`), a header
 role on `EmptyState`'s title, a `font-t3-semibold` utility T3's Toast uses but its
-sheet lacks, and Inter Tight, Perry's typeface, in place of
-T3's fonts in `global.css`. Perry's stand-ins for T3
+sheet lacks, Inter Tight, Perry's typeface, in place of T3's fonts in
+`global.css`, and three fixes: `GlassSurface` passes an object tint colour on
+unchanged, `ListToggleRow` passes `leading` and `meta` on, and `Menu` takes touch
+start on the menu view, so a trigger that doesn't forward it still works. Perry's stand-ins for T3
 modules it does not ship say so at the top of each file, and the theme colours
 are recoloured to Perry's teal.

@@ -8,7 +8,7 @@ import {
   type ComponentProps,
   type ReactElement,
 } from "react";
-import type { ColorValue, PressableProps } from "react-native";
+import type { ColorValue, GestureResponderEvent, PressableProps } from "react-native";
 import { withUniwind } from "uniwind";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { withMenuActionIconColors } from "../../lib/menu-action-colors";
@@ -51,17 +51,19 @@ export function Menu(props: MenuProps) {
 
   const { className: _className, ...menuProps } = props;
   let children = menuProps.children;
+  // Perry: touch start is taken on the native menu view, which every touch on the trigger bubbles through,
+  // so triggers that don't forward onTouchStart (the kit's Button and IconButton) still reset the suppression.
+  let onTouchStart: ((event: GestureResponderEvent) => void) | undefined;
   if (props.shouldOpenOnLongPress && isValidElement(children)) {
-    const child = children as ReactElement<Pick<PressableProps, "onTouchStart" | "onPress">>;
+    const child = children as ReactElement<Pick<PressableProps, "onPress">>;
+    onTouchStart = () => {
+      // onPressIn can repeat within one gesture when a finger leaves and re-enters the row.
+      menuPress.current.isPreparing = false;
+      menuPress.current.suppressPress = menuPress.current.isOpen;
+      pendingPress.current = null;
+    };
     /* oxlint-disable react/refs -- Cloning the trigger installs event callbacks; the refs are accessed when those callbacks run. */
     children = cloneElement(child, {
-      onTouchStart: (event) => {
-        // onPressIn can repeat within one gesture when a finger leaves and re-enters the row.
-        menuPress.current.isPreparing = false;
-        menuPress.current.suppressPress = menuPress.current.isOpen;
-        pendingPress.current = null;
-        child.props.onTouchStart?.(event);
-      },
       onPress: (event) => {
         // Accessibility clicks lack touch identifiers and must ignore previous touch cancellation.
         const isTouch = typeof event.nativeEvent.identifier === "number";
@@ -111,6 +113,8 @@ export function Menu(props: MenuProps) {
   return (
     <ThemedMenuView
       {...menuProps}
+      // MenuView passes its props on to the native view; its types just don't list the touch events.
+      {...({ onTouchStart } as object)}
       iconColorClassName="accent-icon"
       destructiveIconColorClassName="accent-danger-foreground"
       themeVariant={isDarkMode ? "dark" : "light"}

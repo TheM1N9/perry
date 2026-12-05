@@ -8,6 +8,9 @@ export type MobileThemeAppearance = "light" | "dark";
 export type MobileThemeVariables = Readonly<Record<string, string>>;
 
 function rgbChannels(color: string): readonly [number, number, number] | null {
+  // #rgb and #rgba as #rrggbb (Perry: React Native takes the short forms too).
+  const short = /^#([\da-f])([\da-f])([\da-f])[\da-f]?$/i.exec(color);
+  if (short) color = `#${short[1]!.repeat(2)}${short[2]!.repeat(2)}${short[3]!.repeat(2)}`;
   const match = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})(?:[\da-f]{2})?$/i.exec(color);
   if (!match) return null;
   const [, red = "0", green = "0", blue = "0"] = match;

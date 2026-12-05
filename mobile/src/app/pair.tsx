@@ -28,17 +28,39 @@ export default function Pair() {
   const last = useRef<PairPayload | null>(null);
   const url = serverUrl(address);
 
-  const start = useCallback(async (payload: PairPayload | Error) => {
-    setScanning(false);
-    if (payload instanceof Error) return setProblem(new PairError(payload.message, "code"));
-    last.current = payload;
-    setBusy(true);
-    setProblem(null);
+  // One pairing at a time: two redeems from this install would revoke each other's key on the server, and
+  // the slower answer could leave the phone holding the revoked one. A link or scan that arrives meanwhile
+  // waits, the newest one only, and is tried if the running one fails.
+  const running = useRef(false);
+  const waiting = useRef<PairPayload | Error | null>(null);
+  const start = useCallback(async (first: PairPayload | Error) => {
+    if (running.current) {
+      waiting.current = first;
+      return;
+    }
+    running.current = true;
+    const next = () => { const payload = waiting.current; waiting.current = null; return payload; };
     try {
-      await pair(payload);
-    } catch (error) {
-      setProblem(error instanceof PairError ? error : new PairError(error instanceof Error ? error.message : String(error), "offline"));
-      setBusy(false);
+      for (let payload: PairPayload | Error | null = first; payload; payload = next()) {
+        setScanning(false);
+        if (payload instanceof Error) {
+          setProblem(new PairError(payload.message, "code"));
+          continue;
+        }
+        last.current = payload;
+        setBusy(true);
+        setProblem(null);
+        try {
+          await pair(payload);
+          waiting.current = null;
+          return;
+        } catch (error) {
+          setProblem(error instanceof PairError ? error : new PairError(error instanceof Error ? error.message : String(error), "offline"));
+          setBusy(false);
+        }
+      }
+    } finally {
+      running.current = false;
     }
   }, [pair]);
 
