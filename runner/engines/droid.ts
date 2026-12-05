@@ -39,7 +39,7 @@ export class DroidEngine extends CliAcpEngine {
   }
 
   protected isAuthError(error: unknown): boolean {
-    return super.isAuthError(error) || /your code:|pair/i.test(error instanceof Error ? error.message : String(error));
+    return super.isAuthError(error) || /your code:|\bpair(ing)?\b/i.test(error instanceof Error ? error.message : String(error));
   }
 
   /** Pairing: the code a turned-away session gives, shown until a session starts. */

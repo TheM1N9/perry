@@ -89,7 +89,8 @@ export class GeminiEngine extends CliAcpEngine {
 
   /** Google's sign-in is the agent's to forget; the key stays in Settings. Either way Perry stops using it. */
   async logout(): Promise<void> {
-    if (this.method() === "oauth-personal") {
+    // Only an agent already running is asked: starting one would sign in again first.
+    if (this.method() === "oauth-personal" && this.running) {
       const conn = await this.ensure().catch(() => null);
       if (conn?.init.agentCapabilities?.auth?.logout) await conn.agent.request("logout", {}).catch(() => {});
     }

@@ -46,7 +46,9 @@ export class FxEngine extends CliAcpEngine {
 
   protected async account(cli: Cli): Promise<Account> {
     const ran = await this.run(cli, ["status", "--json"]);
-    const status = JSON.parse(ran.stdout.slice(ran.stdout.indexOf("{"))) as { auth?: unknown; model?: unknown };
+    const at = ran.stdout.indexOf("{");
+    let status: { auth?: unknown; model?: unknown } = {};
+    try { if (at >= 0) status = JSON.parse(ran.stdout.slice(at, ran.stdout.lastIndexOf("}") + 1)) as typeof status; } catch { /* not JSON: signed out */ }
     this.current = typeof status.model === "string" ? status.model : undefined;
     const auth = typeof status.auth === "string" ? status.auth : "missing";
     return auth === "missing" ? { signedIn: false } : { signedIn: true, label: `fx (${auth})` };

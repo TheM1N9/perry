@@ -124,11 +124,15 @@ export class PiEngine extends CliAcpEngine {
     this.writeToolsFile(tools);
   }
 
-  /** Signed in: a provider in Pi's auth.json (its names only), or a provider's key. */
-  protected async account(): Promise<Account> {
+  /** The providers with credentials in Pi's auth.json: their names only. */
+  private signedInTo(): string[] {
     const dir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
-    let providers: string[] = [];
-    try { providers = Object.keys(JSON.parse(readFileSync(join(dir, "auth.json"), "utf8")) as Record<string, unknown>); } catch { /* not signed in to any */ }
+    try { return Object.keys(JSON.parse(readFileSync(join(dir, "auth.json"), "utf8")) as Record<string, unknown>); } catch { return []; }
+  }
+
+  /** Signed in: a provider in Pi's auth.json, or a provider's key. */
+  protected async account(): Promise<Account> {
+    const providers = this.signedInTo();
     if (providers.length) return { signedIn: true, label: `Pi (${providers.join(", ")})` };
     const key = this.key();
     return key ? { signedIn: true, label: key } : { signedIn: false };
@@ -139,11 +143,17 @@ export class PiEngine extends CliAcpEngine {
     return this.signInBy(cli, ["auth", "login", provider], `pi auth login ${provider}`);
   }
 
-  /** Signs out of each provider Perry's buttons sign in to; keys in the environment stay. */
+  /** Signs out of each provider Perry's buttons sign in to; keys in the environment stay. A provider still in auth.json after it is a failure. */
   async logout(): Promise<void> {
     const cli = await this.need();
     try {
-      for (const provider of PROVIDERS) await this.run(cli, ["auth", "logout", provider.id], 30_000);
+      let said = "";
+      for (const provider of PROVIDERS) {
+        const ran = await this.run(cli, ["auth", "logout", provider.id], 30_000);
+        if (ran.code !== 0) said = (ran.stderr || ran.stdout).trim().split("\n").at(-1) ?? said;
+      }
+      const left = this.signedInTo().filter((name) => PROVIDERS.some((provider) => provider.id === name));
+      if (left.length) throw new Error(said || `Pi is still signed in to ${left.join(", ")}.`);
       this.onSignIn(false);
     } finally {
       this.kill();

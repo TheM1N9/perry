@@ -446,25 +446,31 @@ async function turn(client: AgentContext, session: Live, prompt: ContentBlock[],
   session.messages.push({ role: "user", text });
   log({ prompt: text, blocks: prompt.map((block) => block.type), preamble: texts.length > 1 ? texts[0] : undefined, context: texts.slice(0, -1).join("\n\n") || undefined, images: prompt.filter((block) => block.type === "image").length, model: session.model, effort: session.effort, mode: session.mode });
   let reply = "";
+  // A message steered into the running reply (fx's steer prompt, Kiro's _session/steer) is answered in it.
+  const heard = async () => {
+    for (let steer = session.steers?.shift(); steer !== undefined; steer = session.steers?.shift()) {
+      log({ steeredIn: steer });
+      const said = `(heard mid-reply: ${steer}) `;
+      reply += said;
+      await say(said);
+    }
+  };
   const stream = async (chunks: string[], gap: number) => {
     for (const chunk of chunks) {
       if (signal.aborted) return false;
-      // A message steered into the running reply (fx's steer prompt, Kiro's _session/steer) is answered in it.
-      for (let heard = session.steers?.shift(); heard !== undefined; heard = session.steers?.shift()) {
-        log({ steeredIn: heard });
-        const said = `(heard mid-reply: ${heard}) `;
-        reply += said;
-        await say(said);
-      }
+      await heard();
       reply += chunk;
       await say(chunk);
       await sleep(gap);
     }
+    if (!signal.aborted) await heard();
     return !signal.aborted;
   };
   const tool = async (id: string, fields: Record<string, unknown>, first = true) =>
     update({ sessionUpdate: first ? "tool_call" : "tool_call_update", toolCallId: id, ...fields } as SessionUpdate);
   const done = (stopReason: "end_turn" | "cancelled") => {
+    // One steered after the reply ended belongs to no turn.
+    if (session.steers) session.steers.length = 0;
     session.messages.push({ role: "agent", text: reply });
     save(session);
     log({ finished: text.slice(0, 80), stopReason, reply: reply.slice(0, 300) });

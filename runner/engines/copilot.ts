@@ -25,7 +25,7 @@ export class CopilotEngine extends CliAcpEngine {
       authMethods: [],
       modes: { supervised: [], auto: [], full: [] },
       toolsVia: "auto",
-      keys: ["COPILOT_GITHUB_TOKEN"],
+      keys: ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"],
     }, warn);
   }
 

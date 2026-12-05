@@ -17,7 +17,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { arch } from "node:os";
-import { basename, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { engineDir, engineOwnBin } from "./home";
 import { acpRegistryUrl } from "./versions";
 
@@ -50,7 +50,7 @@ try {
   const build = agent!.distribution?.binary?.[target];
   if (!build) fail(`${id} has no build for this computer (${target}).`);
   const { archive, cmd, sha256 } = build!;
-  if (!/^https:\/\//.test(archive) && !process.env.PERRY_ACP_REGISTRY) fail(`${id}'s download is not over HTTPS, so it was not taken.`);
+  if (!archive.startsWith("https://") && !process.env.PERRY_ACP_REGISTRY) fail(`${id}'s download is not over HTTPS, so it was not taken.`);
 
   sweep(download);
   mkdirSync(download, { recursive: true });
@@ -76,6 +76,8 @@ try {
   mkdirSync(partial, { recursive: true });
   const path = new URL(archive).pathname.toLowerCase();
   const command = cmd.replace(/\\/g, "/").replace(/^\.\//, "");
+  const program = resolve(partial, ...command.split("/"));
+  if (!program.startsWith(resolve(partial) + sep)) fail(`${id}'s command is outside its download.`);
   if (/\.(tar\.gz|tgz|tar\.xz|tar\.bz2|tar)$/.test(path)) {
     const ran = spawnSync(TAR, ["-xf", file, "-C", partial], { stdio: "pipe", windowsHide: true });
     if (ran.status !== 0) fail(`Could not unpack ${id}: ${String(ran.stderr ?? ran.error ?? "").trim().slice(0, 300)}`);
@@ -86,18 +88,21 @@ try {
     if (ran.status !== 0) fail(`Could not unpack ${id}: ${String(ran.stderr ?? ran.error ?? "").trim().slice(0, 300)}`);
   } else {
     // The program itself (Muse Code's builds).
-    mkdirSync(join(partial, ...command.split("/").slice(0, -1)), { recursive: true });
-    copyFileSync(file, join(partial, ...command.split("/")));
+    mkdirSync(dirname(program), { recursive: true });
+    copyFileSync(file, program);
   }
-  const program = resolve(partial, ...command.split("/"));
-  if (!program.startsWith(resolve(partial) + sep)) fail(`${id}'s command is outside its download.`);
   if (!existsSync(program)) fail(`${id}'s download has no ${cmd}.`);
   if (process.platform !== "win32") chmodSync(program, 0o755);
 
   // Into place: the old build goes only once the new one is whole.
   sweep(`${dist}.old`);
   if (existsSync(dist)) renameSync(dist, `${dist}.old`);
-  renameSync(partial, dist);
+  try {
+    renameSync(partial, dist);
+  } catch (error) {
+    if (existsSync(`${dist}.old`) && !existsSync(dist)) renameSync(`${dist}.old`, dist);
+    throw error;
+  }
   sweep(`${dist}.old`);
 
   // Its command in bin/, by its own name, running the build in dist/.

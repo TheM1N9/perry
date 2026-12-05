@@ -144,7 +144,8 @@ const server = createServer((request, response) => {
 await new Promise<void>((done) => server.listen(0, "127.0.0.1", () => done()));
 FILES = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 
-// Only Node, npm and Bun on the runner's PATH: none of this computer's own CLIs is found.
+// Node, npm and Bun, and the system's own folders (sh, tar, curl): no CLI the owner installed is found.
+// A machine with an engine's CLI in /usr/bin fails the "offered to install" step.
 const shims = join(fixtures, "path");
 mkdirSync(shims, { recursive: true });
 const which = (name: string) => spawnSync("/bin/sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).stdout.trim();

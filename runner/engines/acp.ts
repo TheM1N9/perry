@@ -732,13 +732,14 @@ ${line}`.slice(-4000); this.onText(line); });
     return update && `<perry-instructions>\n${update}\n</perry-instructions>`;
   }
 
-  private async blocks(conn: Connection, session: Session, input: TurnInput, prompt: string, attachments: EngineAttachment[]): Promise<ContentBlock[]> {
+  /** `inline` false: images go as file references too, for a steer request that takes text only. */
+  private async blocks(conn: Connection, session: Session, input: TurnInput, prompt: string, attachments: EngineAttachment[], inline = true): Promise<ContentBlock[]> {
     const blocks: ContentBlock[] = [];
     const instructions = this.instructionsFor(session, input);
     if (instructions) blocks.push({ type: "text", text: instructions });
     if (input.recalled) blocks.push({ type: "text", text: input.recalled });
     let text = prompt;
-    const images = conn.init.agentCapabilities?.promptCapabilities?.image;
+    const images = inline && conn.init.agentCapabilities?.promptCapabilities?.image;
     const pictures: ContentBlock[] = [];
     for (const attachment of attachments) {
       const path = attachment.localPath;
@@ -904,8 +905,8 @@ ${line}`.slice(-4000); this.onText(line); });
     const session = conn?.sessions.get(handle.cursor);
     const turn = session?.turn;
     if (!conn || !session || !turn || turn.id !== handle.turnId || turn.interrupted || turn.stalled) throw new Error("no active turn to steer");
-    const blocks = await this.blocks(conn, session, { instructions: "", prompt: message.prompt, attachments: message.attachments, cwd: turn.cwd, access: turn.access }, message.prompt, message.attachments);
     const via = this.options.steerVia;
+    const blocks = await this.blocks(conn, session, { instructions: "", prompt: message.prompt, attachments: message.attachments, cwd: turn.cwd, access: turn.access }, message.prompt, message.attachments, !("method" in via));
     if ("method" in via) {
       // Into the running prompt: the agent answers it in the same reply.
       const text = blocks.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n\n");

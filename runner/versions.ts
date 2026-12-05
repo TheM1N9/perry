@@ -13,9 +13,10 @@ import { engineBins, engineDir, engineOwnBin, PATHS } from "./home";
  * the command that updates it here. The minimum Perry works with is in
  * convex/lib/engines.ts, which says what an engine's version means.
  *
- * The newest release is looked up where each CLI publishes it, npm's
+ * The newest release is looked up where each CLI publishes it: npm's
  * registry, whose releases Codex's Homebrew cask, Claude Code's native
- * installer and Grok's own installer follow too. It is looked up at most
+ * installer and Grok's own installer follow too, or the ACP registry for the
+ * CLIs Perry downloads from it (fx, installed by its own script, has none). It is looked up at most
  * every six hours, in the background, and kept in engine-versions.json in
  * Perry's home: an engine's status reads what was found last and never waits
  * for it, so a reply is never slowed by it, and offline nothing changes but
@@ -56,12 +57,18 @@ async function newest(kind: EngineKind, timeoutMs: number): Promise<string | und
     return versionIn(String((await response.json() as { version?: unknown }).version ?? ""));
   }
   if (source?.type === "registry") {
-    const response = await fetch(acpRegistryUrl(), { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
-    if (!response.ok) throw new Error(`ACP registry: ${response.status}`);
-    const agents = (await response.json() as { agents?: Array<{ id?: string; version?: string }> }).agents ?? [];
+    const agents = await (registryIndex ??= registryAgents(timeoutMs).finally(() => { registryIndex = undefined; }));
     return versionIn(agents.find((agent) => agent.id === source.id)?.version);
   }
   return undefined;
+}
+
+/** The registry's index, fetched once for every engine looked up together. */
+let registryIndex: Promise<Array<{ id?: string; version?: string }>> | undefined;
+async function registryAgents(timeoutMs: number): Promise<Array<{ id?: string; version?: string }>> {
+  const response = await fetch(acpRegistryUrl(), { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
+  if (!response.ok) throw new Error(`ACP registry: ${response.status}`);
+  return (await response.json() as { agents?: Array<{ id?: string; version?: string }> }).agents ?? [];
 }
 
 /** Look the newest release up now. One that cannot be reached leaves what was known. */
@@ -267,8 +274,9 @@ export function updatePlan(kind: EngineKind, command: string = kind): UpdatePlan
  * install): its npm package, into a folder of Perry's own for it (~/.perry/engines/<kind>), with the npm beside
  * Perry's own Node.js when the desktop app set him up. Nothing global and nothing that needs admin rights, as
  * T3 Code keeps the Codex it manages in its own folder. Its programs' folder goes on the runner's PATH (home.ts,
- * engineBins), after the owner's own, so a CLI they install themselves still wins. Undefined for an engine
- * whose CLI isn't an npm package.
+ * engineBins), after the owner's own, so a CLI they install themselves still wins. An ACP registry build is
+ * downloaded into the same folder (engine-download.ts), and fx's own installer is told to install there.
+ * Undefined for an engine Perry can't install, or not on this computer.
  */
 export function installPlan(kind: EngineKind): UpdatePlan | undefined {
   const source = CLI_SOURCES[kind];

@@ -285,7 +285,7 @@ export abstract class CliAcpEngine extends AcpEngine {
     this.asked = null;
     const cli = await this.need();
     if (!method) {
-      const said = await this.account(cli);
+      const said = await this.account(cli).catch(() => ({ signedIn: false }) as Account);
       if (said?.signedIn) return already;
       if (!said && await this.canStartSession(HOME).catch(() => false)) { this.onSignIn(true); return already; }
     }
