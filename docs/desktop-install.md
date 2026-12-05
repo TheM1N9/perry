@@ -26,6 +26,8 @@ repository's own workflow runs, or built yourself.
 In GitHub, open **Actions → Desktop installers**, pick a run, and download the
 artifact for your system (kept for 14 days; you need to be signed in). It is a
 zip with the installer in it. **Run workflow** on that page builds a fresh one.
+To share an installer, take one from a run on `main`: it sets Perry up from that
+commit's source, and a pull request's run sets him up from that pull request.
 
 | System | File |
 |---|---|
@@ -36,6 +38,9 @@ zip with the installer in it. **Run workflow** on that page builds a fresh one.
 | Debian, Ubuntu (x64) | `Perry-<version>-linux-amd64.deb` |
 
 ## macOS
+
+**Perry needs macOS 13 (Ventura) or later.** On an older Mac the app opens, but
+setting Perry up stops before downloading anything and says so.
 
 **On an Intel Mac, Perry cannot transcribe on the computer itself**: ONNX
 Runtime, which runs Whisper, no longer ships an Intel Mac library. Talking to

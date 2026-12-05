@@ -1,10 +1,20 @@
 # The Perry desktop app's installers (docs/desktop-install.md): a dmg for each Mac processor, a Windows
 # installer, and a Linux AppImage and deb, built by pet/installer from pet/ and kept as workflow artifacts.
 # Unsigned, so it needs no secrets.
+#
+# An installer downloads Perry's source at the commit it was built from (pet/desktop/setup.js), so that commit must
+# stay on GitHub: installers to share come from main (a push there, or a manual run on it), and a pull request's are
+# built from its own head commit, which GitHub keeps under refs/pull/<n>/head, never from the temporary merge commit.
 name: Desktop installers
 
 on:
   pull_request:
+    paths:
+      - 'pet/**'
+      - 'app/icon.svg'
+      - '.github/workflows/desktop.yml'
+  push:
+    branches: [main]
     paths:
       - 'pet/**'
       - 'app/icon.svg'
@@ -36,6 +46,8 @@ jobs:
       CSC_FOR_PULL_REQUEST: 'true'
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
