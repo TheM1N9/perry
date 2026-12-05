@@ -633,6 +633,14 @@ try {
     const e = [...document.querySelectorAll(scope)].find((e) => e.getAttribute("aria-label") === label && e.getBoundingClientRect().height > 0);
     document.querySelectorAll('[data-e2e="row"]').forEach((other) => other.removeAttribute("data-e2e"));
     if (!e) return false; e.setAttribute("data-e2e", "row"); return true; }`, scope, label);
+  /** Whether the visible element under `scope` with this exact accessible name can be pressed (a to-do Perry has yet to confirm can't). */
+  const pressable = (scope: string, label: string) => inPage<boolean>(`function (scope, label) {
+    const e = [...document.querySelectorAll(scope)].find((e) => e.getAttribute("aria-label") === label && e.getBoundingClientRect().height > 0);
+    return Boolean(e) && e.getAttribute("aria-disabled") !== "true"; }`, scope, label);
+  /** Whether the row with these words has its open button pressable. */
+  const rowOpens = (words: string) => inPage<boolean>(`function (words) {
+    const e = [...document.querySelectorAll('[data-testid="todo-row"] [role="button"]')].find((e) => e.innerText.includes(words) && e.getBoundingClientRect().height > 0);
+    return Boolean(e) && e.getAttribute("aria-disabled") !== "true"; }`, words);
   /** A thumb's swipe across the marked row: right (1) or left (-1), most of its width. */
   const swipeRow = async (direction: 1 | -1) => {
     const box = await inPage<{ x: number; y: number; width: number } | null>(`function () { const e = document.querySelector('[data-e2e="row"]'); if (!e) return null; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return { x: r.x, y: r.y + r.height / 2, width: r.width }; }`);
@@ -655,6 +663,9 @@ try {
   await step("todosTabQuickAddReadsTheTime", async () => {
     await tab("To-dos", "/todos");
     await until(() => p.visible('[data-testid="todo-add"]'), "Add a to-do", 30);
+    // The phone reads a typed time on its own clock; the owner's timezone is the computer's, which the dashboard sets
+    // from the browser that opens it (components/dashboard/shell.tsx). Here they are the same computer's.
+    await call("jobs:setTimezone", { key: KEY, timezone: await inPage<string>(`function () { return Intl.DateTimeFormat().resolvedOptions().timeZone; }`) });
     const { timezone } = await todoList();
     // "2pm" is always forward: today's while it is still to come on the owner's clock, else tomorrow's.
     const today = onOwnersClock(Date.now(), timezone);
@@ -681,6 +692,7 @@ try {
 
   await step("todosTickThenUndo", async () => {
     assert.ok(todoId, "no to-do added");
+    await until(() => pressable('[role="checkbox"]', `Done: “${TODO_TITLE}”`), "its circle, once Perry has the to-do", 20);
     const from = sent.length;
     assert.ok(await markLabel('[role="checkbox"]', `Done: “${TODO_TITLE}”`), "no circle to tick");
     await p.tap('[data-e2e="row"]');
@@ -714,6 +726,7 @@ try {
   });
 
   await step("todosEditSheetRenamesAndRepeats", async () => {
+    await until(() => rowOpens(TODO_TITLE), "its row, once Perry has it back", 20);
     assert.ok(await mark('[data-testid="todo-row"] [role="button"]', TODO_TITLE), "the to-do's row to open");
     await p.tap('[data-e2e="row"]');
     await until(async () => decodeURIComponent(await p.js(`location.pathname`) as string).startsWith("/todo/"), "the to-do's sheet", 20);
@@ -734,6 +747,7 @@ try {
   });
 
   await step("todosDeleteConfirmedThenUndo", async () => {
+    await until(() => rowOpens(TODO_RENAMED), "its row", 20);
     assert.ok(await mark('[data-testid="todo-row"] [role="button"]', TODO_RENAMED), "the to-do's row to open");
     await p.tap('[data-e2e="row"]');
     await until(() => p.visible('[data-testid="todo-sheet"] [aria-label="Delete"]'), "Delete in the sheet", 20);
@@ -762,6 +776,7 @@ try {
     assert.equal(await openNotification("push-todo", { kind: "todo", todoId }), true, "the app does not listen for taps");
     await until(async () => (await p.js(`location.pathname`) as string).startsWith("/todos"), "the To-dos tab from the notification", 30);
     await onScreen(TODO_RENAMED);
+    await until(() => rowOpens(TODO_RENAMED), "its row, restored", 20);
     // Lit for a moment: its row's colour now, and once it has faded.
     assert.ok(await mark('[data-testid="todo-row"]', TODO_RENAMED), "the to-do's row");
     const colour = () => inPage<string>(`function () { const e = document.querySelector('[data-e2e="row"]'); return e ? getComputedStyle(e).backgroundColor : ""; }`);
