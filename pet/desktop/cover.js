@@ -9,6 +9,7 @@
  * the window's page, so the dashboard loads underneath as it would.
  */
 
+import { randomUUID } from "node:crypto";
 import { WebContentsView } from "electron";
 
 /** Past this, anything at all the page shows (an error's text, say) takes the skeleton off; only an empty page stays covered. */
@@ -16,28 +17,45 @@ const PATIENT_MS = 10_000;
 
 /**
  * Run in the page: settles once it has drawn something of the dashboard's own (its sidebar, a page, the welcome
- * page, the lock screen), or anything at all PATIENT_MS after the skeleton went up (`since`). One watch per
- * document, however often it is asked (a second ask gets the same promise): a MutationObserver, no polling, and
- * one timer for the patient check. `__perryCoverStop` ends it early, when the skeleton came off for another reason.
+ * page, the lock screen), or anything at all PATIENT_MS after the skeleton went up (`since`). A MutationObserver,
+ * no polling, and one timer for the patient check. One watch per document, held under its skeleton's `token`
+ * (window.__perryCover): asked again by the same skeleton, the same promise; by another, the old watch ends first.
  */
-const waitForDrawn = (since) => `(() => {
+const waitForDrawn = (since, token) => `(() => {
   const own = () => Boolean(document.querySelector('[data-sidebar="sidebar"], main, h1, h2, form'));
   // Drawn already: settled now, and nothing kept, so a later skeleton over this document looks afresh.
   if (own()) return true;
-  return window.__perryCoverWait ??= new Promise((resolve) => {
+  const held = window.__perryCover;
+  if (held?.token === ${JSON.stringify(token)}) return held.promise;
+  held?.stop(false);
+  const mine = { token: ${JSON.stringify(token)} };
+  mine.promise = new Promise((resolve) => {
     const any = () => Boolean(document.querySelector('img, svg, video, canvas') || document.body?.innerText.trim());
     const drawn = () => own() || (Date.now() - ${since} >= ${PATIENT_MS} && any());
-    const watch = new MutationObserver(() => { if (drawn()) stop(true); });
-    const stop = (value) => { watch.disconnect(); clearTimeout(patient); window.__perryCoverStop = window.__perryCoverWait = undefined; resolve(value); };
+    const watch = new MutationObserver(() => { if (drawn()) mine.stop(true); });
+    let patient = null;
+    mine.stop = (value) => {
+      watch.disconnect();
+      clearTimeout(patient);
+      if (window.__perryCover === mine) window.__perryCover = undefined;
+      resolve(value);
+    };
     watch.observe(document, { childList: true, subtree: true, characterData: true });
     // Past it, text a class or style shows counts too, so attribute changes are watched from then on.
-    const patient = setTimeout(() => {
-      if (drawn()) return stop(true);
+    patient = setTimeout(() => {
+      if (drawn()) return mine.stop(true);
       watch.observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
     }, Math.max(0, ${since + PATIENT_MS} - Date.now()));
-    window.__perryCoverStop = () => stop(false);
   });
+  window.__perryCover = mine;
+  return mine.promise;
 })()`;
+/**
+ * Run in the page: ends the watch of the skeleton `token` only. Electron runs it once the page stops loading, so it
+ * can land in the next document, under a newer skeleton's watch, which it leaves alone.
+ */
+const stopWatch = (token) => `(() => { const held = window.__perryCover; if (held?.token === ${JSON.stringify(token)}) held.stop(false); })()`;
+
 
 /** Covers `window` with the skeleton of `file` until its page has drawn. Returns the way to take it off now. */
 export function coverWhileLoading(window, file, background) {
@@ -53,12 +71,14 @@ export function coverWhileLoading(window, file, background) {
 
   let off = false;
   const since = Date.now();
+  /** This skeleton's, so its watch and its stop are told apart from another skeleton's over the same page. */
+  const token = randomUUID();
   const page = window.webContents;
   // Each new document (dom-ready), or the same one moved to an anchor (no dom-ready follows), is asked once; a
   // document that goes away mid-watch rejects, and the next one's dom-ready asks again.
   const watch = () => {
     if (off) return;
-    void page.executeJavaScript(waitForDrawn(since), true).then((drawn) => { if (drawn) remove(); }, () => {});
+    void page.executeJavaScript(waitForDrawn(since, token), true).then((drawn) => { if (drawn) remove(); }, () => {});
   };
   const onInPage = (_event, _url, mainFrame) => { if (mainFrame) watch(); };
   // A page that did not load shows the app's own screen (window.js): nothing to wait for. Not a navigation given
@@ -79,8 +99,8 @@ export function coverWhileLoading(window, file, background) {
       page.off("did-fail-load", onFail);
       page.off("render-process-gone", remove);
       window.contentView.removeChildView(view);
-      // Off for another reason (a failed load, the caller): the page's watch ends too.
-      if (!page.isDestroyed()) void page.executeJavaScript("window.__perryCoverStop?.()", true).catch(() => {});
+      // Off for another reason (a failed load, the caller): its own watch in the page ends too, no other's.
+      if (!page.isDestroyed()) void page.executeJavaScript(stopWatch(token), true).catch(() => {});
     }
     if (!view.webContents.isDestroyed()) view.webContents.close();
   }
