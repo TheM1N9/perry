@@ -414,8 +414,10 @@ function Tasks({ board, place, channel, waitingFor, loose, updates, health, unse
     ...Object.fromEntries(Object.entries(current).filter(([id]) => agentsOf.has(id))), [thread.id]: !expanded(thread),
   }));
   const inHealth = channel?.id === "health";
-  // Perry's own upkeep is off the owner's board; the health line counts it, and its channel lists it.
-  const scoped = (board?.threads ?? []).filter(thread => !thread.parent && (!channel || channel.has(thread)) && (inHealth || !thread.system));
+  // Perry's own upkeep is off the owner's board; the health line counts it, and its channel lists it. Upkeep that waits
+  // on the owner (one of Perry's own ideas asking, or its result to review) stays on the board, where they decide.
+  const decides = (thread: BoardThread) => { const status = standing(thread, waitingFor.get(thread.id)); return status === "waiting" || status === "review"; };
+  const scoped = (board?.threads ?? []).filter(thread => !thread.parent && (!channel || channel.has(thread)) && (inHealth || !thread.system || decides(thread)));
   const upkeep = (board?.threads ?? []).filter(thread => thread.system && !thread.parent);
   const needsOwner = (thread: BoardThread) => standing(thread, waitingFor.get(thread.id)) === "waiting"
     || Boolean(agentsOf.get(thread.id)?.some(agent => standing(agent, waitingFor.get(agent.id)) === "waiting"));

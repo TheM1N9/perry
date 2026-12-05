@@ -2147,7 +2147,6 @@ export const deleteMonitor = mutation({
   },
 });
 
-/** A goal made or changed on the Work page. */
 /** Set a goal aside from the Board, or bring it back: Undo is the same call with `archived` false. */
 export const archiveGoal = mutation({
   args: { key: vKey, id: v.id("goals"), archived: v.boolean() },
@@ -2161,6 +2160,7 @@ export const archiveGoal = mutation({
   },
 });
 
+/** A goal made or changed on the Work page. */
 export const saveGoal = mutation({
   args: {
     key: vKey,
