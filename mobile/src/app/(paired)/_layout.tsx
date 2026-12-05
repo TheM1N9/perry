@@ -65,7 +65,7 @@ function Screens() {
       {/* A task's question or a change to Brain, over the Board: a sheet with a grabber on iPhone, at 60% first, and a
           modal on Android, whose form sheets can't keep an answer box above the keyboard (T3 presents those full screen). */}
       <Stack.Screen name="ask/[id]" options={Platform.OS === "android" ? { presentation: "modal", headerShown: false }
-        : { presentation: "formSheet", sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 24, headerShown: false }} />
+        : { presentation: "formSheet", sheetAllowedDetents: "fitToContents", sheetGrabberVisible: true, sheetCornerRadius: 24, headerShown: false }} />
       <Stack.Screen name="approval/[id]" options={{ headerShown: false, animation: "none" }} />
       <Stack.Screen name="needs-you" options={{ headerShown: false, animation: "none" }} />
     </Stack>
