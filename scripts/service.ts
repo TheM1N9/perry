@@ -39,7 +39,12 @@ const CARRIED_ENV = ["PERRY_HOME", "PERRY_PORT", "PERRY_HOST", "PERRY_SERVICE_TA
 
 type Step = { argv: string[]; mayFail?: boolean; retries?: number };
 export type ServiceFile = { path: string; content: string; encoding?: "utf8" | "utf16le" };
-export type ServiceState = { installed: boolean; running: boolean; detail: string };
+/**
+ * `running`: the service manager runs Perry now. `held`: it runs him, or will start him again by itself, or is still
+ * stopping him (launchd's restart scheduled after a failed exit, a systemd unit activating or deactivating): what a
+ * new release waits out before it takes over (`perry running`).
+ */
+export type ServiceState = { installed: boolean; running: boolean; held: boolean; detail: string };
 
 /** Everything a service needs to know about this machine and checkout; the plan is built from it alone. */
 export type ServiceContext = {
@@ -320,10 +325,12 @@ export function serviceState(ctx = serviceContext()): ServiceState {
   const installed = existsSync(plan.files[0].path);
   if (ctx.platform === "darwin") {
     const printed = exec(["launchctl", "print", `gui/${ctx.user}/${LABEL}`]);
-    if (printed.code !== 0) return { installed, running: false, detail: installed ? "installed, not loaded" : "not installed" };
-    const state = printed.output.match(/^\s*state = (\S+)/m)?.[1] ?? "unknown";
+    if (printed.code !== 0) return { installed, running: false, held: false, detail: installed ? "installed, not loaded" : "not installed" };
+    // The whole state: "spawn scheduled" (a restart after a failed exit, ThrottleInterval away) is not "spawn".
+    const state = printed.output.match(/^\s*state = (.+?)\s*$/m)?.[1] ?? "unknown";
     const pid = printed.output.match(/^\s*pid = (\d+)/m)?.[1];
-    return { installed: true, running: state === "running", detail: pid ? `${state}, pid ${pid}` : state };
+    // Loaded, only "not running" leaves it nothing to do: any other state (running, spawn scheduled, exiting) holds.
+    return { installed: true, running: state === "running", held: state !== "not running", detail: pid ? `${state}, pid ${pid}` : state };
   }
   if (ctx.platform === "win32") {
     const registered = exec(["schtasks", "/Query", "/TN", TASK]).code === 0;
@@ -332,17 +339,19 @@ export function serviceState(ctx = serviceContext()): ServiceState {
     return {
       installed: registered,
       running: registered && pid !== null,
+      held: registered && pid !== null,
       detail: !registered ? "not installed" : pid ? `running, pid ${pid}` : "installed, not running",
     };
   }
   const shown = exec(["systemctl", "--user", "show", UNIT, "-p", "LoadState", "-p", "ActiveState", "-p", "SubState", "-p", "MainPID"]);
-  if (shown.code !== 0) return { installed, running: false, detail: `systemctl --user is unavailable: ${shown.output.split("\n")[0]}` };
+  if (shown.code !== 0) return { installed, running: false, held: false, detail: `systemctl --user is unavailable: ${shown.output.split("\n")[0]}` };
   const field = (name: string) => shown.output.match(new RegExp(`^${name}=(.*)$`, "m"))?.[1] ?? "";
   const loaded = field("LoadState") === "loaded";
   const pid = field("MainPID");
   return {
     installed: loaded,
     running: field("ActiveState") === "active",
+    held: ["active", "activating", "deactivating", "reloading"].includes(field("ActiveState")),
     detail: loaded ? `${field("ActiveState")} (${field("SubState")})${pid && pid !== "0" ? `, pid ${pid}` : ""}` : "not installed",
   };
 }

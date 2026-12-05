@@ -41,7 +41,7 @@ import { appDir, ensureSource, ensureTool, manifest, MIN_DARWIN, runProgram, Set
 
 /** pnpm install and the dashboard's build each get this long. */
 const LONG_MS = 45 * 60_000;
-/** How long a Perry that was asked to stop may take to be gone. */
+/** How long a Perry that was asked to stop may keep running; one gone by then is still confirmed (QUIET_LOOKS). */
 const STOP_WAIT_MS = 30_000;
 /** How many looks in a row his address must not answer before he counts as stopped: a busy server may miss one. */
 const QUIET_LOOKS = 3;
@@ -200,7 +200,8 @@ export function setupFlow({ fetch, home, commit, bundled = null, execPath = proc
    * Why the Perry asked to stop still counts as running after STOP_WAIT_MS, or null once he is gone: his supervisor
    * (its lock in his folder) and his service (the service manager's word) gone, as `release` tells them, and his
    * address not answering QUIET_LOOKS times in a row, looked at each second. A failed look at his address alone never
-   * counts as stopped.
+   * counts as stopped. The deadline ends a Perry still running; once nothing runs, the looks that confirm it go on
+   * past it, at most QUIET_LOOKS of them, so one that stopped just before it isn't failed.
    */
   async function stillRunning(release, signal) {
     const until = Date.now() + STOP_WAIT_MS;

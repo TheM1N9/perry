@@ -279,15 +279,14 @@ function perryProcessAlive(file: string): boolean {
 /**
  * `perry running`: whether Perry runs in this home, as one JSON line, for the desktop app's setup (pet/desktop/setup.js),
  * which starts a new release only once the one before has stopped: { supervisor, service, detail }. `supervisor` is
- * whether a `perry run` holds this home's lock, or the Windows task's runner is there; `service` is the service
- * manager's word (launchd, systemd, the task), a unit still stopping or starting counting as running.
+ * whether a `perry run` holds this home's lock, or the Windows task's runner is there; `service`, whether the service
+ * manager (launchd, systemd, the task) runs Perry, will start him again by itself, or is still stopping him.
  */
 async function running() {
   const supervisor = perryProcessAlive(join(HOME, "perry.pid")) || (process.platform === "win32" && perryProcessAlive(join(HOME, "service", "runner.pid")));
   const { serviceState } = await import("./service");
   const state = serviceState();
-  const service = state.running || /^(activating|deactivating|reloading)\b/.test(state.detail);
-  console.log(JSON.stringify({ supervisor, service, detail: state.detail }));
+  console.log(JSON.stringify({ supervisor, service: state.held, detail: state.detail }));
 }
 
 /** The runner already running with this token, if another process holds its lock. */
