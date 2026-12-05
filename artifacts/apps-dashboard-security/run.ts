@@ -323,11 +323,13 @@ try {
     const modifiers = process.platform === "darwin" ? 4 : 2;
     await p.send("Input.dispatchKeyEvent", { type: "keyDown", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers });
     await p.send("Input.dispatchKeyEvent", { type: "keyUp", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers });
-    await until(() => p.js(`Boolean(document.querySelector('[role="dialog"] input'))`), "the command palette", 10);
+    // The palette comes in its own chunk: typed once its field has the focus, and its own Sign out picked, not
+    // whichever result comes first.
+    await until(() => p.js(`document.activeElement === document.querySelector('[role="dialog"] input')`), "the command palette", 10);
     await p.send("Input.insertText", { text: "Sign out" });
-    await sleep(300);
-    await p.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
-    await p.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    const signOut = `[...document.querySelectorAll('[role="dialog"] [cmdk-item]')].find((e) => e.innerText.trim().startsWith("Sign out"))`;
+    await until(() => p.js(`Boolean(${signOut})`), "Sign out in the palette", 10);
+    await p.js(`(${signOut}).click(), true`);
     await until(async () => (await p.text()).includes("Signed out on this device"), "signed out on this device", 15);
     assert.equal(await p.js(`Boolean(document.querySelector("#dashboard-key"))`), false, "the owner's unlock form on a phone (E78)");
     await p.shot("4-signed-out-on-the-phone");
