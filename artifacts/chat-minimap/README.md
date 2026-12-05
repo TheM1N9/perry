@@ -56,7 +56,7 @@ list, so the preview's plain text is checked too.
 12. `noListenersLeftAfterLeaving`: JS listeners (`Performance.getMetrics`) and
     the window's own (`DOMDebugger.getEventListeners`) after leaving a chat
     mid-press, against the count before it was opened.
-13. `reducedMotion`: no strip transition, and a jump lands at once.
+13. `reducedMotion`: under reduced motion nothing on the rail or in the chat moves, grows or scrolls smoothly while hovering and jumping (colour and opacity fades may stay, as `app/globals.css` allows), and a jump lands at once.
 14. `coarsePointerHidesTheRail`: touch emulation hides the rail.
 15. `gutterRules`: at 1440×900, at the desktop app's 1280×840, with no gutter,
     and with a gutter under 46px, where an 8px edge reveals the rail on hover.

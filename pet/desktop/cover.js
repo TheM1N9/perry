@@ -11,13 +11,32 @@
 
 import { WebContentsView } from "electron";
 
-/** Looked at this often while the dashboard loads. */
-const LOOK_MS = 100;
-/** Past this, anything at all the page shows (an error's text, say) takes the skeleton off; only an empty page stays covered. */
-const PATIENT_MS = 10_000;
-/** Something of the dashboard's own on screen: its sidebar, a page, the welcome page, the lock screen. */
-const PAINTED = `Boolean(document.querySelector('[data-sidebar="sidebar"], main, h1, h2, form'))`;
-const ANYTHING = `Boolean(document.querySelector('[data-sidebar="sidebar"], main, h1, h2, form, img, svg, video, canvas') || document.body?.innerText.trim())`;
+/**
+ * Run in the page, constant text: settles once it has drawn something of the dashboard's own (its sidebar, a page,
+ * the welcome page, the lock screen), or, 10 s after its navigation began (performance.now(), counted from the load
+ * the skeleton went up for, and not moved by the wall clock), anything at all (an error's text, say): only an empty page stays covered. A MutationObserver, no polling, and one timer for the
+ * patient check; one watch per document (a second ask gets the same promise). It only ever settles true, and ends
+ * with it or with its document: every other way the skeleton comes off replaces the document (a new load, the
+ * app's own screen after a failed load, a crash, the window closing), so nothing in the page needs stopping.
+ */
+const WAIT_FOR_DRAWN = `(() => {
+  const own = () => Boolean(document.querySelector('[data-sidebar="sidebar"], main, h1, h2, form'));
+  // Drawn already: settled now, and nothing kept, so a later skeleton over this document looks afresh.
+  if (own()) return true;
+  return window.__perryCoverWait ??= new Promise((resolve) => {
+    const any = () => Boolean(document.querySelector('img, svg, video, canvas') || document.body?.innerText.trim());
+    const drawn = () => own() || (performance.now() >= 10000 && any());
+    let patient = null;
+    const watch = new MutationObserver(() => { if (drawn()) done(); });
+    const done = () => { watch.disconnect(); clearTimeout(patient); window.__perryCoverWait = undefined; resolve(true); };
+    watch.observe(document, { childList: true, subtree: true, characterData: true });
+    // Past it, text a class or style shows counts too, so attribute changes are watched from then on.
+    patient = setTimeout(() => {
+      if (drawn()) return done();
+      watch.observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
+    }, Math.max(0, 10000 - performance.now()));
+  });
+})()`;
 
 /** Covers `window` with the skeleton of `file` until its page has drawn. Returns the way to take it off now. */
 export function coverWhileLoading(window, file, background) {
@@ -31,36 +50,27 @@ export function coverWhileLoading(window, file, background) {
   window.contentView.addChildView(view);
   void view.webContents.loadFile(file).catch(() => {});
 
-  let timer = null;
   let off = false;
-  let late = false;
   const page = window.webContents;
-  const look = () => {
-    timer = null;
+  // Each new document (dom-ready), or the same one moved to an anchor (no dom-ready follows), is asked once; a
+  // document that goes away mid-watch rejects, and the next one's dom-ready asks again. (Electron runs it once the
+  // page stops loading, so there is no asking a page that is still loading any sooner.)
+  const watch = () => {
     if (off) return;
-    void page.executeJavaScript(late ? ANYTHING : PAINTED, true).then((drawn) => {
-      if (off) return;
-      if (drawn) remove();
-      else timer = setTimeout(look, LOOK_MS);
-    }, () => { if (!off) timer = setTimeout(look, LOOK_MS); });
+    void page.executeJavaScript(WAIT_FOR_DRAWN, true).then((drawn) => { if (drawn) remove(); }, () => {});
   };
-  const onLoad = () => { clearTimeout(timer); look(); };
-  // An anchor on the page already open moves within it: no dom-ready follows, and what it shows is already drawn.
-  const onInPage = (_event, _url, mainFrame) => { if (mainFrame) onLoad(); };
+  const onInPage = (_event, _url, mainFrame) => { if (mainFrame) watch(); };
   // A page that did not load shows the app's own screen (window.js): nothing to wait for. Not a navigation given
   // up for a newer one (-3, as a second load does), nor a frame inside the page.
   const onFail = (_event, code, _description, _url, mainFrame) => { if (code !== -3 && mainFrame) remove(); };
-  const patient = setTimeout(() => { late = true; onLoad(); }, PATIENT_MS);
 
   function remove() {
     if (off) return;
     off = true;
-    clearTimeout(timer);
-    clearTimeout(patient);
     if (!window.isDestroyed()) {
       window.off("resize", fit);
       window.off("closed", remove);
-      page.off("dom-ready", onLoad);
+      page.off("dom-ready", watch);
       page.off("did-navigate-in-page", onInPage);
       page.off("did-fail-load", onFail);
       page.off("render-process-gone", remove);
@@ -71,7 +81,7 @@ export function coverWhileLoading(window, file, background) {
 
   window.on("resize", fit);
   window.once("closed", remove);
-  page.on("dom-ready", onLoad);
+  page.on("dom-ready", watch);
   page.on("did-navigate-in-page", onInPage);
   page.on("did-fail-load", onFail);
   // A page that crashed shows the app's own screen too (window.js).

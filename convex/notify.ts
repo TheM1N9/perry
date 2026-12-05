@@ -18,6 +18,7 @@ import { queueText } from "./whatsapp";
 import { startOfDay } from "./lib/calendar";
 import { decisionActive, vDecisionReview, type DecisionReviewResult } from "./taskDecisions";
 import { isLocalAttachment } from "./library";
+import { clip } from "./lib/plain";
 
 /**
  * Assistant speaking first.
@@ -336,7 +337,7 @@ async function recordFileOutcome(ctx: MutationCtx, row: Doc<"sent">, error?: str
   const status = error ?? "Files delivered.";
   // Late transport receipts belong to their run, never a newer run's report.
   if (turn && job && (job.lastRunAt ?? 0) <= turn.createdAt) {
-    await ctx.db.patch(job._id, { lastResult: `${status}\n\nRun report (written before delivery):\n${turn.response ?? ""}`.slice(0, 500), lastError: (error ?? turn.error)?.slice(0, 500) });
+    await ctx.db.patch(job._id, { lastResult: clip(`${status}\n\nRun report (written before delivery):\n${turn.response ?? ""}`, 500), lastError: (error ?? turn.error) === undefined ? undefined : clip(error ?? turn.error, 500) });
   }
   if (chat) await saveMessages(ctx, { threadId: chat.threadId, messages: [{ role: "assistant", content: status }] });
 }

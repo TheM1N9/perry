@@ -35,6 +35,7 @@
  *   STEPS <json>     one of every kind of step: a command with growing output, a file edit,
  *                    a web search, Perry's browser, another Perry tool, a failed command (steps())
  *   SLOW             a long reply, 30 chunks 400 ms apart, that stops on session/cancel
+ *   MARKDOWN <chars> [chunk]  a Markdown reply of that many characters in small chunks 20 ms apart
  *   LINGER <seconds> anywhere in the message (a job's or task's prompt, after Perry's own words): a
  *                    chunk a second for that long, that stops on session/cancel
  *   HANG             one chunk, then nothing, and session/cancel is ignored
@@ -563,6 +564,23 @@ async function turn(client: AgentContext, session: Live, prompt: ContentBlock[],
     const lines = Array.from({ length: Math.min(Number(text.split(/\s+/)[1]) || 1000, 200_000) }, (_, index) => `line ${index + 1} of the long reply\n`);
     const size = Math.ceil(lines.length / 20);
     const finished = await stream(Array.from({ length: Math.ceil(lines.length / size) }, (_, index) => lines.slice(index * size, (index + 1) * size).join("")), 50);
+    return done(finished ? "end_turn" : "cancelled");
+  }
+  if (text.startsWith("MARKDOWN ")) {
+    // MARKDOWN <chars> [chunk]: a Markdown reply of that many characters (headings, prose, a list, code, a table, over
+    // and over), in small chunks 20 ms apart as a model writes, for the streaming render check (artifacts/ux-chat).
+    const [, chars, chunk] = text.split(/\s+/);
+    const target = Math.min(Number(chars) || 10_000, 400_000);
+    const part = (n: number) => `## Part ${n}\n\nThis paragraph explains part ${n} with **bold words**, \`inline code\` and a [link](https://example.com/${n}). `
+      + `It runs long enough to wrap across the column a few times, so the page has real lines to set, the way a model's answer does.\n\n`
+      + `- first point of part ${n}\n- second point, with *emphasis*\n- third point\n\n`
+      + `\`\`\`ts\nfunction part${n}(input: string) {\n  return input.split("").reverse().join("");\n}\n\`\`\`\n\n`
+      + `| Column | Value |\n| --- | --- |\n| part | ${n} |\n| size | ${n * 7} |\n\n`;
+    let body = "";
+    for (let n = 1; body.length < target; n++) body += part(n);
+    const size = Math.max(10, Number(chunk) || 250);
+    const pieces = Array.from({ length: Math.ceil(target / size) }, (_, index) => body.slice(index * size, Math.min(target, (index + 1) * size)));
+    const finished = await stream(pieces, 20);
     return done(finished ? "end_turn" : "cancelled");
   }
   if (text.startsWith("RECALL")) {

@@ -9,9 +9,14 @@
  *   tools    Node.js, Bun and pnpm, pinned and checksummed, into <home>/runtime (runtime.js)
  *   perry    Perry's source, at the commit this app was built from, into <home>/app
  *   install  his packages (pnpm install), with Perry's tools first on PATH
- *   start    `perry setup --from-app`: his settings, the dashboard built, Perry
- *            started in the background and at every login, the `perry` launcher
- *            the app finds him by (server.js, checkoutOf)
+ *   settings `perry setup --from-app`, which goes on to the next three: his settings
+ *   build    the dashboard built
+ *   service  Perry started in the background and at every login, with the `perry`
+ *            launcher the app finds him by (server.js, checkoutOf)
+ *   ready    the dashboard and his runner answering
+ *
+ * Each of the last four is its own line, named by the `[perry-step] <phase>` lines
+ * `perry setup --from-app` prints as it goes, so a failure says which part failed.
  *
  * The engine Perry thinks with is chosen and installed afterwards, on the
  * dashboard's first page (Settings → Engines has the same Install and Sign in).
@@ -23,8 +28,9 @@
  */
 
 import { readFileSync } from "node:fs";
+import { release } from "node:os";
 import { join } from "node:path";
-import { appDir, ensureSource, ensureTool, manifest, runProgram, SetupError, toolPath, TOOLS, withTools } from "./runtime.js";
+import { appDir, ensureSource, ensureTool, manifest, MIN_DARWIN, runProgram, SetupError, toolPath, TOOLS, withTools } from "./runtime.js";
 
 /** pnpm install and the dashboard's build each get this long. */
 const LONG_MS = 45 * 60_000;
@@ -35,12 +41,33 @@ const STEPS = [
   { id: "tools", label: "Get the tools Perry runs on" },
   { id: "perry", label: "Download Perry" },
   { id: "install", label: "Install Perry's parts" },
-  { id: "start", label: "Build and start Perry" },
+  { id: "settings", label: "Save Perry's settings" },
+  { id: "build", label: "Build the dashboard" },
+  { id: "service", label: "Start Perry at login" },
+  { id: "ready", label: "Wait for Perry to answer" },
 ];
+
+/** The parts of `perry setup --from-app`, in the order it does them, and what to say when one fails. */
+const PHASES = ["settings", "build", "service", "ready"];
+const PHASE_FAILED = {
+  settings: "Perry's settings couldn't be saved. Check there is free space on this computer, then try again.",
+  build: "The dashboard didn't build. Building takes about 3 GB of memory: quit other apps, then try again.",
+  service: "Perry couldn't be set to start at login. Try again; if it fails again, restart this computer first.",
+  ready: "Perry started but didn't answer in time. Try again; a first start on a slow computer can take longer.",
+};
+/** After `finish`, Perry is running and setup is tidying up (the `perry` launcher, Telegram pairing). */
+const FINISH_FAILED = "Perry is running, but the last part of setting him up didn't finish. Try again.";
+/** A Perry downloaded by an earlier version of this app prints no phase lines: its failure can't be pinned on one. */
+const UNMARKED_FAILED = "Perry didn't start.";
+const PHASE_LINE = /^\[perry-step\] (\w+)$/gm;
+const phaseIndex = (name) => name === "finish" ? PHASES.length : PHASES.indexOf(name);
 
 const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 /** The last line that says something: pnpm's progress bar ("+++++") and colour codes are left out. */
-const lastLine = (output) => output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").split(/\r?\n|\r/).map((line) => line.trim()).filter((line) => /\p{L}/u.test(line)).at(-1) ?? "";
+const lastLine = (output) => output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").split(/\r?\n|\r/).map((line) => line.trim()).filter((line) => /\p{L}/u.test(line) && !line.startsWith("[perry-step]")).at(-1) ?? "";
+
+/** Whether this macOS (its Darwin `release`, as os.release() says) is too old for Perry's tools. */
+export const macOSTooOld = (kernelRelease) => Number.parseInt(kernelRelease, 10) < MIN_DARWIN;
 
 /** The command that installs a C++ compiler on this Linux, from /etc/os-release, or null when it can't tell. */
 export function buildToolsCommand(osRelease) {
@@ -60,7 +87,7 @@ const needsCompiler = (output) => /gyp ERR!|not found: make|make: not found|g\+\
  * `home` is Perry's folder; `commit` the source this app was built from. `onChange(state)` hears the checklist each
  * time it changes. `dispose()` stops whatever runs.
  */
-export function setupFlow({ fetch, home, commit, env = process.env, platform = process.platform, onChange, onError }) {
+export function setupFlow({ fetch, home, commit, env = process.env, platform = process.platform, kernelRelease = release(), onChange, onError }) {
   const steps = STEPS.map((step) => ({ ...step, state: "todo", detail: "" }));
   /** { message, details } for the step that failed, or null. */
   let error = null;
@@ -70,6 +97,8 @@ export function setupFlow({ fetch, home, commit, env = process.env, platform = p
   let done = false;
   let sayTimer = null;
   let disposed = false;
+  /** Whether `perry setup --from-app` has run to its end: until then, its four lines run again from the start. */
+  let finished = false;
 
   const state = () => ({ steps: steps.map((step) => ({ ...step })), running: Boolean(running), done, error, blocked });
   const say = () => {
@@ -95,6 +124,11 @@ export function setupFlow({ fetch, home, commit, env = process.env, platform = p
 
   const work = {
     async tools(signal) {
+      // Before anything is downloaded: Bun, which runs Perry's scripts, doesn't start on an older Mac. Electron 44 needs
+      // macOS 13 as well, so the app doesn't open there today; this holds if Bun's minimum ever rises past Electron's.
+      if (platform === "darwin" && macOSTooOld(kernelRelease)) {
+        throw new SetupError("Perry needs macOS 13 (Ventura) or later, and this Mac runs an older one. If Apple offers this Mac a newer macOS, install it in System Settings → General → Software Update, then open Perry again.", { retry: false, details: `Darwin ${kernelRelease}` });
+      }
       const pins = manifest({ env, commit });
       for (const tool of TOOLS) {
         const pin = pins[tool];
@@ -142,15 +176,38 @@ export function setupFlow({ fetch, home, commit, env = process.env, platform = p
       }
       throw new SetupError("Perry's parts didn't install. Check this computer's internet connection and free space, then try again.", { details: ran.output.slice(-3000) });
     },
-    async start(signal) {
-      set("start", { detail: "Building the dashboard, a few minutes…" });
-      const ran = await perry(["setup", "--from-app"], signal, (output) => set("start", { detail: lastLine(output).slice(0, 160) }, true));
-      if (signal.aborted) return;
-      if (ran.code !== 0) {
-        throw new SetupError(`Perry didn't start. ${lastLine(ran.output) || "Try again."}`, { details: ran.output.slice(-3000) });
+    /** `perry setup --from-app`, which does settings, build, service and ready in turn, each shown as it starts. */
+    async settings(signal) {
+      let at = 0;
+      let marked = false;
+      const follow = (output) => {
+        // Only forward: an early phase's line may have scrolled out of the output kept.
+        const found = [...output.matchAll(PHASE_LINE)].map((match) => phaseIndex(match[1])).filter((index) => index >= 0);
+        if (found.length) marked = true;
+        const seen = Math.max(at, ...found);
+        for (; at < seen; at++) set(PHASES[at], { state: "done", detail: "" });
+        if (at < PHASES.length) set(PHASES[at], { state: "running", detail: lastLine(output).slice(0, 160) }, true);
+      };
+      const ran = await perry(["setup", "--from-app"], signal, follow);
+      if (signal.aborted) {
+        // The run loop marks this line stopped; the part that was running is stopped too, not left spinning.
+        if (at > 0 && at < PHASES.length) set(PHASES[at], { state: "todo", detail: "Stopped" });
+        return;
       }
-      set("start", { detail: "Perry is running" });
+      follow(ran.output);
+      if (ran.code !== 0) {
+        const details = ran.output.slice(-3000);
+        if (!marked) throw new SetupError(`${UNMARKED_FAILED} ${lastLine(ran.output) || "Try again."}`, { details });
+        throw new SetupError(at < PHASES.length ? PHASE_FAILED[PHASES[at]] : FINISH_FAILED, { details });
+      }
+      finished = true;
+      for (const phase of PHASES.slice(1)) set(phase, { state: "done", detail: "" });
+      set("ready", { detail: "Perry is running" });
     },
+    // Done by `settings`, which runs them; reached only when it has.
+    async build() {},
+    async service() {},
+    async ready() {},
   };
 
   /** From the first step not done, to the end, or to the one that fails. Resolves true once Perry is set up. */
@@ -160,6 +217,8 @@ export function setupFlow({ fetch, home, commit, env = process.env, platform = p
     running = abort;
     error = null;
     blocked = null;
+    // One command does the last four; after a failure in any of them, it runs again from its start.
+    if (!finished) for (const id of PHASES) Object.assign(step(id), { state: "todo", detail: "" });
     say();
     try {
       for (const item of steps) {

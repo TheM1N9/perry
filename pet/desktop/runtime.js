@@ -33,6 +33,8 @@ import { pipeline } from "node:stream/promises";
 const NODE = "22.23.5";
 const BUN = "1.4.5";
 const PNPM = "10.33.0";
+/** The oldest macOS the pinned tools run on, as its Darwin release: 22 is macOS 13, the minimum Bun's binaries are built for. */
+export const MIN_DARWIN = 22;
 const nodeDist = (name) => `https://nodejs.org/dist/v${NODE}/node-v${NODE}-${name}`;
 const npmPackage = (scope, name, version) => `https://registry.npmjs.org/${scope}/${name}/-/${name}-${version}.tgz`;
 

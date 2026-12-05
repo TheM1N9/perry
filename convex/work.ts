@@ -6,6 +6,7 @@ import { parseTarget } from "./lib/price";
 import { pausedAt } from "./pause";
 import { decisionReceipt } from "./taskDecisions";
 import { ArgumentError } from "../server/validate";
+import { clip } from "./lib/plain";
 
 /**
  * Tasks, goals and monitors: the things that outlive a single message.
@@ -52,7 +53,7 @@ export const createTask = internalMutation({
     const turn = args.turnId ? await ctx.db.get(args.turnId) : null;
     if (args.turnId && (!turn || turn.conversationId !== args.origin || turn.status !== "running" || turn.stopRequested || turn.guest)) throw new ArgumentError("This turn cannot create a tracked plan for that chat.");
     return await ctx.db.insert("tasks", {
-      title: args.title.slice(0, 160),
+      title: clip(args.title, 160),
       prompt: args.prompt.slice(0, 12000),
       status: "running",
       goalId: args.goalId,
@@ -200,7 +201,7 @@ export const createGoal = internalMutation({
   handler: async (ctx, args) => {
     const now = Date.now();
     return await ctx.db.insert("goals", {
-      title: args.title.slice(0, 160),
+      title: clip(args.title, 160),
       description: args.description,
       status: "active",
       milestones: args.milestones
@@ -257,7 +258,7 @@ export const saveGoal = internalMutation({
   },
   returns: v.id("goals"),
   handler: async (ctx, args) => {
-    const title = args.title.trim().slice(0, 160);
+    const title = clip(args.title, 160);
     if (!title) throw new ArgumentError("Give the goal a title.");
     const fields = {
       title,
@@ -325,7 +326,7 @@ export const updateMonitor = internalMutation({
     if (problem) throw new Error(problem);
     const fresh = args.url !== monitor.url || args.condition !== monitor.condition || value !== monitor.value;
     await ctx.db.patch(args.id, {
-      title: args.title.trim().slice(0, 160) || monitor.title,
+      title: clip(args.title, 160) || monitor.title,
       url: args.url,
       condition: args.condition,
       value,
@@ -355,7 +356,7 @@ export const createMonitor = internalMutation({
   handler: async (ctx, args) => {
     const interval = Math.min(Math.max(Math.floor(args.intervalMinutes), 5), 10080);
     return await ctx.db.insert("monitors", {
-      title: args.title.slice(0, 160),
+      title: clip(args.title, 160),
       url: args.url,
       condition: args.condition,
       value: args.value,
@@ -490,7 +491,8 @@ export const snapshot = internalQuery({
     const [recent, page, goals, monitors] = await Promise.all([
       ctx.db.query("tasks").withIndex("by_updated").order("desc").take(10),
       ctx.db.query("tasks").withIndex("by_status", q => q.eq("status", "blocked")).order("desc").paginate({ numItems: 20, cursor: args.decisionCursor ?? null }),
-      ctx.db.query("goals").order("desc").take(10),
+      // Archived goals are set aside; read past them so they never crowd the live ones out.
+      ctx.db.query("goals").order("desc").take(200).then(all => all.filter(goal => !goal.archivedAt).slice(0, 10)),
       ctx.db.query("monitors").order("desc").take(10),
     ]);
     const tasks = [...page.page, ...recent.filter(task => !page.page.some(waiting => waiting._id === task._id))];

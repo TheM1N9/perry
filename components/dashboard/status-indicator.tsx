@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
-import { CircleAlertIcon, CircleCheckIcon, CircleSlashIcon, HandIcon } from "lucide-react";
+import { CircleAlertIcon, CircleCheckIcon, CircleSlashIcon, Clock3Icon, HandIcon } from "lucide-react";
 import type { ChatStatus } from "@/convex/dashboard";
 import { tickText, timeOf } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -90,12 +90,21 @@ export function StatusMark({ tone, className, children, ...rest }: { tone: Tone;
  * `fallback`. The time ticks from one shared clock (tickText), so nothing
  * around it renders each second.
  */
-export function StatusIndicator({ status, unseen, since, className, fallback = null, tip = true }: {
+export function StatusIndicator({ status, unseen, since, queued = false, className, fallback = null, tip = true }: {
   status: ChatStatus; unseen?: boolean; since?: number; className?: string; fallback?: ReactElement | null;
+  /** Running, but held in Perry's queue for a free slot: no time ticks until it starts. */
+  queued?: boolean;
   /** False where the row around it already has a tooltip saying the same. */
   tip?: boolean;
 }) {
   const done = useJustFinished(status);
+  if (status === "running" && queued) {
+    const waiting = <span role="img" aria-label="Waiting for a free slot" data-status="queued"
+      className={cn("inline-flex shrink-0 items-center gap-1 text-xs leading-none font-medium whitespace-nowrap text-muted-foreground [&_svg]:size-3.5! [&_svg]:shrink-0", className)}>
+      <Clock3Icon aria-hidden /><span>Waiting for a free slot</span>
+    </span>;
+    return tip ? <Tip label="Your computer is running as many replies as it can. This one starts when one finishes.">{waiting}</Tip> : waiting;
+  }
   const word = statusWord(status, unseen) ?? (done ? "Done" : null);
   if (!word) return fallback;
   const label = status === "running" && since !== undefined ? `Working since ${timeOf(since)}` : statusLabel(status, unseen) ?? "Done";
