@@ -301,6 +301,8 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
       windows: BrowserWindow.getAllWindows().length, nodes: await bounded(banner.webContents.executeJavaScript("document.getElementsByTagName('*').length"), "counting the page's nodes"),
       layers: await bounded(banner.webContents.executeJavaScript("document.querySelectorAll('.layer').length"), "counting the pill's layers") });
     step("close-after-morphs");
+    // A notice config counts for 90 s, as the pet's page sends it again: on a slow runner the films outlast that.
+    notice.configure(config);
     notice.call({ active: true, app: "Zoom" });
     await waitFor(() => banner.isVisible());
     await click("#close");
@@ -326,6 +328,7 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     notice.call({ active: false });
     report.dragFramesMissed = await bounded(banner.webContents.executeJavaScript("window.dragFramesMissed ?? 0"), "reading the missed drag frames");
     step("twenty-cycles");
+    notice.configure(config);
     const first = await counts();
     for (let cycle = 0; cycle < 20; cycle++) {
       notice.call({ active: true, app: "Zoom" });

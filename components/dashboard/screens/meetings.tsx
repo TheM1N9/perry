@@ -431,7 +431,8 @@ function TranscriptPanel({ meeting, onClose }: { meeting: MeetingView; onClose: 
       if (wide.matches) return;
       for (let node: HTMLElement | null = aside; node && node !== document.body; node = node.parentElement) {
         for (const sibling of node.parentElement?.children ?? []) {
-          if (sibling === node || !(sibling instanceof HTMLElement) || sibling.inert) continue;
+          // Toasts stay reachable: "Transcript copied" is said from inside the panel.
+          if (sibling === node || !(sibling instanceof HTMLElement) || sibling.inert || sibling.matches(":has([data-sonner-toaster]), [data-sonner-toaster]")) continue;
           sibling.inert = true;
           covered.push(sibling);
         }
