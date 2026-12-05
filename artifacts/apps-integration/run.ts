@@ -185,6 +185,11 @@ try {
   const onScreen = (words: string, seconds = 30) => until(async () => (await p.text()).includes(words), `"${words}" on the phone`, seconds);
   /** A tab, as the owner taps it; the address when the web tab bar has no such button. */
   const tab = async (label: string, path: string) => {
+    // A chat opens over the tabs: back to them first, as a thumb would.
+    for (let i = 0; i < 3 && (await p.js(`location.pathname`) as string).startsWith("/chat/"); i++) {
+      await p.js(`history.back(), true`);
+      await sleep(600);
+    }
     if (await p.js(`[...document.querySelectorAll('[role="tab"], a, [role="button"]')].some(e => e.innerText.trim() === ${JSON.stringify(label)} && e.getBoundingClientRect().height > 0)`)) {
       await p.js(`(() => { const e = [...document.querySelectorAll('[role="tab"], a, [role="button"]')].find(e => e.innerText.trim() === ${JSON.stringify(label)} && e.getBoundingClientRect().height > 0); e.setAttribute("data-e2e", "tab"); return true; })()`);
       await p.tap('[data-e2e="tab"]');
@@ -257,8 +262,10 @@ try {
     await p.tap('[aria-label="Send, to steer the reply"]');
     await until(async () => (await app.messagesOf(chatId)).some((m) => m.text.includes("steer: also say hello")), "the steer at Perry", 20);
     await until(async () => /Added to the reply|Queued for|Queued ·|Sent to/.test(await p.text()), "the steer's delivery shown", 20);
+    // The words above can be the first message's "Sent to": the steer's own row may land a moment later.
+    const joined = () => rows("codexSteers").filter((s) => s.conversationId === chatId).length > 0;
+    await until(async () => joined() || app.turnsOf(chatId).some((t) => String(t.prompt).includes("steer: also say hello")), "the steer joined or queued", 20);
     const steers = rows("codexSteers").filter((s) => s.conversationId === chatId).length;
-    assert.ok(steers > 0 || app.turnsOf(chatId).some((t) => String(t.prompt).includes("steer: also say hello")));
     return { joinedTheRunningReply: steers > 0 };
   });
 
@@ -274,7 +281,8 @@ try {
     const chosen = p.pickFile(join(fixtures, "photo.png"));
     await p.tapText("Photos");
     await chosen;
-    await until(async () => (await p.text()).includes("photo.png"), "the photo in the composer", 20);
+    // T3's attachment strip shows the photo itself; its Remove button names it.
+    await until(() => p.visible('[aria-label="Remove photo.png"]'), "the photo in the composer", 20);
     await p.type('textarea[aria-label="Message"]', "here is a photo");
     await p.tap('[aria-label="Send"]');
     await until(async () => (await app.messagesOf(chatId)).some((m) => m.text === "here is a photo"), "the message", 40);

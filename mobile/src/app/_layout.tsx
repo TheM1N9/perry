@@ -46,7 +46,7 @@ function Navigation() {
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
       <Stack.Protected guard={session !== null}>
-        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="(paired)" />
       </Stack.Protected>
       <Stack.Protected guard={session === null}>
         <Stack.Screen name="pair" />

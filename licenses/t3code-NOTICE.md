@@ -28,7 +28,31 @@ MIT license, along with `mobile/global.css`, its theme variables and the
 its source on its first line (the patch, which pnpm reads as is, is named here
 instead). Perry's edits to them are the translation import (`lib/gt`), a header
 role on `EmptyState`'s title, a `font-t3-semibold` utility T3's Toast uses but its
-sheet lacks, and Inter Tight, Perry's typeface, in place of
-T3's fonts in `global.css`. Perry's stand-ins for T3
+sheet lacks, Inter Tight, Perry's typeface, in place of T3's fonts in
+`global.css`, and three fixes: `GlassSurface` passes an object tint colour on
+unchanged, `ListToggleRow` passes `leading` and `meta` on, and `Menu` takes touch
+start on the menu view, so a trigger that doesn't forward it still works. Perry's stand-ins for T3
 modules it does not ship say so at the top of each file, and the theme colours
-are recoloured to Perry's teal.
+are recoloured to Perry's teal, with the dark theme's user bubble a little lighter.
+
+The chat screen is built from T3 Code's thread screen. As is: the user-message fold
+(`features/threads/CollapsibleUserMessageBody.tsx`), the work-log layout and shimmer
+steps, the feed's end-follow settings (`threadFeedEndFollow.ts`), the read-only bar,
+`components/ComposerToolbar.tsx` and `lib/useUniwindTheme.ts`.
+Adapted, each naming Perry's edits on its second line: `ThreadFeed.tsx` (the rows,
+taking Perry's messages as plain props), `thread-work-log.tsx` (the chevron, the
+shimmering label and the thinking row, without T3's tool and provider icons, and
+without the shimmer on the web, which has no mask, and its animated value made
+in place of `useAnimatedValue`, which the web lacks), `floating-working-control.tsx`
+(the working status and Jump to latest only), `CopyTextButton.tsx`, `lib/appState.ts`
+(a stale reduce-motion seed is dropped),
+`components/ComposerSurface.tsx`, `components/ComposerAttachmentStrip.tsx` (Perry's
+photos, files and voice notes), `native/EnrichedMarkdownText.tsx` (no file embeds,
+model references, link chips, Mermaid or highlighted code blocks; darker light-theme
+code colours; a `streaming` prop), and subsets of `native/SelectableMarkdownText.types.ts` and `lib/layout.ts`.
+The appearance stand-in gains the font families the markdown asks for, and the
+theme stand-in T3's colour-contrast helpers as written. The list's behaviour (its
+keyboard handling, landing at the newest, end following and Jump to latest) follows
+T3's `ThreadDetailScreen.tsx` in Perry's own `mobile/src/chats/feed.tsx` and
+`mobile/src/app/(paired)/chat/[id].tsx`, and the `@legendapp/list` 3.9.0 patch in
+`mobile/patches/` is T3 Code's, as is.

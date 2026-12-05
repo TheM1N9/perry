@@ -26,7 +26,16 @@ pnpm exec expo run:ios                         # builds, installs on the simulat
 `expo run:ios --device` builds for an iPhone plugged into the Mac. Xcode signs it
 with the Apple ID signed in under Xcode → Settings → Accounts; the iPhone needs
 Developer Mode on (Settings → Privacy & Security). With a free Apple ID the app
-stays installed for 7 days and can't have push (see below: `PERRY_IOS_PUSH=off`).
+stays installed for 7 days and can't have push. The push switch is read when
+`ios/` is generated (`expo run:ios` doesn't regenerate an existing `ios/`) and
+again during the build, so keep it set for both:
+
+```bash
+export PERRY_IOS_PUSH=off
+pnpm exec expo prebuild --platform ios --clean
+pnpm exec expo run:ios --device --configuration Release
+```
+
 A debug build loads its JavaScript from Metro on the Mac. For a phone that should
 work away from the Mac, add `--configuration Release`, which builds the
 JavaScript into the app.
@@ -129,12 +138,12 @@ pnpm --dir mobile export    # bundles for iOS and Android
 
 | Path | What is there |
 |---|---|
-| `src/app/` | The screens (Expo Router): pairing, then the four tabs |
+| `src/app/` | The screens (Expo Router): pairing, then, behind the pairing (`(paired)/`), the four tabs and a chat, which opens over them |
 | `src/t3/` | T3 Code's mobile components, ported with its file layout; `src/t3/lib/gt.tsx` and the appearance and layout stand-ins replace T3-only modules |
 | `src/perry/` | `usePerry()`, pairing, finding the server's address, the connection, where the key is kept |
 | `src/dashboard/` | The dashboard's web view, its links and downloads |
 | `src/settings/` | Pause and the notification switches |
-| `src/chats/` | The Chats tab's parts: list pages, the outbox that sends each message once, uploads, voice notes, the composer and message rows |
+| `src/chats/` | The Chats tab's parts: list pages, the outbox that sends each message once, uploads, voice notes, settling, and the chat screen's message list (`feed.tsx`, on Legend List: `feed-list.tsx` on the phone, `feed-list.web.tsx` in a browser), run folds (`work.tsx`) and composer |
 | `src/needs-you/` | Approvals, questions and to-dos |
 | `src/push/` | Registering for push, taps and notification buttons |
 | `src/ui/` | The shared building blocks |

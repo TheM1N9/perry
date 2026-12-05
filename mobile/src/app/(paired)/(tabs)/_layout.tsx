@@ -1,21 +1,13 @@
 import { NativeTabs } from "expo-router/native-tabs";
-import { BackendProvider } from "@/client/react";
 import { useUnseenBadge } from "~/chats/badge";
 import { usePerry } from "~/perry/provider";
-import { PushProvider } from "~/push/push";
 import { useColors } from "~/theme";
 
 export default function TabsLayout() {
   const { session } = usePerry();
   // Unpairing renders once more before the pairing screen takes over.
   if (!session) return null;
-  return (
-    <BackendProvider client={session.client}>
-      <PushProvider>
-        <Tabs chatKey={session.server.key} />
-      </PushProvider>
-    </BackendProvider>
-  );
+  return <Tabs chatKey={session.server.key} />;
 }
 
 function Tabs({ chatKey }: { chatKey: string }) {

@@ -301,7 +301,7 @@ export class Outbox {
 let current: Outbox | null = null;
 
 /**
- * The session's outbox, made with its client the first time. (chats)/_layout.tsx
+ * The session's outbox, made with its client the first time. (paired)/_layout.tsx
  * gives it each new client of the session, and closes it when the session ends.
  */
 export function outboxFor(server: { serverId: string; key: string }, client: BackendClient): Outbox {
