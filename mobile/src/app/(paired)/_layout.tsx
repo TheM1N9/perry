@@ -1,7 +1,7 @@
 /**
  * Everything behind a pairing: the backend and push for the session, the tabs, and the screens that open over
- * them. A chat, a piece of the Board's work and a meeting open here rather than inside their tabs, so the tab bar is
- * not under a composer or the meeting's Ask field; a task's question or a change to Brain opens as a sheet.
+ * them. A chat, a piece of the Board's work, a meeting and Settings open here rather than inside their tabs, so the
+ * tab bar is not under a composer or the meeting's Ask field; a task's question or a change to Brain opens as a sheet.
  */
 import { Stack } from "expo-router";
 import { Platform } from "react-native";
@@ -80,6 +80,13 @@ function Screens() {
       <Stack.Screen name="file/[id]" options={{ headerBackTitle: "Library", title: "" }} />
       <Stack.Screen name="meeting/[id]/index" options={{ headerBackTitle: "Library", title: "" }} />
       <Stack.Screen name="meeting/[id]/transcript" options={{ headerBackTitle: "Meeting", title: "Transcript" }} />
+      {/* Settings, from the gear on Chats, and its pages. */}
+      <Stack.Screen name="settings/index" options={{ headerBackTitle: "Chats", title: "Settings" }} />
+      <Stack.Screen name="settings/notifications" options={{ headerBackTitle: "Settings", title: "Notifications" }} />
+      <Stack.Screen name="settings/chats" options={{ headerBackTitle: "Settings", title: "Chats" }} />
+      <Stack.Screen name="settings/connection" options={{ headerBackTitle: "Settings", title: "Connection" }} />
+      <Stack.Screen name="settings/computer" options={{ headerBackTitle: "Settings", title: "On your computer" }} />
+      <Stack.Screen name="settings/about" options={{ headerBackTitle: "Settings", title: "About" }} />
       <Stack.Screen name="approval/[id]" options={{ headerShown: false, animation: "none" }} />
       <Stack.Screen name="needs-you" options={{ headerShown: false, animation: "none" }} />
     </Stack>

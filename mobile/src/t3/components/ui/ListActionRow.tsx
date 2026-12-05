@@ -1,4 +1,5 @@
 // From T3 Code's apps/mobile/src/components/ui/ListActionRow.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
+// Perry's edits: a test id.
 import { Platform } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
@@ -11,6 +12,7 @@ export function ListActionRow(
     readonly tone?: "default" | "danger";
     readonly loading?: boolean;
     readonly onPress: () => void;
+    readonly testID?: string;
   },
 ) {
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
@@ -21,6 +23,7 @@ export function ListActionRow(
       accessibilityLabel={props.label}
       accessibilityHint={props.description}
       accessibilityState={{ disabled, busy: Boolean(props.loading) }}
+      testID={props.testID}
       disabled={disabled}
       onPress={props.onPress}
       android_ripple={{ color: rippleStyle.backgroundColor }}

@@ -15,11 +15,15 @@ export function useAsk(): [(ask: Ask) => void, ReactNode] {
         <Pressable testID="action-sheet" accessibilityRole="none" className="gap-3 rounded-[20px] bg-sheet-solid p-4" onPress={() => {}}>
           <View className="gap-1">
             <AppText className="font-t3-bold text-base text-foreground">{asking?.title}</AppText>
-            <AppText className="text-sm text-foreground-muted">{asking?.message}</AppText>
+            {asking?.message ? <AppText className="text-sm text-foreground-muted">{asking.message}</AppText> : null}
           </View>
-          <Button fullWidth tone={asking?.choice.destructive ? "danger" : "primary"} label={asking?.choice.label ?? ""}
-            onPress={() => { const chosen = asking; setAsking(null); chosen?.onChoose(); }} />
-          <Button fullWidth label="Cancel" onPress={() => setAsking(null)} />
+          {asking?.choice ? (
+            <>
+              <Button fullWidth tone={asking.choice.destructive ? "danger" : "primary"} label={asking.choice.label}
+                onPress={() => { const chosen = asking; setAsking(null); chosen?.onChoose?.(); }} />
+              <Button fullWidth label="Cancel" onPress={() => setAsking(null)} />
+            </>
+          ) : <Button fullWidth label="OK" onPress={() => setAsking(null)} />}
         </Pressable>
       </Pressable>
     </Modal>

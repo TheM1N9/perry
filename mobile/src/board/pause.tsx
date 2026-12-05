@@ -1,7 +1,8 @@
 /**
  * Pause Perry from the Board's header, as the desktop's Board pauses from its own (components/dashboard/pause.tsx,
  * BoardPause): one button that opens an action sheet to pause or resume, with what that does in a line, and the
- * Board saying "Perry is paused" while it is. The same switch as Settings (convex/pause.ts).
+ * Board saying "Perry is paused" while it is. Settings' Pause row opens the same sheet (`open`), on the same switch
+ * (convex/pause.ts).
  */
 import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
@@ -14,8 +15,14 @@ import { AppText as Text } from "~/t3/components/ui/AppText";
 import { useAsk } from "./ask";
 import { useSteady } from "./motion";
 
+export type PauseControl = {
+  button: ReactNode; sheet: ReactNode; status: ReactNode;
+  /** For a control of another look (Settings' row): the sheet, whether Perry is paused, can't be changed now, is changing, or failed to. */
+  open: () => void; paused: boolean; off: boolean; busy: boolean; error: string;
+};
+
 /** The header's button, and the sheet and words it brings. `view` undefined: not known yet. */
-export function usePauseControl({ serverKey, view, disabled }: { serverKey: string; view: PauseView | undefined; disabled: boolean }): { button: ReactNode; sheet: ReactNode; status: ReactNode } {
+export function usePauseControl({ serverKey, view, disabled }: { serverKey: string; view: PauseView | undefined; disabled: boolean }): PauseControl {
   const set = useMutation(api.pause.set);
   const [ask, sheet] = useAsk();
   const [saving, setSaving] = useState(false);
@@ -46,5 +53,5 @@ export function usePauseControl({ serverKey, view, disabled }: { serverKey: stri
       {error ? <Text accessibilityRole="alert" className="text-sm text-danger-foreground">{`Couldn't change it: ${error}`}</Text> : null}
     </View>
   ) : null;
-  return { button, sheet, status };
+  return { button, sheet, status, open, paused, off, busy, error };
 }

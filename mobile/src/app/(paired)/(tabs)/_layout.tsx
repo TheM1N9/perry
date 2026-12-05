@@ -38,14 +38,6 @@ function Tabs({ chatKey }: { chatKey: string }) {
         <NativeTabs.Trigger.Icon sf="books.vertical" md="folder_open" />
         <NativeTabs.Trigger.Label>Library</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="dashboard">
-        <NativeTabs.Trigger.Icon sf="square.grid.2x2" md="dashboard" />
-        <NativeTabs.Trigger.Label>Dashboard</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="settings">
-        <NativeTabs.Trigger.Icon sf="gearshape" md="settings" />
-        <NativeTabs.Trigger.Label>Settings</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
     </NativeTabs>
   );
 }

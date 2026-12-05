@@ -63,6 +63,13 @@ function privateAddress(url: string): boolean {
   return /^\d+\.\d+\.\d+\.\d+$/.test(name) && (a === 10 || (a === 172 && b! >= 16 && b! < 32) || (a === 192 && b === 168));
 }
 
+/** How this phone reaches Perry at `url`, in a word: over Tailscale, the Wi-Fi it shares with the computer, or the internet. */
+export function addressKind(url: string): "Tailscale" | "Wi-Fi" | "This device" | "Internet" {
+  if (tailnet(url)) return "Tailscale";
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(url)) return "This device";
+  return privateAddress(url) ? "Wi-Fi" : "Internet";
+}
+
 const tsNet = (url: string) => /^https:\/\/[^/]+\.ts\.net(:|$)/i.test(url);
 
 const OUTDATED_PERRY = "Update Perry on your computer: this version does not work with the app. To update, open Perry's dashboard there, find Updates in its Settings, and install the update.";
