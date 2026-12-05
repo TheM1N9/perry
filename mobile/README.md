@@ -70,6 +70,16 @@ the phone in Settings → Devices too.
 
 The Needs you tab answers approvals (allow once, decline, always allow) and
 questions, and adds and ticks off to-dos, through the dashboard's own calls.
+Each approval or question that waits in a chat links to it.
+
+An open chat docks what its reply waits on above the composer, as T3 Code's
+thread screen does (`src/chats/dock.tsx`, `src/t3/features/threads`): the
+oldest approval, with how many more wait, over the composer, and the oldest
+question (a reply's, or the task's the chat belongs to) in the composer's
+place, collapsible to a bar. Both answer through Needs you's calls and logic,
+go when answered anywhere or when they run out, and can't be answered offline.
+Sending a message while an approval waits declines it first and redirects the
+reply, as in T3.
 
 Push needs a phone paired with a key of its own (not the dashboard key) and a
 Perry with `push:register`. The app asks for permission only when you press
@@ -80,8 +90,12 @@ notification open the app, which sends the answer once Perry is connected.
 An approval notification uses the category `perry_approval` with the actions
 `approve` and `deny`, and `data` `{kind, chatId?, approvalId?, questionId?,
 todoId?, meetingId?}` (`src/push/payload.ts`, `convex/notify.ts`). An
-approval, question or to-do opens on Needs you; a reply opens `/chat/<id>`, the
-Chats tab's screen. `perry://approval/<id>` opens that approval.
+approval or question in a chat opens that chat (`/chat/<id>?approval=<id>` or
+`?question=<id>`), with the card above the composer, or what became of it; one
+without a chat, Approve or Deny pressed on the notification, and a to-do open
+on Needs you; a reply opens `/chat/<id>`, the Chats tab's screen.
+`perry://approval/<id>` opens the approval's chat, or Needs you on that
+approval when it has none.
 
 | Where the app runs | Push |
 |---|---|
@@ -142,8 +156,8 @@ pnpm --dir mobile export    # bundles for iOS and Android
 | `src/perry/` | `usePerry()`, pairing, finding the server's address, the connection, where the key is kept |
 | `src/dashboard/` | The dashboard's web view, its links and downloads |
 | `src/settings/` | Pause and the notification switches |
-| `src/chats/` | The Chats tab's parts: list pages, the outbox that sends each message once, uploads, voice notes, settling, and the chat screen's message list (`feed.tsx`, on Legend List: `feed-list.tsx` on the phone, `feed-list.web.tsx` in a browser), run folds (`work.tsx`) and composer |
-| `src/needs-you/` | Approvals, questions and to-dos |
+| `src/chats/` | The Chats tab's parts: list pages, the outbox that sends each message once, uploads, voice notes, settling, and the chat screen's message list (`feed.tsx`, on Legend List: `feed-list.tsx` on the phone, `feed-list.web.tsx` in a browser), run folds (`work.tsx`), composer, and the approvals and questions docked above it (`dock.tsx`) |
+| `src/needs-you/` | Approvals, questions and to-dos, and the answering both Needs you and a chat's docked cards use (`decide.ts`, `useQuestionAnswers`, `useTaskAnswer`) |
 | `src/push/` | Registering for push, taps and notification buttons |
 | `src/ui/` | The shared building blocks |
 | `src/theme.ts` | Colours, fonts, radius and spacing from the dashboard |
