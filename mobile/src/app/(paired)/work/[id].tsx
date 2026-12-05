@@ -1,0 +1,317 @@
+/**
+ * One piece of the Board's work (board.thread), read only, as the desktop's Board pane shows it
+ * (components/dashboard/screens/board.tsx, Pane; board-actions.tsx): its name and how it stands, live while it works,
+ * what was asked, the engine and computer, and what it did. What can be done with it from a phone: Stop (asked
+ * first), Add a note to a running task (tasks.steerFromDashboard, the desktop's update box), Answer, Accept or ask
+ * for changes to a result, Run now and Skip for a schedule, Try again after a failure, and Open the chat. Making and
+ * changing tasks and schedules stays on the computer.
+ */
+import { router, Stack, useLocalSearchParams } from "expo-router";
+import { useRef, useState, type ReactNode } from "react";
+import { Pressable, ScrollView, TextInput, View } from "react-native";
+import { useMutation, useOptionalQuery } from "@/client/react";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import type { BoardThread, FeedItem, ThreadView } from "@/convex/board";
+import { ENGINE_LABELS } from "@/convex/lib/engines";
+import { errorText } from "@/lib/format";
+import { useAsk } from "~/board/ask";
+import { nextWords } from "~/board/rows";
+import { useSteady } from "~/board/motion";
+import { duration, Elapsed } from "~/board/tick";
+import { newRequestId } from "~/chats/outbox";
+import { RunSteps } from "~/chats/work";
+import { usePerry } from "~/perry/provider";
+import { SymbolView } from "~/t3/components/ui/AppSymbol";
+import { AppText as Text } from "~/t3/components/ui/AppText";
+import { Button } from "~/t3/components/ui/Button";
+import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
+import { useColors } from "~/theme";
+import { ConnectionBanner, Empty, Loading } from "~/ui";
+
+export { ScreenError as ErrorBoundary } from "~/ui";
+
+/** What Try again tells a failed task: carry on, not start over (the desktop's Retry, board-needs.tsx). */
+const RETRY = "Try again. Keep what is already done and pick up where the last attempt stopped.";
+/** The runs whose steps are listed: the latest few, as the desktop's pane reads them. */
+const RUNS_SHOWN = 3;
+
+const NOUN: Record<BoardThread["kind"], string> = { chat: "Chat", task: "Task", job: "Schedule", heartbeat: "Schedule", watch: "Page watch", goal: "Goal", agent: "Agent" };
+
+export default function WorkItem() {
+  const { id = "" } = useLocalSearchParams<{ id: string }>();
+  const { session } = usePerry();
+  const key = session!.server.key;
+  const view = useOptionalQuery(api.board.thread, { key, id });
+  const colors = useColors();
+  const thread = view.value?.thread;
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <Stack.Screen options={{ title: thread ? NOUN[thread.kind] : "" }} />
+      <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
+        contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-10 pt-3">
+        <ConnectionBanner />
+        {view.unavailable ? <Empty title="Can't open this" message="Perry can't show this work right now. Try again in a moment." />
+          : view.value === undefined ? <Loading label="Opening" />
+            : !view.value || !thread ? <Empty title="It's gone" message="This work is no longer on the Board." />
+              : <Item view={view.value} thread={thread} serverKey={key} />}
+      </ScrollView>
+    </View>
+  );
+}
+
+function Item({ view, thread, serverKey }: { view: ThreadView; thread: BoardThread; serverKey: string }) {
+  const raw = thread.id.slice(thread.id.indexOf(":") + 1);
+  const runs = view.feed.filter((item): item is Extract<FeedItem, { kind: "run" }> => item.kind === "run");
+  const engine = thread.holder?.engine ? `${ENGINE_LABELS[thread.holder.engine] ?? thread.holder.engine}${thread.holder.model ? ` · ${thread.holder.model}` : ""}` : undefined;
+  return (
+    <>
+      <View testID="work-item" className="gap-1.5">
+        <Text selectable className="font-t3-bold text-xl text-foreground">{thread.title}</Text>
+        <Standing thread={thread} />
+        {thread.now && thread.status !== "failed" ? <Text selectable className="text-sm text-foreground-secondary">{thread.now}</Text> : null}
+        {thread.status === "failed" && thread.fix ? <Text selectable className="text-sm text-danger-foreground">{thread.fix.reason}</Text> : null}
+      </View>
+      <Actions view={view} thread={thread} raw={raw} serverKey={serverKey} />
+      <Section title="What was asked"><Clamp text={thread.ask || thread.title} /></Section>
+      {engine || thread.holder?.machine ? (
+        <View className="flex-row gap-3">
+          {engine ? <Fact label="Engine" value={engine} /> : null}
+          {thread.holder?.machine ? <Fact label="Computer" value={thread.holder.machine} /> : null}
+        </View>
+      ) : null}
+      {view.plan?.length ? (
+        <Section title="Plan">
+          {view.plan.map((step, index) => (
+            // oxlint-disable-next-line react/no-array-index-key -- a plan's steps never reorder and two may read alike
+            <Text key={index} className={`text-sm ${step.status === "done" ? "text-foreground-muted line-through" : "text-foreground"}`}>{step.status === "done" ? "✓ " : "· "}{step.title}</Text>
+          ))}
+        </Section>
+      ) : null}
+      <Section title="What it did">
+        {view.feed.length === 0 ? <Text className="text-sm text-foreground-muted">Nothing yet.</Text> : null}
+        {view.feed.map((item) => item.kind === "run"
+          ? runs.indexOf(item) >= runs.length - RUNS_SHOWN ? <RunItem key={item.id} item={item} serverKey={serverKey} /> : null
+          : <FeedLine key={item.id} item={item} />)}
+      </Section>
+      {thread.canSteer && thread.kind === "task" ? <Note label="Add a note" placeholder="Tell Perry something as it works…" sent="Sent. Perry reads it as it works."
+        send={(text, requestId) => ({ kind: "steer", id: raw as Id<"tasks">, text, requestId })} /> : null}
+      {thread.status === "review" && thread.reviewVersion ? <Note label="Ask for changes" placeholder="What should change?" sent="Sent. Perry carries on from the saved result."
+        send={(text) => ({ kind: "changes", id: raw as Id<"tasks">, text, version: thread.reviewVersion! })} /> : null}
+    </>
+  );
+}
+
+/** How it stands: working for how long, done and how long it took, failed, waiting on you, or when it starts. */
+function Standing({ thread }: { thread: BoardThread }) {
+  const tone = thread.status === "failed" ? "text-danger-foreground" : thread.status === "waiting" ? "text-warning-foreground" : thread.status === "working" ? "text-primary-text" : "text-foreground-muted";
+  if (thread.status === "working") return <Elapsed testID="work-standing" since={thread.startedAt} prefix="Working for" className={`font-t3-medium text-sm tabular-nums ${tone}`} />;
+  const words = thread.status === "done" || thread.status === "failed"
+    ? `${thread.label}${thread.finishedAt !== undefined ? ` · took ${duration(thread.finishedAt - thread.startedAt)}` : ""}`
+    : thread.status === "queued" || thread.nextAt !== undefined ? nextWords(thread) : thread.label;
+  return <Text testID="work-standing" className={`font-t3-medium text-sm ${tone}`}>{words}</Text>;
+}
+
+type Act = { label: string; tone?: "primary" | "danger" | "secondary"; run: () => void | Promise<unknown>; done?: string };
+
+function Actions({ view, thread, raw, serverKey }: { view: ThreadView; thread: BoardThread; raw: string; serverKey: string }) {
+  const { connection } = usePerry();
+  const offline = connection.status !== "online";
+  const [ask, sheet] = useAsk();
+  const stopChat = useMutation(api.dashboard.stopChat);
+  const cancelTask = useMutation(api.dashboard.cancelTask);
+  const runNow = useMutation(api.jobs.runNow);
+  const runMissed = useMutation(api.pause.runMissedNow);
+  const skipMissed = useMutation(api.pause.skip);
+  const answer = useMutation(api.tasks.answerFromDashboard);
+  const resolve = useMutation(api.tasks.resolveCompletionFromDashboard);
+  const isJob = thread.kind === "job" || thread.kind === "heartbeat";
+  const pause = useOptionalQuery(api.pause.status, isJob ? { key: serverKey } : "skip").value;
+  const missed = isJob ? pause?.missed.find((item) => item.id === raw) : undefined;
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ tone: "quiet" | "error"; text: string } | null>(null);
+  const sending = useSteady(busy);
+
+  const perform = (act: Act) => {
+    if (busy) return;
+    setBusy(true);
+    setSaid(null);
+    void Promise.resolve().then(act.run)
+      .then(() => { if (act.done) setSaid({ tone: "quiet", text: act.done }); })
+      .catch((cause: unknown) => setSaid({ tone: "error", text: errorText(cause) }))
+      .finally(() => setBusy(false));
+  };
+
+  const acts: Act[] = [];
+  const asking = view.feed.find((item) => item.kind === "approval" || item.kind === "question");
+  if (thread.status === "waiting" && thread.kind === "task" && thread.question) {
+    acts.push({ label: "Answer", tone: "primary", run: () => router.push({ pathname: "/ask/[id]", params: { id: `question:${raw}` } }) });
+  } else if (thread.status === "waiting" && thread.chatId) {
+    const param = asking?.id.startsWith("approval:") ? { approval: asking.id.slice("approval:".length) } : asking?.id.startsWith("native-question:") ? { question: asking.id.slice("native-question:".length) } : {};
+    acts.push({ label: "Answer", tone: "primary", run: () => router.push({ pathname: "/chat/[id]", params: { id: thread.chatId!, ...param } }) });
+  }
+  if (thread.status === "review" && thread.reviewVersion) {
+    const version = thread.reviewVersion;
+    acts.push({ label: "Accept", tone: "primary", run: () => resolve({ key: serverKey, id: raw as Id<"tasks">, version, action: "complete" }), done: "Accepted. The task is done." });
+  }
+  if (missed) {
+    acts.push({ label: "Run now", tone: "primary", run: () => runMissed({ key: serverKey, id: missed.id }), done: `Running ${thread.title} now.` });
+    acts.push({ label: "Skip", run: () => skipMissed({ key: serverKey, id: missed.id }), done: "Skipped. It runs again at its next time." });
+  } else if (isJob && thread.status !== "working" && thread.status !== "waiting") {
+    acts.push({ label: thread.status === "failed" ? "Run again" : "Run now", tone: thread.status === "failed" ? "primary" : "secondary", run: () => runNow({ key: serverKey, id: raw as Id<"jobs"> }), done: `Running ${thread.title} now.` });
+  }
+  if (thread.kind === "task" && thread.status === "failed" && thread.fix?.action === "retry") {
+    acts.push({ label: "Try again", tone: "primary", run: () => answer({ key: serverKey, id: raw as Id<"tasks">, answer: RETRY }), done: "Trying again from where it stopped." });
+  }
+  // Stopping: a task that is going or waits its turn, or a reply (a chat's, or a schedule's run) still going.
+  const taskGoing = thread.kind === "task" && (thread.status === "working" || thread.status === "waiting" || thread.status === "queued" || (thread.status === "blocked" && thread.label !== "Tracked"));
+  const replyGoing = (thread.kind === "chat" || isJob) && thread.chatId
+    && (thread.status === "working" || thread.status === "waiting" || (thread.status === "blocked" && !["Stopping", "Finishing", "Not running"].includes(thread.label)));
+  if (taskGoing || replyGoing) {
+    acts.push({
+      label: "Stop", tone: "danger",
+      run: () => ask({
+        title: thread.kind === "task" ? "Stop this task?" : "Stop this reply?",
+        message: thread.kind === "task" ? `Perry stops working on “${thread.title}”. What it already did stays done.` : "Perry stops the reply. What it already wrote stays.",
+        choice: { label: "Stop", destructive: true },
+        onChoose: () => perform(thread.kind === "task"
+          ? { label: "Stop", run: () => cancelTask({ key: serverKey, taskId: raw }), done: "Stopped." }
+          : { label: "Stop", run: () => stopChat({ key: serverKey, id: thread.chatId! }), done: "Stopped." }),
+      }),
+    });
+  }
+  const chat = thread.chatId ?? thread.sourceChatId;
+  return (
+    <View className="gap-2.5">
+      {acts.length ? (
+        <View className="flex-row flex-wrap gap-2">
+          {acts.map((act) => (
+            <Button key={act.label} label={act.label} tone={act.tone ?? "secondary"} disabled={busy || offline}
+              onPress={() => act.label === "Stop" || act.label === "Answer" ? void act.run() : perform(act)} />
+          ))}
+        </View>
+      ) : null}
+      {sending ? <Text accessibilityLiveRegion="polite" className="text-sm text-foreground-muted">Sending…</Text> : null}
+      {said ? <Text accessibilityRole={said.tone === "error" ? "alert" : undefined} accessibilityLiveRegion="polite" className={`text-sm ${said.tone === "error" ? "text-danger-foreground" : "text-foreground-muted"}`}>{said.text}</Text> : null}
+      {chat ? <OpenChat id={chat} /> : null}
+      {sheet}
+    </View>
+  );
+}
+
+function OpenChat({ id }: { id: string }) {
+  const theme = useUniwindTheme();
+  return (
+    <Pressable accessibilityRole="link" accessibilityLabel="Open the chat" onPress={() => router.push({ pathname: "/chat/[id]", params: { id } })}
+      hitSlop={6} className="min-h-[44px] flex-row items-center gap-1 self-start active:opacity-60">
+      <Text className="font-t3-medium text-base text-primary-text">Open the chat</Text>
+      <SymbolView name="chevron.right" size={13} tintColor={theme["--color-primary-text"]} type="monochrome" weight="semibold" />
+    </Pressable>
+  );
+}
+
+function RunItem({ item, serverKey }: { item: Extract<FeedItem, { kind: "run" }>; serverKey: string }) {
+  const status = item.status === "done" ? "ok" : item.status === "failed" ? "error" : "running";
+  return (
+    <View className="gap-1">
+      {item.status !== "done" ? <Text className="text-xs text-foreground-muted">{item.label}</Text> : null}
+      <RunSteps serverKey={serverKey} work={{ runId: item.runId, status, startedAt: item.at, ...(item.endedAt !== undefined ? { finishedAt: item.endedAt } : {}), stepCount: 0 }} />
+    </View>
+  );
+}
+
+function FeedLine({ item }: { item: Exclude<FeedItem, { kind: "run" }> }) {
+  if (item.kind === "said") return <Labelled label="You added">{item.text}</Labelled>;
+  if (item.kind === "update") return <Labelled label="Perry">{item.text}</Labelled>;
+  if (item.kind === "approval" || item.kind === "question") return <Labelled label="Waited for you">{item.text}</Labelled>;
+  if (item.kind === "error") return <Labelled label={item.step ? `Stopped at: ${item.step}` : "What went wrong"} danger><Clamp text={item.text} /></Labelled>;
+  return <Labelled label={item.reply ? "Reply" : "Result"}><Clamp text={item.text} /></Labelled>;
+}
+
+function Labelled({ label, danger, children }: { label: string; danger?: boolean; children: ReactNode }) {
+  return (
+    <View className="gap-0.5">
+      <Text className={`text-xs ${danger ? "text-danger-foreground" : "text-foreground-muted"}`}>{label}</Text>
+      {typeof children === "string" ? <Text selectable className="text-sm text-foreground">{children}</Text> : children}
+    </View>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <View className="gap-2">
+      <Text accessibilityRole="header" textRole="footnote" className="px-1 font-t3-medium text-foreground-muted">{title}</Text>
+      <View className="gap-3 rounded-[20px] bg-grouped-card p-4">{children}</View>
+    </View>
+  );
+}
+
+function Fact({ label, value }: { label: string; value: string }) {
+  return (
+    <View className="min-w-0 flex-1 gap-0.5 rounded-2xl bg-grouped-card px-4 py-3">
+      <Text className="text-xs text-foreground-muted">{label}</Text>
+      <Text selectable numberOfLines={2} className="text-sm text-foreground">{value}</Text>
+    </View>
+  );
+}
+
+/** Long text, a few lines with the rest a tap away. */
+function Clamp({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 320 || text.split("\n").length > 6;
+  return (
+    <View className="gap-1">
+      <Text selectable numberOfLines={open || !long ? undefined : 6} className="text-sm text-foreground">{text}</Text>
+      {long ? (
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} hitSlop={6} className="min-h-8 justify-center self-start active:opacity-60">
+          <Text className="text-sm text-foreground-muted">{open ? "Show less" : "Show all"}</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+type NoteSend = { kind: "steer"; id: Id<"tasks">; text: string; requestId: string } | { kind: "changes"; id: Id<"tasks">; text: string; version: string };
+
+/** A box under the work: a note to a running task, or what to change in a result. The same words resent keep their request id. */
+function Note({ label, placeholder, sent, send }: { label: string; placeholder: string; sent: string; send: (text: string, requestId: string) => NoteSend }) {
+  const { session, connection } = usePerry();
+  const key = session!.server.key;
+  const steer = useMutation(api.tasks.steerFromDashboard);
+  const resolve = useMutation(api.tasks.resolveCompletionFromDashboard);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ tone: "quiet" | "error"; text: string } | null>(null);
+  const request = useRef<{ text: string; id: string } | null>(null);
+  const offline = connection.status !== "online";
+  const submit = async () => {
+    const value = text.trim();
+    if (!value || busy || offline) return;
+    // Kept after an answer that was lost on the way, so a retry is the same request; edited words are a new one.
+    if (request.current?.text !== value) request.current = { text: value, id: newRequestId() };
+    const call = send(value, request.current.id);
+    setBusy(true);
+    setSaid(null);
+    try {
+      if (call.kind === "steer") await steer({ key, id: call.id, text: call.text, requestId: call.requestId });
+      else await resolve({ key, id: call.id, version: call.version, action: "continue", changes: call.text });
+      request.current = null;
+      setText("");
+      setSaid({ tone: "quiet", text: sent });
+    } catch (cause) {
+      setSaid({ tone: "error", text: errorText(cause) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const theme = useUniwindTheme();
+  return (
+    <Section title={label}>
+      <TextInput accessibilityLabel={label} value={text} onChangeText={setText} placeholder={placeholder} placeholderTextColor={theme["--color-placeholder"]}
+        multiline maxLength={4000} editable={!busy && !offline}
+        className="min-h-[54px] rounded-2xl border border-input-border bg-input px-3.5 py-3 font-sans text-base text-foreground" />
+      <Button label={busy ? "Sending…" : "Send"} accessibilityLabel={`Send: ${label}`} tone="primary" disabled={!text.trim() || busy || offline} onPress={() => void submit()} />
+      {said ? <Text accessibilityRole={said.tone === "error" ? "alert" : undefined} accessibilityLiveRegion="polite" className={`text-sm ${said.tone === "error" ? "text-danger-foreground" : "text-foreground-muted"}`}>{said.text}</Text> : null}
+    </Section>
+  );
+}

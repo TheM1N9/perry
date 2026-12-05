@@ -106,6 +106,12 @@ function Steps({ work, serverKey, rowSizing }: { work: Work; serverKey: string; 
   );
 }
 
+/** A run's steps, listed open: the Board's work page shows them under "What it did", live while the run goes on. */
+export function RunSteps({ work, serverKey }: { work: Work; serverKey: string }) {
+  const rowSizing = useWorkRowSizing();
+  return <Steps work={work} serverKey={serverKey} rowSizing={rowSizing} />;
+}
+
 function StepRow({ step, rowSizing }: { step: WorkStep; rowSizing: ReturnType<typeof deriveThreadWorkLogSizing> }) {
   const iconColor = useUniwindTheme()["--color-icon-subtle"]!;
   const failed = step.status === "error" || step.status === "declined";
