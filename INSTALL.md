@@ -26,9 +26,14 @@ and puts the `perry` command in `~/.perry/bin`. Nothing is compiled, nothing
 else is installed, and nothing needs sudo or an administrator. No engine:
 `perry setup` asks which one Perry thinks with and installs that one. Then it
 runs `perry setup`, which walks the steps below, connects this computer, starts
-Perry in the background, and opens the dashboard already unlocked. Run the
-installer again to update: it installs the newest release, keeps the one before
-it, and starts Perry on the new one. On Windows the installer runs in
+Perry in the background, and opens the dashboard already unlocked. To update,
+`perry update` (or Settings → General → Updates on the dashboard, or the
+installer again) installs the newest release on Perry's channel, keeps the one
+before it, and starts Perry on the new one. The channel is the release's own:
+nightly (`1.2.0-nightly.41`, built from `main`, the default) or stable
+(`1.2.0`, from a tag; `PERRY_CHANNEL=stable` before the installer). Setting
+`PERRY_CHANNEL` in `~/.perry/settings.env` changes which one he follows; he
+never goes back to an older version. On Windows the installer runs in
 a PowerShell of its own, so open a new terminal afterwards for the `perry`
 command.
 
@@ -97,7 +102,7 @@ starts at every login and restarts either one if it crashes. From then on:
 | `perry open` | start Perry if needed and open the unlocked dashboard |
 | `perry stop` / `perry start` | stop it, or start it again |
 | `perry remote [off]` | an https address for your phone and other computers, over Tailscale (see [Reaching Perry from elsewhere](#reaching-perry-from-elsewhere)) |
-| `perry update` | download the latest Perry, install dependencies, rebuild and restart |
+| `perry update` | a release: the newest on its channel, checked against its checksums, and Perry restarted on it (the release before kept). A checkout: pull, install dependencies, rebuild and restart |
 | `perry doctor` | check this machine and your deployment |
 | `perry pair` | a new code to claim Perry on Telegram |
 | `perry run` | run it in this terminal instead, to watch it or to answer approvals there |
