@@ -27,14 +27,16 @@ const LONGEST_WAIT = 60 * 60_000;
 /**
  * This chat's approvals, oldest first, each gone once it is answered anywhere or runs out, and the oldest question it
  * waits on. `focus`: the approval or question a notification or link opened the chat for; when it no longer waits,
- * `settled` says what became of it (in Needs you's words).
+ * `settled` says what became of it (in Needs you's words), unless it was answered here (`answeredHere`).
  */
-export function useChatRequests({ id, key, task, focus }: {
+export function useChatRequests({ id, key, task, focus, answeredHere }: {
   id: Id<"conversations"> | undefined;
   key: string;
   /** The chat is a task's: its question is asked on the Board. */
   task: boolean;
   focus: { approval?: string; question?: string };
+  /** Approvals and questions answered on this screen: their answer is not news. */
+  answeredHere: ReadonlySet<string>;
 }) {
   const all = useQuery(api.approvals.pending, id ? { key } : "skip");
   const replies = useQuery(api.questions.pending, id ? { key, conversationId: id } : "skip");
@@ -63,8 +65,8 @@ export function useChatRequests({ id, key, task, focus }: {
     : thread && waiting ? { kind: "task", id: thread.id, item: { kind: "question", id: thread.id.slice("task:".length) as Id<"tasks">, title: thread.title, text: waiting.text, at: waiting.at } }
       : null;
 
-  const settled = focus.approval && focused === null && recent ? describeSettled(recent.find((row) => row.id === focus.approval))
-    : focus.question && replies && !replies.some((row) => row._id === focus.question) ? "That question has already been answered or is no longer waiting."
+  const settled = focus.approval && !answeredHere.has(focus.approval) && focused === null && recent ? describeSettled(recent.find((row) => row.id === focus.approval))
+    : focus.question && !answeredHere.has(focus.question) && replies && !replies.some((row) => row._id === focus.question) ? "That question has already been answered or is no longer waiting."
       : null;
   return { approvals, asked, settled };
 }
@@ -93,7 +95,7 @@ export function useUserInputMotion(requestId: string | null) {
 }
 
 /** The oldest of this chat's approvals, answered with decide.ts: a late or failed answer comes back as an outcome. */
-export function ApprovalDock({ approvals, offline, onOutcome }: { approvals: PendingApproval[]; offline: boolean; onOutcome: (outcome: Outcome) => void }) {
+export function ApprovalDock({ approvals, offline, onAnswering, onOutcome }: { approvals: PendingApproval[]; offline: boolean; onAnswering: (id: string) => void; onOutcome: (outcome: Outcome) => void }) {
   const client = useConvex();
   const { key } = usePerry().session!.server;
   const [responding, setResponding] = useState<string | null>(null);
@@ -101,6 +103,7 @@ export function ApprovalDock({ approvals, offline, onOutcome }: { approvals: Pen
   const respond = async (requestId: string, decision: ApprovalDecision) => {
     if (responding !== null || offline || requestId !== approval.id) return;
     setResponding(requestId);
+    onAnswering(requestId);
     const outcome = await decide(client, key, approval, decision);
     // An answer that went through keeps the buttons off until the card goes; any other can be tried again.
     if (outcome.tone !== "quiet") setResponding((current) => current === requestId ? null : current);
@@ -111,14 +114,14 @@ export function ApprovalDock({ approvals, offline, onOutcome }: { approvals: Pen
 
 type Layout = Pick<PendingUserInputCardProps, "canOperateThread" | "maxHeight" | "collapsed" | "onToggleCollapsed" | "onStopThread" | "cardProgress" | "cardCoverage" | "onLayout" | "onInputFocusChange">;
 
-/** The question this chat waits on, in T3's card. `onAnswered`: Perry has the answer. */
-export function QuestionDock({ asked, layout, onAnswered }: { asked: Asked; layout: Layout; onAnswered: () => void }) {
+/** The question this chat waits on, in T3's card. `onAnswering`: it is being answered here; `onAnswered`: Perry has the answer. */
+export function QuestionDock({ asked, layout, onAnswering, onAnswered }: { asked: Asked; layout: Layout; onAnswering: (id: string) => void; onAnswered: () => void }) {
   return asked.kind === "reply"
-    ? <ReplyQuestion key={asked.id} request={asked.request} layout={layout} onAnswered={onAnswered} />
+    ? <ReplyQuestion key={asked.id} request={asked.request} layout={layout} onAnswering={onAnswering} onAnswered={onAnswered} />
     : <TaskQuestion key={asked.id} item={asked.item} layout={layout} onAnswered={onAnswered} />;
 }
 
-function ReplyQuestion({ request, layout, onAnswered }: { request: Doc<"userQuestions">; layout: Layout; onAnswered: () => void }) {
+function ReplyQuestion({ request, layout, onAnswering, onAnswered }: { request: Doc<"userQuestions">; layout: Layout; onAnswering: (id: string) => void; onAnswered: () => void }) {
   const form = useQuestionAnswers(request);
   const questions = request.questions.map((question): PendingUserInputQuestion & { source: typeof question } => ({
     id: question.id, header: question.header, question: question.question, options: question.options, multiSelect: question.multiple === true, source: question,
@@ -131,7 +134,7 @@ function ReplyQuestion({ request, layout, onAnswered }: { request: Doc<"userQues
       onSelectOption={(question, value) => form.choose(source(question), value)}
       onChangeCustomAnswer={(question, value) => form.write(source(question), value)}
       answered={!form.unanswered} responding={form.busy} error={form.error || null}
-      onSubmit={async () => { if (await form.send()) onAnswered(); }} />
+      onSubmit={async () => { onAnswering(request._id); if (await form.send()) onAnswered(); }} />
   );
 }
 

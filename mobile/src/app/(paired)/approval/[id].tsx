@@ -9,10 +9,15 @@ import { api } from "@/convex/_generated/api";
 import { usePerry } from "~/perry/provider";
 import { Loading } from "~/ui";
 
+export { ScreenError as ErrorBoundary } from "~/ui";
+
 export default function ApprovalLink() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { key } = usePerry().session!.server;
-  const approval = useQuery(api.approvals.active, { key, id });
+  const { session, connection } = usePerry();
+  const offline = connection.status !== "online";
+  const approval = useQuery(api.approvals.active, offline ? "skip" : { key: session!.server.key, id });
+  // Offline, Needs you says so and shows the approval once Perry answers; a spinner here would wait without a word.
+  if (offline) return <Redirect href={{ pathname: "/needs-you", params: { approval: id } }} />;
   if (approval === undefined) return <Loading label="Opening the approval" />;
   return approval?.chat
     ? <Redirect href={{ pathname: "/chat/[id]", params: { id: approval.chat.id, approval: id } }} />

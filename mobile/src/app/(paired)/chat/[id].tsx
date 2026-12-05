@@ -72,7 +72,10 @@ export default function Thread() {
   const runs = useOptionalQuery(api.dashboard.getChatRuns, id && chat ? { key, id } : "skip").value;
   const stopChat = useMutation(api.dashboard.stopChat);
   const readOnly = Boolean(chat?.contact);
-  const requests = useChatRequests({ id: chat && !readOnly ? id : undefined, key, task: Boolean(chat?.taskPlan), focus: { approval: focusApproval || undefined, question: focusQuestion || undefined } });
+  // What this screen answered, so its own answer isn't reported as answered elsewhere (it lives as long as the screen).
+  const [answeredHere, setAnsweredHere] = useState<ReadonlySet<string>>(() => new Set());
+  const answering = useCallback((requestId: string) => setAnsweredHere((before) => before.has(requestId) ? before : new Set(before).add(requestId)), []);
+  const requests = useChatRequests({ id: chat && !readOnly ? id : undefined, key, task: Boolean(chat?.taskPlan), focus: { approval: focusApproval || undefined, question: focusQuestion || undefined }, answeredHere });
   const approval = requests.approvals[0] ?? null;
   const asked = requests.asked;
   const waitsOnYou = approval !== null || asked !== null;
@@ -282,11 +285,11 @@ export default function Thread() {
         >
           {approval ? (
             <Animated.ScrollView key={approval.id} style={approvalHeightStyle} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
-              <ApprovalDock approvals={requests.approvals} offline={offline} onOutcome={onApprovalOutcome} />
+              <ApprovalDock approvals={requests.approvals} offline={offline} onAnswering={answering} onOutcome={onApprovalOutcome} />
             </Animated.ScrollView>
           ) : null}
           {asked ? (
-            <QuestionDock asked={asked} onAnswered={clearFocus} layout={{
+            <QuestionDock asked={asked} onAnswering={answering} onAnswered={clearFocus} layout={{
               canOperateThread: !offline,
               maxHeight: pendingUserInputMaxHeight,
               collapsed: userInput.collapsed,
