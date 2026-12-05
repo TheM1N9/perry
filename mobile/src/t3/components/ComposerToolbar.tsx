@@ -291,7 +291,7 @@ export function ComposerActionButton(props: {
   readonly icon: ComponentProps<typeof SymbolView>["name"];
   readonly onPress: () => void;
   readonly variant?: "primary" | "danger";
-  // Menu injects onLongPress on Android and onTouchStart/onPress on iOS.
+  // Menu wraps onPress (and onLongPress on Android); its native view handles touch start (Menu.tsx).
   readonly onLongPress?: PressableProps["onLongPress"];
   readonly onTouchStart?: PressableProps["onTouchStart"];
 }) {

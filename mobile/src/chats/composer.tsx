@@ -82,21 +82,15 @@ export const Composer = memo(function Composer({ draftKey, busy, replying, disab
     onProblem: (message, settings) => setProblem({ message, settings }),
   });
 
-  // A new chat that became a chat keeps what was being typed.
-  const lastKey = useRef(draftKey);
-  useEffect(() => {
-    if (lastKey.current !== draftKey) { keepDraft(lastKey.current, ""); lastKey.current = draftKey; }
-    keepDraft(draftKey, text.current);
-  }, [draftKey]);
-  // Leaving the chat keeps the draft for coming back.
-  useEffect(() => () => keepDraft(lastKey.current, text.current), []);
+  // Each change is kept as it is typed, so leaving the chat keeps the draft. Nothing is written on unmount: unpairing
+  // clears the drafts while this screen unmounts. The chat screen gives each chat its own composer (keyed on it).
 
   const onChangeText = useCallback((value: string) => {
     text.current = value;
-    keepDraft(lastKey.current, value);
+    keepDraft(draftKey, value);
     const some = value.trim().length > 0;
     setHasText((before) => before === some ? before : some);
-  }, []);
+  }, [draftKey]);
 
   const add = async (pick: (existing: LocalFile[]) => Promise<Picked>) => {
     setAttaching(false);

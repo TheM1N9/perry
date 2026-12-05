@@ -40,11 +40,13 @@ export default function Pair() {
     }
     running.current = true;
     const next = () => { const payload = waiting.current; waiting.current = null; return payload; };
+    // A bad link that waited behind a failed pairing doesn't hide why that pairing failed.
+    let failed = false;
     try {
       for (let payload: PairPayload | Error | null = first; payload; payload = next()) {
         setScanning(false);
         if (payload instanceof Error) {
-          setProblem(new PairError(payload.message, "code"));
+          if (!failed) setProblem(new PairError(payload.message, "code"));
           continue;
         }
         last.current = payload;
@@ -57,6 +59,7 @@ export default function Pair() {
         } catch (error) {
           setProblem(error instanceof PairError ? error : new PairError(error instanceof Error ? error.message : String(error), "offline"));
           setBusy(false);
+          failed = true;
         }
       }
     } finally {

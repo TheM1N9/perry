@@ -194,14 +194,21 @@ function Photos({ items, server, mine }: { items: Shown[]; server: Server; mine:
     <View className={mine ? "items-end gap-2" : "mt-1 gap-2"}>
       {photos.map((item, index) => {
         const uri = item.local ? item.url : item.url.startsWith("/") ? `${server.url}${item.url}` : item.url;
+        // The key goes only to Perry: a reply can link a photo on any site.
         return (
           <Image key={index} accessibilityLabel={item.fileName} accessibilityIgnoresInvertColors resizeMode="cover"
             className="rounded-[14px] bg-subtle" style={{ width: 220, aspectRatio: 1.3 }}
-            source={item.local ? { uri } : { uri, headers: { authorization: `Bearer ${server.key}` } }} />
+            source={!item.local && sameOrigin(uri, server.url) ? { uri, headers: { authorization: `Bearer ${server.key}` } } : { uri }} />
         );
       })}
     </View>
   );
+}
+
+/** Whether `url` is on Perry's address (a string check: React Native's URL has no `origin`). */
+function sameOrigin(url: string, base: string): boolean {
+  const root = base.replace(/\/+$/, "");
+  return url === root || url.startsWith(`${root}/`);
 }
 
 /** Files and voice notes, as T3's attachment cards; a removed one says so. */

@@ -143,7 +143,7 @@ try {
   // The message list's own scroller: the innermost scrollable element holding messages. It runs the right way up:
   // the oldest messages are at its top (scrollTop 0).
   const list = `[...document.querySelectorAll('div')].filter(e => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.querySelector('[data-testid^="message-"], [data-testid="live-reply"]')).pop()`;
-  const clearBox = (selector: string) => js(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set; set.call(e, ""); e.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+  const clearComposer = () => js(`(() => { const e = document.querySelector('textarea[aria-label="Message"]'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set; set.call(e, ""); e.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
 
   // --- Paired as a phone, through the pair screen: a code from Settings → Devices (devices:pairStart), typed with the address --
   await send("Page.navigate", { url: ORIGIN });
@@ -212,7 +212,7 @@ try {
   await until(() => visible('textarea[aria-label="Message"]'), "the chat again", 20);
   const draft = await js(`document.querySelector('textarea[aria-label="Message"]').value`);
   check("draftKeptWhenComingBack", draft === "a draft to keep", { draft });
-  await clearBox('textarea[aria-label="Message"]');
+  await clearComposer();
 
   // --- A turn that fails says so in turnErrorCopy's words (E26) -----------------------------------------
   await type('textarea[aria-label="Message"]', "REJECT this one");

@@ -15,10 +15,12 @@ function shown(value: unknown): string {
   return String(value);
 }
 
-/** `gt\`Dismiss message\``: the text, with any ${values} put in. */
+/** `gt\`Dismiss message\``: the text, with any ${values} put in. One function, so memos keyed on it hold. */
+function gt(strings: TemplateStringsArray | string, ...values: unknown[]): string {
+  return typeof strings === "string" ? strings : strings.reduce((text, part, i) => text + part + (i < values.length ? shown(values[i]) : ""), "");
+}
 export function useGT() {
-  return (strings: TemplateStringsArray | string, ...values: unknown[]): string =>
-    typeof strings === "string" ? strings : strings.reduce((text, part, i) => text + part + (i < values.length ? shown(values[i]) : ""), "");
+  return gt;
 }
 
 /** `<T>words</T>`: the words. */
