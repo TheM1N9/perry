@@ -206,6 +206,8 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
   const titleBox = useRef<HTMLInputElement>(null);
   // Set by the menu's Rename, read when the menu hands back the focus.
   const renameAsked = useRef(false);
+  // Whether the title was typed in since it was last saved or reset: an untouched one takes another tab's rename, not sends its own.
+  const titleEdited = useRef(false);
 
   // Another tab's rename shows here, unless the title is being typed.
   useEffect(() => { if (document.activeElement !== titleBox.current) setTitle(meeting.title); }, [meeting.title]);
@@ -217,7 +219,9 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
   const waiting = meeting.writingSince !== undefined && Date.now() - meeting.writingSince > 5 * 60_000;
   const commitTitle = () => {
     const next = title.trim();
-    if (!next || next === meeting.title) { setTitle(meeting.title); return; }
+    const edited = titleEdited.current;
+    titleEdited.current = false;
+    if (!edited || !next || next === meeting.title) { setTitle(meeting.title); return; }
     void rename({ key, id: meeting.id, title: next }).catch((error) => { setTitle(meeting.title); toast.error(errorText(error)); });
   };
   const copyTranscript = async () => {
@@ -278,10 +282,10 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
         <div className="mx-auto w-full max-w-3xl px-4 pb-24 pt-4 sm:px-8 sm:pt-8">
           <input ref={titleBox} aria-label="Meeting title" value={title} maxLength={160}
             className="-mx-1 w-[calc(100%+0.5rem)] rounded-md bg-transparent px-1 text-2xl font-semibold tracking-[-0.02em] outline-none hover:bg-muted/50 focus-visible:bg-transparent focus-visible:ring-2 focus-visible:ring-ring/50"
-            onChange={(event) => setTitle(event.target.value)} onBlur={commitTitle}
+            onChange={(event) => { titleEdited.current = true; setTitle(event.target.value); }} onBlur={commitTitle}
             onKeyDown={(event) => {
               if (event.key === "Enter") event.currentTarget.blur();
-              if (event.key === "Escape") { setTitle(meeting.title); requestAnimationFrame(() => titleBox.current?.blur()); }
+              if (event.key === "Escape") { titleEdited.current = false; setTitle(meeting.title); requestAnimationFrame(() => titleBox.current?.blur()); }
             }} />
           <p className="mt-1.5 mb-6 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
             <time dateTime={new Date(meeting.startedAt).toISOString()}>{new Date(meeting.startedAt).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time>
@@ -337,7 +341,17 @@ function LiveBar({ meeting, onStop }: { meeting: MeetingView; onStop: () => Prom
   const [template, setTemplate] = useState(meeting.template);
   useEffect(() => setTemplate(meeting.template), [meeting.template]);
   const listening = meeting.status === "listening";
-  return <div className="sticky top-12 z-10 border-b bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/75">
+  // The notes' formatting bar sticks just under this bar, however tall it wraps (--note-toolbar-offset, components/notes/editor.tsx).
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = bar.current;
+    const holder = element?.parentElement;
+    if (!element || !holder) return;
+    const measure = new ResizeObserver(() => holder.style.setProperty("--note-toolbar-offset", `${element.offsetHeight}px`));
+    measure.observe(element);
+    return () => { measure.disconnect(); holder.style.removeProperty("--note-toolbar-offset"); };
+  }, []);
+  return <div ref={bar} className="sticky top-12 z-10 border-b bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/75">
     <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 sm:px-8">
       <span aria-hidden className={cn("size-2 shrink-0 rounded-full", listening ? "bg-destructive" : "bg-muted-foreground")} />
       <span className="text-sm font-medium tabular-nums" ref={tickText((now) => clockOf(now - meeting.startedAt))} />
@@ -399,12 +413,44 @@ function TranscriptPanel({ meeting, onClose }: { meeting: MeetingView; onClose: 
   const box = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const live = meeting.status === "listening" || meeting.status === "asked";
+  const panel = useRef<HTMLElement>(null);
+  // Below lg the panel covers the page, as a dialog does: the rest goes inert, the focus moves into the transcript
+  // (not the search box, which would raise a phone's keyboard), and goes back to what opened it on close. Beside the
+  // page on a wide screen it stays one more region to tab through.
+  useEffect(() => {
+    const aside = panel.current;
+    if (!aside) return;
+    const wide = window.matchMedia("(min-width: 64rem)");
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    let covered: HTMLElement[] = [];
+    const release = () => { for (const element of covered) element.inert = false; covered = []; };
+    const cover = () => {
+      release();
+      if (wide.matches) return;
+      for (let node: HTMLElement | null = aside; node && node !== document.body; node = node.parentElement) {
+        for (const sibling of node.parentElement?.children ?? []) {
+          if (sibling === node || !(sibling instanceof HTMLElement) || sibling.inert) continue;
+          sibling.inert = true;
+          covered.push(sibling);
+        }
+      }
+      if (!aside.contains(document.activeElement)) box.current?.focus();
+    };
+    cover();
+    wide.addEventListener("change", cover);
+    return () => {
+      wide.removeEventListener("change", cover);
+      const full = !wide.matches;
+      release();
+      if (full && opener?.isConnected) opener.focus();
+    };
+  }, []);
   useLayoutEffect(() => {
     if (box.current && following.current) box.current.scrollTop = box.current.scrollHeight;
   }, [segments?.length]);
   const matches = (text: string) => !search || text.toLocaleLowerCase().includes(search.toLocaleLowerCase());
   const shown = (segments ?? []).filter((segment) => segment.text && matches(segment.text));
-  return <aside aria-label="Transcript" onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) onClose(); }}
+  return <aside ref={panel} aria-label="Transcript" onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) onClose(); }}
     className="fixed inset-0 z-30 flex flex-col bg-background lg:sticky lg:inset-auto lg:top-12 lg:z-0 lg:h-[calc(100dvh-3rem)] lg:w-[400px] lg:shrink-0 lg:border-l">
     <div className="flex items-center gap-2 px-4 pt-3 pb-2">
       <h2 className="flex-1 text-sm font-semibold">Transcript</h2>
@@ -451,10 +497,20 @@ function MeetingNotes({ note, focus }: { note: NoteView; focus?: boolean }) {
   const source = !useMemo(() => inspectMarkdown(note.content), [note.content]).supported;
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!focus) return;
-    // The editor mounts its text box a frame later.
-    const frame = requestAnimationFrame(() => box.current?.querySelector<HTMLElement>("[data-note-editor], textarea")?.focus());
-    return () => cancelAnimationFrame(frame);
+    const root = box.current;
+    if (!focus || !root) return;
+    // The rich editor mounts its text box after the first render, so it is focused when it is there; unless something
+    // else (the title, say) has the focus by then.
+    const place = () => {
+      const target = root.querySelector<HTMLElement>("[data-note-editor], textarea");
+      if (!target) return false;
+      if (!document.activeElement || document.activeElement === document.body) target.focus();
+      return true;
+    };
+    if (place()) return;
+    const watch = new MutationObserver(() => { if (place()) watch.disconnect(); });
+    watch.observe(root, { childList: true, subtree: true });
+    return () => watch.disconnect();
   }, [focus]);
   return <div ref={box}>
     {(state.status === "error" || state.status === "conflict") && <p role="alert" className="mb-2 text-xs text-destructive">{state.error ?? "These notes changed elsewhere. Choose which version to keep."}</p>}

@@ -798,7 +798,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     if (duties || !meetings || !meetingPrompt || !listenKeys || quitting) return;
     duties = appDuties({
       call: callMeeting, meetings, notice: meetingPrompt, start: listenNow, listenKeys, onError: reportPetError,
-      saveListenHotkey: (hotkey) => saveState({ listenHotkey: hotkey }),
+      // The tray shows the shortcut beside Take meeting notes.
+      saveListenHotkey: (hotkey) => { saveState({ listenHotkey: hotkey }); refreshMenu(); },
       // His page checks in itself while it is up, and says when the owner is talking to him.
       pageUp: () => Boolean(petPage()),
       presence: () => presenceNow(),
@@ -1049,7 +1050,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     ipcMain.handle("pet:set-listen-hotkey", (event, accelerator) => {
       if (!ownPage(event) || typeof accelerator !== "string") return { hotkey: null, error: "invalid" };
       const result = listenKeys.change(accelerator);
-      if (result.hotkey) saveState({ listenHotkey: result.hotkey });
+      if (result.hotkey) { saveState({ listenHotkey: result.hotkey }); refreshMenu(); }
       return { hotkey: listenKeys.current(), error: result.error ?? null };
     });
     ipcMain.on("pet:last-heard", (event, text) => { if (ownPage(event) && typeof text === "string") lastHeard = text.slice(0, 50_000); });

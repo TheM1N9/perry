@@ -994,7 +994,8 @@ function Pet() {
   useGoesBy(shownKey, shown?.ms ?? 0, pointerOn !== shownKey, dropReply);
 
   // Off duty, as in the show: with nothing going on he naps, hat off; anything at all and the fedora goes back on.
-  const onDuty = Boolean(bubble) || open || urgent || Boolean(petChat?.isRunning) || voice.state !== "idle" || cheer !== cheerSeen.current;
+  // A meeting question (glance) wakes him too, so he can be seen to look up at it.
+  const onDuty = Boolean(bubble) || open || urgent || glance || Boolean(petChat?.isRunning) || voice.state !== "idle" || cheer !== cheerSeen.current;
   if (onDuty) {
     // The time now, not the page's last (up to IDLE_TICK_MS old): his nap is counted from the end of what kept him up.
     lastBusy.current = Date.now();

@@ -781,7 +781,7 @@ export function createDesktop(host) {
   };
 
   /** What the menu says, to rebuild it only when that changes: rebuilding closes an open one. */
-  const describe = (items) => items.map((item) => [item.label, item.type, item.checked, item.enabled, item.submenu ? describe(item.submenu) : 0]);
+  const describe = (items) => items.map((item) => [item.label, item.type, item.checked, item.enabled, item.accelerator, item.submenu ? describe(item.submenu) : 0]);
 
   function refreshMenu() {
     if (!enabled || hasTray === null) return;
