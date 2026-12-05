@@ -127,8 +127,9 @@ approval or question in a chat opens that chat (`/chat/<id>?approval=<id>` or
 task's question and a change to Brain open the Board with its sheet; an
 approval without a chat and Approve or Deny pressed on the notification open
 the Board (`/board?approval=<id>`, `?question=<id>`); a to-do's reminder opens
-the To-dos tab with that to-do lit for a moment (`/todos?todo=<id>`); a reply
-opens `/chat/<id>`, the Chats tab's screen. `perry://approval/<id>` opens the
+the To-dos tab with that to-do lit for a moment (`/todos?todo=<id>`); "Meeting
+notes ready" opens that meeting's notes over the Library tab
+(`/meeting/<id>`); a reply opens `/chat/<id>`, the Chats tab's screen. `perry://approval/<id>` opens the
 approval's chat, or the Board on that approval when it has none, and an older
 `/needs-you` link goes to the Board with what it named, or to the To-dos tab
 for a to-do.
@@ -153,6 +154,46 @@ then turns off `enableRemoteNotifications` for `expo-notifications`). The app
 asks for no notification permission, says in Settings that notifications are off
 and why, and everything else works, the Board included. Android builds ignore it.
 
+## The Library
+
+The Library tab has Perry's Library and Meetings, switched by a segmented
+control at the top (SwiftUI's on an iPhone, T3's on Android).
+
+Files is a grid of every file you gave Perry and every file it made: a
+picture shows itself, anything else its kind and the end of its name, each
+with its name and date. All, Made by Perry and From you filter it, the search
+finds files by name, and it is grouped by how recent each file is (Today,
+Past week, Past month, Past year, Earlier), in the words of the desktop's
+filter. A file opens its page (`/file/<id>`): a picture full width (pinch to
+zoom on an iPhone), any other file opened in the phone's own viewer (Quick
+Look on an iPhone, the app that opens it on Android), its size, when it came,
+who made it, and the chat it came from, which opens. Share downloads it and
+opens the share sheet; Delete asks first, in the desktop's words.
+
+A file's bytes come from Perry's `/api/media/library/<id>` with this phone's
+key in a bearer header, never in the address, as a chat's photos do. Pictures
+in the grid load straight from there; a file is downloaded only to open or
+share it, into the app's cache (`perry-library/<id>/`), where the newest 30,
+within 150 MB, are kept for a second look offline. A download stops when its
+page closes first. Unpairing empties that cache, and a file deleted here
+leaves it.
+
+Meetings lists the calls the desktop pet took notes of, newest first, by day,
+with their time and length, and says when one is still being recorded or
+written up. A meeting opens its page (`/meeting/<id>`): the summary, the
+action items with who (Add to to-dos puts one on your list, as on the
+desktop), your own notes, and Transcript, which opens what was said
+(`/meeting/<id>/transcript`). The header's menu renames it (the title is
+edited in place) and deletes it, asked first. "Ask about this meeting…" at
+the bottom asks Perry in a new chat, as the desktop's Ask Perry does, and
+opens that chat for the answer. Recording, note templates and meeting
+settings stay with the desktop pet.
+
+Both views paint from the copy kept on the phone (what the lists say about
+each file and meeting, never a file's bytes), with a thin line while they
+update, and offline show that copy, read only. A file not downloaded yet says
+it needs Perry.
+
 ## Dashboard and Settings
 
 The Dashboard tab is Perry's dashboard in a web view, signed in as this phone:
@@ -161,8 +202,7 @@ device session cookie, as `perry open`'s link does. It runs with the phone's
 scope, so what a phone may not do says "Not available on this device". Links to
 other sites open in the system browser, downloads and stored files go to the
 share sheet (`src/dashboard/page.ts`), iPhone has pull to refresh, and
-Android's back button goes back in the page first. A "meeting notes ready"
-notification (`/dashboard?meeting=<id>`) opens that meeting's page.
+Android's back button goes back in the page first.
 
 Unpairing from Settings also ends the dashboard's sign-in on the phone when
 Perry can be reached. When it can't, the sign-in's cookie stays in the app's
@@ -187,7 +227,7 @@ pnpm --dir mobile export    # bundles for iOS and Android
 
 | Path | What is there |
 |---|---|
-| `src/app/` | The screens (Expo Router): pairing, then, behind the pairing (`(paired)/`), the tabs (Chats, Board, To-dos, Dashboard, Settings), and over them a chat, a work item (`work/[id].tsx`), the Board's sheet (`ask/[id].tsx`) and a to-do's sheet (`todo/[id].tsx`); `needs-you.tsx` sends older links to the Board or the To-dos tab |
+| `src/app/` | The screens (Expo Router): pairing, then, behind the pairing (`(paired)/`), the tabs (Chats, Board, To-dos, Library, Dashboard, Settings), and over them a chat, a work item (`work/[id].tsx`), the Board's sheet (`ask/[id].tsx`), a to-do's sheet (`todo/[id].tsx`), a Library file (`file/[id].tsx`) and a meeting with its transcript (`meeting/[id]/`); `needs-you.tsx` sends older links to the Board or the To-dos tab |
 | `src/t3/` | T3 Code's mobile components, ported with its file layout; `src/t3/lib/gt.tsx` and the appearance and layout stand-ins replace T3-only modules |
 | `src/perry/` | `usePerry()`, pairing, finding the server's address, the connection, where the key is kept |
 | `src/dashboard/` | The dashboard's web view, its links and downloads |
@@ -196,6 +236,7 @@ pnpm --dir mobile export    # bundles for iOS and Android
 | `src/board/` | The Board's parts: lanes from Perry's Board (`lanes.ts`), rows, the kept copy, the badge's count, Pause, the shared one-second tick, motion, and the action sheet (`ask.tsx`, drawn in the page on the web) |
 | `src/needs-you/` | The answering the Board and a chat's docked cards share (`decide.ts`, `useQuestionAnswers`, `useTaskAnswer`) |
 | `src/todos/` | The To-dos tab's parts: sections and the badge's count (`list.ts`), the calls with their Undo (`actions.ts`, `undo.tsx`), quick add, rows and their swipe, the kept copy, and the sheet's date and time picker (`when-field.tsx`, `.ios.tsx`, `.android.tsx`) |
+| `src/library/` | The Library tab's parts: filters, recency groups and meeting words (`list.ts`), tiles and rows, the kept lists, the downloads with their cap and share (`files.ts`, `files.web.ts` in a browser), and the meeting's header menu |
 | `src/push/` | Registering for push, taps and notification buttons |
 | `src/ui/` | The shared building blocks, the thin progress line and the steady status (`progress-line.tsx`, `steady.ts`) |
 | `src/theme.ts` | Colours, fonts, radius and spacing from the dashboard |
@@ -204,8 +245,10 @@ pnpm --dir mobile export    # bundles for iOS and Android
 `src/perry/store.web.ts` keeps the key in `localStorage`, and
 `src/push/device.web.ts` stands in for the phone's notifications, so the app can
 be checked in a browser. The web target is not shipped. In a browser, photos in
-messages do not load: React Native Web's `Image` sends no `Authorization`
-header, which Perry's `/api/media` needs. iOS and Android send it.
+messages and the Library's thumbnails do not load: React Native Web's `Image`
+sends no `Authorization` header, which Perry's `/api/media` needs. iOS and
+Android send it. A Library file's page fetches its picture with the header
+instead, and Share downloads the file (`src/library/files.web.ts`).
 
 In a development or store build (not Expo Go), `app.json` allows plain HTTP on
 the local network: `NSAllowsLocalNetworking` on iOS, cleartext traffic on

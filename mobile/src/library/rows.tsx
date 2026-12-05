@@ -11,7 +11,7 @@ import type { MeetingSummary } from "@/convex/meetings";
 import { SymbolView, type AppSymbolName } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { cn } from "~/t3/lib/cn";
-import { imageSource, keptFile, type Server } from "./files";
+import { imageSource, type Server } from "./files";
 import { extension, fileDate, lengthOf, MEETING_STATUS, timeOf } from "./list";
 
 /** A group's name and how many are in it. */
@@ -31,11 +31,11 @@ export function Thumb({ item, server, large = false }: { item: Pick<LibraryItem,
   const [failed, setFailed] = useState(false);
   const picture = item.kind === "image" && item.contentType !== "image/svg+xml" && !failed;
   if (picture) {
-    const kept = keptFile(item.id);
     return (
-      // Decoded at the tile's size: Android scales it down as it loads; iOS draws it at the view's size.
+      // Decoded at the tile's size: Android scales it down as it loads; iOS draws it at the view's size. One that
+      // can't load (offline, or in a browser) shows its kind instead.
       <Image accessibilityIgnoresInvertColors resizeMode="cover" resizeMethod="resize" onError={() => setFailed(true)}
-        source={kept ? { uri: kept } : imageSource(server, item.id)} style={{ width: "100%", height: "100%" }} />
+        source={imageSource(server, item.id)} style={{ width: "100%", height: "100%" }} />
     );
   }
   const ext = extension(item.name);
