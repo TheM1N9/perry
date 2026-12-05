@@ -365,7 +365,7 @@ async function inspectRunRoute(browser: Awaited<ReturnType<typeof p.openBrowser>
 }
 
 type Route = { engine: string; model?: string; effort?: string; tier: string; by: string; why: string; movedFrom?: { engine: string; model?: string; why: string }; retried?: boolean };
-type Job = { id: string; name: string; builtin?: string; chatId?: string; lastResult?: string; lastError?: string; route?: Route; waiting?: { until: number; why: string }; stay?: boolean; model?: string; engine: string; pick?: Record<string, string> };
+type Job = { id: string; name: string; builtin?: string; chatId?: string; lastResult?: string; lastError?: string; route?: Route; waiting?: { until: number; why: string }; noEngine?: string; stay?: boolean; model?: string; engine: string; pick?: Record<string, string> };
 const jobs = () => call<Job[]>("jobs:list");
 const jobNamed = async (name: string) => (await jobs()).find((job) => job.name === name)!;
 const runsIn = (chat?: string) => rows("runs").filter((run) => run.conversationId === chat).sort((a, b) => a.startedAt - b.startedAt);
@@ -413,11 +413,13 @@ try {
   if (process.argv.includes("--readiness-only")) {
     const heartbeat = (await jobs()).find(job => job.builtin === "heartbeat")!;
     const before = rows("codexTurns").length;
+    // The heartbeat is Perry's own upkeep: with no engine that can read without native tools, it waits for one
+    // and says so on the Board, rather than failing (jobs.noEngine).
     const refused = await fetch(`${BASE}/api/backend/admin`, { method: "POST", headers: { "content-type": "application/json", "x-perry-key": KEY }, body: JSON.stringify({ path: "jobs:run", args: { id: heartbeat.id } }) });
     const reply = await refused.json() as { error?: string };
     const saved = (await jobs()).find(job => job.id === heartbeat.id)!;
-    check("readinessRefusalIsActionable400", refused.status === 400 && /Sign in to Codex or Claude Code/.test(reply.error ?? ""));
-    check("readinessRefusalIsDurable", /Sign in to Codex or Claude Code/.test(saved.lastError ?? "") && !saved.waiting);
+    check("readinessWaitsWithoutFailing", refused.status === 200 && !reply.error && !saved.lastError);
+    check("readinessReasonIsDurable", /Sign in to Codex or Claude Code/.test(saved.noEngine ?? "") && !saved.waiting);
     check("readinessRefusalNeverStartsUnsafeTurn", rows("codexTurns").length === before && !rows("conversations").some(chat => chat.jobId === heartbeat.id && chat.pendingTurns > 0));
     notes.readiness = { status: refused.status, reply, saved, newTurns: rows("codexTurns").length - before };
     notes.readinessThread = await call("board:thread", { key: KEY, id: `job:${heartbeat.id}` });
@@ -458,9 +460,8 @@ try {
       check("removedModelRecoveryVisible", true);
       const failedShot = await send("Page.captureScreenshot", { format: "png" }) as { data: string };
       writeFileSync(join(outDir, "model-refused.png"), Buffer.from(failedShot.data, "base64"));
-      await evaluate(`document.querySelector('button[aria-label="Reply options"]').click(); true`);
-      await until(() => evaluate(`Boolean(document.querySelector('button[aria-label="Model"]'))`), "model chooser");
-      await evaluate(`document.querySelector('button[aria-label="Model"]').click(); true`);
+      await evaluate(`document.querySelector('button[aria-label^="Reply options"]').click(); true`);
+      await until(() => evaluate(`Boolean(document.querySelector('[data-model-menu]'))`), "model chooser");
       await until(() => evaluate(`[...document.querySelectorAll('[role="option"]')].some(item => item.innerText.includes('grok-fake-fast'))`), "valid model choice");
       await evaluate(`[...document.querySelectorAll('[role="option"]')].find(item => item.innerText.includes('grok-fake-fast')).click(); true`);
       await until(async () => (await getChat(chat)).model === "grok-fake-fast", "saved valid owner model");
@@ -599,10 +600,10 @@ try {
   const { evaluate, send } = browser;
   await send("Page.navigate", { url: `${BASE}/chat/${pinnedChat}` });
   await send("Page.bringToFront", {});
-  await until(() => evaluate(`Boolean(document.querySelector('button[aria-label="Reply options"]'))`), "the owner command composer", 30);
+  await until(() => evaluate(`Boolean(document.querySelector('button[aria-label^="Reply options"]'))`), "the owner command composer", 30);
   // Let the real UI resolve its reported model/effort catalog before validating a command.
-  await evaluate(`document.querySelector('button[aria-label="Reply options"]').click(); true`);
-  await until(() => evaluate(`!!document.querySelector('button[aria-label="Model"]:not(:disabled)') && document.querySelector('button[aria-label="Model"]').innerText.includes('grok-fake-heavy')`), "the selected model catalog", 30);
+  await evaluate(`document.querySelector('button[aria-label^="Reply options"]').click(); true`);
+  await until(() => evaluate(`document.querySelector('[data-model-menu] [role="option"][aria-selected="true"]')?.innerText.includes('grok-fake-heavy')`), "the selected model catalog", 30);
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" });
   const beforeInvalidEffort = log().filter(item => item.prompt).length;

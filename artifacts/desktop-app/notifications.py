@@ -1,7 +1,8 @@
 """A stand-in desktop notification daemon for run.ts, on a private D-Bus.
 
 Prints one JSON line per notification shown or taken down. A line "click <id>"
-on stdin clicks one, as a desktop does (ActionInvoked "default").
+on stdin clicks one, as a desktop does (ActionInvoked "default"); "action <id> <key>"
+presses one of its buttons.
 """
 
 import json
@@ -62,6 +63,10 @@ def on_input(channel, condition, connection):
     if len(words) == 2 and words[0] == "click":
         connection.emit_signal(None, PATH, NAME, "ActionInvoked", GLib.Variant("(us)", (int(words[1]), "default")))
         say(event="clicked", id=int(words[1]))
+    elif len(words) == 3 and words[0] == "action":
+        # One of the notification's own buttons (its key, as Notify listed it), as a desktop does.
+        connection.emit_signal(None, PATH, NAME, "ActionInvoked", GLib.Variant("(us)", (int(words[1]), words[2])))
+        say(event="action", id=int(words[1]), key=words[2])
     return True
 
 

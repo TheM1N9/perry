@@ -3,9 +3,11 @@
 import { readFile } from "node:fs/promises";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { action, internalAction, internalMutation, internalQuery } from "./_generated/server";
+import { action, internalAction, internalMutation, internalQuery, type ActionCtx } from "./_generated/server";
 import { transcribeWhatsAppVoice } from "../server/whatsapp-voice";
+import { downloadModel, modelState, transcribePiece, type DictationModel, type DictationOptions } from "../server/dictation";
 import { assertDashboardKey } from "./lib/auth";
+import { ArgumentError } from "../server/validate";
 
 /**
  * A voice note from WhatsApp, the web app or an app, transcribed on this computer
@@ -104,5 +106,51 @@ export const transcribe = action({
     const text = answer.text.trim().slice(0, 4000);
     await ctx.runMutation(internal.speech.save, { id: args.id, seq: args.seq, source: args.source, startMs: args.startMs, endMs: args.endMs, text });
     return { text };
+  },
+});
+
+/**
+ * Riff's dictation (components/notes/live-speech.ts): the speech model the
+ * Transcription settings name, run on this computer whatever those settings send
+ * meetings to, in the language they name.
+ */
+async function dictationOptions(ctx: ActionCtx): Promise<DictationOptions & { label: string }> {
+  const settings = (await ctx.runQuery(internal.installation.get, {}))?.meetingSpeech;
+  const size = settings?.model ?? "small";
+  return { model: process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${size}`, language: settings?.language ?? "en", label: size === "small" ? "about 240 MB" : "about 1 GB" };
+}
+
+/** Whether dictation can start: the model is here, downloading, or missing. `warm` loads it ahead of the first words. */
+export const dictationModel = action({
+  args: { key: v.string(), warm: v.optional(v.boolean()) },
+  handler: async (ctx, args): Promise<DictationModel & { size: string }> => {
+    assertDashboardKey(args.key);
+    const options = await dictationOptions(ctx);
+    return { ...modelState(options, args.warm === true), size: options.label };
+  },
+});
+
+/** The owner asked for the speech model: fetched once from Hugging Face, then it runs offline. */
+export const downloadDictationModel = action({
+  args: { key: v.string() },
+  handler: async (ctx, args): Promise<DictationModel & { size: string }> => {
+    assertDashboardKey(args.key);
+    const options = await dictationOptions(ctx);
+    return { ...downloadModel(options), size: options.label };
+  },
+});
+
+/** One piece of what the owner said: 16 kHz mono PCM16 of at most 30 seconds, base64. */
+export const dictate = action({
+  args: { key: v.string(), audio: v.string() },
+  handler: async (ctx, args): Promise<{ text: string } | { missing: true }> => {
+    assertDashboardKey(args.key);
+    // ArgumentError, so the dashboard shows these words rather than a generic failure.
+    if (args.audio.length > 1_300_000) throw new ArgumentError("That piece of speech is too long. Pause now and then while you talk.");
+    const pcm = Buffer.from(args.audio, "base64");
+    if (pcm.length < 3_200 || pcm.length % 2) throw new ArgumentError("That piece of speech couldn't be read.");
+    const options = await dictationOptions(ctx);
+    const text = await transcribePiece(pcm, options).catch((error: unknown) => { throw new ArgumentError(error instanceof Error ? error.message : String(error)); });
+    return text === null ? { missing: true } : { text: text.slice(0, 4_000) };
   },
 });

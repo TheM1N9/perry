@@ -34,6 +34,74 @@ export type SettingsSection = (typeof SETTINGS_GROUPS)[number]["sections"][numbe
 export const SETTINGS_SECTIONS: ReadonlyArray<{ slug: SettingsSection; label: string; group: string }> =
   SETTINGS_GROUPS.flatMap((group) => group.sections.map((section) => ({ ...section, group: group.label })));
 
+/**
+ * The sections the nav folds under Advanced (Hick's law: the everyday ones first). Search, the palette and a
+ * link still reach them, and the fold opens by itself on one of them.
+ */
+export const ADVANCED_SECTIONS: ReadonlySet<SettingsSection> = new Set(["security", "internet", "activity"]);
+
+/**
+ * What each section holds, by the title its block shows (a section's, or one setting's name), with the words someone might look for it by, for
+ * Settings' search and the ⌘K palette. `find` is that title: /settings/<section>?find=<title> scrolls to it.
+ */
+export const SETTINGS_ITEMS: ReadonlyArray<{ section: SettingsSection; find: string; words: string }> = [
+  { section: "general", find: "Assistant", words: "name persona personality voice who perry is" },
+  { section: "general", find: "Theme", words: "appearance theme dark light mode colours font text size" },
+  { section: "general", find: "Share usage diagnostics", words: "privacy analytics usage data tracking" },
+  { section: "general", find: "Archive unused memories", words: "memory archive forget old memories brain" },
+  { section: "general", find: "Updates", words: "update version upgrade reload" },
+  { section: "engines", find: "Default engine", words: "model claude codex grok gemini antigravity default" },
+  { section: "engines", find: "Engines", words: "sign in log in subscription chatgpt claude codex grok gemini install update" },
+  { section: "usage", find: "Your plans", words: "limits usage plan quota spend" },
+  { section: "computers", find: "Sync", words: "sync computers copy" },
+  { section: "computers", find: "Connected computers", words: "runner machine connect revoke" },
+  { section: "devices", find: "Paired devices", words: "pair phone qr code desktop app iphone android remove" },
+  { section: "access", find: "Access for new chats", words: "permissions full access ask approve" },
+  { section: "access", find: "Always allowed", words: "rules approvals always allow telegram" },
+  { section: "access", find: "Recent requests", words: "approvals history answered declined" },
+  { section: "chats", find: "Settled chats", words: "settle auto-settle archive done tidy delete old chats retention keep clean up" },
+  { section: "notifications", find: "Quiet hours", words: "notifications proactive reminders messages do not disturb" },
+  { section: "notifications", find: "Daily limit", words: "notifications proactive messages how many per day" },
+  { section: "notifications", find: "Deliver to", words: "delivery app telegram whatsapp phone push where messages go" },
+  { section: "telegram", find: "Bot", words: "telegram bot token pair" },
+  { section: "whatsapp", find: "WhatsApp", words: "whatsapp link qr number" },
+  { section: "people", find: "Contacts", words: "people guests block allow share" },
+  { section: "desktop-pet", find: "Desktop pet", words: "pet platypus theme on off" },
+  { section: "desktop-pet", find: "Keyboard shortcuts", words: "shortcuts hotkeys keys talk dictate search new chat" },
+  { section: "logins", find: "Saved logins", words: "passwords secrets api keys logins credentials" },
+  { section: "security", find: "Dashboard key", words: "key password unlock" },
+  { section: "security", find: "Rotate key", words: "rotate change key sign out everywhere" },
+  { section: "security", find: "This browser", words: "browser session sign out lock" },
+  { section: "internet", find: "Sources", words: "internet web search browse proxy" },
+  { section: "activity", find: "Activity log", words: "log history audit events" },
+];
+
+/** Sections and blocks matching `query`, best first: a title starting with it, then one holding it, then its words. */
+export function searchSettings(query: string): Array<{ section: SettingsSection; label: string; find?: string; group: string }> {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return [];
+  const terms = needle.split(/\s+/);
+  const scored: Array<{ score: number; hit: { section: SettingsSection; label: string; find?: string; group: string } }> = [];
+  for (const section of SETTINGS_SECTIONS) {
+    const label = section.label.toLocaleLowerCase();
+    if (label.startsWith(needle)) scored.push({ score: 0, hit: { section: section.slug, label: section.label, group: section.group } });
+    else if (label.includes(needle)) scored.push({ score: 1, hit: { section: section.slug, label: section.label, group: section.group } });
+  }
+  for (const item of SETTINGS_ITEMS) {
+    const sectionLabel = SETTINGS_SECTIONS.find((section) => section.slug === item.section)!.label;
+    const title = item.find.toLocaleLowerCase();
+    const text = `${title} ${item.words}`;
+    const score = title.startsWith(needle) ? 0.5 : title.includes(needle) ? 1.5 : terms.every((term) => text.includes(term)) ? 2 : -1;
+    if (score < 0 || (item.find === sectionLabel && scored.some((entry) => entry.hit.section === item.section && !entry.hit.find))) continue;
+    scored.push({ score, hit: { section: item.section, label: item.find, find: item.find, group: sectionLabel } });
+  }
+  return scored.sort((a, b) => a.score - b.score).map((entry) => entry.hit);
+}
+
+/** Where a hit opens: its section, scrolled to its block. */
+export const settingsHref = (hit: { section: SettingsSection; find?: string }) =>
+  `/settings/${hit.section}${hit.find ? `?find=${encodeURIComponent(hit.find)}` : ""}`;
+
 export const isSettingsSection = (value: string): value is SettingsSection => SETTINGS_SECTIONS.some((section) => section.slug === value);
 
 /** Where each service key is entered now: beside the thing it unlocks. */

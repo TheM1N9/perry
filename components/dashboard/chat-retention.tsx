@@ -1,7 +1,7 @@
 "use client";
 
-import { MessagesSquareIcon, MinusIcon, PlusIcon } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { MinusIcon, PlusIcon } from "lucide-react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { DELETE_RANGE, SETTLE_RANGE } from "@/lib/settled";
-import { Section } from "./common";
+import { Section, SettingRow, SettingRows } from "./common";
 
 
 type Retention = { autoSettleDays: number | null; deleteSettledDays: number | null; lastCleanup: { at: number; chats: number; bytes: number } | null };
@@ -38,34 +38,28 @@ export function ChatRetention() {
   const loading = retention === undefined;
   const cleanup = retention?.lastCleanup;
   return (
-    <Section title="Settled chats" icon={<MessagesSquareIcon />} description="Settle a chat when you're done with it; it folds under Settled, and any new message brings it back."
-      tip="Settle from a chat's menu, its header, or with the keyboard shortcut. Perry and its agents can settle chats too.">
-      <div className="grid gap-5" data-chat-retention>
+    <Section title="Settled chats" tip="A settled chat folds under Settled; a new message brings it back. Settle one from its menu or header.">
+      <SettingRows data-chat-retention>
         <Setting label="Settle idle chats" detail="days without a new message" range={SETTLE_RANGE} fallback={SETTLE_RANGE.start} loading={loading}
           value={retention?.autoSettleDays ?? null} onChange={(autoSettleDays) => change({ autoSettleDays })} name="settle" />
         <Setting label="Delete settled chats" detail="days after settling" range={DELETE_RANGE} fallback={DELETE_RANGE.start} loading={loading}
-          value={retention?.deleteSettledDays ?? null} onChange={(deleteSettledDays) => change({ deleteSettledDays })} name="delete" />
-        {retention?.deleteSettledDays ? (
-          <p className="text-sm text-pretty text-muted-foreground" data-delete-notice>
-            A deleted chat, its messages and the files only it had can&apos;t be brought back. Pinned chats, chats with a reply,
-            approval or question still open, and the chats of schedules, tasks and agents are never deleted. Your own files elsewhere
-            on this computer stay where they are.
-          </p>
-        ) : null}
-        {cleanup ? (
-          <p className="text-sm text-muted-foreground tabular-nums" role="status" data-last-cleanup>
-            Last clean-up, {new Date(cleanup.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}: deleted {cleanup.chats} settled {cleanup.chats === 1 ? "chat" : "chats"} and freed {megabytes(cleanup.bytes)}.
-          </p>
-        ) : null}
-      </div>
+          value={retention?.deleteSettledDays ?? null} onChange={(deleteSettledDays) => change({ deleteSettledDays })} name="delete"
+          tip="Pinned chats, chats waiting on you, and schedule, task and agent chats are never deleted. Your files elsewhere stay."
+          warning={retention?.deleteSettledDays ? <span data-delete-notice>Deleted chats and the files only they had can&apos;t be brought back.</span> : undefined} />
+      </SettingRows>
+      {cleanup ? (
+        <p className="mt-3 text-xs text-muted-foreground tabular-nums" role="status" data-last-cleanup>
+          {new Date(cleanup.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}: deleted {cleanup.chats} settled {cleanup.chats === 1 ? "chat" : "chats"} and freed {megabytes(cleanup.bytes)}.
+        </p>
+      ) : null}
     </Section>
   );
 }
 
 /** A switch, and while it is on, its number of days: typed (saved on leaving the field or Enter) or stepped. */
-function Setting({ label, detail, range, fallback, value, loading, onChange, name }: {
+function Setting({ label, detail, range, fallback, value, loading, onChange, name, tip, warning }: {
   label: string; detail: string; range: { min: number; max: number }; fallback: number; value: number | null; loading: boolean;
-  onChange: (days: number | null) => void; name: string;
+  onChange: (days: number | null) => void; name: string; tip?: string; warning?: ReactNode;
 }) {
   const id = useId();
   const [typed, setTyped] = useState(value === null ? "" : String(value));
@@ -78,14 +72,10 @@ function Setting({ label, detail, range, fallback, value, loading, onChange, nam
     if (clamped !== value) onChange(clamped);
   };
   return (
-    <div className="grid gap-2" data-retention={name}>
-      <label className="flex min-h-11 items-center justify-between gap-3 text-sm font-medium" htmlFor={`${id}-on`}>
-        {label}
-        <Switch id={`${id}-on`} checked={value !== null} disabled={loading} aria-label={label}
-          onCheckedChange={(on) => onChange(on ? fallback : null)} />
-      </label>
+    <SettingRow label={label} htmlFor={`${id}-on`} tip={tip} description={warning} data-retention={name}
+      control={<Switch id={`${id}-on`} aria-describedby={warning ? `${id}-on-description` : undefined} checked={value !== null} disabled={loading} aria-label={label} onCheckedChange={(on) => onChange(on ? fallback : null)} />}>
       {value !== null && (
-        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <span>After</span>
           <div className="flex items-center gap-1">
             <Button variant="outline" size="icon-sm" aria-label={`One day fewer`} disabled={value <= range.min} onClick={() => commit(value - 1)}><MinusIcon /></Button>
@@ -99,6 +89,6 @@ function Setting({ label, detail, range, fallback, value, loading, onChange, nam
           {!valid && <span className="w-full text-destructive" role="alert">Pick {range.min} to {range.max} days.</span>}
         </div>
       )}
-    </div>
+    </SettingRow>
   );
 }
