@@ -149,7 +149,11 @@ function isReplyCopy(step: string | undefined, reply: string) {
 
 /** A run's timeline as the chat shows it: steps grouped, updates as text, the step going on live. Also a Board thread's turns (screens/board.tsx). */
 /** `agent`: one sub-agent's steps of these runs (a Board sub-agent's pane); without it, the turn's own. */
-export function RunSteps({ runIds, live = false, held = false, unresponsive = false, omitText, agent, from, before }: { runIds: Id<"runs">[]; live?: boolean; held?: boolean; unresponsive?: boolean; omitText?: string; agent?: string; from?: number; before?: number }) {
+export function RunSteps({ runIds, live = false, held = false, unresponsive = false, omitText, streamsReply = false, agent, from, before }: {
+  runIds: Id<"runs">[]; live?: boolean; held?: boolean; unresponsive?: boolean; omitText?: string;
+  /** The reply's own words stream below these steps (the chat), so a commentary that is that reply is not shown twice. */
+  streamsReply?: boolean; agent?: string; from?: number; before?: number;
+}) {
   const { dashboardKey } = useSession();
   const container = useRef<HTMLDivElement>(null);
   const visible = useInView(container, { margin: "600px 0px" });
@@ -163,11 +167,12 @@ export function RunSteps({ runIds, live = false, held = false, unresponsive = fa
     : <Skeleton className="my-2 h-4 w-2/3" role="status" aria-label="Loading activity" />}</div>;
   const groups: Array<{ id: string; text: string } | { id: string; steps: WorkStep[] } | { id: string; plan: WorkStep }> = [];
   const latestPlan = [...steps].reverse().find((step) => step.kind === "plan")?.id;
-  // Live with no words streamed yet, a trailing commentary is the reply arriving ahead of its own stream: it shows
-  // as the reply a moment later, not as a step first. Followed by another step, it is real commentary and shows.
+  // In the chat, live with no words streamed yet, a trailing commentary is the reply arriving ahead of its own stream:
+  // it shows as the reply a moment later, not as a step first. Followed by another step, it is real commentary and
+  // shows. Where no reply streams (the Board), every commentary shows.
   const last = steps.at(-1);
   const omitted = omitText?.trim() ? [...steps].reverse().find((step) => step.kind === "commentary" && isReplyCopy(step.text, omitText))?.id
-    : live && last?.kind === "commentary" ? last.id : undefined;
+    : live && streamsReply && last?.kind === "commentary" ? last.id : undefined;
   let previous: { id: string; steps: WorkStep[] } | undefined;
   for (const step of steps) {
     if ((from !== undefined && step.startedAt < from) || (before !== undefined && step.startedAt >= before)) continue;
@@ -222,7 +227,7 @@ export function LiveWork({ work, state, omitText, from, since, children }: { wor
     <p className="nums border-b border-border/60 px-1 pb-2 pt-1 text-sm leading-relaxed text-muted-foreground">
       {state === "unresponsive" ? "Computer unresponsive" : state === "waiting" ? "Waiting for your approval" : <>Working for <Ticking since={Math.max(work.startedAt, since ?? 0)} /></>}
     </p>
-    <RunSteps runIds={work.runIds} live held={state === "waiting"} unresponsive={state === "unresponsive"} omitText={omitText} from={from} />
+    <RunSteps runIds={work.runIds} live held={state === "waiting"} unresponsive={state === "unresponsive"} omitText={omitText} streamsReply from={from} />
     {children}
   </div>;
 }

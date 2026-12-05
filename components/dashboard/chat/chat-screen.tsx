@@ -807,9 +807,10 @@ export function ChatScreen() {
         setError("Sending cancelled. Check the chat before sending again.");
         return false;
       }
-      // Lost on the way, refused for load, or Perry's own fault: sending again may work. Anything else Perry said no to.
+      // Lost on the way, timed out, refused for load or Perry unreachable behind it: sending again may work. Anything
+      // else Perry said no to, a plain 500 included (how the server reports a refusal, such as a reused send id).
       const retryable = !submission.controller.signal.aborted
-        && (!(cause instanceof BackendError) || cause instanceof WriteOutcomeUnknownError || cause.status === 408 || cause.status === 429 || cause.status >= 500);
+        && (!(cause instanceof BackendError) || cause instanceof WriteOutcomeUnknownError || [408, 429, 502, 503, 504].includes(cause.status));
       const error = submission.controller.signal.aborted ? "Sending cancelled." : cause instanceof WriteOutcomeUnknownError ? "Perry couldn't confirm it arrived." : errorText(cause);
       Object.assign(job, { error, retryable });
       void saveOutboxJob(job);
