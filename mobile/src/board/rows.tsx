@@ -4,7 +4,7 @@
  * cards (components/dashboard/screens/board.tsx, board-needs.tsx): the question in a sentence, a failure's reason,
  * else where it stands.
  */
-import { router } from "expo-router";
+import { router, useIsFocused } from "expo-router";
 import { memo, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import Animated from "react-native-reanimated";
@@ -14,29 +14,27 @@ import type { Id } from "@/convex/_generated/dataModel";
 import type { PendingApproval } from "@/convex/approvals";
 import { ENGINE_LABELS } from "@/convex/lib/engines";
 import { errorText } from "@/lib/format";
-import { dueLabel } from "@/lib/when";
-import { decide } from "~/needs-you/decide";
+import { decide, type Outcome } from "~/needs-you/decide";
 import { KIND } from "~/needs-you/approvals";
 import { usePerry } from "~/perry/provider";
-import { usePush } from "~/push/push";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
-import { Button } from "~/t3/components/ui/Button";
 import { cn } from "~/t3/lib/cn";
+import { Action } from "./button";
 import type { Missed, Need, Work } from "./lanes";
-import { haptic, ROW_EXIT, ROW_LAYOUT, useSteady } from "./motion";
-import { duration, Elapsed } from "./tick";
+import { FADE_IN, haptic, ROW_EXIT, ROW_LAYOUT, useSteady } from "./motion";
+import { atWords, duration, took, useMinute, useSecond } from "./tick";
 
-/** A lane: its name and count, then its rows on one grouped surface. */
+/** A lane: its name and count, then its rows on one grouped surface. It fades in and out, and moves with the others. */
 export function Lane({ id, title, count, children }: { id: string; title: string; count: number; children: ReactNode }) {
   return (
-    <View testID={`lane-${id}`} className="gap-2">
+    <Animated.View testID={`lane-${id}`} entering={FADE_IN} exiting={ROW_EXIT} layout={ROW_LAYOUT} className="gap-2">
       <View accessible accessibilityRole="header" accessibilityLabel={`${title}, ${count}`} className="flex-row items-center gap-2 px-2">
         <Text textRole="footnote" className="font-t3-medium text-foreground-muted">{title}</Text>
         <Text textRole="footnote" className="tabular-nums text-foreground-muted">{count}</Text>
       </View>
       <View className="overflow-hidden rounded-[20px] bg-grouped-card">{children}</View>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -76,41 +74,78 @@ export function holderWords(holder: Work["holder"]): string | undefined {
 }
 
 const workHref = (id: string) => ({ pathname: "/work/[id]" as const, params: { id } });
+/** A chat opened from the Board goes back to it, and says so. */
+const chatHref = (id: string, focus: { approval: string } | { question: string }) => ({ pathname: "/chat/[id]" as const, params: { id, from: "board", ...focus } });
 
 // --- Needs you ----------------------------------------------------------------------------------------------------
 
 type Choice = "approve" | "decline" | "always";
 
+/** The label on an approval's yes. */
+export const yesLabel = (approval: PendingApproval) => approval.proposal ? "Apply change" : approval.kind === "write" || approval.kind === "file" ? "Allow this write once" : "Allow once";
+export const approvalWhat = (approval: PendingApproval) => `${approval.runner} wants to ${KIND[approval.kind]}`;
+
+/** What an approval would do, past its first line: folder, paths, details, the reviewer and when it is declined. */
+export function ApprovalDetails({ approval }: { approval: PendingApproval }) {
+  return (
+    <View className="gap-2">
+      {approval.cwd ? <Field label="Working folder"><Text selectable className="font-mono text-sm text-foreground">{approval.cwd}</Text></Field> : null}
+      {approval.paths?.length ? <Field label="Affected paths">{approval.paths.map((path, index) => <Text key={`${index}:${path}`} selectable className="font-mono text-sm text-foreground">{path}</Text>)}</Field> : null}
+      {approval.detail ? <Text selectable className="text-sm text-foreground-secondary">{approval.detail}</Text> : null}
+      {approval.review ? <Text className="text-sm text-foreground">Reviewer: {approval.review.verdict}. <Text className="text-foreground-muted">{approval.review.reason}</Text></Text> : null}
+      {/* The server's time, not a countdown on the phone's clock (E22). */}
+      <Text className="text-xs text-foreground-muted">Unanswered, it is declined {atWords(approval.expiresAt)}.</Text>
+    </View>
+  );
+}
+
 /**
  * An approval, answered where it is listed: what Perry wants in a line, the command with its middle cut when long,
  * Decline and Allow once. Its folder, the reviewer and Always allow are under Details. A change to Brain opens to
  * be read whole first. The row opens the approval's chat, where it docks, or its sheet when it has none.
+ *
+ * Answered, it turns into one line saying what became of it (`settled`), and the Board takes it away a moment later.
+ * An answer that did not get through stays on the row, which can be answered again.
  */
-export const ApprovalRow = memo(function ApprovalRow({ approval, offline, focused, onGone }: { approval: PendingApproval; offline: boolean; focused?: boolean; onGone: (id: string) => void }) {
+export const ApprovalRow = memo(function ApprovalRow({ approval, offline, focused, settled, onSettled }: {
+  approval: PendingApproval; offline: boolean; focused?: boolean; settled?: string; onSettled: (approval: PendingApproval, outcome: Outcome) => void;
+}) {
   const client = useConvex();
   const { key } = usePerry().session!.server;
-  const { say } = usePush();
   const [answering, setAnswering] = useState<Choice | null>(null);
+  const [warning, setWarning] = useState("");
   const [details, setDetails] = useState(false);
   const sending = useSteady(answering !== null);
   const brain = Boolean(approval.proposal);
-  const what = `${approval.runner} wants to ${KIND[approval.kind]}`;
+  const what = approvalWhat(approval);
   const open = () => approval.chat && !brain
-    ? router.push({ pathname: "/chat/[id]", params: { id: approval.chat.id, approval: approval.id } })
+    ? router.push(chatHref(approval.chat.id, { approval: approval.id }))
     : router.push({ pathname: "/ask/[id]", params: { id: `approval:${approval.id}` } });
 
   const answer = async (choice: Choice) => {
     if (answering !== null || offline) return;
     setAnswering(choice);
+    setWarning("");
     if (choice === "decline") haptic.light();
     const outcome = await decide(client, key, approval, choice);
-    if (outcome.tone === "quiet" && choice !== "decline") haptic.success();
-    say(outcome);
-    if (outcome.tone === "quiet" || outcome.about) onGone(approval.id);
-    else setAnswering(null);
+    if (outcome.tone === "quiet" || outcome.about) {
+      if (outcome.tone === "quiet" && choice !== "decline") haptic.success();
+      onSettled(approval, outcome);
+    } else {
+      setWarning(outcome.text);
+      setAnswering(null);
+    }
   };
 
-  const label = approval.proposal ? "Apply change" : approval.kind === "write" || approval.kind === "file" ? "Allow this write once" : "Allow once";
+  if (settled) {
+    return (
+      <View testID="board-approval-settled" accessibilityLiveRegion="polite" className="min-h-14 flex-row items-center gap-2 px-4 py-3">
+        <SymbolView name="checkmark" size={14} tintColorClassName="accent-primary-text" type="monochrome" weight="semibold" />
+        <Text numberOfLines={1} className="min-w-0 flex-1 text-sm text-foreground">{settled}</Text>
+      </View>
+    );
+  }
+  const label = yesLabel(approval);
   return (
     <View testID="board-approval" accessibilityLabel={what} className={cn("gap-2.5 pb-3", focused && "border-2 border-primary rounded-[20px]")}>
       <Tap label={`${what}${approval.chat ? `, in ${approval.chat.title}` : ""}. Open`} onPress={open}>
@@ -123,26 +158,22 @@ export const ApprovalRow = memo(function ApprovalRow({ approval, offline, focuse
       {brain ? null : (
         <View className="gap-2.5 px-4">
           <View className="flex-row gap-2">
-            <View className="flex-1"><Button fullWidth label="Decline" tone="secondary" disabled={answering !== null || offline} onPress={() => void answer("decline")} /></View>
-            <View className="flex-1"><Button fullWidth label={label} accessibilityLabel={label} tone="primary" disabled={answering !== null || offline} onPress={() => void answer("approve")} /></View>
+            <View className="flex-1"><Action fullWidth label="Decline" disabled={answering !== null || offline} onPress={() => void answer("decline")} /></View>
+            <View className="flex-1"><Action fullWidth label={label} tone="primary" disabled={answering !== null || offline} onPress={() => void answer("approve")} /></View>
           </View>
           {sending ? <Text accessibilityLiveRegion="polite" className="text-xs text-foreground-muted">Sending your answer…</Text> : null}
+          {warning ? <Text accessibilityRole="alert" className="text-sm text-danger-foreground">{warning}</Text> : null}
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: details }} onPress={() => setDetails(!details)} hitSlop={6} className="min-h-8 flex-row items-center gap-1 self-start active:opacity-70">
             <Text className="text-sm text-foreground-muted">Details</Text>
             <SymbolView name={details ? "chevron.up" : "chevron.down"} size={11} tintColorClassName="accent-icon-subtle" type="monochrome" />
           </Pressable>
           {details ? (
             <View className="gap-2">
-              {approval.cwd ? <Field label="Working folder"><Text selectable className="font-mono text-sm text-foreground">{approval.cwd}</Text></Field> : null}
-              {approval.paths?.length ? <Field label="Affected paths">{approval.paths.map((path, index) => <Text key={`${index}:${path}`} selectable className="font-mono text-sm text-foreground">{path}</Text>)}</Field> : null}
-              {approval.detail ? <Text selectable className="text-sm text-foreground-secondary">{approval.detail}</Text> : null}
-              {approval.review ? <Text className="text-sm text-foreground">Reviewer: {approval.review.verdict}. <Text className="text-foreground-muted">{approval.review.reason}</Text></Text> : null}
-              {/* The server's time, not a countdown on the phone's clock (E22). */}
-              <Text className="text-xs text-foreground-muted">Unanswered, it is declined at {dueLabel(approval.expiresAt)}.</Text>
+              <ApprovalDetails approval={approval} />
               {approval.alwaysAllow ? (
                 <View className="gap-1.5">
                   <Text className="text-xs text-warning-foreground">Always allow saves a rule for {approval.alwaysAllow}.</Text>
-                  <Button fullWidth label="Always allow this rule" disabled={answering !== null || offline} onPress={() => void answer("always")} />
+                  <Action fullWidth label="Always allow this rule" disabled={answering !== null || offline} onPress={() => void answer("always")} />
                 </View>
               ) : null}
             </View>
@@ -157,22 +188,33 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   return <View className="gap-0.5"><Text className="text-xs text-foreground-muted">{label}</Text>{children}</View>;
 }
 
+/** "Waiting 4 days" for a question left more than a day, as the desktop's Board says it; nothing for a fresh one. */
+function waitingFor(at: number, now: number): string | undefined {
+  const days = Math.floor((now - at) / 86_400_000);
+  return days >= 1 ? `Waiting ${days} ${days === 1 ? "day" : "days"}` : undefined;
+}
+
+const joined = (...parts: Array<string | undefined>) => parts.filter(Boolean).join(" · ");
+
 /** A question in a chat or a task's, or a result to review: each opens where it is answered. */
 export const NeedRow = memo(function NeedRow({ need, offline }: { need: Exclude<Need, { kind: "approval" }>; offline: boolean }) {
+  // How long it has waited moves on a minute at a time while the Board is seen.
+  const now = useMinute(useIsFocused());
   if (need.kind === "chat-question") {
+    const kicker = joined("Question", need.where ?? "Chat", waitingFor(need.at, now));
     return (
-      <Tap testID="board-question" label={`Question in ${need.where ?? "a chat"}: ${need.question}. Open the chat`}
-        onPress={() => router.push({ pathname: "/chat/[id]", params: { id: need.chatId, question: need.questionId } })}>
-        <Kicker tone="warning">{`Question · ${need.where ?? "Chat"}`}</Kicker>
+      <Tap testID="board-question" label={`${kicker}: ${need.question}. Open the chat`} onPress={() => router.push(chatHref(need.chatId, { question: need.questionId }))}>
+        <Kicker tone="warning">{kicker}</Kicker>
         <Line lines={3}>{need.question}</Line>
       </Tap>
     );
   }
   if (need.kind === "task-question") {
+    const kicker = joined("Question", need.count ? `asked ${need.count} times` : undefined, waitingFor(need.at, now));
     return (
-      <Tap testID="board-task-question" label={`Question from ${need.where}: ${need.question}. Answer`} disabled={offline}
+      <Tap testID="board-task-question" label={`${kicker}, ${need.where}: ${need.question}. Answer`} disabled={offline}
         onPress={() => router.push({ pathname: "/ask/[id]", params: { id: `question:${need.taskId}` } })}>
-        <Kicker tone="warning">{need.count ? `Question · asked ${need.count} times` : "Question"}</Kicker>
+        <Kicker tone="warning">{kicker}</Kicker>
         <Title>{need.where}</Title>
         <Line lines={3}>{need.question}</Line>
       </Tap>
@@ -191,20 +233,26 @@ export const NeedRow = memo(function NeedRow({ need, offline }: { need: Exclude<
 
 const NOUN: Record<Work["kind"], string> = { chat: "Chat", task: "Task", job: "Schedule", heartbeat: "Schedule", watch: "Page watch", goal: "Goal", agent: "Agent" };
 
-/** A piece of work: its name, where it stands (live while it works), and the step it is on or how it ended. */
+/**
+ * A piece of work: its name, where it stands (live while it works), and the step it is on or how it ended. Its
+ * spoken label says the same, the time included; only a working row ticks, and only while the Board is seen.
+ */
 export const WorkRow = memo(function WorkRow({ work, lane }: { work: Work; lane: "working" | "next" | "done" | "failed" }) {
   const by = holderWords(work.holder);
   const working = lane === "working" && work.status === "working";
-  const status = lane === "failed" ? <Kicker tone="danger">{`${NOUN[work.kind]} · ${work.label === "Failed" ? "Failed" : work.label}`}</Kicker>
-    : lane === "working" ? working
-      ? <Elapsed since={work.startedAt} prefix={`${NOUN[work.kind]} · Working for`} numberOfLines={1} className="font-t3-medium text-xs tabular-nums text-primary-text" />
-      : <Kicker tone="warning">{`${NOUN[work.kind]} · ${work.label}`}</Kicker>
-      : lane === "next" ? <Kicker>{`${NOUN[work.kind]} · ${nextWords(work)}`}</Kicker>
-        : <Kicker>{`${NOUN[work.kind]} · ${work.label}${work.finishedAt !== undefined ? ` · took ${duration(work.finishedAt - work.startedAt)}` : ""}`}</Kicker>;
+  const time = useSecond(useIsFocused() && working);
+  const noun = NOUN[work.kind];
+  const status = lane === "failed" ? `${noun} · ${work.label}`
+    : working ? `${noun} · Working for ${duration(Math.max(0, time - work.startedAt))}`
+      : lane === "working" ? `${noun} · ${work.label}`
+        : lane === "next" ? `${noun} · ${nextWords(work)}`
+          : `${noun} · ${work.label}${took(work.startedAt, work.finishedAt)}`;
+  const tone = lane === "failed" ? "danger" : working ? "primary" : lane === "working" ? "warning" : "muted";
   const line = lane === "failed" ? work.fix?.reason ?? work.now : work.now;
   return (
-    <Tap testID={`board-work-${lane}`} label={`${work.title}, ${lane === "working" && working ? "working" : work.label}`} onPress={() => router.push(workHref(work.id))}>
-      {status}
+    <Tap testID={`board-work-${lane}`} label={joined(work.title, status, line, lane === "working" ? by : undefined)} onPress={() => router.push(workHref(work.id))}>
+      <Text numberOfLines={1} className={cn("font-t3-medium text-xs", working && "tabular-nums",
+        tone === "danger" ? "text-danger-foreground" : tone === "primary" ? "text-primary-text" : tone === "warning" ? "text-warning-foreground" : "text-foreground-muted")}>{status}</Text>
       <Title>{work.title}</Title>
       {line ? <Line lines={lane === "failed" ? 2 : 1}>{line}</Line> : null}
       {by && lane === "working" ? <Text numberOfLines={1} className="text-xs text-foreground-muted">{by}</Text> : null}
@@ -212,10 +260,10 @@ export const WorkRow = memo(function WorkRow({ work, lane }: { work: Work; lane:
   );
 });
 
-/** When it starts: a schedule's time, a task's place in line, or what it waits for. */
+/** When it starts: a schedule's time ("Runs tomorrow at 2:30 AM"), a task's place in line, or what it waits for. */
 export function nextWords(work: Pick<Work, "nextAt" | "inLine" | "label" | "status">): string {
   if (work.status === "blocked") return work.label;
-  if (work.nextAt !== undefined) return `Next ${dueLabel(work.nextAt)}`;
+  if (work.nextAt !== undefined) return `Runs ${atWords(work.nextAt)}`;
   if (work.inLine !== undefined) return work.inLine === 1 ? "Next in line" : `${work.inLine} in line`;
   return work.label;
 }
@@ -233,6 +281,10 @@ export const MissedRow = memo(function MissedRow({ missed, offline }: { missed: 
     setError("");
     action().catch((cause: unknown) => { setError(errorText(cause)); setBusy(false); });
   };
+  const runNow = async () => {
+    // False: it no longer waits (run or skipped elsewhere); the Board drops it when Perry's list says so.
+    if (!await run({ key, id: missed.id as Id<"jobs"> })) throw new Error("It isn't waiting any more: it was run or skipped already.");
+  };
   return (
     <View testID="board-missed" className="gap-2.5 px-4 py-3">
       <View className="gap-1">
@@ -240,8 +292,8 @@ export const MissedRow = memo(function MissedRow({ missed, offline }: { missed: 
         <Title>{missed.name}</Title>
       </View>
       <View className="flex-row gap-2">
-        <View className="flex-1"><Button fullWidth label="Skip" disabled={busy || offline} onPress={() => act(() => skip({ key, id: missed.id as Id<"jobs"> }))} /></View>
-        <View className="flex-1"><Button fullWidth label="Run now" tone="primary" disabled={busy || offline} onPress={() => act(() => run({ key, id: missed.id as Id<"jobs"> }))} /></View>
+        <View className="flex-1"><Action fullWidth label="Skip" disabled={busy || offline} onPress={() => act(() => skip({ key, id: missed.id as Id<"jobs"> }))} /></View>
+        <View className="flex-1"><Action fullWidth label="Run now" tone="primary" disabled={busy || offline} onPress={() => act(runNow)} /></View>
       </View>
       {error ? <Text accessibilityRole="alert" className="text-sm text-danger-foreground">{error}</Text> : null}
     </View>

@@ -67,8 +67,8 @@ function Screens() {
       {/* A task's question or a change to Brain, over the Board: a sheet with a grabber on iPhone, at 60% first, and a
           modal on Android, whose form sheets can't keep an answer box above the keyboard (T3 presents those full screen). */}
       <Stack.Screen name="ask/[id]" options={Platform.OS === "android" ? { presentation: "modal", headerShown: false }
-        : { presentation: "formSheet", sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 24, headerShown: false }} />
-      {/* A to-do's sheet, over the To-dos tab: the same presentation, taller first for its choices. */}
+        : { presentation: "formSheet", sheetAllowedDetents: "fitToContents", sheetGrabberVisible: true, sheetCornerRadius: 24, headerShown: false }} />
+      {/* A to-do's sheet, over the To-dos tab: the same, but at 75% first, since its choices scroll rather than fit. */}
       <Stack.Screen name="todo/[id]" options={Platform.OS === "android" ? { presentation: "modal", headerShown: false }
         : { presentation: "formSheet", sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true, sheetCornerRadius: 24, headerShown: false }} />
       <Stack.Screen name="approval/[id]" options={{ headerShown: false, animation: "none" }} />

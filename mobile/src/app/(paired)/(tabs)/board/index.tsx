@@ -5,32 +5,40 @@
  *
  * It paints at once from the Board kept on the phone, with a thin line while it updates, and offline shows that copy
  * read only. Its reads run only while the tab is in focus, so the tab stays small while another one is open.
- * A notification or link opens it with the item named in the address (src/push/payload.ts).
+ * A notification or link opens it with the item named in the address (src/push/payload.ts). What an answer led to
+ * is one line that goes by itself; lanes and rows fade in and out and the rest moves with them, never over them.
  */
-import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Pressable, ScrollView, View } from "react-native";
+import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 import { useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
+import type { PendingApproval } from "@/convex/approvals";
+import { Action } from "~/board/button";
 import { readCachedBoard, writeCachedBoard } from "~/board/cache";
-import { lanesOf, type Lanes } from "~/board/lanes";
-import { ProgressLine, useSteady } from "~/board/motion";
+import { lanesOf, startOfToday, type Lanes, type Need } from "~/board/lanes";
+import { FADE_IN, ProgressLine, ROW_EXIT, ROW_LAYOUT, useSteady } from "~/board/motion";
 import { usePauseControl } from "~/board/pause";
 import { ApprovalRow, Lane, MissedRow, NeedRow, Slot, WorkRow } from "~/board/rows";
-import { describeSettled } from "~/needs-you/decide";
+import { describeSettled, type Outcome } from "~/needs-you/decide";
 import { serverNow } from "~/perry/clock";
 import { usePerry } from "~/perry/provider";
 import { PushCard } from "~/push/cards";
 import { usePush } from "~/push/push";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { EmptyState } from "~/t3/components/ui/EmptyState";
-import { useColors } from "~/theme";
-import { Button, ConnectionBanner, Notice } from "~/ui";
+import { font, useColors } from "~/theme";
+import { ConnectionBanner } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
 /** The kept copy is written this long after the Board last changed, not on every step of a running reply. */
 const KEEP_AFTER_MS = 3000;
+/** An answered approval's one line stays this long before its row goes. */
+const SETTLED_MS = 1600;
+/** A quiet outcome's line goes by itself after this long. */
+const OUTCOME_MS = 4000;
 
 type Focus = { approval?: string; question?: string; chat?: string; todo?: string; answering?: string };
 
@@ -47,11 +55,17 @@ export default function Board() {
   const pause = useOptionalQuery(api.pause.status, args);
   const offline = connection.status !== "online";
 
-  const fresh = useMemo(() => board.value && approvals.value ? lanesOf(board.value, approvals.value, pause.value, serverNow()) : null, [board.value, approvals.value, pause.value]);
-  const live = useStable(fresh);
-  // The last lanes seen this launch, then the kept copy from an earlier one.
-  const last = useRef<Lanes | null>(null);
-  if (live) last.current = live;
+  // Today, moved on at midnight, so Done today lets go of yesterday on a Board left open.
+  const [today, setToday] = useState(() => startOfToday(serverNow()));
+  useEffect(() => {
+    const tomorrow = new Date(today);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const timer = setTimeout(() => setToday(startOfToday(serverNow())), Math.max(1000, tomorrow.getTime() - serverNow() + 1000));
+    return () => clearTimeout(timer);
+  }, [today]);
+  const fresh = useMemo(() => board.value && approvals.value ? lanesOf(board.value, approvals.value, pause.value, Math.max(serverNow(), today)) : null, [board.value, approvals.value, pause.value, today]);
+  // The lanes now, and the last ones seen this launch; then the kept copy from an earlier one.
+  const [live, last] = useStable(fresh);
   const [kept, setKept] = useState<Lanes | null>(null);
   useEffect(() => {
     let current = true;
@@ -64,8 +78,7 @@ export default function Board() {
     const timer = setTimeout(() => writeCachedBoard(serverId, JSON.parse(keptKey) as Lanes), KEEP_AFTER_MS);
     return () => clearTimeout(timer);
   }, [serverId, keptKey]);
-  const lanes = live ?? last.current ?? kept;
-  const stale = !live && lanes !== null;
+  const lanes = live ?? last ?? kept;
   const readOnly = offline || !live;
   const updating = focused && !live && !offline;
   const checking = useSteady(updating && !lanes);
@@ -75,73 +88,106 @@ export default function Board() {
   useEffect(() => {
     setGone((before) => before.size ? new Set([...before].filter((id) => approvals.value?.some((approval) => approval.id === id))) : before);
   }, [approvals.value]);
-  const hide = useRef((id: string) => setGone((before) => new Set(before).add(id))).current;
+  const hide = useCallback((id: string) => setGone((before) => new Set(before).add(id)), []);
+  // Answered and saying so in a line, until its row goes: kept here, since Perry's list drops it at once.
+  const [settling, setSettling] = useState<ReadonlyMap<string, { approval: PendingApproval; text: string }>>(new Map());
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const pending = timers.current;
+    return () => { for (const timer of pending.values()) clearTimeout(timer); pending.clear(); };
+  }, []);
+  const settle = useCallback((approval: PendingApproval, result: Outcome) => {
+    setSettling((before) => new Map(before).set(approval.id, { approval, text: result.text }));
+    clearTimeout(timers.current.get(approval.id));
+    timers.current.set(approval.id, setTimeout(() => {
+      timers.current.delete(approval.id);
+      hide(approval.id);
+      setSettling((before) => { const after = new Map(before); after.delete(approval.id); return after; });
+    }, SETTLED_MS));
+  }, [hide]);
 
   // What a notification or link opened: a task's question or a change to Brain in its sheet, an approval above the lanes.
   const opened = useOpened(focus, key, focused);
-  const shownApproval = opened.approval && !gone.has(opened.approval.id) ? opened.approval : null;
-  const settledText = focus.approval && opened.approval === null && opened.recent && outcome?.about !== focus.approval ? describeSettled(opened.recent.find((row) => row.id === focus.approval)) : null;
-  const close = () => { say(null); router.setParams({ approval: undefined, question: undefined, chat: undefined, todo: undefined, answering: undefined }); };
+  const answeredHere = focus.approval !== undefined && (settling.has(focus.approval) || gone.has(focus.approval));
+  const shownApproval = (focus.approval ? settling.get(focus.approval)?.approval : undefined)
+    ?? (opened.approval && !gone.has(opened.approval.id) ? opened.approval : null);
+  const settledText = focus.approval && !answeredHere && opened.approval === null && opened.recent && outcome?.about !== focus.approval ? describeSettled(opened.recent.find((row) => row.id === focus.approval)) : null;
+  // The Board's own address, even when a line goes by itself while another screen is over it.
+  const navigation = useNavigation();
+  const close = () => { say(null); navigation.setParams({ approval: undefined, question: undefined, chat: undefined, todo: undefined, answering: undefined } as never); };
 
-  const control = usePauseControl({ serverKey: key, view: pause.value, disabled: readOnly });
-  const needs = lanes?.needs.filter((need) => need.kind !== "approval" || (!gone.has(need.approval.id) && need.approval.id !== shownApproval?.id)) ?? [];
-  const empty = lanes !== null && !needs.length && !lanes.working.length && !lanes.next.length && !lanes.done.length && !lanes.failed.length;
+  const control = usePauseControl({ serverKey: key, view: pause.value, disabled: readOnly, onError: (text) => say({ tone: "warning", text }) });
+  const needs = useMemo(() => mergeNeeds(lanes?.needs ?? [], settling, gone, shownApproval?.id), [lanes, settling, gone, shownApproval?.id]);
+  const empty = lanes !== null && !shownApproval && !needs.length && !lanes.working.length && !lanes.next.length && !lanes.done.length && !lanes.failed.length;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <Stack.Screen options={{ headerRight: () => control.button }} />
+      <Stack.Screen options={{
+        title: "Board",
+        headerRight: () => control.button,
+        // While Perry is paused the title says so, in place of "Board".
+        headerTitle: control.paused
+          ? () => <Text testID="board-paused" accessibilityRole="header" style={{ fontFamily: font("semibold").fontFamily }} className="text-[17px] text-warning-foreground">Perry is paused</Text>
+          : undefined,
+      }} />
       <ProgressLine active={updating} />
       <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
         contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-10 pt-3">
-        <ConnectionBanner />
-        {control.status}
-        <PushCard />
-        {outcome ? <Notice tone={outcome.tone} message={outcome.text}><Button variant="secondary" label="OK" onPress={close} /></Notice> : null}
-        {shownApproval ? (
-          <View className="gap-2">
-            <Lane id="opened" title="Opened" count={1}><ApprovalRow approval={shownApproval} offline={readOnly} focused onGone={hide} /></Lane>
-            <Button variant="secondary" label="Close" onPress={close} />
-          </View>
-        ) : settledText ? <Notice tone="quiet" message={settledText}><Button variant="secondary" label="Close" onPress={close} /></Notice> : null}
-        {stale && offline ? <Text className="px-2 text-sm text-foreground-muted">Can't reach Perry. This is the Board as last seen, and nothing can be changed until Perry is back.</Text> : null}
-        {!lanes ? checking ? <Text accessibilityLiveRegion="polite" className="px-2 text-sm text-foreground-muted">Checking what Perry is doing…</Text> : null
-          : empty ? <View className="py-6"><EmptyState variant="plain" title="Nothing needs you" detail="Perry isn't working on anything right now." /></View> : (
-            <>
-              {needs.length ? (
-                <Lane id="needs" title="Needs you" count={needs.length}>
-                  {needs.map((need, index) => (
-                    <Slot key={need.id} first={index === 0}>
-                      {need.kind === "approval" ? <ApprovalRow approval={need.approval} offline={readOnly} onGone={hide} /> : <NeedRow need={need} offline={readOnly} />}
-                    </Slot>
-                  ))}
-                </Lane>
-              ) : null}
-              {lanes.working.length ? (
-                <Lane id="working" title="Working" count={lanes.working.length}>
-                  {lanes.working.map((work, index) => <Slot key={work.id} first={index === 0}><WorkRow work={work} lane="working" /></Slot>)}
-                </Lane>
-              ) : null}
-              {lanes.next.length ? (
-                <Lane id="next" title="Up next" count={lanes.next.length}>
-                  {lanes.next.map((item, index) => (
-                    <Slot key={item.id} first={index === 0}>
-                      {item.kind === "missed" ? <MissedRow missed={item.missed} offline={readOnly} /> : <WorkRow work={item.work} lane="next" />}
-                    </Slot>
-                  ))}
-                </Lane>
-              ) : null}
-              {lanes.done.length ? (
-                <Lane id="done" title="Done today" count={lanes.done.length}>
-                  {lanes.done.map((work, index) => <Slot key={work.id} first={index === 0}><WorkRow work={work} lane="done" /></Slot>)}
-                </Lane>
-              ) : null}
-              {lanes.failed.length ? (
-                <Lane id="failed" title="Failed" count={lanes.failed.length}>
-                  {lanes.failed.map((work, index) => <Slot key={work.id} first={index === 0}><WorkRow work={work} lane="failed" /></Slot>)}
-                </Lane>
-              ) : null}
-            </>
-          )}
+        {/* Lanes there at first paint just show; ones that come and go later fade. */}
+        <LayoutAnimationConfig skipEntering>
+          <ConnectionBanner />
+          <PushCard />
+          {outcome ? <OutcomeLine key={outcome.text} outcome={outcome} onDone={close} /> : null}
+          {settledText ? <OutcomeLine key={settledText} outcome={{ tone: "quiet", text: settledText }} onDone={close} /> : null}
+          {shownApproval ? (
+            <Animated.View entering={FADE_IN} exiting={ROW_EXIT} layout={ROW_LAYOUT} className="gap-2">
+              <Lane id="opened" title="Opened" count={1}>
+                <ApprovalRow approval={shownApproval} offline={readOnly} focused settled={settling.get(shownApproval.id)?.text} onSettled={settle} />
+              </Lane>
+              {settling.has(shownApproval.id) ? null : <Action fullWidth label="Close" onPress={close} />}
+            </Animated.View>
+          ) : null}
+          {!lanes ? checking ? <Text accessibilityLiveRegion="polite" className="px-2 text-sm text-foreground-muted">Checking what Perry is doing…</Text> : null
+            : empty ? <Animated.View entering={FADE_IN} layout={ROW_LAYOUT} className="py-6"><EmptyState variant="plain" title="Nothing needs you" detail="Perry isn't working on anything right now." /></Animated.View> : (
+              <>
+                {needs.length ? (
+                  <Lane id="needs" title="Needs you" count={needs.length}>
+                    {needs.map((need, index) => (
+                      <Slot key={need.id} first={index === 0}>
+                        {need.kind === "approval"
+                          ? <ApprovalRow approval={need.approval} offline={readOnly} settled={settling.get(need.approval.id)?.text} onSettled={settle} />
+                          : <NeedRow need={need} offline={readOnly} />}
+                      </Slot>
+                    ))}
+                  </Lane>
+                ) : null}
+                {lanes.working.length ? (
+                  <Lane id="working" title="Working" count={lanes.working.length}>
+                    {lanes.working.map((work, index) => <Slot key={work.id} first={index === 0}><WorkRow work={work} lane="working" /></Slot>)}
+                  </Lane>
+                ) : null}
+                {lanes.next.length ? (
+                  <Lane id="next" title="Up next" count={lanes.next.length}>
+                    {lanes.next.map((item, index) => (
+                      <Slot key={item.id} first={index === 0}>
+                        {item.kind === "missed" ? <MissedRow missed={item.missed} offline={readOnly} /> : <WorkRow work={item.work} lane="next" />}
+                      </Slot>
+                    ))}
+                  </Lane>
+                ) : null}
+                {lanes.done.length ? (
+                  <Lane id="done" title="Done today" count={lanes.done.length}>
+                    {lanes.done.map((work, index) => <Slot key={work.id} first={index === 0}><WorkRow work={work} lane="done" /></Slot>)}
+                  </Lane>
+                ) : null}
+                {lanes.failed.length ? (
+                  <Lane id="failed" title="Failed" count={lanes.failed.length}>
+                    {lanes.failed.map((work, index) => <Slot key={work.id} first={index === 0}><WorkRow work={work} lane="failed" /></Slot>)}
+                  </Lane>
+                ) : null}
+              </>
+            )}
+        </LayoutAnimationConfig>
       </ScrollView>
       {control.sheet}
     </View>
@@ -149,25 +195,67 @@ export default function Board() {
 }
 
 /**
- * Rows keep the same objects while what they show is unchanged, so a running reply's next step re-renders its own
- * row only. The map is replaced on each update, so it holds only what is on the Board now.
+ * What an answer led to, in one line under the header. A quiet one goes by itself after a few seconds; one on its
+ * way stays until what follows replaces it; a warning stays until OK.
  */
-function useStable(lanes: Lanes | null): Lanes | null {
-  const seen = useRef(new Map<string, { json: string; value: unknown }>());
-  return useMemo(() => {
-    if (!lanes) return null;
-    const next = new Map<string, { json: string; value: unknown }>();
-    const keep = <T extends { id: string }>(item: T): T => {
-      const json = JSON.stringify(item);
-      const before = seen.current.get(item.id);
-      const value = before && before.json === json ? before.value as T : item;
-      next.set(item.id, { json, value });
-      return value;
-    };
-    const stable: Lanes = { needs: lanes.needs.map(keep), working: lanes.working.map(keep), next: lanes.next.map(keep), done: lanes.done.map(keep), failed: lanes.failed.map(keep) };
-    seen.current = next;
-    return stable;
-  }, [lanes]);
+function OutcomeLine({ outcome, onDone }: { outcome: Outcome; onDone: () => void }) {
+  const leaves = outcome.tone === "quiet" && !outcome.pending;
+  const done = useRef(onDone);
+  useEffect(() => { done.current = onDone; }, [onDone]);
+  useEffect(() => {
+    if (!leaves) return;
+    const timer = setTimeout(() => done.current(), OUTCOME_MS);
+    return () => clearTimeout(timer);
+  }, [leaves]);
+  return (
+    <Animated.View entering={FADE_IN} exiting={ROW_EXIT} layout={ROW_LAYOUT} accessibilityLiveRegion="polite"
+      className="min-h-9 flex-row items-center gap-3 px-2">
+      <Text accessibilityRole={outcome.tone === "warning" ? "alert" : undefined} numberOfLines={3}
+        className={`min-w-0 flex-1 text-sm ${outcome.tone === "warning" ? "text-warning-foreground" : "text-foreground-secondary"}`}>{outcome.text}</Text>
+      {leaves ? null : (
+        <Pressable accessibilityRole="button" accessibilityLabel={outcome.tone === "warning" ? "OK" : "Close"} onPress={onDone} hitSlop={10} className="min-h-9 justify-center active:opacity-60">
+          <Text className="font-t3-medium text-sm text-primary-text">{outcome.tone === "warning" ? "OK" : "Close"}</Text>
+        </Pressable>
+      )}
+    </Animated.View>
+  );
+}
+
+/**
+ * Needs you as shown: Perry's list, less what was answered here, with the approvals still saying what became of them
+ * kept in their place (approvals come first, oldest first, as lanes.ts lists them).
+ */
+function mergeNeeds(listed: Need[], settling: ReadonlyMap<string, { approval: PendingApproval }>, gone: ReadonlySet<string>, opened: string | undefined): Need[] {
+  const approvals = listed.filter((need): need is Extract<Need, { kind: "approval" }> => need.kind === "approval");
+  const present = new Set(approvals.map((need) => need.approval.id));
+  const held = [...settling.values()].filter(({ approval }) => !present.has(approval.id)).map(({ approval }) => ({ kind: "approval" as const, id: `approval:${approval.id}`, approval }));
+  const shown = [...approvals, ...held].filter((need) => !gone.has(need.approval.id) && need.approval.id !== opened).sort((a, b) => a.approval.createdAt - b.approval.createdAt);
+  return [...shown, ...listed.filter((need) => need.kind !== "approval")];
+}
+
+/**
+ * Rows keep the same objects while what they show is unchanged, so a running reply's next step re-renders its own
+ * row only. Each update is compared with the last lanes (held in state, so only what is on the Board now is kept);
+ * those last lanes also stand in while the reads are paused or failing.
+ */
+function useStable(lanes: Lanes | null): [live: Lanes | null, last: Lanes | null] {
+  const [held, setHeld] = useState<{ from: Lanes | null; stable: Lanes | null }>({ from: null, stable: null });
+  if (!lanes) return [null, held.stable];
+  if (lanes === held.from) return [held.stable, held.stable];
+  const before = new Map<string, { json: string; value: unknown }>();
+  if (held.stable) {
+    for (const item of [...held.stable.needs, ...held.stable.working, ...held.stable.next, ...held.stable.done, ...held.stable.failed]) {
+      before.set(item.id, { json: JSON.stringify(item), value: item });
+    }
+  }
+  const keep = <T extends { id: string }>(item: T): T => {
+    const seen = before.get(item.id);
+    return seen && seen.json === JSON.stringify(item) ? seen.value as T : item;
+  };
+  const stable: Lanes = { needs: lanes.needs.map(keep), working: lanes.working.map(keep), next: lanes.next.map(keep), done: lanes.done.map(keep), failed: lanes.failed.map(keep) };
+  // Derived from the last render's lanes, as React's "storing information from previous renders" does.
+  setHeld({ from: lanes, stable });
+  return [stable, stable];
 }
 
 /**
@@ -180,6 +268,8 @@ function useOpened(focus: Focus, key: string, focused: boolean) {
   const recent = useQuery(api.approvals.recent, focus.approval && approval === null ? { key } : "skip");
   const done = useRef<string | null>(null);
   useEffect(() => {
+    // Once the address no longer names it, the same link opens it again.
+    if (!focus.question && !focus.approval) done.current = null;
     if (!focused) return;
     if (focus.question && !focus.chat && done.current !== `question:${focus.question}`) {
       done.current = `question:${focus.question}`;
@@ -194,6 +284,6 @@ function useOpened(focus: Focus, key: string, focused: boolean) {
       router.setParams({ approval: undefined });
       router.push({ pathname: "/ask/[id]", params: { id: `approval:${approval.id}` } });
     }
-  }, [focused, focus.question, focus.chat, focus.answering, approval]);
+  }, [focused, focus.question, focus.approval, focus.chat, focus.answering, approval]);
   return { approval: approval && (approval.chat && !approval.proposal || focus.answering) ? approval : approval === null ? null : undefined, recent };
 }

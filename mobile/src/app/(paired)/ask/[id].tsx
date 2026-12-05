@@ -1,107 +1,201 @@
 /**
- * What the Board asks in a sheet over itself: a blocked task's question (`question:<task id>`), in T3's question
- * card as its chat docks it (~/chats/dock.tsx), and a change to Brain or an approval with no chat
- * (`approval:<id>`), in T3's approval card, read whole before it is answered. Answered, the sheet closes; one that no
- * longer waits says what became of it.
+ * What the Board asks in a sheet over itself: a blocked task's question (`question:<task id>`), and a change to Brain
+ * or an approval with no chat (`approval:<id>`), read whole before it is answered. One flat form sized to what it
+ * holds, kept above the keyboard as T3's FitSheet keeps its own (react-native-keyboard-controller). Answered, the
+ * sheet closes; one that no longer waits says what became of it.
  */
 import { router, useLocalSearchParams } from "expo-router";
-import { useRef, useState, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
-import { useDerivedValue, useSharedValue, type DerivedValue } from "react-native-reanimated";
+import { useState, type ReactNode } from "react";
+import { Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useConvex, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { PendingApproval } from "@/convex/approvals";
+import type { BoardThread } from "@/convex/board";
+import { Action } from "~/board/button";
 import { haptic } from "~/board/motion";
-import { QuestionDock, type Asked } from "~/chats/dock";
+import { ApprovalDetails, approvalWhat, yesLabel } from "~/board/rows";
+import { Proposal } from "~/needs-you/approvals";
 import { decide, describeSettled } from "~/needs-you/decide";
+import { TASK_REPLIES, useTaskAnswer, type TaskQuestionItem } from "~/needs-you/questions";
 import { usePerry } from "~/perry/provider";
 import { usePush } from "~/push/push";
-import { AppText as Text } from "~/t3/components/ui/AppText";
-import { PendingApprovalCard, type ApprovalDecision } from "~/t3/features/threads/PendingApprovalCard";
-import { useColors } from "~/theme";
+import { AppText as Text, AppTextInput } from "~/t3/components/ui/AppText";
+import { cn } from "~/t3/lib/cn";
 import { Loading } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
-/** Room kept around the card inside the sheet. */
-const GUTTER = 12;
-
 export default function AskSheet() {
   const { id = "" } = useLocalSearchParams<{ id: string }>();
-  const colors = useColors();
   const raw = id.slice(id.indexOf(":") + 1);
-  // The card's room: what the sheet gives, less the bar and gutters. The details or answers scroll inside it.
-  const room = useSharedValue(0);
-  const maxHeight = useDerivedValue(() => room.value);
+  const { height } = useWindowDimensions();
+  // On iOS the sheet fits what it holds (_layout.tsx), so the form is never stretched; elsewhere it fills the modal.
+  const fits = Platform.OS === "ios";
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <View className="flex-row items-center justify-end px-3 pt-2">
-        <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => router.back()} hitSlop={8} className="min-h-[44px] justify-center px-2 active:opacity-60">
-          <Text className="font-t3-medium text-base text-primary-text">Close</Text>
-        </Pressable>
-      </View>
-      <View className="flex-1 justify-end" style={{ padding: GUTTER }} onLayout={(event) => room.set(Math.max(0, event.nativeEvent.layout.height - GUTTER * 2))}>
-        {id.startsWith("question:") ? <TaskQuestion taskId={raw} maxHeight={maxHeight} />
-          : id.startsWith("approval:") ? <Approval approvalId={raw} maxHeight={maxHeight} />
+    <KeyboardAvoidingView automaticOffset behavior="padding" collapsable={false} className={cn("bg-sheet", !fits && "flex-1")}>
+      <ScrollView keyboardShouldPersistTaps="handled" className="grow-0" style={{ maxHeight: height * 0.85 }}
+        contentContainerClassName="gap-4 px-5 pb-8 pt-4">
+        {id.startsWith("question:") ? <TaskQuestion taskId={raw} />
+          : id.startsWith("approval:") ? <Approval approvalId={raw} />
             : <Gone>There's nothing to answer here.</Gone>}
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+/** The sheet's top line: what it is about, and Close. */
+function Header({ kicker, title }: { kicker: string; title: string }) {
+  return (
+    <View className="flex-row items-start gap-3">
+      <View className="min-w-0 flex-1 gap-0.5">
+        <Text className="text-xs font-t3-medium uppercase tracking-wide text-warning-foreground">{kicker}</Text>
+        <Text accessibilityRole="header" className="font-t3-semibold text-lg text-foreground">{title}</Text>
       </View>
+      <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => router.back()} hitSlop={8} className="min-h-[44px] justify-center active:opacity-60">
+        <Text className="font-t3-medium text-base text-primary-text">Close</Text>
+      </Pressable>
     </View>
   );
 }
 
 function Gone({ children }: { children: ReactNode }) {
-  return <View className="flex-1 items-center justify-center px-6"><Text className="text-center text-base text-foreground-muted">{children}</Text></View>;
+  return (
+    <>
+      <Header kicker="Board" title="Not waiting any more" />
+      <Text className="text-base text-foreground-muted">{children}</Text>
+    </>
+  );
 }
 
-type Room = DerivedValue<number>;
+/** A task's question as last seen waiting: kept while the answer goes, so the task moving on doesn't flash "already answered". */
+type Shown = Pick<BoardThread, "id" | "title" | "question" | "updatedAt">;
 
 /** A blocked task's question, as the Board asks it: Yes or No where it reads as one, Ask again once it expired, or your words. */
-function TaskQuestion({ taskId, maxHeight }: { taskId: string; maxHeight: Room }) {
-  const { session, connection } = usePerry();
+function TaskQuestion({ taskId }: { taskId: string }) {
+  const { session } = usePerry();
   const view = useQuery(api.board.thread, { key: session!.server.key, id: `task:${taskId}` });
-  const cardProgress = useSharedValue(1);
-  const cardCoverage = useSharedValue(0);
-  // Once Perry has the answer the sheet closes; the task moving on meanwhile is not news.
-  const answered = useRef(false);
-  if (answered.current) return null;
-  if (view === undefined) return <Loading label="Opening the question" />;
   const thread = view?.thread;
-  if (!thread || thread.status !== "waiting" || !thread.question) return <Gone>That question has already been answered or is no longer waiting.</Gone>;
-  const asked: Asked = { kind: "task", id: thread.id, item: { kind: "question", id: taskId as Id<"tasks">, title: thread.title, text: thread.question, at: thread.updatedAt } };
+  const waiting = thread && thread.status === "waiting" && thread.question ? thread : null;
+  const [shown, setShown] = useState<Shown | null>(null);
+  // Answering: from the press until the sheet is gone.
+  const [answering, setAnswering] = useState(false);
+  if (waiting && !answering && (shown?.id !== waiting.id || shown.question !== waiting.question || shown.updatedAt !== waiting.updatedAt)) {
+    setShown({ id: waiting.id, title: waiting.title, question: waiting.question, updatedAt: waiting.updatedAt });
+  }
+  const current = answering ? shown : waiting && shown;
+  if (view === undefined && !current) return <Loading label="Opening the question" />;
+  if (!current) return <Gone>That question has already been answered or is no longer waiting.</Gone>;
+  const item: TaskQuestionItem = { kind: "question", id: taskId as Id<"tasks">, title: current.title, text: current.question!, at: current.updatedAt };
+  return <TaskForm key={`${current.updatedAt}`} item={item} onAnswering={setAnswering} />;
+}
+
+function TaskForm({ item, onAnswering }: { item: TaskQuestionItem; onAnswering: (answering: boolean) => void }) {
+  const { connection } = usePerry();
+  const task = useTaskAnswer(item);
+  const [choice, setChoice] = useState<string | null>(null);
+  const [own, setOwn] = useState("");
+  const offline = connection.status !== "online";
+  const options = task.expired ? ["Ask again"] : task.need.yesNo ? ["Yes", "No"] : [];
+  const answer = own.trim() || (choice ? TASK_REPLIES[choice] ?? choice : "");
+  const ready = Boolean(answer) && task.ready && !task.busy && !offline;
+  const send = async () => {
+    if (!ready) return;
+    onAnswering(true);
+    if (await task.send(answer)) {
+      haptic.success();
+      router.back();
+    } else onAnswering(false);
+  };
   return (
-    <QuestionDock asked={asked} onAnswering={() => {}}
-      onAnswered={() => { answered.current = true; haptic.success(); router.back(); }}
-      layout={{ canOperateThread: connection.status === "online", maxHeight, collapsed: false, onToggleCollapsed: () => router.back(), cardProgress, cardCoverage }} />
+    <View testID="ask-question" className="gap-4">
+      <Header kicker="Question" title={task.title} />
+      <Text selectable className="text-base text-foreground">{task.need.question}</Text>
+      {task.need.details ? <Text selectable className="text-sm text-foreground-secondary">{task.need.details}</Text> : null}
+      {options.length ? (
+        <View accessibilityRole="radiogroup" className="flex-row flex-wrap gap-2">
+          {options.map((label) => {
+            const on = !own.trim() && choice === label;
+            return (
+              <Pressable key={label} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={label}
+                onPress={() => { setOwn(""); setChoice(label); }}
+                className={cn("min-h-[44px] justify-center rounded-full border px-5 active:opacity-70", on ? "border-primary bg-primary/12" : "border-input-border bg-user-bubble")}>
+                <Text className={cn("font-t3-medium text-base", on ? "text-primary-text" : "text-secondary-foreground")}>{label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+      <AppTextInput accessibilityLabel={`Your answer to ${task.title}`} placeholder={options.length ? "Or say it in your words" : "Your answer"}
+        value={own} onChangeText={(text) => { setChoice(null); setOwn(text); }} multiline maxLength={4000} editable={!task.busy} className="max-h-40" />
+      {task.error ? <Text accessibilityRole="alert" className="text-sm text-danger-foreground">{task.error}</Text> : null}
+      {offline ? <Text className="text-sm text-foreground-muted">You can answer once Perry is connected.</Text> : null}
+      <Action fullWidth tone="primary" label={task.busy ? "Sending…" : "Continue"} accessibilityLabel="Continue" disabled={!ready} loading={task.busy} onPress={() => void send()} />
+    </View>
   );
 }
 
 /** An approval read whole: a change to Brain's lines, or a command with no chat to dock in. */
-function Approval({ approvalId, maxHeight }: { approvalId: string; maxHeight: Room }) {
-  const { session, connection } = usePerry();
-  const { key } = session!.server;
+function Approval({ approvalId }: { approvalId: string }) {
+  const { key } = usePerry().session!.server;
   const approval = useQuery(api.approvals.active, { key, id: approvalId });
   const recent = useQuery(api.approvals.recent, approval === null ? { key } : "skip");
+  // Kept while an answer goes: Perry's list drops it before the sheet has closed.
+  const [held, setHeld] = useState<PendingApproval | null>(null);
+  if (held) return <ApprovalForm approval={held} onAnswering={(on) => setHeld(on ? held : null)} />;
   if (approval === undefined || (approval === null && recent === undefined)) return <Loading label="Opening the approval" />;
   if (!approval) return <Gone>{describeSettled(recent?.find((row) => row.id === approvalId))}</Gone>;
-  return <ApprovalCard approval={approval} offline={connection.status !== "online"} maxHeight={maxHeight} />;
+  return <ApprovalForm approval={approval} onAnswering={(on) => setHeld(on ? approval : null)} />;
 }
 
-function ApprovalCard({ approval, offline, maxHeight }: { approval: PendingApproval; offline: boolean; maxHeight: Room }) {
+type Choice = "approve" | "decline" | "always";
+
+function ApprovalForm({ approval, onAnswering }: { approval: PendingApproval; onAnswering: (answering: boolean) => void }) {
   const client = useConvex();
-  const { key } = usePerry().session!.server;
+  const { session, connection } = usePerry();
+  const { key } = session!.server;
   const { say } = usePush();
-  const [responding, setResponding] = useState<string | null>(null);
-  const respond = async (requestId: string, decision: ApprovalDecision) => {
-    if (responding !== null || offline) return;
-    setResponding(requestId);
-    if (decision === "decline") haptic.light();
-    const outcome = await decide(client, key, approval, decision);
-    say(outcome);
+  const offline = connection.status !== "online";
+  const [answering, setAnswering] = useState<Choice | null>(null);
+  // What went wrong stays in the sheet, beside what it is about, not on the Board behind it.
+  const [warning, setWarning] = useState("");
+  const brain = approval.proposal ? { ...approval, proposal: approval.proposal } : null;
+  const respond = async (choice: Choice) => {
+    if (answering !== null || offline) return;
+    setAnswering(choice);
+    setWarning("");
+    onAnswering(true);
+    if (choice === "decline") haptic.light();
+    const outcome = await decide(client, key, approval, choice);
     if (outcome.tone === "quiet" || outcome.about) {
-      if (outcome.tone === "quiet" && decision !== "decline") haptic.success();
+      say(outcome);
+      if (outcome.tone === "quiet" && choice !== "decline") haptic.success();
       router.back();
-    } else setResponding(null);
+    } else {
+      setWarning(outcome.text);
+      setAnswering(null);
+      onAnswering(false);
+    }
   };
-  return <PendingApprovalCard canOperateThread={!offline} approval={approval} count={1} respondingApprovalId={responding} onRespond={respond} maxHeight={maxHeight} />;
+  const off = answering !== null || offline;
+  return (
+    <View testID="ask-approval" className="gap-4">
+      <Header kicker={brain ? "Change to Brain" : "Approval"} title={approvalWhat(approval)} />
+      {brain ? <Proposal approval={brain} /> : <Text selectable className="font-mono text-sm text-foreground">{approval.title}</Text>}
+      {brain ? null : <ApprovalDetails approval={approval} />}
+      {warning ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" className="text-sm text-danger-foreground">{warning}</Text> : null}
+      {offline ? <Text className="text-sm text-foreground-muted">You can answer once Perry is connected.</Text> : null}
+      <View className="flex-row gap-2">
+        <View className="flex-1"><Action fullWidth label="Decline" disabled={off} loading={answering === "decline"} onPress={() => void respond("decline")} /></View>
+        <View className="flex-1"><Action fullWidth tone="primary" label={yesLabel(approval)} disabled={off} loading={answering === "approve"} onPress={() => void respond("approve")} /></View>
+      </View>
+      {approval.alwaysAllow && !brain ? (
+        <View className="gap-1.5">
+          <Text className="text-xs text-warning-foreground">Always allow saves a rule for {approval.alwaysAllow}.</Text>
+          <Action fullWidth label="Always allow this rule" disabled={off} loading={answering === "always"} onPress={() => void respond("always")} />
+        </View>
+      ) : null}
+    </View>
+  );
 }

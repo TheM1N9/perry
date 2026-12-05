@@ -10,7 +10,7 @@ Everything runs in one process on a throwaway home (`node_modules/.cache/perry-p
 Perry's real functions over SQLite, called through the real route handlers (`app/api/backend/call`, `app/api/backend/events`),
 so device-key auth, the session check, admission and JSON encoding are counted. Ten paired phones are real
 `BackendClient`s (`client/backend.ts`) whose fetch goes straight to those handlers, each with what the phone keeps
-mounted (chat list, Needs you, an open long chat and its stream).
+mounted (chat list, the Board, an open long chat and its stream).
 
 Seeded per chat count: the chats (one run each, a task for one in five), 50 pending approvals, 10 phones, and a long
 chat of 2,000 messages and 1,000 finished turns, each keeping its ~40 kB of instructions as `convex/brain.ts` stores them.
