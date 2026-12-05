@@ -89,7 +89,9 @@ try {
     check(`${engine} uses its own engine label`,await browser.evaluate(`${row(entry.text)}.querySelector('[data-message-delivery]').textContent.includes(${JSON.stringify(engine==="claude"?"Claude Code":"Grok")})`));
     await call("codex:finishTurn",{token,id:turn,stopped:true});
   }
-  await go(chat);
+  // In a chat of their own, so the message Retry sends leaves the main chat as the steps after these expect it.
+  const rejectChat=await call("dashboard:createChat",{key});
+  await go(rejectChat);
   // The actual send handler runs; only its transport is held, then rejected (until `pass` lets sends through).
   await browser.evaluate(`(()=>{const original=window.fetch;window.__deliveryTransport={};window.fetch=(url,options)=>{if(url==='/api/backend/call'&&!window.__deliveryTransport.pass&&JSON.parse(options?.body||'{}').path==='dashboard:sendChat')return new Promise(resolve=>{window.__deliveryTransport.release=()=>resolve(new Response(JSON.stringify({error:'Synthetic send rejected'}),{status:400,headers:{'content-type':'application/json'}}));});return original(url,options);};document.querySelector('#composer').focus();return true;})()`);
   // A rejected send stays in the chat as it was written, with Retry, Edit and Discard; nothing goes back silently.
@@ -98,8 +100,10 @@ try {
   const sendRejected=async text=>{
     await browser.evaluate("document.querySelector('#composer').focus();true");
     await browser.send("Input.insertText",{text});
-    await pageUntil("document.querySelector('button[aria-label=\"Send message\"]')?.disabled===false");
-    await browser.evaluate("document.querySelector('button[aria-label=\"Send message\"]').click()");
+    // With a reply still going (the retried message is queued behind it), Send adds to that reply.
+    const send="document.querySelector('button[aria-label=\"Send message\"], button[aria-label=\"Send into the reply\"]')";
+    await pageUntil(`${send}?.disabled===false`);
+    await browser.evaluate(`${send}.click()`);
     await stage(text,"sending");
     await browser.evaluate("window.__deliveryTransport.release();true");
     await pageUntil(`${failed(text)}?.textContent.includes('Synthetic send rejected')`,`${text}: kept as failed`);

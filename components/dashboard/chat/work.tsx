@@ -163,7 +163,11 @@ export function RunSteps({ runIds, live = false, held = false, unresponsive = fa
     : <Skeleton className="my-2 h-4 w-2/3" role="status" aria-label="Loading activity" />}</div>;
   const groups: Array<{ id: string; text: string } | { id: string; steps: WorkStep[] } | { id: string; plan: WorkStep }> = [];
   const latestPlan = [...steps].reverse().find((step) => step.kind === "plan")?.id;
-  const omitted = omitText?.trim() ? [...steps].reverse().find((step) => step.kind === "commentary" && isReplyCopy(step.text, omitText))?.id : undefined;
+  // Live with no words streamed yet, a trailing commentary is the reply arriving ahead of its own stream: it shows
+  // as the reply a moment later, not as a step first. Followed by another step, it is real commentary and shows.
+  const last = steps.at(-1);
+  const omitted = omitText?.trim() ? [...steps].reverse().find((step) => step.kind === "commentary" && isReplyCopy(step.text, omitText))?.id
+    : live && last?.kind === "commentary" ? last.id : undefined;
   let previous: { id: string; steps: WorkStep[] } | undefined;
   for (const step of steps) {
     if ((from !== undefined && step.startedAt < from) || (before !== undefined && step.startedAt >= before)) continue;
