@@ -28,6 +28,8 @@ export type MeetingBridge = {
   /** A meeting's notes were written; the pet says so if it recorded that one. */
   meetingWritten?: (meeting: { id: string; title: string }) => void;
   onCallActive?: (listener: (active: boolean) => void) => () => void;
+  /** The Notetaker's pill (pet/meeting-notice.js) changed what it shows, so he can react: he looks up at a question and nods at notes ready. */
+  onMeetingNotice?: (listener: (kind: "ask" | "recording" | "ready" | "other" | null) => void) => () => void;
   setListenHotkey?: (accelerator: string) => Promise<HotkeyState>;
   show?: () => void;
   setMeetingSuggestions?: (config: { paused: boolean; headsUp: boolean; notice: boolean; upcoming: Array<{ eventId: string; title: string; startsAt: number; endsAt: number; joinUrl?: string }> }) => void;

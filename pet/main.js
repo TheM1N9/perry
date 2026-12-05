@@ -38,7 +38,7 @@ import { SCREEN_RECORDING_SETTINGS, capture, lookKey } from "./look.js";
 import { DEFAULT_HOTKEY, hotkeys, transcribe, warmUp } from "./voice.js";
 import { listener } from "./listen.js";
 import { noticeCalls } from "./notice-calls.js";
-import { meetingNotice } from "./meeting-notice.js";
+import { meetingNotice, recordingTrayIcon } from "./meeting-notice.js";
 import { createDesktop } from "./desktop/index.js";
 import { appDuties } from "./duties.js";
 import { checkoutOf, desktopState, reachable } from "./desktop/server.js";
@@ -319,10 +319,13 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
    */
   const applyMouse = () => {
     if (!win || win.isDestroyed()) return;
-    if (ghost) return win.setIgnoreMouseEvents(true);
+    // Hidden, he forwards nothing: a window that forwards keeps Windows' hook from coming back for the others (the Notetaker's pill).
+    if (ghost || !win.isVisible()) return win.setIgnoreMouseEvents(true);
     if (solid) return win.setIgnoreMouseEvents(false);
     win.setIgnoreMouseEvents(true, { forward: false });
-    win.setIgnoreMouseEvents(true, { forward: true });
+    // The Notetaker's pill forwards too, and the hook comes back only once no window does.
+    if (meetingPrompt) meetingPrompt.reforward(() => win.setIgnoreMouseEvents(true, { forward: true }));
+    else win.setIgnoreMouseEvents(true, { forward: true });
   };
   /**
    * His two ticks, which run only while he is on screen (his window's show and hide, and its going, call this):
@@ -369,7 +372,6 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     // The size is set with the place each time: on a scaled screen, moving alone can grow a window a pixel at a time.
     liveWindow()?.setBounds(framed.bounds);
     sendToPet("pet:place", framed.place);
-    meetingPrompt?.moved();
   };
   /** Where his body's middle is on the screen, for the screen he is on. */
   const bodyPoint = () => ({ x: spot.x + SIZE.width - BODY.width / 2, y: spot.y + SIZE.height - BODY.height / 2 });
@@ -426,7 +428,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       try { url = new URL(ask.joinUrl); } catch { return { phase: "off", error: "That meeting link is invalid." }; }
       if (url.protocol !== "https:" || url.username || url.password || !/(^|\.)(meet\.google\.com|zoom\.us|teams\.microsoft\.com|teams\.live\.com|webex\.com|whereby\.com)$/i.test(url.hostname)) return { phase: "off", error: "That meeting link isn't supported." };
       try { await shell.openExternal(url.href); }
-      catch { return { phase: "off", error: "The meeting link couldn't be opened. Join the call yourself, then choose Start Notetaker." }; }
+      catch { return { phase: "off", error: "The meeting link couldn't be opened. Join the call yourself, then choose Take notes." }; }
     }
     return meetings.start(ask);
   };
@@ -513,9 +515,9 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       },
     });
     win = self;
-    // His timers run only while he is on screen.
-    self.on("show", watchPet);
-    self.on("hide", watchPet);
+    // His timers run only while he is on screen, and he hears the pointer only then (applyMouse).
+    self.on("show", () => { watchPet(); applyMouse(); });
+    self.on("hide", () => { watchPet(); applyMouse(); });
     self.setAlwaysOnTop(true, "floating");
     // skipTransformProcessType: otherwise macOS turns him back into a regular app for this, and his Dock icon comes back.
     self.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false, skipTransformProcessType: true });
@@ -700,15 +702,33 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     ];
   }
 
+  /** The tray's icon: with a red dot while notes are being taken. Each kind is made once. */
+  const trayIcons = new Map();
+  function trayIcon(path) {
+    const recording = meetings?.state().phase === "listening";
+    const key = `${path}:${recording}`;
+    if (!trayIcons.has(key)) trayIcons.set(key, recording ? recordingTrayIcon(path) : nativeImage.createFromPath(path));
+    return trayIcons.get(key);
+  }
+
   /** Start or stop the Notetaker, and its notes: in his tray, or as the desktop app at the top of its menu. */
   function notetakerItems() {
-    const phase = meetings?.state().phase ?? "off";
+    const state = meetings?.state() ?? { phase: "off" };
+    // macOS menus are in title case, Windows ones in sentence case. The shortcut is the one set in Settings, shown, not registered here.
+    const mac = process.platform === "darwin";
+    const words = (text) => (mac ? text.replace(/\b(notes|meeting|live|transcript)\b/g, (word) => word[0].toUpperCase() + word.slice(1)) : text);
+    const keys = listenKeys?.current() ? { accelerator: listenKeys.current(), registerAccelerator: false } : {};
+    if (state.phase === "off") return [
+      { label: words("Take meeting notes"), enabled: Boolean(meetings), click: () => void listenNow(), ...keys },
+      { label: mac ? "Meetings…" : "Meetings", click: () => openDashboard("/meetings") },
+    ];
     return [
-      phase === "off" ? { label: "Start Notetaker", enabled: Boolean(meetings), click: () => void listenNow() }
-        : phase === "starting" ? { label: "Starting Notetaker…", enabled: false }
-        : phase === "stopping" ? { label: "Finishing the transcript…", enabled: false }
-        : { label: "Stop Notetaker", click: () => void meetings.stop() },
-      { label: "Meeting notes", click: () => openDashboard(meetings?.state().id ? `/meetings/${meetings.state().id}` : "/meetings") },
+      // No running time here: a label that changes rebuilds the menu, which closes it under the pointer.
+      ...(state.phase === "listening" ? [{ label: `● Recording · ${state.title ?? "New meeting"}`, enabled: false }] : []),
+      state.phase === "starting" ? { label: words("Cancel notes"), click: () => void meetings.stop() }
+        : state.phase === "stopping" ? { label: words("Finishing transcript…"), enabled: false }
+        : { label: words("Stop notes"), click: () => void meetings.stop(), ...keys },
+      { label: words("Open live notes"), click: () => openDashboard(state.id ? `/meetings/${state.id}` : "/meetings") },
     ];
   }
 
@@ -717,6 +737,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     if (desktop?.enabled()) return desktop.refreshMenu();
     if (!tray) return;
     tray.setToolTip(PAIRED ? "Perry Pet" : healthLabel);
+    tray.setImage(trayIcon(join(HERE, "icon.png")));
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: PAIRED ? "Perry Pet" : healthLabel, enabled: false },
       { type: "separator" },
@@ -751,6 +772,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       menu: () => petItems([], true),
     },
     items: () => notetakerItems(),
+    trayIcon: () => trayIcon(join(HERE, "icon.png")),
     perryChanged: (snapshot) => {
       if (!desktop.enabled()) return;
       startDuties();
@@ -777,7 +799,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     if (duties || !meetings || !meetingPrompt || !listenKeys || quitting) return;
     duties = appDuties({
       call: callMeeting, meetings, notice: meetingPrompt, start: listenNow, listenKeys, onError: reportPetError,
-      saveListenHotkey: (hotkey) => saveState({ listenHotkey: hotkey }),
+      // The tray shows the shortcut beside Take meeting notes.
+      saveListenHotkey: (hotkey) => { saveState({ listenHotkey: hotkey }); refreshMenu(); },
       // His page checks in itself while it is up, and says when the owner is talking to him.
       pageUp: () => Boolean(petPage()),
       presence: () => presenceNow(),
@@ -992,11 +1015,14 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       stop: () => meetings.stop(),
       keepGoing: () => meetings.keepGoing(), holdEnding: (held) => meetings.holdEnding(held), forget: () => meetings.forgetEnded(),
       discard: (id) => callMeeting("meetings:discard", { id }),
-      // Beside him when he is on screen, so what he asks comes from where he stands.
-      anchor: () => (wanted && liveWindow()?.isVisible() ? { x: spot.x + SIZE.width - BODY.width, y: spot.y + SIZE.height - BODY.height, width: BODY.width, height: BODY.height } : null),
+      // The pill is at the top of the screen; he looks up at its questions and nods when notes are ready.
+      react: (kind) => sendToPet("pet:meeting-notice", kind),
+      // Wherever the owner drags it, until dragged back home.
+      place: { read: () => readState().noticeSpot, save: (spot) => saveState({ noticeSpot: spot ?? undefined }) },
       dismiss: (eventId) => callMeeting("meetings:dismissUpcoming", { eventId }), open: openDashboard });
     listenKeys = lookKey(() => {
-      if (meetings.state().phase === "off") void listenNow();
+      // With a question up, the shortcut answers it, keeping the calendar meeting's title.
+      if (meetings.state().phase === "off") { if (!meetingPrompt.answer()) void listenNow(); }
       else void meetings.stop();
     });
     listenKeys.change(readState().listenHotkey ?? "CommandOrControl+Shift+L");
@@ -1025,7 +1051,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     ipcMain.handle("pet:set-listen-hotkey", (event, accelerator) => {
       if (!ownPage(event) || typeof accelerator !== "string") return { hotkey: null, error: "invalid" };
       const result = listenKeys.change(accelerator);
-      if (result.hotkey) saveState({ listenHotkey: result.hotkey });
+      if (result.hotkey) { saveState({ listenHotkey: result.hotkey }); refreshMenu(); }
       return { hotkey: listenKeys.current(), error: result.error ?? null };
     });
     ipcMain.on("pet:last-heard", (event, text) => { if (ownPage(event) && typeof text === "string") lastHeard = text.slice(0, 50_000); });

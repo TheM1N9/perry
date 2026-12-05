@@ -781,7 +781,7 @@ export function createDesktop(host) {
   };
 
   /** What the menu says, to rebuild it only when that changes: rebuilding closes an open one. */
-  const describe = (items) => items.map((item) => [item.label, item.type, item.checked, item.enabled, item.submenu ? describe(item.submenu) : 0]);
+  const describe = (items) => items.map((item) => [item.label, item.type, item.checked, item.enabled, item.accelerator, item.submenu ? describe(item.submenu) : 0]);
 
   function refreshMenu() {
     if (!enabled || hasTray === null) return;
@@ -792,6 +792,8 @@ export function createDesktop(host) {
     menuShown = now;
     if (tray) {
       tray.setContextMenu(Menu.buildFromTemplate(items));
+      // The app's own icon, or the Notetaker's while it records (pet/main.js).
+      if (host.trayIcon) tray.setImage(host.trayIcon());
       tray.setToolTip(count ? `Perry: ${count} need${count === 1 ? "s" : ""} you` : "Perry");
       if (process.platform === "darwin") tray.setTitle(count ? String(count) : "");
     } else setWindowMenu();

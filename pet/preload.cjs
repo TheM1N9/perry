@@ -72,4 +72,9 @@ contextBridge.exposeInMainWorld("perryPet", {
     ipcRenderer.on("pet:call-active", handler);
     return () => ipcRenderer.off("pet:call-active", handler);
   },
+  onMeetingNotice: (listener) => {
+    const handler = (_event, kind) => listener(kind);
+    ipcRenderer.on("pet:meeting-notice", handler);
+    return () => ipcRenderer.off("pet:meeting-notice", handler);
+  },
 });

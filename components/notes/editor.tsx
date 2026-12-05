@@ -113,7 +113,7 @@ export function NoteEditor({ value, onChange, onBlur, label, toolbar = true, pla
   const run = (action: (chain: ReturnType<Editor["chain"]>) => ReturnType<Editor["chain"]>) => () => void action(editor.chain().focus()).run();
   return (
     <div>
-      <div role="toolbar" aria-label="Formatting" className="sticky top-12 z-10 -mx-1 mb-4 flex flex-wrap items-center gap-0.5 bg-background/85 py-1 backdrop-blur-md">
+      <div role="toolbar" aria-label="Formatting" className="sticky top-[calc(3rem+var(--note-toolbar-offset,0px))] z-10 -mx-1 mb-4 flex flex-wrap items-center gap-0.5 bg-background/85 py-1 backdrop-blur-md">
         <Tool label="Bold (Ctrl+B)" active={state?.bold} onClick={run((c) => c.toggleBold())}><BoldIcon /></Tool>
         <Tool label="Italic (Ctrl+I)" active={state?.italic} onClick={run((c) => c.toggleItalic())}><ItalicIcon /></Tool>
         <Tool label="Heading" active={state?.heading} onClick={run((c) => c.toggleHeading({ level: 2 }))}><Heading2Icon /></Tool>

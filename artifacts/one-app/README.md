@@ -30,15 +30,15 @@ The output folder gets `result.json` (each check and what it saw) and
 Written before the checks; each is one, unless marked.
 
 The Notetaker without the pet (`aMeetingRecordsAndWritesNotesWithOnlyTheApp`)
-1. The dashboard's Start Notetaker says no computer is there to listen, because
+1. The dashboard's Take notes says no computer is there to listen, because
    only the pet's page used to check in (`thePetIsOffAndPerryStillSeesTheApp`).
 2. Nothing answers the listening request: it waited for the pet's page.
 3. Answering it turns the pet on, or brings up his window.
 4. The fake microphone's words never reach the transcript.
 5. The dashboard's Stop is not heard, so the meeting never ends.
 6. The notes are never written, or the notes page is empty.
-7. The menu's Start and Stop Notetaker are missing with the pet off, or do
-   nothing (`theMenuStartsAndStopsTheNotetaker`).
+7. The menu's Take meeting notes and Stop notes are missing with the pet off,
+   or do nothing (`theMenuStartsAndStopsTheNotetaker`).
 
 The pet as a window (`thePetTogglesInTheSameProcess`, `noLeakAfterTogglingThePet50Times`)
 8. Show pet starts another process, or leaves a window loaded when off.
