@@ -29,7 +29,8 @@ permissions:
 
 concurrency:
   group: desktop-installers-${{ github.ref }}
-  cancel-in-progress: true
+  # Only a pull request's older run is cancelled: a build of main may be publishing the nightly pre-release.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -114,8 +115,8 @@ jobs:
           set -euo pipefail
           title="Nightly (${GITHUB_SHA::7})"
           if gh release view nightly >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true >/dev/null
             gh release upload nightly out/* --clobber
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true >/dev/null
             keep=$(cd out && ls)
             gh release view nightly --json assets --jq '.assets[].name' | while read -r name; do
               grep -qxF "$name" <<<"$keep" || gh release delete-asset nightly "$name" --yes
