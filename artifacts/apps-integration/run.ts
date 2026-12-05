@@ -193,17 +193,23 @@ try {
   const openNotification = (id: string, data: Record<string, string>) =>
     inPage<boolean>(`function (id, data) { const phone = window.__perryPhone; if (typeof phone?.tap !== "function") return false; phone.tap({ id, action: "open", data }); return true; }`, id, data);
   const onScreen = (words: string, seconds = 30) => until(async () => (await p.text()).includes(words), `"${words}" on the phone`, seconds);
-  /** A tab, as the owner taps it; the address when the web tab bar has no such button. */
+  /** Marks the tab whose first line is `label` (a badge adds a count under it); false when the tab bar has none. */
+  const MARK_TAB = `function (label) {
+    const e = [...document.querySelectorAll('[role="tab"], a, [role="button"]')].find((e) => e.innerText.trim().split("\\n")[0] === label && e.getBoundingClientRect().height > 0);
+    if (!e) return false;
+    e.setAttribute("data-e2e", "tab");
+    return true;
+  }`;
+  /** A tab, as the owner taps it (its label is the first line: a badge adds a count under it); the address when the web tab bar has no such button. */
   const tab = async (label: string, path: string) => {
     // A chat opens over the tabs: back to them first, as a thumb would.
     for (let i = 0; i < 3 && (await p.js(`location.pathname`) as string).startsWith("/chat/"); i++) {
       await p.js(`history.back(), true`);
       await sleep(600);
     }
-    if (await p.js(`[...document.querySelectorAll('[role="tab"], a, [role="button"]')].some(e => e.innerText.trim() === ${JSON.stringify(label)} && e.getBoundingClientRect().height > 0)`)) {
-      await p.js(`(() => { const e = [...document.querySelectorAll('[role="tab"], a, [role="button"]')].find(e => e.innerText.trim() === ${JSON.stringify(label)} && e.getBoundingClientRect().height > 0); e.setAttribute("data-e2e", "tab"); return true; })()`);
+    if (await inPage<boolean>(MARK_TAB, label)) {
       await p.tap('[data-e2e="tab"]');
-      await p.js(`document.querySelector('[data-e2e="tab"]')?.removeAttribute("data-e2e")`);
+      await inPage<boolean>(`function () { document.querySelector('[data-e2e="tab"]')?.removeAttribute("data-e2e"); return true; }`);
     } else await p.go(path);
     await until(async () => (await p.js(`location.pathname`) as string).startsWith(path), `the ${label} tab`, 20);
   };
@@ -410,8 +416,8 @@ try {
 
   await step("approveFromTheNotification", async () => {
     assert.ok(push && approval);
-    const tapped = (action: string) => p.js(`(() => { const phone = window.__perryPhone; if (typeof phone?.tap !== "function") return false; phone.tap({ id: "push-1", action: ${JSON.stringify(action)}, data: ${JSON.stringify(push!.data)} }); return true; })()`);
-    await p.js(`(() => { window.__perryPhone.presented = [{ id: "push-1", data: ${JSON.stringify(push.data)} }]; return true; })()`);
+    const tapped = (action: string) => inPage<boolean>(`function (action, data) { const phone = window.__perryPhone; if (typeof phone?.tap !== "function") return false; phone.tap({ id: "push-1", action, data }); return true; }`, action, push!.data);
+    await inPage<boolean>(`function (data) { window.__perryPhone.presented = [{ id: "push-1", data }]; return true; }`, push.data);
     assert.equal(await tapped("approve"), true, "the app does not listen for taps");
     await until(async () => rows("approvals").find((a) => a._id === approval!.id)?.status === "approved", "the approval approved", 30);
     await onScreen("Approved. It's going ahead.");
@@ -522,18 +528,18 @@ try {
   let boardJob = "";
   let chatTitle = "";
   await step("boardLanes", async () => {
-    // A running chat, a task stopped on a question, and a schedule.
+    // A task stopped on a question first (a running reply would hold the engine it needs), then a running chat and a schedule.
+    boardTask = await call<string>("tasks:queueFromDashboard", { key: KEY, title: BOARD_TASK, prompt: `Sort what is in the shared folder.\nFINISH blocked ${BOARD_QUESTION}` });
+    await tab("Board", "/board");
+    await until(() => inLane("needs", BOARD_QUESTION), "the task's question in Needs you", 120);
     await call("dashboard:sendChat", { key: KEY, id: chatId, text: "QUIET 90" });
     await until(async () => (await app.getChat(chatId)).isRunning, "the chat's reply running", 60);
     chatTitle = (await app.getChat(chatId)).title;
     assert.ok(chatTitle, "the chat has no title to find it by");
-    boardTask = await call<string>("tasks:queueFromDashboard", { key: KEY, title: BOARD_TASK, prompt: `Sort what is in the shared folder.\nFINISH blocked ${BOARD_QUESTION}` });
     boardJob = await call<string>("jobs:saveFromDashboard", { key: KEY, name: BOARD_SCHEDULE, prompt: "Write a short digest of what happened today.", schedule: "0 21 * * *" });
-    await tab("Board", "/board");
-    await until(() => inLane("needs", BOARD_QUESTION), "the task's question in Needs you", 90);
     await until(() => inLane("working", chatTitle), "the running chat in Working", 30);
     await until(() => inLane("next", BOARD_SCHEDULE), "the schedule in Up next", 30);
-    assert.ok(await inLane("next", "Next "), "the schedule without its time");
+    assert.ok(await inLane("next", "Runs "), "the schedule without its time");
     // The running chat's timer counts on its own, between Perry's updates.
     const timer = () => inPage<string>(`function () { const e = [...document.querySelectorAll('[data-testid="lane-working"] [data-testid="board-work-working"]')].map((e) => e.innerText).find((t) => t.includes("Working for")); return e ?? ""; }`);
     const first = await timer();
@@ -545,15 +551,36 @@ try {
     return { first: first.split("\n")[0], later: later.split("\n")[0] };
   });
 
+  await step("boardStopsARunningItem", async () => {
+    assert.ok(await mark('[data-testid="lane-working"] [data-testid="board-work-working"]', chatTitle), "the running chat is not in Working");
+    await p.tap('[data-e2e="row"]');
+    await until(async () => decodeURIComponent(await p.js(`location.pathname`) as string).startsWith("/work/chat:"), "the chat's work page", 20);
+    await until(() => p.visible('[data-testid="work-standing"]'), "how long it has worked", 20);
+    assert.match(await inPage<string>(`function () { return document.querySelector('[data-testid="work-standing"]').innerText; }`), /Working for/);
+    await p.tapText("Stop");
+    await until(() => p.visible('[data-testid="action-sheet"]'), "Stop asks first", 10);
+    await sleep(400); // the sheet fades in
+    await p.shot("13-board-stop-asks");
+    await p.tap('[data-testid="action-sheet"] [aria-label="Stop"]');
+    await until(async () => !(await app.getChat(chatId)).isRunning, "the reply stopped", 30);
+    // Where it stands, said once, under the title.
+    await until(async () => (await inPage<string>(`function () { return document.querySelector('[data-testid="work-standing"]')?.innerText ?? ""; }`)).startsWith("Stopped"), "Stopped under the title", 30);
+    await p.shot("14-board-stopped");
+    await p.js(`history.back(), true`);
+    await until(async () => (await p.js(`location.pathname`) as string).startsWith("/board"), "back on the Board", 20);
+    await until(async () => !(await inLane("working", chatTitle)), "the chat out of Working", 30);
+  });
+
   await step("boardAnswersATaskFromItsSheet", async () => {
     assert.ok(boardTask, "no blocked task");
     await p.tap('[data-testid="board-task-question"]');
     await until(async () => decodeURIComponent(await p.js(`location.pathname`) as string).startsWith("/ask/question:"), "the question's sheet", 20);
-    await until(() => p.visible('[data-testid="question-dock"]'), "the question in its sheet", 30);
+    await until(() => p.visible('[data-testid="ask-question"]'), "the question in its sheet", 30);
     assert.ok((await p.text()).includes(BOARD_QUESTION), "not the task's question");
-    await p.type(`input[aria-label="Your answer to ${BOARD_TASK}"]`, "Start with Downloads");
+    await p.type(`[data-testid="ask-question"] textarea`, "Start with Downloads");
+    assert.equal(await inPage<string>(`function () { return document.querySelector('[data-testid="ask-question"] textarea')?.getAttribute("aria-label") ?? ""; }`), `Your answer to ${BOARD_TASK}`, "the answer box is not named for the task");
     await p.shot("11-board-task-question-sheet");
-    await p.tap('[data-testid="question-dock"] [aria-label="Continue"]');
+    await p.tap('[data-testid="ask-question"] [aria-label="Continue"]');
     await until(async () => (await p.js(`location.pathname`) as string).startsWith("/board"), "the sheet closed, back on the Board", 20);
     await until(async () => !(await inLane("needs", BOARD_QUESTION)), "the question gone from Needs you", 30);
     // Answered, it carries on: Working, and with the fake engine soon Done today.
@@ -563,26 +590,8 @@ try {
     return { lane };
   });
 
-  await step("boardStopsARunningItem", async () => {
-    assert.ok(await mark('[data-testid="lane-working"] [data-testid="board-work-working"]', chatTitle), "the running chat is not in Working");
-    await p.tap('[data-e2e="row"]');
-    await until(async () => decodeURIComponent(await p.js(`location.pathname`) as string).startsWith("/work/chat:"), "the chat's work page", 20);
-    await until(() => p.visible('[data-testid="work-standing"]'), "how long it has worked", 20);
-    assert.match(await inPage<string>(`function () { return document.querySelector('[data-testid="work-standing"]').innerText; }`), /Working for/);
-    await p.tapText("Stop");
-    await until(() => p.visible('[data-testid="action-sheet"]'), "Stop asks first", 10);
-    await p.shot("13-board-stop-asks");
-    await p.tap('[data-testid="action-sheet"] [aria-label="Stop"]');
-    await until(async () => !(await app.getChat(chatId)).isRunning, "the reply stopped", 30);
-    await onScreen("Stopped.");
-    await p.shot("14-board-stopped");
-    await p.js(`history.back(), true`);
-    await until(async () => (await p.js(`location.pathname`) as string).startsWith("/board"), "back on the Board", 20);
-    await until(async () => !(await inLane("working", chatTitle)), "the chat out of Working", 30);
-  });
-
-  await step("boardPausesAndResumes", async () => {
-    const paused = async () => Boolean((await call<{ paused?: boolean }>("pause:status", { key: KEY })).paused);
+  /** Pause, then Resume, from the Board's header and its action sheet. */
+  const pauseFromTheBoard = async (paused: () => Promise<boolean>) => {
     await until(async () => (await p.js(`document.querySelector('[data-testid="board-pause"]')?.getAttribute("aria-disabled")`)) !== "true", "the Board's Pause button", 20);
     await p.tap('[data-testid="board-pause"]');
     await until(() => p.visible('[data-testid="action-sheet"]'), "the pause sheet", 10);
@@ -597,8 +606,15 @@ try {
     await until(async () => !(await paused()), "Perry resumed", 20);
     await until(async () => !(await p.visible('[data-testid="board-paused"]')), "the paused line gone", 20);
     await p.shot("16-board-resumed");
-  });
+  };
 
+  await step("boardPausesAndResumes", async () => {
+    const paused = async () => Boolean((await call<{ paused?: boolean }>("pause:status", { key: KEY })).paused);
+    try { await pauseFromTheBoard(paused); } finally {
+      // Never left paused for the steps after it, whatever happened here.
+      if (await paused()) await call("pause:set", { key: KEY, paused: false }).catch(() => {});
+    }
+  });
   await step("oldNeedsYouLinkLandsOnTheBoard", async () => {
     await call("dashboard:sendChat", { key: KEY, id: chatId, text: "RUN echo apps-e2e-board-link" });
     let waiting: { id: string } | undefined;
@@ -608,6 +624,7 @@ try {
     await p.send("Page.navigate", { url: link.href });
     await until(async () => (await p.js(`location.pathname`) as string).startsWith("/board"), "the Board from the old link", 60);
     await until(() => inLane("opened", "echo apps-e2e-board-link"), "the link's approval at the Board's top", 30);
+    await sleep(400); // the lanes slide down under it
     await p.shot("17-board-old-link");
     await p.tap('[data-testid="lane-opened"] [aria-label="Allow once"]');
     await until(() => rows("approvals").find((a) => a._id === waiting!.id)?.status === "approved", "approved from the Board", 30);
@@ -709,19 +726,33 @@ try {
 
   await step("todosSwipeToTomorrowThenUndo", async () => {
     const { timezone } = await todoList();
+    const today = onOwnersClock(Date.now(), timezone).day;
+    const tomorrow = dayAfter(today);
+    // Due tomorrow already (added after 2 pm), a swipe to tomorrow would change nothing: first it is today's, late.
+    if (onOwnersClock(todoDue, timezone).day !== today) {
+      // A day back, then by however far a clock change that night moved 2 pm, so it is today at 2 pm on the owner's clock.
+      const dayBack = onOwnersClock(todoDue - 86_400_000, timezone);
+      const todayAtTwo = todoDue - 86_400_000 - ((dayBack.hour - 14) * 60 + dayBack.minute) * 60_000;
+      await call("todos:edit", { key: KEY, id: todoId, dueAt: todayAtTwo });
+      todoDue = todayAtTwo;
+      assert.deepEqual(onOwnersClock(todoDue, timezone), { day: today, hour: 14, minute: 0 }, "not moved to today at 2 pm");
+      await until(() => inSection("today", TODO_TITLE), "the to-do in Today", 20);
+    }
     const from = sent.length;
+    const edits = () => sent.slice(from).filter((s) => s.path === "todos:edit").length;
     assert.ok(await mark('[data-testid="todo-row"]', TODO_TITLE), "the to-do's row");
     await swipeRow(1);
-    const tomorrow = dayAfter(onOwnersClock(Date.now(), timezone).day);
+    await until(async () => edits() >= 1, "the swipe's todos:edit", 20);
     await until(async () => { const todo = await todoNamed(TODO_TITLE); return Boolean(todo?.dueAt) && onOwnersClock(todo!.dueAt!, timezone).day === tomorrow; }, "moved to tomorrow", 20);
     const moved = (await todoNamed(TODO_TITLE))!;
     assert.deepEqual(onOwnersClock(moved.dueAt!, timezone), { day: tomorrow, hour: 14, minute: 0 });
-    assert.ok(sent.slice(from).some((s) => s.path === "todos:edit"), "no edit sent");
     await until(() => inSection("later", TODO_TITLE), "the to-do in Later", 20);
     await until(() => p.visible('[data-testid="todo-undo"]'), "the Undo notice", 10);
     await p.shot("22-todos-tomorrow");
     await p.tapText("Undo");
+    await until(async () => edits() >= 2, "Undo's todos:edit", 20);
     await until(async () => (await todoNamed(TODO_TITLE))?.dueAt === todoDue, "its time put back", 20);
+    await until(() => inSection("today", TODO_TITLE), "the to-do back in Today", 20);
     await p.shot("23-todos-tomorrow-undone");
   });
 

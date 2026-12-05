@@ -348,8 +348,8 @@ try {
     return { shots: ["board-desktop-light", "board-desktop-dark", "board-phone-light", "board-phone-dark", "question-pane-phone-light", "question-pane-phone-dark", "updates-desktop-light"] };
   });
 
-  // --- The phone app's Needs you, on the same Perry -------------------------------------------------------------------
-  await step("phoneNeedsYouAsksPlainQuestions", async () => {
+  // --- The phone app's Board, on the same Perry: its Needs you lane, and a question's sheet ---------------------------
+  await step("phoneBoardAsksPlainQuestions", async () => {
     await p.send("Emulation.clearDeviceMetricsOverride");
     await narrow();
     await p.send("Page.navigate", { url: ORIGIN });
@@ -359,19 +359,35 @@ try {
     await p.type(`input[aria-label="Perry's address"]`, ORIGIN);
     await p.tapText("Pair");
     await until(() => p.visible('[aria-label="New chat"]'), "the phone's chat list", 60);
-    await p.send("Page.navigate", { url: `${ORIGIN}/needs-you` });
-    await until(async () => /Should I publish the 70-second cut to both channels\?/.test(await p.text()), "the phone's Needs you", 60);
+    await p.send("Page.navigate", { url: `${ORIGIN}/board` });
+    const needs = async () => await p.js(`document.querySelector('[data-testid="lane-needs"]')?.innerText ?? ""`) as string;
+    await until(async () => /Should I publish the 70-second cut to both channels\?/.test(await needs()), "the phone Board's Needs you", 60);
     await sleep(1000);
-    const text = await p.text();
-    assert.deepEqual(leaks(text), [], "ids, paths, JSON or tool names on the phone's Needs you");
+    const text = await needs();
+    assert.deepEqual(leaks(text), [], "ids, paths, JSON or tool names in the phone Board's Needs you");
     assert.equal((text.match(/update a Google Doc/g) ?? []).length, 1, "the expired approval twice on the phone");
     assert.match(text, /Waiting 4 days/);
-    assert.ok(await p.js(`[...document.querySelectorAll('[role="button"]')].some(b => b.innerText.trim() === "Yes")`), "no Yes on a yes-or-no question");
-    assert.ok(await p.js(`[...document.querySelectorAll('[role="button"]')].some(b => b.innerText.trim() === "Ask again")`), "no Ask again on the expired approval");
-    await p.shot("phone-needs-you-light");
+    // Each question opens in its sheet, with the answers the desktop gives it. Only a visible row: in a browser the tabs
+    // stay mounted, and a page loaded at /board holds a hidden Board behind the shown one.
+    const answers = async (row: "publish" | "again") => {
+      // Waited for: right after a sheet closes the Board is not shown again yet.
+      const mark = () => p.js(row === "publish"
+        ? `(() => { document.querySelectorAll('[data-e2e="ask"]').forEach((x) => x.removeAttribute("data-e2e")); const e = [...document.querySelectorAll('[data-testid="board-task-question"]')].find((e) => e.innerText.includes("70-second cut") && e.getBoundingClientRect().height > 0); e?.setAttribute("data-e2e", "ask"); return Boolean(e); })()`
+        : `(() => { document.querySelectorAll('[data-e2e="ask"]').forEach((x) => x.removeAttribute("data-e2e")); const e = [...document.querySelectorAll('[data-testid="board-task-question"]')].find((e) => e.innerText.includes("update a Google Doc") && e.getBoundingClientRect().height > 0); e?.setAttribute("data-e2e", "ask"); return Boolean(e); })()`) as Promise<boolean>;
+      await until(mark, `the row for the ${row} question`, 20);
+      await p.tap('[data-e2e="ask"]');
+      await until(() => p.visible('[data-testid="ask-question"]'), "the question's sheet", 30);
+      const options = await p.js(`[...document.querySelectorAll('[data-testid="ask-question"] [role="radio"], [data-testid="ask-question"] [role="button"]')].map((e) => e.innerText.trim())`) as string[];
+      await p.js(`history.back(), true`);
+      await until(async () => (await p.js(`location.pathname`) as string).startsWith("/board"), "back on the Board", 20);
+      return options;
+    };
+    assert.ok((await answers("publish")).some((label) => label.startsWith("Yes")), "no Yes on a yes-or-no question");
+    assert.ok((await answers("again")).some((label) => label.startsWith("Ask again")), "no Ask again on the expired approval");
+    await p.shot("phone-board-light");
     await theme("dark");
     await sleep(800);
-    await p.shot("phone-needs-you-dark");
+    await p.shot("phone-board-dark");
     await theme("light");
     return { origin: "LAN proxy" };
   });

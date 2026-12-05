@@ -11,7 +11,7 @@ bun artifacts/board-quality/run.ts /tmp/board-quality
 
 It writes `result.json` (one entry per check, `passed`), `board.json` (the board's threads, as the owner sees them), and
 screenshots: the Board at desktop and phone width in light and dark, a question's pane, Updates, and the phone's
-Needs you in light and dark.
+Board in light and dark.
 
 ## The fixtures
 
@@ -52,6 +52,6 @@ Needs you in light and dark.
 - `updatesBadgeCountsOnlyWhatNeedsTheOwner`: the badge is 4: the failed notifications (one line), the receipts task
   that failed twice (one line), the archive task, and the owner's failed schedule. Updates hides the scheduler noise.
 - `screenshotsLightDarkDesktopPhone`: the screenshots are taken, and at phone width the page does not scroll sideways.
-- `phoneNeedsYouAsksPlainQuestions`: after pairing over the LAN proxy, the phone's Needs you shows the plain question
-  and "Waiting 4 days", shows the expired approval once, gives a yes-or-no question a Yes button and the expired approval an Ask again button, and shows no
-  internal text.
+- `phoneBoardAsksPlainQuestions`: after pairing over the LAN proxy, the phone Board's Needs you lane shows the plain
+  question and "Waiting 4 days", shows the expired approval once and no internal text; opened, the yes-or-no
+  question's sheet offers Yes and the expired approval's offers Ask again.

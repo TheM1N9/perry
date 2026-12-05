@@ -299,7 +299,7 @@ function AskBar({ meetingId, disabled, onHeight }: { meetingId: string; disabled
       <View className="w-full max-w-[640px] gap-1.5 self-center px-4 pt-2">
         {failed ? <Text accessibilityRole="alert" className="px-1 text-sm text-danger-foreground">{failed}</Text> : null}
         {shownAsking ? <Text accessibilityLiveRegion="polite" className="px-1 text-sm text-foreground-muted">Asking Perry…</Text> : null}
-        <View className="flex-row items-center gap-2 rounded-full border border-input-border bg-input pl-4 pr-1">
+        <View className="flex-row items-center gap-2 rounded-full border border-control-border bg-input pl-4 pr-1">
           <TextInput value={text} onChangeText={setText} editable={!disabled && !asking} placeholder={disabled ? "Ask when Perry is back" : "Ask about this meeting…"}
             accessibilityLabel="Ask about this meeting" returnKeyType="send" submitBehavior="blurAndSubmit" onSubmitEditing={send}
             placeholderTextColor={theme["--color-foreground-muted"]} cursorColor={theme["--color-focus"]} selectionColor={theme["--color-focus"]}

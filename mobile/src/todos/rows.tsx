@@ -12,7 +12,7 @@ import { Pressable, View, type AccessibilityActionEvent } from "react-native";
 import Animated, { Easing, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import type { TodoView } from "@/convex/todos";
 import { dueLabel, repeatLabel } from "@/lib/when";
-import { haptic, ROW_EXIT, ROW_LAYOUT } from "~/board/motion";
+import { FADE_IN, haptic } from "~/board/motion";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { cn } from "~/t3/lib/cn";
@@ -46,7 +46,7 @@ export function Streak({ days }: { days: number }) {
 
 export type RowActions = { done: (todo: TodoView) => void; undone: (todo: TodoView) => void; tomorrow: (todo: TodoView) => void; remove: (todo: TodoView) => void; open: (todo: TodoView) => void };
 
-/** One row's place in a section: it fades out when it leaves, and the section closes the gap. */
+/** One row's place in a section: it takes its place at once and fades in, as the Board's rows do (src/board/motion.tsx). */
 export const TodoRow = memo(function TodoRow({ todo, now, first, readOnly, highlighted, actions }: {
   todo: TodoView; now: number; first: boolean; readOnly: boolean; highlighted: boolean; actions: RowActions;
 }) {
@@ -58,16 +58,21 @@ export const TodoRow = memo(function TodoRow({ todo, now, first, readOnly, highl
   const when = !done && todo.dueAt !== undefined ? dueLabel(todo.dueAt, now) : undefined;
   const repeats = todo.repeat ? repeatLabel(todo.repeat) : undefined;
 
-  // Ticked: the circle fills first, then the row moves. The wait ends with the row.
+  // Ticked: the circle fills first, then the row moves. A row that goes before the fill ends still sends its tick.
   const [ticking, setTicking] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const ticked = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+    ticked.current?.();
+  }, []);
   const tick = () => {
     if (locked || ticking) return;
     if (done) { actions.undone(todo); return; }
     setTicking(true);
     haptic.success();
-    timer.current = setTimeout(() => { timer.current = null; setTicking(false); actions.done(todo); }, 150);
+    ticked.current = () => { ticked.current = null; actions.done(todo); };
+    timer.current = setTimeout(() => { timer.current = null; setTicking(false); ticked.current?.(); }, 150);
   };
 
   const spoken = [todo.title, late && when ? `late, was due ${when}` : when, repeats ? `repeats ${repeats.toLowerCase()}` : undefined, todo.by === "assistant" ? "Perry added this" : undefined].filter(Boolean).join(", ");
@@ -83,7 +88,7 @@ export const TodoRow = memo(function TodoRow({ todo, now, first, readOnly, highl
   };
 
   return (
-    <Animated.View exiting={ROW_EXIT} layout={ROW_LAYOUT} className={cn(!first && "border-t border-separator")}>
+    <Animated.View entering={FADE_IN} className={cn(!first && "border-t border-separator")}>
       <TodoSwipe enabled={!locked}
         left={done ? undefined : { label: "Tomorrow", icon: "calendar.badge.clock", tone: "primary", onCommit: () => actions.tomorrow(todo) }}
         right={{ label: "Delete", icon: "trash", tone: "danger", onCommit: () => actions.remove(todo) }}>

@@ -46,7 +46,7 @@ const CONTENT_MAX_WIDTH = 720;
 
 export default function Thread() {
   // `approval`, `question`: what a notification opened the chat for (src/push/payload.ts).
-  const { id: param, approval: focusApproval, question: focusQuestion } = useLocalSearchParams<{ id: string; approval?: string; question?: string }>();
+  const { id: param, approval: focusApproval, question: focusQuestion, from } = useLocalSearchParams<{ id: string; approval?: string; question?: string; from?: string }>();
   const fresh = param === "new";
   const { session, connection } = usePerry();
   const server: Server = useMemo(() => ({ url: session!.server.url, key: session!.server.key }), [session]);
@@ -320,7 +320,7 @@ export default function Thread() {
   const empty = entries.length === 0;
   return (
     <View style={{ flex: 1, backgroundColor: theme["--color-screen"] }} onLayout={onScreenLayout}>
-      <Stack.Screen options={{ title, headerBackTitle: "Chats", headerStyle: { backgroundColor: theme["--color-screen"] }, ...(id && chat ? { headerRight: () => <SettleControl id={id} title={title} settled={chat.settledAt !== undefined} running={chat.isRunning} offline={offline} /> } : {}) }} />
+      <Stack.Screen options={{ title, headerBackTitle: from === "board" ? "Board" : from === "work" ? "Back" : "Chats", headerStyle: { backgroundColor: theme["--color-screen"] }, ...(id && chat ? { headerRight: () => <SettleControl id={id} title={title} settled={chat.settledAt !== undefined} running={chat.isRunning} offline={offline} /> } : {}) }} />
       <View className="px-4"><ConnectionBanner />{id && chat?.settledAt !== undefined ? <SettledLine id={id} title={title} settledAt={chat.settledAt} deletesAt={chat.deletesAt} offline={offline} /> : null}</View>
       <View style={{ flex: 1 }}>
         <ChatFeed listRef={listRef} chatKey={id ?? param} entries={entries} server={server} header={header}

@@ -101,7 +101,7 @@ function Steps({ work, serverKey, rowSizing }: { work: Work; serverKey: string; 
           {shown.map((step) => <StepRow key={step.id} step={step} rowSizing={rowSizing} />)}
         </WorkLogRows>
       </WorkLogBlock>
-      {!shown.length ? <Note>No steps were kept for this reply.</Note> : null}
+      {!shown.length ? <Note>{work.status === "running" ? "Working on it. Its steps show here as it takes them." : "No steps were kept for this reply."}</Note> : null}
     </View>
   );
 }

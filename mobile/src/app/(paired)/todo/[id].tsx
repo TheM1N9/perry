@@ -1,10 +1,10 @@
 /**
  * A to-do's sheet, over the To-dos tab: its title, when it is due (the phone's own picker, src/todos/when-field*.tsx),
  * how it repeats (the desktop's choices, lib/when.ts REPEATS), and Delete, asked first in a native action sheet.
- * A new time or repeat is set at once; a new title when Done is pressed or the title is left.
+ * A new time or repeat is set at once; a new title when the title is left or the sheet closes, however it closes.
  */
 import { router, useLocalSearchParams } from "expo-router";
-import { useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -35,36 +35,46 @@ export default function TodoSheet() {
   const colors = useColors();
   const board = useOptionalQuery(api.todos.board, { key: session!.server.key });
   const todo = findTodo(board.value, id);
-  const title = useRef<() => void>(() => {});
-  const done = () => { title.current(); router.back(); };
   return (
     <View testID="todo-sheet" style={{ flex: 1, backgroundColor: colors.background }}>
       <View className="flex-row items-center justify-end px-3 pt-2">
-        <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={done} hitSlop={8} className="min-h-[44px] justify-center px-2 active:opacity-60">
+        <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={() => router.back()} hitSlop={8} className="min-h-[44px] justify-center px-2 active:opacity-60">
           <Text className="font-t3-semibold text-base text-primary-text">Done</Text>
         </Pressable>
       </View>
       {board.value === undefined ? <Loading label="Opening the to-do" />
         : !todo ? <View className="flex-1 items-center justify-center px-6"><Text className="text-center text-base text-foreground-muted">That to-do is gone.</Text></View>
-          : <Editor key={todo.id} todo={todo} readOnly={connection.status !== "online" || isPending(todo)} saveTitle={title} />}
+          : <Editor key={todo.id} todo={todo} zone={board.value.timezone} readOnly={connection.status !== "online" || isPending(todo)} />}
     </View>
   );
 }
 
-function Editor({ todo, readOnly, saveTitle }: { todo: TodoView; readOnly: boolean; saveTitle: { current: () => void } }) {
-  const actions = useTodoActions();
+function Editor({ todo, zone, readOnly }: { todo: TodoView; zone: string; readOnly: boolean }) {
+  const actions = useTodoActions(zone);
   const [ask, askSheet] = useAsk();
   const [words, setWords] = useState(todo.title);
+  // The title the field started from, so only the owner's own edit renames it. Renamed elsewhere while it is open and
+  // left alone here, the field takes the new title.
+  const [from, setFrom] = useState(todo.title);
+  if (todo.title !== from && (words === from || words === todo.title)) {
+    setFrom(todo.title);
+    if (words === from) setWords(todo.title);
+  }
   const [problem, setProblem] = useState("");
   const done = Boolean(todo.doneAt);
   const failed = (what: string) => (cause: unknown) => setProblem(`${what}: ${errorText(cause)}`);
 
+  // Deleted from here: nothing left to rename as it closes.
+  const deleted = useRef(false);
   const save = () => {
     const next = words.replace(/\s+/g, " ").trim();
-    if (readOnly || !next || next === todo.title) return;
+    if (readOnly || deleted.current || !next || next === from || next === todo.title) return;
     void actions.rename(todo, next).catch((cause) => sayTodo({ message: `Couldn't rename “${todo.title}”: ${errorText(cause)}`, failed: true }));
   };
-  saveTitle.current = save;
+  // A title typed and not yet left is saved as the sheet goes: Done, a swipe down or Android's back.
+  const latestSave = useRef(save);
+  useLayoutEffect(() => { latestSave.current = save; });
+  useEffect(() => () => latestSave.current(), []);
 
   const current = repeatOf(todo.repeat);
   const other = todo.repeat && !current ? describeSchedule(todo.repeat) ?? todo.repeat : null;
@@ -77,12 +87,12 @@ function Editor({ todo, readOnly, saveTitle }: { todo: TodoView; readOnly: boole
     title: `Delete “${todo.title}”?`,
     message: "You can undo it for a few seconds.",
     choice: { label: "Delete", destructive: true },
-    onChoose: () => { router.back(); actions.remove(todo); },
+    onChoose: () => { deleted.current = true; router.back(); actions.remove(todo); },
   });
 
   return (
     <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerClassName="gap-5 px-4 pb-10 pt-1">
-      <AppTextInput testID="todo-title" accessibilityLabel="Title" value={words} editable={!readOnly} maxLength={200} multiline={false}
+      <AppTextInput testID="todo-title" className="border-control-border" accessibilityLabel="Title" value={words} editable={!readOnly} maxLength={200} multiline={false}
         autoCapitalize="sentences" autoCorrect returnKeyType="done" submitBehavior="blurAndSubmit"
         onChangeText={(value) => { setWords(value); setProblem(""); }} onSubmitEditing={save} onBlur={save} />
       {todo.by === "assistant" ? (

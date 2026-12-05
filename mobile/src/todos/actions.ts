@@ -4,18 +4,20 @@
  * Done, Tomorrow and Delete say so with Undo (src/todos/undo.tsx); what fails says why.
  *
  * Tomorrow sets the exact time with `edit`, rather than `pushBack`, which counts minutes from now, so Undo puts back
- * the time it had to the minute (or no time).
+ * the time it had to the minute (or no time). Tomorrow and a repeat's schedule are on Perry's clock (`zone`, the
+ * list's timezone; src/todos/zone.ts), where Perry reads them.
  */
 import { useMutation } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { Board, TodoView } from "@/convex/todos";
 import { errorText } from "@/lib/format";
-import { cronFor, type Repeat } from "@/lib/when";
+import { repeatOf, type Repeat } from "@/lib/when";
 import { serverNow } from "~/perry/clock";
 import { usePerry } from "~/perry/provider";
 import { findTodo, tomorrowOf, withoutTodo, withTodo } from "./list";
 import { sayTodo } from "./undo";
+import { cronIn, dayAtIn } from "./zone";
 
 /** A to-do shown before Perry has it, which can't be changed until it has. */
 export const PENDING = "pending-todo:";
@@ -33,7 +35,7 @@ const change = (store: Store, key: string, edit: (board: Board) => Board | undef
   if (next) store.setQuery(api.todos.board, { key }, next);
 };
 
-export function useTodoActions() {
+export function useTodoActions(zone: string | undefined) {
   const { key } = usePerry().session!.server;
   const failed = (what: string) => (cause: unknown) => sayTodo({ message: `${what}: ${errorText(cause)}`, failed: true });
 
@@ -60,7 +62,10 @@ export function useTodoActions() {
 
   return {
     /** Added as typed; it shows on the list at once. Throws when Perry refuses, so the words can be put back. */
-    add: (read: { title: string; dueAt?: number; repeat?: string }) => {
+    add: (said: { title: string; dueAt?: number; repeat?: string }) => {
+      // The reader builds a repeat on the phone's clock; Perry reads it on its own, at the same moment of the day.
+      const kind = repeatOf(said.repeat);
+      const read = kind && said.dueAt !== undefined ? { ...said, repeat: cronIn(kind, said.dueAt, zone) } : said;
       const shown = pendingTodo({ title: read.title.replace(/\s+/g, " ").trim().slice(0, 200), by: "owner", dueAt: read.dueAt, repeat: read.repeat });
       return add.withOptimisticUpdate((store) => change(store, key, (board) => withTodo(board, shown)))(
         { key, title: read.title, ...(read.dueAt ? { dueAt: read.dueAt } : {}), ...(read.repeat ? { repeat: read.repeat } : {}) });
@@ -78,7 +83,7 @@ export function useTodoActions() {
 
     tomorrow: (todo: TodoView) => {
       const before = todo.dueAt ?? null;
-      void moveTo(todo, tomorrowOf(todo, serverNow())).then(
+      void moveTo(todo, tomorrowOf(todo, serverNow(), zone)).then(
         () => sayTodo({ message: `“${todo.title}” moved to tomorrow`, undo: () => void moveTo(todo, before).catch(failed("Couldn't move it back")) }),
         failed(`Couldn't move “${todo.title}”`));
     },
@@ -108,11 +113,11 @@ export function useTodoActions() {
 
     /**
      * Repeats at its own time of day (9 in the morning if it has none), weekly on its day and monthly on its date, as
-     * the desktop's repeat menu sets it; none stops it.
+     * the desktop's repeat menu sets it, all on Perry's clock; none stops it.
      */
     repeat: (todo: TodoView, repeat: Repeat | null) => {
-      const at = todo.dueAt !== undefined ? new Date(todo.dueAt) : new Date(new Date(serverNow()).setHours(9, 0, 0, 0));
-      const schedule = repeat ? cronFor(repeat, at) : null;
+      const at = todo.dueAt ?? dayAtIn(serverNow(), zone, 0, { hour: 9 });
+      const schedule = repeat ? cronIn(repeat, at, zone) : null;
       return setRepeat.withOptimisticUpdate((store, args) => change(store, args.key, (board) => {
         const row = findTodo(board, args.id);
         return row && withTodo(board, { ...row, repeat: args.repeat ?? undefined });

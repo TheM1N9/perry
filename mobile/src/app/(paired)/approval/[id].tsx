@@ -2,8 +2,13 @@
  * perry://approval/&lt;id&gt; (E52): the approval's chat, where it waits above the composer, or the Board, opened on
  * that approval, when it has no chat or is not found. Without a pairing the pairing screen shows instead (the
  * screens behind it are guarded, app/_layout.tsx).
+ *
+ * The Board is reached by going back to the tabs under this (router.dismissTo), not by replacing it: opened cold the
+ * stack is already the tabs and this, and a replace would add a second set of tabs, kept mounted out of sight. A
+ * chat opens over the tabs, so it takes this one's place.
  */
-import { Redirect, useLocalSearchParams } from "expo-router";
+import { Redirect, router, useLocalSearchParams } from "expo-router";
+import { useEffect } from "react";
 import { useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { usePerry } from "~/perry/provider";
@@ -18,9 +23,11 @@ export default function ApprovalLink() {
   // says why and shows the approval once Perry answers; a spinner here would wait without a word.
   const unreachable = connection.status === "offline" || connection.status === "unauthorized" || connection.status === "outdated";
   const approval = useQuery(api.approvals.active, unreachable ? "skip" : { key: session!.server.key, id });
-  if (unreachable) return <Redirect href={{ pathname: "/board", params: { approval: id } }} />;
+  const toBoard = unreachable || approval === null || (approval !== undefined && !approval.chat);
+  useEffect(() => {
+    if (toBoard) router.dismissTo({ pathname: "/board", params: { approval: id } });
+  }, [toBoard, id]);
+  if (toBoard) return null;
   if (approval === undefined) return <Loading label="Opening the approval" />;
-  return approval?.chat
-    ? <Redirect href={{ pathname: "/chat/[id]", params: { id: approval.chat.id, approval: id } }} />
-    : <Redirect href={{ pathname: "/board", params: { approval: id } }} />;
+  return <Redirect href={{ pathname: "/chat/[id]", params: { id: approval.chat!.id, approval: id } }} />;
 }
