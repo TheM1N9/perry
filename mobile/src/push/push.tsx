@@ -160,7 +160,7 @@ export function PushProvider({ children }: { children: ReactNode }) {
     const payload = payloadOf(tap.data);
     if (!payload) return;
     say(null);
-    router.navigate(hrefFor(payload));
+    router.navigate(hrefFor(payload, tap.action !== "open"));
     const { approvalId } = payload;
     if (tap.action !== "open" && payload.kind === "approval" && approvalId) {
       setActions((queue) => [...queue, { approvalId, approved: tap.action === "approve" }]);
