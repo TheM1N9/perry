@@ -21,7 +21,7 @@ import { opensAtLogin, setOpenAtLogin } from "./login.js";
 import { dashboardPages } from "./pages.js";
 import { reports } from "./report.js";
 import { bundledPerry } from "./release.js";
-import { oldSetupInUse, setupFlow } from "./setup.js";
+import { oldSetupInUse, removeOldSetup, setupFlow } from "./setup.js";
 import { call, desktopState, healthy, launcherFile, locate, moveTo, pair, perryCommand, resolveConnection, runPerry, serverVersion, settingsFile, startPerry, unencrypted, unpair } from "./server.js";
 import { watchPath } from "./watch.js";
 import { coverWhileLoading } from "./cover.js";
@@ -108,6 +108,8 @@ export function createDesktop(host) {
   let setup = null;
   /** Whether the move onto the carried release (setup.js, oldSetupInUse) was started this launch (load). */
   let moveAsked = false;
+  /** Whether what a move left behind was looked for this launch (load): once, and only with no move due. */
+  let tidied = false;
   let crashTimer = null;
   let retryTimer = null;
   let signInTimer = null;
@@ -170,9 +172,14 @@ export function createDesktop(host) {
     if (setup?.state().running) return showScreen("setup", { setup: setup.state() });
     // What this app's setup left before it carried Perry (his source, on Bun) moves onto the release it carries, his
     // data, settings and engines kept: on the first look of each launch, rather than started as he was.
-    if (!setup && !moveAsked && connection.mode === "local" && movable()) {
+    if (!setup && !moveAsked && !chore && !starting && connection.mode === "local" && movable()) {
       moveAsked = true;
       return void setUp();
+    }
+    // Moved before, what a removal then couldn't take (a file held on Windows) goes now.
+    if (!setup && !tidied && app.isPackaged && bundledPerry({ packaged: true }) && !movable()) {
+      tidied = true;
+      void removeOldSetup(home);
     }
     const fresh = warm && warm.connection === connection && Date.now() - warm.at < WARM_MS ? warm.found : null;
     warm = null;

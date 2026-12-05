@@ -177,7 +177,7 @@
   function setupWords(setup) {
     if (setup?.moving) {
       if (setup.done) return ["Perry is up to date", "Opening your dashboard…"];
-      if (setup.error) return ["Updating Perry stopped", "Your chats and settings are kept. Try again."];
+      if (setup.error) return ["Updating Perry stopped", setup.error.retry === false ? "Your chats and settings are kept." : "Your chats and settings are kept. Try again."];
       return ["Updating Perry", "Your chats, settings and engines stay as they are. This takes a minute."];
     }
     if (setup?.done) return ["Perry is set up", "Opening your dashboard…"];

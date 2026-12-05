@@ -60,7 +60,14 @@ if (PREBUILT && !process.versions.bun && !process.versions.electron && existsSyn
   const rest = (process.env[key] ?? "").split(delimiter).filter((dir) => dir && dir !== own && dir !== dirname(process.execPath));
   process.env[key] = [own, ...rest].join(delimiter);
 }
-export const PORT = Number(process.env.PERRY_PORT ?? 7377);
+/**
+ * Where the dashboard listens: PERRY_PORT, the environment's, else his settings', else 7377. Prebuilt, his settings
+ * are read here: Bun loads a checkout's .env.local into the environment, and Node, prebuilt, loads nothing.
+ */
+export const PORT = Number(process.env.PERRY_PORT ?? (PREBUILT ? settingsPort(process.env.PERRY_ENV_FILE!) : undefined) ?? 7377);
+function settingsPort(file: string): string | undefined {
+  try { return /^\s*PERRY_PORT\s*=\s*(\d+)\s*$/m.exec(readFileSync(file, "utf8"))?.[1]; } catch { return undefined; }
+}
 const BIN_DIR = join(HOME, "bin");
 const NEXT_CLI = join(REPO, "node_modules", "next", "dist", "bin", "next");
 const BUILD_ID = join(REPO, ".next", "BUILD_ID");

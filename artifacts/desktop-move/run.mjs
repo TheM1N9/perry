@@ -45,15 +45,17 @@ const port = await freePort();
 const key = randomBytes(24).toString("hex");
 const env = {
   ...process.env,
-  HOME: root, PERRY_HOME: home, PERRY_PORT: String(port), PERRY_HOST: "127.0.0.1",
+  // No PERRY_PORT or PERRY_HOST, as the app has none: Perry's port and address are his settings'.
+  HOME: root, PERRY_HOME: home,
   XDG_RUNTIME_DIR: join(root, "run"), XDG_CONFIG_HOME: join(root, ".config"),
   PATH: `${shims}${delimiter}${process.env.PATH}`,
   NO_COLOR: "1", PERRY_TELEMETRY_DISABLED: "1",
 };
-delete env.ELECTRON_RUN_AS_NODE;
+for (const name of ["ELECTRON_RUN_AS_NODE", "PERRY_PORT", "PERRY_HOST", "PERRY_ENV_FILE"]) delete env[name];
 const systemctl = (...args) => spawnSync(join(shims, "systemctl"), ["--user", ...args], { env, encoding: "utf8" });
 const unit = join(root, ".config", "systemd", "user", "perry-runner.service");
 let flow = null;
+let serviceLog = "";
 
 try {
   mkdirSync(env.XDG_RUNTIME_DIR, { recursive: true });
@@ -112,6 +114,8 @@ try {
   void last;
 } finally {
   flow?.dispose();
+  // The service's own output, for a check that failed.
+  serviceLog = read(join(env.XDG_RUNTIME_DIR, "fake-systemd", "perry-runner.service.log")).split("\n").slice(-80).join("\n");
   systemctl("stop", "perry-runner.service");
   try { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
   catch (error) { console.warn(`left ${root}: ${error instanceof Error ? error.message : error}`); }
@@ -119,6 +123,7 @@ try {
 
 mkdirSync(out, { recursive: true });
 const passed = checks.length > 0 && checks.every((item) => item.ok);
-writeFileSync(join(out, "result.json"), `${JSON.stringify({ ok: passed, version, platform: process.platform, arch: process.arch, checks }, null, 2)}\n`);
+writeFileSync(join(out, "result.json"), `${JSON.stringify({ ok: passed, version, platform: process.platform, arch: process.arch, checks, serviceLog }, null, 2)}\n`);
+if (!passed) console.log(`The service's log:\n${serviceLog}`);
 console.log(passed ? "desktop move: passed" : "desktop move: FAILED");
 process.exit(passed ? 0 : 1);

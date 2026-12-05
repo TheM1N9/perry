@@ -39,7 +39,7 @@
  * Nothing is ever run with sudo or as administrator.
  */
 
-import { accessSync, constants, existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync } from "node:fs";
 import { chmod, copyFile, readFile, rename, rm } from "node:fs/promises";
 import { release } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -139,7 +139,22 @@ export const oldSetup = (home) => existsSync(join(appDir(home), "scripts", "perr
  */
 export function oldSetupInUse(home, platform = process.platform) {
   const named = launcherCheckout(home, platform);
-  return oldSetup(home) && named !== null && resolve(named) === resolve(appDir(home));
+  if (!oldSetup(home) || named === null) return false;
+  // A home reached through a link (macOS's /var, a moved folder) names the same folder by another path.
+  const real = (path) => { try { return realpathSync(path); } catch { return resolve(path); } };
+  return real(named) === real(appDir(home));
+}
+
+/**
+ * What this app's setup left before, gone once a release runs in its place: his source and packages (<home>/app) and
+ * the tools it ran on (<home>/runtime/node, bun, pnpm), never the releases beside them, nor any of it while that
+ * Perry is the one in use. A folder still in use (Windows) stays, and goes when this is next called: after a setup,
+ * and as an installed app opens (index.js).
+ */
+export async function removeOldSetup(home, platform = process.platform) {
+  if (oldSetupInUse(home, platform)) return;
+  const dirs = [...(oldSetup(home) ? [appDir(home)] : []), ...TOOLS.map((tool) => toolDir(home, tool))].filter((dir) => existsSync(dir));
+  await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch(() => { /* in use: next time */ })));
 }
 
 export function setupFlow({ fetch, home, commit, bundled = null, execPath = process.execPath, env = process.env, platform = process.platform, kernelRelease = release(), onChange, onError }) {
@@ -191,8 +206,13 @@ export function setupFlow({ fetch, home, commit, bundled = null, execPath = proc
   /** This computer's Perry's address, from his settings (PERRY_PORT), as the service will use it. */
   const localBase = () => {
     let port = env.PERRY_PORT;
-    // KEY=value, spaces around either let be, as Perry reads it.
-    try { port ||= /^\s*PERRY_PORT\s*=\s*(\d+)\s*$/m.exec(readFileSync(join(home, "settings.env"), "utf8"))?.[1]; } catch { /* no settings yet */ }
+    // Moving, the Perry being stopped listens where his checkout's .env.local says, which becomes settings.env only
+    // once he has stopped.
+    const settings = [join(home, "settings.env"), join(appDir(home), ".env.local")];
+    for (const file of moving ? settings.reverse() : settings) {
+      // KEY=value, spaces around either let be, as Perry reads it.
+      try { port ||= /^\s*PERRY_PORT\s*=\s*(\d+)\s*$/m.exec(readFileSync(file, "utf8"))?.[1]; } catch { /* not there */ }
+    }
     return `http://127.0.0.1:${port || 7377}`;
   };
   /** What runs a release's perry command: { program, args, cwd, env }. */
@@ -229,16 +249,6 @@ export function setupFlow({ fetch, home, commit, bundled = null, execPath = proc
     // It holds the dashboard's key.
     if (platform !== "win32") await chmod(to, 0o600);
   }
-  /**
-   * What this app's setup left before, gone once the release runs: his source and packages (<home>/app) and the tools
-   * it ran on (<home>/runtime/node, bun, pnpm). Not the releases beside them. One still in use (Windows) stays, for
-   * the next setup.
-   */
-  async function removeOldSetup() {
-    const dirs = [...(oldSetup(home) ? [appDir(home)] : []), ...TOOLS.map((tool) => toolDir(home, tool))];
-    await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch(() => { /* in use: next setup */ })));
-  }
-
   /** Whether this computer's Perry answers at his address now. */
   async function answers(signal) {
     try {
@@ -403,7 +413,7 @@ export function setupFlow({ fetch, home, commit, bundled = null, execPath = proc
       for (const phase of phases.slice(1)) set(phase, { state: "done", detail: "" });
       set("ready", { detail: "Perry is running" });
       // The release runs, with its service and launcher: what ran before it isn't needed.
-      if (bundled) await removeOldSetup();
+      if (bundled) await removeOldSetup(home);
     },
     // Done by `settings`, which runs them; reached only when it has.
     async build() {},

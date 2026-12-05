@@ -107,6 +107,21 @@ jobs:
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}pnpm --dir pet/installer run smoke
         env:
           PERRY_SMOKE_ENGINE: pi
+      # The disk image itself, as a Mac owner opens it: its app carries Perry, whose own command runs on the Node he
+      # carries, with no Node on PATH (the runner's processor's image; the other is built the same way).
+      - name: The disk image carries Perry
+        if: runner.os == 'macOS'
+        run: |
+          set -o pipefail
+          dmg=$(ls pet/installer/dist/out/*-mac-arm64.dmg)
+          mount=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          perry="$mount/Perry.app/Contents/Resources/perry"
+          tr -d '\n ' < "$perry/perry-artifact.json"; echo
+          if PATH=/usr/bin:/bin command -v node; then echo "node is on the bare PATH"; exit 1; fi
+          PATH=/usr/bin:/bin PERRY_HOME="$(mktemp -d)" "$perry/bin/perry" help | tee "$RUNNER_TEMP/perry-help.txt"
+          grep -q "perry" "$RUNNER_TEMP/perry-help.txt"
       # What the setup-over-a-running-Perry check found (artifacts/desktop-setup-stop), passed or not.
       - if: always()
         uses: actions/upload-artifact@v4
