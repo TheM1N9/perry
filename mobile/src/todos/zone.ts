@@ -66,9 +66,12 @@ export function dayAtIn(now: number, zone: string | undefined, days: number, at:
 
 /**
  * A repeat's schedule, which Perry reads on its own clock: `at`'s time of day there, and its day of the week or of
- * the month there, through the desktop's own builder (lib/when.ts), which reads a date's own clock fields.
+ * the month there, through the desktop's own builder (lib/when.ts). That builder reads a date's own clock fields, so
+ * it is given that day at noon on the phone's clock (never in a clock change's gap), and the time comes from Perry's
+ * clock as it reads.
  */
 export function cronIn(repeat: Repeat, at: number, zone: string | undefined): string {
   const wall = wallIn(at, zone);
-  return cronFor(repeat, new Date(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute));
+  const [, , ...day] = cronFor(repeat, new Date(wall.year, wall.month - 1, wall.day, 12)).split(" ");
+  return [String(wall.minute), String(wall.hour), ...day].join(" ");
 }
