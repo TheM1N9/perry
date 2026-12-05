@@ -5,7 +5,7 @@
  * else where it stands.
  */
 import { router, useIsFocused } from "expo-router";
-import { memo, useState, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { useConvex, useMutation } from "@/client/react";
@@ -22,33 +22,52 @@ import { AppText as Text } from "~/t3/components/ui/AppText";
 import { cn } from "~/t3/lib/cn";
 import { Action } from "./button";
 import type { Missed, Need, Work } from "./lanes";
-import { FADE_IN, haptic, ROW_EXIT, ROW_LAYOUT, useSteady } from "./motion";
+import { FADE_IN, haptic, useSteady } from "./motion";
 import { atWords, duration, took, useMinute, useSecond } from "./tick";
 
-/** A lane: its name and count, then its rows on one grouped surface. It fades in and out, and moves with the others. */
+/**
+ * A lane: its name and count, then its rows on one grouped surface. It fades in where it lands (motion.tsx: what goes
+ * collapses, so nothing slides over anything else). No count once nothing in it is left to do.
+ */
 export function Lane({ id, title, count, children }: { id: string; title: string; count: number; children: ReactNode }) {
   return (
-    <Animated.View testID={`lane-${id}`} entering={FADE_IN} exiting={ROW_EXIT} layout={ROW_LAYOUT} className="gap-2">
-      <View accessible accessibilityRole="header" accessibilityLabel={`${title}, ${count}`} className="flex-row items-center gap-2 px-2">
+    <Animated.View testID={`lane-${id}`} entering={FADE_IN} className="gap-2">
+      <View accessible accessibilityRole="header" accessibilityLabel={count ? `${title}, ${count}` : title} className="flex-row items-center gap-2 px-2">
         <Text textRole="footnote" className="font-t3-medium text-foreground-muted">{title}</Text>
-        <Text textRole="footnote" className="tabular-nums text-foreground-muted">{count}</Text>
+        {count ? <Text textRole="footnote" className="tabular-nums text-foreground-muted">{count}</Text> : null}
       </View>
       <View className="overflow-hidden rounded-[20px] bg-grouped-card">{children}</View>
     </Animated.View>
   );
 }
 
-/** One row's place in a lane: it fades out when it leaves, and the lane closes the gap. */
+/** One row's place in a lane, under a divider unless it is the first. It fades in where it lands. */
 export function Slot({ first, children }: { first: boolean; children: ReactNode }) {
-  return <Animated.View exiting={ROW_EXIT} layout={ROW_LAYOUT} className={cn(!first && "border-t border-separator")}>{children}</Animated.View>;
+  return <Animated.View entering={FADE_IN} className={cn(!first && "border-t border-separator")}>{children}</Animated.View>;
 }
 
-function Tap({ label, onPress, disabled, children, testID }: { label: string; onPress: () => void; disabled?: boolean; children: ReactNode; testID?: string }) {
+/** How long "Opens when Perry is back" stays under a row tapped offline. */
+const OFFLINE_NOTE_MS = 3000;
+
+/**
+ * A row that opens something. `offline`: what it opens needs Perry, so the row is dimmed, has no chevron, and a tap
+ * says it opens when Perry is back rather than doing nothing.
+ */
+function Tap({ label, onPress, offline, children, testID }: { label: string; onPress: () => void; offline?: boolean; children: ReactNode; testID?: string }) {
+  const [told, setTold] = useState(false);
+  useEffect(() => {
+    if (!told) return;
+    const timer = setTimeout(() => setTold(false), OFFLINE_NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [told]);
   return (
-    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} onPress={onPress}
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={offline ? `${label}. Opens when Perry is back` : label} onPress={offline ? () => setTold(true) : onPress}
       className="min-h-14 flex-row items-center gap-3 px-4 py-3 active:bg-row-hover">
-      <View className="min-w-0 flex-1 gap-1">{children}</View>
-      <SymbolView name="chevron.right" size={14} tintColorClassName="accent-chevron" type="monochrome" weight="semibold" />
+      <View className={cn("min-w-0 flex-1 gap-1", offline && "opacity-60")}>
+        {children}
+        {told ? <Text accessibilityLiveRegion="polite" className="text-xs text-foreground-muted">Opens when Perry is back.</Text> : null}
+      </View>
+      {offline ? null : <SymbolView name="chevron.right" size={14} tintColorClassName="accent-foreground-muted" type="monochrome" weight="semibold" />}
     </Pressable>
   );
 }
@@ -165,7 +184,7 @@ export const ApprovalRow = memo(function ApprovalRow({ approval, offline, focuse
           {warning ? <Text accessibilityRole="alert" className="text-sm text-danger-foreground">{warning}</Text> : null}
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: details }} onPress={() => setDetails(!details)} hitSlop={6} className="min-h-8 flex-row items-center gap-1 self-start active:opacity-70">
             <Text className="text-sm text-foreground-muted">Details</Text>
-            <SymbolView name={details ? "chevron.up" : "chevron.down"} size={11} tintColorClassName="accent-icon-subtle" type="monochrome" />
+            <SymbolView name={details ? "chevron.up" : "chevron.down"} size={11} tintColorClassName="accent-foreground-muted" type="monochrome" />
           </Pressable>
           {details ? (
             <View className="gap-2">
@@ -212,7 +231,7 @@ export const NeedRow = memo(function NeedRow({ need, offline }: { need: Exclude<
   if (need.kind === "task-question") {
     const kicker = joined("Question", need.count ? `asked ${need.count} times` : undefined, waitingFor(need.at, now));
     return (
-      <Tap testID="board-task-question" label={`${kicker}, ${need.where}: ${need.question}. Answer`} disabled={offline}
+      <Tap testID="board-task-question" label={`${kicker}, ${need.where}: ${need.question}. Answer`} offline={offline}
         onPress={() => router.push({ pathname: "/ask/[id]", params: { id: `question:${need.taskId}` } })}>
         <Kicker tone="warning">{kicker}</Kicker>
         <Title>{need.where}</Title>
@@ -221,7 +240,7 @@ export const NeedRow = memo(function NeedRow({ need, offline }: { need: Exclude<
     );
   }
   return (
-    <Tap testID="board-review" label={`Ready for review: ${need.work.title}`} onPress={() => router.push(workHref(need.work.id))}>
+    <Tap testID="board-review" label={`Ready for review: ${need.work.title}`} offline={offline} onPress={() => router.push(workHref(need.work.id))}>
       <Kicker tone="primary">Ready for review</Kicker>
       <Title>{need.work.title}</Title>
       {need.work.now ? <Line lines={2}>{need.work.now}</Line> : null}
@@ -237,7 +256,7 @@ const NOUN: Record<Work["kind"], string> = { chat: "Chat", task: "Task", job: "S
  * A piece of work: its name, where it stands (live while it works), and the step it is on or how it ended. Its
  * spoken label says the same, the time included; only a working row ticks, and only while the Board is seen.
  */
-export const WorkRow = memo(function WorkRow({ work, lane }: { work: Work; lane: "working" | "next" | "done" | "failed" }) {
+export const WorkRow = memo(function WorkRow({ work, lane, offline }: { work: Work; lane: "working" | "next" | "done" | "failed"; offline: boolean }) {
   const by = holderWords(work.holder);
   const working = lane === "working" && work.status === "working";
   const time = useSecond(useIsFocused() && working);
@@ -250,7 +269,7 @@ export const WorkRow = memo(function WorkRow({ work, lane }: { work: Work; lane:
   const tone = lane === "failed" ? "danger" : working ? "primary" : lane === "working" ? "warning" : "muted";
   const line = lane === "failed" ? work.fix?.reason ?? work.now : work.now;
   return (
-    <Tap testID={`board-work-${lane}`} label={joined(work.title, status, line, lane === "working" ? by : undefined)} onPress={() => router.push(workHref(work.id))}>
+    <Tap testID={`board-work-${lane}`} label={joined(work.title, status, line, lane === "working" ? by : undefined)} offline={offline} onPress={() => router.push(workHref(work.id))}>
       <Text numberOfLines={1} className={cn("font-t3-medium text-xs", working && "tabular-nums",
         tone === "danger" ? "text-danger-foreground" : tone === "primary" ? "text-primary-text" : tone === "warning" ? "text-warning-foreground" : "text-foreground-muted")}>{status}</Text>
       <Title>{work.title}</Title>

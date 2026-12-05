@@ -1,11 +1,16 @@
 /**
  * The Board's small motions: statuses that neither flash nor flicker, the haptics an answer gives, the thin line
- * shown while the Board updates, and a row's fade as it leaves. Reduce Motion keeps the fades and drops the rest.
+ * shown while the Board updates, a fade for what comes in, and Collapse for what goes. Reduce Motion keeps the fades
+ * and drops the rest.
+ *
+ * Nothing moves over anything else. What comes in takes its place at once and only fades in. What goes fades where it
+ * is, still holding its place, then its height and the gap after it close, so whatever follows rises with the layout
+ * itself, frame by frame. No exiting "ghost" or sliding sibling, which is what drew rows over each other.
  */
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, View } from "react-native";
-import Animated, { cancelAnimation, Easing, FadeIn, FadeOut, LinearTransition, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
+import Animated, { cancelAnimation, Easing, FadeIn, ReduceMotion, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withSequence, withTiming } from "react-native-reanimated";
 
 /** A status waits this long before it shows, and once shown stays at least as long. */
 const STEADY_MS = 400;
@@ -33,11 +38,46 @@ export const haptic = {
   light: () => { if (Platform.OS !== "web") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined); },
 };
 
-/** An answered row fades out in 140 ms, always; the list closing the gap is skipped under Reduce Motion. */
-export const ROW_EXIT = FadeOut.duration(140).reduceMotion(ReduceMotion.Never);
-export const ROW_LAYOUT = LinearTransition.duration(180).reduceMotion(ReduceMotion.System);
-/** A lane or a line coming in: a plain fade, as under Reduce Motion. */
+/** A lane, a row or a line coming in: a plain fade where it lands, as under Reduce Motion. */
 export const FADE_IN = FadeIn.duration(140).reduceMotion(ReduceMotion.Never);
+
+/** Collapse's two steps: the fade, always, and the closing, skipped under Reduce Motion. */
+const FADE_OUT_MS = 140;
+const CLOSE_MS = 180;
+
+/**
+ * What goes: while `leaving`, its content fades out in place (140 ms), then its height, and `gap` (the space its
+ * parent puts after it), close (180 ms). `onGone` is told once it takes no space, for its owner to remove it.
+ */
+export function Collapse({ leaving, gap = 0, onGone, children }: { leaving: boolean; gap?: number; onGone?: () => void; children: ReactNode }) {
+  const height = useSharedValue(0);
+  // 0 shown, 0 to 1 fading, 1 to 2 closing.
+  const progress = useSharedValue(0);
+  const gone = useRef(onGone);
+  useEffect(() => { gone.current = onGone; }, [onGone]);
+  const done = useCallback(() => gone.current?.(), []);
+  useEffect(() => {
+    if (!leaving) return;
+    progress.set(withSequence(
+      withTiming(1, { duration: FADE_OUT_MS, easing: Easing.out(Easing.quad), reduceMotion: ReduceMotion.Never }),
+      withTiming(2, { duration: CLOSE_MS, easing: Easing.inOut(Easing.quad), reduceMotion: ReduceMotion.System }, (finished) => { if (finished) runOnJS(done)(); }),
+    ));
+    return () => cancelAnimation(progress);
+  }, [leaving, progress, done]);
+  const style = useAnimatedStyle(() => {
+    const p = progress.value;
+    if (p <= 0) return { opacity: 1 };
+    const closing = Math.max(0, p - 1);
+    // Its height held from the moment it starts to go, so nothing inside changes what follows until it closes.
+    return { opacity: Math.max(0, 1 - p), height: height.value * (1 - closing), marginBottom: -gap * closing };
+  });
+  return (
+    <Animated.View style={style} className="overflow-hidden"
+      onLayout={(event) => { if (progress.get() === 0) height.set(event.nativeEvent.layout.height); }}>
+      {children}
+    </Animated.View>
+  );
+}
 
 /** The thin line along the top while the Board updates: shown after 0.4 s, never a blank spinner. */
 export function ProgressLine({ active }: { active: boolean }) {

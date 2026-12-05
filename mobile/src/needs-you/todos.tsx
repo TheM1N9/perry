@@ -56,7 +56,7 @@ function QuickAdd({ offline }: { offline: boolean }) {
   return (
     <View style={styles.add}>
       <AppTextInput accessibilityLabel="Add a to-do" placeholder="Add a to-do, like “call Sam 2pm”" value={text} autoCapitalize="sentences" autoCorrect editable={!saving && !offline}
-        returnKeyType="done" submitBehavior="blurAndSubmit" onChangeText={(value) => { setText(value); setLiteral(false); }} onSubmitEditing={() => void submit()} />
+        className={offline ? "border-control-border opacity-50" : "border-control-border"} returnKeyType="done" submitBehavior="blurAndSubmit" onChangeText={(value) => { setText(value); setLiteral(false); }} onSubmitEditing={() => void submit()} />
       {read ? (
         <Text variant="muted" accessibilityLiveRegion="polite">
           {read.repeatName ?? (read.dueAt ? dueLabel(read.dueAt) : literal ? "Text only" : "No time")}{read.dueAt ? ` · “${read.title}”` : ""}
@@ -77,7 +77,7 @@ function TodoRow({ todo, now, focused, disabled, onToggle }: { todo: TodoView; n
   const late = !done && todo.dueAt !== undefined && todo.dueAt <= now;
   return (
     <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: done, disabled }} disabled={disabled} accessibilityLabel={done ? `Put back “${todo.title}”` : `Done: “${todo.title}”`} onPress={onToggle}
-      style={({ pressed }) => [styles.row, { borderColor: focused ? colors.primary : "transparent", backgroundColor: pressed ? colors.muted : "transparent" }]}>
+      style={({ pressed }) => [styles.row, disabled && { opacity: 0.5 }, { borderColor: focused ? colors.primary : "transparent", backgroundColor: pressed ? colors.muted : "transparent" }]}>
       <View style={[styles.check, { borderColor: done ? colors.primary : colors.mutedForeground, backgroundColor: done ? colors.primary : "transparent" }]}>
         {done ? <Text style={[styles.tick, { color: colors.primaryForeground }]}>✓</Text> : null}
       </View>
