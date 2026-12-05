@@ -6,10 +6,13 @@ import { meetingNotice, recordingTrayIcon } from "../../../pet/meeting-notice.js
 import { noticeCalls } from "../../../pet/notice-calls.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** A read that never answers (a page that stopped running) fails the wait like a wrong answer does, instead of hanging the run. */
 const waitFor = async (read) => {
   const until = Date.now() + 20_000;
   while (Date.now() < until) {
-    const value = await read();
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(resolve, Math.max(0, until - Date.now()), undefined); });
+    const value = await Promise.race([read(), late]).finally(() => clearTimeout(timer));
     if (value) return value;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -17,6 +20,8 @@ const waitFor = async (read) => {
 };
 
 export async function noticeFlow({ root, output, call, ears, report, save }) {
+  // Where the flow is, saved as it goes: a run that stops part way says where.
+  const step = (name) => { report.noticeStep = name; save(); };
   let result;
   let started = false;
   let finished = 0;
@@ -226,13 +231,22 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     const area = screen.getDisplayMatching(at).workArea;
     report.checks.pillSitsTopCentre = Math.abs(at.x + at.width / 2 - (area.x + area.width / 2)) <= 1 && at.y === area.y;
     report.checks.petNodsAtNotesReady = reactions.at(-1) === "ready";
-    // Dragged, it goes where it is put; dropped near home, it goes back to the top centre.
+    // Dragged, it goes where it is put; dropped near home, it goes back to the top centre. Each step waits for a frame,
+    // as a real pointer's moves come; a window Chromium stops painting has none, so a frame that does not come in
+    // 250 ms is counted (dragFramesMissed) and the drag goes on.
     const dragTo = (dx, dy) => banner.webContents.executeJavaScript(`new Promise((done) => {
       const pill = document.querySelector("#pill");
       const at = (type, x, y) => pill.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, button: 0, screenX: x, screenY: y }));
+      const frame = (next) => {
+        let ran = false;
+        const go = (late) => { if (ran) return; ran = true; if (late) window.dragFramesMissed = (window.dragFramesMissed ?? 0) + 1; next(); };
+        requestAnimationFrame(() => go(false));
+        setTimeout(() => go(true), 250);
+      };
       at("pointerdown", 600, 30); at("pointermove", 606, 36);
-      requestAnimationFrame(() => { at("pointermove", ${600 + dx}, ${30 + dy}); requestAnimationFrame(() => { at("pointerup", ${600 + dx}, ${30 + dy}); done(true); }); });
+      frame(() => { at("pointermove", ${600 + dx}, ${30 + dy}); frame(() => { at("pointerup", ${600 + dx}, ${30 + dy}); done(true); }); });
     })`);
+    step("drag");
     await dragTo(-200, 300);
     await waitFor(() => banner.getBounds().x === at.x - 200 && banner.getBounds().y === at.y + 300);
     report.checks.pillDrags = true;
@@ -248,6 +262,7 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     await sleep(300);
     report.checks.readySaidOnce = !banner.isVisible();
     notice.call({ active: false });
+    step("morphs");
     // The morphs, frame by frame as the window paints them, for review (notice-states/morph-*).
     const film = async (label, change) => {
       const frames = join(looks, `morph-${label}`);
@@ -267,11 +282,13 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     const counts = async () => ({ ipc: ipcMain.listenerCount("meeting-notice:action"), screen: screen.listenerCount("display-metrics-changed") + screen.listenerCount("display-removed"),
       windows: BrowserWindow.getAllWindows().length, nodes: await banner.webContents.executeJavaScript("document.getElementsByTagName('*').length"),
       layers: await banner.webContents.executeJavaScript("document.querySelectorAll('.layer').length") });
+    step("close-after-morphs");
     notice.call({ active: true, app: "Zoom" });
     await waitFor(() => banner.isVisible());
     await click("#close");
     await waitFor(() => !banner.isVisible());
     notice.call({ active: false });
+    step("comes-back-where-put");
     // Put somewhere else, the next question comes up there.
     notice.call({ active: true, app: "Zoom" });
     await waitFor(() => banner.isVisible());
@@ -289,6 +306,8 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     await click("#close");
     await waitFor(() => !banner.isVisible());
     notice.call({ active: false });
+    report.dragFramesMissed = await banner.webContents.executeJavaScript("window.dragFramesMissed ?? 0");
+    step("twenty-cycles");
     const first = await counts();
     for (let cycle = 0; cycle < 20; cycle++) {
       notice.call({ active: true, app: "Zoom" });
@@ -303,6 +322,7 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     const last = await counts();
     report.noticeCycles = { first, last };
     report.checks.noGrowthOverTwentyCycles = JSON.stringify(first) === JSON.stringify(last);
+    step("calendar");
     const upcoming = (await call("meetings:pet", {})).upcoming;
     assert.ok(upcoming.length);
     notice.configure({ ...config, upcoming: [{ ...upcoming[0], title: "CI <b>calendar</b> meeting" }] });
@@ -311,6 +331,7 @@ export async function noticeFlow({ root, output, call, ears, report, save }) {
     report.checks.calendarTitleIsText = await banner.webContents.executeJavaScript("document.querySelector('#title b') === null");
     await look("calendar");
     writeFileSync(join(dirname(output), "meeting-prompt.png"), (await banner.webContents.capturePage()).toPNG());
+    step("start-capture");
     // The actual click starts the production capture window, worker and backend meeting.
     await banner.webContents.executeJavaScript("document.querySelector('#primary').click()");
     await waitFor(() => result);
