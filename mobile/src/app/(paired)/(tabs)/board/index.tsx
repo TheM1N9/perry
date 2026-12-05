@@ -18,7 +18,6 @@ import { ProgressLine, useSteady } from "~/board/motion";
 import { usePauseControl } from "~/board/pause";
 import { ApprovalRow, Lane, MissedRow, NeedRow, Slot, WorkRow } from "~/board/rows";
 import { describeSettled } from "~/needs-you/decide";
-import { Todos } from "~/needs-you/todos";
 import { serverNow } from "~/perry/clock";
 import { usePerry } from "~/perry/provider";
 import { PushCard } from "~/push/cards";
@@ -143,8 +142,6 @@ export default function Board() {
               ) : null}
             </>
           )}
-        {/* To-dos get a tab of their own; until then they stay here, at the Board's end. */}
-        <Todos focused={focus.todo || undefined} />
       </ScrollView>
       {control.sheet}
     </View>

@@ -42,7 +42,7 @@ export function payloadOf(data: unknown): Payload | null {
  * The screen for a notification. `/chat/<id>` opens the chat full screen, over the tabs ((paired)/chat/[id].tsx). An
  * approval or a question in a chat opens that chat, where it waits above the composer; a task's question or a change to
  * Brain opens the Board with it in a sheet; Approve or Deny pressed on the notification itself (`answering`) opens the
- * Board, which says what became of the answer.
+ * Board, which says what became of the answer. A to-do's reminder opens the To-dos tab on that to-do.
  */
 export function hrefFor({ kind, chatId, approvalId, questionId, todoId, meetingId }: Payload, answering = false): Href {
   switch (kind) {
@@ -55,7 +55,7 @@ export function hrefFor({ kind, chatId, approvalId, questionId, todoId, meetingI
         ? { pathname: "/chat/[id]", params: { id: chatId, question: questionId ?? "" } }
         : { pathname: "/board", params: { question: questionId ?? "" } };
     case "todo":
-      return { pathname: "/board", params: { todo: todoId ?? "" } };
+      return { pathname: "/todos", params: { todo: todoId ?? "" } };
     case "reply":
       return (chatId ? `/chat/${chatId}` : "/") as Href;
     case "meeting":

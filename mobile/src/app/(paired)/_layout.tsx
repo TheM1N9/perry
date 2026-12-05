@@ -12,6 +12,7 @@ import { clearCachedChats } from "~/chats/cache";
 import { clearDrafts } from "~/chats/composer";
 import { outboxFor } from "~/chats/outbox";
 import { usePerry } from "~/perry/provider";
+import { clearCachedTodos } from "~/todos/cache";
 import { PushProvider } from "~/push/push";
 import { font, useColors } from "~/theme";
 
@@ -39,12 +40,13 @@ function Outbox() {
   const outbox = outboxFor(server, client);
   // The session swaps its client when the phone moves to another of the server's addresses: messages on their way go on over it.
   useEffect(() => outbox.attach(client), [outbox, client]);
-  // Unpairing ends the session: so do the messages being sent, the drafts, and the chat list and Board kept for offline.
+  // Unpairing ends the session: so do the messages being sent, the drafts, and the chat list, Board and to-dos kept for offline.
   useEffect(() => () => {
     outbox.close();
     clearDrafts();
     void clearCachedChats();
     clearCachedBoard();
+    clearCachedTodos();
   }, [outbox]);
   return null;
 }
@@ -66,6 +68,9 @@ function Screens() {
           modal on Android, whose form sheets can't keep an answer box above the keyboard (T3 presents those full screen). */}
       <Stack.Screen name="ask/[id]" options={Platform.OS === "android" ? { presentation: "modal", headerShown: false }
         : { presentation: "formSheet", sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 24, headerShown: false }} />
+      {/* A to-do's sheet, over the To-dos tab: the same presentation, taller first for its choices. */}
+      <Stack.Screen name="todo/[id]" options={Platform.OS === "android" ? { presentation: "modal", headerShown: false }
+        : { presentation: "formSheet", sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true, sheetCornerRadius: 24, headerShown: false }} />
       <Stack.Screen name="approval/[id]" options={{ headerShown: false, animation: "none" }} />
       <Stack.Screen name="needs-you" options={{ headerShown: false, animation: "none" }} />
     </Stack>

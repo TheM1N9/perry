@@ -1,0 +1,127 @@
+/**
+ * A to-do's sheet, over the To-dos tab: its title, when it is due (the phone's own picker, src/todos/when-field*.tsx),
+ * how it repeats (the desktop's choices, lib/when.ts REPEATS), and Delete, asked first in a native action sheet.
+ * A new time or repeat is set at once; a new title when Done is pressed or the title is left.
+ */
+import { router, useLocalSearchParams } from "expo-router";
+import { useRef, useState } from "react";
+import { Platform, Pressable, ScrollView, View } from "react-native";
+import { useOptionalQuery } from "@/client/react";
+import { api } from "@/convex/_generated/api";
+import type { TodoView } from "@/convex/todos";
+import { errorText } from "@/lib/format";
+import { describeSchedule, REPEAT_NAMES, REPEATS, repeatOf, type Repeat } from "@/lib/when";
+import { useAsk } from "~/board/ask";
+import { usePerry } from "~/perry/provider";
+import { SymbolView } from "~/t3/components/ui/AppSymbol";
+import { AppText as Text, AppTextInput } from "~/t3/components/ui/AppText";
+import { ListActionRow } from "~/t3/components/ui/ListActionRow";
+import { ListRowLayout } from "~/t3/components/ui/ListRowLayout";
+import { ListSection } from "~/t3/components/ui/ListSection";
+import { RadioIndicator } from "~/t3/components/ui/RadioIndicator";
+import { RowPressable } from "~/t3/components/ui/RowPressable";
+import { isPending, useTodoActions } from "~/todos/actions";
+import { findTodo } from "~/todos/list";
+import { sayTodo } from "~/todos/undo";
+import { WhenField } from "~/todos/when-field";
+import { useColors } from "~/theme";
+import { Loading } from "~/ui";
+
+export { ScreenError as ErrorBoundary } from "~/ui";
+
+export default function TodoSheet() {
+  const { id = "" } = useLocalSearchParams<{ id: string }>();
+  const { session, connection } = usePerry();
+  const colors = useColors();
+  const board = useOptionalQuery(api.todos.board, { key: session!.server.key });
+  const todo = findTodo(board.value, id);
+  const title = useRef<() => void>(() => {});
+  const done = () => { title.current(); router.back(); };
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <View className="flex-row items-center justify-end px-3 pt-2">
+        <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={done} hitSlop={8} className="min-h-[44px] justify-center px-2 active:opacity-60">
+          <Text className="font-t3-semibold text-base text-primary-text">Done</Text>
+        </Pressable>
+      </View>
+      {board.value === undefined ? <Loading label="Opening the to-do" />
+        : !todo ? <View className="flex-1 items-center justify-center px-6"><Text className="text-center text-base text-foreground-muted">That to-do is gone.</Text></View>
+          : <Editor key={todo.id} todo={todo} readOnly={connection.status !== "online" || isPending(todo)} saveTitle={title} />}
+    </View>
+  );
+}
+
+function Editor({ todo, readOnly, saveTitle }: { todo: TodoView; readOnly: boolean; saveTitle: { current: () => void } }) {
+  const actions = useTodoActions();
+  const [ask, askSheet] = useAsk();
+  const [words, setWords] = useState(todo.title);
+  const [problem, setProblem] = useState("");
+  const done = Boolean(todo.doneAt);
+  const failed = (what: string) => (cause: unknown) => setProblem(`${what}: ${errorText(cause)}`);
+
+  const save = () => {
+    const next = words.replace(/\s+/g, " ").trim();
+    if (readOnly || !next || next === todo.title) return;
+    void actions.rename(todo, next).catch((cause) => sayTodo({ message: `Couldn't rename “${todo.title}”: ${errorText(cause)}`, failed: true }));
+  };
+  saveTitle.current = save;
+
+  const current = repeatOf(todo.repeat);
+  const other = todo.repeat && !current ? describeSchedule(todo.repeat) ?? todo.repeat : null;
+  const choose = (repeat: Repeat | null) => {
+    setProblem("");
+    if (repeat === current && (repeat !== null || !todo.repeat)) return;
+    void actions.repeat(todo, repeat).catch(failed("Couldn't change the repeat"));
+  };
+  const remove = () => ask({
+    title: `Delete “${todo.title}”?`,
+    message: "You can undo it for a few seconds.",
+    choice: { label: "Delete", destructive: true },
+    onChoose: () => { router.back(); actions.remove(todo); },
+  });
+
+  return (
+    <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerClassName="gap-5 px-4 pb-10 pt-1">
+      <AppTextInput testID="todo-title" accessibilityLabel="Title" value={words} editable={!readOnly} maxLength={200} multiline={false}
+        autoCapitalize="sentences" autoCorrect returnKeyType="done" submitBehavior="blurAndSubmit"
+        onChangeText={(value) => { setWords(value); setProblem(""); }} onSubmitEditing={save} onBlur={save} />
+      {todo.by === "assistant" ? (
+        <View className="-mt-3 flex-row items-center gap-1.5 px-1">
+          <SymbolView name="sparkles" size={12} tintColorClassName="accent-primary-text" type="monochrome" />
+          <Text className="text-xs text-foreground-muted">Perry added this</Text>
+        </View>
+      ) : null}
+
+      <View className="gap-2">
+        <Text textRole="footnote" className="px-2 font-t3-medium text-foreground-muted">When</Text>
+        <WhenField dueAt={todo.dueAt} disabled={readOnly || done} onChange={(dueAt) => { setProblem(""); void actions.moveTo(todo, dueAt).catch(failed("Couldn't change the time")); }} />
+      </View>
+
+      <ListSection title="Repeat">
+        <Choice label="Doesn’t repeat" selected={!todo.repeat} disabled={readOnly || done} onPress={() => choose(null)} />
+        {REPEATS.map((repeat) => <Choice key={repeat} label={REPEAT_NAMES[repeat]} selected={current === repeat} disabled={readOnly || done} onPress={() => choose(repeat)} />)}
+        {other ? <Choice label={other} selected disabled onPress={() => {}} /> : null}
+      </ListSection>
+      {problem ? <Text accessibilityRole="alert" className="px-2 text-sm text-danger-foreground">{problem}</Text> : null}
+
+      <ListSection>
+        <ListActionRow icon="trash" label="Delete" tone="danger" disabled={readOnly} onPress={remove} />
+      </ListSection>
+      {askSheet}
+    </ScrollView>
+  );
+}
+
+/** One of the repeat choices, ticked when it is the to-do's: a check on iPhone, a radio on Android. */
+function Choice({ label, selected, disabled, onPress }: { label: string; selected: boolean; disabled: boolean; onPress: () => void }) {
+  return (
+    <RowPressable accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: selected, disabled }} disabled={disabled} onPress={onPress} className="bg-grouped-card">
+      <ListRowLayout label={label} disabled={disabled && !selected} accessory={
+        <View className="size-6 items-center justify-center">
+          {Platform.OS === "android" ? <RadioIndicator selected={selected} />
+            : selected ? <SymbolView name="checkmark" size={18} tintColorClassName="accent-primary-text" type="monochrome" weight="semibold" /> : null}
+        </View>
+      } />
+    </RowPressable>
+  );
+}

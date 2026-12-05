@@ -1,0 +1,165 @@
+// From T3 Code's apps/mobile/src/features/home/thread-swipe-actions.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
+// Perry's edits: lifted pieces only, for a to-do's row: an action on each side (T3's rows have theirs on the right),
+// one action a side with no Delete fallback, menus or row activation; T3's spring, full-swipe mark, action circle that
+// stretches under the finger, and its light haptic as the full swipe arms; the stock swipeable's opening on release
+// read as the full swipe, as PR4's port does; and on the web the click that ends a drag swallowed so it doesn't open
+// the row. Screen readers get the same actions from the row itself (src/todos/rows.tsx).
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { Platform, Pressable, View } from "react-native";
+import ReanimatedSwipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
+import Animated, { Extrapolation, interpolate, runOnJS, useAnimatedReaction, useAnimatedStyle, type SharedValue } from "react-native-reanimated";
+import { haptic } from "~/board/motion";
+import { SymbolView, type AppSymbolName } from "~/t3/components/ui/AppSymbol";
+import { AppText as Text } from "~/t3/components/ui/AppText";
+
+const ACTION_WIDTH = 72;
+const CIRCLE = 36;
+const SPRING = { damping: 26, mass: 0.7, overshootClamping: true, stiffness: 330 };
+
+export type SwipeAction = {
+  readonly label: string;
+  readonly icon: AppSymbolName;
+  readonly tone: "primary" | "danger";
+  readonly onCommit: () => void;
+};
+
+type Side = "left" | "right";
+
+/** The web's element under a row, which takes DOM listeners (react-native-web hands it over as the ref). */
+type WebClickEvent = { stopPropagation(): void; preventDefault(): void };
+type WebClickTarget = {
+  addEventListener?: (type: "click", listener: (event: WebClickEvent) => void, capture: boolean) => void;
+  removeEventListener?: (type: "click", listener: (event: WebClickEvent) => void, capture: boolean) => void;
+};
+
+/**
+ * A row that swipes: right for `left`'s action (revealed on the left), left for `right`'s. A short swipe opens the
+ * action's button; a long one, past the mark where it buzzes, does it on release.
+ */
+export function TodoSwipe({ left, right, enabled, children }: { left?: SwipeAction; right?: SwipeAction; enabled: boolean; children: ReactNode }) {
+  const swipeable = useRef<SwipeableMethods | null>(null);
+  const [width, setWidth] = useState(360);
+  const threshold = Math.max(ACTION_WIDTH + 44, width * 0.58);
+  // The side whose full-swipe mark the drag is past, as last crossed: the stock swipeable has no release hook, so its
+  // opening on release reads this.
+  const armed = useRef<Side | null>(null);
+  // When a drag last moved the row, for the web's click that ends it.
+  const draggedAt = useRef(0);
+  const actions = useRef({ left, right });
+  actions.current = { left, right };
+
+  const onArmed = useCallback((side: Side, on: boolean) => {
+    if (on) {
+      armed.current = side;
+      haptic.light();
+    } else if (armed.current === side) armed.current = null;
+  }, []);
+  const commit = useCallback((side: Side) => {
+    armed.current = null;
+    swipeable.current?.close();
+    actions.current[side]?.onCommit();
+  }, []);
+  const onWillOpen = useCallback(() => {
+    draggedAt.current = Date.now();
+    if (armed.current) commit(armed.current);
+  }, [commit]);
+  const moved = useCallback(() => { draggedAt.current = Date.now(); }, []);
+  const onClose = useCallback(() => {
+    draggedAt.current = Date.now();
+    armed.current = null;
+  }, []);
+
+  // On the web a drag ends in a click on the row under the pointer; that click is the swipe's, not a tap.
+  const clickTarget = useRef<ComponentRef<typeof View>>(null);
+  useEffect(() => {
+    const node = clickTarget.current as unknown as WebClickTarget | null;
+    if (Platform.OS !== "web" || !node?.addEventListener) return;
+    const swallow = (event: WebClickEvent) => {
+      if (Date.now() - draggedAt.current < 400) {
+        event.stopPropagation();
+        event.preventDefault();
+      }
+    };
+    node.addEventListener("click", swallow, true);
+    return () => node.removeEventListener?.("click", swallow, true);
+  }, []);
+
+  return (
+    <View ref={clickTarget} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+      <ReanimatedSwipeable
+        ref={swipeable}
+        enabled={enabled}
+        animationOptions={SPRING}
+        friction={1}
+        overshootFriction={1}
+        overshootLeft={Boolean(left)}
+        overshootRight={Boolean(right)}
+        leftThreshold={ACTION_WIDTH * 0.42}
+        rightThreshold={ACTION_WIDTH * 0.42}
+        dragOffsetFromLeft={8}
+        dragOffsetFromRight={-8}
+        onSwipeableOpenStartDrag={moved}
+        onSwipeableCloseStartDrag={moved}
+        onSwipeableWillClose={moved}
+        onSwipeableWillOpen={onWillOpen}
+        onSwipeableClose={onClose}
+        renderLeftActions={left ? (_progress, translation) => (
+          <Panel side="left" action={left} translation={translation} threshold={threshold} onArmed={onArmed} onPress={() => commit("left")} />
+        ) : undefined}
+        renderRightActions={right ? (_progress, translation) => (
+          <Panel side="right" action={right} translation={translation} threshold={threshold} onArmed={onArmed} onPress={() => commit("right")} />
+        ) : undefined}
+      >
+        {children}
+      </ReanimatedSwipeable>
+    </View>
+  );
+}
+
+/** One side's action: a circle with its symbol and label, which stretches under the finger past the button. */
+function Panel({ side, action, translation, threshold, onArmed, onPress }: {
+  side: Side; action: SwipeAction; translation: SharedValue<number>; threshold: number; onArmed: (side: Side, on: boolean) => void; onPress: () => void;
+}) {
+  const sign = side === "left" ? 1 : -1;
+  useAnimatedReaction(
+    () => translation.value * sign >= threshold,
+    (on, before) => { if (before !== null && on !== before) runOnJS(onArmed)(side, on); },
+    [threshold, sign, side, onArmed],
+  );
+  const slot = useAnimatedStyle(() => {
+    const reveal = Math.max(translation.value * sign, 0);
+    const entry = interpolate(reveal, [8, ACTION_WIDTH * 0.72], [0, 1], Extrapolation.CLAMP);
+    return { opacity: entry, transform: [{ scale: interpolate(entry, [0, 1], [0.78, 1]) }] };
+  });
+  const circle = useAnimatedStyle(() => {
+    const stretch = Math.max(translation.value * sign - ACTION_WIDTH, 0);
+    return { width: CIRCLE + stretch, transform: [{ translateX: side === "left" ? 0 : -stretch }] };
+  });
+  const icon = useAnimatedStyle(() => {
+    const reveal = Math.max(translation.value * sign, 0);
+    const stretch = Math.max(reveal - ACTION_WIDTH, 0);
+    const arming = interpolate(reveal, [threshold, threshold + 20], [0, 1], Extrapolation.CLAMP);
+    return { transform: [{ translateX: sign * stretch * (0.5 + arming * 0.5) }] };
+  });
+  const label = useAnimatedStyle(() => ({ opacity: interpolate(translation.value * sign, [threshold - 24, threshold], [1, 0], Extrapolation.CLAMP) }));
+  return (
+    <View style={{ width: ACTION_WIDTH, height: "100%" }} className="bg-grouped-card">
+      <Animated.View style={[{ flex: 1 }, slot]}>
+        <Pressable accessibilityRole="button" accessibilityLabel={action.label} onPress={onPress}
+          style={({ pressed }) => ({ flex: 1, alignItems: "center", justifyContent: "center", gap: 4, opacity: pressed ? 0.72 : 1 })}>
+          <View style={{ width: CIRCLE, height: CIRCLE }}>
+            <Animated.View className={action.tone === "danger" ? "bg-danger" : "bg-primary"}
+              style={[{ position: "absolute", top: 0, left: 0, height: CIRCLE, borderRadius: 999 }, circle]} />
+            <Animated.View style={[{ position: "absolute", top: 0, left: 0, width: CIRCLE, height: CIRCLE, alignItems: "center", justifyContent: "center" }, icon]}>
+              <SymbolView name={action.icon} size={15} type="monochrome"
+                tintColorClassName={action.tone === "danger" ? "accent-danger-foreground" : "accent-primary-foreground"} />
+            </Animated.View>
+          </View>
+          <Animated.View style={label}>
+            <Text numberOfLines={1} maxFontSizeMultiplier={1.1} className="text-3xs font-t3-medium text-foreground-muted">{action.label}</Text>
+          </Animated.View>
+        </Pressable>
+      </Animated.View>
+    </View>
+  );
+}

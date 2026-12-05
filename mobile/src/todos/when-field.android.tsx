@@ -1,0 +1,47 @@
+/**
+ * On Android: Material's date dialog, then its time dialog (@expo/ui), from a row that says the time; and No time to
+ * clear it. The date dialog gives the chosen day at midnight UTC, so its day is read in UTC.
+ */
+import { DatePickerDialog, TimePickerDialog } from "@expo/ui/jetpack-compose";
+import { useState } from "react";
+import { View } from "react-native";
+import { serverNow } from "~/perry/clock";
+import { Button } from "~/t3/components/ui/Button";
+import { NativeThemeHost } from "~/t3/components/ui/NativeThemeHost.android";
+import { useColors } from "~/theme";
+import { readingOf } from "./quick-add";
+import { firstTime, type WhenFieldProps } from "./when";
+
+export function WhenField({ dueAt, disabled, onChange }: WhenFieldProps) {
+  const colors = useColors();
+  const [open, setOpen] = useState<null | { step: "date" | "time"; day: Date }>(null);
+  const start = new Date(dueAt ?? firstTime(serverNow()));
+  return (
+    <View className="flex-row flex-wrap items-center justify-between gap-2">
+      <Button label={dueAt === undefined ? "Add a time" : readingOf(dueAt, serverNow())} tone="secondary" disabled={disabled}
+        accessibilityLabel={dueAt === undefined ? "Add a time" : `When: ${readingOf(dueAt, serverNow())}, change`}
+        onPress={() => setOpen({ step: "date", day: start })} />
+      {dueAt !== undefined ? <Button label="No time" tone="text" size="compact" disabled={disabled} onPress={() => onChange(null)} /> : null}
+      {open ? (
+        <NativeThemeHost matchContents>
+          {open.step === "date" ? (
+            <DatePickerDialog initialDate={start.toISOString()} color={colors.primary} onDismissRequest={() => setOpen(null)}
+              onDateSelected={(date) => {
+                const day = new Date(start);
+                day.setFullYear(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+                setOpen({ step: "time", day });
+              }} />
+          ) : (
+            <TimePickerDialog initialDate={open.day.toISOString()} color={colors.primary} onDismissRequest={() => setOpen(null)}
+              onDateSelected={(time) => {
+                const at = new Date(open.day);
+                at.setHours(time.getHours(), time.getMinutes(), 0, 0);
+                setOpen(null);
+                onChange(at.getTime());
+              }} />
+          )}
+        </NativeThemeHost>
+      ) : null}
+    </View>
+  );
+}
