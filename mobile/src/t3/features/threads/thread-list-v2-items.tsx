@@ -1,13 +1,13 @@
 // From T3 Code's apps/mobile/src/features/threads/thread-list-v2-items.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 // Perry lifts the thread list's row as T3 draws it on a phone: the card with its title (two lines) and the time or
-// run status at the top right, the kept line under it, the divider, the receding working row, the status icons and
-// tones, the section divider and the swipe to settle. Perry's edits: the row takes plain props (a chat's title,
-// time, state in words, label and search snippet) in place of T3's thread shell, project, provider, branch and pull
-// request; the statuses are Perry's, in T3's order (approval, question, working with a spinner and how long, failed
-// or not sent, new reply), Working's time ticking each second; an unseen reply's title is semibold; the line under
-// the title says what an approval wants, or else a chat's kind (a guest, a project, a job), then the last message,
-// and without one the time stays on the title's line; there is no long-press menu, snooze, pin or archive; and VoiceOver and
-// TalkBack get the swipe's action on the row itself.
+// run status at the top right, the line under it, the divider, the status icons and tones, the section divider and
+// the swipe to settle. Perry's edits: the row takes plain props (a chat's title, time, state in words, label, last
+// message and search snippet) in place of T3's thread shell, project, provider, branch and pull request; the statuses
+// are Perry's, in T3's order (approval, question, working with a spinner and how long, failed or not sent, new
+// reply), Working's time ticking each second, in what VoiceOver says too; a working chat keeps full emphasis rather
+// than receding; an unseen reply's title is semibold; the line under the title says what an approval wants, or else a
+// chat's kind (a guest, a project, a job), then the last message, and without one the time stays on the title's line;
+// there is no long-press menu, snooze, pin or archive; and VoiceOver and TalkBack get the swipe's action on the row.
 import { memo, useCallback, useMemo, useState, type ComponentProps } from "react";
 import { Platform, Pressable, useWindowDimensions, View, type TextLayoutEvent } from "react-native";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -26,7 +26,6 @@ import {
   THREAD_LIST_V2_ROW_DIVIDERS,
   getThreadListV2RowAppearance,
 } from "./thread-list-v2-row-appearance";
-import { shouldRecedeThreadRow } from "./thread-row-emphasis";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 
@@ -171,7 +170,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   /** With a search: the words around the match, the searched ones lit up. */
   readonly snippet?: string;
   readonly searchQuery?: string;
-  readonly accessibilityLabel: string;
+  /** What VoiceOver says; for a working chat, from its time now (the same second clock as the time it shows). */
+  readonly accessibilityLabel: string | ((now: number) => string);
   /** Said after the label: what a tap does and what a swipe does, or why the chat can't be swiped. */
   readonly accessibilityHint: string;
   readonly testID?: string;
@@ -197,14 +197,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const dormant = useSwipeRowDormant(props.activationKey);
   const { swipeAction, onPress } = props;
   const status = props.status;
-  const recede = shouldRecedeThreadRow({ status: status?.kind ?? null, selected: false });
+  // Only a working row ticks, and only while its label reads the time.
+  const labelNow = useVisibleSecondClock(typeof props.accessibilityLabel === "function");
+  const accessibilityLabel = typeof props.accessibilityLabel === "function" ? props.accessibilityLabel(labelNow) : props.accessibilityLabel;
   const rowAccessibilityActions = useMemo(
     () => (swipeAction ? [{ name: "swipeAction", label: swipeAction.label }] : []),
     [swipeAction],
   );
   const titleClassName = cn(
     "text-base",
-    props.unread ? "font-t3-semibold" : !recede && "font-t3-medium",
+    props.unread ? "font-t3-semibold" : "font-t3-medium",
     rowAppearance.foregroundClassName,
     props.naming && "opacity-55",
   );
@@ -255,7 +257,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ) : null}
     </>
   );
-  const fadedCardContent = recede ? <View style={{ opacity: 0.55 }}>{cardContent}</View> : cardContent;
   const handleAccessibilityAction = useCallback(
     (event: { nativeEvent: { actionName: string } }) => {
       if (event.nativeEvent.actionName === "swipeAction") swipeAction?.onPress();
@@ -269,7 +270,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       interactionOpacity={rowAppearance.interactionOpacity}
       className={rowAppearance.className}
       accessibilityHint={props.accessibilityHint}
-      accessibilityLabel={props.accessibilityLabel}
+      accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled === true }}
       accessibilityActions={rowAccessibilityActions}
@@ -281,7 +282,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       }}
     >
       <View>
-        <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{fadedCardContent}</View>
+        <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{cardContent}</View>
         {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
           <View className="ml-5 h-px bg-border-subtle" />
         ) : null}

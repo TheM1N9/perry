@@ -19,7 +19,7 @@ import { chatLabel, when } from "~/chats/labels";
 import { outboxFor, useOutbox } from "~/chats/outbox";
 import { useChatPages } from "~/chats/pages";
 import { settledCountName, useLiveMaybe, useSettleChat } from "~/chats/settle";
-import { chatState, stateLabel, stateWords, useClock, type Waiting } from "~/chats/status";
+import { chatState, stateLabel, stateWords, type Waiting } from "~/chats/status";
 import { APPROVAL_ASKS } from "~/needs-you/approvals";
 import type { Connection } from "~/perry/connection";
 import { usePerry } from "~/perry/provider";
@@ -204,16 +204,21 @@ export default function Chats() {
   const [firstCame, setFirstCame] = useState(false);
   if (!firstCame && !search && chats.length > 0) setFirstCame(true);
 
-  const offline = connection.status !== "online" && connection.status !== "connecting";
-  // Working chats say for how long: the clock ticks only while one is.
-  const now = useClock(chats.some((chat) => chat.status === "running"));
+  // Out of reach stays said while Try again (or the next look) connects, so the list's top doesn't change twice.
+  const [down, setDown] = useState<Connection | null>(null);
+  const isDown = connection.status === "offline" || connection.status === "restarting";
+  if (isDown && down !== connection) setDown(connection);
+  if (!isDown && connection.status !== "connecting" && down !== null) setDown(null);
+  const seen = connection.status === "connecting" && down ? down : connection;
+  const offline = seen.status !== "online" && seen.status !== "connecting";
   const showCached = Boolean(!search && cached?.length && chats.length === 0 && (offline || error || (loadingFirst && !firstCame)));
   // Without Perry the kept list is read only; while Perry's list comes it opens chats, with a line saying it updates.
   const readOnly = showCached && offline;
   const updating = useSteady(showCached && !offline && loadingFirst);
   const loadingShown = useSteady(loadingFirst && !offline);
   const loadingMoreShown = useSteady(loadingMore);
-  const newChatDisabled = offline;
+  // A new chat needs Perry: the button waits for the connection, not merely for no failure yet.
+  const newChatDisabled = connection.status !== "online";
   const openChat = (id: string) => router.push(`/chat/${id}`);
 
   // How often each chat has left the list: one that comes back (Undo, Settled, a new message) gets a fresh row even
@@ -227,8 +232,12 @@ export default function Chats() {
     shownIds.current = ids;
     if (gone.length) setLeft((all) => ({ ...all, ...Object.fromEntries(gone.map((id) => [id, (all[id] ?? 0) + 1])) }));
   }, [idsKey]);
-  // A swipe dismisses the row first (T3's withThreadDismissal), then settles; the row comes back if Perry refuses.
-  const settleRow = (chat: ChatListItem) => void withThreadDismissal(chat.id, () => settle(chat), (ok) => ok);
+  // A swipe settles at once, with Undo showing, while the row leaves (T3's withThreadDismissal); the row comes back if
+  // Perry refuses.
+  const settleRow = (chat: ChatListItem) => {
+    const settled = settle(chat);
+    void withThreadDismissal(chat.id, () => settled, (ok) => ok);
+  };
   const unsettleRow = (chat: ChatListItem) => void withThreadDismissal(chat.id, () => unsettle(chat), (ok) => ok);
 
   const rows = (showCached ? cached! : chats).map((chat: ChatListItem | CachedChat): HomeListRow => {
@@ -245,6 +254,7 @@ export default function Chats() {
     const line = state?.kind === "approval" && state.line ? state.line : label;
     // The last message goes under the title too, unless a search shows the words it found or an approval says what it wants.
     const preview = search || (state?.kind === "approval" && state.line) ? undefined : chat.preview;
+    const spoken = (at: number) => [chat.title, stateWords(state, at), label, full?.snippet && search ? full.snippet : preview, time].filter(Boolean).join(", ");
     return {
       key: chat.id,
       threadKey: chat.id,
@@ -260,7 +270,8 @@ export default function Chats() {
       snippet: full?.snippet,
       searchQuery: search,
       // The chat's title, where it stands, then what it is: what VoiceOver says, and what the checks read.
-      accessibilityLabel: [chat.title, stateWords(state, now), label, full?.snippet && search ? full.snippet : preview, time].filter(Boolean).join(", "),
+      // A working chat's says for how long from the row's own second clock, which only working rows run.
+      accessibilityLabel: state?.kind === "working" ? spoken : spoken(Date.now()),
       accessibilityHint: readOnly ? "Opens when Perry is back." : swipeAction ? swipeAction.swipeHint : why ? `Opens the chat. It can't be settled now: ${why}` : "Opens the chat.",
       disabled: readOnly,
       onPress: () => openChat(chat.id),
@@ -269,7 +280,7 @@ export default function Chats() {
     };
   });
 
-  const away = unreachable(connection, rows.length > 0);
+  const away = unreachable(seen, rows.length > 0);
   const emptyState = deriveHomeEmptyState({ offline, loading: loadingShown, search, settledCount: settledCount.value ?? 0, newChatButton: NEW_CHAT_BUTTON });
   const header = (
     <View>
@@ -334,7 +345,7 @@ export default function Chats() {
         headerStyle: { backgroundColor: theme["--color-screen"] },
         headerRight: Platform.OS === "android" ? undefined : () => <NewChatButton disabled={newChatDisabled} onPress={() => router.push("/chat/new")} />,
       }} />
-      <HomeScreen rows={rows} header={header} footer={footer} empty={empty} extraData={now} onEndReached={() => { if (!showCached) loadMore(); }}>
+      <HomeScreen rows={rows} header={header} footer={footer} empty={empty} onEndReached={() => { if (!showCached) loadMore(); }}>
         <ThreadUndoNotice notice={undo} onUndo={() => { if (undo) void unsettle(undo, true); }} onDismiss={dismiss} />
       </HomeScreen>
     </AndroidHomeFabLayout>

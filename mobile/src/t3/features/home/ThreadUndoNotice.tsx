@@ -3,7 +3,7 @@
 // app-wide undo store, with Perry's words; a chat brought back and a refusal show here too, a refusal with a dismiss
 // button; there is no machine load pill in the slot, so it reports no clearance; and it sits above the Android New
 // chat button and, on iPhone, above the tab bar (the screen runs under it; the tab's own safe area, which expo-router's
-// NativeTabs gives each tab, includes it), without T3's workspace, fold and keyboard placements.
+// NativeTabs gives each tab, includes it), opaque over the rows, without T3's workspace, fold and keyboard placements.
 import { use } from "react";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -50,13 +50,14 @@ export function ThreadUndoNotice(props: {
       pointerEvents="box-none"
     >
       {notice.error ? (
-        <Toast message={message} tone="danger" dismissMode="button" onDismiss={onDismiss} />
+        <Toast message={message} tone="danger" dismissMode="button" onDismiss={onDismiss} opaque />
       ) : (
         <Toast
           message={message}
           action={undo ? { label: gt`Undo`, onPress: undo } : undefined}
           dismissMode="swipe"
           onDismiss={onDismiss}
+          opaque
         />
       )}
     </View>

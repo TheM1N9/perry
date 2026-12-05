@@ -400,7 +400,7 @@ export const listChatsPage = query({
       if (!id || !Number.isFinite(after[0]) || !Number.isFinite(after[1])) throw new ArgumentError("This list moved on. Load it again from the start.");
     }
     const withPreviews = async <T extends ChatSummary>(page: T[], shown: Doc<"conversations">[]) => !args.preview ? page
-      : await Promise.all(page.map(async (chat, index) => { const preview = await previewOf(ctx, shown[index]!); return preview ? { ...chat, preview } : chat; }));
+      : await Promise.all(page.map(async (chat, index) => { const preview = await previewOf(ctx, shown[index]!, chat.status === "running"); return preview ? { ...chat, preview } : chat; }));
     const wanted = (chat: Doc<"conversations">) => (args.settled === undefined || isSettled(chat) === args.settled) && (!args.personal || !chat.jobId);
     const search = args.search?.trim().slice(0, 200) ?? "";
     if (!search) {
@@ -420,19 +420,28 @@ export const listChatsPage = query({
 });
 
 /**
- * A chat's last message in a line: its words, markdown marks and code blocks left out, cut at about 120 characters.
- * One read of the newest few messages by the thread's index; a tool or system message is passed over.
+ * A chat's newest message in a line: its words, markdown marks and code blocks left out, cut at about 120 characters.
+ * One read of the newest few saved messages by the thread's index (a tool or system message is passed over); while
+ * the chat works, what was just sent and is not saved yet (its outbox, its queued or running turns, as getChatMessages
+ * shows them) is newer, and stands.
  */
-async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">): Promise<string | undefined> {
-  const threadId = ctx.db.normalizeId("agentThreads", chat.threadId);
-  if (!threadId) return undefined;
-  const recent = await ctx.db.query("agentMessages").withIndex("by_thread_order", (q) => q.eq("threadId", threadId)).order("desc").take(3);
-  for (const message of recent) {
-    if (message.message.role !== "user" && message.message.role !== "assistant") continue;
-    const words = message.text.replace(/```[\s\S]*?(```|$)/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`#>~|]+/g, "").replace(/\s+/g, " ").trim();
-    if (words) return words.length > 120 ? `${words.slice(0, 119).trimEnd()}…` : words;
+async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolean): Promise<string | undefined> {
+  const line = (text: string) => {
+    const words = text.replace(/```[\s\S]*?(```|$)/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`#>~|]+/g, "").replace(/\s+/g, " ").trim();
+    return words.length > 120 ? `${words.slice(0, 119).trimEnd()}…` : words;
+  };
+  const sent = (chat.outbox ?? []).filter((item) => item.at > Date.now() - OUTBOX_TTL_MS).map((item) => ({ text: item.text, at: item.at }));
+  if (busy) for (const status of ["running", "queued"] as const) {
+    const turns = await ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", chat._id).eq("status", status)).collect();
+    for (const turn of turns) if (turn.savedAt === undefined && turn.kind !== "compact" && !turn.flush && !turn.checkpoint && !turn.hidden) sent.push({ text: turn.prompt, at: turn.createdAt });
   }
-  return undefined;
+  const threadId = ctx.db.normalizeId("agentThreads", chat.threadId);
+  const recent = threadId ? await ctx.db.query("agentMessages").withIndex("by_thread_order", (q) => q.eq("threadId", threadId)).order("desc").take(3) : [];
+  const saved = recent.find((message) => (message.message.role === "user" || message.message.role === "assistant") && line(message.text));
+  const newest = sent.filter((item) => line(questionAnswerText(item.text.replace(ATTACHMENTS_MARKER, ""))))
+    .sort((a, b) => b.at - a.at)[0];
+  if (newest && (!saved || newest.at > saved._creationTime)) return line(questionAnswerText(newest.text.replace(ATTACHMENTS_MARKER, "")));
+  return saved ? line(saved.text) : undefined;
 }
 
 /** One chat as the list shows it (its status above all), for a window that has it open without reading the list. */

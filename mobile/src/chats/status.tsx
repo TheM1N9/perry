@@ -4,8 +4,6 @@
  * clock), Failed, Not sent, New reply (until the chat is opened); an idle chat that has been read shows nothing. An icon and a short word, readable without hovering, never
  * a bare coloured dot. The row draws it with T3 Code's status (src/t3/features/threads/thread-list-v2-items.tsx).
  */
-import { useEffect, useState } from "react";
-import { serverNow } from "~/perry/clock";
 import type { CachedChat } from "./cache";
 import type { ChatListItem } from "./contract";
 
@@ -56,18 +54,6 @@ export function stateWords(state: ChatState | null, now: number): string | null 
     case "failed": return state.word;
     case "done": return "New reply";
   }
-}
-
-/** Now by Perry's clock, again every 30 seconds while `ticking` (a chat is working); the timer goes with the screen. */
-export function useClock(ticking: boolean): number {
-  const [now, setNow] = useState(serverNow);
-  useEffect(() => {
-    if (!ticking) return;
-    setNow(serverNow());
-    const timer = setInterval(() => setNow(serverNow()), 30_000);
-    return () => clearInterval(timer);
-  }, [ticking]);
-  return now;
 }
 
 /** What the row shows for it: "Approval", "Question", "Working" (the row ticks its time on after it), "Failed", "Not sent", "New reply" (src/t3's ThreadRowStatus draws it). */

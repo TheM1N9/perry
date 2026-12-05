@@ -51,11 +51,17 @@ export function useSettleChat(key: string) {
     setUndo(next);
     if (next) timer.current = setTimeout(() => setUndo(null), ms);
   };
+  // The last settle sent, and whether Perry took it: Undo waits for it, so it never reaches Perry first.
+  const pending = useRef<Promise<boolean>>(Promise.resolve(true));
   const settle = async (chat: { id: string; title: string }): Promise<boolean> => {
+    // Undo shows as the row leaves, as T3's does; Perry's answer can still turn it into a note or a refusal.
+    show({ id: chat.id, title: chat.title, settled: true });
+    const sent = settleChat({ key, id: chat.id });
+    pending.current = sent.then(() => true, () => false);
     try {
-      const done = await settleChat({ key, id: chat.id });
+      const done = await sent;
       // Already settled elsewhere (another app, an agent): nothing of this swipe's to undo.
-      show(done.changed === false ? { id: chat.id, title: chat.title, settled: true, note: `“${chat.title}” was already settled` } : { id: chat.id, title: chat.title, settled: true });
+      if (done.changed === false) show({ id: chat.id, title: chat.title, settled: true, note: `“${chat.title}” was already settled` });
       AccessibilityInfo.announceForAccessibility(`Settled ${chat.title}`);
       return true;
     } catch (cause) {
@@ -64,6 +70,8 @@ export function useSettleChat(key: string) {
     }
   };
   const unsettle = async (chat: { id: string; title: string }, asUndo = false): Promise<boolean> => {
+    // An Undo of a settle Perry refused has nothing to undo; the refusal says so.
+    if (asUndo && !(await pending.current)) return true;
     try {
       await unsettleChat({ key, id: chat.id, ...(asUndo ? { undo: true } : {}) });
       show(asUndo ? null : { id: chat.id, title: chat.title, settled: false }, 3000);

@@ -4,18 +4,19 @@
 // near the screen, and the Android New chat button's scroll. Perry's edits: the rows, header, footer and empty state
 // are the caller's (Perry's chats, src/app/(paired)/(tabs)/(chats)/index.tsx), in place of T3's thread shells,
 // shelves, projects, environments, filters and launch splash; the list sits under the native header, which adjusts
-// its insets; the Android button's room is kept only while it shows; and the row activation and the trackpad's simultaneous gesture are left out on the web, where a
+// its insets; the Android button's room is kept only while it shows; the list's size and its rows' heights are
+// estimated from the window and the row's type sizes, so a cold start paints the rows in the header's first frame; and the row activation and the trackpad's simultaneous gesture are left out on the web, where a
 // browser's list is short and has neither.
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { use, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
-import { Platform, View, type NativeScrollEvent, type NativeSyntheticEvent, type GestureResponderEvent } from "react-native";
+import { Platform, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent, type GestureResponderEvent } from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
-import { ThreadListV2Row } from "../threads/thread-list-v2-items";
+import { ThreadListV2Row, useThreadRowMetrics } from "../threads/thread-list-v2-items";
 import { THREAD_LIST_ROW_LAYOUT } from "../threads/threadListAnimations";
 import { FabTopContext, useFabScroll } from "./FabScrollContext";
 import { createSwipeRowActivation } from "./swipe-row-activation";
@@ -39,7 +40,6 @@ interface HomeScreenProps {
   readonly children?: ReactNode;
 }
 
-const ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT = 72;
 // Rows away from the viewport skip their swipe actions (see
 // swipe-row-activation), so render further ahead: a fast fling then reaches
 // rows that are already built instead of rows still being rebuilt.
@@ -101,6 +101,10 @@ export function HomeScreen(props: HomeScreenProps) {
     onScrollBeginDrag: handleScrollBeginDrag,
   });
   const { rows } = props;
+  // A one-line row: its padding (py-2.5), the title, the line under it (mt-0.5) and the divider.
+  const screen = useWindowDimensions();
+  const metrics = useThreadRowMetrics();
+  const estimatedRowHeight = Math.round(20 + metrics.titleLineHeight + 2 + metrics.metadataLineHeight + 1);
   // Reads the list's visible range after commit to enable swipe gestures on those rows.
   useEffect(() => {
     if (swipeEnabled) activateVisibleRows(rows);
@@ -132,7 +136,8 @@ export function HomeScreen(props: HomeScreenProps) {
       data={rows as HomeListRow[]}
       renderItem={renderItem}
       keyExtractor={(item) => item.key}
-      estimatedItemSize={ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT}
+      estimatedItemSize={estimatedRowHeight}
+      estimatedListSize={{ width: screen.width, height: screen.height }}
       drawDistance={THREAD_LIST_V2_DRAW_DISTANCE}
       recycleItems
       extraData={props.extraData}

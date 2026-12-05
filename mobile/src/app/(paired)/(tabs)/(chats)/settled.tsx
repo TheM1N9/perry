@@ -76,7 +76,7 @@ export default function Settled() {
               <EmptyState variant="plain" title="Loading settled chats" detail="Getting them from Perry." />
               <View className="mt-4 items-center" accessible accessibilityRole="progressbar" accessibilityLabel="Loading settled chats"><AppActivityIndicator colorClassName="accent-icon-muted" /></View>
             </>
-          ) : <EmptyState variant="plain" title="Nothing settled" detail="Swipe a chat left in Chats to settle it when you're done with it. Settled chats wait here." />}
+          ) : <EmptyState variant="plain" title="Nothing settled" detail="Swipe a chat left in Chats to settle it. Settled chats wait here." />}
       </View>
     </View>
   );
