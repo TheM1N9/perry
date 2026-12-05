@@ -37,7 +37,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Readable } from "node:stream";
 import { z } from "zod";
@@ -51,7 +51,23 @@ export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const PREBUILT = isPrebuilt(REPO);
 // Set before anything reads the settings, and inherited by all Perry starts: the service, the runner, the dashboard.
 if (PREBUILT) process.env.PERRY_ENV_FILE ||= join(HOME, "settings.env");
-export const PORT = Number(process.env.PERRY_PORT ?? 7377);
+// A release's own Node and npm (scripts/pack-cli.ts) first on PATH, by the link to the release in use, for all Perry
+// starts: an engine installed with npm, and one that is a Node script (#!/usr/bin/env node), on a computer with no
+// Node of its own. The service on Windows keeps no PATH of its own, so this is where it gets it too.
+if (PREBUILT && !process.versions.bun && !process.versions.electron && existsSync(join(dirname(process.execPath), process.platform === "win32" ? "npm.cmd" : "npm"))) {
+  const key = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
+  const own = steady(dirname(process.execPath));
+  const rest = (process.env[key] ?? "").split(delimiter).filter((dir) => dir && dir !== own && dir !== dirname(process.execPath));
+  process.env[key] = [own, ...rest].join(delimiter);
+}
+/**
+ * Where the dashboard listens: PERRY_PORT, the environment's, else his settings', else 7377. Prebuilt, his settings
+ * are read here: Bun loads a checkout's .env.local into the environment, and Node, prebuilt, loads nothing.
+ */
+export const PORT = Number(process.env.PERRY_PORT ?? (PREBUILT ? settingsPort(process.env.PERRY_ENV_FILE!) : undefined) ?? 7377);
+function settingsPort(file: string): string | undefined {
+  try { return /^\s*PERRY_PORT\s*=\s*(\d+)\s*$/m.exec(readFileSync(file, "utf8"))?.[1]; } catch { return undefined; }
+}
 const BIN_DIR = join(HOME, "bin");
 const NEXT_CLI = join(REPO, "node_modules", "next", "dist", "bin", "next");
 const BUILD_ID = join(REPO, ".next", "BUILD_ID");
@@ -234,6 +250,50 @@ export async function runnerReady(): Promise<boolean> {
     const body = runnerHealth.safeParse(await response.json());
     return body.success && body.data.value.some((runner) => runner.token === config.token && !runner.revoked && (runner.lastSeenAt ?? 0) > Date.now() - 90_000);
   } catch { return false; }
+}
+
+/**
+ * Whether the process a Perry PID file names (perry.pid, the supervisor's lock; service/runner.pid, the Windows task's
+ * runner) is still there and still Perry's: its command names perry, and on Windows it was born when the file says. A
+ * file left by a crash may name a process that took its number since. What can't be told counts as there.
+ */
+function perryProcessAlive(file: string): boolean {
+  let record: string;
+  try { record = readFileSync(file, "utf8").trim(); } catch { return false; }
+  const parts = /^(\d+)(?: (\d+))?$/.exec(record);
+  const pid = Number(parts?.[1]);
+  if (!parts || !Number.isSafeInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+  if (process.platform !== "win32") {
+    const shown = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+    // ps finds no such process with 1; one that can't run at all can't tell.
+    if (shown.status === 0) return /perry/i.test(shown.stdout);
+    return shown.error !== undefined || shown.status !== 1;
+  }
+  // Not filtered by program: the release before this one runs on its own Node.
+  const script = `$ProgressPreference = 'SilentlyContinue'; $p = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}'; if ($p) { [string]$p.CreationDate.ToUniversalTime().Ticks; [string]$p.CommandLine } else { 'gone' }`;
+  const found = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8", windowsHide: true });
+  const [born = "", command = ""] = (found.stdout ?? "").trim().split(/\r?\n/);
+  if (born === "gone") return false;
+  if (!/^\d+$/.test(born)) return true;
+  if (parts[2]) {
+    const delta = BigInt(born) - BigInt(parts[2]);
+    return delta > -10n && delta < 10n;
+  }
+  return /perry/i.test(command);
+}
+
+/**
+ * `perry running`: whether Perry runs in this home, as one JSON line, for the desktop app's setup (pet/desktop/setup.js),
+ * which starts a new release only once the one before has stopped: { supervisor, service, detail }. `supervisor` is
+ * whether a `perry run` holds this home's lock, or the Windows task's runner is there; `service`, whether the service
+ * manager (launchd, systemd, the task) runs Perry, will start him again by itself, or is still stopping him.
+ */
+async function running() {
+  const supervisor = perryProcessAlive(join(HOME, "perry.pid")) || (process.platform === "win32" && perryProcessAlive(join(HOME, "service", "runner.pid")));
+  const { serviceState } = await import("./service");
+  const state = serviceState();
+  console.log(JSON.stringify({ supervisor, service: state.held, detail: state.detail }));
 }
 
 /** The runner already running with this token, if another process holds its lock. */
@@ -704,7 +764,8 @@ async function selfUpdate({ pause, resume, note }: { pause: () => Promise<unknow
 /** `quiet`: for the desktop app's setup, whose owner never opens a terminal. */
 function link({ quiet = false } = {}): boolean {
   mkdirSync(BIN_DIR, { recursive: true });
-  const script = perryFile("scripts", "perry", REPO);
+  // By the link to the release in use, for a release run on the desktop app's Electron.
+  const script = steady(perryFile("scripts", "perry", REPO));
   // Bun is told the checkout to run in; Node, prebuilt, needs nothing more, and Electron's own Node is asked for.
   const runs = PREBUILT ? `"${process.execPath}"` : `"${process.execPath}" --cwd "${REPO}"`;
   const asNode = process.versions.electron ? { sh: "ELECTRON_RUN_AS_NODE=1; export ELECTRON_RUN_AS_NODE\n", cmd: "set ELECTRON_RUN_AS_NODE=1\r\n" } : { sh: "", cmd: "" };
@@ -1009,7 +1070,7 @@ function step(phase: "settings" | "build" | "service" | "ready" | "finish") {
 }
 
 async function start({ pet = true } = {}): Promise<boolean> {
-  const { install, serviceState, serviceContext, servicePlan, runSteps } = await import("./service");
+  const { install, serviceState, serviceContext, servicePlan, runSteps, serviceCurrent } = await import("./service");
   if (!readEnvFile().DASHBOARD_KEY) {
     say(`\n${red("Perry is not set up yet.")} Run ${bold("perry setup")} first.\n`);
     return false;
@@ -1020,8 +1081,10 @@ async function start({ pet = true } = {}): Promise<boolean> {
   const state = serviceState(ctx);
   // Replace the old PowerShell launcher when an existing Windows install is next started/updated.
   const legacy = ctx.platform === "win32" && !existsSync(join(HOME, "service", "runner.exe"));
+  // A stopped service another Perry wrote (an earlier desktop setup's checkout on Bun) is written again for this one,
+  // rather than started; a running one is left running.
   const ok = state.installed && state.running && !legacy ? true
-    : ctx.platform === "win32" || !state.installed ? install() : runSteps(servicePlan(ctx).start, false);
+    : ctx.platform === "win32" || !state.installed || !serviceCurrent(ctx) ? install() : runSteps(servicePlan(ctx).start, false);
   if (!ok) return false;
   step("ready");
   const waiting = await spinner("Starting Perry…");
@@ -1181,6 +1244,7 @@ async function main() {
     case "desktop": return process.exit((await (await import("../pet/desktop/cli")).desktop(rest)) ? 0 : 1);
     case "run": return runForeground(rest.includes("--background"));
     case "link": return process.exit(link() ? 0 : 1);
+    case "running": return running();
     case "uninstall": return process.exit((await uninstall(rest)) ? 0 : 1);
     case "help": case "--help": case "-h": return say(HELP);
     default:

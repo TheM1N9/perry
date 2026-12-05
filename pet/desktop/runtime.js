@@ -152,6 +152,8 @@ export function runProgram(command, args, { cwd, env, signal, timeoutMs = 60_000
   return new Promise((resolve) => {
     let output = "";
     let child;
+    // Ended already: an abort that came before would never reach the program.
+    if (signal?.aborted) return resolve({ code: null, output: "" });
     try {
       child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
     } catch (error) {

@@ -13,6 +13,14 @@
  * run, installed there from pet's own lockfile for that processor. pet/ and
  * its node_modules are left as they are. Nothing is signed with a certificate;
  * a Mac build is signed ad hoc, without which Apple Silicon calls it damaged.
+ *
+ * PERRY_PREBUILT names a folder holding the perry command's release for each
+ * system and processor built, as <platform>-<arch>/perry: Perry prebuilt with
+ * a Node and npm of his own (scripts/pack-cli.ts; pet/desktop/release.js says
+ * why). Each app carries its own in its resources, as `perry`, and
+ * "Set up Perry on this computer" installs that, with nothing to download or
+ * build. Without PERRY_PREBUILT the app carries none and sets Perry up from
+ * source, as an app run from a checkout does.
  */
 
 import { execSync } from "node:child_process";
@@ -35,6 +43,18 @@ if (!["darwin", "win32", "linux"].includes(platform)) throw new Error(`No instal
 for (const arch of archs) if (!["arm64", "x64"].includes(arch)) throw new Error(`Not a processor this builds for: ${arch}`);
 
 const json = (file) => JSON.parse(readFileSync(file, "utf8"));
+
+/** The Perry prebuilt this processor's app carries, checked to be for it; null without PERRY_PREBUILT. */
+function prebuiltFor(arch) {
+  if (!process.env.PERRY_PREBUILT) return null;
+  const dir = join(process.env.PERRY_PREBUILT, `${platform}-${arch}`, "perry");
+  if (!existsSync(join(dir, "perry-artifact.json"))) throw new Error(`No Perry prebuilt for ${platform}-${arch} in ${dir}.`);
+  const built = json(join(dir, "perry-artifact.json"));
+  if (built.platform !== platform || built.arch !== arch) throw new Error(`${dir} is Perry prebuilt for ${built.platform}-${built.arch}, not ${platform}-${arch}.`);
+  // He runs on the Node he carries, whose npm installs engines (pet/desktop/release.js): the perry command's release.
+  if (!existsSync(join(dir, "node", platform === "win32" ? "node.exe" : join("bin", "node")))) throw new Error(`${dir} has no Node of its own: an app carries the perry command's release.`);
+  return { dir, version: built.version };
+}
 const pet = json(join(PET, "package.json"));
 const { version } = json(join(REPO, "package.json"));
 /**
@@ -188,7 +208,20 @@ const [system, targets] = platform === "darwin" ? [Platform.MAC, ["dmg"]]
   : [Platform.LINUX, ["AppImage", "deb"]];
 rmSync(join(DIST, "out"), { recursive: true, force: true });
 for (const arch of archs) {
+  const prebuilt = prebuiltFor(arch);
+  if (prebuilt) console.log(`Carrying Perry ${prebuilt.version} for ${platform}-${arch}`);
+  else console.warn(`No PERRY_PREBUILT: the ${arch} app carries no Perry, and sets him up from source.`);
   const projectDir = stage(arch);
   // A copy each time: electron-builder rewrites the config it is given, which broke the second Mac build.
-  await build({ projectDir, config: structuredClone(config), targets: system.createTarget(targets, Arch[arch]), publish: "never" });
+  const own = structuredClone(config);
+  // Copied in as it is once the app is packed, before it is signed and made into installers: electron-builder's own
+  // copying (extraResources) leaves every node_modules folder out, and a Perry run from inside this checkout would
+  // still find his packages, in the checkout's.
+  if (prebuilt) {
+    own.afterPack = ({ appOutDir, packager }) => {
+      const resources = platform === "darwin" ? join(appOutDir, `${packager.appInfo.productFilename}.app`, "Contents", "Resources") : join(appOutDir, "resources");
+      cpSync(prebuilt.dir, join(resources, "perry"), { recursive: true, verbatimSymlinks: true });
+    };
+  }
+  await build({ projectDir, config: own, targets: system.createTarget(targets, Arch[arch]), publish: "never" });
 }

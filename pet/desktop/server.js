@@ -4,7 +4,8 @@
  * is still the one this computer paired with, pairing, and starting it.
  *
  * On Perry's own computer: the checkout's .env.local, as the pet and the CLI
- * find it (checkoutOf, for an installed app). On another computer: the device key it got for a pairing code
+ * find it (checkoutOf, for an installed app), or a prebuilt Perry's settings.env
+ * in Perry's folder (settingsFile). On another computer: the device key it got for a pairing code
  * (devices:redeem), kept in desktop.json in Perry's folder with the server's
  * address and id. The owner key never leaves Perry's computer.
  *
@@ -16,6 +17,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
+import { currentDir, releaseProgram } from "./release.js";
 
 const DEFAULT_PORT = "7377";
 /** The lowest server API this app can pair with (GET /api/version). */
@@ -67,20 +69,35 @@ export const launcherFile = (home, platform = process.platform) => join(home, "b
  * each time, so a Perry set up or moved while the app runs is found.
  */
 export function checkoutOf({ repo, home, platform = process.platform }) {
-  const isCheckout = (dir) => existsSync(join(dir, "scripts", "perry.ts"));
-  if (isCheckout(repo)) return repo;
-  try {
-    const named = /--cwd "([^"]+)"/.exec(readFileSync(launcherFile(home, platform), "utf8"))?.[1];
-    if (named && isCheckout(named)) return named;
-  } catch {
-    // No launcher: Perry was never set up on this computer.
-  }
-  return repo;
+  if (existsSync(join(repo, "scripts", "perry.ts"))) return repo;
+  return launcherCheckout(home, platform) ?? repo;
 }
 
-export function envFile(repo) {
+/** The checkout the `perry` launcher runs on Bun (`--cwd "<checkout>"`), or null: none, or a release's launcher. */
+export function launcherCheckout(home, platform = process.platform) {
+  try {
+    const named = /--cwd "([^"]+)"/.exec(readFileSync(launcherFile(home, platform), "utf8"))?.[1];
+    return named && existsSync(join(named, "scripts", "perry.ts")) ? named : null;
+  } catch {
+    // No launcher: Perry was never set up on this computer.
+    return null;
+  }
+}
+
+/**
+ * The file holding this computer's Perry's key and port: a checkout's .env.local (checkoutOf), else a prebuilt
+ * Perry's settings.env in his folder (the perry command's release, or the one this app carries: release.js).
+ */
+export function settingsFile({ repo, home, platform = process.platform }) {
+  const checkout = checkoutOf({ repo, home, platform });
+  return existsSync(join(checkout, "scripts", "perry.ts")) ? join(checkout, ".env.local") : join(home, "settings.env");
+}
+
+export const envFile = (repo) => readSettings(join(repo, ".env.local"));
+
+/** KEY=value lines, comments left out. */
+export function readSettings(file) {
   const values = {};
-  const file = join(repo, ".env.local");
   if (!existsSync(file)) return values;
   for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
     const eq = line.indexOf("=");
@@ -101,7 +118,7 @@ export function resolveConnection({ repo, home, env = process.env }) {
     const servers = Array.isArray(state.servers) ? state.servers.filter((url) => typeof url === "string") : [];
     return { mode: "paired", base: state.server, key: state.key, serverId: state.serverId ?? null, servers: servers.includes(state.server) ? servers : [state.server, ...servers] };
   }
-  const file = envFile(checkoutOf({ repo, home }));
+  const file = readSettings(settingsFile({ repo, home }));
   const key = file.DASHBOARD_KEY || env.DASHBOARD_KEY || "";
   const local = env.PERRY_URL ?? `http://127.0.0.1:${env.PERRY_PORT ?? file.PERRY_PORT ?? DEFAULT_PORT}`;
   if (key) return { mode: "local", base: local.replace(/\/+$/, ""), key, serverId: null };
@@ -318,13 +335,22 @@ export function moveTo(home, base) {
 
 export const unpair = (home) => desktopState(home).save({ server: undefined, servers: undefined, key: undefined, serverId: undefined });
 
-/** Perry's own command for this home (written by `perry setup`), else Bun running this checkout's CLI; `args` what it is asked. */
-export function perryCommand({ repo, home, env = process.env, platform = process.platform, args = ["start"] }) {
+/**
+ * Perry's own command for this home (written by `perry setup`), else Bun running this checkout's CLI, else the release
+ * in use (release.js); `args` what it is asked. [program, args, env it needs besides].
+ */
+export function perryCommand({ repo, home, env = process.env, platform = process.platform, args = ["start"], execPath = process.execPath }) {
   const launcher = launcherFile(home, platform);
   if (existsSync(launcher)) {
     return platform === "win32" ? [env.COMSPEC || "cmd.exe", ["/d", "/s", "/c", `""${launcher}" ${args.join(" ")}"`]] : [launcher, args];
   }
+  // A checkout's own CLI first, as its .env.local is the settings read (settingsFile); else the release in use.
   const script = join(repo, "scripts", "perry.ts");
+  const release = currentDir(home);
+  if (!existsSync(script) && existsSync(join(release, "scripts", "perry.mjs"))) {
+    const { program, env: needs } = releaseProgram(release, { platform, execPath });
+    return [program, [join(release, "scripts", "perry.mjs"), ...args], needs];
+  }
   if (!existsSync(script)) return null;
   const own = join(homedir(), ".bun", "bin", platform === "win32" ? "bun.exe" : "bun");
   return [env.PERRY_BUN || (existsSync(own) ? own : "bun"), ["--cwd", repo, script, ...args]];
@@ -355,6 +381,7 @@ export function runPerry({ repo, home, signal, args = ["start"], timeoutMs = STA
   return new Promise((resolve) => {
     const env = { ...process.env, PERRY_HOME: home };
     delete env.ELECTRON_RUN_AS_NODE;
+    Object.assign(env, command[2] ?? {});
     // The default home is left unnamed, so the service it installs is the usual one.
     if (!process.env.PERRY_HOME) delete env.PERRY_HOME;
     let output = "";
