@@ -40,7 +40,7 @@ const SETTLED_MS = 1600;
 /** A quiet outcome's line goes by itself after this long. */
 const OUTCOME_MS = 4000;
 
-type Focus = { approval?: string; question?: string; chat?: string; todo?: string; answering?: string };
+type Focus = { approval?: string; question?: string; chat?: string; answering?: string };
 
 export default function Board() {
   const { session, connection } = usePerry();
@@ -114,7 +114,7 @@ export default function Board() {
   const settledText = focus.approval && !answeredHere && opened.approval === null && opened.recent && outcome?.about !== focus.approval ? describeSettled(opened.recent.find((row) => row.id === focus.approval)) : null;
   // The Board's own address, even when a line goes by itself while another screen is over it.
   const navigation = useNavigation();
-  const close = () => { say(null); navigation.setParams({ approval: undefined, question: undefined, chat: undefined, todo: undefined, answering: undefined } as never); };
+  const close = () => { say(null); navigation.setParams({ approval: undefined, question: undefined, chat: undefined, answering: undefined } as never); };
 
   const control = usePauseControl({ serverKey: key, view: pause.value, disabled: readOnly, onError: (text) => say({ tone: "warning", text }) });
   const needs = useMemo(() => mergeNeeds(lanes?.needs ?? [], settling, gone, shownApproval?.id), [lanes, settling, gone, shownApproval?.id]);
