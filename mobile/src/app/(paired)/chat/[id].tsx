@@ -2,27 +2,33 @@
  * One chat, laid out as T3 Code's ThreadDetailScreen: the messages (~/chats/feed.tsx) fill the screen, and the
  * composer floats over their end, riding the keyboard (KeyboardStickyView); the list keeps room for it and its end
  * above the keyboard. Scrolled up, a button over the composer brings the newest back, beside "Working for…" while
- * a reply runs. The screen opens over the tabs, so no tab bar is under the composer.
+ * a reply runs. The screen opens over the tabs, so no tab bar is under the composer. What the reply waits on docks above
+ * the composer as in T3 (~/chats/dock.tsx): an approval over it, a question in its place.
  */
 import * as Haptics from "expo-haptics";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, Platform, useColorScheme, View, type LayoutChangeEvent } from "react-native";
-import { useReducedMotion, useSharedValue } from "react-native-reanimated";
+import { AppState, Platform, useColorScheme, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
+import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import Animated, { FadeInDown, FadeOut, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue } from "react-native-reanimated";
 import { useConvex, useMutation, useOptionalQuery, usePaginatedQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { Work } from "@/convex/dashboard";
 import { Composer } from "~/chats/composer";
+import { ApprovalDock, QuestionDock, useChatRequests, useUserInputMotion } from "~/chats/dock";
 import { ChatFeed, type Entry, type Server } from "~/chats/feed";
 import { COMPOSER_OVERLAYS, ComposerDock, useScrollToEnd, type FeedListRef } from "~/chats/feed-list";
 import { outboxFor, useOutbox } from "~/chats/outbox";
 import { SettleControl, SettledLine } from "~/chats/settle";
 import { hasFold, took, useSecondClock } from "~/chats/work";
+import { decide, type Outcome } from "~/needs-you/decide";
 import { usePerry } from "~/perry/provider";
 import { useComposerBottomInset } from "~/t3/components/ComposerSurface";
 import { AppText } from "~/t3/components/ui/AppText";
+import { ComposerErrorNotice } from "~/t3/features/threads/ComposerErrorNotice";
 import { FLOATING_WORKING_CONTROL_COVERAGE, FloatingWorkingControl } from "~/t3/features/threads/floating-working-control";
+import { derivePendingUserInputMaxHeight } from "~/t3/features/threads/pendingUserInputLayout";
 import { ReadOnlyComposerBar } from "~/t3/features/threads/ReadOnlyComposerBar";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { ConnectionBanner, Empty, Loading } from "~/ui";
@@ -35,9 +41,12 @@ type ChatId = Id<"conversations">;
 const PAGE = 50;
 /** The feed's last row keeps this gap above the composer (T3's FEED_END_GAP). */
 const FEED_END_GAP = 12;
+/** The docked cards' widest, as the composer's (composer.tsx). */
+const CONTENT_MAX_WIDTH = 720;
 
 export default function Thread() {
-  const { id: param } = useLocalSearchParams<{ id: string }>();
+  // `approval`, `question`: what a notification opened the chat for (src/push/payload.ts).
+  const { id: param, approval: focusApproval, question: focusQuestion } = useLocalSearchParams<{ id: string; approval?: string; question?: string }>();
   const fresh = param === "new";
   const { session, connection } = usePerry();
   const server: Server = useMemo(() => ({ url: session!.server.url, key: session!.server.key }), [session]);
@@ -62,6 +71,11 @@ export default function Thread() {
   const { results, status, loadMore } = usePaginatedQuery(api.dashboard.getChatMessages, id ? { key, id } : "skip", { initialNumItems: PAGE });
   const runs = useOptionalQuery(api.dashboard.getChatRuns, id && chat ? { key, id } : "skip").value;
   const stopChat = useMutation(api.dashboard.stopChat);
+  const readOnly = Boolean(chat?.contact);
+  const requests = useChatRequests({ id: chat && !readOnly ? id : undefined, key, task: Boolean(chat?.taskPlan), focus: { approval: focusApproval || undefined, question: focusQuestion || undefined } });
+  const approval = requests.approvals[0] ?? null;
+  const asked = requests.asked;
+  const waitsOnYou = approval !== null || asked !== null;
   const markSeen = useMutation(api.dashboard.markChatSeen);
 
   // As the dashboard orders them: what is saved, then what is on its way, each oldest first.
@@ -146,15 +160,74 @@ export default function Thread() {
   const composerBottomInset = useComposerBottomInset();
   const contentInsetEndAdjustment = useSharedValue(160);
   const overlayHeight = useRef(0);
-  const showWorking = replying && !atEnd;
+  /** The overlay's height and the gap above it; the list's end inset adds a rising question card's (T3). */
+  const overlayInset = useSharedValue(160);
+  // T3 shows no working status while the reply waits for an answer.
+  const showWorking = replying && !atEnd && !waitsOnYou;
   const endGap = showWorking ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP;
   const onOverlayLayout = (event: LayoutChangeEvent) => {
     overlayHeight.current = event.nativeEvent.layout.height;
-    contentInsetEndAdjustment.set(overlayHeight.current + endGap);
+    overlayInset.set(overlayHeight.current + endGap);
   };
   useEffect(() => {
-    if (overlayHeight.current) contentInsetEndAdjustment.set(overlayHeight.current + endGap);
-  }, [endGap, contentInsetEndAdjustment]);
+    if (overlayHeight.current) overlayInset.set(overlayHeight.current + endGap);
+  }, [endGap, overlayInset]);
+
+  // --- What the reply waits on, docked as T3's thread screen docks it ---------------------------------------------
+  // The question card reads the keyboard on the UI thread, in the frame the composer's dock moves, so it never
+  // crosses the top of the screen. The screen is laid out below the header, so its own height is the room.
+  const { height: keyboardTranslation } = useReanimatedKeyboardAnimation();
+  const windowHeight = useWindowDimensions().height;
+  const [screenHeight, setScreenHeight] = useState<number | null>(null);
+  const onScreenLayout = (event: LayoutChangeEvent) => {
+    const height = Math.round(event.nativeEvent.layout.height);
+    setScreenHeight((current) => current !== null && Math.abs(current - height) <= 1 ? current : height);
+  };
+  const screenAreaHeight = screenHeight ?? windowHeight;
+  const pendingUserInputMaxHeight = useDerivedValue(() => derivePendingUserInputMaxHeight({
+    windowHeight: screenAreaHeight, keyboardHeight: -keyboardTranslation.value, navigationHeaderHeight: 0, composerOverlapHeight: composerBottomInset,
+  }));
+  // An approval sits above the composer, so it gives up the composer's height.
+  const composerHeight = useSharedValue(0);
+  const approvalHeightStyle = useAnimatedStyle(() => ({
+    maxHeight: derivePendingUserInputMaxHeight({
+      windowHeight: screenAreaHeight, keyboardHeight: -keyboardTranslation.value, navigationHeaderHeight: 0, composerOverlapHeight: composerHeight.value,
+    }),
+    flexGrow: 0,
+  }));
+  const userInput = useUserInputMotion(asked?.id ?? null);
+  // On iOS the question card rises over the list: the list's end and the floating control make room for it.
+  const userInputCoverageApplies = Platform.OS === "ios" && asked !== null;
+  const userInputPanelsTop = useSharedValue(0);
+  const userInputCardTop = useSharedValue(0);
+  useAnimatedReaction(
+    () => overlayInset.value + (userInputCoverageApplies ? userInput.insetProgress.value * userInput.cardCoverage.value : 0),
+    (value) => { contentInsetEndAdjustment.set(value); },
+    [userInputCoverageApplies],
+  );
+  const floatingControlLift = useDerivedValue(
+    () => userInputCoverageApplies ? Math.max(0, userInput.cardProgress.value * userInput.cardCoverage.value - userInputPanelsTop.value - userInputCardTop.value) : 0,
+    [userInputCoverageApplies],
+  );
+  // What an answer led to, when it needs saying: it failed (the card stays), or it came too late.
+  const [notice, setNotice] = useState<string | null>(null);
+  const clearFocus = useCallback(() => { router.setParams({ approval: undefined, question: undefined }); }, [router]);
+  const onApprovalOutcome = useCallback((outcome: Outcome) => {
+    setNotice(outcome.tone === "warning" ? outcome.text : null);
+    if (outcome.about) clearFocus();
+  }, [clearFocus]);
+  const shownNotice = notice ?? requests.settled;
+  const dismissNotice = () => { setNotice(null); if (requests.settled) clearFocus(); };
+  // Sending declines the waiting approvals first and redirects the reply, as T3's composer does.
+  const waiting = useRef(requests.approvals);
+  waiting.current = requests.approvals;
+  const declineFirst = useCallback(async () => {
+    for (const item of waiting.current) {
+      const outcome = await decide(client, key, item, "decline");
+      if (outcome.tone === "warning" && !outcome.about) return outcome.text;
+    }
+    return null;
+  }, [client, key]);
 
   const toLatest = useCallback(() => {
     if (Platform.OS !== "web") void Haptics.selectionAsync().catch(() => undefined);
@@ -163,7 +236,6 @@ export default function Thread() {
 
   const busy = sending.some((item) => item.stage === "creating" || item.stage === "uploading" || item.stage === "sending");
   const offline = connection.status !== "online";
-  const readOnly = Boolean(chat?.contact);
 
   const send = useCallback((text: string, files: Parameters<typeof outbox.send>[0]["files"]) => {
     if (!fresh && !id) return;
@@ -190,7 +262,40 @@ export default function Thread() {
         showScrollToEnd={!atEnd && entries.length > 0}
         scrollToEndLabel={replying ? "Jump to latest, Perry is working" : "Jump to latest"}
         onScrollToEnd={toLatest}
+        lift={floatingControlLift}
       />
+      {shownNotice ? (
+        <Animated.View className="shrink-0" entering={FadeInDown.duration(180)} exiting={FadeOut.duration(120)}>
+          <ComposerErrorNotice message={shownNotice} onDismiss={dismissNotice} />
+        </Animated.View>
+      ) : null}
+      {waitsOnYou ? (
+        <Animated.View
+          className="w-full shrink-0 gap-3 self-center px-4 pb-3"
+          style={[{ maxWidth: CONTENT_MAX_WIDTH }, asked !== null ? { paddingBottom: composerBottomInset } : null]}
+          onLayout={Platform.OS === "ios" ? (event) => userInputPanelsTop.set(event.nativeEvent.layout.y) : undefined}
+          entering={FadeInDown.duration(220)}
+          exiting={FadeOut.duration(140)}
+        >
+          {approval ? (
+            <Animated.ScrollView key={approval.id} style={approvalHeightStyle} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+              <ApprovalDock approvals={requests.approvals} offline={offline} onOutcome={onApprovalOutcome} />
+            </Animated.ScrollView>
+          ) : null}
+          {asked ? (
+            <QuestionDock asked={asked} onAnswered={clearFocus} layout={{
+              canOperateThread: !offline,
+              maxHeight: pendingUserInputMaxHeight,
+              collapsed: userInput.collapsed,
+              onToggleCollapsed: userInput.onToggle,
+              ...(chat?.isRunning ? { onStopThread: stop } : {}),
+              cardProgress: userInput.cardProgress,
+              cardCoverage: userInput.cardCoverage,
+              ...(Platform.OS === "ios" ? { onLayout: (event: LayoutChangeEvent) => userInputCardTop.set(event.nativeEvent.layout.y) } : {}),
+            }} />
+          ) : null}
+        </Animated.View>
+      ) : null}
       {readOnly ? (
         <View className="px-[12px]" style={{ paddingTop: 6, paddingBottom: composerBottomInset + 6 }}>
           <ReadOnlyComposerBar>
@@ -201,15 +306,19 @@ export default function Thread() {
           </ReadOnlyComposerBar>
         </View>
       ) : (
-        <Composer key={id ?? param} draftKey={id ?? "new"} busy={busy} replying={replying} bottomInset={composerBottomInset}
-          disabled={offline || (!fresh && !chat) || Boolean(fresh && made)} onSend={send} onStop={stop} />
+        // A question takes the composer's place; kept mounted, so what was typed stays (T3).
+        <View style={asked ? { display: "none" } : undefined} onLayout={(event) => composerHeight.set(event.nativeEvent.layout.height)}>
+          <Composer key={id ?? param} draftKey={id ?? "new"} busy={busy} replying={replying} bottomInset={composerBottomInset}
+            disabled={offline || (!fresh && !chat) || Boolean(fresh && made)} onSend={send} onStop={stop}
+            {...(approval && !asked ? { placeholder: "Send a message to decline and redirect", beforeSend: declineFirst } : {})} />
+        </View>
       )}
     </View>
   );
 
   const empty = entries.length === 0;
   return (
-    <View style={{ flex: 1, backgroundColor: theme["--color-screen"] }}>
+    <View style={{ flex: 1, backgroundColor: theme["--color-screen"] }} onLayout={onScreenLayout}>
       <Stack.Screen options={{ title, headerBackTitle: "Chats", headerStyle: { backgroundColor: theme["--color-screen"] }, ...(id && chat ? { headerRight: () => <SettleControl id={id} title={title} settled={chat.settledAt !== undefined} running={chat.isRunning} offline={offline} /> } : {}) }} />
       <View className="px-4"><ConnectionBanner />{id && chat?.settledAt !== undefined ? <SettledLine id={id} title={title} settledAt={chat.settledAt} deletesAt={chat.deletesAt} offline={offline} /> : null}</View>
       <View style={{ flex: 1 }}>
