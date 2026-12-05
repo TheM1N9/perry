@@ -380,19 +380,21 @@ try {
 
   let approval: { id: string } | null = null;
   let push: Pushed | undefined;
-  await step("approvalInNeedsYouAfterADroppedAnswer", async () => {
-    await tab("Needs you", "/needs-you");
-    await until(async () => /all caught up|Approvals|To-dos|Nothing/i.test(await p.text()), "Needs you", 30);
+  await step("approvalOnTheBoardAfterADroppedAnswer", async () => {
+    await tab("Board", "/board");
+    await until(async () => /Nothing needs you|Needs you|Working|To-dos/.test(await p.text()), "the Board", 30);
     // The next read of the approvals is answered with headers and no body (the suspected M4 bug).
     cutAfterHeaders = "approvals:pending";
     await call("dashboard:sendChat", { key: KEY, id: chatId, text: "RUN echo apps-e2e-secret-cmd" });
     await until(async () => Boolean(approval = (await call<Array<{ id: string; chat?: { id: string } }>>("approvals:pending", { key: KEY })).find((a) => a.chat?.id === chatId) ?? null), "the approval", 60);
-    await until(async () => (await p.text()).includes("echo apps-e2e-secret-cmd") || /Something went wrong/.test(await p.text()), "the approval or an error on Needs you", 40);
+    await until(async () => (await p.text()).includes("echo apps-e2e-secret-cmd") || /Something went wrong/.test(await p.text()), "the approval or an error on the Board", 40);
     const shown = await p.text();
-    await p.shot("6-needs-you");
+    await p.shot("6-board-approval");
     assert.ok(cuts.includes("approvals:pending"), "the approvals' answer was not cut");
-    assert.doesNotMatch(shown, /Something went wrong/, "a dropped answer put Needs you into its error screen");
+    assert.doesNotMatch(shown, /Something went wrong/, "a dropped answer put the Board into its error screen");
     assert.match(shown, /wants to run/);
+    // In the Needs you lane, with its two buttons.
+    assert.equal(await inPage<boolean>(`function () { const lane = document.querySelector('[data-testid="lane-needs"]'); return Boolean(lane && lane.querySelector('[data-testid="board-approval"] [aria-label="Allow once"]') && lane.querySelector('[data-testid="board-approval"] [aria-label="Decline"]')); }`), true, "the approval is not in the Needs you lane with Decline and Allow once");
   });
 
   await step("approvalPushReachesExpo", async () => {
@@ -480,7 +482,7 @@ try {
     let note: Pushed | undefined;
     await until(() => Boolean(note = pushed.slice(from).find((m) => m.data.questionId === questionId)), "the question's push", 60);
     // Opened from elsewhere in the app, its notification goes to the chat, where the question takes the composer's place.
-    await tab("Needs you", "/needs-you");
+    await tab("Board", "/board");
     assert.equal(await openNotification("push-question", note!.data), true);
     await until(async () => (await p.js(`location.pathname`)) === `/chat/${chatId}`, "the question's chat from its notification", 20);
     await until(() => p.visible('[data-testid="question-dock"]'), "the question docked in its chat", 30);
@@ -503,6 +505,114 @@ try {
     await call("dashboard:stopChat", { key: KEY, id: chatId }).catch(() => {});
     await until(async () => !(await app.getChat(chatId)).isRunning, "the quiet reply stopped", 30);
     return { answers };
+  });
+
+  // --- The Board: lanes, a task's question in its sheet, Stop, Pause, and an old Needs you link -----------------------
+  /** Whether a lane of the Board (its testID's end) shows these words. */
+  const inLane = (lane: string, words: string) => inPage<boolean>(`function (lane, words) { const e = document.querySelector('[data-testid="lane-' + lane + '"]'); return Boolean(e) && e.innerText.includes(words); }`, lane, words);
+  /** The visible element under `scope` whose text has these words, marked to be tapped. */
+  const mark = (scope: string, words: string) => inPage<boolean>(`function (scope, words) {
+    const e = [...document.querySelectorAll(scope)].find((e) => e.innerText.includes(words) && e.getBoundingClientRect().height > 0);
+    document.querySelectorAll('[data-e2e="row"]').forEach((other) => other.removeAttribute("data-e2e"));
+    if (!e) return false; e.setAttribute("data-e2e", "row"); return true; }`, scope, words);
+  const BOARD_TASK = "Tidy the shared folder";
+  const BOARD_QUESTION = "Which folder should I start with?";
+  const BOARD_SCHEDULE = "Evening digest";
+  let boardTask = "";
+  let boardJob = "";
+  let chatTitle = "";
+  await step("boardLanes", async () => {
+    // A running chat, a task stopped on a question, and a schedule.
+    await call("dashboard:sendChat", { key: KEY, id: chatId, text: "QUIET 90" });
+    await until(async () => (await app.getChat(chatId)).isRunning, "the chat's reply running", 60);
+    chatTitle = (await app.getChat(chatId)).title;
+    assert.ok(chatTitle, "the chat has no title to find it by");
+    boardTask = await call<string>("tasks:queueFromDashboard", { key: KEY, title: BOARD_TASK, prompt: `Sort what is in the shared folder.\nFINISH blocked ${BOARD_QUESTION}` });
+    boardJob = await call<string>("jobs:saveFromDashboard", { key: KEY, name: BOARD_SCHEDULE, prompt: "Write a short digest of what happened today.", schedule: "0 21 * * *" });
+    await tab("Board", "/board");
+    await until(() => inLane("needs", BOARD_QUESTION), "the task's question in Needs you", 90);
+    await until(() => inLane("working", chatTitle), "the running chat in Working", 30);
+    await until(() => inLane("next", BOARD_SCHEDULE), "the schedule in Up next", 30);
+    assert.ok(await inLane("next", "Next "), "the schedule without its time");
+    // The running chat's timer counts on its own, between Perry's updates.
+    const timer = () => inPage<string>(`function () { const e = [...document.querySelectorAll('[data-testid="lane-working"] [data-testid="board-work-working"]')].map((e) => e.innerText).find((t) => t.includes("Working for")); return e ?? ""; }`);
+    const first = await timer();
+    assert.match(first, /Working for \d/);
+    await sleep(2500);
+    const later = await timer();
+    assert.notEqual(later, first, "the Working timer did not move");
+    await p.shot("10-board-lanes");
+    return { first: first.split("\n")[0], later: later.split("\n")[0] };
+  });
+
+  await step("boardAnswersATaskFromItsSheet", async () => {
+    assert.ok(boardTask, "no blocked task");
+    await p.tap('[data-testid="board-task-question"]');
+    await until(async () => decodeURIComponent(await p.js(`location.pathname`) as string).startsWith("/ask/question:"), "the question's sheet", 20);
+    await until(() => p.visible('[data-testid="question-dock"]'), "the question in its sheet", 30);
+    assert.ok((await p.text()).includes(BOARD_QUESTION), "not the task's question");
+    await p.type(`input[aria-label="Your answer to ${BOARD_TASK}"]`, "Start with Downloads");
+    await p.shot("11-board-task-question-sheet");
+    await p.tap('[data-testid="question-dock"] [aria-label="Continue"]');
+    await until(async () => (await p.js(`location.pathname`) as string).startsWith("/board"), "the sheet closed, back on the Board", 20);
+    await until(async () => !(await inLane("needs", BOARD_QUESTION)), "the question gone from Needs you", 30);
+    // Answered, it carries on: Working, and with the fake engine soon Done today.
+    await until(async () => (await inLane("working", BOARD_TASK)) || (await inLane("done", BOARD_TASK)), "the task in Working or Done today", 60);
+    const lane = await inLane("working", BOARD_TASK) ? "working" : "done";
+    await p.shot("12-board-task-answered");
+    return { lane };
+  });
+
+  await step("boardStopsARunningItem", async () => {
+    assert.ok(await mark('[data-testid="lane-working"] [data-testid="board-work-working"]', chatTitle), "the running chat is not in Working");
+    await p.tap('[data-e2e="row"]');
+    await until(async () => decodeURIComponent(await p.js(`location.pathname`) as string).startsWith("/work/chat:"), "the chat's work page", 20);
+    await until(() => p.visible('[data-testid="work-standing"]'), "how long it has worked", 20);
+    assert.match(await inPage<string>(`function () { return document.querySelector('[data-testid="work-standing"]').innerText; }`), /Working for/);
+    await p.tapText("Stop");
+    await until(() => p.visible('[data-testid="action-sheet"]'), "Stop asks first", 10);
+    await p.shot("13-board-stop-asks");
+    await p.tap('[data-testid="action-sheet"] [aria-label="Stop"]');
+    await until(async () => !(await app.getChat(chatId)).isRunning, "the reply stopped", 30);
+    await onScreen("Stopped.");
+    await p.shot("14-board-stopped");
+    await p.js(`history.back(), true`);
+    await until(async () => (await p.js(`location.pathname`) as string).startsWith("/board"), "back on the Board", 20);
+    await until(async () => !(await inLane("working", chatTitle)), "the chat out of Working", 30);
+  });
+
+  await step("boardPausesAndResumes", async () => {
+    const paused = async () => Boolean((await call<{ paused?: boolean }>("pause:status", { key: KEY })).paused);
+    await until(async () => (await p.js(`document.querySelector('[data-testid="board-pause"]')?.getAttribute("aria-disabled")`)) !== "true", "the Board's Pause button", 20);
+    await p.tap('[data-testid="board-pause"]');
+    await until(() => p.visible('[data-testid="action-sheet"]'), "the pause sheet", 10);
+    await p.tap('[data-testid="action-sheet"] [aria-label="Pause Perry"]');
+    await until(paused, "Perry paused", 20);
+    await until(() => p.visible('[data-testid="board-paused"]'), "Perry is paused on the Board", 20);
+    await p.shot("15-board-paused");
+    await until(async () => (await p.js(`document.querySelector('[data-testid="board-pause"]')?.innerText ?? ""`) as string).includes("Resume"), "the button says Resume", 20);
+    await p.tap('[data-testid="board-pause"]');
+    await until(() => p.visible('[data-testid="action-sheet"]'), "the resume sheet", 10);
+    await p.tap('[data-testid="action-sheet"] [aria-label="Resume Perry"]');
+    await until(async () => !(await paused()), "Perry resumed", 20);
+    await until(async () => !(await p.visible('[data-testid="board-paused"]')), "the paused line gone", 20);
+    await p.shot("16-board-resumed");
+  });
+
+  await step("oldNeedsYouLinkLandsOnTheBoard", async () => {
+    await call("dashboard:sendChat", { key: KEY, id: chatId, text: "RUN echo apps-e2e-board-link" });
+    let waiting: { id: string } | undefined;
+    await until(async () => Boolean(waiting = (await call<Array<{ id: string; chat?: { id: string } }>>("approvals:pending", { key: KEY })).find((a) => a.chat?.id === chatId)), "the approval for the old link", 90);
+    const link = new URL("/needs-you", ORIGIN);
+    link.searchParams.set("approval", waiting!.id);
+    await p.send("Page.navigate", { url: link.href });
+    await until(async () => (await p.js(`location.pathname`) as string).startsWith("/board"), "the Board from the old link", 60);
+    await until(() => inLane("opened", "echo apps-e2e-board-link"), "the link's approval at the Board's top", 30);
+    await p.shot("17-board-old-link");
+    await p.tap('[data-testid="lane-opened"] [aria-label="Allow once"]');
+    await until(() => rows("approvals").find((a) => a._id === waiting!.id)?.status === "approved", "approved from the Board", 30);
+    await until(async () => !(await app.getChat(chatId)).isRunning, "its reply finished", 60);
+    if (boardJob) await call("jobs:removeFromDashboard", { key: KEY, id: boardJob }).catch(() => {});
   });
 
   await step("notificationSwitchSavedWithSetPrefs", async () => {
