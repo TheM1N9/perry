@@ -297,7 +297,7 @@ try {
     await shot("11-palette-setting");
     await page.keyboard.press("Enter");
     await page.waitForURL(/\/settings\/security/);
-    await page.locator('section[aria-label="Rotate key"][data-found]').waitFor({ timeout: 5_000 }).then(() => check("paletteSettingScrollsToBlock", true), () => check("paletteSettingScrollsToBlock", false));
+    await page.locator('[data-find="Rotate key"][data-found]').waitFor({ timeout: 5_000 }).then(() => check("paletteSettingScrollsToBlock", true), () => check("paletteSettingScrollsToBlock", false));
 
     await palette("pair");
     await page.keyboard.press("Enter");
