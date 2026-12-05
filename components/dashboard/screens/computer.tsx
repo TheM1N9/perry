@@ -3,7 +3,7 @@
 import { Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { useConvex, useMutation, useQuery } from "@/client/react";
+import { useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { ComputeView } from "@/convex/dashboard";
 import { errorText, plural } from "@/lib/format";
@@ -12,7 +12,6 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { ActionButton, EmptyState, List, ListSkeleton, RelativeTime, Section, StatusBadge, TextTip, type Tone } from "../common";
-import { removeWithUndo, useRemoving } from "../undo-remove";
 
 /**
  * Settings → Computers: the computers Perry works on. Each one runs an engine
@@ -75,10 +74,12 @@ function RunnerRow({ runner }: { runner: ComputeView["runners"][number] }) {
 export function ApprovalRules() {
   const { dashboardKey } = useSession();
   const telegram = useQuery(api.dashboard.getCompute, { key: dashboardKey })?.telegramApprovals;
-  const listed = useQuery(api.approvals.rules, { key: dashboardKey });
-  const removing = useRemoving();
-  const rules = listed?.filter((rule) => !removing.has(rule.id));
-  const client = useConvex();
+  const rules = useQuery(api.approvals.rules, { key: dashboardKey });
+  // Removed on the server at once, not after an Undo window: a rule waiting to be deleted would still allow requests.
+  const deleteRule = useMutation(api.approvals.deleteRule).withOptimisticUpdate((store, args) => {
+    const current = store.getQuery(api.approvals.rules, { key: args.key });
+    if (current) store.setQuery(api.approvals.rules, { key: args.key }, current.filter((rule) => rule.id !== args.id));
+  });
   const setTelegram = useMutation(api.dashboard.setTelegramApprovals).withOptimisticUpdate((store, args) => {
     const current = store.getQuery(api.dashboard.getCompute, { key: args.key });
     if (current) store.setQuery(api.dashboard.getCompute, { key: args.key }, { ...current, telegramApprovals: { ...current.telegramApprovals, enabled: args.enabled } });
@@ -108,9 +109,10 @@ export function ApprovalRules() {
                   {rule.lastUsedAt && <span>last <RelativeTime at={rule.lastUsedAt} /></span>}
                 </p>
               </div>
-              {/* With Undo rather than a question (undo-remove.ts): it is a click to put back. */}
+              {/* No question and no Undo: taking a permission away is the safe direction, and Always allow saves it again. */}
               <Button variant="ghost" size="icon-sm" aria-label="Delete rule" className="shrink-0 text-muted-foreground hover:text-destructive"
-                onClick={() => removeWithUndo(client, { id: rule.id, path: "approvals:deleteRule", args: { key: dashboardKey, id: rule.id }, message: "Deleted the rule. Matching requests ask again." })}>
+                onClick={() => void deleteRule({ key: dashboardKey, id: rule.id })
+                  .then(() => toast.success("Deleted the rule. Matching requests ask again."), (cause) => toast.error(errorText(cause)))}>
                 <Trash2Icon />
               </Button>
             </li>
