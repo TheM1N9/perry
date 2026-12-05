@@ -112,13 +112,16 @@ screen. "Add a to-do" reads what is typed the way the desktop does (`lib/when.ts
 repeat said with it ("every monday") makes it repeat. Below it, Today (late ones
 first), Later (dated after today, then those with no time) and Done today, with
 the streak in the header and a sparkle on what Perry added. The tab's badge
-counts what is due today or late, as the pet's "left today" does.
+counts what is due today or late, as the pet's "left today" does; offline it
+counts the kept copy.
 
 The circle ticks a to-do off. Swiped right it moves to tomorrow at its time (9
-in the morning when it has none), swiped left it is deleted; each says so with
+in the morning when it has none; one already due tomorrow goes a day later),
+swiped left it is deleted; each says so with
 Undo for 5 seconds above the tab bar, and a screen reader gets Done, Tomorrow
 and Delete as actions on the row. A tap opens its sheet (`/todo/<id>`): the
-title, when (the phone's own date and time picker; a field read the same way as
+title, when (the phone's own date and time picker, wheels in the sheet on
+iPhone; a field read the same way as
 "Add a to-do" in a browser), how it repeats (as the desktop offers: every day,
 weekdays, every week, every month), and Delete, asked first. The list paints
 from the copy kept on the phone and offline shows it, read only.

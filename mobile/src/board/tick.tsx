@@ -77,7 +77,7 @@ export function atWords(at: number): string {
   if (/^\d/.test(label)) return `at ${label}`;
   const day = /^(Tomorrow|Yesterday) (.+)$/.exec(label);
   if (day) return `${day[1]!.toLowerCase()} at ${day[2]}`;
-  const weekday = /^(\S+) (\d.+)$/.exec(label);
+  const weekday = /^(\S+) (\d{1,2}:\d{2}.*)$/.exec(label);
   return weekday ? `on ${weekday[1]} at ${weekday[2]}` : `on ${label}`;
 }
 

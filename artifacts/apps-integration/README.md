@@ -120,6 +120,9 @@ owner.
     deletes, and Undo restores it with its time and repeat.
     `todoNotificationOpensTheTab`: a to-do's notification, opened from the
     Chats tab, lands on `/todos` with the row lit for a moment.
+    `todosUndoTheFirstDeleteAfterARelaunch`: a reload paints the list kept on
+    the phone first; a full swipe left on "Buy milk" deletes it, and Undo at
+    once brings it back.
 14. The Library tab (`libraryFileMadeByPerry` and the steps after it), each
     ending in a screenshot (`30-` to `41-`). `libraryFileMadeByPerry`: the
     fake agent shows a file in its reply (`TOOL share_file {"path": …}`),

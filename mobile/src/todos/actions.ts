@@ -17,7 +17,7 @@ import { serverNow } from "~/perry/clock";
 import { usePerry } from "~/perry/provider";
 import { findTodo, tomorrowOf, withoutTodo, withTodo } from "./list";
 import { sayTodo } from "./undo";
-import { cronIn, dayAtIn } from "./zone";
+import { cronIn, dayAtIn, weekdayIn } from "./zone";
 
 /** A to-do shown before Perry has it, which can't be changed until it has. */
 export const PENDING = "pending-todo:";
@@ -83,8 +83,9 @@ export function useTodoActions(zone: string | undefined) {
 
     tomorrow: (todo: TodoView) => {
       const before = todo.dueAt ?? null;
-      void moveTo(todo, tomorrowOf(todo, serverNow(), zone)).then(
-        () => sayTodo({ message: `“${todo.title}” moved to tomorrow`, undo: () => void moveTo(todo, before).catch(failed("Couldn't move it back")) }),
+      const { at, later } = tomorrowOf(todo, serverNow(), zone);
+      void moveTo(todo, at).then(
+        () => sayTodo({ message: `“${todo.title}” moved to ${later ? weekdayIn(at, zone) : "tomorrow"}`, undo: () => void moveTo(todo, before).catch(failed("Couldn't move it back")) }),
         failed(`Couldn't move “${todo.title}”`));
     },
 

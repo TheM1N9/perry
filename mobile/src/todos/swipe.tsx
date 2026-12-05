@@ -2,10 +2,13 @@
 // Perry's edits: lifted pieces only, for a to-do's row: an action on each side (T3's rows have theirs on the right),
 // one action a side with no Delete fallback, menus or row activation; T3's spring, full-swipe mark, action circle that
 // stretches under the finger, and its light haptic as the full swipe arms; the stock swipeable's opening on release
-// read as the full swipe, as PR4's port does; and on the web the click that ends a drag swallowed so it doesn't open
-// the row. Screen readers get the same actions from the row itself (src/todos/rows.tsx).
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
-import { Platform, Pressable, View } from "react-native";
+// read as the full swipe, as PR4's port does, and done once the finger's touch has ended; one row open at a time, as
+// PR4's list keeps it (src/t3/features/home/HomeScreen.tsx), closed by a scroll or a tap on another row too; the press
+// that ends a drag kept from opening or ticking the row (RowButton, and on the web the click swallowed too); and on a
+// one-line row the actions show their circle only.
+// Screen readers get the same actions from the row itself (src/todos/rows.tsx).
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { Platform, Pressable, View, type GestureResponderEvent, type PressableProps } from "react-native";
 import ReanimatedSwipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import Animated, { Extrapolation, interpolate, runOnJS, useAnimatedReaction, useAnimatedStyle, type SharedValue } from "react-native-reanimated";
 import { haptic } from "~/board/motion";
@@ -14,6 +17,32 @@ import { AppText as Text } from "~/t3/components/ui/AppText";
 
 const ACTION_WIDTH = 72;
 const CIRCLE = 36;
+// Under this a row has room for the circle but not its label beneath it.
+const LABELLED_HEIGHT = 60;
+// A press this soon after a drag ends is the drag's own lift; a drag "under way" longer than this has lost its end.
+const AFTER_DRAG_MS = 400;
+const STUCK_DRAG_MS = 10_000;
+// A full swipe's action waits this long, for the touch that made it to end first. The row it removes was holding that
+// touch (a press on it, which iPhone doesn't always take back as the swipe starts): removed while it still did, the
+// phone's next tap went nowhere, as Undo did.
+const COMMIT_AFTER_MS = 120;
+
+/** The row swiped open, if any: one at a time, replaced as another opens, let go as it closes or goes. */
+let open: { close(): void } | null = null;
+/** Closes the row swiped open, as the list scrolls. */
+export function closeOpenRow() {
+  open?.close();
+}
+
+/** Whether a press now is the end of a swipe, or only closes another row left open; `() => false` off a swiping row. */
+const Swiped = createContext<() => boolean>(() => false);
+
+/** A button on a swiping row: the press that ends a swipe of the row isn't a tap on it. */
+export function RowButton({ onPress, ...props }: PressableProps & { onPress: (event: GestureResponderEvent) => void }) {
+  const swiped = useContext(Swiped);
+  return <Pressable {...props} onPress={(event) => { if (!swiped()) onPress(event); }} />;
+}
+
 const SPRING = { damping: 26, mass: 0.7, overshootClamping: true, stiffness: 330 };
 
 export type SwipeAction = {
@@ -39,16 +68,27 @@ type WebClickTarget = {
 export function TodoSwipe({ left, right, enabled, children }: { left?: SwipeAction; right?: SwipeAction; enabled: boolean; children: ReactNode }) {
   const swipeable = useRef<SwipeableMethods | null>(null);
   const [width, setWidth] = useState(360);
+  const [height, setHeight] = useState(LABELLED_HEIGHT);
   const threshold = Math.max(ACTION_WIDTH + 44, width * 0.58);
   // The side whose full-swipe mark the drag is past, as last crossed: the stock swipeable has no release hook, so its
   // opening on release reads this.
   const armed = useRef<Side | null>(null);
-  // When a drag last ended, for the web's click that ends it. Only a drag: the stock swipeable also says "will close"
-  // and "closed" for a plain tap and for close(), and the tap's click must still open the row.
+  // When a drag last started or ended, for the press that ends it. Only a drag: the stock swipeable also says "will
+  // close" and "closed" for a plain tap and for close(), and the tap must still open the row.
   const draggedAt = useRef(0);
   const dragging = useRef(false);
   const actions = useRef({ left, right });
   useLayoutEffect(() => { actions.current = { left, right }; });
+  // This row, as the one open.
+  const [me] = useState(() => ({ close: () => swipeable.current?.close() }));
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const due = useRef<(() => void) | null>(null);
+  // Going with an action still to do, or open: the action is done now, and the slot let go.
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+    due.current?.();
+    if (open === me) open = null;
+  }, [me]);
 
   const onArmed = useCallback((side: Side, on: boolean) => {
     if (on) {
@@ -61,19 +101,42 @@ export function TodoSwipe({ left, right, enabled, children }: { left?: SwipeActi
     swipeable.current?.close();
     actions.current[side]?.onCommit();
   }, []);
+  const commitLater = useCallback((side: Side) => {
+    armed.current = null;
+    if (timer.current) clearTimeout(timer.current);
+    due.current = () => { due.current = null; commit(side); };
+    timer.current = setTimeout(() => { timer.current = null; due.current?.(); }, COMMIT_AFTER_MS);
+  }, [commit]);
   const started = useCallback(() => {
     dragging.current = true;
     draggedAt.current = Date.now();
-  }, []);
+    if (open && open !== me) open.close();
+  }, [me]);
   const released = useCallback(() => {
     if (dragging.current) draggedAt.current = Date.now();
     dragging.current = false;
   }, []);
   const onWillOpen = useCallback(() => {
     released();
-    if (armed.current) commit(armed.current);
-  }, [commit, released]);
-  const onClose = useCallback(() => { armed.current = null; }, []);
+    if (armed.current) commitLater(armed.current);
+    else {
+      if (open && open !== me) open.close();
+      open = me;
+    }
+  }, [commitLater, released, me]);
+  const onClose = useCallback(() => {
+    armed.current = null;
+    if (open === me) open = null;
+  }, [me]);
+  const swiped = useCallback(() => {
+    // A tap on this row while another is open only closes that one.
+    if (open && open !== me) {
+      open.close();
+      return true;
+    }
+    const since = Date.now() - draggedAt.current;
+    return dragging.current ? since < STUCK_DRAG_MS : since < AFTER_DRAG_MS;
+  }, [me]);
 
   // On the web a drag ends in a click on the row under the pointer; that click is the swipe's, not a tap.
   const clickTarget = useRef<ComponentRef<typeof View>>(null);
@@ -81,17 +144,20 @@ export function TodoSwipe({ left, right, enabled, children }: { left?: SwipeActi
     const node = clickTarget.current as unknown as WebClickTarget | null;
     if (Platform.OS !== "web" || !node?.addEventListener) return;
     const swallow = (event: WebClickEvent) => {
-      if (Date.now() - draggedAt.current < 400) {
+      if (swiped()) {
         event.stopPropagation();
         event.preventDefault();
       }
     };
     node.addEventListener("click", swallow, true);
     return () => node.removeEventListener?.("click", swallow, true);
-  }, []);
+  }, [swiped]);
 
   return (
-    <View ref={clickTarget} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+    <View ref={clickTarget} onLayout={(event) => {
+      setWidth(event.nativeEvent.layout.width);
+      setHeight(event.nativeEvent.layout.height);
+    }}>
       <ReanimatedSwipeable
         ref={swipeable}
         enabled={enabled}
@@ -110,21 +176,24 @@ export function TodoSwipe({ left, right, enabled, children }: { left?: SwipeActi
         onSwipeableWillOpen={onWillOpen}
         onSwipeableClose={onClose}
         renderLeftActions={left ? (_progress, translation) => (
-          <Panel side="left" action={left} translation={translation} threshold={threshold} onArmed={onArmed} onPress={() => commit("left")} />
+          <Panel side="left" action={left} labelled={height >= LABELLED_HEIGHT} translation={translation} threshold={threshold} onArmed={onArmed} onPress={() => commit("left")} />
         ) : undefined}
         renderRightActions={right ? (_progress, translation) => (
-          <Panel side="right" action={right} translation={translation} threshold={threshold} onArmed={onArmed} onPress={() => commit("right")} />
+          <Panel side="right" action={right} labelled={height >= LABELLED_HEIGHT} translation={translation} threshold={threshold} onArmed={onArmed} onPress={() => commit("right")} />
         ) : undefined}
       >
-        {children}
+        <Swiped value={swiped}>{children}</Swiped>
       </ReanimatedSwipeable>
     </View>
   );
 }
 
-/** One side's action: a circle with its symbol and label, which stretches under the finger past the button. */
-function Panel({ side, action, translation, threshold, onArmed, onPress }: {
-  side: Side; action: SwipeAction; translation: SharedValue<number>; threshold: number; onArmed: (side: Side, on: boolean) => void; onPress: () => void;
+/**
+ * One side's action: a circle with its symbol, and its label under it when the row has room, which stretches under
+ * the finger past the button. Without the label the button still says it to a screen reader.
+ */
+function Panel({ side, action, labelled, translation, threshold, onArmed, onPress }: {
+  side: Side; action: SwipeAction; labelled: boolean; translation: SharedValue<number>; threshold: number; onArmed: (side: Side, on: boolean) => void; onPress: () => void;
 }) {
   const sign = side === "left" ? 1 : -1;
   useAnimatedReaction(
@@ -154,16 +223,18 @@ function Panel({ side, action, translation, threshold, onArmed, onPress }: {
         <Pressable accessibilityRole="button" accessibilityLabel={action.label} onPress={onPress}
           style={({ pressed }) => ({ flex: 1, alignItems: "center", justifyContent: "center", gap: 4, opacity: pressed ? 0.72 : 1 })}>
           <View style={{ width: CIRCLE, height: CIRCLE }}>
-            <Animated.View className={action.tone === "danger" ? "bg-danger" : "bg-primary"}
+            <Animated.View className={action.tone === "danger" ? "bg-danger-foreground" : "bg-primary"}
               style={[{ position: "absolute", top: 0, left: 0, height: CIRCLE, borderRadius: 999 }, circle]} />
             <Animated.View style={[{ position: "absolute", top: 0, left: 0, width: CIRCLE, height: CIRCLE, alignItems: "center", justifyContent: "center" }, icon]}>
               <SymbolView name={action.icon} size={15} type="monochrome"
-                tintColorClassName={action.tone === "danger" ? "accent-danger-foreground" : "accent-primary-foreground"} />
+                tintColorClassName="accent-primary-foreground" />
             </Animated.View>
           </View>
-          <Animated.View style={label}>
-            <Text numberOfLines={1} maxFontSizeMultiplier={1.1} className="text-3xs font-t3-medium text-foreground-muted">{action.label}</Text>
-          </Animated.View>
+          {labelled ? (
+            <Animated.View style={label}>
+              <Text numberOfLines={1} maxFontSizeMultiplier={1.1} className="text-3xs font-t3-medium text-foreground-muted">{action.label}</Text>
+            </Animated.View>
+          ) : null}
         </Pressable>
       </Animated.View>
     </View>

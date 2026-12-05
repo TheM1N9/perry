@@ -40,6 +40,15 @@ export function wallIn(at: number, zone: string | undefined): Wall {
   return { year: local.getFullYear(), month: local.getMonth() + 1, day: local.getDate(), hour: local.getHours(), minute: local.getMinutes() };
 }
 
+/** The day of the week at `at` in `zone`, in the phone's language ("Tuesday"). */
+export function weekdayIn(at: number, zone: string | undefined): string {
+  try {
+    return new Date(at).toLocaleDateString(undefined, { weekday: "long", ...(zone ? { timeZone: zone } : {}) });
+  } catch {
+    return new Date(at).toLocaleDateString(undefined, { weekday: "long" });
+  }
+}
+
 /** When the clock in `zone` reads `wall`; a day number past the month's end runs on into the next. */
 export function atWall(wall: Wall, zone: string | undefined): number {
   const asUtc = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute);
