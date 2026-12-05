@@ -5,7 +5,8 @@
 // are the caller's (Perry's chats, src/app/(paired)/(tabs)/(chats)/index.tsx), in place of T3's thread shells,
 // shelves, projects, environments, filters and launch splash; the list sits under the native header, which adjusts
 // its insets; the Android button's room is kept only while it shows; the list's size and its rows' heights are
-// estimated from the window and the row's type sizes, so a cold start paints the rows in the header's first frame; and the row activation and the trackpad's simultaneous gesture are left out on the web, where a
+// estimated from the window and the row's type sizes, so a cold start paints the rows in the header's first frame; the
+// open row is known by its chat rather than its swipeable; and the row activation and the trackpad's simultaneous gesture are left out on the web, where a
 // browser's list is short and has neither.
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -47,27 +48,27 @@ const THREAD_LIST_V2_DRAW_DISTANCE = 1_000;
 const WEB = Platform.OS === "web";
 
 export function HomeScreen(props: HomeScreenProps) {
-  const openSwipeableRef = useRef<SwipeableMethods | null>(null);
+  // The open row, by its chat: a live update can hand the same row a new swipeable.
+  const openSwipeableRef = useRef<{ key: string; methods: SwipeableMethods } | null>(null);
   const homeScrollGesture = useNativeGesture();
   const insets = useSafeAreaInsets();
   const { fabClearance } = useAndroidControlSizing();
   // Room for the Android New chat button only while it shows (not on Settled, nor offline).
   const fabShown = use(FabTopContext) !== undefined;
-  const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
-    if (openSwipeableRef.current !== methods) {
-      openSwipeableRef.current?.close();
-      openSwipeableRef.current = methods;
-    }
+  const handleSwipeableWillOpen = (methods: SwipeableMethods, key: string) => {
+    const open = openSwipeableRef.current;
+    if (open && open.key !== key) open.methods.close();
+    openSwipeableRef.current = { key, methods };
   };
 
-  const handleSwipeableClose = (methods: SwipeableMethods) => {
-    if (openSwipeableRef.current === methods) {
+  const handleSwipeableClose = (_methods: SwipeableMethods, key: string) => {
+    if (openSwipeableRef.current?.key === key) {
       openSwipeableRef.current = null;
     }
   };
 
   const handleScrollBeginDrag = () => {
-    openSwipeableRef.current?.close();
+    openSwipeableRef.current?.methods.close();
   };
   const onFabScroll = useFabScroll();
   const listRef = useRef<LegendListRef>(null);

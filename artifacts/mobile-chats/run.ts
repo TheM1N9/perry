@@ -358,7 +358,8 @@ try {
   await until(async () => Boolean(approval = (await call<Array<{ id: string; chat?: { id: string } }>>("approvals:pending", { key: KEY })).find((a) => a.chat?.id === approvalChat)), "the approval", 60);
   await go("/");
   const approvalRow = `[...document.querySelectorAll('[data-testid="chat-row"]')].find(e => e.getAttribute("aria-label").startsWith("Approval wanted,"))`;
-  await until(async () => Boolean(await js(`(() => { const row = ${approvalRow}; return Boolean(row && row.querySelector('[data-testid="chat-state-approval"]')); })()`)), "the approval in the list", 40);
+  // The row says what Perry wants once the list's read of the approvals has come, and the banner counts it then too.
+  await until(async () => Boolean(await js(`(() => { const row = ${approvalRow}; return Boolean(row && row.querySelector('[data-testid="chat-state-approval"]') && row.getAttribute("aria-label").includes("Perry wants to run a command") && document.querySelector('[data-testid="needs-you-banner"]')); })()`)), "the approval in the list, with what Perry wants", 40).catch(() => undefined);
   const approvalSeen = await js(`(() => { const row = ${approvalRow}; return { aria: row.getAttribute("aria-label"), status: row.querySelector('[data-testid^="chat-state-"]').innerText.trim(), text: row.innerText }; })()`) as { aria: string; status: string; text: string };
   check("approvalChatShowsApprovalFirst", approvalSeen.aria.startsWith("Approval wanted, Approval, Perry wants to run a command") && approvalSeen.status === "Approval" && approvalSeen.text.includes("Perry wants to run a command"), approvalSeen);
   await shot("12-approval-first");
@@ -367,12 +368,15 @@ try {
   const openedNeedsYou = await until(async () => (await js(`location.pathname`) as string).startsWith("/needs-you"), "Needs you from the banner", 20).then(() => true, () => false);
   check("needsYouBannerCountsAndOpensNeedsYou", banner?.aria === "Needs you, 1 thing is waiting" && /Needs you · 1 thing is waiting/.test(banner.text) && openedNeedsYou, { banner, openedNeedsYou });
   await shot("13-needs-you-from-banner");
+  // Back on the list, which stayed open with its reads live, the banner goes when nothing waits any more: no reload,
+  // whose banner would be missing only because the reads hadn't come yet.
+  await js(`history.back(), true`);
+  const bannerBack = await until(() => visible('[data-testid="needs-you-banner"]'), "the banner on the list again", 20).then(() => true, () => false);
   await call("approvals:decide", { key: KEY, id: approval!.id, approved: false });
+  const bannerGone = await until(async () => (await count('[data-testid="chat-row"]')) >= 20 && !(await visible('[data-testid="needs-you-banner"]')), "the list without the banner", 40).then(() => true, () => false);
+  check("needsYouBannerHiddenWhenNothingWaits", bannerBack && bannerGone, { bannerBack, bannerGone });
   await until(async () => !(await app.getChat(approvalChat)).isRunning, "the declined reply to end", 60);
   await call("installation:setDefaultAccess", { access: accessBefore });
-  await go("/");
-  await until(async () => (await count('[data-testid="chat-row"]')) >= 20 && !(await visible('[data-testid="needs-you-banner"]')), "the list without the banner", 40);
-  check("needsYouBannerHiddenWhenNothingWaits", true);
 
   // --- Cold start with Perry: the kept list at once, a thin line while Perry's list comes ---------------------
   holdListMs = 4000;

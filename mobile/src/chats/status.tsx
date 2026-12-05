@@ -20,10 +20,10 @@ export type Waiting = { approvals: ReadonlyMap<string, string>; questions: Reado
 export function chatState(chat: ChatListItem | CachedChat, unsent: boolean, waiting?: Waiting): ChatState | null {
   const line = waiting?.approvals.get(chat.id);
   if (line !== undefined) return { kind: "approval", line };
-  if (waiting?.questions.has(chat.id)) return { kind: "question" };
   const status = "status" in chat ? chat.status : "idle";
-  // Perry knows of the approval before the list's own read of it does.
+  // Perry knows of the approval before the list's own read of it does; an approval comes before a question then too.
   if (status === "needs-approval") return { kind: "approval" };
+  if (waiting?.questions.has(chat.id)) return { kind: "question" };
   // An agent knows when it started; a chat's reply started with the message that asked for it.
   if (status === "running") {
     const full = chat as ChatListItem;

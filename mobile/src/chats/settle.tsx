@@ -53,7 +53,10 @@ export function useSettleChat(key: string) {
   };
   // The last settle sent, and whether Perry took it: Undo waits for it, so it never reaches Perry first.
   const pending = useRef<Promise<boolean>>(Promise.resolve(true));
+  // Each settle or unsettle numbers its notice: an older one's answer doesn't take a newer one's notice.
+  const latest = useRef(0);
   const settle = async (chat: { id: string; title: string }): Promise<boolean> => {
+    const op = ++latest.current;
     // Undo shows as the row leaves, as T3's does; Perry's answer can still turn it into a note or a refusal.
     show({ id: chat.id, title: chat.title, settled: true });
     const sent = settleChat({ key, id: chat.id });
@@ -62,10 +65,11 @@ export function useSettleChat(key: string) {
     try {
       const done = await sent;
       // Already settled elsewhere (another app, an agent): nothing of this swipe's to undo.
-      if (done.changed === false) show({ id: chat.id, title: chat.title, settled: true, note: `“${chat.title}” was already settled` });
+      if (done.changed === false && op === latest.current) show({ id: chat.id, title: chat.title, settled: true, note: `“${chat.title}” was already settled` });
       AccessibilityInfo.announceForAccessibility(`Settled ${chat.title}`);
       return true;
     } catch (cause) {
+      // A refusal is said even over a newer notice: its row comes back, and why it did matters more than that Undo.
       show({ id: chat.id, title: chat.title, settled: false, error: `Couldn't settle it: ${errorText(cause)}` }, 8000);
       return false;
     }
@@ -73,9 +77,10 @@ export function useSettleChat(key: string) {
   const unsettle = async (chat: { id: string; title: string }, asUndo = false): Promise<boolean> => {
     // An Undo of a settle Perry refused, or of a chat that was already settled, has nothing to undo; the notice says so.
     if (asUndo && !(await pending.current)) return true;
+    const op = ++latest.current;
     try {
       await unsettleChat({ key, id: chat.id, ...(asUndo ? { undo: true } : {}) });
-      show(asUndo ? null : { id: chat.id, title: chat.title, settled: false }, 3000);
+      if (op === latest.current) show(asUndo ? null : { id: chat.id, title: chat.title, settled: false }, 3000);
       return true;
     } catch (cause) {
       show({ id: chat.id, title: chat.title, settled: false, error: `Couldn't unsettle it: ${errorText(cause)}` }, 8000);

@@ -187,10 +187,11 @@ export default function Chats() {
     void readCachedChats(serverId).then((saved) => { if (current) setCached((shown) => shown ?? saved); });
     return () => { current = false; };
   }, [serverId]);
-  const firstPage = useMemo(() => search || loadingFirst ? null : chats.slice(0, 30).map((chat): CachedChat => ({
+  // A first page that failed keeps what was kept: its empty list isn't Perry's.
+  const firstPage = useMemo(() => search || loadingFirst || error ? null : chats.slice(0, 30).map((chat): CachedChat => ({
     id: chat.id, title: chat.title, lastMessageAt: chat.lastMessageAt, ...(chatLabel(chat) ? { label: chatLabel(chat) } : {}), ...(chat.unseen ? { unseen: true } : {}),
     ...(chat.preview ? { preview: chat.preview } : {}),
-  })), [chats, search, loadingFirst]);
+  })), [chats, search, loadingFirst, error]);
   const firstPageKey = firstPage ? JSON.stringify(firstPage) : null;
   // What is kept is what was last shown, here as on the phone's disk.
   useEffect(() => {
@@ -247,7 +248,8 @@ export default function Chats() {
     const time = when(chat.lastMessageAt);
     const settled = full?.settledAt !== undefined;
     const why = full && !settled ? whyNotSettle(full) : null;
-    const swipeAction: ThreadRowSwipeAction | null = !full || showCached || !settledKnown || why ? null : settled
+    // Settling needs Perry: out of reach, a row loaded before keeps no swipe.
+    const swipeAction: ThreadRowSwipeAction | null = !full || showCached || offline || !settledKnown || why ? null : settled
       ? { label: "Unsettle", icon: "arrow.uturn.backward", accessibilityLabel: `Unsettle ${chat.title}`, swipeHint: "Opens the chat. Swipe left to unsettle.", onPress: () => unsettleRow(full) }
       : { label: "Settle", icon: "checkmark", accessibilityLabel: `Settle ${chat.title}`, swipeHint: "Opens the chat. Swipe left to settle.", onPress: () => settleRow(full) };
     // An approval says what Perry wants on the line under the title, where the chat's kind goes otherwise.

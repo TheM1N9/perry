@@ -422,20 +422,26 @@ export const listChatsPage = query({
 /**
  * A chat's newest message in a line: its words, markdown marks and code blocks left out, cut at about 120 characters.
  * One read of the newest few saved messages by the thread's index (a tool or system message is passed over); while
- * the chat works, what was just sent and is not saved yet (its outbox, its queued or running turns, as getChatMessages
- * shows them) is newer, and stands.
+ * the chat works, what was just sent and is not saved yet (its outbox, its queued or running turns and the follow-ups
+ * that joined them, as getChatMessages shows them) is newer, and stands.
  */
 async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolean): Promise<string | undefined> {
   const line = (text: string) => {
-    const words = text.replace(/```[\s\S]*?(```|$)/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`#>~|]+/g, "").replace(/\s+/g, " ").trim();
+    const words = text.replace(/```[\s\S]*?(```|$)/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      // A heading's or a quote's mark at a line's start, emphasis and code marks, and underscores only at a word's
+      // edge, so src/my_file.ts keeps its own.
+      .replace(/^[ \t]*(#{1,6}|>+)[ \t]*/gm, "").replace(/[*`~|]+/g, "").replace(/(^|[^\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}])/gu, "$1")
+      .replace(/\s+/g, " ").trim();
     return words.length > 120 ? `${words.slice(0, 119).trimEnd()}…` : words;
   };
   // The words alone, as getChatMessages shows them: no attachments or cited-memories marker, a question's answer as its words.
   const words = (text: string) => line(questionAnswerText(text.replace(ATTACHMENTS_MARKER, "").replace(MEMORIES_MARKER, "").trimEnd()));
   const sent = (chat.outbox ?? []).filter((item) => item.at > Date.now() - OUTBOX_TTL_MS).map((item) => ({ text: item.text, at: item.at }));
-  if (busy) for (const status of ["running", "queued"] as const) {
-    const turns = await ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", chat._id).eq("status", status)).collect();
+  if (busy) {
+    const turns: Doc<"codexTurns">[] = [];
+    for (const status of ["running", "queued"] as const) turns.push(...await ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", chat._id).eq("status", status)).collect());
     for (const turn of turns) if (turn.savedAt === undefined && turn.kind !== "compact" && !turn.flush && !turn.checkpoint && !turn.hidden) sent.push({ text: turn.prompt, at: turn.createdAt });
+    for (const steer of await steersOf(ctx, turns)) if (!steer.hidden) sent.push({ text: steer.prompt, at: steer.createdAt });
   }
   const threadId = ctx.db.normalizeId("agentThreads", chat.threadId);
   const recent = threadId ? await ctx.db.query("agentMessages").withIndex("by_thread_order", (q) => q.eq("threadId", threadId)).order("desc").take(3) : [];

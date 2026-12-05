@@ -62,11 +62,13 @@ T3's `ThreadDetailScreen.tsx` in Perry's own `mobile/src/chats/feed.tsx` and
 The Chats tab is built from T3 Code's home list. As is: `features/threads/threadListAnimations.ts`,
 `features/home/swipe-row-activation.ts`, `features/home/thread-dismissal.ts`,
 `features/home/FabScrollContext.ts`, `features/home/fab-scroll.ts` and
-`components/ui/FloatingActionButton.tsx`, `.android.tsx` and `.types.ts`. Adapted, each naming Perry's
-edits on its second line: `features/home/HomeScreen.tsx` (the list, its swipe coordination and the
+`components/ui/FloatingActionButton.tsx` and `.types.ts`. Adapted, each naming Perry's
+edits on its second line: `components/ui/FloatingActionButton.android.tsx` (a collapsed extended button's
+icon centred), `features/home/HomeScreen.tsx` (the list, its swipe coordination and the
 Android button's scroll, with Perry's rows, header, footer and empty state in place of T3's threads,
 shelves, projects, environments, filters and launch splash, room for the Android button only while it
-shows, the list's size and its rows' heights estimated so a cold start paints its rows at once, and
+shows, the list's size and its rows' heights estimated so a cold start paints its rows at once, the open
+row known by its chat, and
 without the row activation and the trackpad gesture on the web), `features/threads/thread-list-v2-items.tsx` (the row, its status, the
 section divider as the Settled link, with plain props, Perry's states and words in T3's order (Approval,
 Question, Working, Failed, Not sent, New reply), Working's time ticking each second, in what VoiceOver says too, a working chat at full emphasis, what an approval
@@ -75,7 +77,8 @@ spinner for a chat that is working, a semibold title for an unseen reply, a chat
 long-press menu, snooze, pin or archive, and the swipe's action on the row for VoiceOver and TalkBack),
 `features/home/thread-swipe-actions.tsx` (a full swipe read when the stock gesture handler's swipeable
 opens on release, in place of T3's patched release hook and native vertical-pan refusal; no app-wide
-scrolling flag; the click that ends a swipe, or a release that snaps it back, swallowed on the web; a light
+scrolling flag; the click that ends a swipe, or a release that snaps it back, swallowed on the web, that
+click only; a dismissal's slide cut short still ending, so its action runs; a light
 haptic as a full swipe arms, not set off by the dismissal's slide), `features/home/ThreadUndoNotice.tsx`
 (Perry's settle state and words in T3's toast, with refusals and a chat brought back, no machine load
 pill, opaque over the rows, and above an iPhone's tab bar), `features/threads/use-visible-second-clock.ts` (the shared second

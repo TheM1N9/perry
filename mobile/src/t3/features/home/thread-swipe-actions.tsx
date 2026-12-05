@@ -3,7 +3,8 @@
 // swipeable opens on release (the full-swipe mark is kept as it is crossed) in place of the patch's release hook, and
 // vertical pans are not refused natively (the scroll gate still closes rows while the list scrolls); there is no
 // app-wide list-scrolling flag; the words are plain strings (lib/gt); and on the web, where a drag ends in a click,
-// the click that ends a swipe is swallowed so it doesn't open the chat. Delete is optional: Perry's rows pass no
+// the click that ends a swipe is swallowed so it doesn't open the chat (that click only; a new press starts clean); a
+// dismissal slide cut short still ends, so its action runs; the open row is reported with its chat. Delete is optional: Perry's rows pass no
 // secondary action, so a full swipe is always the primary one. The haptic as the full swipe arms is light, as
 // Perry's motion table has it, in place of T3's medium, and the dismissal's slide after a tap on the button doesn't
 // set it off.
@@ -269,8 +270,8 @@ interface ThreadSwipeableProps {
   /** The list animates item layout; collapse in one step so its transition moves siblings once. */
   readonly listAnimatesLayout?: boolean;
   readonly onDelete?: () => void;
-  readonly onSwipeableClose?: (methods: SwipeableMethods) => void;
-  readonly onSwipeableWillOpen?: (methods: SwipeableMethods) => void;
+  readonly onSwipeableClose?: (methods: SwipeableMethods, threadKey: string) => void;
+  readonly onSwipeableWillOpen?: (methods: SwipeableMethods, threadKey: string) => void;
   readonly primaryAction: ThreadSwipeAction;
   readonly threadKey: string;
   /** Omitted defaults to Delete; null removes it so gated Snooze cannot fall back to Delete. */
@@ -286,8 +287,8 @@ const COLLAPSED_ROW_STYLE = { height: 0, overflow: "hidden" } as const;
 /** The web's element under a row, which takes DOM listeners (react-native-web hands it over as the ref). */
 type WebClickEvent = { stopPropagation(): void; preventDefault(): void };
 type WebClickTarget = {
-  addEventListener?: (type: "click", listener: (event: WebClickEvent) => void, capture: boolean) => void;
-  removeEventListener?: (type: "click", listener: (event: WebClickEvent) => void, capture: boolean) => void;
+  addEventListener?: (type: "click" | "pointerdown", listener: (event: WebClickEvent) => void, capture: boolean) => void;
+  removeEventListener?: (type: "click" | "pointerdown", listener: (event: WebClickEvent) => void, capture: boolean) => void;
 };
 
 export function ThreadSwipeable(props: ThreadSwipeableProps) {
@@ -357,6 +358,20 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     },
     [finishDismiss],
   );
+  // A slide cut short (a scroll, an old handle's close()) still ends the dismissal, or its action would never run:
+  // the row collapses where it is, and withThreadDismissal brings it back if the action fails.
+  const finishCutDismiss = useCallback(
+    (id: number) => {
+      if (!mountedRef.current || pendingDismissRef.current?.id !== id) return;
+      if (listAnimatesLayout) {
+        collapseInList(id);
+        return;
+      }
+      collapse.set(1);
+      finishDismiss(id);
+    },
+    [collapse, collapseInList, finishDismiss, listAnimatesLayout],
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the row's Reanimated animations and settles a pending dismissal on unmount
   useLayoutEffect(() => {
@@ -400,7 +415,10 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
       actionOpacity.set(withTiming(0, timing));
       translation.set(
         withTiming(Math.min(translation.value, -rowWidth.value), timing, (finished) => {
-          if (!finished) return;
+          if (!finished) {
+            runOnJS(finishCutDismiss)(id);
+            return;
+          }
           // LegendList re-measures rows only on React commits, so a UI-thread height animation
           // reaches it in late jumps. Collapse through React and let its transition move rows.
           if (listAnimatesLayout) {
@@ -420,6 +438,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
       collapse,
       collapseInList,
       dismissing,
+      finishCutDismiss,
       finishDismiss,
       listAnimatesLayout,
       rowWidth,
@@ -437,7 +456,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
               pendingDismissRef.current = { id, resolve };
             });
             setIsDismissing(true);
-            if (swipeableRef.current) onSwipeableClose?.(swipeableRef.current);
+            if (swipeableRef.current) onSwipeableClose?.(swipeableRef.current, props.threadKey);
             runOnUI(dismiss)(activeTranslationRef.current ?? fallbackTranslation, id);
             const dismissal = {
               finished,
@@ -472,10 +491,13 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     }
   }, [commitPrimaryAction, content, fullSwipeAction, onDelete]);
   // Whether the drag is past the full-swipe mark, as last crossed: the stock swipeable has no release hook, so its
-  // opening on release reads this in place of T3's patched onSwipeableRelease.
+  // opening on release reads this in place of T3's patched onSwipeableRelease. It is where the drag was released:
+  // the release doesn't move the row (RNGH's handleRelease only starts the spring from the last update), and the
+  // reaction that reports the crossing runs in the microtask after each pan update, so its word reaches JS before the
+  // release's onSwipeableWillOpen does.
   const armedRef = useRef(false);
-  // When a drag last moved the row, for the web's click that ends it.
-  const draggedAtRef = useRef(0);
+  // On the web, whether this gesture dragged the row: its click is the drag's. A new press clears it.
+  const draggedRef = useRef(false);
   const handleFullSwipeArmedChange = useCallback(
     (armed: boolean) => {
       // The dismissal's own slide crosses the mark too (after a tap on the button): neither arms nor buzzes.
@@ -489,15 +511,15 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   );
   const { dormant, onSwipeableWillOpen, backgroundColor, containerStyle } = props;
   const handleWillOpen = useCallback(() => {
-    draggedAtRef.current = Date.now();
+    draggedRef.current = true;
     if (!dormant && !dismissalRef.current && swipeableRef.current) {
       setActionsFor(content);
-      onSwipeableWillOpen?.(swipeableRef.current);
+      onSwipeableWillOpen?.(swipeableRef.current, content.threadKey);
     }
   }, [content, dormant, onSwipeableWillOpen]);
   // The swipeable opens on release: past the full-swipe mark, that is the full swipe.
   const handleReleaseOpen = useCallback(() => {
-    draggedAtRef.current = Date.now();
+    draggedRef.current = true;
     if (armedRef.current && !dismissalRef.current) {
       armedRef.current = false;
       commitFullSwipe();
@@ -507,27 +529,34 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   }, [commitFullSwipe, handleWillOpen]);
   // A release that snaps the row back closed ends in a click too; the close itself comes after the spring.
   const handleReleaseClose = useCallback(() => {
-    draggedAtRef.current = Date.now();
+    draggedRef.current = true;
   }, []);
   const handleSwipeableClose = useCallback(() => {
-    draggedAtRef.current = Date.now();
     armedRef.current = false;
     if (!dismissalRef.current) setActionsFor(null);
-    if (swipeableRef.current) onSwipeableClose?.(swipeableRef.current);
-  }, [onSwipeableClose]);
-  // On the web a drag ends in a click on the row under the pointer; that click is the swipe's, not a tap.
+    if (swipeableRef.current) onSwipeableClose?.(swipeableRef.current, content.threadKey);
+  }, [content, onSwipeableClose]);
+  // On the web a drag ends in a click on the row under the pointer; that click is the swipe's, not a tap. Only that
+  // one is swallowed: the next press (on the action the drag revealed, say) starts clean.
   const clickTargetRef = useRef<ComponentRef<typeof View>>(null);
   useEffect(() => {
     const node = clickTargetRef.current as unknown as WebClickTarget | null;
     if (Platform.OS !== "web" || !node?.addEventListener) return;
-    const swallow = (event: WebClickEvent) => {
-      if (Date.now() - draggedAtRef.current < 400) {
-        event.stopPropagation();
-        event.preventDefault();
-      }
+    const press = () => {
+      draggedRef.current = false;
     };
+    const swallow = (event: WebClickEvent) => {
+      if (!draggedRef.current) return;
+      draggedRef.current = false;
+      event.stopPropagation();
+      event.preventDefault();
+    };
+    node.addEventListener("pointerdown", press, true);
     node.addEventListener("click", swallow, true);
-    return () => node.removeEventListener?.("click", swallow, true);
+    return () => {
+      node.removeEventListener?.("pointerdown", press, true);
+      node.removeEventListener?.("click", swallow, true);
+    };
   }, []);
   const { fontScale } = useWindowDimensions();
   const fullActionsHeight = fullActionStackHeight(useScaledTextRole("micro").lineHeight, fontScale);

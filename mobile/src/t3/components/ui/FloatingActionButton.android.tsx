@@ -1,4 +1,5 @@
 // From T3 Code's apps/mobile/src/components/ui/FloatingActionButton.android.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
+// Perry's edit: a collapsed extended button centres its icon, which sat off centre at a larger font size.
 import type { FloatingActionButtonProps } from "./FloatingActionButton.types";
 import { NativeThemeHost } from "./NativeThemeHost.android";
 import {
@@ -71,7 +72,9 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
         pointerEvents="none"
         className="absolute inset-y-0 justify-center"
         style={
-          props.variant === "extended" ? { left: 16 } : { left: 0, right: 0, alignItems: "center" }
+          props.variant === "extended" && props.expanded !== false
+            ? { left: 16 }
+            : { left: 0, right: 0, alignItems: "center" }
         }
       >
         <SymbolView

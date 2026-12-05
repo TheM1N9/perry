@@ -185,8 +185,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
    */
   readonly resetKey?: string;
   readonly fullSwipeWidth?: number;
-  readonly onSwipeableWillOpen: (methods: SwipeableMethods) => void;
-  readonly onSwipeableClose: (methods: SwipeableMethods) => void;
+  readonly onSwipeableWillOpen: (methods: SwipeableMethods, threadKey: string) => void;
+  readonly onSwipeableClose: (methods: SwipeableMethods, threadKey: string) => void;
   readonly activationKey?: string;
   readonly simultaneousSwipeGesture?: ComponentProps<typeof ThreadSwipeable>["simultaneousWith"];
 }) {
