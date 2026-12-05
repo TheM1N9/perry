@@ -35,10 +35,15 @@ export const leftToday = (board: Board, now: number) => board.open.filter(dueBy(
 
 /**
  * Tomorrow, for a swipe: the day after today on Perry's clock, at its own time of day there; 9 in the morning for one
- * with no time, as a day typed with no time reads (lib/when.ts).
+ * with no time, as a day typed with no time reads (lib/when.ts). One already due tomorrow goes to the day after, and
+ * `later` says so. (The desktop has no Tomorrow to match: its pet only pushes a to-do back by minutes.)
  */
-export const tomorrowOf = (todo: TodoView, now: number, zone: string | undefined): number =>
-  dayAtIn(now, zone, 1, todo.dueAt ?? { hour: 9 });
+export const tomorrowOf = (todo: TodoView, now: number, zone: string | undefined): { at: number; later: boolean } => {
+  const time = todo.dueAt ?? { hour: 9 };
+  // Already due tomorrow: Tomorrow can't move it there, so it goes a day later.
+  const later = todo.dueAt !== undefined && todo.dueAt >= dayStartIn(now, zone, 1) && todo.dueAt < dayStartIn(now, zone, 2);
+  return { at: dayAtIn(now, zone, later ? 2 : 1, time), later };
+};
 
 /** Timed ones first, soonest first; then the rest, oldest first, as Perry sorts them. */
 const byDue = (a: TodoView, b: TodoView) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) || a.createdAt - b.createdAt;

@@ -9,7 +9,7 @@
  */
 import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { Platform, ScrollView, View } from "react-native";
 import { LayoutAnimationConfig } from "react-native-reanimated";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -117,7 +117,7 @@ export default function Todos() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <Stack.Screen options={{ headerRight: () => shown ? <Streak days={shown.streak} /> : null }} />
+      <Stack.Screen options={{ headerRight: shown?.streak ? () => <Streak days={shown.streak} bare={Platform.OS === "ios"} /> : undefined }} />
       {lining ? <ProgressLine label="Updating your to-dos" /> : <View style={{ height: 2 }} />}
       <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
         contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-28 pt-3">
