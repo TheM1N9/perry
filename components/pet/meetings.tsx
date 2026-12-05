@@ -103,9 +103,12 @@ export function useMeetings(key: string, now: number, paused: boolean) {
     if (writtenId && writtenTitle) bridge?.meetingWritten?.({ id: writtenId, title: writtenTitle });
   }, [bridge, writtenId, writtenTitle]);
 
-  const upcoming = !bridge?.setMeetingSuggestions && !paused && data?.headsUp && state.phase === "off"
+  const asking = !bridge?.setMeetingSuggestions && !paused && data?.headsUp && state.phase === "off";
+  const upcoming = asking
     ? data.upcoming.find((event) => now >= event.startsAt - 2 * 60_000 && now <= event.startsAt + 10 * 60_000 && now < event.endsAt)
     : undefined;
+  /** When a meeting's "Starting soon" comes and goes, for his clock to wake then (pet.tsx's moments). */
+  const edges = asking ? data.upcoming.flatMap((event) => [event.startsAt - 2 * 60_000, event.startsAt + 10 * 60_000, event.endsAt]) : [];
   const notice = !bridge?.setMeetingSuggestions && !paused && state.phase === "off" && data?.notice && call && !callHidden;
   const prompt = upcoming?.eventId ?? (notice ? "call" : null);
   useEffect(() => {
@@ -114,7 +117,7 @@ export function useMeetings(key: string, now: number, paused: boolean) {
   }, [bridge, prompt]);
 
   return {
-    state, upcoming, notice, start, stop, hotkey, nativeControls: bridge?.meetingControls === true,
+    state, upcoming, edges, notice, start, stop, hotkey, nativeControls: bridge?.meetingControls === true,
     /** The language speech is written down in; "auto" only the cloud model can do, so talking falls back to the default. */
     language: data?.language && data.language !== "auto" ? data.language : undefined,
     dismiss: () => {

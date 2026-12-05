@@ -119,11 +119,15 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
     try {
       for (const name of names) {
         const { path, args, pick, done } = watched(name);
-        const answer = await ask(path, args).catch((error) => {
-          if (!OPTIONAL.has(name) || error?.status === 401 || error?.status === 429 || !error?.status) throw error;
+        const answer = await ask(path, args).catch(async (error) => {
+          if (error?.status === 401 || error?.status === 429 || !error?.status || error.status > 500) throw error;
+          // A Perry from before the page that refuses it (403 to a device key, 404, or 500 for an unknown function):
+          // the whole list, as it was read then.
+          if (name === "chats") return { ...(await ask("dashboard:listChats")), fallback: true };
+          if (!OPTIONAL.has(name)) throw error;
           return { value: undefined, reads: [] };
         });
-        results.set(name, { ...answer, value: pick(answer.value), ...(done ? { done: done(answer.value) } : {}) });
+        results.set(name, answer.fallback ? { ...answer, done: true } : { ...answer, value: pick(answer.value), ...(done ? { done: done(answer.value) } : {}) });
       }
       if (closed) return;
       const value = (name) => results.get(name)?.value;

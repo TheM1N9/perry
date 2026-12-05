@@ -1000,6 +1000,7 @@ function Pet() {
     for (const shownAt of headsUp.current.get(todo.id)?.steps.values() ?? []) if (shownAt) moments.push(shownAt + HEADS_UP_SHOWS_MS);
   }
   if (awaySeen) moments.push(awaySeen.since + AWAY_SHOWS_MS);
+  moments.push(...meeting.edges);
   for (const since of [step?.since, awayStep?.since]) if (since !== undefined) moments.push(since + STEP_TIMER_MS);
   wakeAt.current = Math.min(Number.POSITIVE_INFINITY, ...moments.filter((at) => at > now));
   idleMs.current = open ? 1000 : working || away || meeting.state.phase !== "off" ? BUSY_TICK_MS : IDLE_TICK_MS;

@@ -368,7 +368,12 @@ export function createDesktop(host) {
       .filter(([n]) => n > 0).map(([n, word]) => `${n} ${n === 1 ? word : word === "reply" ? "replies" : `${word}s`}`);
     const waiting = count("approvals") + count("questions") > 0;
     notify({ id: "summary", title: `${fresh.length} new from Perry`, body: parts.join(", "), route: waiting ? routes.needsYou : "/chat", group: "summary" });
+    // A newer summary replaces the last: it counts only what it says.
+    summarized.clear();
+    for (const alert of fresh) summarized.add(alert.id);
   }
+  /** What the summary notification counts: it comes down once each has been answered, read or gone. */
+  const summarized = new Set();
 
   /** Someone is at the desk: the window has the focus, and the computer was used in the last minute (E48). */
   const atDesk = () => Boolean(win?.window()?.isFocused()) && powerMonitor.getSystemIdleTime() < DESK_IDLE_S;
@@ -403,6 +408,11 @@ export function createDesktop(host) {
     }
     const { fresh, gone } = tracker(next);
     for (const id of gone) dismiss(id);
+    if (summarized.size) {
+      const before = summarized.size;
+      for (const id of gone) summarized.delete(id);
+      if (summarized.size === 0 && before > 0) dismiss("summary");
+    }
     // Looking at the window, the owner sees it there; a window left with the focus while they are away is not looking.
     if (!atDesk()) {
       const at = Date.now();
@@ -435,6 +445,7 @@ export function createDesktop(host) {
     watcher?.close();
     watcher = null;
     tracker = alertTracker();
+    summarized.clear();
     snapshot = {};
     status = null;
     clearNotifications();
