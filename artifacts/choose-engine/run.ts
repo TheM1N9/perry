@@ -5,6 +5,7 @@ import { hostname, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { FAKE_AGENT, REPO, perry, redact, sleep } from "../engine-acp/harness";
+import { ENGINE_LABELS, RUNNABLE_ENGINES } from "../../convex/lib/engines";
 
 // bun artifacts/choose-engine/run.ts <outDir> [--setup-only]
 // Issue #190: Perry never chooses its default engine for the owner. `perry setup`'s questions (scripts/setup.ts)
@@ -200,7 +201,7 @@ const choiceFile = (home: string) => join(home, "default-engine.json");
 const choiceIn = (home: string): string | undefined => existsSync(choiceFile(home)) ? JSON.parse(readFileSync(choiceFile(home), "utf8")).engine : undefined;
 const envWritten = (w: World) => existsSync(join(w.root, "checkout", ".env.local"));
 /** The list as setup shows it: "    3  Codex        0.177.7, signed in with ChatGPT Plus". */
-const listOf = (output: string) => [...output.matchAll(/^ {4}(\d+) {2}(\S.*?) {2,}(\S.*)$/gm)].map((match) => ({ n: match[1], engine: match[2].trim(), standing: match[3].trim() }));
+const listOf = (output: string) => [...output.matchAll(/^ {4} *(\d+) {2}(\S.*?) {2,}(\S.*)$/gm)].map((match) => ({ n: match[1], engine: match[2].trim(), standing: match[3].trim() }));
 const numberOf = (output: string, engine: string) => listOf(output).find((item) => item.engine === engine)?.n ?? "";
 
 /** The test Perrys' homes: each names its own wake timer (server/wake.ts), taken away at the end if one is left. */
@@ -214,7 +215,7 @@ async function terminal() {
   const two = world({ codex: "signed-in", claude: "signed-in" });
   const refused = await setup(two);
   transcript("setup-refused", refused.output);
-  check("refusesWithoutChoice", refused.code === 1 && refused.output.includes("there is no one here to answer") && refused.output.includes("--engine <codex|claude|grok|antigravity|opencode>")
+  check("refusesWithoutChoice", refused.code === 1 && refused.output.includes("there is no one here to answer") && refused.output.includes(`--engine <${RUNNABLE_ENGINES.join("|")}>`)
     && !envWritten(two) && choiceIn(two.env.PERRY_HOME) === undefined && !/default engine (Codex|Claude Code|Grok Build|Antigravity)/.test(refused.output)
     && !logOf(two.state).some((entry) => entry.cli === "npm" || entry.cli === "installer" || (entry.args ?? []).includes("login") && (entry.args ?? [])[1] !== "status"),
     tailOf(refused.output));
@@ -230,8 +231,8 @@ async function terminal() {
   check("oneReadyNotTakenUnconfirmed", alone.code === 1 && alone.output.includes("Enter for Codex") && !envWritten(one) && choiceIn(one.env.PERRY_HOME) === undefined, tailOf(alone.output, 4));
 
   // --- 2. A name that is not an engine; the flag; a label through PERRY_ENGINE -----------------------------------
-  const unknown = await setup(one, { args: ["--engine", "gemini"] });
-  check("unknownEngineRefused", unknown.code === 1 && unknown.output.includes(`"gemini" is not an engine Perry runs`) && !envWritten(one), tailOf(unknown.output, 2));
+  const unknown = await setup(one, { args: ["--engine", "notepad"] });
+  check("unknownEngineRefused", unknown.code === 1 && unknown.output.includes(`"notepad" is not an engine Perry runs`) && !envWritten(one), tailOf(unknown.output, 2));
 
   const grokOnly = world({ grok: "signed-in" });
   const flagged = await setup(grokOnly, { args: ["--engine", "grok"] });
@@ -259,10 +260,12 @@ async function terminal() {
   transcript("setup-asked", asked.output);
   const list = listOf(asked.output);
   const npm = logOf(fresh.state).filter((entry) => entry.cli === "npm");
-  check("listSaysHowEachStands", list.map((item) => item.engine).join(",") === "Grok Build,Antigravity,Claude Code,Codex,OpenCode"
+  // Ready first, then experimental or a sign-in away, then every runnable engine not installed, by name.
+  const absent = RUNNABLE_ENGINES.filter((kind) => !["grok", "antigravity", "claude"].includes(kind)).map((kind) => ENGINE_LABELS[kind]).sort((a, b) => a.localeCompare(b));
+  check("listSaysHowEachStands", list.map((item) => item.engine).join(",") === ["Grok Build", "Antigravity", "Claude Code", ...absent].join(",")
     && /^1\.0\.42-fake, signed in with Grok account/.test(list[0]?.standing ?? "") && list[1]?.standing.startsWith("experimental, not turned on")
-    && list[2]?.standing === "2.1.277, not signed in" && list[3]?.standing === "not installed" && list[4]?.standing === "not installed"
-    && asked.output.includes("[1-5, Enter for Grok Build]"), list);
+    && list[2]?.standing === "2.1.277, not signed in" && list.slice(3).every((item) => item.standing === "not installed")
+    && asked.output.includes(`[1-${RUNNABLE_ENGINES.length}, Enter for Grok Build]`), list);
   check("installsTheChosenOne", asked.code === 0 && npm.some((entry) => entry.args.join(" ") === "install -g @openai/codex")
     && !logOf(fresh.state).some((entry) => entry.cli === "installer") && existsSync(join(fresh.bin, WINDOWS ? "codex.cmd" : "codex")),
     { npm: npm.map((entry) => entry.args.join(" ")) });
