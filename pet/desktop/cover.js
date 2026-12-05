@@ -13,8 +13,8 @@ import { WebContentsView } from "electron";
 
 /**
  * Run in the page, constant text: settles once it has drawn something of the dashboard's own (its sidebar, a page,
- * the welcome page, the lock screen), or, 10 s after its navigation began (performance.timeOrigin, the load the
- * skeleton went up for), anything at all (an error's text, say): only an empty page stays covered. A MutationObserver, no polling, and one timer for the
+ * the welcome page, the lock screen), or, 10 s after its navigation began (performance.now(), counted from the load
+ * the skeleton went up for, and not moved by the wall clock), anything at all (an error's text, say): only an empty page stays covered. A MutationObserver, no polling, and one timer for the
  * patient check; one watch per document (a second ask gets the same promise). It only ever settles true, and ends
  * with it or with its document: every other way the skeleton comes off replaces the document (a new load, the
  * app's own screen after a failed load, a crash, the window closing), so nothing in the page needs stopping.
@@ -24,9 +24,8 @@ const WAIT_FOR_DRAWN = `(() => {
   // Drawn already: settled now, and nothing kept, so a later skeleton over this document looks afresh.
   if (own()) return true;
   return window.__perryCoverWait ??= new Promise((resolve) => {
-    const patientAt = performance.timeOrigin + 10000;
     const any = () => Boolean(document.querySelector('img, svg, video, canvas') || document.body?.innerText.trim());
-    const drawn = () => own() || (Date.now() >= patientAt && any());
+    const drawn = () => own() || (performance.now() >= 10000 && any());
     let patient = null;
     const watch = new MutationObserver(() => { if (drawn()) done(); });
     const done = () => { watch.disconnect(); clearTimeout(patient); window.__perryCoverWait = undefined; resolve(true); };
@@ -35,7 +34,7 @@ const WAIT_FOR_DRAWN = `(() => {
     patient = setTimeout(() => {
       if (drawn()) return done();
       watch.observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
-    }, Math.max(0, patientAt - Date.now()));
+    }, Math.max(0, 10000 - performance.now()));
   });
 })()`;
 
