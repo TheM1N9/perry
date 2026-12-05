@@ -1,10 +1,10 @@
 /**
  * On an iPhone: SwiftUI's own compact date and time picker (@expo/ui), and No time to clear it. A time picked is set
- * half a second after the last turn of the wheel, not at every step.
+ * half a second after the last turn of the wheel, not at every step, or at once if the sheet closes before then.
  */
 import { DatePicker, Host } from "@expo/ui/swift-ui";
 import { datePickerStyle, disabled as disabledModifier } from "@expo/ui/swift-ui/modifiers";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { serverNow } from "~/perry/clock";
 import { Button } from "~/t3/components/ui/Button";
@@ -17,9 +17,18 @@ export function WhenField({ dueAt, disabled, onChange }: WhenFieldProps) {
   const colors = useColors();
   const [picked, setPicked] = useState<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The time picked and not yet set, which the settle sets, or the sheet closing.
+  const pending = useRef<number | null>(null);
   const latest = useRef(onChange);
-  latest.current = onChange;
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  useLayoutEffect(() => { latest.current = onChange; });
+  const settle = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    const at = pending.current;
+    pending.current = null;
+    if (at !== null) latest.current(at);
+  };
+  useEffect(() => settle, []);
   // Perry's list has caught up with what was picked.
   useEffect(() => { if (picked !== null && picked === dueAt) setPicked(null); }, [picked, dueAt]);
 
@@ -29,8 +38,9 @@ export function WhenField({ dueAt, disabled, onChange }: WhenFieldProps) {
   const pick = (date: Date) => {
     const at = date.getTime();
     setPicked(at);
+    pending.current = at;
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => { timer.current = null; latest.current(at); }, SETTLE_MS);
+    timer.current = setTimeout(settle, SETTLE_MS);
   };
   return (
     <View className="flex-row flex-wrap items-center justify-between gap-2">
@@ -40,6 +50,7 @@ export function WhenField({ dueAt, disabled, onChange }: WhenFieldProps) {
       </Host>
       <Button label="No time" tone="text" size="compact" disabled={disabled} onPress={() => {
         if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+        pending.current = null;
         setPicked(null);
         onChange(null);
       }} />

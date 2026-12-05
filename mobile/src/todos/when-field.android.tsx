@@ -1,6 +1,7 @@
 /**
  * On Android: Material's date dialog, then its time dialog (@expo/ui), from a row that says the time; and No time to
- * clear it. The date dialog gives the chosen day at midnight UTC, so its day is read in UTC.
+ * clear it. The date dialog takes and gives a day as midnight UTC, so the day it opens on is the phone's day as
+ * midnight UTC, and the day chosen is read in UTC.
  */
 import { DatePickerDialog, TimePickerDialog } from "@expo/ui/jetpack-compose";
 import { useState } from "react";
@@ -25,7 +26,7 @@ export function WhenField({ dueAt, disabled, onChange }: WhenFieldProps) {
       {open ? (
         <NativeThemeHost matchContents>
           {open.step === "date" ? (
-            <DatePickerDialog initialDate={start.toISOString()} color={colors.primary} onDismissRequest={() => setOpen(null)}
+            <DatePickerDialog initialDate={new Date(Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())).toISOString()} color={colors.primary} onDismissRequest={() => setOpen(null)}
               onDateSelected={(date) => {
                 const day = new Date(start);
                 day.setFullYear(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
