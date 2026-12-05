@@ -132,26 +132,55 @@ await check("a page and its scripts load", async () => {
   return `${page.status}, ${script.split("/").pop()} ${asset.status}`;
 });
 
+// As Perry's terminal is used: an interactive shell, sized, then a command typed into it. A command that exits at once
+// (cmd /c) can lose its output under Windows' ConPTY. The marker is split in what is typed (^ in cmd, quotes in sh), so
+// only the command's output, never the shell echoing the typing, has it whole.
 await check("a terminal opens", () => new Promise((done, fail) => {
   const host = spawn(NODE, [join(ARTIFACT, "runner", "pty-host.cjs")], { cwd: scratch, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   const marker = "perry-pty-ok";
+  const send = (value) => host.stdin.write(`${JSON.stringify(value)}\n`);
   let output = "";
   let errors = "";
-  const timer = setTimeout(() => { host.kill(); fail(new Error(`no output in 30s: ${(errors || output).slice(-600)}`)); }, 30_000);
-  host.on("error", (error) => { clearTimeout(timer); fail(error); });
+  let finished = false;
+  const finish = (error, detail) => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    clearInterval(typing);
+    if (host.exitCode === null && host.stdin.writable) { send({ kind: "close" }); host.stdin.end(); }
+    if (error) fail(error);
+    else done(detail);
+  };
+  const timer = setTimeout(() => { finish(new Error(`no ${marker} in 45s: ${JSON.stringify((errors || output).slice(-600))}`)); host.kill(); }, 45_000);
+  // Typed again every few seconds until it answers: a shell may not read what comes before its first prompt.
+  const command = windows ? "echo perry-pty^-ok\r" : "echo perry-pty'-'ok\r";
+  let typing;
+  host.on("error", (error) => finish(error));
+  // A helper that has gone closes its input: a write then fails here rather than ending the smoke test.
+  host.stdin.on("error", () => {});
   host.stderr.on("data", (chunk) => { errors += chunk; });
+  let partial = "";
   host.stdout.on("data", (chunk) => {
-    output += chunk;
-    if (output.includes(marker)) {
-      clearTimeout(timer);
-      host.stdin.write(`${JSON.stringify({ kind: "close" })}\n`);
-      host.stdin.end();
-      done("shell ran in node-pty");
+    // One JSON event a line, which a chunk may end partway through.
+    const lines = (partial + chunk.toString("utf8")).split("\n");
+    partial = lines.pop() ?? "";
+    for (const line of lines.filter(Boolean)) {
+      let event;
+      try { event = JSON.parse(line); } catch { continue; }
+      if (event.kind === "ready" && !typing) {
+        send({ kind: "resize", cols: 100, rows: 30 });
+        send({ kind: "write", text: command });
+        typing = setInterval(() => send({ kind: "write", text: command }), 3000);
+      } else if (event.kind === "data") {
+        output += event.data;
+        // Escape sequences (ConPTY draws with them) out of the way before looking.
+        if (output.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g, "").includes(marker)) finish(null, "typed a command into a shell in node-pty");
+      } else if (event.kind === "error") finish(new Error(`pty-host: ${event.message}`));
     }
   });
-  host.once("exit", (code) => { if (!output.includes(marker)) { clearTimeout(timer); fail(new Error(`pty-host exited ${code}: ${(errors || output).slice(-600)}`)); } });
-  const shell = windows ? { file: process.env.ComSpec || "C:\\Windows\\System32\\cmd.exe", args: ["/d", "/c", `echo ${marker}`] } : { file: "/bin/sh", args: ["-c", `echo ${marker}`] };
-  host.stdin.write(`${JSON.stringify({ kind: "open", ...shell, options: { name: "xterm-256color", cols: 80, rows: 24, cwd: scratch, env } })}\n`);
+  host.once("exit", (code) => finish(new Error(`pty-host exited ${code}: ${JSON.stringify((errors || output).slice(-600))}`)));
+  const shell = windows ? { file: process.env.ComSpec || "C:\\Windows\\System32\\cmd.exe", args: [] } : { file: "/bin/sh", args: [] };
+  send({ kind: "open", ...shell, options: { name: "xterm-256color", cols: 80, rows: 24, cwd: scratch, env } });
 }));
 
 await check("perry run stops", async () => {

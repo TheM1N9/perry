@@ -151,6 +151,10 @@ const buildLeftovers = /([\\/](obj\.target|\.deps|obj)([\\/]|$))|\.(o|d|a|mk|lib
 for (const pty of ptys) {
   const prebuilds = join(OUT, pty, "prebuilds");
   for (const name of existsSync(prebuilds) ? readdirSync(prebuilds) : []) if (name !== platformArch) rmSync(join(prebuilds, name), { recursive: true, force: true });
+  // Its lib too, whole: on Windows it starts lib/worker/conoutSocketWorker.js (a terminal's output) and
+  // lib/conpty_console_list_agent.js by paths it puts together, which the tracer leaves out.
+  const lib = join(ROOT, pty, "lib");
+  cpSync(lib, join(OUT, pty, "lib"), { recursive: true, filter: (path) => !/\.(map|ts)$/.test(path) && !/(^|[\\/])tests?([\\/]|$)|\.test\.js$/.test(relative(lib, path)) });
   for (const dir of [join("build", "Release"), join("prebuilds", platformArch)]) {
     if (existsSync(join(ROOT, pty, dir))) cpSync(join(ROOT, pty, dir), join(OUT, pty, dir), { recursive: true, filter: (path) => !buildLeftovers.test(path) });
     // pnpm and some archivers drop the execute bit node-pty needs to start a shell on a Mac (runner/pty-host.cjs).

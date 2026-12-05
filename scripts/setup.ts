@@ -38,7 +38,7 @@ import type { Engine, EngineStatus } from "../runner/engine";
 import { createEngines } from "../runner/engines";
 import { findClaude } from "../runner/engines/claude";
 import { commandOf } from "../runner/engines/process";
-import { ensureHome, envFile, HOME, PATHS } from "../runner/home";
+import { ensureHome, envFile, HOME, isPrebuilt, PATHS } from "../runner/home";
 import { latestVersionNow, updateCommand } from "../runner/versions";
 import { bold, callPerry, dim, done, INSTALL_COMMANDS, run, runOnPath, runShell, spinner, yellow } from "./lib";
 
@@ -447,9 +447,10 @@ async function main() {
   if (process.argv.includes("--from-perry")) return;
 
   say(bold("\nNext"));
-  say(`  ${bold("pnpm perry start")}  runs Perry in the background`);
+  const perry = isPrebuilt() ? "perry" : "pnpm perry";
+  say(`  ${bold(`${perry} start`)}  runs Perry in the background`);
   say(`  dashboard key: ${dashboardKey}`);
-  say(dim("\n  (also saved in .env.local; `pnpm perry doctor` checks everything)\n"));
+  say(dim(`\n  (also saved in ${ENV_FILE}; \`${perry} doctor\` checks everything)\n`));
 }
 
 main().then(() => process.exit(0), (error) => {
