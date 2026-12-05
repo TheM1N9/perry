@@ -12,6 +12,7 @@ import { authenticate } from "./runner";
 import { assertDashboardKey } from "./lib/auth";
 import { pushReplaces } from "./push";
 import { saveMessages } from "./lib/agent";
+import { titleOf } from "./dashboard";
 
 const question = v.object({ id: v.string(), header: v.string(), question: v.string(), options: v.array(v.object({ label: v.string(), description: v.string() })), multiple: v.optional(v.boolean()) });
 
@@ -110,7 +111,7 @@ export const pendingForOwner = query({
     assertDashboardKey(args.key);
     return await Promise.all((await pendingOwnerQuestions(ctx)).map(async (row) => {
       const chat = await ctx.db.get(row.conversationId);
-      return { id: row._id, chatId: row.conversationId, chat: chat?.title ?? "Chat", text: row.questions[0]?.question ?? "" };
+      return { id: row._id, chatId: row.conversationId, chat: chat ? titleOf(chat) : "Chat", text: row.questions[0]?.question ?? "" };
     }));
   },
 });

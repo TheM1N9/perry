@@ -150,7 +150,7 @@ function ownerChat(conversation: Doc<"conversations"> | null) {
 /** The channels the chat list shows. */
 const LISTED = ["web", "telegram", "whatsapp"] as const;
 const APP_NAME = { web: "Untitled chat", telegram: "Telegram", whatsapp: "WhatsApp" } as const;
-const titleOf = (chat: Doc<"conversations">) => chat.title ?? APP_NAME[chat.channel];
+export const titleOf = (chat: Doc<"conversations">) => chat.title ?? APP_NAME[chat.channel];
 
 /**
  * Whether a reply is on its way. A web chat counts what it sent (pendingTurns);

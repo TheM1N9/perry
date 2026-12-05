@@ -44,8 +44,14 @@ const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floo
 // --- The app as it was (BEFORE_REF's pet/), beside this checkout's ----------------------------
 
 const beforeRoot = mkdtempSync(join(tmpdir(), "perry-ux-before-"));
-// Gone however the run ends, setup failing included (the finally below starts later).
-process.on("exit", () => rmSync(beforeRoot, { recursive: true, force: true }));
+// Gone however the run ends, setup failing or Ctrl+C included (the finally below starts later), and the
+// .env.local with them: the next run refuses a checkout that has one.
+let wroteEnv = false;
+process.on("exit", () => {
+  if (wroteEnv) rmSync(ENV_FILE, { force: true });
+  rmSync(beforeRoot, { recursive: true, force: true });
+});
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(130));
 // Archived to a file first, so a ref that does not exist fails here rather than inside a pipe.
 execFileSync("git", ["-C", REPO, "archive", "-o", join(beforeRoot, "pet.tar"), BEFORE_REF, "pet"]);
 execFileSync("tar", ["-x", "-f", join(beforeRoot, "pet.tar"), "-C", beforeRoot]);
@@ -122,6 +128,7 @@ const app = await perry({
 const { KEY, BASE } = app;
 const PORT = new URL(BASE).port;
 const envText = `# written by artifacts/ux-desktop/run.ts, deleted when it ends\nDASHBOARD_KEY=${KEY}\nPERRY_PORT=${PORT}\n`;
+wroteEnv = true;
 writeFileSync(ENV_FILE, envText, { mode: 0o600 });
 writeFileSync(join(beforeRoot, ".env.local"), envText, { mode: 0o600 });
 const apps = desktopApps(desktopRoom, app, outDir);

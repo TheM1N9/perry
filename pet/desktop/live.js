@@ -65,6 +65,8 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
   let closed = false;
   /** Reads that failed in a row, for how long to wait before the next. */
   let retries = 0;
+  /** Calls this Perry refused as too old for them, asked again only once the stream connects again (it may have been updated). */
+  const refusedHere = new Set();
 
   const say = (next, why) => {
     if (closed || (next === status && why === reason)) return;
@@ -119,11 +121,15 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
     try {
       for (const name of names) {
         const { path, args, pick, done } = watched(name);
-        const answer = await ask(path, args).catch(async (error) => {
+        const older = async () => ({ ...(await ask("dashboard:listChats")), fallback: true });
+        const answer = name === "chats" && refusedHere.has(path) ? await older() : await ask(path, args).catch(async (error) => {
           if (error?.status === 401 || error?.status === 429 || !error?.status || error.status > 500) throw error;
           // A Perry from before the page that refuses it (403 to a device key, 404, or 500 for an unknown function):
           // the whole list, as it was read then.
-          if (name === "chats") return { ...(await ask("dashboard:listChats")), fallback: true };
+          if (name === "chats") {
+            refusedHere.add(path);
+            return await older();
+          }
           if (!OPTIONAL.has(name)) throw error;
           return { value: undefined, reads: [] };
         });
@@ -138,10 +144,12 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
       let chatQuestions = [];
       if (asked > 0) {
         try {
+          if (refusedHere.has("questions:pendingForOwner")) throw Object.assign(new Error("refused before"), { status: 404 });
           chatQuestions = (await ask("questions:pendingForOwner")).value ?? [];
         } catch (error) {
           // A Perry from before it: 404, or 500 from builds that answered an unknown function so (server/api.ts).
           if (!error?.status || error.status === 401 || error.status === 429 || error.status > 500) throw error;
+          refusedHere.add("questions:pendingForOwner");
           chatQuestions = [];
           for (const chat of (value("chats") ?? []).filter((chat) => chat.status === "running" || chat.status === "needs-approval")) {
             const { value: rows } = await ask("questions:pending", { conversationId: chat.id });
@@ -225,6 +233,7 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
           clearTimeout(timer);
           timer = null;
           retries = 0;
+          refusedHere.clear();
           invalidate(null);
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
