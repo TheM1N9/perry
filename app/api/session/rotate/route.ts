@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { parseEnv } from "node:util";
 import { DEVICE_REFUSAL } from "@/lib/session-key";
 import { deviceSessionToken, ownerKey, setSessionCookie } from "@/server/session";
+import { envFile, perryFile } from "@/runner/home";
 
 /**
  * Settings → Dashboard key → Rotate key: a new DASHBOARD_KEY in .env.local
@@ -27,8 +27,9 @@ export async function POST(request: Request) {
   if (rotating) return Response.json({ error: "The key is already being changed." }, { status: 409, headers });
   rotating = true;
   try {
+    // The dashboard's server runs from Perry's root: a checkout, or the prebuilt artifact.
     const repo = process.cwd();
-    const file = join(repo, ".env.local");
+    const file = envFile();
     const text = existsSync(file) ? readFileSync(file, "utf8") : "";
     // A key that comes from elsewhere (the environment that starts Perry) would win again at the next start.
     if (parseEnv(text).DASHBOARD_KEY !== process.env.DASHBOARD_KEY || (text.match(LINE)?.length ?? 0) !== 1) {
@@ -44,7 +45,7 @@ export async function POST(request: Request) {
     setSessionCookie(request, headers);
     // The pet on this computer opened with the old key; this has it load its page with the new one (nothing if it isn't installed).
     try {
-      const child = spawn(/*turbopackIgnore: true*/ process.env.PERRY_BUN || "bun", [join(repo, "scripts", "perry.ts"), "pet", "reload"], { cwd: repo, env: process.env, detached: true, stdio: "ignore", windowsHide: true });
+      const child = spawn(/*turbopackIgnore: true*/ process.env.PERRY_BUN || "bun", [perryFile("scripts", "perry", repo), "pet", "reload"], { cwd: repo, env: process.env, detached: true, stdio: "ignore", windowsHide: true });
       child.on("error", () => console.warn("[perry] could not tell the desktop pet about the new dashboard key; restart it with: perry pet"));
       child.unref();
     } catch { console.warn("[perry] could not tell the desktop pet about the new dashboard key; restart it with: perry pet"); }

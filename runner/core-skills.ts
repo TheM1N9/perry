@@ -1,7 +1,6 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { HOME, PATHS } from "./home";
+import { HOME, PATHS, perryRoot } from "./home";
 
 /**
  * Perry's own skills (skills/ in this repository, such as scroll), put into
@@ -12,7 +11,7 @@ import { HOME, PATHS } from "./home";
  * unmarked is theirs and left alone, and one the owner removed stays removed:
  * core-skills.json remembers which were installed once.
  */
-const SHIPPED = join(dirname(fileURLToPath(import.meta.url)), "..", "skills");
+const SHIPPED = join(perryRoot(), "skills");
 const FRONTMATTER = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const CORE = /^metadata:[ \t]*\r?\n(?:[ \t]+.*\r?\n)*?[ \t]+perry:[ \t]*core[ \t]*\r?$/m;
 /** Marked as Perry's own in its leading frontmatter, not merely quoting the marker somewhere in its body. */

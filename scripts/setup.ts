@@ -29,20 +29,20 @@
 
 import { randomBytes } from "node:crypto";
 import { trackInstallation } from "./telemetry";
-import { accessSync, chmodSync, constants, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { listensOnNetwork } from "../convex/lib/devices";
 import { ENGINE_LABELS, isRunnable, RUNNABLE_ENGINES, updateOf, type EngineKind } from "../convex/lib/engines";
 import type { Engine, EngineStatus } from "../runner/engine";
 import { createEngines } from "../runner/engines";
 import { findClaude } from "../runner/engines/claude";
 import { commandOf } from "../runner/engines/process";
-import { ensureHome, HOME, PATHS } from "../runner/home";
+import { ensureHome, envFile, HOME, PATHS } from "../runner/home";
 import { latestVersionNow, updateCommand } from "../runner/versions";
 import { bold, callPerry, dim, done, INSTALL_COMMANDS, run, runOnPath, runShell, spinner, yellow } from "./lib";
 
-const ENV_FILE = resolve(process.cwd(), ".env.local");
+const ENV_FILE = envFile();
 
 function say(text = "") {
   console.log(text);
@@ -112,6 +112,8 @@ function writeEnvFile(values: Record<string, string | undefined>) {
   for (const [key, value] of Object.entries(values)) {
     if (value !== undefined && value !== "") lines.push(`${key}=${value}`);
   }
+  // Prebuilt, it is in Perry's home, which a first setup has not made yet.
+  mkdirSync(dirname(ENV_FILE), { recursive: true });
   // Restrict an existing file before placing any new key in it.
   if (existsSync(ENV_FILE)) chmodSync(ENV_FILE, 0o600);
   writeFileSync(ENV_FILE, lines.join("\n") + "\n", { encoding: "utf8", mode: 0o600 });

@@ -1,10 +1,9 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { ACCESSES } from "../../convex/lib/commands";
 import type { LoginFlow, PerryTools } from "../engine";
-import { engineBin, engineDir } from "../home";
+import { engineBin, engineDir, perryFile } from "../home";
 import { onPath } from "../versions";
 import type { AcpLaunch } from "./acp";
 import { CliAcpEngine, type Account, type Cli } from "./cli-acp";
@@ -40,7 +39,7 @@ const PROVIDERS = [
   { id: "google-gemini-cli", label: "Sign in with Google" },
 ];
 /** Perry's tools over stdio, as the runner gives them to every engine (runner/index.ts toolsFor). */
-const BRIDGE = fileURLToPath(new URL("../mcp-bridge.ts", import.meta.url));
+const bridgeFile = () => perryFile("runner", "mcp-bridge");
 /** The keys Pi reads for its built-in providers. */
 const KEYS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "XAI_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY", "DEEPSEEK_API_KEY"];
 /** Pi's own tools that change things: each waits for the owner below Full access. */
@@ -123,7 +122,7 @@ export class PiEngine extends CliAcpEngine {
     const adapter = this.adapter();
     return {
       command: adapter.command, args: adapter.args,
-      env: { PI_ACP_PI_COMMAND: this.launcher(pi), PERRY_MCP_TOOLS_FILE: this.toolsFile, PERRY_PI_BRIDGE: JSON.stringify({ command: process.execPath, args: [BRIDGE] }) },
+      env: { PI_ACP_PI_COMMAND: this.launcher(pi), PERRY_MCP_TOOLS_FILE: this.toolsFile, PERRY_PI_BRIDGE: JSON.stringify({ command: process.execPath, args: [bridgeFile()] }) },
     };
   }
 

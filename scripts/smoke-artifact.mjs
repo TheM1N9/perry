@@ -1,0 +1,177 @@
+#!/usr/bin/env node
+/**
+ * `node scripts/smoke-artifact.mjs <artifact> [--node <program>] [--out <result.json>]`: Perry prebuilt
+ * (scripts/build-artifact.ts) started as its owner's computer would start it, in a throwaway home, and checked end to
+ * end: the perry command, `perry run` with its dashboard and runner, a page and its scripts, and a terminal.
+ *
+ * Only Node's own modules, so it runs on the artifact's Node. `--node` is what runs Perry: the Node running this by
+ * default, or the desktop app's Electron, run as Node. Neither Bun nor pnpm is on its PATH, as neither is on the
+ * owner's. The dashboard listens on PERRY_PORT, 7399 unless set, never Perry's own 7377, and the result, step by step,
+ * goes to --out as JSON.
+ */
+
+import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
+
+const args = process.argv.slice(2);
+const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+const ARTIFACT = resolve(args.find((arg, i) => !arg.startsWith("--") && !args[i - 1]?.startsWith("--")) ?? "");
+const NODE = option("--node") ? resolve(option("--node")) : process.execPath;
+const OUT = option("--out") ? resolve(option("--out")) : null;
+const PORT = Number(process.env.PERRY_PORT ?? 7399);
+if (PORT === 7377) throw new Error("The smoke test never uses 7377, the port of the owner's own Perry");
+if (!existsSync(join(ARTIFACT, "server.js"))) throw new Error(`${ARTIFACT} is not Perry prebuilt: it has no server.js`);
+
+const scratch = mkdtempSync(join(tmpdir(), "perry-smoke-"));
+const home = join(scratch, "home");
+const perryHome = join(home, ".perry");
+mkdirSync(perryHome, { recursive: true });
+const key = randomBytes(24).toString("hex");
+writeFileSync(join(perryHome, "settings.env"), `DASHBOARD_KEY=${key}\nPERRY_HOST=127.0.0.1\n`);
+
+const windows = process.platform === "win32";
+/** PATH without the folders holding Bun or pnpm: the owner of a fresh computer has neither. */
+const path = (process.env.PATH ?? "").split(delimiter).filter((dir) => dir && !["bun", "pnpm"].some((tool) => [tool, `${tool}.exe`, `${tool}.cmd`].some((name) => existsSync(join(dir, name)))));
+const env = {
+  ...process.env,
+  PATH: path.join(delimiter),
+  HOME: home,
+  USERPROFILE: home,
+  PERRY_HOME: perryHome,
+  PERRY_PORT: String(PORT),
+  PERRY_NO_PATH: "1",
+  NEXT_TELEMETRY_DISABLED: "1",
+  ...(NODE !== process.execPath || process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+};
+delete env.PERRY_ENV_FILE;
+
+const steps = [];
+let failed = false;
+async function check(name, run) {
+  const started = Date.now();
+  try {
+    const detail = await run();
+    steps.push({ name, ok: true, ms: Date.now() - started, detail });
+    console.log(`✓ ${name}${detail ? `: ${detail}` : ""}`);
+  } catch (error) {
+    failed = true;
+    steps.push({ name, ok: false, ms: Date.now() - started, detail: error instanceof Error ? error.message : String(error) });
+    console.log(`✗ ${name}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+async function until(what, seconds, test) {
+  const deadline = Date.now() + seconds * 1000;
+  let last = "";
+  while (Date.now() < deadline) {
+    try {
+      const value = await test();
+      if (value) return value;
+    } catch (error) { last = error instanceof Error ? error.message : String(error); }
+    if (perry?.exitCode !== null && perry?.exitCode !== undefined) throw new Error(`perry run exited (${perry.exitCode}) before ${what}`);
+    await sleep(1000);
+  }
+  throw new Error(`no ${what} within ${seconds}s${last ? ` (${last})` : ""}`);
+}
+const perryArgv = (...rest) => [join(ARTIFACT, "scripts", "perry.mjs"), ...rest];
+const url = (path) => `http://127.0.0.1:${PORT}${path}`;
+
+let perry = null;
+let log = "";
+const artifact = JSON.parse(readFileSync(join(ARTIFACT, "perry-artifact.json"), "utf8"));
+console.log(`Perry ${artifact.version} (${artifact.platform}-${artifact.arch}) on ${NODE}, port ${PORT}, home ${home}\n`);
+
+await check("perry help", () => {
+  const ran = spawnSync(NODE, perryArgv("help"), { cwd: scratch, env, encoding: "utf8", timeout: 60_000, windowsHide: true });
+  if (ran.status !== 0 || !ran.stdout.includes("setup")) throw new Error(`exit ${ran.status}: ${(ran.stderr || ran.stdout || String(ran.error)).slice(-800)}`);
+});
+
+await check("perry run starts", () => {
+  // From a folder of the owner's, not Perry's: the command finds its own.
+  perry = spawn(NODE, perryArgv("run"), { cwd: scratch, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  const keep = (chunk) => { log = (log + chunk.toString("utf8")).slice(-200_000); };
+  perry.stdout.on("data", keep);
+  perry.stderr.on("data", keep);
+  return `pid ${perry.pid}`;
+});
+
+await check("dashboard answers", () => until("healthy dashboard", 240, async () => {
+  const response = await fetch(url("/api/backend/http/health"), { signal: AbortSignal.timeout(3000) });
+  const body = await response.json();
+  return body?.ok === true && body.service === "perry" ? "health ok" : false;
+}));
+
+await check("runner connects", () => until("connected runner", 180, async () => {
+  const response = await fetch(url("/api/backend/admin"), {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-perry-key": key },
+    body: JSON.stringify({ path: "runner:listRunners", args: {} }),
+    signal: AbortSignal.timeout(3000),
+  });
+  if (!response.ok) throw new Error(`admin ${response.status}`);
+  const { value } = await response.json();
+  const live = value.find((runner) => !runner.revoked && (runner.lastSeenAt ?? 0) > Date.now() - 90_000);
+  return live ? `runner ${live.name ?? live.token.slice(0, 6)}` : false;
+}));
+
+await check("a page and its scripts load", async () => {
+  const page = await fetch(url("/"), { redirect: "follow", signal: AbortSignal.timeout(30_000) });
+  if (page.status >= 500) throw new Error(`/ answered ${page.status}`);
+  const html = await page.text();
+  const script = html.match(/\/_next\/static\/[^"'\s]+\.js/)?.[0];
+  if (!script) throw new Error(`no /_next/static script in the page (${page.status})`);
+  const asset = await fetch(url(script), { signal: AbortSignal.timeout(10_000) });
+  if (!asset.ok) throw new Error(`${script} answered ${asset.status}`);
+  return `${page.status}, ${script.split("/").pop()} ${asset.status}`;
+});
+
+await check("a terminal opens", () => new Promise((done, fail) => {
+  const host = spawn(NODE, [join(ARTIFACT, "runner", "pty-host.cjs")], { cwd: scratch, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+  const marker = "perry-pty-ok";
+  let output = "";
+  let errors = "";
+  const timer = setTimeout(() => { host.kill(); fail(new Error(`no output in 30s: ${(errors || output).slice(-600)}`)); }, 30_000);
+  host.stderr.on("data", (chunk) => { errors += chunk; });
+  host.stdout.on("data", (chunk) => {
+    output += chunk;
+    if (output.includes(marker)) {
+      clearTimeout(timer);
+      host.stdin.write(`${JSON.stringify({ kind: "close" })}\n`);
+      host.stdin.end();
+      done("shell ran in node-pty");
+    }
+  });
+  host.once("exit", (code) => { if (!output.includes(marker)) { clearTimeout(timer); fail(new Error(`pty-host exited ${code}: ${(errors || output).slice(-600)}`)); } });
+  const shell = windows ? { file: "cmd.exe", args: ["/d", "/c", `echo ${marker}`] } : { file: "/bin/sh", args: ["-c", `echo ${marker}`] };
+  host.stdin.write(`${JSON.stringify({ kind: "open", ...shell, options: { name: "xterm-256color", cols: 80, rows: 24, cwd: scratch, env } })}\n`);
+}));
+
+await check("perry run stops", async () => {
+  if (!perry?.pid || perry.exitCode !== null) throw new Error("not running");
+  const exited = new Promise((done) => perry.once("exit", done));
+  if (windows) spawnSync("taskkill", ["/PID", String(perry.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+  else perry.kill("SIGTERM");
+  await Promise.race([exited, sleep(30_000)]);
+  if (perry.exitCode === null && perry.signalCode === null) throw new Error("still running after 30s");
+  await until("free port", 30, async () => {
+    try { await fetch(url("/api/backend/http/health"), { signal: AbortSignal.timeout(1000) }); return false; } catch { return true; }
+  });
+});
+
+if (perry && perry.exitCode === null) {
+  if (windows) spawnSync("taskkill", ["/PID", String(perry.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+  else perry.kill("SIGKILL");
+}
+const result = { ok: !failed, version: artifact.version, platform: `${artifact.platform}-${artifact.arch}`, node: NODE, steps, ...(failed ? { log: log.slice(-20_000) } : {}) };
+if (OUT) {
+  mkdirSync(dirname(OUT), { recursive: true });
+  writeFileSync(OUT, `${JSON.stringify(result, null, 2)}\n`);
+}
+if (failed) console.log(`\n--- perry run's output ---\n${log.slice(-20_000)}`);
+// The throwaway home goes; on Windows a process may still hold a file for a moment.
+try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch { /* left in the temp folder */ }
+console.log(failed ? "\nThe artifact smoke test failed." : "\nThe artifact smoke test passed.");
+process.exit(failed ? 1 : 0);

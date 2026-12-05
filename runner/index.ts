@@ -57,7 +57,6 @@ import { hostname, platform } from "node:os";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { approvalPath } from "./approval-path";
 import { createInterface } from "node:readline/promises";
-import { fileURLToPath } from "node:url";
 import { BackendClient } from "../client/backend";
 import { getFunctionName, type FunctionArgs, type FunctionReference, type FunctionReturnType } from "convex/server";
 import type { Doc, Id } from "../convex/_generated/dataModel";
@@ -75,7 +74,7 @@ import { readable } from "./readable";
 import { review } from "./review";
 import { writeUpMeeting } from "./meeting-notes";
 import { nameChat } from "./title";
-import { ensureHome, HOME, PATHS, readRunnerConfig, writeRunnerConfig, type RunnerConfig } from "./home";
+import { ensureHome, HOME, PATHS, perryFile, readRunnerConfig, writeRunnerConfig, type RunnerConfig } from "./home";
 import { installCoreSkills } from "./core-skills";
 import { TurnTrace } from "./trace";
 import { addEngineBins, installPlan, runUpdate, updatePlan, withVersions } from "./versions";
@@ -107,7 +106,7 @@ const WATCHDOG_TICK_MS = 5_000;
 const COMPACT_TIMEOUT_MS = 11 * 60_000;
 const KILL_GRACE_MS = 30_000;
 /** Perry's tools over stdio, for engines that take MCP servers only as a command. */
-const MCP_BRIDGE = fileURLToPath(new URL("./mcp-bridge.ts", import.meta.url));
+const MCP_BRIDGE = perryFile("runner", "mcp-bridge");
 
 const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 const bold = (s: string) => `\x1b[1m${s}\x1b[0m`;

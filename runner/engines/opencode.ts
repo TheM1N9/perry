@@ -1,8 +1,11 @@
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { ACCESSES } from "../../convex/lib/commands";
 import type { EngineModel, EngineStatus, LoginFlow } from "../engine";
 import { AcpEngine, modelsOr, waitForSignIn, type AcpLaunch } from "./acp";
 import { updateCommand } from "../versions";
 import { commandOf, runCli } from "./process";
+import { perryRoot } from "../home";
 import { DEFAULT_MODEL } from "./acp";
 
 /**
@@ -54,7 +57,7 @@ export class OpenCodeEngine extends AcpEngine {
     // including on resumed sessions. A config-only "ask" can be overridden by
     // per-agent rules or saved approvals, so it cannot enforce Perry's access.
     const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}");
-    const plugin = new URL("./opencode-permissions/", import.meta.url).href;
+    const plugin = `${pathToFileURL(join(perryRoot(), "runner", "engines", "opencode-permissions")).href}/`;
     return {
       command: this.cli.command, args: [...this.cli.args, "acp"],
       env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...config, plugins: [...(config.plugins ?? []), plugin] }) },

@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseEnv } from "node:util";
 import { commitCredentialKey, credentialKeyConfigured, rekeyCredentialMarker, stageCredentialKey } from "../credential-encryption";
-import { HOME, readRunnerConfig } from "../../runner/home";
+import { envFile, HOME, readRunnerConfig } from "../../runner/home";
 import type { Runtime } from "../runtime";
 import { ArgumentError } from "../validate";
 import type { SyncControl, SyncHandle } from "../../convex/lib/sync";
@@ -541,8 +541,8 @@ export class SyncEngine implements SyncControl {
     if (this.joining) throw new ArgumentError("This computer is already joining.");
     if (this.runtime.sync.enabled && this.peers.size) throw new ArgumentError("This computer already syncs. Leave its sync group first, in Settings → Computers.");
     // Joining replaces this computer's key file; a key set where Perry starts would override it at the next start.
-    const envFile = join(process.cwd(), ".env.local");
-    const envText = existsSync(envFile) ? readFileSync(envFile, "utf8") : "";
+    const settingsFile = envFile();
+    const envText = existsSync(settingsFile) ? readFileSync(settingsFile, "utf8") : "";
     const envKey = parseEnv(envText).PERRY_CREDENTIAL_KEY;
     const setupLine = /^PERRY_CREDENTIAL_KEY=([a-fA-F0-9]{64})(?:\r?\n|$)/m;
     const withoutSetupKey = envText.replace(setupLine, "");
@@ -591,11 +591,11 @@ export class SyncEngine implements SyncControl {
       if (!reply.credentialKey) throw new ArgumentError(`${payload.n} did not send its credential key.`);
       const backup = await this.backupBeforeJoin();
       if (setupCopy) {
-        if (readFileSync(envFile, "utf8") !== envText) throw new ArgumentError("Perry's settings changed during pairing. Choose Restart Perry in the Perry app's menu, then try a new sync code.");
-        const next = `${envFile}.${randomUUID()}.tmp`;
+        if (readFileSync(settingsFile, "utf8") !== envText) throw new ArgumentError("Perry's settings changed during pairing. Choose Restart Perry in the Perry app's menu, then try a new sync code.");
+        const next = `${settingsFile}.${randomUUID()}.tmp`;
         try {
           writeFileSync(next, withoutSetupKey, { mode: 0o600, flag: "wx", flush: true });
-          renameSync(next, envFile);
+          renameSync(next, settingsFile);
           this.clearedSetupCredentialKey = true;
         } finally { rmSync(next, { force: true }); }
       }
@@ -1051,7 +1051,7 @@ export class SyncEngine implements SyncControl {
       const value = found?.value as { localPath?: string; path?: string } | null | undefined;
       path = value?.localPath ?? value?.path ?? null;
     }
-    return path && existsSync(path) ? path : null;
+    return path && existsSync(/*turbopackIgnore: true*/ path) ? path : null;
   }
 
   /**
@@ -1073,7 +1073,7 @@ export class SyncEngine implements SyncControl {
       const cache = join(HOME, "sync", "cache");
       mkdirSync(cache, { recursive: true });
       target = join(cache, createHash("sha256").update(`${request.table}:${request.id}`).digest("hex"));
-      if (existsSync(target)) return target;
+      if (existsSync(/*turbopackIgnore: true*/ target)) return target;
     }
     if (!ref || !target) return null;
     // One fetch of a file at a time, however many times it is opened meanwhile.

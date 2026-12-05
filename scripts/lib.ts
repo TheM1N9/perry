@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { basename, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { EngineKind } from "../convex/lib/engines";
 
 /** What the install scripts share. Bun loads .env.local into process.env on its own. */
@@ -139,4 +141,13 @@ export async function callPerry<T>(path: string, args: object = {}): Promise<{ v
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether the module at `url`, scripts/<name>.ts, is the script that was run rather than one imported. Prebuilt, a
+ * script is bundled with what it imports, and every module's import.meta.url is the bundle's: the name tells them apart.
+ */
+export function isEntry(url: string, name: string): boolean {
+  const file = fileURLToPath(url);
+  return resolve(process.argv[1] ?? "") === file && basename(file).replace(/\.(ts|mjs)$/, "") === name;
 }

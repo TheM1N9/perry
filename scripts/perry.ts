@@ -27,6 +27,10 @@
  * asks for (selfUpdate). The service installed at login runs
  * exactly that. The `perry` on PATH is a small launcher in ~/.perry/bin that
  * runs this file from its checkout, whatever folder you are in.
+ *
+ * Prebuilt (the release archive, or the desktop app: scripts/build-artifact.mjs), this file is bundled as
+ * scripts/perry.mjs for Node, the dashboard is Next's standalone server.js, already built, and the settings a
+ * checkout keeps in .env.local are in ~/.perry/settings.env. Updating comes from releases, not git.
  */
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -39,10 +43,14 @@ import type { Readable } from "node:stream";
 import { z } from "zod";
 import { standing, type UpdateRequest, type UpdateResult } from "../convex/lib/checkout";
 import { listensOnNetwork, networkAccessHint, reachableAddresses } from "../convex/lib/devices";
-import { HOME, PATHS, readRunnerConfig, runtimeBins, writeRunnerConfig } from "../runner/home";
-import { bold, dim, done, green, red, run, spinner, tail, yellow } from "./lib";
+import { HOME, isPrebuilt, PATHS, perryFile, readRunnerConfig, runtimeBins, writeRunnerConfig } from "../runner/home";
+import { bold, dim, done, green, isEntry, red, run, spinner, tail, yellow } from "./lib";
 
 export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+/** Perry from the prebuilt artifact rather than a checkout: nothing to install or build, and no git. */
+export const PREBUILT = isPrebuilt(REPO);
+// Set before anything reads the settings, and inherited by all Perry starts: the service, the runner, the dashboard.
+if (PREBUILT) process.env.PERRY_ENV_FILE ||= join(HOME, "settings.env");
 export const PORT = Number(process.env.PERRY_PORT ?? 7377);
 const BIN_DIR = join(HOME, "bin");
 const NEXT_CLI = join(REPO, "node_modules", "next", "dist", "bin", "next");
@@ -124,10 +132,14 @@ export function tool(name: string, args: string[]) {
 /** A command in the checkout, in the background, so a spinner can turn meanwhile. */
 const runIn = ([command, ...args]: string[]) => run(command, args, { cwd: REPO });
 
-const bunScript = (script: string, args: string[] = []) => [process.execPath, join(REPO, "scripts", script), ...args];
+/** One of Perry's scripts, run by what runs this one: Bun in a checkout, Node prebuilt. */
+const perryScript = (name: string, args: string[] = []) => [process.execPath, perryFile("scripts", name, REPO), ...args];
+
+/** Perry's settings: .env.local in a checkout, settings.env in his home prebuilt (runner/home.ts envFile). */
+export const settingsFile = () => process.env.PERRY_ENV_FILE || join(REPO, ".env.local");
 
 export function readEnvFile(): Record<string, string> {
-  const file = join(REPO, ".env.local");
+  const file = settingsFile();
   const values: Record<string, string> = {};
   if (!existsSync(file)) return values;
   for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
@@ -234,6 +246,8 @@ function runnerHeldBy(token: string): number | null {
 
 /** Show Next.js progress during setup and keep the build output available for background updates. */
 async function build({ log, showProgress = false }: { log?: string[]; showProgress?: boolean } = {}): Promise<boolean> {
+  // Built in CI before it was released.
+  if (PREBUILT) return true;
   const building = showProgress ? null : await spinner("Building the dashboard, a minute or so…");
   if (showProgress) say(dim("  Building the production dashboard…"));
   const built = await run(nodePath(), [NEXT_CLI, "build"], { cwd: REPO, quiet: !showProgress });
@@ -250,8 +264,18 @@ async function build({ log, showProgress = false }: { log?: string[]; showProgre
   return true;
 }
 
-/** Node runs the dashboard; Next.js is not built for Bun's runtime. */
+/** Which Perry this is: the release prebuilt (perry-artifact.json), else the commit checked out. */
+export function version(): string | null {
+  if (PREBUILT) {
+    try { return z.object({ version: z.string() }).parse(JSON.parse(readFileSync(join(REPO, "perry-artifact.json"), "utf8"))).version; } catch { return null; }
+  }
+  const head = exec(tool("git", ["rev-parse", "--short", "HEAD"]), { quiet: true });
+  return head.code === 0 ? head.output : null;
+}
+
+/** Node runs the dashboard; Next.js is not built for Bun's runtime. Prebuilt, this script already runs on it. */
 export function nodePath(): string {
+  if (PREBUILT) return process.execPath;
   const found = process.platform === "win32" ? exec(["where", "node"], { quiet: true }) : exec(["which", "node"], { quiet: true });
   const first = found.code === 0 ? found.output.split(/\r?\n/)[0].trim() : "";
   return first || "node";
@@ -330,21 +354,26 @@ async function runForeground(background = false) {
   }
 
   const stamp = () => new Date().toISOString();
-  const head = exec(tool("git", ["rev-parse", "--short", "HEAD"]), { quiet: true });
   const node = nodePath();
   const nodeVersion = exec([node, "--version"], { quiet: true });
-  process.stdout.write(`${stamp()} [perry] version ${head.code === 0 ? head.output : "unknown"}; Bun ${process.versions.bun}; Node ${nodeVersion.code === 0 ? nodeVersion.output : "unavailable"}\n`);
-  // PERRY_BUN: the dashboard can start `perry pet` itself (Settings → Desktop pet), and Bun runs it.
+  process.stdout.write(`${stamp()} [perry] version ${version() ?? "unknown"}; ${process.versions.bun ? `Bun ${process.versions.bun}` : "prebuilt"}; Node ${nodeVersion.code === 0 ? nodeVersion.output : "unavailable"}\n`);
+  // PERRY_BUN: the dashboard can start `perry pet` itself (Settings → Desktop pet), and what runs this script runs it.
   // PERRY_SUPERVISOR: this process, which does the updates the dashboard asks for (convex/updates.ts).
   // Next's router headers and browser cookies share Node's request-header budget.
   // PERRY_HOST_SOURCE: whether Settings may change where it listens (.env.local), or the environment decides.
-  const dashboardArgv = (host: string) => [node, "--max-http-header-size=65536", NEXT_CLI, "start", "-p", String(PORT), "-H", host];
-  const dashboardEnv = (host: string): NodeJS.ProcessEnv => ({ ...childEnv, NODE_ENV: "production", PERRY_HOST: host, PERRY_HOST_SOURCE: process.env.PERRY_HOST?.trim() ? "environment" : "file", PERRY_PORT: String(PORT), PERRY_BUN: process.execPath, PERRY_SUPERVISOR: String(process.pid) });
+  // Prebuilt, the standalone server.js listens on PORT and HOSTNAME, and loads no .env file: the settings are
+  // handed to it, read afresh at each start, with the environment's own values first as Next would have them.
+  const dashboardArgv = (host: string) => PREBUILT ? [node, "--max-http-header-size=65536", join(REPO, "server.js")]
+    : [node, "--max-http-header-size=65536", NEXT_CLI, "start", "-p", String(PORT), "-H", host];
+  const dashboardEnv = (host: string): NodeJS.ProcessEnv => ({
+    ...(PREBUILT ? readEnvFile() : {}),
+    ...childEnv, ...(PREBUILT ? { PORT: String(PORT), HOSTNAME: host } : {}), NODE_ENV: "production", PERRY_HOST: host, PERRY_HOST_SOURCE: process.env.PERRY_HOST?.trim() ? "environment" : "file", PERRY_PORT: String(PORT), PERRY_BUN: process.execPath, PERRY_SUPERVISOR: String(process.pid),
+  });
   const dashboard: Managed = { name: "dashboard", argv: dashboardArgv(HOST), env: dashboardEnv(HOST), failures: 0, startedAt: 0 };
   // A request left from before this start is already done: this start reads .env.local afresh.
   rmSync(PATHS.restartRequest, { force: true });
   const children: Managed[] = [
-    { name: "runner", argv: [process.execPath, join(REPO, "runner", "index.ts")], env: childEnv, failures: 0, startedAt: 0 },
+    { name: "runner", argv: [process.execPath, perryFile("runner", "index", REPO)], env: childEnv, failures: 0, startedAt: 0 },
     dashboard,
   ];
   let stopping = false;
@@ -666,18 +695,21 @@ async function selfUpdate({ pause, resume, note }: { pause: () => Promise<unknow
 /** `quiet`: for the desktop app's setup, whose owner never opens a terminal. */
 function link({ quiet = false } = {}): boolean {
   mkdirSync(BIN_DIR, { recursive: true });
-  const script = join(REPO, "scripts", "perry.ts");
+  const script = perryFile("scripts", "perry", REPO);
+  // Bun is told the checkout to run in; Node, prebuilt, needs nothing more, and Electron's own Node is asked for.
+  const runs = PREBUILT ? `"${process.execPath}"` : `"${process.execPath}" --cwd "${REPO}"`;
+  const asNode = process.versions.electron ? { sh: "ELECTRON_RUN_AS_NODE=1; export ELECTRON_RUN_AS_NODE\n", cmd: "set ELECTRON_RUN_AS_NODE=1\r\n" } : { sh: "", cmd: "" };
   // A Node the installer put in ~/.perry/node (the owner's was missing or too old), and the tools the desktop app's
   // setup keeps in ~/.perry/runtime (Node, Bun, pnpm: pet/desktop/runtime.js), come first for Perry alone: the app is
   // started with a bare PATH, and whatever this runs (the service, its runner, an engine's install) inherits it.
   const own = [join(HOME, "node", "bin"), ...runtimeBins()].filter((dir) => existsSync(dir));
   const sh = `#!/bin/sh\n# Perry's command. Written by \`perry setup\`; runs ${REPO}.\n` +
-    (own.length ? `PATH="${own.join(":")}:$PATH"; export PATH\n` : "") +
-    `exec "${process.execPath}" --cwd "${REPO}" "${script}" "$@"\n`;
+    (own.length ? `PATH="${own.join(":")}:$PATH"; export PATH\n` : "") + asNode.sh +
+    `exec ${runs} "${script}" "$@"\n`;
   writeFileSync(join(BIN_DIR, "perry"), sh, { mode: 0o755 });
   if (process.platform === "win32") {
     const path = own.length ? `set "PATH=${own.join(";")};%PATH%"\r\n` : "";
-    const cmd = `@echo off\r\nrem Perry's command. Written by perry setup; runs ${REPO}.\r\n${path}"${process.execPath}" --cwd "${REPO}" "${script}" %*\r\n`;
+    const cmd = `@echo off\r\nrem Perry's command. Written by perry setup; runs ${REPO}.\r\n${path}${asNode.cmd}${runs} "${script}" %*\r\n`;
     writeFileSync(join(BIN_DIR, "perry.cmd"), cmd);
   }
   if (process.env.PERRY_NO_PATH === "1") return true;
@@ -835,17 +867,19 @@ async function uninstall(args: string[]): Promise<boolean> {
   unlink();
   if (choice === "1") {
     say(dim(`  Removed the perry command from ${BIN_DIR}. Perry itself is kept at ${REPO}, and its data in ${HOME}.`));
-    say(dim(`  To start it again: bun --cwd "${REPO}" scripts/perry.ts start\n`));
+    say(dim(`  To start it again: ${PREBUILT ? `"${process.execPath}" "${perryFile("scripts", "perry", REPO)}"` : `bun --cwd "${REPO}" scripts/perry.ts`} start\n`));
     return true;
   }
 
   // A checkout with work in it (someone developing Perry) is never deleted: only what git already has elsewhere goes.
   const unsaved = localWork();
   if (unsaved) say(yellow(`  Keeping ${REPO}: it has ${unsaved}. Delete it yourself if you do not need it.`));
+  // Prebuilt, Perry's files are the release in his home, removed with it, or the desktop app's, which the owner deletes.
+  const ownFolder = !PREBUILT || REPO.startsWith(`${HOME}${sep}`);
   // Nothing may be working inside what is about to go (Windows will not delete a folder that is a process's cwd).
   process.chdir(homedir());
   unlinkPath();
-  const removed = [unsaved ? true : removeFolder(REPO, "Perry itself"), removeFolder(HOME, "its data on this computer")].every(Boolean);
+  const removed = [unsaved || !ownFolder ? true : removeFolder(REPO, "Perry itself"), removeFolder(HOME, "its data on this computer")].every(Boolean);
   say(!removed ? `\n  ${yellow("Perry is mostly removed; see above for what is left.")}`
     : unsaved ? `\n  ${green("Perry is removed from this computer,")} except its checkout at ${REPO}, kept for your work in it.`
       : `\n  ${green("Perry is removed from this computer.")}`);
@@ -860,7 +894,7 @@ async function uninstall(args: string[]): Promise<boolean> {
 async function open(): Promise<boolean> {
   const key = readEnvFile().DASHBOARD_KEY;
   if (!key) {
-    say(`\n${red("No dashboard key in .env.local.")} Run ${bold("perry setup")} first.\n`);
+    say(`\n${red(`No dashboard key in ${settingsFile()}.`)} Run ${bold("perry setup")} first.\n`);
     return false;
   }
   if (!(await dashboardUp()) && !(await start())) return false;
@@ -1021,7 +1055,7 @@ async function setup(args: string[]) {
   // The desktop app setting Perry up (pet/desktop/setup.js): it is the pet, and it opens the dashboard itself.
   const fromApp = args.includes("--from-app");
   step("settings");
-  const configured = exec(bunScript("setup.ts", ["--from-perry", ...args]));
+  const configured = exec(perryScript("setup", ["--from-perry", ...args]));
   if (configured.code !== 0) process.exit(configured.code);
 
   step("build");
@@ -1044,6 +1078,10 @@ async function setup(args: string[]) {
 
 async function update() {
   say(`\n${bold("Updating Perry")}`);
+  if (PREBUILT) {
+    say(yellow(`  This Perry is a release (${version() ?? "unknown"}): install the newest release over it.`));
+    process.exit(1);
+  }
   // Where it was, to tell afterwards whether the desktop pet's own files changed.
   const from = existsSync(join(REPO, ".git")) ? exec(tool("git", ["rev-parse", "HEAD"]), { quiet: true }).output?.trim() : undefined;
   if (existsSync(join(REPO, ".git"))) {
@@ -1110,7 +1148,7 @@ async function main() {
     case "start": return process.exit((await start({ pet: !rest.includes("--keep-pet") })) ? 0 : 1);
     case "stop": return stop({ pet: !rest.includes("--keep-pet") });
     case "status": return status();
-    case "logs": return process.exit(exec(bunScript("service.ts", ["logs", ...rest])).code);
+    case "logs": return process.exit(exec(perryScript("service", ["logs", ...rest])).code);
     case "open": return process.exit((await open()) ? 0 : 1);
     case "remote": return process.exit((await (await import("./remote")).remote(rest)) ? 0 : 1);
     case "update": return update();
@@ -1119,8 +1157,8 @@ async function main() {
       if (rest[0] !== "register") { say("Use perry worker register --name <worker> --result <file> [--chat <id>]"); process.exit(1); }
       return process.exit((await (await import("./notify")).notify(rest, readEnvFile())) ? 0 : 1);
     }
-    case "doctor": return process.exit(exec(bunScript("doctor.ts", rest)).code);
-    case "pair": return process.exit(exec(bunScript("pair.ts")).code);
+    case "doctor": return process.exit(exec(perryScript("doctor", rest)).code);
+    case "pair": return process.exit(exec(perryScript("pair")).code);
     case "pet": return process.exit((await (await import("./pet")).pet(rest)) ? 0 : 1);
     case "desktop": return process.exit((await (await import("../pet/desktop/cli")).desktop(rest)) ? 0 : 1);
     case "run": return runForeground(rest.includes("--background"));
@@ -1134,7 +1172,9 @@ async function main() {
   }
 }
 
-if (resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
+if (isEntry(import.meta.url, "perry")) {
+  // Where a checkout's launcher has Bun start (--cwd): Perry's own folder, whatever folder the command was typed in.
+  if (PREBUILT) process.chdir(REPO);
   main().catch((error) => {
     console.error(error);
     process.exit(1);
