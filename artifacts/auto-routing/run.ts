@@ -317,7 +317,8 @@ const log = () => fakeLog(fakeHome);
 
 async function inspectRunRoute(browser: Awaited<ReturnType<typeof p.openBrowser>>, runId: string) {
   const { evaluate, send } = browser;
-  const pane = `[data-pane="run:${runId}"]`;
+  // A chat turn opens as its chat's one item on the Board.
+  const pane = `[data-pane^="chat:"]`;
   const wait = (test: string, reason: string) => until(() => evaluate(`Boolean(${test})`), reason, 25);
   const photo = async (name: string) => {
     await evaluate(`(() => { const walk=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT); for(let node;(node=walk.nextNode());) node.nodeValue=node.nodeValue.split(${JSON.stringify(hostname())}).join('THIS-PC'); })()`);

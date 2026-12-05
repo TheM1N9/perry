@@ -2166,6 +2166,19 @@ export const deleteMonitor = mutation({
   },
 });
 
+/** Set a goal aside from the Board, or bring it back: Undo is the same call with `archived` false. */
+export const archiveGoal = mutation({
+  args: { key: vKey, id: v.id("goals"), archived: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    assertDashboardKey(args.key);
+    const goal = await ctx.db.get(args.id);
+    if (!goal) throw new ArgumentError("That goal is gone. Refresh the Board.");
+    await ctx.db.patch(goal._id, { archivedAt: args.archived ? Date.now() : undefined });
+    return null;
+  },
+});
+
 /** A goal made or changed on the Work page. */
 export const saveGoal = mutation({
   args: {
@@ -2247,7 +2260,8 @@ export const checkMonitorsNow = action({
  */
 const deliveryRevision = (...content: unknown[]) => createHash("sha256").update(JSON.stringify(content)).digest("hex");
 
-export type InboxItem = { revision?: string } & (
+/** `system`: about Perry's own upkeep (its schedules, its own ideas, the server's scheduler), not the owner's work: shown under health, never counted as news for them. */
+export type InboxItem = { revision?: string; system?: true } & (
   | { kind: "delivery"; id: Id<"sent"> | Id<"codexTurns"> | Id<"scheduledFailures"> | Id<"whatsappInbox"> | Id<"whatsappOutbox">; title: string; text: string; at: number; chatId?: Id<"conversations"> }
   | { kind: "question"; id: Id<"tasks">; title: string; text: string; at: number }
   | { kind: "task-failed"; id: Id<"tasks">; title: string; text: string; at: number }
@@ -2271,7 +2285,7 @@ export const getInbox = query({
       if (!turn.deliverySeenAt && turn.deliveryError) items.push({ kind: "delivery", id: turn._id, title: "WhatsApp reply needs attention", text: turn.deliveryError, at: turn.outgoingQueuedAt ?? turn.createdAt, revision: deliveryRevision(turn.deliveryError), chatId: turn.conversationId });
     }
     for (const row of await ctx.db.query("scheduledFailures").withIndex("by_created").order("desc").filter(q => q.eq(q.field("seenAt"), undefined)).take(100)) {
-      if (!row.seenAt) items.push({ kind: "delivery", id: row._id, title: `Scheduled work ${row.state}`, text: `${row.functionName} (${row.scheduleId}). Inspect the existing task and server log before retrying; an uncertain action may already have happened.`, at: row.createdAt, revision: deliveryRevision(row.state, row.functionName, row.scheduleId) });
+      if (!row.seenAt) items.push({ kind: "delivery", id: row._id, title: `Scheduled work ${row.state}`, text: `${row.functionName} (${row.scheduleId}). Inspect the existing task and server log before retrying; an uncertain action may already have happened.`, at: row.createdAt, revision: deliveryRevision(row.state, row.functionName, row.scheduleId), system: true });
     }
     for (const row of await ctx.db.query("whatsappInbox").withIndex("by_state", q => q.eq("state", "failed")).order("desc").filter(q => q.eq(q.field("seenAt"), undefined)).take(100)) {
       if (!row.seenAt) items.push({ kind: "delivery", id: row._id, title: "WhatsApp input could not be accepted", text: row.error ?? "Intake failed after five attempts. Resend this message after checking the connection.", at: row.createdAt, revision: deliveryRevision(row.state, row.error) });
@@ -2283,12 +2297,12 @@ export const getInbox = query({
       if (task.question && (task.decision?.snoozedUntil ?? 0) <= Date.now()) items.push({ kind: "question", id: task._id, title: task.title, text: task.question, at: task.updatedAt });
     }
     for (const task of await ctx.db.query("tasks").withIndex("by_status", (q) => q.eq("status", "failed")).collect()) {
-      if ((task.seenAt ?? 0) < task.updatedAt) items.push({ kind: "task-failed", id: task._id, title: task.title, text: task.error ?? "It stopped without saying why.", at: task.updatedAt });
+      if ((task.seenAt ?? 0) < task.updatedAt) items.push({ kind: "task-failed", id: task._id, title: task.title, text: task.error ?? "It stopped without saying why.", at: task.updatedAt, ...(task.initiative && !task.goalId ? { system: true as const } : {}) });
     }
     for (const job of await ctx.db.query("jobs").collect()) {
       const ranAt = job.lastRunAt ?? 0;
       if (job.lastError && (job.seenAt ?? 0) < ranAt) {
-        items.push({ kind: "job-error", id: job._id, title: job.name, text: job.lastError, at: ranAt, chatId: job.conversationId });
+        items.push({ kind: "job-error", id: job._id, title: job.name, text: job.lastError, at: ranAt, chatId: job.conversationId, ...(job.builtin ? { system: true as const } : {}) });
         continue;
       }
       const chat = job.conversationId ? await ctx.db.get(job.conversationId) : null;

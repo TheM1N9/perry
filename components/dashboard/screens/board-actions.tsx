@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { CheckIcon, MoreHorizontalIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, RefreshCwIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ArchiveIcon, CheckIcon, MoreHorizontalIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, RefreshCwIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { useAction, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
@@ -28,6 +29,8 @@ import { ActionButton, attempt } from "../common";
 import { ApprovalCard } from "../approval-card";
 import { NativeQuestions } from "../chat/questions";
 import { GoalDialog, ScheduleDialog, TaskDialog, TaskDependenciesDialog, WatchDialog, type Editing } from "./work-forms";
+import { NeedQuestion } from "./board-needs";
+import { ASK_AGAIN, askOf, isYesNo } from "@/convex/lib/plain";
 
 /*
  * Everything the Work page and Needs you could do, from the Board: making a task, schedule, goal or watch from its
@@ -46,12 +49,14 @@ const NOTICE_THREAD: Partial<Record<InboxItem["kind"], string>> = { "task-failed
 /** The thread a notice is about, if the Board has one for it. */
 export const noticeThread = (item: InboxItem) => NOTICE_THREAD[item.kind] ? `${NOTICE_THREAD[item.kind]}:${item.id}` : undefined;
 
-export function MarkUpdateRead({ notice, className }: { notice: Notice; className?: string }) {
+/** Mark an update read; a grouped one (the same news several times) is marked read all at once. */
+export function MarkUpdateRead({ notice, notices, className }: { notice?: Notice; notices?: Notice[]; className?: string }) {
   const { dashboardKey } = useSession();
   const dismiss = useMutation(api.dashboard.dismissInbox);
-  return <ActionButton variant="outline" size="sm" className={className} aria-label={`Mark read: ${notice.title}`}
-    action={() => dismiss({ key: dashboardKey, items: [{ kind: notice.kind, id: notice.id, at: notice.at, revision: notice.revision }] })}
-    success="Marked read. History is kept.">Mark read</ActionButton>;
+  const items = notices ?? (notice ? [notice] : []);
+  return <ActionButton variant="outline" size="sm" className={className} aria-label={`Mark read: ${items[0]?.title ?? "update"}`}
+    action={() => dismiss({ key: dashboardKey, items: items.map(item => ({ kind: item.kind, id: item.id, at: item.at, revision: item.revision })) })}
+    success={items.length > 1 ? `Marked ${items.length} read. History is kept.` : "Marked read. History is kept."}>Mark read</ActionButton>;
 }
 
 /** A question first, then a destructive action, as Work asked it. */
@@ -76,7 +81,7 @@ function useConfirm() {
 
 // --- A channel's header: make one, and the channel's settings ----------------------------------------------------
 
-const NEW: Record<string, string> = { tasks: "new task", jobs: "new schedule", goals: "new goal", watches: "new watch" };
+const NEW: Record<string, string> = { tasks: "New task", jobs: "New schedule", goals: "New goal", watches: "New watch" };
 
 /** The header's actions for the open channel or tab. `compact`: the icon alone, for a narrow header. */
 export function ChannelActions({ channel, updates, notices, compact, onCreated }: { channel?: string; updates: boolean; notices: Notice[]; compact: boolean; onCreated?: (id: Id<"tasks">) => void }) {
@@ -174,8 +179,11 @@ export function ThreadActions({ thread, task, question, approval, notice, shown 
   const keepOn = useMutation(api.jobs.keepOn);
   const toggleMonitor = useMutation(api.dashboard.toggleMonitor);
   const deleteMonitor = useMutation(api.dashboard.deleteMonitor);
+  const archiveGoal = useMutation(api.dashboard.archiveGoal);
   const dismiss = useMutation(api.dashboard.dismissInbox);
 
+  // A task's question as the owner reads it; a chat's own questions are answered by NativeQuestions below.
+  const need = thread.need && question === thread.question ? thread.need : question ? askOf(question) : undefined;
   const goal = thread.kind === "goal" ? work?.goals.find((item) => item._id === id) : undefined;
   const monitor = thread.kind === "watch" ? work?.monitors.find((item) => item._id === id) : undefined;
   const job = isJob ? jobs?.jobs.find((item) => item.id === id) : undefined;
@@ -218,6 +226,11 @@ export function ThreadActions({ thread, task, question, approval, notice, shown 
     });
   } else if (thread.kind === "goal" && goal) {
     primary = { label: "change", run: async () => setEditing(true) };
+    // Set aside rather than deleted: Undo brings it straight back.
+    more.push({ label: "archive", run: async () => {
+      await archiveGoal({ key: dashboardKey, id: goal._id, archived: true });
+      toast.success(`Archived “${goal.title}”.`, { action: { label: "Undo", onClick: () => void attempt(() => archiveGoal({ key: dashboardKey, id: goal._id, archived: false }), { success: "Goal is back." }) } });
+    } });
   } else {
     primary = chat;
   }
@@ -233,10 +246,7 @@ export function ThreadActions({ thread, task, question, approval, notice, shown 
   return (
     <>
       <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
-        {question && <Row label="question">{task?.decision && question.startsWith("The approval expired without an answer:") ? <div className="space-y-2 text-sm">
-          <p>The previous approval expired. Choose whether to recheck this request, wait until tomorrow, or drop the follow-up.</p>
-          <details><summary className="min-h-11 cursor-pointer py-3 underline underline-offset-4">Original request</summary><p className="whitespace-pre-wrap">{question}</p></details>
-        </div> : <span className="whitespace-pre-wrap text-sm">{question}</span>}</Row>}
+        {question && <Row label="question">{need ? <NeedQuestion need={need} /> : <span className="whitespace-pre-wrap text-sm">{question}</span>}</Row>}
         {fields}
         {kindFields}
       </dl>
@@ -244,7 +254,7 @@ export function ThreadActions({ thread, task, question, approval, notice, shown 
       {approval && (pending
         ? <div className="rounded-lg border border-warning/35 py-1 text-sm [&_pre]:px-2.5 [&_pre]:py-2 [&_pre]:text-[13px] [&_pre]:[overflow-wrap:normal]" data-approval-card><ApprovalCard approval={pending} now={now} showChat={false} bare /></div>
         : selectedApproval === undefined ? <p role="status" className="text-xs text-muted-foreground">Loading approval…</p> : <p className="text-xs text-muted-foreground">That approval was answered or has expired.</p>)}
-      {question && task?.status === "blocked" && <Answer key={task.decision?.version ?? task._id} task={task} />}
+      {question && task?.status === "blocked" && <Answer key={task.decision?.version ?? task._id} task={task} yesNo={Boolean(need && isYesNo(need.question))} />}
       {task?.completion && task.status === "blocked" && <CompletionActions key={task.completion.version} task={task} />}
       {notice && <MarkUpdateRead notice={notice} className="w-fit" />}
       {extra}
@@ -276,7 +286,7 @@ export function ThreadActions({ thread, task, question, approval, notice, shown 
 }
 
 const MENU_ICON: Record<string, ReactNode> = {
-  change: <PencilIcon />, "edit prerequisites": <PencilIcon />, pause: <PauseIcon />, resume: <PlayIcon />, delete: <Trash2Icon />, "cancel task": <XIcon />, "dismiss update": <CheckIcon />,
+  change: <PencilIcon />, archive: <ArchiveIcon />, "edit prerequisites": <PencilIcon />, pause: <PauseIcon />, resume: <PlayIcon />, delete: <Trash2Icon />, "cancel task": <XIcon />, "dismiss update": <CheckIcon />,
 };
 
 function MenuAct({ action }: { action: Action }) {
@@ -299,35 +309,44 @@ function Act({ action, primary = false }: { action: Action; primary?: boolean })
   return <ActionButton size="sm" variant={variant} data-action action={action.run!} {...(action.success ? { success: action.success } : {})}>{action.label}</ActionButton>;
 }
 
-/** A saved result is reviewable without replaying the work that produced it. */
+/** A result ready for review: accept it, or say what to change and Perry carries on from it. */
 function CompletionActions({ task }: { task: Doc<"tasks"> }) {
   const { dashboardKey } = useSession();
   const resolve = useMutation(api.tasks.resolveCompletionFromDashboard);
+  const [changes, setChanges] = useState("");
   const [sending, setSending] = useState(false);
   const pending = useRef(false);
   const version = task.completion!.version;
-  const perform = async (action: "complete" | "continue") => {
+  const perform = async (action: "complete" | "continue", text?: string) => {
     if (pending.current) throw new Error("Please wait for the current action to finish.");
     pending.current = true;
     setSending(true);
-    try { return await resolve({ key: dashboardKey, id: task._id, version, action }); }
+    try { return await resolve({ key: dashboardKey, id: task._id, version, action, ...(text ? { changes: text } : {}) }); }
     finally { pending.current = false; setSending(false); }
   };
   return <div className="space-y-2" data-completion-actions>
-    <p className="text-xs text-muted-foreground">The result is saved. Perry stopped here because the checklist was not fully updated. Nothing is running, and the work will not repeat automatically.</p>
+    <p className="text-xs text-muted-foreground">Perry saved this result and stopped for your review. Nothing is running.</p>
     <div className="flex flex-wrap gap-2">
-      <ActionButton variant="outline" disabled={sending} action={() => perform("complete")}
-        confirm={{ title: "Mark this task complete?", body: "Confirm the saved result fulfills this task. Its recorded checklist is kept, and any dependent tasks may start.", label: "Mark complete" }}
-        success="Task marked complete. Its recorded checklist is kept.">Mark complete</ActionButton>
-      <ActionButton variant="outline" disabled={sending} action={() => perform("continue")}
-        confirm={{ title: "Continue the remaining work?", body: "Perry will continue this same task from its saved result. Existing approval rules still apply.", label: "Continue work" }}
-        success="Continuing the same task from its saved result.">Continue work</ActionButton>
+      <ActionButton disabled={sending} action={() => perform("complete")} success="Accepted. The task is done." data-accept>Accept</ActionButton>
     </div>
+    <form data-ask-changes onSubmit={(event) => {
+      event.preventDefault();
+      const text = changes.trim();
+      if (!text || pending.current) return;
+      void attempt(() => perform("continue", text), { success: "Sent. Perry carries on from the saved result." }).then((ok) => { if (ok) setChanges(""); });
+    }}>
+      <InputGroup className="h-9">
+        <InputGroupInput aria-label={`Changes for ${task.title}`} placeholder="Ask for changes…" maxLength={3500} value={changes} readOnly={sending} onChange={(event) => setChanges(event.target.value)} className="text-sm" />
+        <InputGroupAddon align="inline-end">
+          <InputGroupButton type="submit" size="xs" className="text-primary hover:text-primary" disabled={!changes.trim() || sending} aria-busy={sending || undefined}>Send</InputGroupButton>
+        </InputGroupAddon>
+      </InputGroup>
+    </form>
   </div>;
 }
 
 /** Answer the task's current question in place. */
-function Answer({ task }: { task: Doc<"tasks"> }) {
+function Answer({ task, yesNo = false }: { task: Doc<"tasks">; yesNo?: boolean }) {
   const { dashboardKey } = useSession();
   const answerTask = useMutation(api.tasks.answerFromDashboard);
   const snooze = useMutation(api.taskDecisions.snoozeFromDashboard);
@@ -343,12 +362,17 @@ function Answer({ task }: { task: Doc<"tasks"> }) {
     try { return await action(); }
     finally { pending.current = false; setSending(false); }
   };
+  // The expired approval is the question only until it is answered; a later question is an ordinary one.
+  const expired = Boolean(task.expiredApprovalId && !task.approvalRecheck);
   return (
     <div className="space-y-3" data-decision-actions>
+      {yesNo && !expired && <div className="flex flex-wrap gap-2">
+        <ActionButton disabled={sending} action={() => perform(() => answerTask({ key: dashboardKey, id: task._id, answer: "Yes.", decisionVersion: version }))} success="Answered yes. It carries on." data-answer-yes>Yes</ActionButton>
+        <ActionButton variant="outline" disabled={sending} action={() => perform(() => answerTask({ key: dashboardKey, id: task._id, answer: "No.", decisionVersion: version }))} success="Answered no." data-answer-no>No</ActionButton>
+      </div>}
       {version && <div className="flex flex-wrap gap-2">
-        <ActionButton disabled={sending} action={() => perform(() => answerTask({ key: dashboardKey, id: task._id, decisionVersion: version,
-          answer: "Recheck the current facts and whether this is still needed. Obtain a fresh execution approval before acting." }))}
-          success="Perry will recheck. A fresh approval is required before acting.">Recheck</ActionButton>
+        {expired && <ActionButton disabled={sending} action={() => perform(() => answerTask({ key: dashboardKey, id: task._id, decisionVersion: version, answer: ASK_AGAIN }))}
+          success="Perry will ask again before doing anything." data-answer-again>Ask again</ActionButton>}
         <ActionButton variant="outline" disabled={sending} action={() => perform(() => snooze({ key: dashboardKey, id: task._id, version, until: Date.now() + 86_400_000 }))}
           success="Reminded tomorrow. The question stays saved.">Remind me tomorrow</ActionButton>
         <ActionButton variant="outline" disabled={sending} action={() => perform(() => drop({ key: dashboardKey, id: task._id, version }))}
@@ -362,7 +386,7 @@ function Answer({ task }: { task: Doc<"tasks"> }) {
         .then((ok) => { if (ok) setAnswer(current => current.trim() === text ? "" : current); });
     }}>
       <InputGroup className="h-9">
-        <InputGroupInput aria-label={`Answer for ${task.title}`} placeholder="Or write a different answer" value={answer} readOnly={sending} onChange={(event) => setAnswer(event.target.value)} className="text-sm" />
+        <InputGroupInput aria-label={`Answer for ${task.title}`} placeholder={yesNo ? "Or reply in your own words" : "Reply…"} value={answer} readOnly={sending} onChange={(event) => setAnswer(event.target.value)} className="text-sm" />
         <InputGroupAddon align="inline-end">
           <InputGroupButton type="submit" size="xs" className="text-primary hover:text-primary" disabled={!answer.trim() || sending} aria-busy={sending || undefined}>answer</InputGroupButton>
         </InputGroupAddon>

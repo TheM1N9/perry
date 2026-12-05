@@ -251,7 +251,8 @@ async function prepareTurn(ctx: ActionCtx, conversation: Doc<"conversations">, q
   const told = fresh ? undefined : conversation.projectDigest;
   const aboutProject = projectDigest === told ? "" : project ?? LEFT_PROJECT;
   // A goal is slow, so "I ran my first 10k" often comes in a chat that never mentioned it: the active ones come with every turn.
-  const active = (await ctx.runQuery(internal.work.listGoals, {})).filter((goal) => goal.status === "active").slice(0, 10);
+  // An archived goal is set aside by the owner: not offered to the agent until it is brought back.
+  const active = (await ctx.runQuery(internal.work.listGoals, {})).filter((goal) => goal.status === "active" && !goal.archivedAt).slice(0, 10);
   const goals = active.length
     ? `The owner's active goals; when they reach a milestone, tick it off with update_goal:\n${active.map((goal) => `- ${goal.title} (id ${goal._id}): ${goal.milestones.map((step) => `[${step.done ? "x" : " "}] ${step.title}`).join(", ")}`).join("\n")}`
     : "";
