@@ -38,7 +38,7 @@ export function payloadOf(data: unknown): Payload | null {
   return payload;
 }
 
-/** The screen for a notification. `/chat/<id>` is the chats tab's own route. */
+/** The screen for a notification. `/chat/<id>` opens the chat full screen, over the tabs ((paired)/chat/[id].tsx). */
 export function hrefFor({ kind, chatId, approvalId, questionId, todoId, meetingId }: Payload): Href {
   switch (kind) {
     case "approval":
