@@ -12,6 +12,10 @@ import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "./app-sidebar";
 import { ChatsAnnouncer } from "./chat-announcer";
 import { CommandPalette, PaletteContext } from "./command-palette";
+import { OfflineNotice } from "./offline-notice";
+import { noteVisit } from "./recent";
+import { releaseAll } from "./warm";
+import { navigationKey } from "./shortcuts-nav";
 import { Gate } from "./gate";
 import { PageErrorBoundary } from "./page-error";
 import { trackDashboardEvent } from "@/lib/analytics";
@@ -86,6 +90,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
 
   const lock = useCallback(() => {
     client.clearChatCache();
+    releaseAll();
     trackDashboardEvent("Dashboard locked");
     // A device signed out here is told how to come back, never offered the owner's unlock form (E78).
     setState((now) => ({ unlocked: false, ...(now?.device ? { ended: "signed-out" as const } : {}) }));
@@ -163,7 +168,8 @@ function Unlocked({ children }: { children: ReactNode }) {
     return () => { for (const name of events) window.removeEventListener(name, moved); };
   }, [dashboardKey, active]);
 
-  // Search and New chat, on the keys chosen in Settings (⌘K and ⌘⇧O unless changed; ⌘N belongs to the browser).
+  // Search and New chat, on the keys chosen in Settings (⌘K and ⌘⇧O unless changed; ⌘N belongs to the browser);
+  // Alt+↑/↓ for the chat above or below, ⌘Z for the last delete (shortcuts-nav.ts).
   const { shortcuts, mac } = useShortcuts();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -173,6 +179,8 @@ function Unlocked({ children }: { children: ReactNode }) {
       } else if (matches(event, shortcuts.newChat, mac)) {
         event.preventDefault();
         router.push("/chat");
+      } else if (navigationKey(event, router)) {
+        event.preventDefault();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -200,7 +208,8 @@ function Unlocked({ children }: { children: ReactNode }) {
   }, [request, requestPath, dashboardKey, claimOpen, router]);
 
   const palette = useMemo(() => ({ open: () => setPaletteOpen(true) }), []);
-  const chats = useQuery(api.dashboard.listChats, { key: dashboardKey });
+  // Where the owner goes, for the palette's Recent group (recent.ts).
+  useEffect(() => { noteVisit(pathname); }, [pathname]);
 
   // The welcome page is full screen, before anything else.
   if (pathname === "/welcome") return children;
@@ -214,10 +223,11 @@ function Unlocked({ children }: { children: ReactNode }) {
         </a>
         <AppSidebar />
         <SidebarInset className="min-w-0">
+          <OfflineNotice banner={!pathname.startsWith("/chat")} />
           <PageErrorBoundary onLock={lock}>{children}</PageErrorBoundary>
         </SidebarInset>
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
-        <ChatsAnnouncer chats={chats} openId={pathname.match(/^\/chat\/([^/]+)/)?.[1] ?? null} quiet={pathname.startsWith("/board")} />
+        <ChatsAnnouncer openId={pathname.match(/^\/chat\/([^/]+)/)?.[1] ?? null} quiet={pathname.startsWith("/board")} />
       </SidebarProvider>
     </PaletteContext.Provider>
   );

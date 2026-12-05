@@ -378,7 +378,7 @@ export function VideoPlayer({ src, name, download, className }: { src: string; n
           <PlayIcon className="translate-x-px fill-current" />
         </button>
       )}
-      <div data-controls className={cn("absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/35 to-transparent px-2 pt-8 pb-1.5 transition-opacity duration-300",
+      <div data-controls className={cn("absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/35 to-transparent px-2 pt-8 pb-1.5 transition-opacity duration-slow",
         shown ? "opacity-100" : "pointer-events-none opacity-0", !started && media.paused && "from-black/50")}>
         <div className="relative px-1">
           {hoverAt && media.duration > 0 && (
