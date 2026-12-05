@@ -8,6 +8,8 @@
 const NEEDS_YOU = "tab=needs+you";
 /** As long as a notification's body is kept: past it, the end of what was asked is cut. */
 const BODY = 160;
+/** Chats remembered after slipping off the page read (live.js), for their replies. */
+const OFF_PAGE_KEPT = 200;
 /**
  * The approvals whose title is the whole request (the words of a message and who it is to, who wrote and what),
  * with what approving them lets happen, in a line under it. Only these can be approved from the notification, and
@@ -89,6 +91,8 @@ export function alertTracker() {
       id: `question:${question.id}`, title: "Perry has a question", body: clip(question.text || question.chat), route: routes.chat(question.chatId), group: "questions",
     }));
     if (snapshot.chats) {
+      // The newest page of chats (live.js), not all of them: one that slips off it keeps what was known of it, so
+      // coming back with a reply is still news, and its notification stays up.
       const chats = new Map();
       for (const chat of snapshot.chats) {
         const before = known.chats?.get(chat.id);
@@ -98,8 +102,17 @@ export function alertTracker() {
         else if (before && ((before.unseen && !chat.unseen) || (chat.status === "running" && before.status !== "running"))) gone.push(id);
         chats.set(chat.id, { status: chat.status, lastMessageAt: chat.lastMessageAt, unseen: chat.unseen });
       }
-      // A chat deleted since: there is nothing left for its notification to open.
-      for (const id of known.chats?.keys() ?? []) if (!chats.has(id)) gone.push(`reply:${id}`);
+      // Off the page: deleted (or settled) when it was newer than the oldest still on it, else only pushed down.
+      const oldest = Math.min(...snapshot.chats.filter((chat) => !chat.pinned).map((chat) => chat.lastMessageAt ?? 0));
+      const off = [];
+      for (const [id, before] of known.chats ?? []) {
+        if (chats.has(id)) continue;
+        if ((before.lastMessageAt ?? 0) > oldest) gone.push(`reply:${id}`);
+        else off.push([id, before]);
+      }
+      // A bounded memory of those, newest kept.
+      off.sort((a, b) => (b[1].lastMessageAt ?? 0) - (a[1].lastMessageAt ?? 0));
+      for (const [id, before] of off.slice(0, OFF_PAGE_KEPT)) chats.set(id, before);
       known.chats = chats;
     }
     return { fresh, gone };

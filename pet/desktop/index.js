@@ -268,8 +268,10 @@ export function createDesktop(host) {
    * it where there is one. Otherwise (or on the app's own screen) it is loaded.
    */
   async function go(route) {
-    const window = open();
-    if (!window) return;
+    // No window yet: it opens on that page, with one look for Perry (the tray hover's, when there was one).
+    const existing = win?.window();
+    const window = open(existing ? undefined : route);
+    if (!window || !existing) return;
     if (onDashboard() && signedIn) {
       const followed = await window.webContents.executeJavaScript(`(() => {
         const link = [...document.querySelectorAll("a[href]")].find((a) => a.getAttribute("href") === ${JSON.stringify(route)});

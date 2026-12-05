@@ -42,6 +42,9 @@ export function coverWhileLoading(window, file, background) {
     }, () => { if (!off) timer = setTimeout(look, LOOK_MS); });
   };
   const onLoad = () => { clearTimeout(timer); look(); };
+  // A page that did not load shows the app's own screen (window.js): nothing to wait for. Not a navigation given
+  // up for a newer one (-3, as a second load does), nor a frame inside the page.
+  const onFail = (_event, code, _description, _url, mainFrame) => { if (code !== -3 && mainFrame) remove(); };
   const longest = setTimeout(() => remove(), LONGEST_MS);
 
   function remove() {
@@ -53,7 +56,7 @@ export function coverWhileLoading(window, file, background) {
       window.off("resize", fit);
       window.off("closed", remove);
       page.off("dom-ready", onLoad);
-      page.off("did-fail-load", remove);
+      page.off("did-fail-load", onFail);
       window.contentView.removeChildView(view);
     }
     if (!view.webContents.isDestroyed()) view.webContents.close();
@@ -62,7 +65,6 @@ export function coverWhileLoading(window, file, background) {
   window.on("resize", fit);
   window.once("closed", remove);
   page.on("dom-ready", onLoad);
-  // A page that did not load shows its own screen (did-fail-load in index.js): nothing to wait for.
-  page.once("did-fail-load", remove);
+  page.on("did-fail-load", onFail);
   return remove;
 }

@@ -136,7 +136,8 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
         try {
           chatQuestions = (await ask("questions:pendingForOwner")).value ?? [];
         } catch (error) {
-          if (!error?.status || error.status === 401 || error.status === 429 || error.status >= 500) throw error;
+          // A Perry from before it: 404, or 500 from builds that answered an unknown function so (server/api.ts).
+          if (!error?.status || error.status === 401 || error.status === 429 || error.status > 500) throw error;
           chatQuestions = [];
           for (const chat of (value("chats") ?? []).filter((chat) => chat.status === "running" || chat.status === "needs-approval")) {
             const { value: rows } = await ask("questions:pending", { conversationId: chat.id });

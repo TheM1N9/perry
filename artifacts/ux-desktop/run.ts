@@ -146,7 +146,7 @@ const watchFirstWindow = async () => {
   const ready = await next();
   if (ready !== "ready") { child.kill(); throw new Error(`first-window.py did not start: ${ready}`); }
   const shownAt = next().then((line) => Number(line) || 0).finally(() => child.kill());
-  return { shownAt };
+  return { shownAt, stop: () => child.kill() };
 };
 
 type Approval = { id: string; kind?: string; chat?: { id: string; title: string } };
@@ -213,7 +213,8 @@ try {
     for (const version of ["before", "after"] as const) {
       const observer = await watchFirstWindow();
       const spawned = Date.now();
-      const app_ = await launch(version);
+      // A launch that throws leaves no window to wait for: the observer goes with it.
+      const app_ = await launch(version).catch((error) => { observer.stop(); throw error; });
       const shown = await observer.shownAt;
       if (!shown) throw new Error(`${version}: no window showed`);
       // What is on screen when the harness first sees the window (later than it showed; the time is the observer's).
@@ -227,6 +228,8 @@ try {
           if (w.contentView.children.length > 0) return "skeleton over the dashboard";
           return (await w.webContents.executeJavaScript(${JSON.stringify(PAINTED)}).catch(() => false)) ? "dashboard" : "blank";`).catch(() => "unknown");
       }
+      // Never seen visible by the harness: nothing to say it opened on the skeleton.
+      firstScreen ||= "unseen";
       const ready = await usable(app_);
       starts[version].push({ windowShownMs: shown - spawned, usableMs: ready - spawned, firstScreen });
       if (version === "after" && i === 0) {
@@ -245,7 +248,7 @@ try {
   const medians = (v: Version) => coldStart[v] as { medianWindowShownMs: number; medianUsableMs: number };
   const within = (after: number, before: number) => after <= before + Math.max(50, before / 10);
   check("coldStart:noSlower", within(medians("after").medianWindowShownMs, medians("before").medianWindowShownMs) && within(medians("after").medianUsableMs, medians("before").medianUsableMs), coldStart);
-  check("coldStart:opensOnSkeletonNotBlank", starts.after.every((r) => r.firstScreen !== "blank" && r.firstScreen !== "unknown"), starts.after.map((r) => r.firstScreen));
+  check("coldStart:opensOnSkeletonNotBlank", starts.after.every((r) => ["skeleton over the dashboard", "dashboard", "app screen"].includes(r.firstScreen)), starts.after.map((r) => r.firstScreen));
 
   // --- Idle: the window closed to the tray (how it spends days), then open ----------------------
   const idleResult: Record<string, unknown> = {};

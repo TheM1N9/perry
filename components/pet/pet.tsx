@@ -255,12 +255,13 @@ const BUSY_TICK_MS = 5_000;
 
 /**
  * The time, for his page: a new value at `wakeAt` (the next moment something he shows changes, set as he renders)
- * or after `idleMs` at the latest. The timer is set again after each render, and goes with him.
+ * or `idleMs` after the last one at the latest, however often he renders meanwhile (a reply streaming). The timer
+ * is set again after each render, and goes with him.
  */
 function useWakingNow(wakeAt: { current: number }, idleMs: { current: number }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const at = Math.min(wakeAt.current + 20, Date.now() + idleMs.current);
+    const at = Math.min(wakeAt.current + 20, now + idleMs.current);
     const timer = window.setTimeout(() => setNow(Date.now()), Math.max(50, at - Date.now()));
     return () => window.clearTimeout(timer);
   });
