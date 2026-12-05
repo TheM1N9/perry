@@ -13,15 +13,16 @@
 
 import { app, clipboard, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, shell, Tray } from "electron";
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { alertTracker, needsYouCount, routes } from "./alerts.js";
 import { watchPerry } from "./live.js";
 import { opensAtLogin, setOpenAtLogin } from "./login.js";
 import { dashboardPages } from "./pages.js";
 import { reports } from "./report.js";
+import { bundledPerry } from "./release.js";
 import { setupFlow } from "./setup.js";
-import { call, checkoutOf, desktopState, healthy, launcherFile, locate, moveTo, pair, perryCommand, resolveConnection, runPerry, serverVersion, startPerry, unencrypted, unpair } from "./server.js";
+import { call, desktopState, healthy, launcherFile, locate, moveTo, pair, perryCommand, resolveConnection, runPerry, serverVersion, settingsFile, startPerry, unencrypted, unpair } from "./server.js";
 import { watchPath } from "./watch.js";
 import { coverWhileLoading } from "./cover.js";
 import { frameOptions, mainWindow, SCREEN_FILE, windowBackground } from "./window.js";
@@ -45,7 +46,7 @@ const WARM_MS = 10_000;
 /** Cmd/Ctrl+1 to 6: the dashboard's places, as its sidebar lists them. */
 const PLACES = [["Chats", "/chat"], ["Board", "/board"], ["To-dos", "/todos"], ["Riff", "/live"], ["Meetings", "/meetings"], ["Library", "/library"]];
 /** What the tray's chores say while they run. */
-const CHORES = { stopping: "Stopping Perry…", restarting: "Restarting Perry…", updating: "Updating Perry…", checking: "Checking Perry…", logs: "Reading Perry's logs…" };
+const CHORES = { stopping: "Stopping Perry…", restarting: "Restarting Perry…", updating: "Updating Perry…", checking: "Checking Perry…", logs: "Reading Perry's logs…", linking: "Adding the perry command…" };
 
 /** GNOME shows no tray icons without an AppIndicator extension; everywhere else has somewhere to put one. */
 function trayAvailable() {
@@ -62,7 +63,10 @@ export function createDesktop(host) {
   const icon = join(petDir, "icon@2x.png");
   const fetch = (url, options) => net.fetch(url, options);
   const launcher = launcherFile(home);
-  /** The .env.local being watched: the checkout's, which an installed app learns from the launcher. Watched, not polled (watch.js). */
+  /**
+   * The settings being watched: a checkout's .env.local, which an installed app learns from the launcher, or a
+   * prebuilt Perry's settings.env (server.js, settingsFile). Watched, not polled (watch.js).
+   */
   let envPath = null;
   let envWatch = null;
   let launcherWatch = null;
@@ -88,6 +92,11 @@ export function createDesktop(host) {
   let signedIn = false;
   let loads = 0;
   let starting = null;
+  /**
+   * Perry, set up on this computer and not running, is started as the installed app opens: at the first look only, so
+   * a Perry the owner stopped stays stopped.
+   */
+  let startedOnOpen = false;
   /** A tray chore running on Perry's computer (CHORES): which, and how to end it. One at a time. */
   let chore = null;
   /** Which turn on of the app this is: dispose() moves it on, so work begun before then stops at its next step. */
@@ -155,11 +164,17 @@ export function createDesktop(host) {
       if (setup && (screenState?.view === "setup" || setup.state().running)) return showScreen("setup", { setup: setup.state() });
       return showScreen("pair", screenState?.view === "pair" ? { notice: screenState.notice, address: screenState.address } : {});
     }
+    // Setup's settings, once written, make this Perry's own: its checklist stays up until it is done.
+    if (setup?.state().running) return showScreen("setup", { setup: setup.state() });
     const fresh = warm && warm.connection === connection && Date.now() - warm.at < WARM_MS ? warm.found : null;
     warm = null;
     const found = await (fresh ?? locate(fetch, connection));
     if (ask !== loads || window.isDestroyed()) return;
     if (found.state === "ok" && found.base !== connection.base) return moved(found.base);
+    // Installed, the app is how Perry is used: one that isn't running is started, rather than asked about.
+    const firstLook = !startedOnOpen;
+    startedOnOpen = true;
+    if (firstLook && found.state === "down" && connection.mode === "local" && app.isPackaged && !starting && !chore && perryCommand({ repo, home })) return start();
     if (found.state !== "ok") return showScreen(found.state, found.reason ? { reason: found.reason } : {});
     // No title bar of its own when this Perry's dashboard makes room for the window's buttons (an older one does
     // not). Window-only, its menu is in the title bar, which keeps it.
@@ -487,7 +502,7 @@ export function createDesktop(host) {
 
   const changed = (next) => next.mode !== connection.mode || next.base !== connection.base || next.key !== connection.key;
   const watchEnv = () => {
-    const file = join(checkoutOf({ repo, home }), ".env.local");
+    const file = settingsFile({ repo, home });
     if (file === envPath) return;
     envWatch?.close();
     envPath = file;
@@ -531,7 +546,8 @@ export function createDesktop(host) {
 
   /** `inChore`: a tray chore (restart, update) starting Perry as its last step, holding the menu until it is done. */
   async function start({ inChore = false } = {}) {
-    if (starting || (chore && !inChore) || connection.mode !== "local") return;
+    // Not while setup runs, which starts Perry itself.
+    if (starting || (chore && !inChore) || connection.mode !== "local" || setup?.state().running) return;
     const abort = starting = new AbortController();
     refreshMenu();
     showScreen("starting");
@@ -580,8 +596,9 @@ export function createDesktop(host) {
     }
   }
 
-  /** `perry stop`, leaving this app (the pet's own process) running. */
+  /** `perry stop`, leaving this app (the pet's own process) running; opening the window then leaves him stopped. */
   const stopPerry = () => runChore("stopping", ["stop", "--keep-pet"], {}, (result) => {
+    startedOnOpen = true;
     // Now, rather than when the stream next notices.
     connect();
     if (win?.window()) showScreen("down", result.ok ? {} : { reason: "Perry didn't stop cleanly.", details: result.output });
@@ -646,6 +663,14 @@ export function createDesktop(host) {
     });
   }
 
+  /** `perry link`: the perry command in Perry's folder, on the owner's PATH, for a new terminal. */
+  const addCommand = () => runChore("linking", ["link"], {}, (result) => {
+    notify(result.ok
+      ? { id: "command", title: "The perry command is ready", body: "Open a new terminal to use it.", route: "/" }
+      : { id: "command", title: "The perry command wasn't added", body: result.output.split("\n").at(-1) || "Show logs says why.", route: "/" });
+    return result.ok;
+  });
+
   /** What `perry doctor` or `perry logs` says, in a window of its own. */
   async function report(kind) {
     const doctor = kind === "doctor";
@@ -671,9 +696,7 @@ export function createDesktop(host) {
   function loginCommand() {
     // An AppImage runs from a mount that goes when it quits, so the file itself is what opens at login. Only for
     // this app's own AppImage (APPDIR is its mount): one inherited from whatever started it is another program.
-    const { APPIMAGE, APPDIR } = process.env;
-    const program = APPIMAGE && APPDIR && process.execPath.startsWith(join(APPDIR, sep)) ? APPIMAGE : process.execPath;
-    return [program, ...(app.isPackaged ? [] : [petDir]), "--desktop", "--hidden"];
+    return [appProgram(), ...(app.isPackaged ? [] : [petDir]), "--desktop", "--hidden"];
   }
 
   /**
@@ -736,6 +759,8 @@ export function createDesktop(host) {
       { label: "Update Perry…", enabled: free, click: () => void update() },
       { label: "Check Perry for problems", enabled: free, click: () => void report("doctor") },
       { label: "Show logs", enabled: free, click: () => void report("logs") },
+      // Perry's command in a terminal, for whoever wants one: setup adds it; this puts it back if it went.
+      ...(existsSync(launcher) ? [] : [{ label: "Add the perry command to the terminal", enabled: free, click: () => void addCommand() }]),
     ] : [];
     // Most used first: open, what waits, a new chat; then talking, pausing and the pet; Perry's own chores; the rest.
     // A group with nothing in it (a paired computer has no Perry to run) leaves one line, not two.
@@ -853,12 +878,21 @@ export function createDesktop(host) {
     }
   }
 
+  /** This app's own program, for Perry to run on as Node: an AppImage's file, not its mount, which goes when it quits. */
+  function appProgram() {
+    const { APPIMAGE, APPDIR } = process.env;
+    return APPIMAGE && APPDIR && process.execPath.startsWith(join(APPDIR, sep)) ? APPIMAGE : process.execPath;
+  }
+
   /** Set Perry up on this computer, or go on where it stopped. Once he runs, the launcher it wrote is how he is found. */
   async function setUp() {
-    if (connection.mode !== "unpaired" || pairing) return;
+    // An unfinished setup goes on (Try again) even once its settings made this Perry the one connected to.
+    if ((connection.mode !== "unpaired" && !setup) || pairing) return;
     setup ??= setupFlow({
       fetch, home, commit: sourceCommit(), onError: reportError,
-      onChange: (next) => { if (enabled && connection.mode === "unpaired" && (screenState?.view === "setup" || next.running)) showScreen("setup", { setup: next }); },
+      // Installed, the Perry the app carries: nothing to download or build.
+      bundled: bundledPerry({ packaged: app.isPackaged }), execPath: appProgram(),
+      onChange: (next) => { if (enabled && (screenState?.view === "setup" || next.running)) showScreen("setup", { setup: next }); },
     });
     showScreen("setup", { setup: setup.state() });
     const ok = await setup.run();
@@ -867,6 +901,8 @@ export function createDesktop(host) {
     setup = null;
     wantedRoute = "/";
     readAgain();
+    // Found mid-way (its settings written), this Perry is already the one connected to: its dashboard, now.
+    if (connection.mode !== "unpaired") void load(wantedRoute);
     // Set up, but not found by the launcher (an unwritable home): said, rather than left on a finished checklist.
     if (connection.mode === "unpaired") showScreen("pair", { reason: "Perry was set up, but this app can't find him. Quit Perry and open it again." });
   }
@@ -958,6 +994,7 @@ export function createDesktop(host) {
     ++loads;
     starting?.abort();
     starting = null;
+    startedOnOpen = false;
     setup?.dispose();
     setup = null;
     chore?.abort.abort();

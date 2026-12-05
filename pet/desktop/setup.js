@@ -18,6 +18,12 @@
  * Each of the last four is its own line, named by the `[perry-step] <phase>` lines
  * `perry setup --from-app` prints as it goes, so a failure says which part failed.
  *
+ * An installed app carries Perry prebuilt (release.js), and its setup is shorter: nothing to download or build.
+ *
+ *   perry    the Perry it carries, copied into <home>/runtime/versions/<version> (or found there already), and
+ *            <home>/runtime/current pointed at it, the Perry running before stopped
+ *   settings, service, ready   as above, run by that release on its own Node or on this app's Electron run as Node
+ *
  * The engine Perry thinks with is chosen and installed afterwards, on the
  * dashboard's first page (Settings → Engines has the same Install and Sign in).
  *
@@ -27,13 +33,18 @@
  * Nothing is ever run with sudo or as administrator.
  */
 
-import { readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { release } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { copyRelease, currentDir, releaseProgram, useRelease } from "./release.js";
 import { appDir, ensureSource, ensureTool, manifest, MIN_DARWIN, runProgram, SetupError, toolPath, TOOLS, withTools } from "./runtime.js";
 
 /** pnpm install and the dashboard's build each get this long. */
 const LONG_MS = 45 * 60_000;
+/** How long a Perry that was asked to stop may take to be gone. */
+const STOP_WAIT_MS = 30_000;
+/** How many looks in a row his address must not answer before he counts as stopped: a busy server may miss one. */
+const QUIET_LOOKS = 3;
 /** How often the checklist is sent to the screen while a download runs. */
 const SAY_EVERY_MS = 250;
 
@@ -47,8 +58,18 @@ const STEPS = [
   { id: "ready", label: "Wait for Perry to answer" },
 ];
 
+/** Setting up the Perry an installed app carries: nothing to download, install or build. */
+const BUNDLED_STEPS = [
+  { id: "perry", label: "Unpack Perry" },
+  { id: "settings", label: "Save Perry's settings" },
+  { id: "service", label: "Start Perry at login" },
+  { id: "ready", label: "Wait for Perry to answer" },
+];
+
 /** The parts of `perry setup --from-app`, in the order it does them, and what to say when one fails. */
 const PHASES = ["settings", "build", "service", "ready"];
+/** Prebuilt, its build is nothing, and is shown as part of saving the settings. */
+const BUNDLED_PHASES = ["settings", "service", "ready"];
 const PHASE_FAILED = {
   settings: "Perry's settings couldn't be saved. Check there is free space on this computer, then try again.",
   build: "The dashboard didn't build. Building takes about 3 GB of memory: quit other apps, then try again.",
@@ -60,7 +81,6 @@ const FINISH_FAILED = "Perry is running, but the last part of setting him up did
 /** A Perry downloaded by an earlier version of this app prints no phase lines: its failure can't be pinned on one. */
 const UNMARKED_FAILED = "Perry didn't start.";
 const PHASE_LINE = /^\[perry-step\] (\w+)$/gm;
-const phaseIndex = (name) => name === "finish" ? PHASES.length : PHASES.indexOf(name);
 
 const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 /** The last line that says something: pnpm's progress bar ("+++++") and colour codes are left out. */
@@ -84,11 +104,25 @@ export function buildToolsCommand(osRelease) {
 const needsCompiler = (output) => /gyp ERR!|not found: make|make: not found|g\+\+: (command )?not found|c\+\+: (command )?not found|No (C\+\+ )?compiler|Could not find any Python/i.test(output);
 
 /**
- * `home` is Perry's folder; `commit` the source this app was built from. `onChange(state)` hears the checklist each
- * time it changes. `dispose()` stops whatever runs.
+ * A Mac app moved by macOS to a hidden copy (one downloaded and not yet moved), or run from its disk image, which is
+ * read-only (an app on another drive, under /Volumes too, is not): gone later.
  */
-export function setupFlow({ fetch, home, commit, env = process.env, platform = process.platform, kernelRelease = release(), onChange, onError }) {
-  const steps = STEPS.map((step) => ({ ...step, state: "todo", detail: "" }));
+export function temporaryMacApp(execPath) {
+  if (execPath.includes("/AppTranslocation/")) return true;
+  if (!execPath.startsWith("/Volumes/")) return false;
+  // Perry.app/Contents/MacOS/Perry: the folder holding the app.
+  try { accessSync(dirname(dirname(dirname(dirname(execPath)))), constants.W_OK); return false; } catch { return true; }
+}
+
+/**
+ * `home` is Perry's folder; `commit` the source this app was built from. `bundled` is the Perry an installed app
+ * carries (release.js), and `execPath` the app's own program. `onChange(state)` hears the checklist each time it
+ * changes. `dispose()` stops whatever runs.
+ */
+export function setupFlow({ fetch, home, commit, bundled = null, execPath = process.execPath, env = process.env, platform = process.platform, kernelRelease = release(), onChange, onError }) {
+  const steps = (bundled ? BUNDLED_STEPS : STEPS).map((step) => ({ ...step, state: "todo", detail: "" }));
+  const phases = bundled ? BUNDLED_PHASES : PHASES;
+  const phaseIndex = (name) => name === "finish" ? phases.length : phases.indexOf(bundled && name === "build" ? "settings" : name);
   /** { message, details } for the step that failed, or null. */
   let error = null;
   /** What waits on the owner (Linux build tools): { text, command }, or null. */
@@ -114,15 +148,107 @@ export function setupFlow({ fetch, home, commit, env = process.env, platform = p
     else say();
   };
 
-  /** Perry's own command, run by his Bun from his folder, with his tools first on PATH. */
+  /** Perry's own command: the release in use's, or run by his Bun from his folder with his tools first on PATH. */
   const perry = (args, signal, onOutput) => {
+    if (bundled) {
+      const release = currentDir(home);
+      const { program, env: programEnv } = releaseProgram(release, { platform, execPath });
+      const childEnv = { ...env, NO_COLOR: "1", CI: "1" };
+      delete childEnv.ELECTRON_RUN_AS_NODE;
+      return runProgram(program, [join(release, "scripts", "perry.mjs"), ...args], { cwd: home, env: { ...childEnv, ...programEnv }, signal, timeoutMs: LONG_MS, onOutput });
+    }
     const bun = toolPath(home, "bun", platform);
     const childEnv = { ...withTools(home, env, platform), NO_COLOR: "1", CI: "1" };
     delete childEnv.ELECTRON_RUN_AS_NODE;
     return runProgram(bun, ["--cwd", appDir(home), join(appDir(home), "scripts", "perry.ts"), ...args], { cwd: appDir(home), env: childEnv, signal, timeoutMs: LONG_MS, onOutput });
   };
 
+  /** This computer's Perry's address, from his settings (PERRY_PORT), as the service will use it. */
+  const localBase = () => {
+    let port = env.PERRY_PORT;
+    // KEY=value, spaces around either let be, as Perry reads it.
+    try { port ||= /^\s*PERRY_PORT\s*=\s*(\d+)\s*$/m.exec(readFileSync(join(home, "settings.env"), "utf8"))?.[1]; } catch { /* no settings yet */ }
+    return `http://127.0.0.1:${port || 7377}`;
+  };
+  /** Whether this computer's Perry answers at his address now. */
+  async function answers(signal) {
+    try {
+      const response = await fetch(`${localBase()}/api/backend/http/health`, { signal: AbortSignal.any([AbortSignal.timeout(3000), signal]), redirect: "error" });
+      const body = await response.json().catch(() => null);
+      return response.ok && body?.service === "perry";
+    } catch {
+      // Nothing answers, or not Perry.
+      return false;
+    }
+  }
+  /**
+   * What `release`'s `perry running` says of this home: { supervisor, service, detail }. A release whose answer can't
+   * be read counts as one saying Perry still runs.
+   */
+  async function told(release, signal) {
+    const { program, env: programEnv } = releaseProgram(release, { platform, execPath });
+    const childEnv = { ...env, NO_COLOR: "1", CI: "1" };
+    delete childEnv.ELECTRON_RUN_AS_NODE;
+    const ran = await runProgram(program, [join(release, "scripts", "perry.mjs"), "running"], { cwd: home, env: { ...childEnv, ...programEnv }, signal, timeoutMs: 20_000 });
+    try {
+      const said = JSON.parse(ran.output.trim().split("\n").at(-1));
+      if (typeof said?.supervisor === "boolean" && typeof said?.service === "boolean") return said;
+    } catch { /* not its answer */ }
+    return { supervisor: true, service: true, detail: `perry running: ${ran.output.slice(-500) || `exit ${ran.code}`}` };
+  }
+  /**
+   * Why the Perry asked to stop still counts as running after STOP_WAIT_MS, or null once he is gone: his supervisor
+   * (its lock in his folder) and his service (the service manager's word) gone, as `release` tells them, and his
+   * address not answering QUIET_LOOKS times in a row, looked at each second. A failed look at his address alone never
+   * counts as stopped.
+   */
+  async function stillRunning(release, signal) {
+    const until = Date.now() + STOP_WAIT_MS;
+    let quiet = 0;
+    while (!signal.aborted) {
+      const [said, up] = await Promise.all([told(release, signal), answers(signal)]);
+      quiet = up ? 0 : quiet + 1;
+      if (!said.supervisor && !said.service && quiet >= QUIET_LOOKS) return null;
+      // Past the deadline only while something still runs: one gone just then is looked at until it counts as stopped.
+      if (Date.now() >= until && (said.supervisor || said.service || up)) {
+        return [said.supervisor && "its supervisor is still running", said.service && `its service is still running (${said.detail})`, up && `it still answers at ${localBase()}`]
+          .filter(Boolean).join("; ");
+      }
+      await new Promise((done) => setTimeout(done, 1000));
+    }
+    return null;
+  }
+
   const work = {
+    /** Installed, the Perry the app carries, put where the perry command's releases go. */
+    async bundled(signal) {
+      // Perry starts at every login from where this app is: a disk image is ejected, and a hidden copy goes.
+      if (platform === "darwin" && temporaryMacApp(execPath)) {
+        throw new SetupError("Move Perry to your Applications folder first: drag it there in Finder, open it from Applications, then set up again.", { retry: false, details: execPath });
+      }
+      set("perry", { detail: "Unpacking…" });
+      const copied = await copyRelease({ bundle: bundled, home, signal });
+      if (!copied || signal.aborted) return;
+      // The Perry running before (an earlier release) stops, so the one set up now is the one that starts.
+      if (copied.previous && existsSync(join(copied.previous, "scripts", "perry.mjs"))) {
+        set("perry", { detail: "Stopping the Perry running before…" });
+        const { program, env: programEnv } = releaseProgram(copied.previous, { platform, execPath });
+        const childEnv = { ...env, NO_COLOR: "1", CI: "1" };
+        delete childEnv.ELECTRON_RUN_AS_NODE;
+        const stopped = await runProgram(program, [join(copied.previous, "scripts", "perry.mjs"), "stop", "--keep-pet"], { cwd: home, env: { ...childEnv, ...programEnv }, signal, timeoutMs: 60_000 });
+        if (signal.aborted) return;
+        // Whatever its stop said (it may not run at all), what counts is that Perry is gone: no supervisor, no service,
+        // nothing answering at his address. The new release tells, its `perry running` being one the old may not have;
+        // it never starts beside the old one.
+        const why = await stillRunning(copied.target, signal);
+        if (why) {
+          throw new SetupError("The Perry already running on this computer didn't stop. Quit it, or restart this computer, then try again.", { details: `${why}\n\n${stopped.output.slice(-3000)}`.trim() });
+        }
+        if (signal.aborted) return;
+      }
+      await useRelease({ home, target: copied.target, previous: copied.previous, platform });
+      set("perry", { detail: copied.fresh ? `Perry ${copied.version}` : `Perry ${copied.version}, already in Perry's folder` });
+    },
     async tools(signal) {
       // Before anything is downloaded: Bun, which runs Perry's scripts, doesn't start on an older Mac. Electron 44 needs
       // macOS 13 as well, so the app doesn't open there today; this holds if Bun's minimum ever rises past Electron's.
@@ -144,6 +270,7 @@ export function setupFlow({ fetch, home, commit, env = process.env, platform = p
       set("tools", { detail: "" });
     },
     async perry(signal) {
+      if (bundled) return work.bundled(signal);
       const { source } = manifest({ env, commit });
       const result = await ensureSource(fetch, home, {
         source, signal, platform,
@@ -185,23 +312,23 @@ export function setupFlow({ fetch, home, commit, env = process.env, platform = p
         const found = [...output.matchAll(PHASE_LINE)].map((match) => phaseIndex(match[1])).filter((index) => index >= 0);
         if (found.length) marked = true;
         const seen = Math.max(at, ...found);
-        for (; at < seen; at++) set(PHASES[at], { state: "done", detail: "" });
-        if (at < PHASES.length) set(PHASES[at], { state: "running", detail: lastLine(output).slice(0, 160) }, true);
+        for (; at < seen; at++) set(phases[at], { state: "done", detail: "" });
+        if (at < phases.length) set(phases[at], { state: "running", detail: lastLine(output).slice(0, 160) }, true);
       };
       const ran = await perry(["setup", "--from-app"], signal, follow);
       if (signal.aborted) {
         // The run loop marks this line stopped; the part that was running is stopped too, not left spinning.
-        if (at > 0 && at < PHASES.length) set(PHASES[at], { state: "todo", detail: "Stopped" });
+        if (at > 0 && at < phases.length) set(phases[at], { state: "todo", detail: "Stopped" });
         return;
       }
       follow(ran.output);
       if (ran.code !== 0) {
         const details = ran.output.slice(-3000);
         if (!marked) throw new SetupError(`${UNMARKED_FAILED} ${lastLine(ran.output) || "Try again."}`, { details });
-        throw new SetupError(at < PHASES.length ? PHASE_FAILED[PHASES[at]] : FINISH_FAILED, { details });
+        throw new SetupError(at < phases.length ? PHASE_FAILED[phases[at]] : FINISH_FAILED, { details });
       }
       finished = true;
-      for (const phase of PHASES.slice(1)) set(phase, { state: "done", detail: "" });
+      for (const phase of phases.slice(1)) set(phase, { state: "done", detail: "" });
       set("ready", { detail: "Perry is running" });
     },
     // Done by `settings`, which runs them; reached only when it has.
@@ -218,11 +345,13 @@ export function setupFlow({ fetch, home, commit, env = process.env, platform = p
     error = null;
     blocked = null;
     // One command does the last four; after a failure in any of them, it runs again from its start.
-    if (!finished) for (const id of PHASES) Object.assign(step(id), { state: "todo", detail: "" });
+    if (!finished) for (const id of phases) Object.assign(step(id), { state: "todo", detail: "" });
     say();
     try {
       for (const item of steps) {
         if (item.state === "done") continue;
+        // Cancelled as the step before ended: the next one never starts.
+        if (abort.signal.aborted) return false;
         set(item.id, { state: "running", detail: "" });
         await work[item.id](abort.signal);
         if (abort.signal.aborted) {
