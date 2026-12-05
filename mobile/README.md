@@ -108,12 +108,13 @@ and why, and everything else works, Needs you included. Android builds ignore it
 
 The Chats tab lists chats as T3 Code's home list does: a chat's title, the time of
 its last message, and where it stands in words, status first in T3's order: Approval
-(with what Perry wants, "Perry wants to run a command"), Question, Working and for how
-long, Failed, Not sent, and New reply for a reply not yet seen; a guest or group chat
-is marked read only. A banner on top, "Needs you · 2 things are waiting", opens Needs
+(with what Perry wants, "Perry wants to run a command"), Question, Working with its
+time ticking each second by Perry's clock ("Working · 0:08"), Failed, Not sent, and New
+reply for a reply not yet seen; under the title, the chat's last message (Perry sends
+it with the list when asked, `preview`); a guest or group chat is marked read only. A banner on top, "Needs you · 2 things are waiting", opens Needs
 you while approvals or questions wait. When something is wrong, Perry's status takes
-the title's place after 0.8 s ("Reconnecting…", "Can't reach Perry", "Perry is
-paused"); loading lines and spinners wait 0.4 s and then stay at least 0.4 s
+the title's place after 0.8 s ("Connecting…", "Reconnecting…", "Can't reach Perry",
+"Perry is paused"), and one notice says why, with Try again; loading lines and spinners wait 0.4 s and then stay at least 0.4 s
 (`src/ui/steady.ts`). Search looks through titles and messages. Swiping a chat left
 past the middle settles it, with a light haptic as it arms and Undo in the notice at
 the foot for 5 s; a shorter swipe shows the Settle button. Settled chats wait under

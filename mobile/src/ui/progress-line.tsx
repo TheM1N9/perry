@@ -14,7 +14,7 @@ export function ProgressLine({ label }: { label: string }) {
   const at = useSharedValue(0);
   useEffect(() => {
     if (reduced) return;
-    at.value = withRepeat(withTiming(1, { duration: 1100, easing: Easing.inOut(Easing.quad) }), -1, false);
+    at.set(withRepeat(withTiming(1, { duration: 1100, easing: Easing.inOut(Easing.quad) }), -1, false));
     return () => cancelAnimation(at);
   }, [at, reduced]);
   const bar = useAnimatedStyle(() => ({ transform: [{ translateX: reduced ? 0 : -0.3 * width + at.value * 1.3 * width }] }));

@@ -39,6 +39,7 @@ export default function Settled() {
   const rows = sorted.map((chat): HomeListRow => {
     const gone = chat.deletesAt !== undefined ? deletesIn(chat.deletesAt) : undefined;
     const time = when(chat.lastMessageAt);
+    const swipeAction = offline ? null : { label: "Unsettle", icon: "arrow.uturn.backward" as const, accessibilityLabel: `Unsettle ${chat.title}`, swipeHint: "Opens the chat. Swipe left to unsettle.", onPress: () => unsettleRow(chat) };
     return {
       key: chat.id,
       threadKey: chat.id,
@@ -50,18 +51,19 @@ export default function Settled() {
       timeLabel: time,
       // When Perry deletes it takes the line under the title; what kind of chat it is otherwise.
       label: gone ?? chatLabel(chat),
-      accessibilityLabel: [chat.title, "settled", gone, time].filter(Boolean).join(", "),
-      accessibilityHint: "Opens the chat. Swipe left to unsettle.",
+      preview: chat.preview,
+      accessibilityLabel: [chat.title, "settled", gone ?? chatLabel(chat), chat.preview, time].filter(Boolean).join(", "),
+      accessibilityHint: swipeAction ? swipeAction.swipeHint : "Opens the chat. It can be unsettled when Perry is back.",
       onPress: () => router.push(`/chat/${chat.id}`),
       resetKey: String(chat.settledAt ?? ""),
-      swipeAction: offline ? null : { label: "Unsettle", icon: "arrow.uturn.backward", accessibilityLabel: `Unsettle ${chat.title}`, swipeHint: "Opens the chat. Swipe left to unsettle.", onPress: () => unsettleRow(chat) },
+      swipeAction,
     };
   });
   const header = (
     <View className="gap-3 px-4 pb-2 pt-2">
       <ConnectionBanner />
       {error ? <T3Notice tone="danger" message={error.message} /> : null}
-      {sorted.length ? <AppText textRole="footnote" className="px-1 text-foreground-muted">Swipe a chat left to bring it back. A new message in it does too.</AppText> : null}
+      {sorted.length ? <AppText textRole="footnote" className="px-1 text-foreground-muted">A new message, or a swipe left, brings a chat back.</AppText> : null}
     </View>
   );
   // Never a spinner without a connection.

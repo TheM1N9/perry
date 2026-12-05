@@ -386,9 +386,10 @@ export const listChatsPage = query({
    * `personal`: only the owner's own chats, without a schedule's, counted before the page is cut (the pet's chat menu).
    * `newest`: the most recently active, pinned or not, rather than pinned first: what to look in for new replies
    * (the pet, the desktop tray). The first page only.
+   * `preview`: each chat's last message, trimmed (previewOf), for a list that shows it under the title (the phone).
    */
-  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()), settled: v.optional(v.boolean()), personal: v.optional(v.boolean()), newest: v.optional(v.boolean()) },
-  handler: async (ctx, args): Promise<{ page: Array<ChatSummary & { snippet?: string }>; isDone: boolean; continueCursor: string }> => {
+  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()), settled: v.optional(v.boolean()), personal: v.optional(v.boolean()), newest: v.optional(v.boolean()), preview: v.optional(v.boolean()) },
+  handler: async (ctx, args): Promise<{ page: Array<ChatSummary & { snippet?: string; preview?: string }>; isDone: boolean; continueCursor: string }> => {
     assertDashboardKey(args.key);
     if (!Number.isInteger(args.numItems) || args.numItems < 1 || args.numItems > 100) throw new ArgumentError("Ask for 1 to 100 chats at a time.");
     if (args.newest && (args.cursor || args.search)) throw new ArgumentError("The newest chats come as one page, without search.");
@@ -398,23 +399,41 @@ export const listChatsPage = query({
       after = [Number(pinnedAt), Number(lastMessageAt), id ?? ""];
       if (!id || !Number.isFinite(after[0]) || !Number.isFinite(after[1])) throw new ArgumentError("This list moved on. Load it again from the start.");
     }
+    const withPreviews = async <T extends ChatSummary>(page: T[], shown: Doc<"conversations">[]) => !args.preview ? page
+      : await Promise.all(page.map(async (chat, index) => { const preview = await previewOf(ctx, shown[index]!); return preview ? { ...chat, preview } : chat; }));
     const wanted = (chat: Doc<"conversations">) => (args.settled === undefined || isSettled(chat) === args.settled) && (!args.personal || !chat.jobId);
     const search = args.search?.trim().slice(0, 200) ?? "";
     if (!search) {
       // One more than asked says whether another page follows.
       const found = await listedPage(ctx, after, args.numItems + 1, wanted, args.newest === true);
       const shown = found.slice(0, args.numItems);
-      return { page: await chatSummaries(ctx, shown), isDone: found.length <= args.numItems, continueCursor: shown.length ? placeOf(shown[shown.length - 1]).join(":") : args.cursor ?? "" };
+      return { page: await withPreviews(await chatSummaries(ctx, shown), shown), isDone: found.length <= args.numItems, continueCursor: shown.length ? placeOf(shown[shown.length - 1]).join(":") : args.cursor ?? "" };
     }
     // Search looks through every chat's title and messages, so it starts from all of them.
     const { chats, snippets } = await matching((query) => ctx.runQuery(internal.agentStore.searchThreads, query),
       (await listedChats(ctx)).filter(wanted).sort((a, b) => byPlace(placeOf(a), placeOf(b))), search);
     const rest = after ? chats.filter((chat) => byPlace(placeOf(chat), after) > 0) : chats;
     const shown = rest.slice(0, args.numItems);
-    const page = (await chatSummaries(ctx, shown)).map((chat) => snippets.has(chat.id) ? { ...chat, snippet: snippets.get(chat.id) } : chat);
+    const page = await withPreviews((await chatSummaries(ctx, shown)).map((chat) => snippets.has(chat.id) ? { ...chat, snippet: snippets.get(chat.id) } : chat), shown);
     return { page, isDone: shown.length === rest.length, continueCursor: shown.length ? placeOf(shown[shown.length - 1]).join(":") : args.cursor ?? "" };
   },
 });
+
+/**
+ * A chat's last message in a line: its words, markdown marks and code blocks left out, cut at about 120 characters.
+ * One read of the newest few messages by the thread's index; a tool or system message is passed over.
+ */
+async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">): Promise<string | undefined> {
+  const threadId = ctx.db.normalizeId("agentThreads", chat.threadId);
+  if (!threadId) return undefined;
+  const recent = await ctx.db.query("agentMessages").withIndex("by_thread_order", (q) => q.eq("threadId", threadId)).order("desc").take(3);
+  for (const message of recent) {
+    if (message.message.role !== "user" && message.message.role !== "assistant") continue;
+    const words = message.text.replace(/```[\s\S]*?(```|$)/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`#>~|]+/g, "").replace(/\s+/g, " ").trim();
+    if (words) return words.length > 120 ? `${words.slice(0, 119).trimEnd()}…` : words;
+  }
+  return undefined;
+}
 
 /** One chat as the list shows it (its status above all), for a window that has it open without reading the list. */
 export const chatSummary = query({

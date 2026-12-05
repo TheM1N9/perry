@@ -2,6 +2,7 @@
  * The chat list, a page at a time (listChatsPage, C7), each page a live query.
  * A page asks for what comes after the page before it as that page is now,
  * so a chat moving up never leaves a gap or shows twice between pages.
+ * Each chat comes with its last message in a line (`preview`) for the row.
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { functionName } from "@/client/backend";
@@ -11,12 +12,14 @@ import { listChatsPage, type ChatListItem, type ChatsPage } from "./contract";
 const NAME = functionName(listChatsPage);
 export const CHAT_PAGE = 30;
 
-type Args = { key: string; cursor: string | null; numItems: number; search?: string; settled?: boolean };
+type Args = { key: string; cursor: string | null; numItems: number; search?: string; settled?: boolean; preview?: boolean };
 
-/** A Perry from before settled chats refuses the argument: the list then asks without it, as it did before. */
-const OLD_SERVER = /Unexpected argument settled/;
-/** The key of the paired Perry found to be one of those, replaced by the next one found. */
-let oldServer: string | null = null;
+/**
+ * A Perry from before settled chats, or before previews, refuses the argument: the list then asks without it, as it
+ * did before. What the paired Perry refused, replaced when another Perry is paired.
+ */
+const REFUSED = /Unexpected argument (settled|preview)/;
+let refused: { key: string; settled: boolean; preview: boolean } = { key: "", settled: false, preview: false };
 
 /**
  * `settled`: only settled chats (true), only the rest (false), or all (unset, as while searching). `settledKnown`
@@ -24,9 +27,11 @@ let oldServer: string | null = null;
  */
 export function useChatPages(key: string, search: string, settled?: boolean) {
   const client = useConvex();
-  const legacy = oldServer === key;
+  const known = refused.key === key ? refused : { key, settled: false, preview: false };
+  const legacy = known.settled;
   const filter = legacy ? undefined : settled;
-  const scope = `${key}\n${search}\n${filter ?? ""}`;
+  const preview = !known.preview;
+  const scope = `${key}\n${search}\n${filter ?? ""}\n${preview}`;
   const [wanted, setWanted] = useState({ scope, pages: 1 });
   const pages = wanted.scope === scope ? wanted.pages : 1;
 
@@ -42,10 +47,11 @@ export function useChatPages(key: string, search: string, settled?: boolean) {
   const loaded: ChatsPage[] = [];
   let error: Error | undefined;
   for (let index = 0, cursor: string | null = null; index < pages; index++) {
-    const args: Args = { key, cursor, numItems: CHAT_PAGE, ...(search ? { search } : {}), ...(filter !== undefined ? { settled: filter } : {}) };
+    const args: Args = { key, cursor, numItems: CHAT_PAGE, ...(search ? { search } : {}), ...(filter !== undefined ? { settled: filter } : {}), ...(preview ? { preview } : {}) };
     chain.push(args);
     const snapshot = client.snapshot(NAME, args);
-    if (snapshot.error && filter !== undefined && OLD_SERVER.test(snapshot.error.message)) { oldServer = key; queueMicrotask(changed); break; }
+    const old = snapshot.error ? REFUSED.exec(snapshot.error.message)?.[1] as "settled" | "preview" | undefined : undefined;
+    if (old && !known[old]) { refused = { ...known, [old]: true }; queueMicrotask(changed); break; }
     if (snapshot.error) { error = snapshot.error; break; }
     if (!snapshot.loaded) break;
     const page = snapshot.value as ChatsPage;

@@ -30,8 +30,9 @@ instead). Perry's edits to them are the translation import (`lib/gt`), a header
 role on `EmptyState`'s title, a `font-t3-semibold` utility T3's Toast uses but its
 sheet lacks, Inter Tight, Perry's typeface, in place of T3's fonts in
 `global.css`, and three fixes: `GlassSurface` passes an object tint colour on
-unchanged, `ListToggleRow` passes `leading` and `meta` on, and `Menu` takes touch
-start on the menu view, so a trigger that doesn't forward it still works. Perry's stand-ins for T3
+unchanged, `ListToggleRow` passes `leading` and `meta` on, `Menu` takes touch
+start on the menu view, so a trigger that doesn't forward it still works, and
+`SearchField`'s text keeps no line height of its own on iOS, which set it low. Perry's stand-ins for T3
 modules it does not ship say so at the top of each file, and the theme colours
 are recoloured to Perry's teal, with the dark theme's user bubble a little lighter.
 
@@ -63,21 +64,24 @@ The Chats tab is built from T3 Code's home list. As is: `features/threads/thread
 `components/ui/FloatingActionButton.tsx`, `.android.tsx` and `.types.ts`. Adapted, each naming Perry's
 edits on its second line: `features/home/HomeScreen.tsx` (the list, its swipe coordination and the
 Android button's scroll, with Perry's rows, header, footer and empty state in place of T3's threads,
-shelves, projects, environments, filters and launch splash, and without the row activation and the
-trackpad gesture on the web), `features/threads/thread-list-v2-items.tsx` (the row, its status, the
+shelves, projects, environments, filters and launch splash, room for the Android button only while it
+shows, and without the row activation and the trackpad gesture on the web), `features/threads/thread-list-v2-items.tsx` (the row, its status, the
 section divider as the Settled link, with plain props, Perry's states and words in T3's order (Approval,
-Question, Working, Failed, Not sent, New reply), what an approval wants on the line under the title, a
+Question, Working, Failed, Not sent, New reply), Working's time ticking each second, what an approval
+wants and the last message on the line under the title, the time on the title's line without one, a
 spinner for a chat that is working, a semibold title for an unseen reply, a chat's kind on the line under the title, no
 long-press menu, snooze, pin or archive, and the swipe's action on the row for VoiceOver and TalkBack),
 `features/home/thread-swipe-actions.tsx` (a full swipe read when the stock gesture handler's swipeable
 opens on release, in place of T3's patched release hook and native vertical-pan refusal; no app-wide
-scrolling flag; the click that ends a swipe swallowed on the web; a light haptic as a full swipe arms), `features/home/ThreadUndoNotice.tsx`
-(Perry's settle state and words in T3's toast, with refusals and a chat brought back, and no machine load
-pill), `features/home/home-empty-state.ts` (Perry's states and words, offline never a spinner, no chats naming the
+scrolling flag; the click that ends a swipe, or a release that snaps it back, swallowed on the web; a light
+haptic as a full swipe arms, not set off by the dismissal's slide), `features/home/ThreadUndoNotice.tsx`
+(Perry's settle state and words in T3's toast, with refusals and a chat brought back, no machine load
+pill, and above an iPhone's tab bar), `features/threads/use-visible-second-clock.ts` (the shared second
+tick inlined, no sidebar, Perry's clock), `features/home/home-empty-state.ts` (Perry's states and words, offline never a spinner, no chats naming the
 button that starts one),
 `features/home/AndroidHomeFab.tsx`, `.android.tsx` and `.shared.tsx` (T3's extended floating button with
 the caller's label, collapsing on scroll as T3's `ScrollComposeButton` does, under the system's tab bar),
 `features/threads/thread-search-match.tsx` (Perry's snippet with the searched words lit up, case aside,
-up to two lines, without who wrote it) and subsets of `features/threads/thread-list-v2-row-appearance.ts`
+up to two lines, without who wrote it, the longest word first) and subsets of `features/threads/thread-list-v2-row-appearance.ts`
 and `features/threads/thread-row-emphasis.ts` (a working chat recedes). The route that feeds them,
 `mobile/src/app/(paired)/(tabs)/(chats)/index.tsx`, follows T3's `HomeRouteScreen.tsx`.

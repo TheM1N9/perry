@@ -5,7 +5,8 @@
 // app-wide list-scrolling flag; the words are plain strings (lib/gt); and on the web, where a drag ends in a click,
 // the click that ends a swipe is swallowed so it doesn't open the chat. Delete is optional: Perry's rows pass no
 // secondary action, so a full swipe is always the primary one. The haptic as the full swipe arms is light, as
-// Perry's motion table has it, in place of T3's medium.
+// Perry's motion table has it, in place of T3's medium, and the dismissal's slide after a tap on the button doesn't
+// set it off.
 import { useGT } from "../../lib/gt";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -477,6 +478,8 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   const draggedAtRef = useRef(0);
   const handleFullSwipeArmedChange = useCallback(
     (armed: boolean) => {
+      // The dismissal's own slide crosses the mark too (after a tap on the button): neither arms nor buzzes.
+      if (dismissalRef.current) return;
       armedRef.current = armed;
       if (mountedRef.current && contentRef.current === content && armed) {
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -502,6 +505,10 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     }
     handleWillOpen();
   }, [commitFullSwipe, handleWillOpen]);
+  // A release that snaps the row back closed ends in a click too; the close itself comes after the spring.
+  const handleReleaseClose = useCallback(() => {
+    draggedAtRef.current = Date.now();
+  }, []);
   const handleSwipeableClose = useCallback(() => {
     draggedAtRef.current = Date.now();
     armedRef.current = false;
@@ -568,6 +575,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
               fullSwipeAction={fullSwipeAction}
               fullSwipeThreshold={fullSwipeThreshold}
               onFullSwipeArmedChange={handleFullSwipeArmedChange}
+              dismissing={dismissing}
               primaryAction={{ ...primaryAction, onPress: commitPrimaryAction }}
               secondaryAction={resolveSecondaryAction({
                 close: () => methods.close(),
@@ -603,6 +611,8 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             enableTrackpadTwoFingerGesture={props.enableTrackpadSwipe ?? true}
             friction={1}
             onSwipeableClose={handleSwipeableClose}
+            onSwipeableWillClose={handleReleaseClose}
+            onSwipeableCloseStartDrag={handleReleaseClose}
             onSwipeableOpenStartDrag={handleWillOpen}
             onSwipeableWillOpen={handleReleaseOpen}
             overshootFriction={1}
@@ -886,22 +896,23 @@ function ThreadSwipeActions(props: {
   readonly fullSwipeAction?: "delete" | "primary";
   readonly fullSwipeThreshold: number;
   readonly onFullSwipeArmedChange: (armed: boolean) => void;
+  readonly dismissing: SharedValue<boolean>;
   readonly primaryAction: ThreadSwipeAction;
   readonly rowHeight: number;
   readonly secondaryAction: ThreadSwipeSecondaryAction | null;
   readonly translation: SharedValue<number>;
 }) {
-  const { fullSwipeThreshold, onFullSwipeArmedChange, secondaryAction, translation } = props;
+  const { dismissing, fullSwipeThreshold, onFullSwipeArmedChange, secondaryAction, translation } = props;
   const fullSwipeIsPrimary = props.fullSwipeAction === "primary" || secondaryAction === null;
   const actionsWidth = swipeActionsWidth(secondaryAction !== null);
   useAnimatedReaction(
     () => -translation.value >= fullSwipeThreshold,
     (armed, previous) => {
-      if (armed !== previous) {
+      if (armed !== previous && !dismissing.value) {
         runOnJS(onFullSwipeArmedChange)(armed);
       }
     },
-    [fullSwipeThreshold, onFullSwipeArmedChange, translation],
+    [dismissing, fullSwipeThreshold, onFullSwipeArmedChange, translation],
   );
 
   return (

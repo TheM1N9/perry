@@ -4,8 +4,9 @@
 // tones, the section divider and the swipe to settle. Perry's edits: the row takes plain props (a chat's title,
 // time, state in words, label and search snippet) in place of T3's thread shell, project, provider, branch and pull
 // request; the statuses are Perry's, in T3's order (approval, question, working with a spinner and how long, failed
-// or not sent, new reply); an unseen reply's title is semibold; the kept line says what an approval wants, or else
-// a chat's kind (a guest, a project, a job); there is no long-press menu, snooze, pin or archive; and VoiceOver and
+// or not sent, new reply), Working's time ticking each second; an unseen reply's title is semibold; the line under
+// the title says what an approval wants, or else a chat's kind (a guest, a project, a job), then the last message,
+// and without one the time stays on the title's line; there is no long-press menu, snooze, pin or archive; and VoiceOver and
 // TalkBack get the swipe's action on the row itself.
 import { memo, useCallback, useMemo, useState, type ComponentProps } from "react";
 import { Platform, Pressable, useWindowDimensions, View, type TextLayoutEvent } from "react-native";
@@ -27,6 +28,7 @@ import {
 } from "./thread-list-v2-row-appearance";
 import { shouldRecedeThreadRow } from "./thread-row-emphasis";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
+import { useVisibleSecondClock } from "./use-visible-second-clock";
 
 export type ThreadRowStatusKind = "approval" | "question" | "working" | "failed" | "done";
 
@@ -69,15 +71,30 @@ const TABULAR_DURATION_STYLE = {
   fontVariant: ["tabular-nums"],
 } as const;
 
-/** A row's status: what it is, in the words the row shows ("Approval", "Working · 4m"). */
-export type ThreadRowStatusValue = { readonly kind: ThreadRowStatusKind; readonly word: string };
+/** A row's status: what it is, in the words the row shows ("Approval", "Working"), and when a running time started. */
+export type ThreadRowStatusValue = { readonly kind: ThreadRowStatusKind; readonly word: string; readonly since?: number };
+
+/** A running time: "0:08", "1:24", "1:02:05". */
+function clockTime(ms: number): string {
+  const seconds = Math.floor(Math.max(0, ms) / 1000);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return hours ? `${hours}:${two(minutes)}:${two(seconds % 60)}` : `${minutes}:${two(seconds % 60)}`;
+}
+
+/** T3's ticking duration after the word: only it re-renders each second, on the shared tick, while it shows. */
+function ThreadRowDuration(props: { readonly since: number }) {
+  const now = useVisibleSecondClock(true);
+  return <>{` · ${clockTime(now - props.since)}`}</>;
+}
 
 /**
  * A chat row's status: T3's icon and tone, and Perry's word, never a bare coloured dot. Working shows a spinner in
  * place of T3's dashed circle. The row's own label says it for screen readers.
  */
 export function ThreadRowStatus(props: { readonly value: ThreadRowStatusValue }) {
-  const { kind, word } = props.value;
+  const { kind, word, since } = props.value;
   const label = STATUS_LABEL_BY_STATUS[kind];
   return (
     <View
@@ -99,6 +116,7 @@ export function ThreadRowStatus(props: { readonly value: ThreadRowStatusValue })
       )}
       <Text className={cn("text-xs font-t3-bold", label.className)} style={TABULAR_DURATION_STYLE}>
         {word}
+        {since !== undefined ? <ThreadRowDuration since={since} /> : null}
       </Text>
     </View>
   );
@@ -145,8 +163,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly unread: boolean;
   readonly status: ThreadRowStatusValue | null;
   readonly timeLabel: string;
-  /** What kind of chat it is ("Guest · read only", "Project"), on the line under the title. */
+  /** What kind of chat it is ("Guest · read only", "Project"), or what an approval wants, on the line under the title. */
   readonly label?: string;
+  /** The last message's words, after the label on the line under the title. */
+  readonly preview?: string;
   readonly pinned?: boolean;
   /** With a search: the words around the match, the searched ones lit up. */
   readonly snippet?: string;
@@ -195,7 +215,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const time = props.timeLabel ? (
     <Text className={cn("text-xs tabular-nums", tone.time)}>{props.timeLabel}</Text>
   ) : null;
-  // T3's mobile layout: the title and the time on top, the run status in the time's place; the line under it kept.
+  // T3's mobile layout: the title and the time on top, the run status in the time's place; under it the chat's kind or
+  // what an approval wants, and the last message, with the time at its end when the status took its place.
+  const secondLine = Boolean(props.label || props.preview);
   const cardContent = (
     <>
       <View>
@@ -210,6 +232,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               <SymbolView name="pin" size={11} tintColorClassName={rowAppearance.mutedIconTintClassName} type="monochrome" />
             ) : null}
             {status ? <ThreadRowStatus value={status} /> : time}
+            {/* With nothing under the title, the time stays on the title's line, as T3 has it. */}
+            {status && !secondLine ? time : null}
           </View>
         </View>
         {props.snippet ? (
@@ -218,18 +242,17 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           </View>
         ) : null}
       </View>
-      <View className="mt-1 flex-row items-center gap-2" style={{ minHeight: metrics.metadataLineHeight }}>
-        <View className="min-w-0 shrink">
-          {props.label ? (
-            <Text className={cn("text-xs", tone.text)} numberOfLines={1}>
-              {props.label}
-            </Text>
-          ) : null}
+      {secondLine ? (
+        <View className="mt-0.5 flex-row items-center gap-2" style={{ minHeight: metrics.metadataLineHeight }}>
+          <Text className={cn("min-w-0 flex-1 text-sm", rowAppearance.tertiaryForegroundClassName)} numberOfLines={1}>
+            {props.label ? <Text className="text-sm font-t3-medium">{props.label}</Text> : null}
+            {props.label && props.preview ? " · " : null}
+            {props.preview}
+          </Text>
+          {/* The status took the time's place on top; the time keeps its own here. */}
+          {status ? <View className="shrink-0">{time}</View> : null}
         </View>
-        <View className="flex-1" />
-        {/* The status took the time's place on top; the time keeps its own here. */}
-        {status ? <View className="shrink-0">{time}</View> : null}
-      </View>
+      ) : null}
     </>
   );
   const fadedCardContent = recede ? <View style={{ opacity: 0.55 }}>{cardContent}</View> : cardContent;

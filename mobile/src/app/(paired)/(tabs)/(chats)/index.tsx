@@ -49,16 +49,35 @@ const HEADER_STATUS_DELAY_MS = 800;
 /** What the empty list calls the button that starts a chat. */
 const NEW_CHAT_BUTTON = Platform.OS === "android" ? "New chat" : "the pencil";
 
-/** Perry's status for the header, only when something is wrong; the connection banner below says more. */
-function headerStatus(connection: Connection, paused: boolean): string | null {
+/** The paired Perry this launch has reached: until then a connection is "Connecting…", after it "Reconnecting…". */
+let reached: string | null = null;
+
+/** Perry's status for the header, only when something is wrong; the notice below says why. */
+function headerStatus(connection: Connection, paused: boolean, wasOnline: boolean): string | null {
   switch (connection.status) {
     case "online": return paused ? "Perry is paused" : null;
-    case "connecting": return "Reconnecting…";
+    case "connecting": return wasOnline ? "Reconnecting…" : "Connecting…";
     case "restarting": return "Perry is restarting…";
     case "offline": return connection.cause === "phone" ? "You're offline" : "Can't reach Perry";
     case "outdated":
     case "unauthorized": return "Can't reach Perry";
   }
+}
+
+/**
+ * Without Perry, the one thing the Chats home says below the header (in place of the connection box other screens
+ * show): what it is showing, and why Perry is out of reach when that adds something, in plain words.
+ */
+function unreachable(connection: Connection, kept: boolean): { lead: string; message: string; why: string; retry: boolean } | null {
+  if (connection.status !== "offline" && connection.status !== "restarting") return null;
+  const phone = connection.status === "offline" && connection.cause === "phone";
+  const lead = phone ? "You're offline." : "Can't reach Perry.";
+  const list = !kept ? "" : phone ? " These are your chats as last seen; they open when you're back online." : " These are your chats as last seen; they open when Perry is back.";
+  // The box's own words when they name something to do (a Wi-Fi sign-in, Tailscale), not an address that didn't answer.
+  const why = connection.status === "restarting" ? "Perry is restarting and reconnects on its own."
+    : connection.cause === "network" || connection.cause === "tailscale" ? connection.reason
+    : connection.cause === "server" ? "Check that Perry is running on your computer." : "";
+  return { lead, message: `${lead}${list}${why ? `\n${why}` : ""}`, why, retry: !phone };
 }
 
 /**
@@ -86,6 +105,23 @@ function NewChatButton({ disabled, onPress }: { disabled: boolean; onPress: () =
   );
 }
 
+/** The Chats home's one notice without Perry, in T3's notice: what shows, why, and Try again. */
+function UnreachableNotice({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  return (
+    <View testID="unreachable-notice" accessibilityRole="alert" className="gap-1 rounded-2xl border border-border bg-card px-3.5 py-3">
+      <View className="flex-row items-start gap-3">
+        <View className="pt-0.5"><SymbolView name="wifi.slash" size={16} tintColorClassName="accent-icon-muted" /></View>
+        <AppText textRole="footnote" className="min-w-0 flex-1 font-t3-medium text-foreground">{message}</AppText>
+      </View>
+      {onRetry ? (
+        <Pressable accessibilityRole="button" onPress={onRetry} hitSlop={6} className="min-h-[36px] justify-center self-start pl-7" style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
+          <AppText className="text-sm font-t3-semibold text-primary">Try again</AppText>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 /** What waits on the owner, on top of the list: "Needs you · 2 things are waiting ›". It opens Needs you. */
 function NeedsYouBanner({ count, onPress }: { count: number; onPress: () => void }) {
   const waiting = `${count} ${count === 1 ? "thing is" : "things are"} waiting`;
@@ -102,7 +138,7 @@ function NeedsYouBanner({ count, onPress }: { count: number; onPress: () => void
 }
 
 export default function Chats() {
-  const { session, connection } = usePerry();
+  const { session, connection, retry } = usePerry();
   const { key, serverId } = session!.server;
   const router = useRouter();
   const theme = useUniwindTheme();
@@ -137,7 +173,8 @@ export default function Chats() {
 
   // Perry's status in the title's place, as Settings reads the pause (settings/pause.tsx), only after a moment.
   const { value: pause } = useOptionalQuery(api.pause.status, { key });
-  const wrong = headerStatus(connection, Boolean(pause?.paused));
+  useEffect(() => { if (connection.status === "online") reached = key; }, [connection.status, key]);
+  const wrong = headerStatus(connection, Boolean(pause?.paused), reached === key);
   const wrongShown = useSteady(wrong !== null, HEADER_STATUS_DELAY_MS);
   // The words stay while the status holds after it has cleared.
   const [lastWrong, setLastWrong] = useState(wrong);
@@ -147,19 +184,30 @@ export default function Chats() {
   const [cached, setCached] = useState<CachedChat[] | null>(null);
   useEffect(() => {
     let current = true;
-    void readCachedChats(serverId).then((saved) => { if (current) setCached(saved); });
+    void readCachedChats(serverId).then((saved) => { if (current) setCached((shown) => shown ?? saved); });
     return () => { current = false; };
   }, [serverId]);
   const firstPage = useMemo(() => search || loadingFirst ? null : chats.slice(0, 30).map((chat): CachedChat => ({
     id: chat.id, title: chat.title, lastMessageAt: chat.lastMessageAt, ...(chatLabel(chat) ? { label: chatLabel(chat) } : {}), ...(chat.unseen ? { unseen: true } : {}),
+    ...(chat.preview ? { preview: chat.preview } : {}),
   })), [chats, search, loadingFirst]);
   const firstPageKey = firstPage ? JSON.stringify(firstPage) : null;
-  useEffect(() => { if (firstPageKey) void writeCachedChats(serverId, JSON.parse(firstPageKey)); }, [serverId, firstPageKey]);
+  // What is kept is what was last shown, here as on the phone's disk.
+  useEffect(() => {
+    if (!firstPageKey) return;
+    const kept = JSON.parse(firstPageKey) as CachedChat[];
+    void writeCachedChats(serverId, kept);
+    setCached(kept);
+  }, [serverId, firstPageKey]);
+  // The kept list stands in for Perry's only until Perry's first page has come since the screen opened; a later
+  // reload (a search cleared) keeps what it showed (pages.ts) rather than going back to it.
+  const [firstCame, setFirstCame] = useState(false);
+  if (!firstCame && !search && chats.length > 0) setFirstCame(true);
 
   const offline = connection.status !== "online" && connection.status !== "connecting";
   // Working chats say for how long: the clock ticks only while one is.
   const now = useClock(chats.some((chat) => chat.status === "running"));
-  const showCached = Boolean(!search && cached?.length && chats.length === 0 && (offline || error || loadingFirst));
+  const showCached = Boolean(!search && cached?.length && chats.length === 0 && (offline || error || (loadingFirst && !firstCame)));
   // Without Perry the kept list is read only; while Perry's list comes it opens chats, with a line saying it updates.
   const readOnly = showCached && offline;
   const updating = useSteady(showCached && !offline && loadingFirst);
@@ -195,6 +243,8 @@ export default function Chats() {
       : { label: "Settle", icon: "checkmark", accessibilityLabel: `Settle ${chat.title}`, swipeHint: "Opens the chat. Swipe left to settle.", onPress: () => settleRow(full) };
     // An approval says what Perry wants on the line under the title, where the chat's kind goes otherwise.
     const line = state?.kind === "approval" && state.line ? state.line : label;
+    // The last message goes under the title too, unless a search shows the words it found or an approval says what it wants.
+    const preview = search || (state?.kind === "approval" && state.line) ? undefined : chat.preview;
     return {
       key: chat.id,
       threadKey: chat.id,
@@ -202,14 +252,15 @@ export default function Chats() {
       title: chat.title,
       naming: full?.naming,
       unread: Boolean(chat.unseen),
-      status: state ? { kind: state.kind, word: stateLabel(state, now) } : null,
+      status: state ? { kind: state.kind, word: stateLabel(state), ...(state.kind === "working" ? { since: state.since } : {}) } : null,
       timeLabel: time,
       label: line,
+      preview,
       pinned: full?.pinned,
       snippet: full?.snippet,
       searchQuery: search,
       // The chat's title, where it stands, then what it is: what VoiceOver says, and what the checks read.
-      accessibilityLabel: [chat.title, stateWords(state, now), label, time].filter(Boolean).join(", "),
+      accessibilityLabel: [chat.title, stateWords(state, now), label, full?.snippet && search ? full.snippet : preview, time].filter(Boolean).join(", "),
       accessibilityHint: readOnly ? "Opens when Perry is back." : swipeAction ? swipeAction.swipeHint : why ? `Opens the chat. It can't be settled now: ${why}` : "Opens the chat.",
       disabled: readOnly,
       onPress: () => openChat(chat.id),
@@ -218,13 +269,15 @@ export default function Chats() {
     };
   });
 
+  const away = unreachable(connection, rows.length > 0);
   const emptyState = deriveHomeEmptyState({ offline, loading: loadingShown, search, settledCount: settledCount.value ?? 0, newChatButton: NEW_CHAT_BUTTON });
   const header = (
     <View>
       {/* Its room is kept, so the list doesn't move when it goes. */}
       <View style={{ height: 2 }}>{updating ? <ProgressLine label="Updating chats" /> : null}</View>
       <View className="gap-3 px-4 pb-2 pt-2">
-        <ConnectionBanner />
+        {/* Being out of reach is said once, below; a Perry that refuses this phone or needs an update keeps the box. */}
+        {connection.status === "outdated" || connection.status === "unauthorized" ? <ConnectionBanner /> : null}
         {offline ? null : <NoEngineNotice serverKey={key} />}
         {waitingCount > 0 && !search ? <NeedsYouBanner count={waitingCount} onPress={() => router.push("/needs-you")} /> : null}
         {readOnly ? null : (
@@ -232,7 +285,7 @@ export default function Chats() {
             <SearchField inputRef={searchRef} autoFocus={false} accessibilityLabel="Search chats" clearAccessibilityLabel="Clear search" placeholder="Search" value={typed} onChangeText={setTyped} />
           </View>
         )}
-        {readOnly ? <T3Notice icon="wifi.slash" message="Can't reach Perry. These are your chats as last seen; they open when Perry is back." /> : null}
+        {away && rows.length > 0 ? <UnreachableNotice message={away.message} onRetry={away.retry ? retry : undefined} /> : null}
         {error && !readOnly ? <T3Notice tone="danger" message={error.message} /> : null}
         {orphans.map((item) => (
           <Notice key={item.requestId} message={`A new chat's first message wasn't sent${item.error ? `: ${item.error}` : "."} “${(item.text || item.files.map((file) => file.voice ? "Voice note" : file.name).join(", ")).slice(0, 80)}”`}>
@@ -250,7 +303,10 @@ export default function Chats() {
   const empty = (error && !offline) || (loadingFirst && !offline && !loadingShown) ? null : (
     <View className="flex-1 items-center justify-center px-8 py-8">
       <View className="w-full max-w-[430px]">
-        <EmptyState variant="plain" title={emptyState.title} detail={emptyState.detail} />
+        {/* Without Perry and nothing kept: why, in the same words as the notice, and Try again. */}
+        <EmptyState variant="plain" title={away && offline ? away.lead.replace(/\.$/, "") : emptyState.title}
+          detail={away && offline && away.why ? `${emptyState.detail} ${away.why}` : emptyState.detail}
+          action={away && offline && away.retry ? <Button variant="secondary" label="Try again" onPress={retry} /> : undefined} />
         {emptyState.loading ? (
           <View className="mt-4 items-center" accessible accessibilityRole="progressbar" accessibilityLabel={emptyState.title}>
             <AppActivityIndicator colorClassName="accent-icon-muted" />

@@ -2,9 +2,11 @@
 // Perry's edits: it shows the notice it is given (Perry's settle state, src/chats/settle.tsx) in place of T3's
 // app-wide undo store, with Perry's words; a chat brought back and a refusal show here too, a refusal with a dismiss
 // button; there is no machine load pill in the slot, so it reports no clearance; and it sits above the Android New
-// chat button, without T3's workspace, fold and keyboard placements.
+// chat button and, on iPhone, above the tab bar (the screen runs under it; the tab's own safe area, which expo-router's
+// NativeTabs gives each tab, includes it), without T3's workspace, fold and keyboard placements.
 import { use } from "react";
 import { Platform, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGT } from "../../lib/gt";
 import { Toast } from "../../components/ui/Toast";
 import { FabTopContext } from "./FabScrollContext";
@@ -26,10 +28,12 @@ export function ThreadUndoNotice(props: {
 }) {
   const gt = useGT();
   const fabTop = use(FabTopContext);
+  const insets = useSafeAreaInsets();
   const { notice, onUndo, onDismiss } = props;
   if (notice === null) return null;
   const horizontalInsets = Platform.OS === "ios" ? { left: 20, right: 20 } : { left: 12, right: 12 };
-  const bottom = Math.max(0, fabTop ?? 0) + 12;
+  // Android's and the web's screens end above their tabs; an iPhone's runs under the tab bar and the home indicator.
+  const bottom = Math.max(0, fabTop ?? 0, Platform.OS === "ios" ? insets.bottom : 0) + 12;
   const undo = notice.settled && !notice.error && !notice.note ? onUndo : undefined;
   const message =
     notice.error ??
