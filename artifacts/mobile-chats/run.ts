@@ -316,6 +316,11 @@ try {
     await toOldest();
     await sleep(1500);
   }
+  // The page that came in kept what was on screen in place (E28): scroll up to it, the very first message.
+  for (let i = 0; i < 5 && !/seed message 1\b/.test(await text()); i++) {
+    await toOldest();
+    await sleep(800);
+  }
   const pages = longPages();
   const total = (await app.messagesOf(longChat)).length;
   const start = await text();
