@@ -1,7 +1,7 @@
 /**
  * What a reply waits on, docked in its own chat above the composer, as T3 Code's thread screen docks a pending
  * approval and a pending question (src/t3: PendingApprovalCard, PendingUserInputCard). This is Perry's side of them:
- * which approvals and questions wait in this chat, and answering them through the same calls and logic as Needs you
+ * which approvals and questions wait in this chat, and answering them through the same calls and logic as the Board
  * (~/needs-you: decide.ts for approvals, useQuestionAnswers for a reply's questions, useTaskAnswer for a task's).
  */
 import { useEffect, useRef, useState } from "react";
@@ -27,7 +27,7 @@ const LONGEST_WAIT = 60 * 60_000;
 /**
  * This chat's approvals, oldest first, each gone once it is answered anywhere or runs out, and the oldest question it
  * waits on. `focus`: the approval or question a notification or link opened the chat for; when it no longer waits,
- * `settled` says what became of it (in Needs you's words), unless it was answered here (`answeredHere`).
+ * `settled` says what became of it (in the Board's words), unless it was answered here (`answeredHere`).
  */
 export function useChatRequests({ id, key, task, focus, answeredHere }: {
   id: Id<"conversations"> | undefined;

@@ -1,4 +1,4 @@
-/** What the app says about notifications: on Needs you, and in Settings. */
+/** What the app says about notifications: on the Board, and in Settings. */
 import { useState } from "react";
 import { Linking, StyleSheet, Switch, View } from "react-native";
 import { space, TARGET, useColors } from "~/theme";
@@ -8,7 +8,7 @@ import { usePush } from "./push";
 const DENIED = "Notifications are off for Perry. Turn them on in this phone's settings to hear when Perry needs you.";
 const openSettings = () => { void Linking.openSettings(); };
 
-/** On Needs you: the offer to turn push on, or that it was refused (E40). */
+/** On the Board: the offer to turn push on, or that it was refused (E40). */
 export function PushCard() {
   const { status, turnOn } = usePush();
   const [asking, setAsking] = useState(false);
@@ -32,7 +32,7 @@ export function PushSettings() {
   return (
     <View style={styles.block}>
       <Row title="Notifications" detail={STATE[status.kind]} />
-      {status.kind === "unavailable" || status.kind === "server" ? <Text variant="muted">{status.reason} Needs you still works.</Text> : null}
+      {status.kind === "unavailable" || status.kind === "server" ? <Text variant="muted">{status.reason} The Board still works.</Text> : null}
       {status.kind === "error" ? <Text variant="muted">{status.reason} The app tries again when it reconnects.</Text> : null}
       {status.kind === "ask" ? <Button variant="secondary" label="Turn on notifications" onPress={() => void turnOn()} /> : null}
       {status.kind === "denied" ? <Button variant="secondary" label="Open phone settings" onPress={openSettings} /> : null}

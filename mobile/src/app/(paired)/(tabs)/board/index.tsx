@@ -1,0 +1,202 @@
+/**
+ * The Board: what needs you, what Perry is working on, what is up next, what was done today and what failed, in the
+ * desktop Board's lanes (src/board/lanes.ts). Approvals are answered on it; a chat's question opens its chat; a
+ * task's question and a change to Brain open as a sheet (ask/[id].tsx); other work opens its page (work/[id].tsx).
+ *
+ * It paints at once from the Board kept on the phone, with a thin line while it updates, and offline shows that copy
+ * read only. Its reads run only while the tab is in focus, so the tab stays small while another one is open.
+ * A notification or link opens it with the item named in the address (src/push/payload.ts).
+ */
+import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ScrollView, View } from "react-native";
+import { useOptionalQuery, useQuery } from "@/client/react";
+import { api } from "@/convex/_generated/api";
+import { readCachedBoard, writeCachedBoard } from "~/board/cache";
+import { lanesOf, type Lanes } from "~/board/lanes";
+import { ProgressLine, useSteady } from "~/board/motion";
+import { usePauseControl } from "~/board/pause";
+import { ApprovalRow, Lane, MissedRow, NeedRow, Slot, WorkRow } from "~/board/rows";
+import { describeSettled } from "~/needs-you/decide";
+import { Todos } from "~/needs-you/todos";
+import { serverNow } from "~/perry/clock";
+import { usePerry } from "~/perry/provider";
+import { PushCard } from "~/push/cards";
+import { usePush } from "~/push/push";
+import { AppText as Text } from "~/t3/components/ui/AppText";
+import { EmptyState } from "~/t3/components/ui/EmptyState";
+import { useColors } from "~/theme";
+import { Button, ConnectionBanner, Notice } from "~/ui";
+
+export { ScreenError as ErrorBoundary } from "~/ui";
+
+/** The kept copy is written this long after the Board last changed, not on every step of a running reply. */
+const KEEP_AFTER_MS = 3000;
+
+type Focus = { approval?: string; question?: string; chat?: string; todo?: string; answering?: string };
+
+export default function Board() {
+  const { session, connection } = usePerry();
+  const { key, serverId } = session!.server;
+  const colors = useColors();
+  const focused = useIsFocused();
+  const { outcome, say } = usePush();
+  const focus = useLocalSearchParams<Focus>();
+  const args = focused ? { key } : "skip";
+  const board = useOptionalQuery(api.board.get, args);
+  const approvals = useOptionalQuery(api.approvals.pending, args);
+  const pause = useOptionalQuery(api.pause.status, args);
+  const offline = connection.status !== "online";
+
+  const fresh = useMemo(() => board.value && approvals.value ? lanesOf(board.value, approvals.value, pause.value, serverNow()) : null, [board.value, approvals.value, pause.value]);
+  const live = useStable(fresh);
+  // The last lanes seen this launch, then the kept copy from an earlier one.
+  const last = useRef<Lanes | null>(null);
+  if (live) last.current = live;
+  const [kept, setKept] = useState<Lanes | null>(null);
+  useEffect(() => {
+    let current = true;
+    void readCachedBoard(serverId).then((saved) => { if (current) setKept(saved); });
+    return () => { current = false; };
+  }, [serverId]);
+  const keptKey = live ? JSON.stringify(live) : null;
+  useEffect(() => {
+    if (!keptKey) return;
+    const timer = setTimeout(() => writeCachedBoard(serverId, JSON.parse(keptKey) as Lanes), KEEP_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [serverId, keptKey]);
+  const lanes = live ?? last.current ?? kept;
+  const stale = !live && lanes !== null;
+  const readOnly = offline || !live;
+  const updating = focused && !live && !offline;
+  const checking = useSteady(updating && !lanes);
+
+  // Answered here: gone at once, before Perry's list says so. Only ids still listed are kept.
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    setGone((before) => before.size ? new Set([...before].filter((id) => approvals.value?.some((approval) => approval.id === id))) : before);
+  }, [approvals.value]);
+  const hide = useRef((id: string) => setGone((before) => new Set(before).add(id))).current;
+
+  // What a notification or link opened: a task's question or a change to Brain in its sheet, an approval above the lanes.
+  const opened = useOpened(focus, key, focused);
+  const shownApproval = opened.approval && !gone.has(opened.approval.id) ? opened.approval : null;
+  const settledText = focus.approval && opened.approval === null && opened.recent && outcome?.about !== focus.approval ? describeSettled(opened.recent.find((row) => row.id === focus.approval)) : null;
+  const close = () => { say(null); router.setParams({ approval: undefined, question: undefined, chat: undefined, todo: undefined, answering: undefined }); };
+
+  const control = usePauseControl({ serverKey: key, view: pause.value, disabled: readOnly });
+  const needs = lanes?.needs.filter((need) => need.kind !== "approval" || (!gone.has(need.approval.id) && need.approval.id !== shownApproval?.id)) ?? [];
+  const empty = lanes !== null && !needs.length && !lanes.working.length && !lanes.next.length && !lanes.done.length && !lanes.failed.length;
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <Stack.Screen options={{ headerRight: () => control.button }} />
+      <ProgressLine active={updating} />
+      <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
+        contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-10 pt-3">
+        <ConnectionBanner />
+        {control.status}
+        <PushCard />
+        {outcome ? <Notice tone={outcome.tone} message={outcome.text}><Button variant="secondary" label="OK" onPress={close} /></Notice> : null}
+        {shownApproval ? (
+          <View className="gap-2">
+            <Lane id="opened" title="Opened" count={1}><ApprovalRow approval={shownApproval} offline={readOnly} focused onGone={hide} /></Lane>
+            <Button variant="secondary" label="Close" onPress={close} />
+          </View>
+        ) : settledText ? <Notice tone="quiet" message={settledText}><Button variant="secondary" label="Close" onPress={close} /></Notice> : null}
+        {stale && offline ? <Text className="px-2 text-sm text-foreground-muted">Can't reach Perry. This is the Board as last seen, and nothing can be changed until Perry is back.</Text> : null}
+        {!lanes ? checking ? <Text accessibilityLiveRegion="polite" className="px-2 text-sm text-foreground-muted">Checking what Perry is doing…</Text> : null
+          : empty ? <View className="py-6"><EmptyState variant="plain" title="Nothing needs you" detail="Perry isn't working on anything right now." /></View> : (
+            <>
+              {needs.length ? (
+                <Lane id="needs" title="Needs you" count={needs.length}>
+                  {needs.map((need, index) => (
+                    <Slot key={need.id} first={index === 0}>
+                      {need.kind === "approval" ? <ApprovalRow approval={need.approval} offline={readOnly} onGone={hide} /> : <NeedRow need={need} offline={readOnly} />}
+                    </Slot>
+                  ))}
+                </Lane>
+              ) : null}
+              {lanes.working.length ? (
+                <Lane id="working" title="Working" count={lanes.working.length}>
+                  {lanes.working.map((work, index) => <Slot key={work.id} first={index === 0}><WorkRow work={work} lane="working" /></Slot>)}
+                </Lane>
+              ) : null}
+              {lanes.next.length ? (
+                <Lane id="next" title="Up next" count={lanes.next.length}>
+                  {lanes.next.map((item, index) => (
+                    <Slot key={item.id} first={index === 0}>
+                      {item.kind === "missed" ? <MissedRow missed={item.missed} offline={readOnly} /> : <WorkRow work={item.work} lane="next" />}
+                    </Slot>
+                  ))}
+                </Lane>
+              ) : null}
+              {lanes.done.length ? (
+                <Lane id="done" title="Done today" count={lanes.done.length}>
+                  {lanes.done.map((work, index) => <Slot key={work.id} first={index === 0}><WorkRow work={work} lane="done" /></Slot>)}
+                </Lane>
+              ) : null}
+              {lanes.failed.length ? (
+                <Lane id="failed" title="Failed" count={lanes.failed.length}>
+                  {lanes.failed.map((work, index) => <Slot key={work.id} first={index === 0}><WorkRow work={work} lane="failed" /></Slot>)}
+                </Lane>
+              ) : null}
+            </>
+          )}
+        {/* To-dos get a tab of their own; until then they stay here, at the Board's end. */}
+        <Todos focused={focus.todo || undefined} />
+      </ScrollView>
+      {control.sheet}
+    </View>
+  );
+}
+
+/**
+ * Rows keep the same objects while what they show is unchanged, so a running reply's next step re-renders its own
+ * row only. The map is replaced on each update, so it holds only what is on the Board now.
+ */
+function useStable(lanes: Lanes | null): Lanes | null {
+  const seen = useRef(new Map<string, { json: string; value: unknown }>());
+  return useMemo(() => {
+    if (!lanes) return null;
+    const next = new Map<string, { json: string; value: unknown }>();
+    const keep = <T extends { id: string }>(item: T): T => {
+      const json = JSON.stringify(item);
+      const before = seen.current.get(item.id);
+      const value = before && before.json === json ? before.value as T : item;
+      next.set(item.id, { json, value });
+      return value;
+    };
+    const stable: Lanes = { needs: lanes.needs.map(keep), working: lanes.working.map(keep), next: lanes.next.map(keep), done: lanes.done.map(keep), failed: lanes.failed.map(keep) };
+    seen.current = next;
+    return stable;
+  }, [lanes]);
+}
+
+/**
+ * The item a notification or link named. A task's question, and a change to Brain or an approval with no chat, open in
+ * their sheet (once each, then the address forgets them); an approval in a chat is shown above the lanes, or what
+ * became of it. Approve or Deny pressed on a notification (`answering`) only shows it: the answer is on its way.
+ */
+function useOpened(focus: Focus, key: string, focused: boolean) {
+  const approval = useQuery(api.approvals.active, focus.approval ? { key, id: focus.approval } : "skip");
+  const recent = useQuery(api.approvals.recent, focus.approval && approval === null ? { key } : "skip");
+  const done = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focused) return;
+    if (focus.question && !focus.chat && done.current !== `question:${focus.question}`) {
+      done.current = `question:${focus.question}`;
+      router.setParams({ question: undefined });
+      router.push({ pathname: "/ask/[id]", params: { id: `question:${focus.question}` } });
+    } else if (focus.question && focus.chat) {
+      // An older link to a chat's question: the chat docks it.
+      router.setParams({ question: undefined, chat: undefined });
+      router.push({ pathname: "/chat/[id]", params: { id: focus.chat, question: focus.question } });
+    } else if (approval && (approval.proposal || !approval.chat) && !focus.answering && done.current !== `approval:${approval.id}`) {
+      done.current = `approval:${approval.id}`;
+      router.setParams({ approval: undefined });
+      router.push({ pathname: "/ask/[id]", params: { id: `approval:${approval.id}` } });
+    }
+  }, [focused, focus.question, focus.chat, focus.answering, approval]);
+  return { approval: approval && (approval.chat && !approval.proposal || focus.answering) ? approval : approval === null ? null : undefined, recent };
+}

@@ -1,4 +1,5 @@
 import { NativeTabs } from "expo-router/native-tabs";
+import { useNeedsYouBadge } from "~/board/count";
 import { useUnseenBadge } from "~/chats/badge";
 import { usePerry } from "~/perry/provider";
 import { useColors } from "~/theme";
@@ -13,6 +14,7 @@ export default function TabsLayout() {
 function Tabs({ chatKey }: { chatKey: string }) {
   const colors = useColors();
   const unseen = useUnseenBadge(chatKey);
+  const needs = useNeedsYouBadge(chatKey);
   return (
     <NativeTabs tintColor={colors.primary} backgroundColor={colors.background} badgeBackgroundColor={colors.destructive} indicatorColor={colors.brandSoft}>
       <NativeTabs.Trigger name="(chats)">
@@ -20,9 +22,10 @@ function Tabs({ chatKey }: { chatKey: string }) {
         <NativeTabs.Trigger.Label>Chats</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Badge hidden={!unseen}>{unseen}</NativeTabs.Trigger.Badge>
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="needs-you">
-        <NativeTabs.Trigger.Icon sf="bell" md="notifications" />
-        <NativeTabs.Trigger.Label>Needs you</NativeTabs.Trigger.Label>
+      <NativeTabs.Trigger name="board">
+        <NativeTabs.Trigger.Icon sf="checklist" md="checklist" />
+        <NativeTabs.Trigger.Label>Board</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Badge hidden={!needs}>{needs}</NativeTabs.Trigger.Badge>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="dashboard">
         <NativeTabs.Trigger.Icon sf="square.grid.2x2" md="dashboard" />

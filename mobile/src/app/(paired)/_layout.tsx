@@ -1,10 +1,13 @@
 /**
  * Everything behind a pairing: the backend and push for the session, the tabs, and the screens that open over
- * them. A chat opens here rather than inside the Chats tab, so the tab bar is not under its composer.
+ * them. A chat and a piece of the Board's work open here rather than inside their tabs, so the tab bar is not under
+ * a composer; a task's question or a change to Brain opens as a sheet.
  */
 import { Stack } from "expo-router";
+import { Platform } from "react-native";
 import { useEffect } from "react";
 import { BackendProvider, useConvex } from "@/client/react";
+import { clearCachedBoard } from "~/board/cache";
 import { clearCachedChats } from "~/chats/cache";
 import { clearDrafts } from "~/chats/composer";
 import { outboxFor } from "~/chats/outbox";
@@ -36,11 +39,12 @@ function Outbox() {
   const outbox = outboxFor(server, client);
   // The session swaps its client when the phone moves to another of the server's addresses: messages on their way go on over it.
   useEffect(() => outbox.attach(client), [outbox, client]);
-  // Unpairing ends the session: so do the messages being sent, the drafts and the chat list kept for offline.
+  // Unpairing ends the session: so do the messages being sent, the drafts, and the chat list and Board kept for offline.
   useEffect(() => () => {
     outbox.close();
     clearDrafts();
     void clearCachedChats();
+    clearCachedBoard();
   }, [outbox]);
   return null;
 }
@@ -57,7 +61,13 @@ function Screens() {
     }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="chat/[id]" options={{ headerBackTitle: "Chats" }} />
+      <Stack.Screen name="work/[id]" options={{ headerBackTitle: "Board", title: "" }} />
+      {/* A task's question or a change to Brain, over the Board: a sheet with a grabber on iPhone, at 60% first, and a
+          modal on Android, whose form sheets can't keep an answer box above the keyboard (T3 presents those full screen). */}
+      <Stack.Screen name="ask/[id]" options={Platform.OS === "android" ? { presentation: "modal", headerShown: false }
+        : { presentation: "formSheet", sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 24, headerShown: false }} />
       <Stack.Screen name="approval/[id]" options={{ headerShown: false, animation: "none" }} />
+      <Stack.Screen name="needs-you" options={{ headerShown: false, animation: "none" }} />
     </Stack>
   );
 }

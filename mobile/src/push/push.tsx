@@ -39,7 +39,7 @@ type Push = {
   /** Ask the phone for permission, then register. */
   turnOn: () => Promise<void>;
   setPreviews: (previews: boolean) => Promise<void>;
-  /** The last thing an answer led to, shown on Needs you until dismissed. */
+  /** The last thing an answer led to, shown on the Board until dismissed. */
   outcome: Outcome | null;
   say: (outcome: Outcome | null) => void;
 };
