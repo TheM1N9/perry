@@ -39,6 +39,8 @@ check reads attachments from Perry's tables instead.
 - A message sent during a reply waits silently, or starts a new turn →
   `sendingWhileReplyingSteers` (it joins the running reply).
 - Stop doesn't stop, or leaves the live reply on screen → `stopEndsTheReply`.
+- What was typed and not sent is gone after leaving the chat and coming back →
+  `draftKeptWhenComingBack`.
 - A failed turn shows nothing, or a raw error → `turnErrorShownWithCopy`.
 - Files go through the old upload path, or don't reach the message →
   `photoAndFileAttachedFromStorage` (generateUploadUrl, then attachStorage with
@@ -54,6 +56,9 @@ check reads attachments from Perry's tables instead.
 - Going to the background mid-reply doubles the text or the message →
   `backgroundRecoveryNoDuplicates`.
 - A long chat loads all at once or can't reach older messages, or there is no
-  way back down → `longChatPagesOlderMessages`, `jumpToLatestShownWhenScrolledUp`.
+  way back down → `longChatPagesOlderMessages` (the first `getChatMessages`
+  asks for 50, scrolling up asks for more, and the top shows the first message
+  and "The start of this chat"; the list renders only the rows near the screen,
+  so the pages are read at the proxy), `jumpToLatestShownWhenScrolledUp`.
 - Opening the app without Perry shows nothing → `offlineColdStartShowsLastList`.
 - Any uncaught error in the page → `noUncaughtPageErrors`.

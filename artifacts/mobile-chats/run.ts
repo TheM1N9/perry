@@ -80,6 +80,8 @@ try {
   let dropNextSend = 0;
   const sends: string[] = [];
   const listCalls: Array<{ cursor: string | null; numItems: number; search?: string }> = [];
+  /** The chat pages the phone reads: one live query whose size grows by a page as older messages are asked for. */
+  const messageCalls: Array<{ id: string; paginationOpts: { numItems: number; cursor: string | null } }> = [];
   let offline = false;
   proxy = createServer((req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://x");
@@ -103,6 +105,7 @@ try {
         let drop = false;
         if (url.pathname === "/api/backend/call") {
           try { const parsed = JSON.parse(body.toString()); if (parsed.path === "dashboard:listChatsPage") listCalls.push(parsed.args);
+          if (parsed.path === "dashboard:getChatMessages") messageCalls.push(parsed.args);
           if (parsed.path === "dashboard:sendChat") { sends.push(parsed.args.requestId); if (dropNextSend > 0) { dropNextSend--; drop = true; } } } catch {}
         }
         const upstream = httpRequest(`${BASE}${req.url}`, { method: req.method, headers: { ...req.headers, "accept-encoding": "identity" } }, (answer) => {
@@ -137,6 +140,10 @@ try {
     await shot("failure").catch(() => {});
   };
   const userMessages = async (chat: string) => (await app.messagesOf(chat)).filter((m: any) => m.role === "user");
+  // The message list's own scroller: the innermost scrollable element holding messages. It runs the right way up:
+  // the oldest messages are at its top (scrollTop 0).
+  const list = `[...document.querySelectorAll('div')].filter(e => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.querySelector('[data-testid^="message-"], [data-testid="live-reply"]')).pop()`;
+  const clearBox = (selector: string) => js(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set; set.call(e, ""); e.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
 
   // --- Paired as a phone, through the pair screen: a code from Settings → Devices (devices:pairStart), typed with the address --
   await send("Page.navigate", { url: ORIGIN });
@@ -185,6 +192,8 @@ try {
   await tap('[aria-label="Send, to steer the reply"]');
   await until(async () => (await userMessages(chatId)).some((m: any) => m.text.includes("steer: also say hello")), "the steer to reach Perry", 20);
   const steerShown = await until(async () => /Added to the reply|Queued for|Queued ·|Sent to/.test(await text()), "the steer's delivery", 20).then(() => true, () => false);
+  // The words above can be the first message's "Sent to": the steer's own row may land a moment later.
+  await until(async () => rows("codexSteers").some((s: any) => s.conversationId === chatId) || app.turnsOf(chatId).some((t: any) => String(t.prompt).includes("steer: also say hello")), "the steer joined or queued", 20).catch(() => {});
   const steers = rows("codexSteers").filter((s: any) => s.conversationId === chatId);
   const queuedTurns = app.turnsOf(chatId).filter((t: any) => String(t.prompt).includes("steer: also say hello"));
   check("sendingWhileReplyingSteers", steerShown && (steers.length > 0 || queuedTurns.length > 0), { steers: steers.length, turns: queuedTurns.map((t: any) => t.status) });
@@ -195,6 +204,15 @@ try {
   await until(async () => (await text()).includes("Stopped"), "Stopped shown", 20);
   check("stopEndsTheReply", true);
   await until(async () => !(await visible('[data-testid="live-reply"]')), "the live reply to go", 20);
+  // What was typed and not sent waits for coming back to the chat.
+  await type('textarea[aria-label="Message"]', "a draft to keep");
+  await js(`history.back(), true`);
+  await until(() => visible('[aria-label="New chat"]'), "back at the list", 20);
+  await js(`history.forward(), true`);
+  await until(() => visible('textarea[aria-label="Message"]'), "the chat again", 20);
+  const draft = await js(`document.querySelector('textarea[aria-label="Message"]').value`);
+  check("draftKeptWhenComingBack", draft === "a draft to keep", { draft });
+  await clearBox('textarea[aria-label="Message"]');
 
   // --- A turn that fails says so in turnErrorCopy's words (E26) -----------------------------------------
   await type('textarea[aria-label="Message"]', "REJECT this one");
@@ -208,7 +226,7 @@ try {
   let chosen = pickFile(join(fixtures, "photo.png"));
   await tapText("Photos");
   await chosen;
-  await until(async () => (await text()).includes("photo.png") || (await count('img')) > 0, "the photo in the composer", 20);
+  await until(async () => (await visible('[aria-label="Remove photo.png"]')) || (await count('img')) > 0, "the photo in the composer", 20);
   await tap('[aria-label="Add photos or files"]');
   chosen = pickFile(join(fixtures, "notes.txt"));
   await tapText("File");
@@ -286,28 +304,30 @@ try {
   await shot("8-after-background");
 
   // --- A long chat: 50 newest, older pages on scrolling up, jump to latest (E28) -----------------------
+  // The list renders only the rows near the screen, so the pages are read at the proxy, as the chat list's are.
   await seeding;
+  const pagesBefore = messageCalls.length;
+  const longPages = () => messageCalls.slice(pagesBefore).filter((c) => c.id === longChat).map((c) => c.paginationOpts.numItems);
   await go(`/chat/${longChat}`);
-  await until(async () => (await count('[data-testid^="message-"]')) >= 40, "the long chat", 60);
-  const shown1 = await count('[data-testid^="message-"]');
-  // The message list's own scroller: the innermost scrollable element holding messages. Inverted on the web is
-  // scaleY(-1), so its far end (scrollTop = scrollHeight) is the oldest messages.
-  const list = `[...document.querySelectorAll('div')].filter(e => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 50 && e.querySelector('[data-testid^="message-"]')).pop()`;
-  const toOldest = () => js(`(() => { const e = ${list}; e.scrollTop = e.scrollHeight; return e.scrollTop; })()`);
-  for (let i = 0; i < 8 && (await count('[data-testid^="message-"]')) <= shown1; i++) {
+  await until(async () => (await count('[data-testid^="message-"]')) > 0, "the long chat", 60);
+  const first = longPages();
+  const toOldest = () => js(`(() => { const e = ${list}; e.scrollTop = 0; return e.scrollTop; })()`);
+  for (let i = 0; i < 10 && !(await text()).includes("The start of this chat"); i++) {
     await toOldest();
     await sleep(1500);
   }
-  const shown2 = await count('[data-testid^="message-"]');
-  check("longChatPagesOlderMessages", shown1 >= 45 && shown1 <= 52 && shown2 > shown1, { shown1, shown2, total: (await app.messagesOf(longChat)).length });
-  await toOldest();
+  const pages = longPages();
+  const total = (await app.messagesOf(longChat)).length;
+  const start = await text();
+  check("longChatPagesOlderMessages", first[0] === 50 && Math.max(...pages) > 50 && start.includes("The start of this chat") && /seed message 1\b/.test(start),
+    { first: first[0], pages: [...new Set(pages)], total, atStart: start.includes("The start of this chat") });
   const jump = await until(() => visible('[aria-label^="Jump to latest"]'), "Jump to latest", 10).then(() => true, () => false);
   await shot("9-long-chat-older");
   if (jump) await tap('[aria-label^="Jump to latest"]');
   await sleep(1500);
-  const atLatest = await js(`(() => { const e = ${list}; return e.scrollTop < 50; })()`);
+  const atLatest = await js(`(() => { const e = ${list}; return e.scrollHeight - e.scrollTop - e.clientHeight < 50; })()`);
   check("jumpToLatestShownWhenScrolledUp", jump && atLatest, { jump, atLatest });
-  await shot("9-long-chat"); 
+  await shot("9-long-chat");
 
   // --- Cold start without Perry: the last list, read only (E49) ----------------------------------------
   offline = true;
