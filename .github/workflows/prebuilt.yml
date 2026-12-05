@@ -1,10 +1,14 @@
 # Perry prebuilt (scripts/build-artifact.ts): the dashboard, its server and the runner, built once for each system and
-# processor. The desktop app and the release archive both run this one build, so neither compiles or installs anything
-# on the owner's computer. Each build is packed, unpacked into a fresh folder, and smoke-tested there
-# (scripts/smoke-artifact.mjs) on plain Node and on the desktop app's Electron run as Node, with neither Bun nor pnpm on
-# PATH. The packed builds and their smoke results are kept as workflow artifacts.
+# processor. The desktop app and the perry command's release archive both run this one build, so neither compiles or
+# installs anything on the owner's computer. Each build is packed, unpacked into a fresh folder, and smoke-tested there
+# (scripts/smoke-artifact.mjs) on the desktop app's Electron run as Node. The perry command's release archive
+# (scripts/pack-cli.ts: the build with a Node of its own) is installed by install.sh or install.ps1 into a throwaway
+# home, as the owner's computer would install it, and smoke-tested there on its own Node. Neither Bun nor pnpm is on
+# PATH for either. The packed builds, the release archives and the smoke results are kept as workflow artifacts.
 #
-# A pull request's build comes from its head commit, never from GitHub's temporary merge commit.
+# Main's builds run from the desktop installers' workflow (desktop.yml), which publishes the release archives with the
+# installers in the nightly pre-release. A pull request's build comes from its head commit, never from GitHub's
+# temporary merge commit.
 name: Perry prebuilt
 
 on:
@@ -15,21 +19,15 @@ on:
       - 'mobile/**'
       - 'film/**'
       - '**/*.md'
-  push:
-    branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - 'site/**'
-      - 'mobile/**'
-      - 'film/**'
-      - '**/*.md'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: perry-prebuilt-${{ github.ref }}
+  # Called from desktop.yml, github.workflow is that workflow's name, so a call never queues behind a run of its own.
+  group: perry-prebuilt-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -70,7 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$TEMP_DIR/out"
-          tar -czf "$TEMP_DIR/out/perry-${{ matrix.target }}.tar.gz" -C "$TEMP_DIR/build" perry
+          tar -czf "$TEMP_DIR/out/perry-prebuilt-${{ matrix.target }}.tar.gz" -C "$TEMP_DIR/build" perry
           ls -la "$TEMP_DIR/out"
           du -sh "$TEMP_DIR/build/perry" "$TEMP_DIR/build/perry/node_modules"
       # What is packed is what is tested, from somewhere else.
@@ -78,10 +76,43 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$TEMP_DIR/unpacked"
-          tar -xzf "$TEMP_DIR/out/perry-${{ matrix.target }}.tar.gz" -C "$TEMP_DIR/unpacked"
+          tar -xzf "$TEMP_DIR/out/perry-prebuilt-${{ matrix.target }}.tar.gz" -C "$TEMP_DIR/unpacked"
           ls "$TEMP_DIR/unpacked/perry/server.js" "$TEMP_DIR/unpacked/perry/scripts/perry.mjs"
-      - name: Smoke test on Node
-        run: node scripts/smoke-artifact.mjs "$RUNNER_TEMP/unpacked/perry" --out "$RUNNER_TEMP/out/smoke-node-${{ matrix.target }}.json"
+      # The perry command's release archive: the build with this Node (24, Node's own build) and its npm.
+      - name: Pack the perry command
+        run: PERRY_NODE="$(node -p process.execPath)" bun scripts/pack-cli.ts "$RUNNER_TEMP/build/perry" --out "$RUNNER_TEMP/cli"
+      # As the owner installs it, from the archive rather than GitHub, into a throwaway home: install.sh checks the
+      # archive's SHA-256, puts it in runtime/versions/<version>, links runtime/current and writes ~/.perry/bin/perry.
+      - name: Install the perry command (install.sh)
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          HOME="$TEMP_DIR/home" PERRY_HOME="$TEMP_DIR/home/.perry" PERRY_NO_SETUP=1 PERRY_TELEMETRY_DISABLED=1 \
+            PERRY_ARCHIVE="$TEMP_DIR/cli/perry-${{ matrix.target }}.tar.gz" sh install.sh
+          echo "PERRY_RELEASE=$TEMP_DIR/home/.perry/runtime/current" >> "$GITHUB_ENV"
+          echo "PERRY_RELEASE_NODE=$TEMP_DIR/home/.perry/runtime/current/node/bin/node" >> "$GITHUB_ENV"
+          HOME="$TEMP_DIR/home" PERRY_HOME="$TEMP_DIR/home/.perry" "$TEMP_DIR/home/.perry/bin/perry" help
+      # Windows PowerShell, as `irm … | iex` runs it. The installer reports a failure rather than exiting with it, so the
+      # perry command it should have written is what shows it worked.
+      - name: Install the perry command (install.ps1)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PERRY_HOME = "$env:RUNNER_TEMP\home\.perry"
+          $env:PERRY_ARCHIVE = "$env:RUNNER_TEMP\cli\perry-win32-x64.zip"
+          $env:PERRY_NO_SETUP = '1'
+          $env:PERRY_TELEMETRY_DISABLED = '1'
+          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
+          & cmd /d /c "`"$env:PERRY_HOME\bin\perry.cmd`" help"
+          if ($LASTEXITCODE -ne 0) { throw "perry help exited $LASTEXITCODE" }
+          # UTF-8 without the byte-order mark Windows PowerShell's Out-File would put first.
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "PERRY_RELEASE=$env:PERRY_HOME\runtime\current`nPERRY_RELEASE_NODE=$env:PERRY_HOME\runtime\current\node\node.exe`n")
+      - name: Smoke test the installed perry command on its own Node
+        run: |
+          set -euo pipefail
+          node=$(cygpath -u "$PERRY_RELEASE_NODE" 2>/dev/null || printf '%s' "$PERRY_RELEASE_NODE")
+          "$node" scripts/smoke-artifact.mjs "$PERRY_RELEASE" --out "$RUNNER_TEMP/out/smoke-cli-${{ matrix.target }}.json"
       # The desktop app's Electron, at the version pet/package.json pins, fetched on its own.
       - name: Get the desktop app's Electron
         run: |
@@ -102,4 +133,12 @@ jobs:
           name: perry-prebuilt-${{ matrix.target }}
           path: ${{ runner.temp }}/out
           if-no-files-found: ignore
+          compression-level: 0
+      # The perry command's release archives and their checksums, which desktop.yml publishes on main.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          retention-days: 14
+          name: perry-cli-${{ matrix.target }}
+          path: ${{ runner.temp }}/cli
+          if-no-files-found: error
           compression-level: 0

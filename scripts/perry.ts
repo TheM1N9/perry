@@ -37,13 +37,13 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Readable } from "node:stream";
 import { z } from "zod";
 import { standing, type UpdateRequest, type UpdateResult } from "../convex/lib/checkout";
 import { listensOnNetwork, networkAccessHint, reachableAddresses } from "../convex/lib/devices";
-import { HOME, isPrebuilt, PATHS, perryFile, readRunnerConfig, runtimeBins, writeRunnerConfig } from "../runner/home";
+import { HOME, isPrebuilt, PATHS, perryFile, readRunnerConfig, runtimeBins, steady, writeRunnerConfig } from "../runner/home";
 import { bold, dim, done, green, isEntry, red, run, spinner, tail, yellow } from "./lib";
 
 export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -712,13 +712,21 @@ function link({ quiet = false } = {}): boolean {
   // setup keeps in ~/.perry/runtime (Node, Bun, pnpm: pet/desktop/runtime.js), come first for Perry alone: the app is
   // started with a bare PATH, and whatever this runs (the service, its runner, an engine's install) inherits it.
   const own = [join(HOME, "node", "bin"), ...runtimeBins()].filter((dir) => existsSync(dir));
-  const sh = `#!/bin/sh\n# Perry's command. Written by \`perry setup\`; runs ${REPO}.\n` +
-    (own.length ? `PATH="${own.join(":")}:$PATH"; export PATH\n` : "") + asNode.sh +
-    `exec ${runs} "${script}" "$@"\n`;
+  // A release of the perry command (install.sh, install.ps1) has a launcher of its own, beside its own Node: this one
+  // hands over to it, by the link to the release in use, so a newer release installed later is the one that runs.
+  // Its launcher is bin/perry, or bin/perry.cmd on Windows.
+  const releaseBin = steady(join(REPO, "bin"));
+  const release = existsSync(join(REPO, "bin", "perry")) ? releaseBin : null;
+  const releaseCmd = existsSync(join(REPO, "bin", "perry.cmd")) ? releaseBin : null;
+  const sh = `#!/bin/sh\n# Perry's command. Written by \`perry setup\`; runs ${release ? dirname(release) : REPO}.\n` + (release ? `exec "${join(release, "perry")}" "$@"\n`
+    : (own.length ? `PATH="${own.join(":")}:$PATH"; export PATH\n` : "") + asNode.sh + `exec ${runs} "${script}" "$@"\n`);
   writeFileSync(join(BIN_DIR, "perry"), sh, { mode: 0o755 });
   if (process.platform === "win32") {
     const path = own.length ? `set "PATH=${own.join(";")};%PATH%"\r\n` : "";
-    const cmd = `@echo off\r\nsetlocal\r\nrem Perry's command. Written by perry setup; runs ${REPO}.\r\n${path}${asNode.cmd}${runs} "${script}" %*\r\n`;
+    const cmd = `@echo off\r\nsetlocal\r\nrem Perry's command. Written by perry setup; runs ${releaseCmd ? dirname(releaseCmd) : REPO}.\r\n` +
+      // The release named from this launcher's folder when it is in Perry's home: cmd reads a .cmd file in the console's
+      // code page, so a name with letters outside ASCII written into it would not reach the release.
+      (releaseCmd ? `call "${isAbsolute(relative(BIN_DIR, releaseCmd)) ? releaseCmd : `%~dp0${relative(BIN_DIR, releaseCmd)}`}\\perry.cmd" %*\r\n` : `${path}${asNode.cmd}${runs} "${script}" %*\r\n`);
     writeFileSync(join(BIN_DIR, "perry.cmd"), cmd);
   }
   if (process.env.PERRY_NO_PATH === "1") return true;

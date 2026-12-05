@@ -7,7 +7,10 @@
 # built from its own head commit, which GitHub keeps under refs/pull/<n>/head, never from the temporary merge commit.
 #
 # Each build of main is also published as the "nightly" pre-release, so its installers have public links that need
-# no GitHub login and stay the same from build to build: releases/download/nightly/<file>.
+# no GitHub login and stay the same from build to build: releases/download/nightly/<file>. The perry command's release
+# archives (prebuilt.yml, called here) go up with them, from the same commit, so the app and the command in a nightly
+# are the same version, with SHA256SUMS over every file, which install.sh and install.ps1 check. So every push to main
+# that changes Perry, not only the app, builds a nightly.
 name: Desktop installers
 
 on:
@@ -18,10 +21,12 @@ on:
       - '.github/workflows/desktop.yml'
   push:
     branches: [main]
-    paths:
-      - 'pet/**'
-      - 'app/icon.svg'
-      - '.github/workflows/desktop.yml'
+    paths-ignore:
+      - 'docs/**'
+      - 'site/**'
+      - 'mobile/**'
+      - 'film/**'
+      - '**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -78,9 +83,14 @@ jobs:
           # Installers are compressed already.
           compression-level: 0
 
+  # Perry prebuilt and the perry command's release archives, for main's nightly (a pull request runs prebuilt.yml itself).
+  prebuilt:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    uses: ./.github/workflows/prebuilt.yml
+
   nightly:
     name: nightly pre-release
-    needs: build
+    needs: [build, prebuilt]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -96,12 +106,28 @@ jobs:
           path: out
           pattern: perry-desktop-*
           merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: cli
+          pattern: perry-cli-*
+          merge-multiple: true
       # Version-free names (Perry-mac-arm64.dmg), so a link to releases/download/nightly/<file> survives a version bump.
       - name: Name the installers without their version
         run: |
           set -euo pipefail
           for file in out/Perry-*; do mv "$file" "out/$(basename "$file" | sed -E 's/^Perry-[0-9][^-]*-/Perry-/')"; done
           ls -la out
+      # The perry command's archives (perry-<target>.tar.gz, perry-win32-x64.zip), each checked against the checksum it
+      # was packed with, then one SHA256SUMS for every file in the release.
+      - name: Add the perry command and the checksums
+        run: |
+          set -euo pipefail
+          (cd cli && cat ./*.sha256 | sha256sum -c -)
+          for target in darwin-arm64 darwin-x64 linux-x64; do test -f "cli/perry-$target.tar.gz"; done
+          test -f cli/perry-win32-x64.zip
+          cp cli/perry-*.tar.gz cli/perry-*.zip out/
+          (cd out && sha256sum -- * > SHA256SUMS)
+          cat out/SHA256SUMS
       # Updated in place, never deleted first: if a step fails, the last nightly stays up.
       - name: Update the nightly pre-release
         env:
@@ -111,11 +137,17 @@ jobs:
             The Perry desktop app, built from main. Not signed yet. Mac (macOS 13 or later): use the arm64 dmg on
             Apple Silicon and x64 on an Intel Mac; the first time it's blocked, open System Settings › Privacy &
             Security and choose Open Anyway. Windows: choose More info › Run anyway.
+            The perry command, the same version, for a terminal or a server: on macOS or Linux,
+            `curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | sh`; on Windows,
+            `irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.ps1 | iex`. Each file's SHA-256 is in
+            SHA256SUMS.
         run: |
           set -euo pipefail
           title="Nightly (${GITHUB_SHA::7})"
           if gh release view nightly >/dev/null 2>&1; then
-            gh release upload nightly out/* --clobber
+            # SHA256SUMS last, so it never lists an archive older than the one up already.
+            find out -type f ! -name SHA256SUMS -exec gh release upload nightly --clobber {} +
+            gh release upload nightly out/SHA256SUMS --clobber
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true >/dev/null
             keep=$(cd out && ls)
             gh release view nightly --json assets --jq '.assets[].name' | while read -r name; do
