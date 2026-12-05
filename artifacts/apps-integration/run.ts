@@ -730,9 +730,12 @@ try {
     const tomorrow = dayAfter(today);
     // Due tomorrow already (added after 2 pm), a swipe to tomorrow would change nothing: first it is today's, late.
     if (onOwnersClock(todoDue, timezone).day !== today) {
-      await call("todos:edit", { key: KEY, id: todoId, dueAt: todoDue - 86_400_000 });
-      todoDue -= 86_400_000;
-      assert.equal(onOwnersClock(todoDue, timezone).day, today, "not moved to today");
+      // A day back, then by however far a clock change that night moved 2 pm, so it is today at 2 pm on the owner's clock.
+      const dayBack = onOwnersClock(todoDue - 86_400_000, timezone);
+      const todayAtTwo = todoDue - 86_400_000 - ((dayBack.hour - 14) * 60 + dayBack.minute) * 60_000;
+      await call("todos:edit", { key: KEY, id: todoId, dueAt: todayAtTwo });
+      todoDue = todayAtTwo;
+      assert.deepEqual(onOwnersClock(todoDue, timezone), { day: today, hour: 14, minute: 0 }, "not moved to today at 2 pm");
       await until(() => inSection("today", TODO_TITLE), "the to-do in Today", 20);
     }
     const from = sent.length;
