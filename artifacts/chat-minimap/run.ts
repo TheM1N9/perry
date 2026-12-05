@@ -392,16 +392,36 @@ try {
     await browser.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
     await openChatPage(ids.forty, 40);
     const s = await state();
+    // The dashboard's reduced-motion policy (app/globals.css): colour and opacity may still fade, nothing moves,
+    // grows or scrolls smoothly. So a strip may keep an opacity transition, but none on its transform or size.
     const transition = await js<string>(`getComputedStyle(${MINIMAP}.querySelector("[data-minimap-strip]")).transitionProperty`);
+    const scrollBehavior = await js<string>(`getComputedStyle(document.getElementById("content")).scrollBehavior`);
+    /** Animations running now on the rail or in the chat that move something: a transition of a moving property, or a keyframe animation on the rail. */
+    const moving = () => js<string[]>(`(() => {
+      const minimap = ${MINIMAP}; const scroller = document.getElementById("content");
+      const MOVES = /^(all|transform|translate|scale|rotate|top|left|right|bottom|inset|width|height|margin)/;
+      return document.getAnimations().flatMap((animation) => {
+        const target = animation.effect?.target;
+        if (!(target instanceof Element) || !(minimap?.contains(target) || scroller.contains(target))) return [];
+        if (animation.transitionProperty) return MOVES.test(animation.transitionProperty) ? ["transition " + animation.transitionProperty] : [];
+        return minimap?.contains(target) ? ["animation " + (animation.animationName ?? "?")] : [];
+      });
+    })()`);
     const point = railPoint(s.rail!, 4, 40);
     await mouse("mouseMoved", point.x, point.y);
+    await sleep(30);
+    const onHover = await moving();
     await mouse("mousePressed", point.x, point.y, 1);
     await mouse("mouseReleased", point.x, point.y);
     await sleep(50);
+    const onJump = await moving();
     const at = offsetOf(await state(), 4);
     await browser.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
-    expect(transition === "none" && Math.abs(at - 24) <= 2, "no strip transition, and the jump lands at once", { transition, offsetAfter50ms: at });
-    return { transition, offsetAfter50ms: at };
+    const result = { transition, scrollBehavior, onHover, onJump, offsetAfter50ms: at };
+    const movingTransition = transition.split(",").map((name) => name.trim()).some((name) => /^(all|transform|translate|scale|rotate|width|height)/.test(name));
+    expect(!movingTransition && scrollBehavior !== "smooth" && onHover.length === 0 && onJump.length === 0 && Math.abs(at - 24) <= 2,
+      "nothing moves (fades may stay), and the jump lands at once", result);
+    return result;
   });
 
   await step("coarsePointerHidesTheRail", async () => {

@@ -722,10 +722,21 @@ export class BackendClient {
     void (async () => {
       let delay = 1_000;
       let refused = false;
-      while (!controller.signal.aborted) {
+      // The browser hears first when the network goes or comes back: a stream already open can hang quietly
+      // instead of failing, and a reconnect waiting out its backoff would wait for nothing.
+      let attempt: AbortController | undefined;
+      let wake: (() => void) | undefined;
+      const offline = () => attempt?.abort();
+      const online = () => { delay = 1_000; wake?.(); };
+      // React Native (the phone app shares this client) has a window without its events.
+      const browser = typeof window !== "undefined" && typeof window.addEventListener === "function";
+      if (browser) { window.addEventListener("offline", offline); window.addEventListener("online", online); }
+      try { while (!controller.signal.aborted) {
         let retryAfter = 0;
+        attempt = new AbortController();
+        const { signal, release } = anySignal([controller.signal, attempt.signal]);
         try {
-          const response = await this.fetcher(this.resolve("/api/backend/events"), { signal: controller.signal,
+          const response = await this.fetcher(this.resolve("/api/backend/events"), { signal,
             headers: { accept: "text/event-stream", ...(this.streamKey ? { authorization: `Bearer ${this.streamKey}` } : {}) } });
           if (!response.ok || !response.body) {
             if (response.status === 429) retryAfter = Number(response.headers.get("retry-after")) * 1000 || 0;
@@ -760,16 +771,21 @@ export class BackendClient {
           }
         } catch {
           if (controller.signal.aborted) break;
-        }
+        } finally { release(); }
         this.setConnection(false);
         if (controller.signal.aborted || this.closed) break;
+        // The next wait doubles now, so the network coming back mid-wait (online) resets it for good.
+        const wait = Math.max(delay, retryAfter);
+        delay = Math.min(delay * 2, 10_000);
         await new Promise<void>((resolve) => {
-          const done = () => { clearTimeout(timer); controller.signal.removeEventListener("abort", done); resolve(); };
-          const timer = setTimeout(done, Math.max(delay, retryAfter));
+          const done = () => { clearTimeout(timer); wake = undefined; controller.signal.removeEventListener("abort", done); resolve(); };
+          const timer = setTimeout(done, wait);
+          wake = done;
           controller.signal.addEventListener("abort", done, { once: true });
           if (controller.signal.aborted) done();
         });
-        delay = Math.min(delay * 2, 10_000);
+      } } finally {
+        if (browser) { window.removeEventListener("offline", offline); window.removeEventListener("online", online); }
       }
     })();
   }

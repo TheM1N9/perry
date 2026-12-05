@@ -105,8 +105,10 @@ export async function openChat(base: string, dashboardKey: string) {
 
   let nextId = 0;
   const errors: string[] = [];
+  const listeners = new Map<string, Set<(params: any) => void>>();
   ws.addEventListener("message", (event) => {
     const message = JSON.parse(String(event.data)) as CdpMessage;
+    if (message.method) for (const listener of listeners.get(message.method) ?? []) listener(message.params);
     if (message.id && waiting.has(message.id)) {
       waiting.get(message.id)!.settle(message);
     }
@@ -148,6 +150,12 @@ export async function openChat(base: string, dashboardKey: string) {
       evaluate,
       send,
       errors,
+      /** Call `listener` with each DevTools event of this name (Fetch.requestPaused, …); returns how to stop. */
+      on: (method: string, listener: (params: any) => void) => {
+        if (!listeners.has(method)) listeners.set(method, new Set());
+        listeners.get(method)!.add(listener);
+        return () => { listeners.get(method)?.delete(listener); };
+      },
       /** Its DevTools port, for its list of pages. */
       port,
       close,
