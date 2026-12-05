@@ -16,10 +16,22 @@ export function clip(text: string | undefined, max: number): string {
   return `${cut.replace(/[\s,;:.\-–—]+$/, "")}…`;
 }
 
+/**
+ * The chat's hidden notes (`<!-- … -->`) out, each replaced by `gap`; an unclosed one takes the rest. The search
+ * resumes just before each cut, so pieces that join into a new note are taken out too, and none is left.
+ */
+export function withoutNotes(text: string, gap = ""): string {
+  let out = text;
+  for (let open = out.indexOf("<!--"); open >= 0; open = out.indexOf("<!--", Math.max(0, open - 3))) {
+    const close = out.indexOf("-->", open + 4);
+    out = out.slice(0, open) + gap + (close < 0 ? "" : out.slice(close + 3));
+  }
+  return out;
+}
+
 /** Markdown's marks, a link's address and the chat's hidden attachment notes, out of a line meant to be read. */
 export function plainLine(text: string): string {
-  return text
-    .replace(/<!--[\s\S]*?-->/g, " ")
+  return withoutNotes(text, " ")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\*\*|__|`/g, "")
     .replace(/^\s*(?:#+|[-*>]|\d+\.)\s+/, "")
@@ -103,7 +115,7 @@ const SENTENCE = /(?<=[.?!])\s+(?=["“(]?[A-Z0-9])/;
  * the headline leaves anything out.
  */
 export function askOf(text: string, max = 180): { question: string; details?: string } {
-  const whole = text.replace(/<!--[\s\S]*?-->/g, "").trim();
+  const whole = withoutNotes(text).trim();
   const paragraphs = whole.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
   const sentences = paragraphs.flatMap((part) => plainLine(part.replace(/\n/g, " ")).split(SENTENCE));
   // An agent asked to lead with the question does; otherwise the first that asks, else the first thing it says.

@@ -17,7 +17,7 @@ import { byQueuePosition, MAX_QUEUED_PER_CHAT } from "./queue";
 import { pausedAt } from "./pause";
 import { isSettled } from "./settle";
 import { turnForRun } from "./lib/run-turn";
-import { askOf, clip, isJargon, isYesNo, plainLine, plainReason, SYSTEM_PROMPT } from "./lib/plain";
+import { askOf, clip, isJargon, isYesNo, plainLine, plainReason, SYSTEM_PROMPT, withoutNotes } from "./lib/plain";
 
 /**
  * The Board (issue #363): what Perry is doing, read from what it already
@@ -173,7 +173,7 @@ const AGENTS = 50;
 
 /** A text's first line as plain words, for a one-line summary: Markdown's marks and a link's address left out. */
 const firstLine = (text: string | undefined, max = 160) => {
-  const line = plainLine(text?.replace(/<!--[\s\S]*?-->/g, "").trim().split("\n").find((part) => part.trim()) ?? "");
+  const line = plainLine(withoutNotes(text ?? "").trim().split("\n").find((part) => part.trim()) ?? "");
   return clip(line, max) || undefined;
 };
 /** A question as the owner reads it. */
