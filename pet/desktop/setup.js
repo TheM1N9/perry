@@ -98,7 +98,7 @@ export function setupFlow({ fetch, home, commit, env = process.env, platform = p
       const pins = manifest({ env, commit });
       for (const tool of TOOLS) {
         const pin = pins[tool];
-        set("tools", { detail: `${pin.label} ${pin.version}` });
+        set("tools", { detail: `Getting ${pin.label}…` });
         await ensureTool(fetch, home, tool, {
           pins, signal, platform,
           onProgress: ({ received, total, phase }) => set("tools", {
@@ -107,7 +107,7 @@ export function setupFlow({ fetch, home, commit, env = process.env, platform = p
           }, true),
         });
       }
-      set("tools", { detail: TOOLS.map((tool) => `${pins[tool].label} ${pins[tool].version}`).join(", ") });
+      set("tools", { detail: "" });
     },
     async perry(signal) {
       const { source } = manifest({ env, commit });

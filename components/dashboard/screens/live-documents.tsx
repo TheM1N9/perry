@@ -30,11 +30,11 @@ import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Skeleton } from "@/components/ui/skeleton";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -714,7 +714,7 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
 }
 
 function HistoryList({ versions, preview, onPick }: { versions: RiffVersion[] | undefined; preview: RiffVersion | null; onPick: (version: RiffVersion) => void }) {
-  if (versions === undefined) return <div role="status" aria-busy aria-label="Loading versions" className="grid gap-1 p-1">{[0, 1, 2].map((row) => <Skeleton key={row} className="h-9 rounded-md" />)}</div>;
+  if (versions === undefined) return <div className="grid gap-2 px-2.5 py-2" role="status" aria-label="Loading">{[0, 1, 2].map((row) => <Skeleton key={row} className="h-5 w-full" />)}</div>;
   if (!versions.length) return <p className="px-2.5 py-2 text-sm text-muted-foreground">Each change you and Perry make is kept here.</p>;
   return (
     <ol aria-label="Versions" className="max-h-[min(26rem,60vh)] overflow-y-auto">

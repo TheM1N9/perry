@@ -135,15 +135,16 @@ export class QueryShare {
     }
     const version = { etag: `${boot}.${(++counter).toString(36)}`, text };
     list.push(version);
-    this.versionBytes += text.length;
-    while (list.length > VERSIONS_PER_QUERY) this.versionBytes -= list.shift()!.text.length;
+    // A key is a query's name and arguments, which can be long too: each version counts it.
+    this.versionBytes += key.length + text.length;
+    while (list.length > VERSIONS_PER_QUERY) this.versionBytes -= key.length + list.shift()!.text.length;
     this.versions.delete(key);
     this.versions.set(key, list);
     // Least recently answered first, by Map order.
     for (const [old, kept] of this.versions) {
       if (this.versions.size <= MAX_VERSION_KEYS && this.versionBytes <= MAX_VERSION_BYTES) break;
       if (old === key) continue;
-      for (const item of kept) this.versionBytes -= item.text.length;
+      for (const item of kept) this.versionBytes -= old.length + item.text.length;
       this.versions.delete(old);
     }
     // One answer bigger than the whole budget is still kept alone, as the base for the next patch.
@@ -151,10 +152,10 @@ export class QueryShare {
   }
 
   private keep(key: string, result: Result) {
-    if (result.text.length > MAX_RESULT_BYTES / 4) return;
+    if (key.length + result.text.length > MAX_RESULT_BYTES / 4) return;
     this.dropResult(key);
     this.results.set(key, result);
-    this.resultBytes += result.text.length;
+    this.resultBytes += key.length + result.text.length;
     for (const [old] of this.results) {
       if (this.results.size <= MAX_RESULTS && this.resultBytes <= MAX_RESULT_BYTES) break;
       this.dropResult(old);
@@ -164,7 +165,7 @@ export class QueryShare {
   private dropResult(key: string) {
     const result = this.results.get(key);
     if (!result) return;
-    this.resultBytes -= result.text.length;
+    this.resultBytes -= key.length + result.text.length;
     this.results.delete(key);
   }
 }

@@ -15,7 +15,8 @@ import type { QueryCtx } from "../_generated/server";
  *                          `dashboard:sendReceipt` says whether an id was saved.
  *   dashboard:createChat   pass `requestId`: the same id gives back the chat it made.
  *   dashboard:rewindChat   pass `requestId`.
- *   approvals:decide       the same answer from the same device (or the dashboard) again returns true.
+ *   approvals:decide       the same answer from the same device (or the dashboard) again returns true, as long as
+ *                          what it asks was done: an `always` that made its rule, an `edited` that was kept.
  *                          Any other answer once one is in returns false; see "Two devices" below.
  *   questions:answer       the same answers from the same device again succeed; others are refused with who answered.
  *   dashboard:deleteChat   deleting a chat that is already gone succeeds.

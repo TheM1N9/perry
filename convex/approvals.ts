@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { editProposal } from "./compaction";
+import { editedLines, editProposal } from "./compaction";
 import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -954,7 +954,14 @@ export const decide = mutation({
     if (!await isPendingForOwner(ctx, row)) {
       // The same answer from the same caller again (a retry after a lost connection, a double tap) went through.
       // Another device's, or another answer, did not: approvals:outcome says who answered first (lib/idempotency.ts).
-      return row.status === (args.approved ? "approved" : "declined") && sameDecider({ by: row.decidedBy, device: row.decidedDevice }, decider);
+      if (row.status !== (args.approved ? "approved" : "declined") || !sameDecider({ by: row.decidedBy, device: row.decidedDevice }, decider)) return false;
+      // Only what the first answer did is confirmed: an "always" that made its rule, an edit that was kept.
+      if (args.approved && args.always && row.alwaysAllow && !row.ruleId) return false;
+      if (args.approved && args.edited && row.kind === "brain" && row.proposalId) {
+        const proposal = await ctx.db.get(row.proposalId);
+        if (!proposal?.edited || JSON.stringify(proposal.after) !== JSON.stringify(editedLines(args.edited))) return false;
+      }
+      return true;
     }
     if (args.approved && args.edited && row.kind === "brain" && row.proposalId && !await editProposal(ctx, row.proposalId, args.edited)) return false;
     await settleRow(ctx, row, { approved: args.approved, by: decider.by, always: args.always, device: decider.device, name: decider.name });
