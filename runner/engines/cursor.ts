@@ -1,9 +1,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { ACCESSES } from "../../convex/lib/commands";
 import type { EngineModel, LoginFlow, PerryTools } from "../engine";
-import { engineDir } from "../home";
+import { asNode, engineDir, perryFile } from "../home";
 import type { AcpLaunch } from "./acp";
 import { CliAcpEngine, type Account, type Cli } from "./cli-acp";
 
@@ -30,7 +29,7 @@ import { CliAcpEngine, type Account, type Cli } from "./cli-acp";
  *     mid-reply waits and becomes the next turn. /compress compacts.
  */
 
-const BRIDGE = fileURLToPath(new URL("../mcp-bridge.ts", import.meta.url));
+const bridgeFile = () => perryFile("runner", "mcp-bridge");
 
 type About = { cliVersion?: string; userEmail?: string | null; subscriptionTier?: string | null };
 
@@ -77,7 +76,7 @@ export class CursorEngine extends CliAcpEngine {
   protected async launch(): Promise<AcpLaunch> {
     const launch = await super.launch();
     mkdirSync(join(this.workspace, ".cursor"), { recursive: true });
-    const server = { command: process.execPath, args: [BRIDGE], env: { PERRY_MCP_TOOLS_FILE: this.toolsFile } };
+    const server = { command: process.execPath, args: [bridgeFile()], env: { ...asNode(), PERRY_MCP_TOOLS_FILE: this.toolsFile } };
     writeFileSync(join(this.workspace, ".cursor", "mcp.json"), `${JSON.stringify({ mcpServers: { assistant: server } }, null, 2)}\n`);
     return { ...launch, cwd: this.workspace };
   }

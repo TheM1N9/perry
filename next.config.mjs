@@ -81,6 +81,14 @@ export default function nextConfig(phase) {
     : "";
   return {
     ...config,
+    // Perry prebuilt (scripts/build-artifact.ts): a server.js that runs with only the files it needs beside it, and
+    // nothing to install. Folders the dashboard never loads stay out of the trace however its code reads files.
+    ...(process.env.PERRY_STANDALONE === "1" ? {
+      output: "standalone",
+      outputFileTracingExcludes: {
+        "/*": ["pet/**", "site/**", "mobile/**", "docs/**", "film/**", "evals/**", "artifacts/**", "licenses/**", "dist/**", ".git/**", "node_modules/typescript/**", "node_modules/electron/**"],
+      },
+    } : {}),
     env: { PERRY_UI_BUILD_ID: uiBuildId },
     // Reuse the identity as Next's native build ID. When a deploymentId is
     // supplied Next uses a constant BUILD_ID instead; our compiled token still

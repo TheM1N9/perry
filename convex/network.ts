@@ -1,9 +1,8 @@
 import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 import { v } from "convex/values";
 import { ArgumentError } from "../server/validate";
-import { PATHS } from "../runner/home";
+import { envFile, PATHS } from "../runner/home";
 import { remoteOff, remoteOn, remoteState, type RemoteOff, type RemoteResult, type RemoteState } from "../lib/tailscale-serve";
 import { action } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
@@ -26,8 +25,8 @@ import { supervised } from "./updates";
  * (server/devices.ts DEVICE_DENIED), as a lost phone must not open Perry up.
  */
 
-/** The dashboard's server runs in the checkout: `perry run` starts it there. */
-const ENV_FILE = () => join(process.cwd(), ".env.local");
+/** Perry's settings file: a checkout's .env.local, or settings.env in his home when he runs prebuilt. */
+const ENV_FILE = envFile;
 const LINE = /^[ \t]*(?:export[ \t]+)?PERRY_HOST[ \t]*=.*$/gm;
 
 export type NetworkView = {

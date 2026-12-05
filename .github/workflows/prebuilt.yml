@@ -1,0 +1,105 @@
+# Perry prebuilt (scripts/build-artifact.ts): the dashboard, its server and the runner, built once for each system and
+# processor. The desktop app and the release archive both run this one build, so neither compiles or installs anything
+# on the owner's computer. Each build is packed, unpacked into a fresh folder, and smoke-tested there
+# (scripts/smoke-artifact.mjs) on plain Node and on the desktop app's Electron run as Node, with neither Bun nor pnpm on
+# PATH. The packed builds and their smoke results are kept as workflow artifacts.
+#
+# A pull request's build comes from its head commit, never from GitHub's temporary merge commit.
+name: Perry prebuilt
+
+on:
+  pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - 'site/**'
+      - 'mobile/**'
+      - 'film/**'
+      - '**/*.md'
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'site/**'
+      - 'mobile/**'
+      - 'film/**'
+      - '**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perry-prebuilt-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: prebuilt (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: darwin-arm64, os: macos-latest }
+          - { target: darwin-x64, os: macos-15-intel }
+          - { target: linux-x64, os: ubuntu-latest }
+          - { target: win32-x64, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      # Node 24, the Node in the desktop app's Electron.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      # Real folders rather than pnpm's links, so the build packs and moves as it is, Windows included.
+      - run: pnpm install --frozen-lockfile --config.node-linker=hoisted
+      # The temporary folder as the shell's own tools (tar, mkdir, cd, du) read a path: on Windows Git's tar takes
+      # D:\a\_temp for a remote host. Node is handed RUNNER_TEMP as it is.
+      - name: Name the temporary folder for the shell
+        run: echo "TEMP_DIR=$(cygpath -u "$RUNNER_TEMP" 2>/dev/null || printf '%s' "$RUNNER_TEMP")" >> "$GITHUB_ENV"
+      - run: bun scripts/build-artifact.ts --out "$RUNNER_TEMP/build/perry"
+      - name: Pack
+        run: |
+          set -euo pipefail
+          mkdir -p "$TEMP_DIR/out"
+          tar -czf "$TEMP_DIR/out/perry-${{ matrix.target }}.tar.gz" -C "$TEMP_DIR/build" perry
+          ls -la "$TEMP_DIR/out"
+          du -sh "$TEMP_DIR/build/perry" "$TEMP_DIR/build/perry/node_modules"
+      # What is packed is what is tested, from somewhere else.
+      - name: Unpack into a fresh folder
+        run: |
+          set -euo pipefail
+          mkdir -p "$TEMP_DIR/unpacked"
+          tar -xzf "$TEMP_DIR/out/perry-${{ matrix.target }}.tar.gz" -C "$TEMP_DIR/unpacked"
+          ls "$TEMP_DIR/unpacked/perry/server.js" "$TEMP_DIR/unpacked/perry/scripts/perry.mjs"
+      - name: Smoke test on Node
+        run: node scripts/smoke-artifact.mjs "$RUNNER_TEMP/unpacked/perry" --out "$RUNNER_TEMP/out/smoke-node-${{ matrix.target }}.json"
+      # The desktop app's Electron, at the version pet/package.json pins, fetched on its own.
+      - name: Get the desktop app's Electron
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./pet/package.json').dependencies.electron")
+          mkdir -p "$TEMP_DIR/electron"
+          cd "$TEMP_DIR/electron"
+          echo '{"private":true}' > package.json
+          pnpm add --save-exact "electron@$version"
+          node node_modules/electron/install.js
+          echo "PERRY_ELECTRON=$(node -p "require('electron')")" >> "$GITHUB_ENV"
+      - name: Smoke test on Electron as Node
+        run: node scripts/smoke-artifact.mjs "$RUNNER_TEMP/unpacked/perry" --node "$PERRY_ELECTRON" --out "$RUNNER_TEMP/out/smoke-electron-${{ matrix.target }}.json"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          retention-days: 14
+          name: perry-prebuilt-${{ matrix.target }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
+          compression-level: 0

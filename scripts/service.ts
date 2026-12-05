@@ -25,17 +25,17 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { dirname, join, posix, resolve, win32 } from "node:path";
-import { fileURLToPath } from "node:url";
-import { HOME, PATHS } from "../runner/home";
-import { bold, dim, green, red, yellow } from "./lib";
+import { dirname, join, posix, win32 } from "node:path";
+import { HOME, PATHS, perryFile } from "../runner/home";
+import { bold, dim, green, isEntry, red, yellow } from "./lib";
 
 export const LABEL = "com.perry.runner";
 export const UNIT = "perry-runner.service";
 export const TASK = process.env.PERRY_SERVICE_TASK ?? "Perry runner";
 
 /** Settings a service does not inherit from the shell it was installed from. */
-const CARRIED_ENV = ["PERRY_HOME", "PERRY_PORT", "PERRY_HOST", "PERRY_SERVICE_TASK", "PERRY_CODEX_SANDBOX", "PERRY_CODEX_WINDOWS_SANDBOX", "CODEX_HOME", "PERRY_NPM_REGISTRY"];
+// ELECTRON_RUN_AS_NODE and PERRY_ENV_FILE: a prebuilt Perry run by Electron's Node, with his settings in his home.
+const CARRIED_ENV = ["PERRY_HOME", "PERRY_PORT", "PERRY_HOST", "PERRY_SERVICE_TASK", "PERRY_CODEX_SANDBOX", "PERRY_CODEX_WINDOWS_SANDBOX", "CODEX_HOME", "PERRY_NPM_REGISTRY", "ELECTRON_RUN_AS_NODE", "PERRY_ENV_FILE"];
 
 type Step = { argv: string[]; mayFail?: boolean; retries?: number };
 export type ServiceFile = { path: string; content: string; encoding?: "utf8" | "utf16le" };
@@ -46,6 +46,8 @@ export type ServiceContext = {
   platform: NodeJS.Platform;
   repo: string;
   bun: string;
+  /** The script `run` is given to: scripts/perry.ts in a checkout, scripts/perry.mjs prebuilt. Absent, the checkout's. */
+  entry?: string;
   home: string;
   userHome: string;
   logFile: string;
@@ -74,6 +76,7 @@ export function serviceContext(): ServiceContext {
     platform: process.platform,
     repo: process.cwd(),
     bun: process.execPath,
+    entry: perryFile("scripts", "perry", process.cwd()),
     home: HOME,
     userHome: homedir(),
     logFile: join(PATHS.logs, "runner.log"),
@@ -95,7 +98,7 @@ export function servicePlan(ctx: ServiceContext): ServicePlan {
   // The target OS's separators, so a plan for any OS can be built and checked on any other.
   const { join } = ctx.platform === "win32" ? win32 : posix;
   // The runner and the dashboard together. No policy flag: the access chosen on the dashboard stands across restarts.
-  const args = [join(ctx.repo, "scripts", "perry.ts"), "run"];
+  const args = [ctx.entry ?? join(ctx.repo, "scripts", "perry.ts"), "run"];
 
   if (ctx.platform === "darwin") {
     const plist = join(ctx.userHome, "Library", "LaunchAgents", `${LABEL}.plist`);
@@ -278,7 +281,7 @@ function exec(argv: string[], quiet = true) {
 export function supervisorIdentity(pid: number, ctx = serviceContext(), verifyCommand = true): string | null {
   if (!Number.isSafeInteger(pid) || pid <= 0) return null;
   const quote = (text: string) => `'${text.replace(/'/g, "''")}'`;
-  const command = !verifyCommand ? "" : ` -and $p.CommandLine.Contains(${quote(win32.join(ctx.repo, "scripts", "perry.ts"))}) -and $p.CommandLine -match '(?:^|\\s)"?run"?(?:\\s|$)'`;
+  const command = !verifyCommand ? "" : ` -and $p.CommandLine.Contains(${quote(ctx.entry ?? win32.join(ctx.repo, "scripts", "perry.ts"))}) -and $p.CommandLine -match '(?:^|\\s)"?run"?(?:\\s|$)'`;
   const script = `$ProgressPreference = 'SilentlyContinue'; $p = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}'; if ($p -and $p.ExecutablePath -eq ${quote(ctx.bun)}${command}) { '${pid} ' + $p.CreationDate.ToUniversalTime().Ticks }`;
   const found = exec(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")]);
   return found.code === 0 && /^\d+ \d+$/.test(found.output) ? found.output : null;
@@ -508,7 +511,7 @@ async function main() {
 }
 
 // Imported by connect, doctor and the smoke test for its parts; run only as a script.
-if (resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
+if (isEntry(import.meta.url, "service")) {
   main().catch((error) => {
     console.error(error);
     process.exit(1);

@@ -56,6 +56,9 @@ const QUIET_ENDING_MS = 30_000;
 /** The microphone saying nothing this long while the other side talks is worth telling the owner. */
 const MIC_QUIET_MS = 3 * 60_000;
 
+/** A block's RMS as 0 to 1: the speech floor (-54 dBFS, meeting-page.js) is 0, ordinary talking (-20 dBFS) is 1. */
+const soundLevel = (rms) => (rms > 0 ? Math.min(1, Math.max(0, (20 * Math.log10(rms) + 54) / 34)) : 0);
+
 /**
  * `call(path, args)` calls Perry's server as his page does. `tell(state)` hears
  * each change: { phase: "off" | "starting" | "listening" | "stopping", id, title,
@@ -70,7 +73,7 @@ export function listener({ here, models, call, tell, onError }) {
   let lastEnded = null;
 
   const view = () => current
-    ? { phase: current.phase, id: current.id, title: current.title, startedAt: current.startedAt, mic: current.mic, system: current.system, behindMs: behind(current), droppedMs: current.droppedMs, callActive: otherCall, words: current.words, speech: current.speech?.provider === "groq" ? "Whisper Large v3 · Cloud" : current.speech?.model === "large-v3-turbo" ? "Whisper Large v3 Turbo · Local" : "Whisper Small · Local", ...(current.speechError ? { error: current.speechError } : {}), ...(current.progress ? { progress: current.progress } : {}), ...(micQuiet(current) ? { micQuietMs: micQuiet(current) } : {}), ...(current.endingAt ? { endingAt: current.endingAt, ending: current.endingWhy } : current.endingLeft ? { endingLeft: current.endingLeft, ending: current.endingWhy } : {}) }
+    ? { phase: current.phase, id: current.id, title: current.title, startedAt: current.startedAt, mic: current.mic, system: current.system, behindMs: behind(current), droppedMs: current.droppedMs, callActive: otherCall, words: current.words, level: current.level ?? 0, speech: current.speech?.provider === "groq" ? "Whisper Large v3 · Cloud" : current.speech?.model === "large-v3-turbo" ? "Whisper Large v3 Turbo · Local" : "Whisper Small · Local", ...(current.speechError ? { error: current.speechError } : {}), ...(current.progress ? { progress: current.progress } : {}), ...(micQuiet(current) ? { micQuietMs: micQuiet(current) } : {}), ...(current.endingAt ? { endingAt: current.endingAt, ending: current.endingWhy } : current.endingLeft ? { endingLeft: current.endingLeft, ending: current.endingWhy } : {}) }
     : { phase: "off", callActive: otherCall, ...(lastError ? { error: lastError } : {}), ...(lastEnded ? { ended: lastEnded } : {}) };
   /** How long the microphone has heard nothing while the computer's sound has, when that is long enough to say. */
   const micQuiet = (session) => {
@@ -334,6 +337,8 @@ export function listener({ here, models, call, tell, onError }) {
     if (status.mic) session.mic = status.mic;
     if (status.system) session.system = status.system;
     if (status.heard) session.heard = { mic: status.heard.mic, system: status.heard.system };
+    // For the pill's sound meter: the loudest either side was in the last second, from silence (0) to talking (1).
+    if (status.peak) session.level = soundLevel(Math.max(status.peak.mic ?? 0, status.peak.system ?? 0));
     if ((status.mic || status.system) && session.id) void call("meetings:heard", { id: session.id, mic: session.mic === "live", system: session.system === "live" }).catch(() => {});
     if (session.phase === "listening" && status.runningMs) {
       const spokeAt = Math.max(session.startedAt, session.spokeAt ?? 0);

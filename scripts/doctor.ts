@@ -16,18 +16,18 @@
 
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { platform, release, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { ENGINE_LABELS, updateOf, versionIn, type EngineKind } from "../convex/lib/engines";
 import { antigravityDirs } from "../runner/engines/antigravity";
 import { commandOf } from "../runner/engines/process";
 import { sandboxMode } from "../runner/codex";
-import { HOME, readRunnerConfig } from "../runner/home";
+import { envFile, HOME, readRunnerConfig } from "../runner/home";
 import { latestVersionNow, updateCommand } from "../runner/versions";
 import { megabytes, processTree, type ProcessMemory } from "../lib/process-memory";
 import { dim, green, INSTALL_COMMANDS, red, run, runCodex, runOnPath, yellow } from "./lib";
 import { serviceState } from "./service";
 
-const ENV_FILE = resolve(process.cwd(), ".env.local");
+const ENV_FILE = envFile();
 
 let failures = 0;
 

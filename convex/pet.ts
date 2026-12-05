@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { v } from "convex/values";
-import { HOME } from "../runner/home";
+import { HOME, perryFile } from "../runner/home";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { action, internalMutation, mutation, query, type ActionCtx, type QueryCtx } from "./_generated/server";
@@ -139,10 +139,10 @@ export const finish = internalMutation({
  * is what the page shows if it fails.
  */
 function perryPet(args: string[], onStep: (text: string) => void): Promise<{ code: number | null; output: string }> {
-  // The dashboard's server runs in the checkout (perry run starts it there), and `perry run` says where Bun is.
+  // The dashboard's server runs in Perry's folder (perry run starts it there), and `perry run` says what runs his scripts.
   const repo = process.cwd();
   return new Promise((resolve) => {
-    const child = spawn(/*turbopackIgnore: true*/ process.env.PERRY_BUN || "bun", [join(repo, "scripts", "perry.ts"), "pet", ...args], {
+    const child = spawn(/*turbopackIgnore: true*/ process.env.PERRY_BUN || "bun", [perryFile("scripts", "perry", repo), "pet", ...args], {
       cwd: repo,
       env: { ...process.env, PERRY_PROGRESS: "1" },
       stdio: ["ignore", "pipe", "pipe"],
