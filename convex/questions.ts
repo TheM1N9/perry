@@ -55,7 +55,8 @@ export async function phonePrompt(ctx: QueryCtx, id: Id<"userQuestions">, index:
   return { channel: request.phone.channel, externalId: request.phone.externalId, text: hide(text, await savedValues(ctx)) };
 }
 
-async function settle(ctx: MutationCtx, request: Doc<"userQuestions">, answers: Record<string, string[]>, decider?: Decider) {
+/** `decider`: the device that answered, or the messaging channel, so a later answer elsewhere hears where it went. */
+async function settle(ctx: MutationCtx, request: Doc<"userQuestions">, answers: Record<string, string[]>, decider?: Decider | { by: "telegram" | "whatsapp" }) {
   await ctx.db.patch(request._id, { answers, status: "answered", ...(decider ? { answeredBy: { ...decider, at: Date.now() } } : {}) });
   const chat = await ctx.db.get(request.conversationId);
   if (chat) await saveMessages(ctx, { threadId: chat.threadId, userId: chat.channel === "web" ? "web:dashboard" : `${chat.channel}:${chat.externalId}`, messages: [{ role: "user", content: `Answers to Perry's questions:\n${request.questions.map(q => `${q.question}\n${answers[q.id].join(", ")}`).join("\n\n")}` }] });
@@ -232,7 +233,7 @@ export const answerFromPhone = internalMutation({
     if (!values[0] || JSON.stringify(answers).length > 16000) return "Please send a non-empty answer under 16,000 characters.";
     const remaining = request.questions.filter(question => !answerValues(answers, question.id).length).length;
     if (remaining) await ctx.db.patch(request._id, { answers });
-    else await settle(ctx, request, answers);
+    else await settle(ctx, request, answers, { by: args.channel });
     return remaining ? `Answer saved. ${remaining} ${remaining === 1 ? "question still needs" : "questions still need"} your answer.` : "Answered. I’ll continue the same work.";
   },
 });

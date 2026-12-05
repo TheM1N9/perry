@@ -24,11 +24,11 @@ import { Spinner } from "@/components/ui/spinner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { NoteEditor } from "@/components/notes/editor";
 import { inspectMarkdown } from "@/components/notes/markdown";
 import { ActionButton, EmptyState, List, ListSkeleton, Page, RelativeTime, StatusBadge, TopBar, attempt } from "../common";
 import { useNoteSaves } from "./notes";
+import { removeWithUndo, useRemoving } from "../undo-remove";
 import { useChatDeadline } from "../chat/render-isolation";
 
 const isLive = (meeting: MeetingSummary) => meeting.endedAt === undefined && (meeting.status === "asked" || meeting.status === "listening");
@@ -66,7 +66,10 @@ function useTakeNotes() {
 
 export function Meetings() {
   const { dashboardKey: key } = useSession();
-  const meetings = useQuery(api.meetings.list, { key });
+  const listed = useQuery(api.meetings.list, { key });
+  // A meeting deleted with Undo (undo-remove.ts) leaves the list at once.
+  const removing = useRemoving();
+  const meetings = useMemo(() => listed?.filter((meeting) => !removing.has(meeting.id)), [listed, removing]);
   const takeNotes = useTakeNotes();
   const now = useNow(60_000);
   const live = meetings?.find(isLive);
@@ -193,7 +196,6 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
   const convex = useConvex();
   const note = useQuery(api.notes.get, meeting.noteId ? { key, id: meeting.noteId } : "skip");
   const stop = useMutation(api.meetings.stop);
-  const remove = useMutation(api.meetings.remove);
   const rename = useMutation(api.meetings.rename);
   const add = useMutation(api.meetings.addAction);
   const createChat = useMutation(api.dashboard.createChat);
@@ -201,7 +203,6 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
   const [title, setTitle] = useState(meeting.title);
   const [transcript, setTranscript] = useState(false);
   const [rewriting, setRewriting] = useState(false);
-  const [removing, setRemoving] = useState(false);
   const titleBox = useRef<HTMLInputElement>(null);
   // Set by the menu's Rename, read when the menu hands back the focus.
   const renameAsked = useRef(false);
@@ -259,7 +260,11 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
           {note && <DropdownMenuItem render={<Link href={noteHref(note.id)} />}><FileTextIcon />Edit in Brain</DropdownMenuItem>}
           <DropdownMenuItem onClick={() => void copyTranscript().catch((error) => error instanceof Error && error.message === NO_SPEECH ? toast.info(NO_SPEECH) : toast.error(errorText(error)))}><CopyIcon />Copy transcript</DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onClick={() => setRemoving(true)}><Trash2Icon />Delete</DropdownMenuItem>
+          {/* Deleted with Undo (undo-remove.ts): the transcript and its notes page go once the Undo runs out. */}
+          <DropdownMenuItem variant="destructive" onClick={() => {
+            router.push("/meetings");
+            removeWithUndo(convex, { id: meeting.id, path: "meetings:remove", args: { key, id: meeting.id }, message: `Deleted “${meeting.title}”. To-dos you added stay.`, onUndo: () => router.push(`/meetings/${meeting.id}`) });
+          }}><Trash2Icon />Delete</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </>}>
@@ -309,18 +314,6 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
       {transcript && <TranscriptPanel meeting={meeting} onClose={() => setTranscript(false)} />}
     </div>
     <RewriteDialog meeting={meeting} open={rewriting} onOpenChange={setRewriting} />
-    <AlertDialog open={removing} onOpenChange={setRemoving}>
-      <AlertDialogContent size="sm">
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete this meeting?</AlertDialogTitle>
-          <AlertDialogDescription>This deletes the transcript and its notes page. To-dos you added stay on your list.</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Keep it</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={() => void attempt(async () => { await remove({ key, id: meeting.id }); router.push("/meetings"); })}>Delete meeting</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   </>;
 }
 /** Problems with the recording, one line each, above the notes. */

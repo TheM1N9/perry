@@ -26,6 +26,12 @@ The dashboard and the pet stay open for days.
 - Anything kept mounted offscreen must stay small, since it still re-renders on every update.
 - A leak that only shows after an hour is a bug like any other.
 
+## Code review
+
+- Before every push, review the change with OpenQodex: `pnpm dlx openqodex@0.27.0 review` from the repository root (or the launcher `~/.openqodex/bin/openqodex review` where it is installed). It reviews unpushed commits plus uncommitted changes; `review '#<PR>'` reviews a pull request.
+- Fix every critical and major finding before pushing. Do not push on a blocked verdict.
+- Reviewers are Claude Code only (`.openqodex/config.yaml`). Do not add Codex.
+
 ## Next.js
 
 - Before writing Next.js code, read the relevant guide in `node_modules/next/dist/docs/`, the docs bundled with the installed Next.js 16. Heed deprecation notices.

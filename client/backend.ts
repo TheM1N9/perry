@@ -105,6 +105,12 @@ function anySignal(sources: AbortSignal[]) {
   return { signal: controller.signal, release };
 }
 
+/**
+ * How long a query nobody shows keeps its last answer: going back to a screen within it shows that answer at once
+ * while it is asked again (stale-while-revalidate). Nothing is fetched for it meanwhile.
+ */
+const IDLE_QUERY_TTL = 60_000;
+
 export const functionName = (ref: AnyFunction | string) => typeof ref === "string" ? ref : getFunctionName(ref);
 const keyOf = (name: string, args: unknown) => `${name}\u0000${JSON.stringify(args ?? {})}`;
 
@@ -248,6 +254,10 @@ export class BackendClient {
   private async admittedCall<T>(ref: AnyFunction, args: unknown, options: { timeoutMs?: number; retryLost?: boolean }, read = false) {
     const stableArgs: unknown = JSON.parse(JSON.stringify(args ?? {}));
     const until = Date.now() + (options.timeoutMs ?? 30_000);
+    // A write whose connection dropped may have been saved. Until an answer says otherwise, that is what the caller
+    // hears, even when a later attempt is turned away as busy (trackedCall: WriteOutcomeUnknownError).
+    let unsure: unknown;
+    const fail = (error: unknown) => unsure !== undefined && error instanceof BackendError && (error.status === 429 || error.status >= 500) ? unsure : error;
     for (let attempt = 0; ; attempt++) {
       try { return await this.call<T>(ref, stableArgs, { timeoutMs: Math.max(1, until - Date.now()) }); }
       catch (error) {
@@ -255,17 +265,20 @@ export class BackendClient {
         const lost = (read || options.retryLost) && !(error instanceof BackendError) && !(error instanceof Error && error.name === "TimeoutError") && !this.closed && attempt < 4;
         const busy = error instanceof BackendError && error.status === 429 && (read || error.admission);
         if (lost) {
+          if (!read) unsure = error;
           const delay = jittered(250 * 2 ** attempt);
           if (Date.now() + delay >= until) throw error;
           await this.pause(delay, error);
           continue;
         }
-        if (!(error instanceof BackendError) || (!serverRetry && !busy)) throw error;
+        if (!(error instanceof BackendError) || (!serverRetry && !busy)) throw fail(error);
         // A server's own Retry-After on a failure is kept as given; a busy wait, and our own backoff, are spread out.
         const own = error.retryAfterMs ?? (serverRetry ? 500 * 2 ** attempt : Math.min(1000 * 2 ** attempt, 5_000));
         const delay = busy || error.retryAfterMs === undefined ? jittered(own) : own;
-        if (this.closed || Date.now() + delay >= until) throw error;
-        await this.pause(delay, error);
+        const room = until - Date.now();
+        if (this.closed || own >= room) throw fail(error);
+        // Jitter may stretch the wait by at most half the time the wait as asked leaves, so the retry keeps real time.
+        await this.pause(Math.min(delay, (own + room) / 2), error);
       }
     }
   }
@@ -383,7 +396,7 @@ export class BackendClient {
     this.subscriptions.set(key, sub);
     const retained = !sub.error && sub.retainedBytes;
     // A failed snapshot would throw before a retry can mount and subscribe.
-    const ttl = sub.error ? 0 : isChatHistory(sub.name) ? (retained ? RECENT_CHAT_TTL : 0) : isChatPayload(sub.name) ? 0 : 5_000;
+    const ttl = sub.error ? 0 : isChatHistory(sub.name) ? (retained ? RECENT_CHAT_TTL : 0) : isChatPayload(sub.name) ? 0 : IDLE_QUERY_TTL;
     if (!ttl) {
       if (this.subscriptions.get(key) === sub) this.subscriptions.delete(key);
       return;

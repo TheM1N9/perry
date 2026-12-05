@@ -1,6 +1,7 @@
 "use client";
 
-import { PlusIcon, SmartphoneIcon, TriangleAlertIcon } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { CheckIcon, PlusIcon, SmartphoneIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { useAction, useMutation, useQuery } from "@/client/react";
@@ -57,6 +58,18 @@ export function Devices() {
     }
   };
 
+  // "Pair a phone or computer" from ⌘K (/settings/devices?pair=1) starts a code at once; the address is left clean.
+  const params = useSearchParams();
+  const asked = params?.get("pair") === "1";
+  const started = useRef(false);
+  useEffect(() => {
+    if (!asked || !view || started.current) return;
+    started.current = true;
+    window.history.replaceState(window.history.state, "", window.location.pathname);
+    if (!pairing) void pair();
+    // pair() reads the latest count itself; only the ask and the first load matter here.
+  }, [asked, view]);
+
   return (
     <Section title="Devices" icon={<SmartphoneIcon />} tip="Phones and computers with the Perry app. Each has a key of its own, which can do everything but pair or remove devices, change keys, logins and connections, sync or update Perry."
       actions={!pairing && view ? <Button variant="outline" disabled={making} onClick={() => void pair()}><PlusIcon />Pair a phone or computer</Button> : undefined}>
@@ -79,59 +92,83 @@ export function Devices() {
 
 /**
  * The code just made: as a QR code for a phone, as text to type, and as a link to paste into the desktop app on
- * another computer. A code 10 wrong tries closed says so, with a new one a click away (E2).
+ * another computer. The QR shows only once one of Perry's addresses has answered (E3). When the code stops
+ * working, after its time or 10 wrong tries, it says which, once, out loud too, and New code is the big button
+ * where the code was (E2).
  */
 function PairingPanel({ pairing, closed, onClose, onAgain }: { pairing: PairStart & { skew: number }; closed: boolean; onClose: () => void; onAgain: () => void }) {
   const now = useNow(1000) + pairing.skew;
   const left = closed ? 0 : Math.max(0, pairing.expiresAt - now);
+  const state = closed ? "closed" : left > 0 ? "open" : "expired";
   const httpsOnly = pairing.urls.every((url) => url.via === "tailscale-https");
+  // An older server does not say which answered; then a QR it made is shown, as before.
+  const answered = pairing.answered ?? (pairing.qrImage ? pairing.urls.map((url) => url.url) : []);
+  const reachable = answered.length > 0;
+  const ended = state !== "open";
+  // Said once as it changes, never each second of the countdown.
+  const said = state === "closed" ? "This code closed after 10 wrong tries. Make a new one." : state === "expired" ? "This code expired. Make a new one." : "";
   return (
-    <div className="border-l-2 border-primary/60 pl-4" aria-live="polite" data-device-pairing={closed ? "closed" : left > 0 ? "open" : "expired"}>
+    <div className="border-l-2 border-primary/60 pl-4" data-device-pairing={state} data-pairing-reachable={reachable}>
+      <p className="sr-only" aria-live="polite" data-pairing-said>{said}</p>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <p className="text-sm font-medium">Scan with the Perry app</p>
-        <p className="nums text-sm text-muted-foreground">
-          {closed ? "Closed after 10 wrong tries: make a new one" : left > 0 ? `Works once, for ${Math.floor(left / 60_000)}:${String(Math.floor(left / 1000) % 60).padStart(2, "0")} more` : "Expired: make a new one"}
+        <p className="text-sm font-medium">{ended ? (state === "closed" ? "Code closed" : "Code expired") : reachable ? "Scan with the Perry app" : "Type the code in the Perry app"}</p>
+        <p className={`nums text-sm ${ended ? "text-warning" : "text-muted-foreground"}`} aria-hidden={!ended || undefined}>
+          {state === "closed" ? "Closed after 10 wrong tries" : state === "expired" ? "Expired" : `Works once, for ${Math.floor(left / 60_000)}:${String(Math.floor(left / 1000) % 60).padStart(2, "0")} more`}
         </p>
       </div>
-      {pairing.qrImage && left > 0 ? (
+      {ended ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button onClick={onAgain} data-pairing-new>New code</Button>
+          <Button variant="ghost" onClick={onClose}>Close</Button>
+        </div>
+      ) : pairing.qrImage && reachable ? (
         // A data URL made on the server (convex/devices.ts); next/image adds nothing for it.
         // eslint-disable-next-line @next/next/no-img-element
         <img src={pairing.qrImage} alt="Pairing QR code" width={240} height={240} className="mt-3 rounded-lg bg-white p-1" data-pairing-qr />
-      ) : !pairing.qrImage && (
+      ) : (
         <div className="mt-3 flex items-start gap-1.5 text-sm text-muted-foreground" data-pairing-unreachable>
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" />
           <div className="grid gap-2">
-            <p>A phone can&apos;t reach Perry yet: it listens on this computer alone, and Tailscale isn&apos;t serving it. Set up “Reach Perry from anywhere” below (recommended), or turn on “Let other devices reach Perry”, then make a new code.</p>
+            <p>
+              {pairing.urls.length
+                ? "None of Perry's addresses answered just now, so there's no QR code yet. Check that Perry can be reached below, then check again."
+                : <>A phone can&apos;t reach Perry yet: it listens on this computer alone, and Tailscale isn&apos;t serving it. Set up “Reach Perry from anywhere” below (recommended), or turn on “Let other devices reach Perry”, then make a new code.</>}
+            </p>
+            <div><Button size="sm" variant="outline" onClick={onAgain}>Check again</Button></div>
           </div>
         </div>
       )}
-      <p className="mt-4 text-sm font-medium">Or type the code{pairing.urls[0] ? " and address" : ""}</p>
-      <CodeDisplay className="mt-2" data-pairing-code>{pairing.code}</CodeDisplay>
+      <p className="mt-4 text-sm font-medium">{reachable && !ended ? "Or type the code" : "The code"}{pairing.urls[0] ? " and address" : ""}</p>
+      <CodeDisplay className={ended ? "mt-2 line-through opacity-50" : "mt-2"} data-pairing-code aria-label={ended ? `Code ${pairing.code}, no longer works` : undefined}>{pairing.code}</CodeDisplay>
       {pairing.urls.length > 0 && (
         <ul className="mt-3 grid gap-1 text-sm" aria-label="Where the app finds Perry">
           {pairing.urls.map((url) => (
-            <li key={url.url} className="flex flex-wrap items-baseline gap-x-2">
+            <li key={url.url} className="flex flex-wrap items-baseline gap-x-2" data-pairing-url={answered.includes(url.url) ? "answered" : "silent"}>
               <span className="font-mono text-xs">{url.url}</span>
               <span className="text-xs text-muted-foreground">{VIA[url.via]}</span>
+              {pairing.answered && (answered.includes(url.url)
+                ? <span className="inline-flex items-center gap-0.5 text-xs text-success"><CheckIcon aria-hidden className="size-3" />Answers</span>
+                : <span className="text-xs text-warning">No answer</span>)}
             </li>
           ))}
         </ul>
       )}
-      {pairing.qr && left > 0 && (
+      {pairing.qr && !ended && (
         <p className="mt-3 flex flex-wrap items-center gap-x-1 text-xs text-pretty text-muted-foreground">
-          Pairing the desktop app on another computer? Copy this link and paste it there as Perry&apos;s address: it tries each address in turn.
+          Pairing the desktop app on another computer? Paste this link there as Perry&apos;s address.
           <CopyButton value={pairing.qr} label="Copy pairing link" size="icon-xs" />
         </p>
       )}
-      {pairing.urls.length > 0 && !httpsOnly && (
+      {pairing.urls.length > 0 && !httpsOnly && !ended && (
         <p className="mt-3 text-xs text-pretty text-muted-foreground">
-          The app tries these in order. On a local network what it sends is not encrypted on the way: pair over one you trust, or use Tailscale.
+          On a local network what the app sends isn&apos;t encrypted on the way: pair over one you trust, or use Tailscale.
         </p>
       )}
-      <div className="mt-4 flex gap-2">
-        {left === 0 && <Button size="sm" variant="outline" onClick={onAgain}>New code</Button>}
-        <Button variant="ghost" size="sm" onClick={onClose}>{left > 0 ? "Cancel" : "Close"}</Button>
-      </div>
+      {!ended && (
+        <div className="mt-4 flex gap-2">
+          <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
+        </div>
+      )}
     </div>
   );
 }
