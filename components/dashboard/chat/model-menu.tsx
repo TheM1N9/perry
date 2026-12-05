@@ -96,6 +96,13 @@ export function ModelMenu({ models, model, onModel, modelInfo, effort, onEffort 
   // The list keeps the height of its longest tab, so it does not jump as tabs change.
   const rows = Math.min(MAX_ROWS, Math.max(1, recentModels.length, ...engines.map((engine) => modelsOf(all, engine).length)));
   const rail = tabs.length > 1;
+  const loaded = models !== undefined;
+
+  // On open, a new tab or a new search: the chosen model in view, or the top of the results. Not on hover.
+  useEffect(() => {
+    if (searching) list.current?.scrollTo({ top: 0 });
+    else list.current?.querySelector('[role="option"][aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [tab, query, searching, loaded]);
 
   if (models === undefined) return <p className="px-2.5 py-2 text-sm text-muted-foreground">Loading…</p>;
   if (!models.length) return <p className="px-2.5 py-2 text-sm text-muted-foreground">No engine is signed in on a connected computer.</p>;

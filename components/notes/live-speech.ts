@@ -153,13 +153,13 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     if (mounted.current) setFailed(kept.current.length);
   };
 
-  /** Send one piece to be written down. After a failure, the pieces after it wait with it, in order. */
   /** A failure ends dictation, including one still opening: what is said next would only wait behind it. */
   const halt = () => {
     if (opening.current) { opening.current.cancelled = true; opening.current = null; }
     if (session.current) close(session.current, true);
   };
 
+  /** Send one piece to be written down. After a failure, the pieces after it wait with it, in order. */
   const send = async (pcm: string) => {
     if (kept.current.length) { keep(pcm); return; }
     try {
@@ -386,6 +386,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       const pieces = kept.current;
       kept.current = [];
       window.clearTimeout(keptTimer.current);
+      if (mounted.current) setFailed(0);
       for (const pcm of pieces) if (mounted.current) await send(pcm);
     });
   };
