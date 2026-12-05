@@ -15,7 +15,7 @@ import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { carriedNewer, currentDir, releaseInUse, releasesDir, releaseVersion } from "../../pet/desktop/release.js";
 import { setupFlow } from "../../pet/desktop/setup.js";
-import { compareVersions } from "../../pet/desktop/version.js";
+import { compareVersions, isVersion } from "../../pet/desktop/version.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const [releaseArg, outArg] = process.argv.slice(2);
@@ -24,7 +24,7 @@ if (process.platform !== "linux") throw new Error("Linux only: systemd's user ma
 const release = resolve(releaseArg);
 const out = resolve(outArg);
 const version = releaseVersion(release);
-if (!version || compareVersions(version, version) === null) throw new Error(`${release} is not a Perry release with a version that can be compared`);
+if (!version || !isVersion(version)) throw new Error(`${release} is not a Perry release with a version that can be compared`);
 
 const checks = [];
 const check = (name, ok, detail = "") => {
@@ -172,13 +172,23 @@ try {
   const versions = { old: "0.0.1-nightly.1", now: version, next: after(version), carried: after(after(version)) };
   if (compareVersions(versions.old, versions.now) !== -1) throw new Error(`${version} is too old to test updating to`);
 
-  // An owner's Perry, set up by an app carrying the older release, his port and the test's release feed in his settings.
+  // An owner's Perry, set up by an app that carries none (one run from a checkout): it downloads the channel's newest,
+  // the older release, his port and the test's release feed in his settings.
   mkdirSync(join(home, "files"), { recursive: true });
   writeFileSync(join(home, "files", "keep.txt"), "the owner's\n");
   writeFileSync(join(home, "settings.env"), `# Perry's settings\nDASHBOARD_KEY=${key}\nPERRY_HOST=127.0.0.1\nPERRY_PORT=${port}\nPERRY_RELEASES=${releases}\n`, { mode: 0o600 });
-  flow = setupFlow({ fetch, home, commit: "test", bundled: staged(versions.old), execPath: process.execPath, env, onChange: () => {}, onError: (message, cause) => console.error(message, cause) });
+  flow = setupFlow({ fetch, home, bundled: null, execPath: process.execPath, env: { ...env, PERRY_RELEASES: releases }, onChange: () => {}, onError: (message, cause) => console.error(message, cause) });
+  // 0. A download that doesn't match its checksum stops the app's setup, with words and Try again, and leaves nothing.
+  publish(versions.old, { corrupt: true });
+  const stopped = await flow.run();
+  const said = flow.state();
+  check("the app's setup refuses a download that doesn't match", !stopped && said.steps[0].state === "failed" && /didn't check out/.test(said.error?.message ?? "") && /checksum/.test(said.error?.details ?? "") && said.error?.retry !== false,
+    `${said.error?.message ?? "no error"} | ${said.error?.details ?? ""}`);
+  check("the app's setup left nothing behind", !existsSync(releasesDir(home)) || listed().length === 0, existsSync(releasesDir(home)) ? listed().join(", ") : "");
+  check("nor anything half-downloaded", leftovers().length === 0 && !existsSync(currentDir(home)), leftovers().join(", "));
+  publish(versions.old);
   const setUp = await flow.run();
-  check(`set up on Perry ${versions.old}`, setUp, flow.state().error ? `${flow.state().error.message}\n${flow.state().error.details ?? ""}` : "");
+  check(`set up on Perry ${versions.old}, downloaded`, setUp && flow.state().steps[0].label === "Download Perry", flow.state().error ? `${flow.state().error.message}\n${flow.state().error.details ?? ""}` : flow.state().steps[0].detail);
   flow.dispose();
   flow = null;
   if (!setUp) throw new Error("setup failed");
@@ -241,7 +251,7 @@ try {
   // 5. The desktop app, updated, carrying a newer Perry: never onto an older one, onto the newer one.
   check("an app carrying an older Perry moves nothing", !carriedNewer(home, staged(versions.now)));
   check("an app carrying a newer Perry moves him", carriedNewer(home, staged(versions.carried)));
-  flow = setupFlow({ fetch, home, commit: "test", bundled: staged(versions.carried), execPath: process.execPath, env, onChange: () => {}, onError: (message, cause) => console.error(message, cause) });
+  flow = setupFlow({ fetch, home, bundled: staged(versions.carried), execPath: process.execPath, env, onChange: () => {}, onError: (message, cause) => console.error(message, cause) });
   const moved = await flow.run();
   check(`the app moves Perry onto ${versions.carried}`, moved && flow.state().moving === true, flow.state().error ? `${flow.state().error.message}\n${flow.state().error.details ?? ""}` : `moving: ${flow.state().moving}`);
   await onRelease(versions.carried, kept, "app update");

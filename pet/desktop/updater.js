@@ -3,13 +3,13 @@
  * (version.js): pet/installer/build.mjs names the channel's address in the app's app-update.yml, beside the update
  * files it writes with the installers. An app built from a checkout, or without Perry, has none and never looks.
  *
- * Where the app can replace itself (Windows' installer, Linux's AppImage), a newer app downloads in the background and
- * goes in as the app quits, or at once from the menu; opened again, it carries a newer Perry, and moves Perry onto it
- * (setup.js). Where it can't (macOS until the app is signed: Squirrel takes only a signed app; a deb, which needs an
- * administrator), the menu offers the newer app's download page instead.
+ * Where the app can replace itself (Windows' installer, Linux's AppImage, a signed Mac app), a newer app downloads in the
+ * background and goes in as the app quits, or at once from the menu; opened again, it carries a newer Perry, and moves
+ * Perry onto it (setup.js). Where it can't (an unsigned Mac app: Squirrel takes only a signed one; a deb, which needs
+ * an administrator), the menu offers the newer app's download page instead.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { app, shell } from "electron";
 import electronUpdater from "electron-updater";
@@ -19,8 +19,19 @@ import { channelOf, RELEASES } from "./version.js";
 const FIRST_LOOK_MS = 60_000;
 const LOOK_EVERY_MS = 6 * 60 * 60_000;
 
-/** Whether this app can put a newer one in its own place. */
-const replacesItself = (platform = process.platform, env = process.env) => platform === "win32" || (platform === "linux" && Boolean(env.APPIMAGE));
+/**
+ * Whether this app can put a newer one in its own place: Windows' installer, Linux's AppImage, and a Mac app that was
+ * signed (pet/installer/build.mjs marks it so in its package.json).
+ */
+function replacesItself(platform = process.platform, env = process.env) {
+  if (platform === "win32" || (platform === "linux" && Boolean(env.APPIMAGE))) return true;
+  if (platform !== "darwin") return false;
+  try {
+    return JSON.parse(readFileSync(join(app.getAppPath(), "package.json"), "utf8")).perryUpdates?.replaces === true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Looks for a newer app, and says what it found through `onChange({ version, ready })`: `version` the newer one, or

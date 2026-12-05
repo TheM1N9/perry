@@ -7,17 +7,26 @@
  *   <home>/runtime/versions/<version>/   a release, complete or not there at all
  *   <home>/runtime/current               a link to the release in use (a junction on Windows)
  *
- * The release in use and the one before it are kept; older ones go. Nothing is built or downloaded.
+ * The release in use and the one before it are kept; older ones go. Nothing is built.
+ *
+ * A release can also come from Perry's channel (version.js), as install.sh and install.ps1 get one: this computer's
+ * perry command archive, checked against the release's SHA256SUMS, unpacked and moved in whole (downloadRelease).
+ * `perry update` and the dashboard get newer ones that way (scripts/perry.ts), and an app that carries no Perry gets
+ * its first one (setup.js).
  *
  * A release runs on the Node it carries (the perry command's release, which every app carries too: its npm installs
  * engines, and an engine that is a Node script runs on it, on a computer with no Node; and Linux's AppImage starts
  * Electron with Chromium's --no-sandbox, which Electron run as Node refuses), else on this app's Electron run as Node.
  */
 
-import { existsSync, readFileSync, readlinkSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync } from "node:fs";
 import { cp, mkdir, readdir, readlink, rename, rm, symlink, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { compareVersions } from "./version.js";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { archiveName, compareVersions } from "./version.js";
 
 /** What a version may be called: it names a folder. */
 const VERSION = /^[A-Za-z0-9._+-]+$/;
@@ -126,5 +135,129 @@ export async function useRelease({ home, target, previous, platform = process.pl
   for (const name of await readdir(releasesDir(home))) {
     const dir = join(releasesDir(home), name);
     if (dir !== target && dir !== previous) await rm(dir, { recursive: true, force: true }).catch(() => { /* in use (Windows): next time */ });
+  }
+}
+
+// --- A release from Perry's channel -------------------------------------------------------
+
+/** A whole archive is given this long: a slow connection, but not one that hangs for ever. */
+const DOWNLOAD_MS = 20 * 60_000;
+/** A download folder left this long ago was cut off (Perry or the app stopped mid-way): no download takes a day. */
+const STALE_MS = 24 * 60 * 60_000;
+
+async function get(url, timeoutMs, signal) {
+  const limit = signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs);
+  let response;
+  // A connection the server closed while it sat idle fails the request sent on it before any answer: tried once more,
+  // on a new one. A request that was answered, or stopped, is not.
+  for (let attempt = 1; !response; attempt++) {
+    try {
+      response = await fetch(url, { signal: limit });
+    } catch (error) {
+      if (limit.aborted || attempt >= 2) throw new Error(`${url}: ${error?.cause?.message ?? error?.message ?? error}`, { cause: error });
+    }
+  }
+  if (!response.ok || !response.body) throw new Error(`${url} answered ${response.status}`);
+  return response;
+}
+
+/**
+ * What the newest release on the channel at `base` says of itself (release.json): { version, commit, channel }.
+ *
+ * @param {string} base
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<{ version: string, commit?: string, channel?: string }>}
+ */
+export async function newestRelease(base, { signal } = {}) {
+  const info = await (await get(`${base}/release.json`, 30_000, signal)).json();
+  if (typeof info?.version !== "string" || !VERSION.test(info.version)) throw new Error(`${base}/release.json names no version`);
+  return info;
+}
+
+/** `url` saved as `file`, `onBytes(received, total)` told as it comes; resolves its SHA-256. */
+async function save(url, file, { signal, onBytes }) {
+  const response = await get(url, DOWNLOAD_MS, signal);
+  const total = Number(response.headers.get("content-length")) || 0;
+  const hash = createHash("sha256");
+  let received = 0;
+  const tap = new Transform({
+    transform(chunk, _encoding, next) {
+      hash.update(chunk);
+      received += chunk.length;
+      onBytes?.(received, total);
+      next(null, chunk);
+    },
+  });
+  await pipeline(Readable.fromWeb(response.body), tap, createWriteStream(file), { signal });
+  return hash.digest("hex");
+}
+
+/** `program args`, without holding up this process (Perry, or the app, goes on meanwhile): its exit code and errors. */
+function run(program, args) {
+  return new Promise((done) => {
+    const child = spawn(program, args, { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+    let output = "";
+    child.stderr.on("data", (chunk) => { output = (output + chunk).slice(-2000); });
+    child.on("error", (error) => done({ code: null, output: error.message }));
+    child.on("close", (code) => done({ code, output }));
+  });
+}
+
+/** Windows' own tar (bsdtar), which unpacks a zip; anywhere else, the system's. */
+const tarProgram = (platform) => platform === "win32" ? join(process.env.SystemRoot ?? process.env.SYSTEMROOT ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+
+/**
+ * Release `version` from `base` (its channel's download address) in <home>/runtime/versions/<version>, unless it is
+ * there already; resolves that folder. Throws, saying why, when it can't be got whole: the folder is then left as it
+ * was, and nothing else is touched. `note(line)` hears each step, `onBytes(received, total)` the download.
+ *
+ * @param {{ home: string, base: string, version: string, note?: (line: string) => void, onBytes?: (received: number, total: number) => void, signal?: AbortSignal, platform?: NodeJS.Platform, arch?: string }} options
+ * @returns {Promise<string>}
+ */
+export async function downloadRelease({ home, base, version, note = () => {}, onBytes, signal, platform = process.platform, arch = process.arch }) {
+  const name = archiveName(platform, arch);
+  if (!name) throw new Error(`There is no Perry release for ${platform}-${arch}.`);
+  const versions = releasesDir(home);
+  const target = join(versions, version);
+  if (complete(target) && releaseVersion(target) === version) {
+    note(`Perry ${version} is in Perry's folder already`);
+    return target;
+  }
+  // Beside the releases rather than among them, so a release's folder is only ever a whole one, and on the same disk,
+  // so it moves in by renaming.
+  const runtime = dirname(versions);
+  mkdirSync(runtime, { recursive: true });
+  for (const entry of readdirSync(runtime)) {
+    const old = join(runtime, entry);
+    try { if (entry.startsWith(".update-") && Date.now() - statSync(old).mtimeMs > STALE_MS) rmSync(old, { recursive: true, force: true }); } catch { /* gone, or held: next time */ }
+  }
+  const work = join(runtime, `.update-${randomBytes(6).toString("hex")}`);
+  mkdirSync(work, { recursive: true });
+  try {
+    const sums = await (await get(`${base}/SHA256SUMS`, 60_000, signal)).text();
+    const want = sums.split(/\r?\n/).map((line) => line.trim().split(/\s+/)).find(([, file]) => file === name || file === `*${name}`)?.[0]?.toLowerCase();
+    if (!want) throw new Error(`The release's checksums don't list ${name}.`);
+    note(`downloading ${name}`);
+    const archive = join(work, name);
+    if (await save(`${base}/${name}`, archive, { signal, onBytes }) !== want) throw new Error(`${name} didn't match its checksum. Try again; if it happens again, tell us.`);
+    note(`unpacking ${name}`);
+    const unpacked = join(work, "x");
+    mkdirSync(unpacked);
+    const unpack = await run(tarProgram(platform), [platform === "win32" ? "-xf" : "-xzf", archive, "-C", unpacked]);
+    if (unpack.code !== 0) throw new Error(`Couldn't unpack ${name}: ${(unpack.output || `exit ${unpack.code}`).trim().slice(-300)}`);
+    const dir = join(unpacked, "perry");
+    const named = releaseVersion(dir);
+    if (!complete(dir)) throw new Error(`${name} is not a release of Perry.`);
+    // The channel moved on between the look and the download: what was asked for is gone, and the newer one is for the next look.
+    if (named !== version) throw new Error(`The newest release changed while it downloaded (Perry ${named}, not ${version}). Try again.`);
+    mkdirSync(versions, { recursive: true });
+    rmSync(`${target}.partial`, { recursive: true, force: true });
+    renameSync(dir, `${target}.partial`);
+    rmSync(target, { recursive: true, force: true });
+    renameSync(`${target}.partial`, target);
+    note(`Perry ${version} is in Perry's folder`);
+    return target;
+  } finally {
+    rmSync(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
   }
 }

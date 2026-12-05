@@ -42,7 +42,7 @@ import { fileURLToPath } from "node:url";
 import type { Readable } from "node:stream";
 import { z } from "zod";
 import { releaseFeed, standing, type UpdateRequest, type UpdateResult } from "../convex/lib/checkout";
-import { releaseInUse, releaseProgram, releasesDir, releaseVersion, useRelease } from "../pet/desktop/release.js";
+import { downloadRelease, releaseInUse, releaseProgram, releasesDir, releaseVersion, useRelease } from "../pet/desktop/release.js";
 import { listensOnNetwork, networkAccessHint, reachableAddresses } from "../convex/lib/devices";
 import { HOME, isPrebuilt, PATHS, perryFile, readRunnerConfig, runtimeBins, steady, writeRunnerConfig } from "../runner/home";
 import { bold, dim, done, green, isEntry, red, run, spinner, tail, yellow } from "./lib";
@@ -775,7 +775,7 @@ function link({ quiet = false } = {}): boolean {
   const runs = PREBUILT ? `"${process.execPath}"` : `"${process.execPath}" --cwd "${REPO}"`;
   const asNode = process.versions.electron ? { sh: "ELECTRON_RUN_AS_NODE=1; export ELECTRON_RUN_AS_NODE\n", cmd: "set ELECTRON_RUN_AS_NODE=1\r\n" } : { sh: "", cmd: "" };
   // A Node the installer put in ~/.perry/node (the owner's was missing or too old), and the tools the desktop app's
-  // setup keeps in ~/.perry/runtime (Node, Bun, pnpm: pet/desktop/runtime.js), come first for Perry alone: the app is
+  // setup kept in ~/.perry/runtime before it carried Perry (Node, Bun, pnpm: pet/desktop/runtime.js), come first for Perry alone: the app is
   // started with a bare PATH, and whatever this runs (the service, its runner, an engine's install) inherits it.
   const own = [join(HOME, "node", "bin"), ...runtimeBins()].filter((dir) => existsSync(dir));
   // A release of the perry command (install.sh, install.ps1) has a launcher of its own, beside its own Node: this one
@@ -1167,7 +1167,7 @@ async function setup(args: string[]) {
 type Outcome = Omit<UpdateResult, "id" | "by" | "at" | "log">;
 
 /**
- * The release that the dashboard asked for, got while Perry keeps running (scripts/release-update.ts), then handed to
+ * The release that the dashboard asked for, got while Perry keeps running (pet/desktop/release.js, downloadRelease), then handed to
  * a `perry update --finish` of its own, outside Perry's service: switching releases stops the service, and with it
  * everything it started, this process included. That finishes as `perry update` does (finishRelease) and leaves how
  * it went in update-result.json, which the new release's dashboard reads as it starts.
@@ -1175,7 +1175,6 @@ type Outcome = Omit<UpdateResult, "id" | "by" | "at" | "log">;
 async function releaseSelfUpdate({ asked, from, version: to, say, record }: { asked: UpdateRequest; from: string; version: string; say: (line: string) => void; record: (outcome: Outcome) => void }) {
   const title = `Perry ${to}`;
   say(`${title} is out; getting it while Perry keeps running`);
-  const { downloadRelease } = await import("./release-update");
   try {
     await downloadRelease({ home: HOME, base: releaseFeed(REPO, withSettings()).base, version: to, note: say });
   } catch (error) {
@@ -1319,7 +1318,6 @@ async function updateRelease() {
   const getting = await spinner(`Getting Perry ${to}…`);
   let target: string;
   try {
-    const { downloadRelease } = await import("./release-update");
     target = await downloadRelease({ home: HOME, base: releaseFeed(REPO, withSettings()).base, version: to });
   } catch (error) {
     getting.fail(red(error instanceof Error ? error.message : String(error)));
