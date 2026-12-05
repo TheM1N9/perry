@@ -85,7 +85,9 @@ export default function Board() {
     return () => clearTimeout(timer);
   }, [serverId, keptKey]);
   const lanes = live ?? last ?? kept;
-  const readOnly = offline || !live;
+  // Read only offline, or while the lanes shown are not live yet. Out of focus (a sheet over it) its reads pause, but
+  // what it shows is still the last live Board, so its buttons stay as they were rather than dimming behind the sheet.
+  const readOnly = offline || (!live && (focused || !last));
   const updating = focused && !live && !offline;
   const checking = useSteady(updating && !lanes);
 
@@ -109,6 +111,14 @@ export default function Board() {
     hide(id);
     setSettling((before) => { if (!before.has(id)) return before; const after = new Map(before); after.delete(id); return after; });
   }, [hide]);
+  // Held from the moment an answer leaves: Perry's list can drop it before the answer comes back.
+  const holdAnswering = useCallback((approval: PendingApproval) => {
+    setSettling((before) => before.has(approval.id) ? before : new Map(before).set(approval.id, { approval, text: null, leaving: false }));
+  }, []);
+  // Not through: let go, so the row shows as Perry's list has it, with its warning, to answer again.
+  const letGo = useCallback((approval: PendingApproval) => {
+    setSettling((before) => { if (before.get(approval.id)?.text !== null) return before; const after = new Map(before); after.delete(approval.id); return after; });
+  }, []);
   const settle = useCallback((approval: PendingApproval, result: Outcome) => {
     setSettling((before) => new Map(before).set(approval.id, { approval, text: result.text, leaving: false }));
     timers.current.get(approval.id)?.forEach(clearTimeout);
@@ -134,7 +144,7 @@ export default function Board() {
   const control = usePauseControl({ serverKey: key, view: pause.value, disabled: readOnly, onError: (text) => say({ tone: "warning", text }) });
   const needs = useMemo(() => mergeNeeds(lanes?.needs ?? [], settling, gone, shownApproval?.id), [lanes, settling, gone, shownApproval?.id]);
   // Counted at once: an answered approval saying what became of it is no longer waiting on you.
-  const waiting = needs.filter((need) => need.kind !== "approval" || !settling.has(need.approval.id)).length;
+  const waiting = needs.filter((need) => need.kind !== "approval" || !settling.get(need.approval.id)?.text).length;
   // Nothing left in Needs you but lines on their way out: the lane goes as one.
   const needsLeaving = needs.length > 0 && needs.every((need) => need.kind === "approval" && settling.get(need.approval.id)?.leaving);
   const finishNeeds = () => { for (const need of needs) if (need.kind === "approval") finish(need.approval.id); };
@@ -158,13 +168,14 @@ export default function Board() {
         <LayoutAnimationConfig skipEntering>
           <ConnectionBanner />
           <PushCard />
-          {outcome ? <OutcomeLine key={outcome.text} outcome={outcome} onDone={close} /> : null}
+          {outcome ? <OutcomeLine key={outcome.text} outcome={outcome} onDone={outcome.about && outcome.about === focus.approval ? close : () => say(null)} /> : null}
           {settledText ? <OutcomeLine key={settledText} outcome={{ tone: "quiet", text: settledText }} onDone={close} /> : null}
           {shownApproval ? (
             <Collapse key={shownApproval.id} leaving={Boolean(openedSettling?.leaving)} gap={GAP} onGone={() => finish(shownApproval.id)}>
               <Animated.View entering={FADE_IN} className="gap-2">
-                <Lane id="opened" title="Opened" count={openedSettling ? 0 : 1}>
-                  <ApprovalRow approval={shownApproval} offline={readOnly} focused settled={openedSettling?.text} onSettled={settle} />
+                <Lane id="opened" title="Opened" count={openedSettling?.text ? 0 : 1}>
+                  <ApprovalRow approval={shownApproval} offline={readOnly} disconnected={offline} focused settled={openedSettling?.text ?? undefined}
+                    onAnswering={holdAnswering} onSettled={settle} onFailed={letGo} />
                 </Lane>
                 {openedSettling ? null : <Action fullWidth label="Close" onPress={close} />}
               </Animated.View>
@@ -179,7 +190,8 @@ export default function Board() {
                       {needs.map((need, index) => need.kind === "approval" ? (
                         <Collapse key={need.id} leaving={Boolean(settling.get(need.approval.id)?.leaving)} onGone={() => finish(need.approval.id)}>
                           <Slot first={index === 0}>
-                            <ApprovalRow approval={need.approval} offline={readOnly} settled={settling.get(need.approval.id)?.text} onSettled={settle} />
+                            <ApprovalRow approval={need.approval} offline={readOnly} disconnected={offline} settled={settling.get(need.approval.id)?.text ?? undefined}
+                              onAnswering={holdAnswering} onSettled={settle} onFailed={letGo} />
                           </Slot>
                         </Collapse>
                       ) : <Slot key={need.id} first={index === 0}><NeedRow need={need} offline={offline} /></Slot>)}
@@ -221,7 +233,8 @@ export default function Board() {
   );
 }
 
-type Settling = { approval: PendingApproval; text: string; leaving: boolean };
+/** `text` null: the answer is on its way. */
+type Settling = { approval: PendingApproval; text: string | null; leaving: boolean };
 
 /**
  * What an answer led to, in one line under the header. A quiet one goes by itself after a few seconds; one on its
@@ -308,7 +321,7 @@ function useOpened(focus: Focus, key: string, focused: boolean) {
     } else if (focus.question && focus.chat) {
       // An older link to a chat's question: the chat docks it.
       router.setParams({ question: undefined, chat: undefined });
-      router.push({ pathname: "/chat/[id]", params: { id: focus.chat, question: focus.question } });
+      router.push({ pathname: "/chat/[id]", params: { id: focus.chat, from: "board", question: focus.question } });
     } else if (approval && (approval.proposal || !approval.chat) && !focus.answering && done.current !== `approval:${approval.id}`) {
       done.current = `approval:${approval.id}`;
       router.setParams({ approval: undefined });

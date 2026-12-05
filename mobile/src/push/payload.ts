@@ -55,6 +55,7 @@ export function hrefFor({ kind, chatId, approvalId, questionId, todoId, meetingI
         ? { pathname: "/chat/[id]", params: { id: chatId, question: questionId ?? "" } }
         : { pathname: "/board", params: { question: questionId ?? "" } };
     case "todo":
+      // Marked on the Board but not scrolled to: PR6 sends to-dos to their own tab.
       return { pathname: "/board", params: { todo: todoId ?? "" } };
     case "reply":
       return (chatId ? `/chat/${chatId}` : "/") as Href;

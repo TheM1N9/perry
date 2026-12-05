@@ -124,10 +124,13 @@ export function ApprovalDetails({ approval }: { approval: PendingApproval }) {
  * be read whole first. The row opens the approval's chat, where it docks, or its sheet when it has none.
  *
  * Answered, it turns into one line saying what became of it (`settled`), and the Board takes it away a moment later.
- * An answer that did not get through stays on the row, which can be answered again.
+ * The Board holds the row from the moment the answer leaves (`onAnswering`), as Perry's list may drop it before the
+ * answer comes back; an answer that did not get through lets it go (`onFailed`) and stays on the row, to try again.
+ * `disconnected`: offline, so opening it says it opens when Perry is back; `offline` also covers a Board not yet live.
  */
-export const ApprovalRow = memo(function ApprovalRow({ approval, offline, focused, settled, onSettled }: {
-  approval: PendingApproval; offline: boolean; focused?: boolean; settled?: string; onSettled: (approval: PendingApproval, outcome: Outcome) => void;
+export const ApprovalRow = memo(function ApprovalRow({ approval, offline, disconnected, focused, settled, onAnswering, onSettled, onFailed }: {
+  approval: PendingApproval; offline: boolean; disconnected: boolean; focused?: boolean; settled?: string;
+  onAnswering: (approval: PendingApproval) => void; onSettled: (approval: PendingApproval, outcome: Outcome) => void; onFailed: (approval: PendingApproval) => void;
 }) {
   const client = useConvex();
   const { key } = usePerry().session!.server;
@@ -145,12 +148,14 @@ export const ApprovalRow = memo(function ApprovalRow({ approval, offline, focuse
     if (answering !== null || offline) return;
     setAnswering(choice);
     setWarning("");
+    onAnswering(approval);
     if (choice === "decline") haptic.light();
     const outcome = await decide(client, key, approval, choice);
     if (outcome.tone === "quiet" || outcome.about) {
       if (outcome.tone === "quiet" && choice !== "decline") haptic.success();
       onSettled(approval, outcome);
     } else {
+      onFailed(approval);
       setWarning(outcome.text);
       setAnswering(null);
     }
@@ -167,7 +172,7 @@ export const ApprovalRow = memo(function ApprovalRow({ approval, offline, focuse
   const label = yesLabel(approval);
   return (
     <View testID="board-approval" accessibilityLabel={what} className={cn("gap-2.5 pb-3", focused && "border-2 border-primary rounded-[20px]")}>
-      <Tap label={`${what}${approval.chat ? `, in ${approval.chat.title}` : ""}. Open`} onPress={open}>
+      <Tap label={`${what}${approval.chat ? `, in ${approval.chat.title}` : ""}. Open`} offline={disconnected} onPress={open}>
         <Kicker tone="warning">{brain ? "Change to Brain" : approval.chat ? `Approval · ${approval.chat.title}` : "Approval"}</Kicker>
         <Title>{what}</Title>
         {brain

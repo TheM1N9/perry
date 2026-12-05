@@ -99,14 +99,20 @@ function TaskForm({ item, onAnswering }: { item: TaskQuestionItem; onAnswering: 
   const offline = connection.status !== "online";
   const options = task.expired ? ["Ask again"] : task.need.yesNo ? ["Yes", "No"] : [];
   const answer = own.trim() || (choice ? TASK_REPLIES[choice] ?? choice : "");
-  const ready = Boolean(answer) && task.ready && !task.busy && !offline;
+  // From the press until the sheet has gone: "Sending…" never turns back into Continue while it closes.
+  const [sending, setSending] = useState(false);
+  const ready = Boolean(answer) && task.ready && !sending && !offline;
   const send = async () => {
     if (!ready) return;
+    setSending(true);
     onAnswering(true);
     if (await task.send(answer)) {
       haptic.success();
       router.back();
-    } else onAnswering(false);
+    } else {
+      setSending(false);
+      onAnswering(false);
+    }
   };
   return (
     <View testID="ask-question" className="gap-4">
@@ -128,10 +134,10 @@ function TaskForm({ item, onAnswering }: { item: TaskQuestionItem; onAnswering: 
         </View>
       ) : null}
       <AppTextInput accessibilityLabel={`Your answer to ${task.title}`} placeholder={options.length ? "Or say it in your words" : "Your answer"}
-        value={own} onChangeText={(text) => { setChoice(null); setOwn(text); }} multiline maxLength={4000} editable={!task.busy} className="max-h-40 border-control-border" />
+        value={own} onChangeText={(text) => { setChoice(null); setOwn(text); }} multiline maxLength={4000} editable={!sending} className="max-h-40 border-control-border" />
       {task.error ? <Text accessibilityRole="alert" className="text-sm text-danger-foreground">{task.error}</Text> : null}
       {offline ? <Text className="text-sm text-foreground-muted">You can answer once Perry is connected.</Text> : null}
-      <Action fullWidth tone="primary" label={task.busy ? "Sending…" : "Continue"} accessibilityLabel="Continue" disabled={!ready} loading={task.busy} onPress={() => void send()} />
+      <Action fullWidth tone="primary" label={sending ? "Sending…" : "Continue"} accessibilityLabel="Continue" disabled={!ready} loading={sending} onPress={() => void send()} />
     </View>
   );
 }
