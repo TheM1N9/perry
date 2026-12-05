@@ -17,7 +17,8 @@ The app pairs as a phone through its own pair screen, typing a code from
 `devices:pairStart` and the address, so every call carries the phone's own
 device key. A small proxy serves the export and Perry from one origin, as a
 browser needs. It can also cut one send's answer mid-body (E30) or answer 502
-for everything (a cold start without Perry). `PERRY_E2E_SERVER=<checkout>` runs
+for everything (a cold start without Perry), or hold the chat list's pages (a cold start
+while Perry's list comes). `PERRY_E2E_SERVER=<checkout>` runs
 another checkout's build instead of this one's. `PERRY_E2E_WEB` reuses a web
 export, and `PERRY_E2E_BROWSER` picks the Chrome binary. Chrome and the taps it takes are in `phone.ts`, which
 `../apps-integration/run.ts` uses too. The result is
@@ -60,5 +61,17 @@ check reads attachments from Perry's tables instead.
   asks for 50, scrolling up asks for more, and the top shows the first message
   and "The start of this chat"; the list renders only the rows near the screen,
   so the pages are read at the proxy), `jumpToLatestShownWhenScrolledUp`.
-- Opening the app without Perry shows nothing → `offlineColdStartShowsLastList`.
+- A chat waiting on an approval looks like any other → `approvalChatShowsApprovalFirst`
+  (`RUN <command>` with supervised access; its row says "Approval" and "Perry wants
+  to run a command" first, screenshot `12-approval-first`).
+- What waits on the owner is a tab away, or the banner stays when nothing does →
+  `needsYouBannerCountsAndOpensNeedsYou` ("Needs you · 1 thing is waiting" opens
+  Needs you), `needsYouBannerHiddenWhenNothingWaits`.
+- A cold start shows a spinner although the list is kept → `coldStartPaintsKeptListBeforeLiveOne`
+  (the proxy holds Perry's list pages four seconds; the kept rows and the thin line
+  show before any page is answered, with no spinner).
+- Opening the app without Perry shows nothing, or doesn't say why →
+  `offlineColdStartShowsLastList` (the kept list and "Can't reach");
+  `offlineWithoutKeptListShowsNoSpinner` with nothing kept (visible spinners only:
+  hidden screens in the page keep their own).
 - Any uncaught error in the page → `noUncaughtPageErrors`.
