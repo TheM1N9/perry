@@ -16,25 +16,28 @@ const PATIENT_MS = 10_000;
 
 /**
  * Run in the page: settles once it has drawn something of the dashboard's own (its sidebar, a page, the welcome
- * page, the lock screen), or anything at all after PATIENT_MS. One watch per document, however often it is asked
- * (a second ask gets the same promise): a MutationObserver, no polling, and one timer for the patient check.
- * `__perryCoverStop` ends it early, when the skeleton came off for another reason.
+ * page, the lock screen), or anything at all PATIENT_MS after the skeleton went up (`since`). One watch per
+ * document, however often it is asked (a second ask gets the same promise): a MutationObserver, no polling, and
+ * one timer for the patient check. `__perryCoverStop` ends it early, when the skeleton came off for another reason.
  */
-const WAIT_FOR_DRAWN = `window.__perryCoverWait ??= new Promise((resolve) => {
-  const started = Date.now();
+const waitForDrawn = (since) => `(() => {
   const own = () => Boolean(document.querySelector('[data-sidebar="sidebar"], main, h1, h2, form'));
-  const any = () => Boolean(document.querySelector('img, svg, video, canvas') || document.body?.innerText.trim());
-  const drawn = () => own() || (Date.now() - started >= ${PATIENT_MS} && any());
-  let watch = null;
-  let patient = null;
-  // Settled, it is forgotten: a later skeleton over this same document (an anchor) looks afresh.
-  const stop = (value) => { watch?.disconnect(); clearTimeout(patient); window.__perryCoverStop = window.__perryCoverWait = undefined; resolve(value); };
-  if (drawn()) return stop(true);
-  watch = new MutationObserver(() => { if (drawn()) stop(true); });
-  watch.observe(document, { childList: true, subtree: true, characterData: true });
-  patient = setTimeout(() => { if (drawn()) stop(true); }, ${PATIENT_MS});
-  window.__perryCoverStop = () => stop(false);
-})`;
+  // Drawn already: settled now, and nothing kept, so a later skeleton over this document looks afresh.
+  if (own()) return true;
+  return window.__perryCoverWait ??= new Promise((resolve) => {
+    const any = () => Boolean(document.querySelector('img, svg, video, canvas') || document.body?.innerText.trim());
+    const drawn = () => own() || (Date.now() - ${since} >= ${PATIENT_MS} && any());
+    const watch = new MutationObserver(() => { if (drawn()) stop(true); });
+    const stop = (value) => { watch.disconnect(); clearTimeout(patient); window.__perryCoverStop = window.__perryCoverWait = undefined; resolve(value); };
+    watch.observe(document, { childList: true, subtree: true, characterData: true });
+    // Past it, text a class or style shows counts too, so attribute changes are watched from then on.
+    const patient = setTimeout(() => {
+      if (drawn()) return stop(true);
+      watch.observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
+    }, Math.max(0, ${since + PATIENT_MS} - Date.now()));
+    window.__perryCoverStop = () => stop(false);
+  });
+})()`;
 
 /** Covers `window` with the skeleton of `file` until its page has drawn. Returns the way to take it off now. */
 export function coverWhileLoading(window, file, background) {
@@ -49,21 +52,25 @@ export function coverWhileLoading(window, file, background) {
   void view.webContents.loadFile(file).catch(() => {});
 
   let off = false;
+  const since = Date.now();
   const page = window.webContents;
   // Each new document (dom-ready), or the same one moved to an anchor (no dom-ready follows), is asked once; a
   // document that goes away mid-watch rejects, and the next one's dom-ready asks again.
   const watch = () => {
     if (off) return;
-    void page.executeJavaScript(WAIT_FOR_DRAWN, true).then((drawn) => { if (drawn) remove(); }, () => {});
+    void page.executeJavaScript(waitForDrawn(since), true).then((drawn) => { if (drawn) remove(); }, () => {});
   };
   const onInPage = (_event, _url, mainFrame) => { if (mainFrame) watch(); };
   // A page that did not load shows the app's own screen (window.js): nothing to wait for. Not a navigation given
   // up for a newer one (-3, as a second load does), nor a frame inside the page.
   const onFail = (_event, code, _description, _url, mainFrame) => { if (code !== -3 && mainFrame) remove(); };
+  // A page whose HTML stalls before dom-ready is asked anyway, once, when patience runs out.
+  const patient = setTimeout(watch, PATIENT_MS);
 
   function remove() {
     if (off) return;
     off = true;
+    clearTimeout(patient);
     if (!window.isDestroyed()) {
       window.off("resize", fit);
       window.off("closed", remove);
