@@ -491,7 +491,7 @@ export const snapshot = internalQuery({
     const [recent, page, goals, monitors] = await Promise.all([
       ctx.db.query("tasks").withIndex("by_updated").order("desc").take(10),
       ctx.db.query("tasks").withIndex("by_status", q => q.eq("status", "blocked")).order("desc").paginate({ numItems: 20, cursor: args.decisionCursor ?? null }),
-      ctx.db.query("goals").order("desc").take(10),
+      ctx.db.query("goals").order("desc").take(20).then(all => all.filter(goal => !goal.archivedAt).slice(0, 10)),
       ctx.db.query("monitors").order("desc").take(10),
     ]);
     const tasks = [...page.page, ...recent.filter(task => !page.page.some(waiting => waiting._id === task._id))];

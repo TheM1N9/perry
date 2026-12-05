@@ -394,7 +394,8 @@ function Tasks({ board, place, channel, waitingFor, loose, updates, health, unse
   const [doneOpen, setDoneOpen] = useDoneFold();
   const [olderDone, setOlderDone] = useState(false);
   const [shown, setShown] = useState(PAGE);
-  useEffect(() => { setShown(PAGE); setOlderDone(false); }, [place.channel, place.tab, place.computer, place.q, place.sort]);
+  const [doneLimit, setDoneLimit] = useState(PAGE);
+  useEffect(() => { setShown(PAGE); setDoneLimit(PAGE); setOlderDone(false); }, [place.channel, place.tab, place.computer, place.q, place.sort]);
   // Sub-agents are listed under the thread that started them, never on their own.
   const agentsOf = useMemo(() => {
     const map = new Map<string, BoardThread[]>();
@@ -480,13 +481,13 @@ function Tasks({ board, place, channel, waitingFor, loose, updates, health, unse
             <span className="flex-1"><span className="font-semibold">Done</span>{doneOpen && !olderDone && doneThreads.length > recentDone.length && <span className="ml-2 text-xs text-muted-foreground">last 3 days</span>}</span>
           </DoneToggle>
           {doneOpen && <ul aria-label="Done work" className="-mx-2" data-rows>
-            {doneShown.slice(0, shown).map((thread) => (
+            {doneShown.slice(0, doneLimit).map((thread) => (
               <ThreadRow key={thread.id} thread={thread} href={place.href({ thread: thread.id })} selected={place.thread === thread.id} waiting={waitingFor.get(thread.id)}
                 channel={channel ? "" : channelName(thread, board!.projects)} fresh={false} changed={unseen(thread)}
                 agents={agentsOf.get(thread.id)} expanded={expanded(thread)} onToggle={() => toggle(thread)} agentHref={(id) => place.href({ thread: id })} openThread={place.thread} />
             ))}
           </ul>}
-          {doneOpen && doneShown.length > shown && <button type="button" className="mx-2 my-2 min-h-11 text-sm text-muted-foreground hover:text-foreground" onClick={() => setShown(shown + PAGE)}>Show more</button>}
+          {doneOpen && doneShown.length > doneLimit && <button type="button" className="mx-2 my-2 min-h-11 text-sm text-muted-foreground hover:text-foreground" onClick={() => setDoneLimit(doneLimit + PAGE)}>Show more</button>}
           {doneOpen && !olderDone && doneThreads.length > recentDone.length && <button type="button" data-show-older className="mx-2 my-2 min-h-11 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" onClick={() => setOlderDone(true)}>
             Show older <span className="tabular-nums">({doneThreads.length - recentDone.length})</span>
           </button>}

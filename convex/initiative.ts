@@ -117,7 +117,8 @@ export const review = internalMutation({
 export const context = internalQuery({
   args: {},
   handler: async (ctx) => {
-    const goals = await ctx.db.query("goals").withIndex("by_status", q => q.eq("status", "active")).take(20);
+    // A goal the owner archived from the Board is set aside: Perry works on it no more until it is brought back.
+    const goals = (await ctx.db.query("goals").withIndex("by_status", q => q.eq("status", "active")).take(40)).filter(goal => !goal.archivedAt).slice(0, 20);
     const tasks = await ctx.db.query("tasks").collect();
     return {
       goals: goals.map(goal => ({ id: goal._id, title: goal.title, description: goal.description, milestones: goal.milestones })),

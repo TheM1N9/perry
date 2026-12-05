@@ -18,7 +18,7 @@ const TONE: Record<BoardStatus, string> = {
   done: "text-success",
 };
 
-/** A pie slice from twelve o'clock, clockwise, `fraction` of the way round, inside a ring of radius 7 centred on 8,8. */
+/** A pie slice of radius 4 from twelve o'clock, clockwise, `fraction` of the way round, centred on 8,8 inside the ring. */
 function slice(fraction: number): string {
   const angle = fraction * 2 * Math.PI;
   const x = 8 + 4 * Math.sin(angle), y = 8 - 4 * Math.cos(angle);

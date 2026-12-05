@@ -62,12 +62,13 @@ export function plainAction(slug: string): string {
 const SLUG = /\b[A-Z][A-Z0-9]+(?:_[A-Z0-9]+){1,}\b/g;
 /** An internal id: a long run of lowercase letters and digits with digits in it (Convex ids, hashes, tokens). */
 const ID = /\b(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{16,}\b/g;
-const URL_RE = /\bhttps?:\/\/\S+/g;
+/** A link, without the punctuation that ends its sentence ("…at https://x.test/a?" keeps its question mark). */
+const URL_RE = /\bhttps?:\/\/\S+?(?=[.,;:!?)]*(?:\s|$))/g;
 /**
  * A path: one that starts with a slash, `~/` or `./`, a relative one with two or more slashes, or one ending in a file
- * name. Words joined by a single slash ("YouTube/Instagram", "and/or", "24/7") are kept.
+ * name. Words joined by a single slash ("YouTube/Instagram", "and/or", "24/7") and dates ("12/05/2026") are kept.
  */
-const PATH = /(?<![\w.])(?:~|\.{1,2})?\/[^\s,;)]+|\b[\w.-]+(?:\/[\w.-]+){2,}\/?|\b[\w.-]+\/[\w.-]*\.[A-Za-z][A-Za-z0-9]{0,4}\b/g;
+const PATH = /(?<![\w.])(?:~|\.{1,2})?\/[^\s,;)]+|\b(?=[\w./-]*[A-Za-z])[\w.-]+(?:\/[\w.-]+){2,}\/?|\b[\w.-]+\/[\w.-]*\.[A-Za-z][A-Za-z0-9]{0,4}\b/g;
 
 /** Text with ids, paths, links and JSON taken out, and tool names said in words: what a headline may show. */
 export function readable(text: string): string {
