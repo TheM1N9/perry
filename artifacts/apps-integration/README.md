@@ -110,8 +110,9 @@ owner.
     in Perry's timezone, in Today (or Later). `todosTickThenUndo`: its circle
     (`Done: “call Sam”`) moves it to Done today with `todos:setDone` sent, and
     the Undo notice (`[data-testid="todo-undo"]`) brings it back.
-    `todosSwipeToTomorrowThenUndo`: a mouse drag right across its row moves it
-    to tomorrow at 2 pm (`todos:edit`), and Undo puts back its time.
+    `todosSwipeToTomorrowThenUndo`: made today's first if it was added for
+    tomorrow, a mouse drag right across its row moves it to tomorrow at 2 pm
+    (a `todos:edit` sent), and Undo puts back its time (a second one).
     `todosEditSheetRenamesAndRepeats`: its row opens the sheet (`/todo/<id>`,
     `[data-testid="todo-sheet"]`); a new title (`[data-testid="todo-title"]`)
     and Every day read back as "Call Sam back" repeating `0 14 * * *`.

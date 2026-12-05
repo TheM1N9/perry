@@ -726,19 +726,30 @@ try {
 
   await step("todosSwipeToTomorrowThenUndo", async () => {
     const { timezone } = await todoList();
+    const today = onOwnersClock(Date.now(), timezone).day;
+    const tomorrow = dayAfter(today);
+    // Due tomorrow already (added after 2 pm), a swipe to tomorrow would change nothing: first it is today's, late.
+    if (onOwnersClock(todoDue, timezone).day !== today) {
+      await call("todos:edit", { key: KEY, id: todoId, dueAt: todoDue - 86_400_000 });
+      todoDue -= 86_400_000;
+      assert.equal(onOwnersClock(todoDue, timezone).day, today, "not moved to today");
+      await until(() => inSection("today", TODO_TITLE), "the to-do in Today", 20);
+    }
     const from = sent.length;
+    const edits = () => sent.slice(from).filter((s) => s.path === "todos:edit").length;
     assert.ok(await mark('[data-testid="todo-row"]', TODO_TITLE), "the to-do's row");
     await swipeRow(1);
-    const tomorrow = dayAfter(onOwnersClock(Date.now(), timezone).day);
+    await until(async () => edits() >= 1, "the swipe's todos:edit", 20);
     await until(async () => { const todo = await todoNamed(TODO_TITLE); return Boolean(todo?.dueAt) && onOwnersClock(todo!.dueAt!, timezone).day === tomorrow; }, "moved to tomorrow", 20);
     const moved = (await todoNamed(TODO_TITLE))!;
     assert.deepEqual(onOwnersClock(moved.dueAt!, timezone), { day: tomorrow, hour: 14, minute: 0 });
-    assert.ok(sent.slice(from).some((s) => s.path === "todos:edit"), "no edit sent");
     await until(() => inSection("later", TODO_TITLE), "the to-do in Later", 20);
     await until(() => p.visible('[data-testid="todo-undo"]'), "the Undo notice", 10);
     await p.shot("22-todos-tomorrow");
     await p.tapText("Undo");
+    await until(async () => edits() >= 2, "Undo's todos:edit", 20);
     await until(async () => (await todoNamed(TODO_TITLE))?.dueAt === todoDue, "its time put back", 20);
+    await until(() => inSection("today", TODO_TITLE), "the to-do back in Today", 20);
     await p.shot("23-todos-tomorrow-undone");
   });
 
