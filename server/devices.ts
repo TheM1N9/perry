@@ -27,9 +27,9 @@ const PET_CALLS: Record<string, "which pet" | true> = {
   "todos:board": true, "todos:add": true, "todos:restore": true, "todos:setDone": true, "todos:pushBack": true, "todos:remove": true, "todos:setRepeat": true, "todos:endDay": true,
   "todos:presence": "which pet",
   "approvals:pending": true, "approvals:pendingCount": true, "approvals:decide": true,
-  "questions:pendingCount": true,
+  "questions:pendingCount": true, "questions:pendingForOwner": true,
   "dashboard:getInbox": true, "dashboard:dismissInbox": true, "dashboard:getShortcuts": true, "dashboard:getActivity": true,
-  "dashboard:listChats": true, "dashboard:getChat": true, "dashboard:getChatMessages": true, "dashboard:markChatSeen": true,
+  "dashboard:listChats": true, "dashboard:listChatsPage": true, "dashboard:chatSummary": true, "dashboard:getChat": true, "dashboard:getChatMessages": true, "dashboard:markChatSeen": true,
   "dashboard:createChat": true, "dashboard:sendChat": true, "dashboard:stopChat": true, "dashboard:registerAttachment": true,
   "screen:asked": "which pet", "screen:fulfil": "which pet",
   // Listening to a call on that computer: sending what it hears, its own heads-ups. Nothing here reads a transcript or a page back.
