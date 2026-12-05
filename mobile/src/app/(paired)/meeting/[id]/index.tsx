@@ -265,7 +265,7 @@ function KeyboardColumn({ children }: { children: ReactNode }) {
 
 /**
  * "Ask about this meeting…": a new chat with the desktop's Ask Perry words (naming the meeting by its title and when,
- * not its id) and the question, sent through the outbox
+ * its id last) and the question, sent through the outbox
  * (src/chats/outbox.ts); once Perry has made the chat, it opens, and the answer comes there.
  */
 function AskBar({ meeting, disabled, onHeight }: { meeting: MeetingView; disabled: boolean; onHeight: (height: number) => void }) {
@@ -311,8 +311,9 @@ function AskBar({ meeting, disabled, onHeight }: { meeting: MeetingView; disable
     seen.current = false;
     const requestId = outbox.send({
       chatId: null, files: [], duringReply: false,
-      // Named by its title and when, as the owner knows it; Perry finds it among its meetings (list_meetings).
-      text: `Let's review my meeting “${meeting.title}” from ${fullDate(meeting.startedAt)}. Read its transcript and notes first, then help me with my questions.\n\n${question}`,
+      // Named by its title and when, as the owner knows it, and its id last, which Perry opens it by
+      // (read_meeting_transcript): no hidden context reaches the engine, and list_meetings shows only the newest.
+      text: `Let's review my meeting “${meeting.title}” from ${fullDate(meeting.startedAt)}. Read its transcript and notes first, then help me with my questions.\n\n${question}\n\n(Meeting id: ${meeting.id})`,
     });
     setAsking(requestId);
   };

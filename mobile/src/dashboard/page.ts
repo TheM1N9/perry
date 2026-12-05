@@ -1,5 +1,5 @@
 /**
- * What the Dashboard tab's web view loads, where its links go, and the script
+ * What the dashboard page's web view loads, where its links go, and the script
  * put into the page so downloads reach the share sheet. No React Native here:
  * it is the part a browser can check.
  */

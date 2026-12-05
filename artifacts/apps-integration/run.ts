@@ -335,7 +335,11 @@ try {
     // The web build's tab (src/dashboard/view.web.tsx): no web view and no frame, a button that opens the
     // dashboard in a tab of its own, at the address the native view loads (src/dashboard/page.ts).
     await p.js(`(() => { window.__opened = []; window.open = (url, target, features) => { window.__opened.push([String(url), target, features]); return null; }; return true; })()`);
-    await tab("Dashboard", "/dashboard");
+    // A page of its own, from Settings: the tab bar holds five.
+    await tab("Settings", "/settings");
+    await until(() => p.visible('[data-testid="settings-dashboard"]'), "Dashboard in Settings", 20);
+    await p.tap('[data-testid="settings-dashboard"]');
+    await until(async () => (await p.js(`location.pathname`)) === "/dashboard", "the dashboard's page", 20);
     await onScreen("The dashboard opens in its own tab");
     assert.doesNotMatch(await p.text(), /does not support this platform/);
     await p.tapText("Open the dashboard");
@@ -897,7 +901,8 @@ try {
     const asks = sent.filter((s) => s.path === `/api/media/library/${madeFile!.id}`);
     assert.ok(asks.length, "the file was not fetched from Perry");
     const asked = asks.find((s) => s.headers.authorization === `Bearer ${server.key}`);
-    assert.ok(asked, `not with the phone's own key: ${asks.map((s) => s.headers.authorization ?? "none").join(", ")}`);
+    // Which key each carried, never the key itself.
+    assert.ok(asked, `not with the phone's own key: ${asks.map((s) => s.headers.authorization === undefined ? "none" : s.headers.authorization === `Bearer ${server.key}` ? "the phone's" : "another").join(", ")}`);
     await p.shot("33-library-shared");
     // Where it came from opens that chat.
     await p.tap('[data-testid="library-file-source"]');
@@ -967,8 +972,9 @@ try {
     const asked = (await p.js(`location.pathname`) as string).split("/").pop()!;
     assert.notEqual(asked, chatId);
     const question = (await app.messagesOf(asked)).find((m) => m.role === "user")?.text ?? "";
-    assert.ok(question.includes(`Let's review my meeting “${MEETING_TITLE}”`) && question.includes("What did we agree?"), `not the meeting's question: ${question}`);
-    assert.ok(!question.includes(meetingId), `the meeting's id is in what the owner sees: ${question}`);
+    assert.ok(question.startsWith(`Let's review my meeting “${MEETING_TITLE}”`) && question.includes("What did we agree?"), `not the meeting's question: ${question}`);
+    // Its id last, for Perry to open it by (read_meeting_transcript), after what the owner reads.
+    assert.ok(question.trimEnd().endsWith(`(Meeting id: ${meetingId})`), `not the meeting's id at the end: ${question}`);
     await until(async () => !(await app.getChat(asked)).isRunning && (await app.lastReply(asked)).length > 0, "Perry's answer", 90);
     const answer = await app.lastReply(asked);
     await onScreen(answer.slice(0, 20));

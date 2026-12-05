@@ -137,7 +137,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | E15 | partial | `ui/index.tsx:68-70`, `chats/outbox.ts:85-98`, `chats/rows.tsx:103-108`. While the app is not online, "connecting" included, the composer is disabled (`[id].tsx:104,164`): a new message can't be written and left to wait |
 | E16 | done | `client/backend.ts:205-250,464-475`, `chats/outbox.ts:192-210`, `convex/dashboard.ts:1148-1157,1217-1224` ✓ MC lostAnswerSendsOnceByRequestId |
 | E17 | done | `server/request-limits.ts:25-34`, `perry/connection.ts:129,155-165`, `client/backend.ts:189-213`, `pet/desktop/live.js:125` — |
-| E18 | partial | `app/api/backend/events/route.ts:40-44`, `perry/provider.tsx:112-151`. The Dashboard tab's web view keeps its own live connection, open for up to 5 minutes while the tab is out of sight (`dashboard/view.tsx:23,56-61`) and not closed in the background: two streams per app |
+| E18 | partial | `app/api/backend/events/route.ts:40-44`, `perry/provider.tsx:112-151`. The dashboard page's web view keeps its own live connection, open for up to 5 minutes while out of sight (`dashboard/view.tsx:23,56-61`) and not closed in the background: two streams per app |
 | E19 | done | `perry/server.ts:81-102`, `perry/connection.ts:130-131` — |
 | E20 | done | `perry/server.ts:12,132` — |
 | E21 | done (iOS's local network prompt: needs real device) | `mobile/app.json`, `perry/server.ts:41-45,148-149`, `app/pair.tsx:99` — |

@@ -7,8 +7,8 @@
  * A file is downloaded to open or share it (src/library/files.ts), and the download stops if the page closes first.
  * Offline, the page shows what the kept list knows, and a file not yet on the phone says it needs Perry.
  */
-import { router, Stack, useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Image, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { useAction, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -54,6 +54,13 @@ export default function FilePage() {
   // Perry's answer; until then the kept copy paints at once; gone only once Perry says so, or offline with no copy.
   const item: Shown | null | undefined = detail.value !== undefined ? detail.value : kept ? kept : kept === null && (offline || detail.unavailable) ? null : undefined;
   const opening = useSteady(item === undefined && !offline);
+  // Whether this page is the one showing: a delete that ends after the owner left it (its chat opened, or back) must
+  // not go back from another screen. Kept here, not in the file's view, which Perry's answer that the file is gone
+  // replaces before the delete itself has answered.
+  const focused = useIsFocused();
+  const here = useRef(focused);
+  useEffect(() => { here.current = focused; }, [focused]);
+  useEffect(() => () => { here.current = false; }, []);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -62,13 +69,13 @@ export default function FilePage() {
         <ConnectionBanner />
         {item === undefined ? opening ? <Loading label="Opening" /> : null
           : item === null ? <Empty title="This file isn't here" message={offline ? "Can't reach Perry, and this file isn't in the list kept on this phone." : "It may have been deleted."} />
-            : <FileView key={item.id} item={item} live={detail.value != null} server={server} offline={offline} />}
+            : <FileView key={item.id} item={item} live={detail.value != null} server={server} offline={offline} here={here} />}
       </ScrollView>
     </View>
   );
 }
 
-function FileView({ item, live, server, offline }: { item: Shown; live: boolean; server: Server; offline: boolean }) {
+function FileView({ item, live, server, offline, here }: { item: Shown; live: boolean; server: Server; offline: boolean; here: RefObject<boolean> }) {
   const { key } = server;
   const preview = previewOf(item.contentType, item.name);
   const chat = sourceChat(item);
@@ -113,7 +120,7 @@ function FileView({ item, live, server, offline }: { item: Shown; live: boolean;
         forgetFile(item.id);
         // Perry couldn't delete it from the computer (open elsewhere), or it was never Perry's to delete: said so.
         if (done.kept) sayLibrary("Removed from the Library. The file is still on your computer.");
-        router.back();
+        if (here.current) router.back();
       }, (cause: unknown) => {
         setSaid({ tone: "error", text: `Couldn't delete it: ${errorText(cause)}` });
         setBusy(null);
@@ -183,6 +190,8 @@ function Picture({ item, server, offline }: { item: Shown; server: Server; offli
   const side = Math.min(screen, 640) - 32;
   const [shown, setShown] = useState<string | null>(() => keptFile(item.id));
   const [failed, setFailed] = useState(false);
+  // A copy that won't load (the system cleared it) is fetched once more, which downloads it again.
+  const refetched = useRef(false);
   // Perry back: a picture that failed is tried again.
   useEffect(() => { if (!offline) setFailed(false); }, [offline]);
   useEffect(() => {
@@ -204,7 +213,7 @@ function Picture({ item, server, offline }: { item: Shown; server: Server; offli
   return (
     <ScrollView maximumZoomScale={4} minimumZoomScale={1} bouncesZoom centerContent showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}
       style={{ width: side, height: side }} className="rounded-[20px] bg-grouped-card">
-      <Image testID="library-picture" accessibilityLabel={item.name} accessibilityIgnoresInvertColors resizeMode="contain" onError={() => setFailed(true)}
+      <Image testID="library-picture" accessibilityLabel={item.name} accessibilityIgnoresInvertColors resizeMode="contain" onError={() => { if (refetched.current) setFailed(true); else { refetched.current = true; setShown(null); } }}
         source={source} style={{ width: side, height: side }} />
     </ScrollView>
   );

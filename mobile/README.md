@@ -164,10 +164,7 @@ and why, and everything else works, the Board included. Android builds ignore it
 ## The Library
 
 The Library tab has Perry's Library and Meetings, switched by a segmented
-control at the top (SwiftUI's on an iPhone, T3's flat one in a browser). It is
-not a tab on Android yet, whose tab bar holds five (`src/library/tab.ts`); it
-comes there when the tabs are four. "Meeting notes ready" still opens the
-meeting there, and one without a meeting opens Chats.
+control at the top (SwiftUI's on an iPhone, T3's flat one in a browser).
 
 Files is a grid of every file you gave Perry and every file it made: a
 picture shows itself, anything else its kind and the end of its name, each
@@ -198,8 +195,8 @@ desktop), your own notes, and Transcript, which opens what was said
 (`/meeting/<id>/transcript`). The header's menu renames it (the title is
 edited in place) and deletes it, asked first. "Ask about this meeting…" at
 the bottom asks Perry in a new chat, as the desktop's Ask Perry does, naming
-the meeting by its title and when (Perry finds it with `list_meetings`), and
-opens that chat for the answer. Recording, note templates and meeting
+the meeting by its title and when, with its id last for Perry to open it by,
+and opens that chat for the answer. Recording, note templates and meeting
 settings stay with the desktop pet.
 
 Both views paint from the copy kept on the phone (what the lists say about
@@ -211,7 +208,9 @@ Rename, Delete, Add to to-dos and Ask off until Perry is back.
 
 ## Dashboard and Settings
 
-The Dashboard tab is Perry's dashboard in a web view, signed in as this phone:
+The dashboard opens from Settings, on a page of its own (`/dashboard`), since a
+phone's tab bar holds five tabs: Chats, Board, To-dos, Library and Settings.
+It is Perry's dashboard in a web view, signed in as this phone:
 it loads `<address>/#key=<the phone's key>`, and the page trades the key for a
 device session cookie, as `perry open`'s link does. It runs with the phone's
 scope, so what a phone may not do says "Not available on this device". Links to
@@ -228,8 +227,8 @@ Settings pauses and resumes Perry and chooses what this phone is notified of
 phone paired with a key of its own (not the dashboard key) and a Perry with
 `push:setPrefs`.
 
-The web target has no web view, so the Dashboard tab only works on a phone or
-simulator.
+The web target has no web view, so the dashboard's page only works on a phone or
+simulator; in a browser it opens the dashboard in a tab of its own.
 
 ## Checks
 
@@ -242,7 +241,7 @@ pnpm --dir mobile export    # bundles for iOS and Android
 
 | Path | What is there |
 |---|---|
-| `src/app/` | The screens (Expo Router): pairing, then, behind the pairing (`(paired)/`), the tabs (Chats, Board, To-dos, Library, Dashboard, Settings), and over them a chat, a work item (`work/[id].tsx`), the Board's sheet (`ask/[id].tsx`), a to-do's sheet (`todo/[id].tsx`), a Library file (`file/[id].tsx`) and a meeting with its transcript (`meeting/[id]/`); `needs-you.tsx` sends older links to the Board or the To-dos tab |
+| `src/app/` | The screens (Expo Router): pairing, then, behind the pairing (`(paired)/`), the tabs (Chats, Board, To-dos, Library, Settings), and over them a chat, a work item (`work/[id].tsx`), the Board's sheet (`ask/[id].tsx`), a to-do's sheet (`todo/[id].tsx`), a Library file (`file/[id].tsx`), a meeting with its transcript (`meeting/[id]/`) and the dashboard (`dashboard.tsx`, from Settings); `needs-you.tsx` sends older links to the Board or the To-dos tab |
 | `src/t3/` | T3 Code's mobile components, ported with its file layout; `src/t3/lib/gt.tsx` and the appearance and layout stand-ins replace T3-only modules |
 | `src/perry/` | `usePerry()`, pairing, finding the server's address, the connection, where the key is kept |
 | `src/dashboard/` | The dashboard's web view, its links and downloads |

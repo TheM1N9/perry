@@ -10,6 +10,7 @@ import type { LibraryKind } from "@/convex/lib/library";
 import type { MeetingSummary } from "@/convex/meetings";
 import { SymbolView, type AppSymbolName } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
+import { usePerry } from "~/perry/provider";
 import { cn } from "~/t3/lib/cn";
 import { imageSource, keptFile, type Server } from "./files";
 import { extension, fileDate, lengthOf, MEETING_STATUS, timeOf } from "./list";
@@ -28,15 +29,25 @@ const KIND_SYMBOL: Record<LibraryKind, AppSymbolName> = { image: "photo", docume
 
 /** What a tile shows of a file: the picture itself, or its kind and the end of its name. */
 export function Thumb({ item, server, large = false }: { item: Pick<LibraryItem, "id" | "name" | "kind" | "contentType">; server: Server; large?: boolean }) {
+  const online = usePerry().connection.status === "online";
+  // A kept copy that won't load (the system cleared it) falls back to Perry; one from Perry that failed is tried
+  // again when Perry is back.
+  const [keptFailed, setKeptFailed] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [wasOnline, setWasOnline] = useState(online);
+  if (wasOnline !== online) {
+    setWasOnline(online);
+    if (online) setFailed(false);
+  }
   const picture = item.kind === "image" && item.contentType !== "image/svg+xml" && !failed;
   if (picture) {
     // The copy on the phone when there is one (viewed or shared before), which shows offline too; else from Perry.
-    const kept = keptFile(item.id);
+    const kept = keptFailed ? null : keptFile(item.id);
     return (
       // Decoded at the tile's size: Android scales it down as it loads; iOS draws it at the view's size. One that
       // can't load (offline and not on the phone, or in a browser) shows its kind instead.
-      <Image accessibilityIgnoresInvertColors resizeMode="cover" resizeMethod="resize" onError={() => setFailed(true)}
+      <Image key={kept ? "kept" : "perry"} accessibilityIgnoresInvertColors resizeMode="cover" resizeMethod="resize"
+        onError={() => { if (kept) setKeptFailed(true); else setFailed(true); }}
         source={kept ? { uri: kept } : imageSource(server, item.id)} style={{ width: "100%", height: "100%" }} />
     );
   }

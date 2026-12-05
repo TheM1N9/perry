@@ -30,8 +30,14 @@ export function imageSource(server: Server, id: string) {
   return { uri: fileUrl(server, id), headers: { authorization: `Bearer ${server.key}` } };
 }
 
-/** A name that stays inside its folder. */
-const safeName = (name: string) => name.replace(/[/\\:\0]/g, "_").replace(/^\.+/, "").slice(0, 120) || "file";
+/** A name that stays inside its folder, at most 120 characters, cut before its extension so the kind still shows. */
+function safeName(name: string): string {
+  const clean = name.replace(/[/\\:\0]/g, "_").replace(/^\.+/, "") || "file";
+  if (clean.length <= 120) return clean;
+  const dot = clean.lastIndexOf(".");
+  const ext = dot > 0 && clean.length - dot <= 16 ? clean.slice(dot) : "";
+  return clean.slice(0, 120 - ext.length) + ext;
+}
 
 /**
  * What is downloaded, folder name → file: read from the cache once, then kept up to date by each download, eviction

@@ -85,6 +85,8 @@ function Screens() {
       <Stack.Screen name="file/[id]" options={{ headerBackTitle: "Library", title: "" }} />
       <Stack.Screen name="meeting/[id]/index" options={{ headerBackTitle: "Library", title: "" }} />
       <Stack.Screen name="meeting/[id]/transcript" options={{ headerBackTitle: "Meeting", title: "Transcript" }} />
+      {/* The full dashboard, from Settings. */}
+      <Stack.Screen name="dashboard" options={{ title: "Dashboard", headerBackTitle: "Settings" }} />
       <Stack.Screen name="approval/[id]" options={{ headerShown: false, animation: "none" }} />
       <Stack.Screen name="needs-you" options={{ headerShown: false, animation: "none" }} />
     </Stack>

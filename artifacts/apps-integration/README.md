@@ -34,8 +34,9 @@ owner.
   export and passes `/api/*` on to Perry, so the address in the QR code is the
   app's own origin, as a browser needs. It answers only this computer. Chrome is
   told to treat that http address as secure, for the microphone.
-- **The web view.** On a phone the Dashboard tab is a native web view. The web
-  build has none and the dashboard refuses frames, so its tab
+- **The web view.** On a phone the dashboard's page (opened from Settings) is a
+  native web view. The web build has none and the dashboard refuses frames, so
+  its page
   (`mobile/src/dashboard/view.web.tsx`) has a button that opens the dashboard in
   a new tab. The check records the address that button opens (the dashboard with
   the device key in the fragment, `mobile/src/dashboard/page.ts`, as the native
@@ -59,7 +60,8 @@ owner.
 4. `attachAPhoto`: through `generateUploadUrl` and `dashboard:attachStorage` (C8).
 5. `voiceNoteTranscribed`: hold the mic, "Transcribing…", the transcript in
    the message and in the turn (C9).
-6. `dashboardTabSignedInAsThePhone`: the web build's tab opens the dashboard
+6. `dashboardTabSignedInAsThePhone`: Settings → Dashboard
+   (`[data-testid="settings-dashboard"]`) opens `/dashboard`, whose web build opens the dashboard
    in a new tab, at the phone's sign-in address and never with the owner key;
    the key traded for a device session (C4),
    the fragment scrubbed, a denied function answering "Not available on this
@@ -149,7 +151,7 @@ owner.
     (`perry.library-meeting-pages`); Add to to-dos puts it on `todos:board`; Transcript opens
     `/meeting/<id>/transcript` with what was said; "Ask about this meeting"
     opens a new chat that starts "Let's review my meeting “Phone sync”" with the
-    question, and never the meeting's id, and the fake engine answers there. `meetingNotificationOpensItsPage`: the
+    question and ends with "(Meeting id: <id>)", and the fake engine answers there. `meetingNotificationOpensItsPage`: the
     meeting's notification, opened from the Chats tab, lands on
     `/meeting/<id>`; Rename (in the header, `[data-testid="meeting-menu"]`, on
     the web) renames it in place (`meetings:get` reads it back), and Delete,
