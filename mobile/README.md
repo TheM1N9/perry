@@ -78,8 +78,8 @@ oldest approval, with how many more wait, over the composer, and the oldest
 question (a reply's, or the task's the chat belongs to) in the composer's
 place, collapsible to a bar. Both answer through Needs you's calls and logic,
 go when answered anywhere or when they run out, and can't be answered offline.
-Sending a message while an approval waits declines it first and redirects the
-reply, as in T3.
+While an approval waits, the composer stays under it and a message steers the
+reply, as on the dashboard.
 
 Push needs a phone paired with a key of its own (not the dashboard key) and a
 Perry with `push:register`. The app asks for permission only when you press

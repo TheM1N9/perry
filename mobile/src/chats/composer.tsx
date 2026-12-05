@@ -76,7 +76,7 @@ const ATTACH_ACTIONS = [
   { id: "files", title: "File", image: "folder" },
 ];
 
-export const Composer = memo(function Composer({ draftKey, busy, replying, disabled, bottomInset, placeholder, beforeSend, onSend, onStop }: {
+export const Composer = memo(function Composer({ draftKey, busy, replying, disabled, bottomInset, onSend, onStop }: {
   /** Which chat's draft this box holds ("new" for a chat not made yet). */
   draftKey: string;
   /** A message of this chat is still on its way to Perry: one tap sends once (E29). */
@@ -86,13 +86,6 @@ export const Composer = memo(function Composer({ draftKey, busy, replying, disab
   disabled: boolean;
   /** Below the pill: the safe area while the keyboard is down (T3's composer bottom inset). */
   bottomInset: number;
-  /** In place of the usual words in the empty box: what sending does now. */
-  placeholder?: string;
-  /**
-   * Run before a message goes (declining the approvals it answers, as T3's composer does). What it returns is said in
-   * the composer, and the message stays to send again; null lets it go.
-   */
-  beforeSend?: () => Promise<string | null>;
   onSend: (text: string, files: LocalFile[]) => void;
   onStop: () => void;
 }) {
@@ -105,21 +98,10 @@ export const Composer = memo(function Composer({ draftKey, busy, replying, disab
   const [files, setFiles] = useState<Array<LocalFile & { id: string }>>([]);
   const [problem, setProblem] = useState<{ message: string; settings?: boolean } | null>(null);
   const [attaching, setAttaching] = useState(false);
-  /** beforeSend is running: the box holds still until it is done. */
-  const [holding, setHolding] = useState(false);
   const nextId = useRef(0);
   const withIds = (added: LocalFile[]) => added.map((file) => ({ ...file, id: String(nextId.current++) }));
   const voice = useVoiceNote({
-    onSend: (file) => {
-      tapFeedback();
-      if (!beforeSend) { onSend("", [file]); return; }
-      // A voice note answers a waiting approval as words do: declined first, or kept here to send again.
-      void beforeSend().catch((error: unknown) => error instanceof Error ? error.message : String(error)).then((refused) => {
-        if (!refused) { onSend("", [file]); return; }
-        setFiles((items) => [...items, ...withIds([file])].slice(0, MAX_FILES));
-        setProblem({ message: refused });
-      });
-    },
+    onSend: (file) => { tapFeedback(); onSend("", [file]); },
     onKeep: (file, why) => { setFiles((items) => [...items, ...withIds([file])].slice(0, MAX_FILES)); setProblem({ message: why }); },
     onProblem: (message, settings) => setProblem({ message, settings }),
   });
@@ -148,15 +130,9 @@ export const Composer = memo(function Composer({ draftKey, busy, replying, disab
   const pickers: Record<string, (existing: LocalFile[]) => Promise<Picked>> = { photos: pickPhotos, camera: takePhoto, files: pickFiles };
 
   const something = hasText || files.length > 0;
-  const canSend = !disabled && !busy && !holding && something;
-  const send = async () => {
+  const canSend = !disabled && !busy && something;
+  const send = () => {
     if (!canSend) return;
-    if (beforeSend) {
-      setHolding(true);
-      const refused = await beforeSend().catch((error: unknown) => error instanceof Error ? error.message : String(error));
-      setHolding(false);
-      if (refused) { setProblem({ message: refused }); return; }
-    }
     onSend(text.current.trim(), files.map(({ id: _id, ...file }) => file));
     input.current?.clear();
     onChangeText("");
@@ -226,8 +202,8 @@ export const Composer = memo(function Composer({ draftKey, busy, replying, disab
               )}
               <View className="min-w-0 flex-1">
                 <TextInput ref={input} defaultValue={text.current} onChangeText={onChangeText} multiline
-                  placeholder={placeholder ?? (replying ? "Steer the reply…" : "Message Perry")} placeholderTextColor={theme["--color-foreground-muted"]} cursorColor={theme["--color-focus"]} selectionColor={theme["--color-focus"]}
-                  accessibilityLabel={replying ? "Message, to steer the reply" : "Message"} editable={!disabled && !holding}
+                  placeholder={replying ? "Steer the reply…" : "Message Perry"} placeholderTextColor={theme["--color-foreground-muted"]} cursorColor={theme["--color-focus"]} selectionColor={theme["--color-focus"]}
+                  accessibilityLabel={replying ? "Message, to steer the reply" : "Message"} editable={!disabled}
                   style={{
                     fontFamily: fontFamilies.regular, fontSize: textRole.fontSize, lineHeight: textRole.lineHeight, color: theme["--color-foreground"],
                     minHeight: 44, maxHeight: textRole.lineHeight * 5 + 22, paddingTop: 11, paddingBottom: 11, paddingHorizontal: 4,
@@ -235,7 +211,7 @@ export const Composer = memo(function Composer({ draftKey, busy, replying, disab
                   }} />
               </View>
               {something ? (
-                <ComposerActionButton accessibilityLabel={replying ? "Send, to steer the reply" : "Send"} icon="arrow.up" disabled={!canSend} onPress={() => void send()} />
+                <ComposerActionButton accessibilityLabel={replying ? "Send, to steer the reply" : "Send"} icon="arrow.up" disabled={!canSend} onPress={send} />
               ) : replying ? (
                 <ComposerActionButton accessibilityLabel="Stop the reply" icon="stop.fill" variant="danger" onPress={onStop} />
               ) : null}

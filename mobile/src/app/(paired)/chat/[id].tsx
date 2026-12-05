@@ -22,7 +22,7 @@ import { COMPOSER_OVERLAYS, ComposerDock, useScrollToEnd, type FeedListRef } fro
 import { outboxFor, useOutbox } from "~/chats/outbox";
 import { SettleControl, SettledLine } from "~/chats/settle";
 import { hasFold, took, useSecondClock } from "~/chats/work";
-import { decide, type Outcome } from "~/needs-you/decide";
+import type { Outcome } from "~/needs-you/decide";
 import { usePerry } from "~/perry/provider";
 import { useComposerBottomInset } from "~/t3/components/ComposerSurface";
 import { AppText } from "~/t3/components/ui/AppText";
@@ -218,16 +218,6 @@ export default function Thread() {
   }, [clearFocus]);
   const shownNotice = notice ?? requests.settled;
   const dismissNotice = () => { setNotice(null); if (requests.settled) clearFocus(); };
-  // Sending declines the waiting approvals first and redirects the reply, as T3's composer does.
-  const waiting = useRef(requests.approvals);
-  waiting.current = requests.approvals;
-  const declineFirst = useCallback(async () => {
-    for (const item of waiting.current) {
-      const outcome = await decide(client, key, item, "decline");
-      if (outcome.tone === "warning" && !outcome.about) return outcome.text;
-    }
-    return null;
-  }, [client, key]);
 
   const toLatest = useCallback(() => {
     if (Platform.OS !== "web") void Haptics.selectionAsync().catch(() => undefined);
@@ -309,8 +299,7 @@ export default function Thread() {
         // A question takes the composer's place; kept mounted, so what was typed stays (T3).
         <View style={asked ? { display: "none" } : undefined} onLayout={(event) => composerHeight.set(event.nativeEvent.layout.height)}>
           <Composer key={id ?? param} draftKey={id ?? "new"} busy={busy} replying={replying} bottomInset={composerBottomInset}
-            disabled={offline || (!fresh && !chat) || Boolean(fresh && made)} onSend={send} onStop={stop}
-            {...(approval && !asked ? { placeholder: "Send a message to decline and redirect", beforeSend: declineFirst } : {})} />
+            disabled={offline || (!fresh && !chat) || Boolean(fresh && made)} onSend={send} onStop={stop} />
         </View>
       )}
     </View>

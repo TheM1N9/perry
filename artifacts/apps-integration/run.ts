@@ -445,15 +445,15 @@ try {
     const shown = await p.js(`(() => {
       const card = document.querySelector('[data-testid="approval-dock"]');
       const box = [...document.querySelectorAll('textarea[aria-label^="Message"]')].find((e) => e.getBoundingClientRect().height > 0);
-      return { text: card.innerText, above: Boolean(box) && card.getBoundingClientRect().bottom <= box.getBoundingClientRect().top + 1, placeholder: box?.placeholder ?? null };
-    })()`) as { text: string; above: boolean; placeholder: string | null };
+      return { text: card.innerText, composer: Boolean(box), above: Boolean(box) && card.getBoundingClientRect().bottom <= box.getBoundingClientRect().top + 1 };
+    })()`) as { text: string; composer: boolean; above: boolean };
     assert.match(shown.text, /wants to run a command/);
     assert.ok(shown.text.includes("echo apps-e2e-docked"), "not the command it will run");
     assert.match(shown.text, /Allow once/);
     assert.match(shown.text, /Decline/);
+    // The composer stays under it, to steer the reply as on the dashboard.
+    assert.ok(shown.composer, "no composer under the approval");
     assert.ok(shown.above, "not above the composer");
-    // While it waits, sending from the composer would decline it and redirect the reply (T3's composer).
-    assert.equal(shown.placeholder, "Send a message to decline and redirect");
     await p.shot("7b-approval-docked");
     await p.tap('[data-testid="approval-dock"] [aria-label="Allow once"]');
     await until(() => rows("approvals").find((a) => a._id === docked!.id)?.status === "approved", "approved from the docked card", 30);
@@ -463,7 +463,7 @@ try {
     await until(async () => (await app.lastReply(chatId)).includes("I ran `echo apps-e2e-docked`"), "the approved command's reply", 60);
     await until(async () => !(await app.getChat(chatId)).isRunning, "the reply finished", 60);
     await p.shot("7c-approval-answered-in-its-chat");
-    return { decidedBy, placeholder: shown.placeholder };
+    return { decidedBy };
   });
 
   await step("questionDockedInItsChat", async () => {

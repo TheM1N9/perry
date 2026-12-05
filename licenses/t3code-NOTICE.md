@@ -67,6 +67,6 @@ the card, and in a browser the card takes its room as on Android), with its answ
 `features/threads/QuestionAttachments.tsx` without attachments, which Perry's questions don't carry.
 `floating-working-control.tsx` keeps T3's lift over a rising question card. How the cards dock above the composer
 (their fade in and out, the question's collapse and keyboard-aware height, the list's room for them, a question in
-the composer's place and sending declining an approval) follows T3's `ThreadDetailScreen.tsx` and
-`ThreadComposer.tsx` in Perry's own `mobile/src/chats/dock.tsx`, `mobile/src/chats/composer.tsx` and
-`mobile/src/app/(paired)/chat/[id].tsx`.
+the composer's place) follows T3's `ThreadDetailScreen.tsx` in Perry's own `mobile/src/chats/dock.tsx` and
+`mobile/src/app/(paired)/chat/[id].tsx`. Where T3's composer declines a waiting approval and redirects the agent,
+Perry's chat keeps the composer as a steer while an approval waits, as its dashboard does.

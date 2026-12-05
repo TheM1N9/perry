@@ -76,8 +76,8 @@ owner.
    already answered on your phone (E45), and Perry records it as the phone's.
 10. `approvalDockedInItsChat`: another approval in the same chat; its
     notification, opened, goes to the chat, where T3's approval card waits
-    above the composer (`[data-testid="approval-dock"]`) with the command, and
-    the composer's placeholder says sending declines it. Its Allow once is
+    above the composer (`[data-testid="approval-dock"]`) with the command, the
+    composer still under it. Its Allow once is
     recorded as the phone's, the card goes and the reply goes on.
 11. `questionDockedInItsChat`: the fake agent asks nothing itself, so the
     runner asks two questions in a running `QUIET` turn (`questions:request`,
