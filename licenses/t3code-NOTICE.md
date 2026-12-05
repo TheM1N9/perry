@@ -34,3 +34,23 @@ unchanged, `ListToggleRow` passes `leading` and `meta` on, and `Menu` takes touc
 start on the menu view, so a trigger that doesn't forward it still works. Perry's stand-ins for T3
 modules it does not ship say so at the top of each file, and the theme colours
 are recoloured to Perry's teal.
+
+The chat screen is built from T3 Code's thread screen. As is: the user-message fold
+(`features/threads/CollapsibleUserMessageBody.tsx`), the work-log layout and shimmer
+steps, the feed's end-follow settings (`threadFeedEndFollow.ts`), the read-only bar,
+`components/ComposerToolbar.tsx`, `lib/appState.ts` and `lib/useUniwindTheme.ts`.
+Adapted, each naming Perry's edits on its second line: `ThreadFeed.tsx` (the rows,
+taking Perry's messages as plain props), `thread-work-log.tsx` (the chevron, the
+shimmering label and the thinking row, without T3's tool and provider icons, and
+without the shimmer on the web, which has no mask), `floating-working-control.tsx`
+(the working status and Jump to latest only), `CopyTextButton.tsx`,
+`components/ComposerSurface.tsx`, `components/ComposerAttachmentStrip.tsx` (Perry's
+photos, files and voice notes), `native/EnrichedMarkdownText.tsx` (no file embeds,
+model references, link chips, Mermaid or highlighted code blocks; a `streaming`
+prop), and subsets of `native/SelectableMarkdownText.types.ts` and `lib/layout.ts`.
+The appearance stand-in gains the font families the markdown asks for, and the
+theme stand-in T3's colour-contrast helpers as written. The list's behaviour (its
+keyboard handling, landing at the newest, end following and Jump to latest) follows
+T3's `ThreadDetailScreen.tsx` in Perry's own `mobile/src/chats/feed.tsx` and
+`mobile/src/app/(paired)/chat/[id].tsx`, and the `@legendapp/list` 3.9.0 patch in
+`mobile/patches/` is T3 Code's, as is.
