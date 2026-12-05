@@ -338,7 +338,9 @@ try {
   offline = true;
   await go("/");
   await until(async () => (await text()).includes("as last seen"), "the offline list", 60);
-  check("offlineColdStartShowsLastList", (await count('[data-testid="chat-row"]')) >= 20);
+  // The list draws its first rows, then the rest in batches: waited for, not counted at the first paint.
+  const keptRows = await until(async () => (await count('[data-testid="chat-row"]')) >= 20, "the kept rows", 10).then(() => true, () => false);
+  check("offlineColdStartShowsLastList", keptRows, { rows: await count('[data-testid="chat-row"]') });
   await shot("10-offline");
   offline = false;
 
