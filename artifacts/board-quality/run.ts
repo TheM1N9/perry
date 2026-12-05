@@ -367,12 +367,14 @@ try {
     assert.deepEqual(leaks(text), [], "ids, paths, JSON or tool names in the phone Board's Needs you");
     assert.equal((text.match(/update a Google Doc/g) ?? []).length, 1, "the expired approval twice on the phone");
     assert.match(text, /Waiting 4 days/);
-    // Each question opens in its sheet, with the answers the desktop gives it.
+    // Each question opens in its sheet, with the answers the desktop gives it. Only a visible row: in a browser the tabs
+    // stay mounted, and a page loaded at /board holds a hidden Board behind the shown one.
     const answers = async (row: "publish" | "again") => {
-      const marked = await p.js(row === "publish"
-        ? `(() => { const e = [...document.querySelectorAll('[data-testid="board-task-question"]')].find((e) => e.innerText.includes("70-second cut")); e?.setAttribute("data-e2e", "ask"); return Boolean(e); })()`
-        : `(() => { const e = [...document.querySelectorAll('[data-testid="board-task-question"]')].find((e) => e.innerText.includes("update a Google Doc")); e?.setAttribute("data-e2e", "ask"); return Boolean(e); })()`);
-      assert.ok(marked, `no row for the ${row} question`);
+      // Waited for: right after a sheet closes the Board is not shown again yet.
+      const mark = () => p.js(row === "publish"
+        ? `(() => { document.querySelectorAll('[data-e2e="ask"]').forEach((x) => x.removeAttribute("data-e2e")); const e = [...document.querySelectorAll('[data-testid="board-task-question"]')].find((e) => e.innerText.includes("70-second cut") && e.getBoundingClientRect().height > 0); e?.setAttribute("data-e2e", "ask"); return Boolean(e); })()`
+        : `(() => { document.querySelectorAll('[data-e2e="ask"]').forEach((x) => x.removeAttribute("data-e2e")); const e = [...document.querySelectorAll('[data-testid="board-task-question"]')].find((e) => e.innerText.includes("update a Google Doc") && e.getBoundingClientRect().height > 0); e?.setAttribute("data-e2e", "ask"); return Boolean(e); })()`) as Promise<boolean>;
+      await until(mark, `the row for the ${row} question`, 20);
       await p.tap('[data-e2e="ask"]');
       await until(() => p.visible('[data-testid="question-dock"]'), "the question's sheet", 30);
       const options = await p.js(`[...document.querySelectorAll('[data-testid="question-dock"] [role="radio"], [data-testid="question-dock"] [role="button"]')].map((e) => e.innerText.trim())`) as string[];
