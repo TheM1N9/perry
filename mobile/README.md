@@ -157,7 +157,8 @@ and why, and everything else works, the Board included. Android builds ignore it
 ## The Library
 
 The Library tab has Perry's Library and Meetings, switched by a segmented
-control at the top (SwiftUI's on an iPhone, T3's on Android).
+control at the top (SwiftUI's on an iPhone, T3's flat one on Android and the
+web).
 
 Files is a grid of every file you gave Perry and every file it made: a
 picture shows itself, anything else its kind and the end of its name, each

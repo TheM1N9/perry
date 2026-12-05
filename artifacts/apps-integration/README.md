@@ -127,8 +127,9 @@ owner.
     (`[data-testid="library-file-source"]`).
     `libraryFileSharedAndOpensItsChat`: Share, which on the web downloads it
     (the clicked link is recorded instead of followed), hands over the whole
-    file as `perry-chart.png`, fetched from `/api/media/library/<id>` with
-    `Authorization: Bearer <the phone's key>`; its source opens that chat.
+    file as `perry-chart.png` (the copy the page fetched for the picture, from
+    `/api/media/library/<id>` with `Authorization: Bearer <the phone's key>`);
+    its source opens that chat.
     `libraryDeleteConfirmed`: Delete asks in an action sheet, and the file
     leaves `library:list` and the grid. `libraryMeetingNotesAndAsk`: a meeting
     started, transcribed, finished and written up as the pet and a runner would
@@ -144,7 +145,9 @@ owner.
     meeting's notification, opened from the Chats tab, lands on
     `/meeting/<id>`; Rename (in the header, `[data-testid="meeting-menu"]`, on
     the web) renames it in place (`meetings:get` reads it back), and Delete,
-    asked first, deletes it.
+    asked first, deletes it. If a Board step failed and left Perry paused,
+    Perry is resumed before these steps, since a paused Perry neither replies
+    nor writes notes.
 15. `notificationSwitchSavedWithSetPrefs`, `pauseAndResume` (from Settings).
 16. `desktopLocalOwnerMode`: signed in with the owner key from `.env.local`;
     the tray's Needs you count and a notification follow an approval; the click

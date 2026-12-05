@@ -799,6 +799,10 @@ try {
   let madeFile: LibraryRow | undefined;
   let meetingId = "";
   let meetingPush: Pushed | undefined;
+  // A Board step that failed midway can leave Perry paused, which would stop every reply and note below.
+  if ((await call<{ paused?: boolean }>("pause:status", { key: KEY }).catch(() => ({ paused: false }))).paused) {
+    await call("pause:set", { key: KEY, paused: false });
+  }
 
   await step("libraryFileMadeByPerry", async () => {
     // Perry shows a file in its reply (share_file, as an engine does), which puts it in the Library as made by Perry.
@@ -832,7 +836,6 @@ try {
     const server = (await stored())!;
     // The web build downloads it, as a browser does: the link it clicks is recorded instead of followed.
     await inPage<boolean>(`function () { window.__shared = []; HTMLAnchorElement.prototype.click = function () { window.__shared.push({ href: this.href, download: this.download }); }; return true; }`);
-    const from = sent.length;
     await p.tap('[aria-label="Share"]');
     await until(async () => (await inPage<number>(`function () { return window.__shared.length; }`)) === 1, "the file handed over", 20);
     const [shared] = await inPage<Array<{ href: string; download: string }>>(`function () { return window.__shared; }`);
@@ -840,9 +843,12 @@ try {
     assert.match(shared.href, /^blob:/);
     const bytes = await inPage<number>(`function (href) { return fetch(href).then((r) => r.blob()).then((b) => b.size); }`, shared.href);
     assert.equal(bytes, readFileSync(join(fixtures, MADE_FILE)).length, "not the whole file");
-    const asked = sent.slice(from).find((s) => s.path === `/api/media/library/${madeFile!.id}`);
-    assert.ok(asked, "the file was not fetched from Perry");
-    assert.equal(asked.headers.authorization, `Bearer ${server.key}`, "not with the phone's own key");
+    // Fetched with the phone's key (by the picture, and kept for Share). The grid's thumbnail asks too, without it: a
+    // browser's Image can't send headers.
+    const asks = sent.filter((s) => s.path === `/api/media/library/${madeFile!.id}`);
+    assert.ok(asks.length, "the file was not fetched from Perry");
+    const asked = asks.find((s) => s.headers.authorization === `Bearer ${server.key}`);
+    assert.ok(asked, `not with the phone's own key: ${asks.map((s) => s.headers.authorization ?? "none").join(", ")}`);
     await p.shot("33-library-shared");
     // Where it came from opens that chat.
     await p.tap('[data-testid="library-file-source"]');
@@ -912,11 +918,12 @@ try {
     const question = (await app.messagesOf(asked)).find((m) => m.role === "user")?.text ?? "";
     assert.ok(question.includes(`Let's review meeting ${meetingId}`) && question.includes("What did we agree?"), `not the meeting's question: ${question}`);
     await until(async () => !(await app.getChat(asked)).isRunning && (await app.lastReply(asked)).length > 0, "Perry's answer", 90);
-    await onScreen((await app.lastReply(asked)).slice(0, 20));
+    const answer = await app.lastReply(asked);
+    await onScreen(answer.slice(0, 20));
     await p.shot("39-meeting-asked");
     await call("todos:remove", { key: KEY, id: (await todoNamed(MEETING_ACTION))!.id }).catch(() => {});
     await call("dashboard:deleteChat", { key: KEY, id: asked }).catch(() => {});
-    return { asked, answer: (await app.lastReply(asked)).slice(0, 60) };
+    return { asked, answer: answer.slice(0, 60) };
   });
 
   await step("meetingNotificationOpensItsPage", async () => {

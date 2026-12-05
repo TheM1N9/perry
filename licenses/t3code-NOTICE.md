@@ -88,10 +88,11 @@ click after a drag swallowed. Its Undo notice uses T3's `Toast`, placed above th
 `components/ui/AppSymbol.android.tsx` gains three symbols for it (flame, repeat, sparkles). Its words, sections and
 calls follow Perry's desktop to-dos (`components/todos/todos.tsx`, `components/pet/pet.tsx`).
 
-The Library tab ports T3 Code's segmented control: `components/ui/SegmentedControl.tsx`,
-`SegmentedControl.shared.tsx` and `SegmentedControl.types.ts` as is, and `segmentedControlColors.ts` with the theme id a
-plain string (Perry has one theme). Its `SegmentedControl.ios.tsx` names Perry's edit at its top: SwiftUI's segmented
-picker (`@expo/ui`) in place of T3's own native control, which Perry doesn't ship. The theme stand-in gains T3's
+The Library tab ports T3 Code's segmented control: `components/ui/SegmentedControl.shared.tsx` and
+`SegmentedControl.types.ts` as is, and `segmentedControlColors.ts` with the theme id a plain string (Perry has one
+theme). `SegmentedControl.tsx` and `SegmentedControl.ios.tsx` name Perry's edits at their top: T3's own native control
+isn't in Perry's build, so Android and the web show T3's flat control, and an iPhone SwiftUI's segmented picker
+(`@expo/ui`). The theme stand-in gains T3's
 `themeColorContrastRatio` as written. Its views use T3's `Chip`, `SearchField`, `EmptyState`, `Button` and `Menu`, with
 no further edits; its words, filters, groups and what a file and a meeting offer follow Perry's desktop Library and
 Meetings (`components/dashboard/screens/library.tsx`, `meetings.tsx`), in Perry's own `mobile/src/library/`.
