@@ -233,14 +233,15 @@ function loader(ctx: QueryCtx, now: number) {
     return joinedRuns.get(runId)!;
   };
   /**
-   * Whether a run ended (stopped, cancelled) before its turn ever started: a message queued behind a reply and stopped
-   * with it. It is no newer item of its chat than the turn that did run, whose words and timing the chat keeps.
+   * Whether a run was stopped before its turn ever started: a message queued behind a reply and stopped with it. It is
+   * no newer item of its chat than the turn that did run, whose words and timing the chat keeps. One that failed before
+   * it started (a full queue, a failed preparation) stays the chat's item, so the failure shows.
    */
   const neverRan = async (run: Doc<"runs">) => {
     if (run.status === "running") return false;
     // Every attempt at it, so a retry stopped before it started still counts the attempt that ran.
     const attempts = await ctx.db.query("codexTurns").withIndex("by_run", (q) => q.eq("runId", run._id)).take(20);
-    return attempts.length > 0 && attempts.every((turn) => turn.startedAt === undefined);
+    return attempts.length > 0 && attempts.every((turn) => turn.startedAt === undefined && turn.stopped === true);
   };
   const allRunners = () => runners ??= ctx.db.query("runners").collect().then((rows) => new Map(rows.map((row) => [row._id, row])));
   /** Approvals still waiting for the owner, as Needs you lists them. */
