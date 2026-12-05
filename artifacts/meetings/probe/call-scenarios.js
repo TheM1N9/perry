@@ -11,7 +11,7 @@ const read = (window, selector) => window.webContents.executeJavaScript(`documen
 const prompt = async () => {
   const window = card();
   if (!window?.isVisible() || window.webContents.isLoading()) return null;
-  return { title: await read(window, "h1"), detail: await read(window, "#detail") };
+  return { title: await read(window, "#title"), detail: await read(window, "#detail") };
 };
 
 /**
@@ -27,7 +27,7 @@ export async function callScenarios({ root, report, save }) {
     report.callScenarios[scenario.name] = log;
     const track = callTracker();
     const notice = meetingNotice({ here: join(root, "pet"), start: async () => ({ phase: "listening" }), stop: () => {}, keepGoing: () => {}, holdEnding: () => {},
-      forget: () => {}, discard: async () => {}, dismiss: async () => {}, open: () => {}, anchor: () => null });
+      forget: () => {}, discard: async () => {}, dismiss: async () => {}, open: () => {} });
     let passed = true;
     try {
       notice.configure({ paused: false, headsUp: true, notice: true, upcoming: [] });
@@ -46,7 +46,8 @@ export async function callScenarios({ root, report, save }) {
         } else if (step.act === "record") notice.listening({ phase: "listening", id: "fixture-call", title: "Fixture call", startedAt: Date.now(), mic: "live", system: "live" });
         else if (step.act === "stop") notice.listening({ phase: "off" });
         if (step.prompt !== undefined) {
-          const expected = (shown) => step.prompt === false ? !shown : shown?.title === "Meeting detected" && shown.detail.includes(step.prompt);
+          // The pill names the app that is on a call: "Zoom call".
+          const expected = (shown) => step.prompt === false ? !shown : shown?.title === `${step.prompt} call`;
           let shown = null;
           if (step.prompt === false) {
             // Long enough for a card that is coming to have loaded and shown.
