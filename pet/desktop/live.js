@@ -19,8 +19,9 @@ const STEADY_MS = 20_000;
 const BACKOFF_MS = [1000, 2000, 5000, 10_000, 30_000];
 
 /**
- * The newest chats, not all of them: what finished, or is asking, was just active, so it is at the top. All of
- * them was every chat Perry has (1.3 MB at 5,000) read again on every change, for days.
+ * The most recently active chats, not all of them: what finished, or is asking, was just active, so it is at the
+ * top, pinned or not (`newest`). All of them was every chat Perry has (1.3 MB at 5,000) read again on every
+ * change, for days.
  */
 const CHATS_READ = 50;
 
@@ -29,7 +30,7 @@ const WATCHED = {
   approvalCount: "approvals:pendingCount",
   inbox: "dashboard:getInbox",
   questionCount: "questions:pendingCount",
-  chats: ["dashboard:listChatsPage", { cursor: null, numItems: CHATS_READ }],
+  chats: ["dashboard:listChatsPage", { cursor: null, numItems: CHATS_READ, newest: true }],
   pause: "pause:status",
   shortcuts: "dashboard:getShortcuts",
   // What the Notetaker answers whether or not the pet is on screen (pet/duties.js).

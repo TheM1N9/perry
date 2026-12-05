@@ -68,7 +68,9 @@ def shown():
 
 before = shown()
 print("ready", flush=True)
-for _ in range(TIMEOUT_S * 500):
+# By the clock: each look at the X server takes time of its own besides the sleep.
+deadline = time.monotonic() + TIMEOUT_S
+while time.monotonic() < deadline:
     if shown() - before:
         print(int(time.time() * 1000), flush=True)
         break

@@ -104,8 +104,10 @@ export function createDesktop(host) {
   let wasRefused = false;
   /** By what it is about, so a newer one replaces it; capped, so days of them do not pile up. */
   const notifications = new Map();
-  /** Notifications whose Approve or Reply is being sent: a second press waits for the first. Emptied as each ends. */
+  /** Approvals being sent from a notification, by what they approve: a second press waits for the first. Emptied as each ends. */
   const acting = new Set();
+  /** Notifications whose typed reply is on its way, each its own (a newer one for the same chat is another). Emptied as each ends. */
+  const replying = new Set();
   /** A look at Perry begun as the pointer came onto the tray icon (WARM_MS), for the open that may follow. */
   let warm = null;
 
@@ -347,17 +349,18 @@ export function createDesktop(host) {
   /** A reply typed into the notification, sent to its chat once: the same request id however often it arrives. */
   async function replyFrom(alert, text, shown) {
     const words = String(text ?? "").trim();
-    if (!words || acting.has(alert.id) || connection.mode === "unpaired") return;
-    acting.add(alert.id);
+    // Per notification: a newer one for the same chat takes its own reply while this one's is on its way.
+    if (!words || replying.has(shown) || connection.mode === "unpaired") return;
+    replying.add(shown);
     const mine = life;
     try {
       await call(fetch, connection, "dashboard:sendChat", { id: alert.reply, text: words, requestId: `desktop-notification:${alert.id}:${alert.at ?? 0}`.slice(0, 128) });
       // Only the notification replied to: a newer one under the same id (another reply meanwhile) stays.
       if (mine === life && notifications.get(alert.id) === shown) dismiss(alert.id);
     } catch {
-      if (mine === life) notify({ id: alert.id, title: "Couldn't send your reply", body: "Open the chat to send it there.", route: alert.route, group: alert.group });
+      if (mine === life && notifications.get(alert.id) === shown) notify({ id: alert.id, title: "Couldn't send your reply", body: "Open the chat to send it there.", route: alert.route, group: alert.group });
     } finally {
-      acting.delete(alert.id);
+      replying.delete(shown);
     }
   }
 

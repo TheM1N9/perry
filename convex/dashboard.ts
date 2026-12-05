@@ -256,12 +256,14 @@ async function riffChats(ctx: QueryCtx): Promise<Set<Id<"conversations">>> {
  * reading about as many rows as it gives: the pinned few, then a merge of each channel's newest-first index that
  * stops once the page is full. listChats' order, without collecting every chat. `wanted` narrows it (settled or not).
  */
-async function listedPage(ctx: QueryCtx, after: ChatPlace | undefined, limit: number, wanted: (chat: Doc<"conversations">) => boolean = () => true): Promise<Doc<"conversations">[]> {
+async function listedPage(ctx: QueryCtx, after: ChatPlace | undefined, limit: number, wanted: (chat: Doc<"conversations">) => boolean = () => true, newest = false): Promise<Doc<"conversations">[]> {
   const riff = await riffChats(ctx);
   const listed = (chat: Doc<"conversations">) => (LISTED as readonly string[]).includes(chat.channel) && !riff.has(chat._id) && wanted(chat);
-  const later = (chat: Doc<"conversations">) => !after || byPlace(placeOf(chat), after) > 0;
+  // `newest`: by last activity alone, pinned chats among the rest (the first page only).
+  const place = newest ? (chat: Doc<"conversations">): ChatPlace => [0, chat.lastMessageAt, chat._id] : placeOf;
+  const later = (chat: Doc<"conversations">) => !after || byPlace(place(chat), after) > 0;
   const page: Doc<"conversations">[] = [];
-  if (!after || after[0] > 0) {
+  if (!newest && (!after || after[0] > 0)) {
     const pinned = (await ctx.db.query("conversations").withIndex("by_pinned", (q) => q.gt("pinnedAt", 0)).order("desc").collect())
       .filter((chat) => listed(chat) && later(chat)).sort((a, b) => byPlace(placeOf(a), placeOf(b)));
     page.push(...pinned.slice(0, limit));
@@ -271,13 +273,13 @@ async function listedPage(ctx: QueryCtx, after: ChatPlace | undefined, limit: nu
   const from = after && after[0] === 0 ? after[1] : undefined;
   const sources = LISTED.map((channel) => runsOf(ctx.db.query("conversations")
     .withIndex("by_channel_last", (q) => from === undefined ? q.eq("channel", channel) : q.eq("channel", channel).lte("lastMessageAt", from))
-    .order("desc")[Symbol.asyncIterator](), (chat) => chat.pinnedAt === undefined && listed(chat) && later(chat)));
+    .order("desc")[Symbol.asyncIterator](), (chat) => (newest || chat.pinnedAt === undefined) && listed(chat) && later(chat), place));
   try {
     const heads = await Promise.all(sources.map((source) => source.next()));
     while (page.length < limit) {
       let best = -1;
       for (const [index, head] of heads.entries()) {
-        if (!head.done && (best < 0 || byPlace(placeOf(head.value), placeOf(heads[best].value as Doc<"conversations">)) < 0)) best = index;
+        if (!head.done && (best < 0 || byPlace(place(head.value), place(heads[best].value as Doc<"conversations">)) < 0)) best = index;
       }
       if (best < 0) break;
       page.push(heads[best].value as Doc<"conversations">);
@@ -291,13 +293,13 @@ async function listedPage(ctx: QueryCtx, after: ChatPlace | undefined, limit: nu
 }
 
 /** One channel's chats newest first, those with the same lastMessageAt put in list order (the index has them by id descending). */
-async function* runsOf(rows: AsyncIterator<Doc<"conversations">>, keep: (chat: Doc<"conversations">) => boolean): AsyncGenerator<Doc<"conversations">, void, undefined> {
+async function* runsOf(rows: AsyncIterator<Doc<"conversations">>, keep: (chat: Doc<"conversations">) => boolean, place = placeOf): AsyncGenerator<Doc<"conversations">, void, undefined> {
   let run: Doc<"conversations">[] = [];
   try {
     for (;;) {
       const step = await rows.next();
       if (step.done || (run.length && step.value.lastMessageAt !== run[0].lastMessageAt)) {
-        yield* run.sort((a, b) => byPlace(placeOf(a), placeOf(b)));
+        yield* run.sort((a, b) => byPlace(place(a), place(b)));
         run = [];
       }
       if (step.done) return;
@@ -382,11 +384,14 @@ export const listChatsPage = query({
   /**
    * `settled`: only the settled chats (true), or only the rest (false); unset, all of them, as apps from before settling read it.
    * `personal`: only the owner's own chats, without a schedule's, counted before the page is cut (the pet's chat menu).
+   * `newest`: the most recently active, pinned or not, rather than pinned first: what to look in for new replies
+   * (the pet, the desktop tray). The first page only.
    */
-  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()), settled: v.optional(v.boolean()), personal: v.optional(v.boolean()) },
+  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()), settled: v.optional(v.boolean()), personal: v.optional(v.boolean()), newest: v.optional(v.boolean()) },
   handler: async (ctx, args): Promise<{ page: Array<ChatSummary & { snippet?: string }>; isDone: boolean; continueCursor: string }> => {
     assertDashboardKey(args.key);
     if (!Number.isInteger(args.numItems) || args.numItems < 1 || args.numItems > 100) throw new ArgumentError("Ask for 1 to 100 chats at a time.");
+    if (args.newest && (args.cursor || args.search)) throw new ArgumentError("The newest chats come as one page, without search.");
     let after: ChatPlace | undefined;
     if (args.cursor) {
       const [pinnedAt, lastMessageAt, id] = args.cursor.split(":");
@@ -397,7 +402,7 @@ export const listChatsPage = query({
     const search = args.search?.trim().slice(0, 200) ?? "";
     if (!search) {
       // One more than asked says whether another page follows.
-      const found = await listedPage(ctx, after, args.numItems + 1, wanted);
+      const found = await listedPage(ctx, after, args.numItems + 1, wanted, args.newest === true);
       const shown = found.slice(0, args.numItems);
       return { page: await chatSummaries(ctx, shown), isDone: found.length <= args.numItems, continueCursor: shown.length ? placeOf(shown[shown.length - 1]).join(":") : args.cursor ?? "" };
     }

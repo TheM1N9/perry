@@ -24,7 +24,8 @@ runs), and never touches your display, `~/.perry` or the owner's Perry.
   and its reply (time to value), an approval, a file attached, the Board,
   To-dos, Library, Settings, pairing a phone, updates, Perry stopped and back.
 - `daily-*`: a daily user. Opening again, a notification clicked, an approval
-  from the chat it opened, the command palette, the tray.
+  from the chat it opened, the command palette. The tray has no screenshot: its
+  items are the walk's last step in `walk.json`.
 
 The phone's half (pairing, sending, approving) is `../apps-integration/run.ts`'s
 screenshots.

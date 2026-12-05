@@ -108,7 +108,8 @@ export function useMeetings(key: string, now: number, paused: boolean) {
     ? data.upcoming.find((event) => now >= event.startsAt - 2 * 60_000 && now <= event.startsAt + 10 * 60_000 && now < event.endsAt)
     : undefined;
   /** When a meeting's "Starting soon" comes and goes, for his clock to wake then (pet.tsx's moments). */
-  const edges = asking ? data.upcoming.flatMap((event) => [event.startsAt - 2 * 60_000, event.startsAt + 10 * 60_000, event.endsAt]) : [];
+  // The window above includes its last millisecond, so the prompt goes the one after it.
+  const edges = asking ? data.upcoming.flatMap((event) => [event.startsAt - 2 * 60_000, event.startsAt + 10 * 60_000 + 1, event.endsAt]) : [];
   const notice = !bridge?.setMeetingSuggestions && !paused && state.phase === "off" && data?.notice && call && !callHidden;
   const prompt = upcoming?.eventId ?? (notice ? "call" : null);
   useEffect(() => {

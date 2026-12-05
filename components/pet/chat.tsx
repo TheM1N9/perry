@@ -56,8 +56,10 @@ export async function keepPicture(image: string): Promise<{ path: string; fileNa
   return { path: body.path, fileName, size: file.size };
 }
 
-export function PetChat({ chatId, onChatId, draft, onDraft, open, voice, hotkey, hold, byHotkey, sendSignal, onTalk, onTalkSend, onTalkCancel, onRetry, onSent, teachKeys, notice, learned, shot, onShot, onLook, lookKeys }: {
+export function PetChat({ chatId, choosing = false, onChatId, draft, onDraft, open, voice, hotkey, hold, byHotkey, sendSignal, onTalk, onTalkSend, onTalkCancel, onRetry, onSent, teachKeys, notice, learned, shot, onShot, onLook, lookKeys }: {
   chatId: PetChatId;
+  /** A chat picked but not yet found (getChat still asking): not a new chat, and nothing is sent until it is known. */
+  choosing?: boolean;
   onChatId: (id: PetChatId) => void;
   draft: string;
   onDraft: (text: string) => void;
@@ -128,9 +130,12 @@ export function PetChat({ chatId, onChatId, draft, onDraft, open, voice, hotkey,
   const picture = shot ? shot[shot.use] ?? null : null;
   const current = useRef({ chatId, draft, shot });
   useLayoutEffect(() => { current.current = { chatId, draft, shot }; }, [chatId, draft, shot]);
+  const held = useRef(false);
   const send = async () => {
     const text = draft.trim();
     if ((!text && !picture) || sending || submitting.current) return;
+    // Sent once the picked chat is known, to it, rather than to a new chat now.
+    if (choosing) { held.current = true; return; }
     // "/note <words>": into the Inbox note at once, with no reply to wait for.
     if (!picture && /^\/note(\s|$)/i.test(text)) {
       const words = text.slice(5).trim();
@@ -180,6 +185,12 @@ export function PetChat({ chatId, onChatId, draft, onDraft, open, voice, hotkey,
     void send();
     // Only a new signal sends; send itself changes with every keystroke.
   }, [sendSignal]);
+  useEffect(() => {
+    if (choosing || !held.current) return;
+    held.current = false;
+    void send();
+    // Only the picked chat becoming known sends what waited on it.
+  }, [choosing]);
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
@@ -189,7 +200,7 @@ export function PetChat({ chatId, onChatId, draft, onDraft, open, voice, hotkey,
 
   // Your chats, as the dashboard's sidebar lists them; a schedule's chat is read there.
   const yours = yourChats ?? [];
-  const title = chatId ? summary?.title ?? chat?.title ?? "Chat" : "New chat";
+  const title = chatId ? summary?.title ?? chat?.title ?? "Chat" : choosing ? "Chat" : "New chat";
   const running = Boolean(chat?.isRunning);
 
   return (
@@ -227,7 +238,7 @@ export function PetChat({ chatId, onChatId, draft, onDraft, open, voice, hotkey,
 
       <ScrollArea viewportRef={scroller} className="min-h-0 flex-1">
       <div className="flex min-h-full flex-col gap-3 px-4 pt-3 pb-2 [&_.prose-chat]:text-sm [&_.prose-chat]:leading-[1.6]" aria-live="polite">
-        {!chatId && (<div className="flex flex-1 flex-col justify-center pb-3">
+        {!chatId && !choosing && (<div className="flex flex-1 flex-col justify-center pb-3">
           <Empty title="What can I do for you?" awake className="pt-0">
             {voice && hotkey && teachKeys !== false ? (holdProblem(hold)
               ? <>Type, or tap <Kbd>{keys(hotkey)}</Kbd> anywhere, talk, and tap it again.</>

@@ -90,7 +90,7 @@ try {
   await send("RUN echo hello from the walk");
   await until(async () => /Allow once/.test(await text()), "the approval card", 60);
   await shot("new-06-approval", "an approval in the chat");
-  await clickText("^Allow once$");
+  await until(() => clickText("^Allow once$"), "Allow once pressed", 30);
   await until(async () => !/Allow once/.test(await text()), "the approval answered", 30);
   await sleep(2500);
   await shot("new-07-approved", "after approving");
@@ -150,8 +150,9 @@ try {
   room.press(note);
   await until(async () => (await one!.state())?.url.includes(`/chat/${chat}`) === true && (await one!.signedIn()), "the chat from the notification", 60);
   await shot("daily-02-from-notification", "clicking the notification");
-  await clickText("^Allow once$");
-  await sleep(3000);
+  await until(() => clickText("^Allow once$"), "Allow once in the chat the notification opened", 60);
+  await until(async () => !/Allow once/.test(await text()), "the approval answered", 30);
+  await sleep(2500);
   await shot("daily-03-approved", "approved from the chat it opened");
   await one.main(`d.window().webContents.sendInputEvent({ type: "keyDown", keyCode: "K", modifiers: ["control"] }); return true;`);
   await sleep(1200);

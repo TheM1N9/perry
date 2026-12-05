@@ -70,9 +70,12 @@ export function alertTracker() {
       known[name] = ids;
     };
     list("approvals", snapshot.approvals, (approval) => {
-      const title = String(approval.title ?? "").replace(/\s+/g, " ").trim();
+      const written = String(approval.title ?? "").trim();
+      const title = written.replace(/\s+/g, " ");
       const consequence = WHOLE_IN_TITLE[approval.kind];
-      const approvable = Boolean(consequence) && title.length > 0 && title.length <= BODY;
+      // Whole only when the title as written is short: a producer cuts a long request's title (600 characters,
+      // contacts.requestSend), and folding a run of spaces could make a cut one look short.
+      const approvable = Boolean(consequence) && written.length > 0 && written.length <= BODY;
       return {
         id: `approval:${approval.id}`,
         title: "Perry needs your approval",
@@ -104,16 +107,18 @@ export function alertTracker() {
       }
       // Off the page: deleted (or settled) when the page holds every chat, or when it was newer than the oldest
       // still on it; otherwise only pushed down by newer ones.
-      const oldest = Math.min(...snapshot.chats.filter((chat) => !chat.pinned).map((chat) => chat.lastMessageAt ?? 0));
+      const oldest = Math.min(...snapshot.chats.map((chat) => chat.lastMessageAt ?? 0));
       const off = [];
       for (const [id, before] of known.chats ?? []) {
         if (chats.has(id)) continue;
         if (snapshot.allChats || (before.lastMessageAt ?? 0) > oldest) gone.push(`reply:${id}`);
         else off.push([id, before]);
       }
-      // A bounded memory of those, newest kept.
+      // A bounded memory of those, newest kept. One forgotten can no longer be followed (read or deleted), so its
+      // notification, if still up, comes down with it.
       off.sort((a, b) => (b[1].lastMessageAt ?? 0) - (a[1].lastMessageAt ?? 0));
       for (const [id, before] of off.slice(0, OFF_PAGE_KEPT)) chats.set(id, before);
+      for (const [id] of off.slice(OFF_PAGE_KEPT)) gone.push(`reply:${id}`);
       known.chats = chats;
     }
     return { fresh, gone };

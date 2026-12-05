@@ -254,18 +254,15 @@ const IDLE_TICK_MS = 30_000;
 const BUSY_TICK_MS = 5_000;
 
 /**
- * The time, for his page: a new value at `wakeAt` (the next moment something he shows changes, set as he renders)
- * or `idleMs` after the last one at the latest, however often he renders meanwhile (a reply streaming). The timer
- * is set again after each render, and goes with him.
+ * The time for his page moves on at `at` (the next moment something he shows changes, or a while after the last
+ * value at the latest). The timer is set again only when `at` changes, so renders in between (a reply streaming)
+ * do not put it off; it goes with him.
  */
-function useWakingNow(wakeAt: { current: number }, idleMs: { current: number }) {
-  const [now, setNow] = useState(() => Date.now());
+function useWakeAt(at: number, setNow: (now: number) => void) {
   useEffect(() => {
-    const at = Math.min(wakeAt.current + 20, now + idleMs.current);
     const timer = window.setTimeout(() => setNow(Date.now()), Math.max(50, at - Date.now()));
     return () => window.clearTimeout(timer);
-  });
-  return now;
+  }, [at, setNow]);
 }
 
 /** A time that runs ("2:41"), written into its own text each second from the shared clock (tickText): nothing around it renders again. */
@@ -316,10 +313,8 @@ function Pet() {
   const pausedAt = pauseView?.paused?.at;
   const [pauseHidden, setPauseHidden] = useState<number | null>(null);
   // Not a re-render of all of him every second, for days: he renders again at the next moment something he shows
-  // changes (wakeAt, worked out as he renders, below), and running times tick in their own text (Ticking).
-  const wakeAt = useRef(Number.POSITIVE_INFINITY);
-  const idleMs = useRef(IDLE_TICK_MS);
-  const now = useWakingNow(wakeAt, idleMs);
+  // changes (useWakeAt, worked out as he renders, below), and running times tick in their own text (Ticking).
+  const [now, setNow] = useState(() => Date.now());
   const meeting = useMeetings(key, now, Boolean(pausedAt));
   const connection = useConnection();
   const [offline, setOffline] = useState(false);
@@ -358,8 +353,10 @@ function Pet() {
   // of another install too), and only a chat it found goes to the other queries and the panel. Not the chat
   // list: his chat can be older than its newest page.
   const petChat = useQuery(api.dashboard.getChat, selectedChatId ? { key, id: selectedChatId } : "skip");
-  // While it is asked, one in the list (just picked from the menu) is trusted, so the panel does not blink.
+  // While it is asked, one in the list (just picked from the menu) is trusted, so the panel does not blink; one
+  // older than the list is "choosing" meanwhile, never a new chat (a send then would start one).
   const chatId = selectedChatId && (petChat || (petChat === undefined && chats?.some((chat) => chat.id === selectedChatId))) ? selectedChatId : null;
+  const choosing = Boolean(selectedChatId) && petChat === undefined && !chatId;
   const [draft, setDraft] = useState("");
   const petStream = useQuery(api.turnStreams.getChatStream, chatId ? { key, id: chatId } : "skip");
   // What he is doing, step by step: in his chat, and anywhere else (a job, a message on the phone).
@@ -985,7 +982,8 @@ function Pet() {
   // Off duty, as in the show: with nothing going on he naps, hat off; anything at all and the fedora goes back on.
   const onDuty = Boolean(bubble) || open || urgent || Boolean(petChat?.isRunning) || voice.state !== "idle" || cheer !== cheerSeen.current;
   if (onDuty) {
-    lastBusy.current = now;
+    // The time now, not the page's last (up to IDLE_TICK_MS old): his nap is counted from the end of what kept him up.
+    lastBusy.current = Date.now();
     cheerSeen.current = cheer;
   }
   // Paused, he is off duty whatever else goes on, unless something needs the owner now.
@@ -1002,8 +1000,9 @@ function Pet() {
   if (awaySeen) moments.push(awaySeen.since + AWAY_SHOWS_MS);
   moments.push(...meeting.edges);
   for (const since of [step?.since, awayStep?.since]) if (since !== undefined) moments.push(since + STEP_TIMER_MS);
-  wakeAt.current = Math.min(Number.POSITIVE_INFINITY, ...moments.filter((at) => at > now));
-  idleMs.current = open ? 1000 : working || away || meeting.state.phase !== "off" ? BUSY_TICK_MS : IDLE_TICK_MS;
+  const wakeAt = Math.min(Number.POSITIVE_INFINITY, ...moments.filter((at) => at > now));
+  const idleMs = open ? 1000 : working || away || meeting.state.phase !== "off" ? BUSY_TICK_MS : IDLE_TICK_MS;
+  useWakeAt(Math.min(wakeAt + 20, now + idleMs), setNow);
   // Under his name: what he is doing, what waits on you, or a new version of him, a click away.
   const status: ReactNode = offline ? "Can't reach Perry. Trying again…" : pausedAt ? (
     <>Paused ·{" "}
@@ -1037,7 +1036,7 @@ function Pet() {
       menu={window.perryPet ? <PetMenu voice={localVoice} onVoice={changeVoice} quiet={quiet} onQuiet={() => quietFor(quiet ? 0 : Date.now() + QUIET_MS)} /> : undefined}>
       {window.perryPet?.startMeeting && meeting.state.phase === "off" && <div className="flex justify-end px-3 pt-2"><Button variant="ghost" size="sm" onClick={() => void meeting.start()}>Start Notetaker</Button></div>}
       {tab === "chat" ? (
-        <PetChat chatId={chatId} onChatId={setChatId} draft={draft} onDraft={setDraft} open={openPath}
+        <PetChat chatId={chatId} choosing={choosing} onChatId={setChatId} draft={draft} onDraft={setDraft} open={openPath}
           voice={window.perryPet ? voice : undefined} hotkey={hotkey.hotkey} hold={hotkey.hold ?? null} byHotkey={talkSends.current} sendSignal={sendSignal}
           onTalk={() => talk(false)} onTalkSend={() => void heard()} onTalkCancel={() => stopTalking()} onRetry={retryHeard} onSent={sentText} teachKeys={teachKeys}
           notice={firstWords ? "Well done! That's all it takes. Talk to me from anywhere." : undefined}
