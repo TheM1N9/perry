@@ -16,7 +16,8 @@ import { perry, sleep } from "../engine-acp/harness";
  */
 const args = process.argv.slice(2);
 const beforeAt = args.indexOf("--before");
-const beforeFile = beforeAt >= 0 ? args.splice(beforeAt, 2)[1] : undefined;
+// `--before` with no path after it is a path that can't be read (checked below), not no --before.
+const beforeFile = beforeAt >= 0 ? (args.splice(beforeAt, 2)[1] ?? "") : undefined;
 const output = resolve(args[0] ?? "node_modules/.cache/settings-declutter");
 
 const SECTIONS = ["general", "engines", "usage", "computers", "devices", "chats", "notifications", "desktop-pet",
@@ -51,8 +52,18 @@ try {
   await call("dashboard:saveToVault", { key: KEY, label: "A shop with a rather long name for its login", url: "https://accounts.example.com/a/very/long/path/to/the/sign-in/page?with=query", username: "a.rather.long.username.for.this.shop", value: "hunter2" });
 
   const browser = await app.openBrowser();
-  const evaluate = browser.evaluate as (expression: string, timeoutMs?: number) => Promise<any>;
   const send = browser.send as (method: string, params?: object, timeoutMs?: number) => Promise<any>;
+  /**
+   * Runs `fn` in the page with `args`, as Playwright's page.evaluate(fn, arg) does: the function's own source and
+   * its arguments as values, never code built from them. `fn` sees only the page and what it is given.
+   */
+  const inPage = async <A extends unknown[], R>(fn: (...args: A) => R, ...args: A): Promise<Awaited<R>> => {
+    const { result: global } = await send("Runtime.evaluate", { expression: "globalThis" });
+    const result = await send("Runtime.callFunctionOn", { functionDeclaration: fn.toString(), objectId: global.objectId,
+      arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+    return result.result.value;
+  };
 
   const viewport = async (name: Viewport, scheme: "light" | "dark" = "light", height?: number) => {
     const size = VIEWPORTS[name];
@@ -60,8 +71,32 @@ try {
     await send("Emulation.setTouchEmulationEnabled", { enabled: size.mobile });
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-motion", value: "reduce" }] });
   };
-  /** The section's own column: the last child of the grid that holds the nav. */
-  const CONTENT = `(() => { const nav = document.querySelector('nav[aria-label="Settings"]'); return nav?.parentElement?.lastElementChild ?? null; })()`;
+  /**
+   * Puts the page's helpers on it, once it has loaded (a navigation clears them): `__column()` is the section's own
+   * column, the last child of the grid that holds the nav; `__find(selector, name)` is the element there by its role
+   * and accessible name.
+   */
+  const helpers = () => {
+    const page = globalThis as unknown as Helpers;
+    page.__column = () => (document.querySelector('nav[aria-label="Settings"]')?.parentElement?.lastElementChild as HTMLElement | null) ?? null;
+    page.__find = (selector, name) => {
+      const root = page.__column() ?? document.body;
+      const wanted = name.toLowerCase();
+      const visible = (el: Element) => el.getBoundingClientRect().width > 0;
+      const norm = (text: string | null | undefined) => (text || "").replace(/\s+/g, " ").trim().toLowerCase();
+      const nameOf = (el: HTMLElement) => norm(el.getAttribute("aria-label") || (el.id && (document.querySelector(`label[for="${CSS.escape(el.id)}"]`) as HTMLElement | null)?.innerText) || el.closest("label")?.innerText || el.innerText);
+      const direct = [...root.querySelectorAll<HTMLElement>(selector)].find((el) => visible(el) && nameOf(el).startsWith(wanted));
+      if (direct) return direct;
+      // A label beside its control (<label for>): the control may be a hidden input next to the element with the role.
+      const label = [...root.querySelectorAll("label")].find((el) => visible(el) && norm(el.innerText).startsWith(wanted));
+      const control = (label?.control ?? (label?.htmlFor ? document.getElementById(label.htmlFor) : null)) as HTMLElement | null;
+      if (!control) return null;
+      if (control.matches(selector) && visible(control)) return control;
+      return [control.parentElement, control.parentElement?.parentElement].map((box) => box && [...box.querySelectorAll<HTMLElement>(selector)].find(visible)).find(Boolean) ?? null;
+    };
+    return true;
+  };
+  type Helpers = { __column: () => HTMLElement | null; __find: (selector: string, name: string) => HTMLElement | null };
   const open = async (section: string) => {
     // A navigation that hangs is held by a "Leave page?" prompt (a field still saving): accept it, and say so.
     await send("Page.navigate", { url: `${BASE}/settings/${section}` }, 15_000).catch(async (error) => {
@@ -69,9 +104,37 @@ try {
       ((notes.heldNavigations ??= []) as unknown[]).push({ section, prompt, error: String(error) });
       if (!prompt) await send("Page.navigate", { url: `${BASE}/settings/${section}` });
     });
-    await until(() => evaluate(`document.readyState === "complete" && Boolean(${CONTENT}) && !${CONTENT}.querySelector('[data-slot=skeleton]') && !/Loading|Checking who can reach|Checking access/.test(${CONTENT}.innerText)`), `/settings/${section} loaded`, 45);
+    await until(() => inPage(() => {
+      const column = document.querySelector('nav[aria-label="Settings"]')?.parentElement?.lastElementChild as HTMLElement | null;
+      return document.readyState === "complete" && Boolean(column) && !column!.querySelector("[data-slot=skeleton]") && !/Loading|Checking who can reach|Checking access/.test(column!.innerText);
+    }), `/settings/${section} loaded`, 45);
+    await inPage(helpers);
     await sleep(1200);
   };
+
+  const click = async (selector: string, name: string, scope: "content" | "page" = "content") => {
+    const point = await inPage((selector: string, name: string, scope: "content" | "page") => {
+      const el = scope === "content" ? (globalThis as unknown as Helpers).__find(selector, name)
+        : [...document.querySelectorAll<HTMLElement>(selector)].find((el) => el.getBoundingClientRect().width > 0 && el.innerText.trim().toLowerCase().startsWith(name.toLowerCase()));
+      if (!el) return null;
+      el.scrollIntoView({ block: "center" });
+      const r = el.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    }, selector, name, scope);
+    if (!point) throw new Error(`not found: ${selector} "${name}"`);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: 1 });
+    await sleep(500);
+  };
+  /** Whether the element is on (a switch or radio), or the text it shows (a select); null when it isn't there. */
+  const state = (selector: string, name: string, read: "on" | "text") => inPage((selector: string, name: string, read: "on" | "text") => {
+    const el = (globalThis as unknown as Helpers).__find(selector, name);
+    if (!el) return null;
+    return read === "on" ? el.getAttribute("aria-checked") === "true" || el.hasAttribute("data-checked") : el.innerText.trim();
+  }, selector, name, read);
+  const checked = (name: string) => state("[role=switch]", name, "on") as Promise<boolean | null>;
+  const shown = (name: string) => state("[role=combobox]", name, "text") as Promise<string | null>;
 
   // 1. Photographs, before anything is changed.
   for (const name of Object.keys(VIEWPORTS) as Viewport[]) {
@@ -80,7 +143,10 @@ try {
       for (const section of SECTIONS) {
         await open(section);
         // As tall as the section, so the whole of it is in one picture.
-        const height = await evaluate(`(() => { const el = ${CONTENT}; const top = el.getBoundingClientRect().top + (document.scrollingElement?.scrollTop ?? 0); return Math.ceil(top + el.scrollHeight + 48); })()`);
+        const height = await inPage(() => {
+          const el = (globalThis as unknown as Helpers).__column()!;
+          return Math.ceil(el.getBoundingClientRect().top + (document.scrollingElement?.scrollTop ?? 0) + el.scrollHeight + 48);
+        });
         await viewport(name, scheme, Math.min(Math.max(height, VIEWPORTS[name].height), 7000));
         await sleep(500);
         const image = await send("Page.captureScreenshot", { format: "jpeg", quality: 82 }) as { data: string };
@@ -98,22 +164,21 @@ try {
   const overflow: Record<string, boolean> = {};
   for (const section of SECTIONS) {
     await open(section);
-    const read = await evaluate(`(() => {
-      const root = ${CONTENT};
-      const text = root.innerText;
-      const nameOf = (el) => {
+    const read = await inPage(() => {
+      const root = (globalThis as unknown as Helpers).__column()!;
+      const nameOf = (el: HTMLElement) => {
         const by = el.getAttribute("aria-labelledby");
         const label = el.getAttribute("aria-label") || (by && by.split(" ").map((id) => document.getElementById(id)?.innerText ?? "").join(" "))
-          || (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]')?.innerText) || el.closest("label")?.innerText
+          || (el.id && (document.querySelector(`label[for="${CSS.escape(el.id)}"]`) as HTMLElement | null)?.innerText) || el.closest("label")?.innerText
           || el.getAttribute("placeholder") || el.innerText || el.getAttribute("title") || "";
-        return label.replace(/\\s+/g, " ").trim().slice(0, 60);
+        return label.replace(/\s+/g, " ").trim().slice(0, 60);
       };
-      const roleOf = (el) => el.getAttribute("role") || (el.tagName === "A" ? "link" : el.tagName === "INPUT" ? "input:" + (el.type || "text") : el.tagName.toLowerCase());
-      const found = [...root.querySelectorAll('button, a[href], input:not([type=hidden]), textarea, select, [role=switch], [role=combobox], [role=radio], [role=checkbox]')]
+      const roleOf = (el: HTMLElement) => el.getAttribute("role") || (el.tagName === "A" ? "link" : el.tagName === "INPUT" ? `input:${(el as HTMLInputElement).type || "text"}` : el.tagName.toLowerCase());
+      const found = [...root.querySelectorAll<HTMLElement>("button, a[href], input:not([type=hidden]), textarea, select, [role=switch], [role=combobox], [role=radio], [role=checkbox]")]
         .filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !el.closest('[aria-hidden="true"]'); })
-        .map((el) => roleOf(el) + " · " + nameOf(el));
-      return { text, controls: found, sideways: document.documentElement.scrollWidth > innerWidth + 1 };
-    })()`);
+        .map((el) => `${roleOf(el)} · ${nameOf(el)}`);
+      return { text: root.innerText, controls: found, sideways: document.documentElement.scrollWidth > innerWidth + 1 };
+    });
     texts[section] = read.text;
     words[section] = (read.text.match(/[\p{L}\p{N}][\p{L}\p{N}'’.\-@/:]*/gu) ?? []).length;
     controls[section] = read.controls;
@@ -122,41 +187,39 @@ try {
   await viewport("phone");
   for (const section of SECTIONS) {
     await open(section);
-    overflow[`phone ${section}`] = await evaluate(`document.documentElement.scrollWidth > innerWidth + 1`);
+    overflow[`phone ${section}`] = await inPage(() => document.documentElement.scrollWidth > innerWidth + 1);
   }
+  // The narrowest phone, 320 wide: nothing sideways, and every switch still beside its name.
+  await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 2, mobile: true });
+  const apart: Record<string, string[]> = {};
+  for (const section of SECTIONS) {
+    await open(section);
+    // Diagnostics, once turned on, puts Reload beside its switch: the widest switch row there is.
+    // A switch that can't be found here shows as a failed check below, not a stopped run.
+    const diagnostics = section === "general" && await click("[role=switch]", "Share usage diagnostics").then(() => true, () => false);
+    if (section === "general" && !diagnostics) apart.general = ["Share usage diagnostics (not found)"];
+    const narrow = await inPage(() => ({
+      sideways: document.documentElement.scrollWidth > innerWidth + 1,
+      // A switch row's switch starts above the bottom of its name's line: the two share a line.
+      apart: [...document.querySelectorAll<HTMLElement>("[data-slot=setting-row]")].flatMap((row) => {
+        const toggle = row.querySelector("[data-slot=setting-control] [role=switch]");
+        const name = row.querySelector("label, p");
+        if (!toggle || !name || toggle.getBoundingClientRect().width === 0) return [];
+        return toggle.getBoundingClientRect().top < name.getBoundingClientRect().bottom ? [] : [(name as HTMLElement).innerText.trim()];
+      }),
+    }));
+    if (diagnostics) await click("[role=switch]", "Share usage diagnostics").catch(() => {});
+    overflow[`narrow ${section}`] = narrow.sideways;
+    if (narrow.apart.length) apart[section] = [...(apart[section] ?? []), ...narrow.apart];
+  }
+  check("at 320 wide every switch stays beside its name", Object.keys(apart).length === 0, Object.keys(apart).length ? apart : undefined);
   await viewport("desktop");
   notes.words = words;
   notes.texts = texts;
   notes.controls = controls;
-  check("no Settings section scrolls sideways, at either width", Object.values(overflow).every((value) => !value), Object.keys(overflow).filter((key) => overflow[key]));
+  check("no Settings section scrolls sideways, at 1280, 390 or 320", Object.values(overflow).every((value) => !value), Object.keys(overflow).filter((key) => overflow[key]));
 
   // 4. A sample of each kind of control: change it, reload, and see the change held.
-  /** The element, found by its role and accessible name, in the section's column. */
-  const FIND = `((selector, name) => {
-    const root = ${CONTENT} ?? document;
-    const visible = (el) => el.getBoundingClientRect().width > 0;
-    const norm = (text) => (text || "").replace(/\\s+/g, " ").trim().toLowerCase();
-    const nameOf = (el) => norm(el.getAttribute("aria-label") || (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]')?.innerText) || el.closest("label")?.innerText || el.innerText);
-    const direct = [...root.querySelectorAll(selector)].find((el) => visible(el) && nameOf(el).startsWith(name.toLowerCase()));
-    if (direct) return direct;
-    // A label beside its control (<label for>): the control may be a hidden input next to the element with the role.
-    const label = [...root.querySelectorAll("label")].find((el) => visible(el) && norm(el.innerText).startsWith(name.toLowerCase()));
-    const control = label?.control ?? (label?.htmlFor ? document.getElementById(label.htmlFor) : null);
-    if (!control) return null;
-    if (control.matches(selector) && visible(control)) return control;
-    return [control.parentElement, control.parentElement?.parentElement].map((box) => box && [...box.querySelectorAll(selector)].find(visible)).find(Boolean) ?? null;
-  })`;
-  const click = async (selector: string, name: string, scope: "content" | "page" = "content") => {
-    const point = await evaluate(`(() => { const el = ${scope === "content" ? `${FIND}(${JSON.stringify(selector)}, ${JSON.stringify(name)})` : `[...document.querySelectorAll(${JSON.stringify(selector)})].find((el) => el.getBoundingClientRect().width > 0 && el.innerText.trim().toLowerCase().startsWith(${JSON.stringify(name.toLowerCase())}))`}; if (!el) return null; el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-    if (!point) throw new Error(`not found: ${selector} "${name}"`);
-    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
-    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: 1 });
-    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: 1 });
-    await sleep(500);
-  };
-  const state = (selector: string, name: string, read: string) => evaluate(`(() => { const el = ${FIND}(${JSON.stringify(selector)}, ${JSON.stringify(name)}); return el ? (${read})(el) : null; })()`);
-  const checked = (name: string) => state("[role=switch]", name, `(el) => el.getAttribute("aria-checked") === "true" || el.hasAttribute("data-checked")`);
-  const shown = (name: string) => state("[role=combobox]", name, `(el) => el.innerText.trim()`);
   const type = async (text: string) => {
     for (const char of text) await send("Input.dispatchKeyEvent", { type: "keyDown", text: char, key: char, unmodifiedText: char });
   };
@@ -186,7 +249,7 @@ try {
     await open(section);
     await click("[role=combobox]", label);
     await click("[role=option]", option, "page");
-    await until(async () => (await shown(label))?.startsWith(option), `${label} shows ${option}`, 10);
+    await until(async () => Boolean((await shown(label))?.startsWith(option)), `${label} shows ${option}`, 10);
     await sleep(800);
     await open(section);
     return Boolean((await shown(label))?.startsWith(option));
@@ -207,9 +270,10 @@ try {
   await trial("general: the Theme choice saves", async () => {
     await open("general");
     await click("[role=group] button, [role=radiogroup] button, [data-slot=toggle-group-item]", "Dark");
-    await until(() => evaluate(`document.documentElement.classList.contains("dark")`), "dark theme", 10);
+    const isDark = () => inPage(() => document.documentElement.classList.contains("dark"));
+    await until(isDark, "dark theme", 10);
     await open("general");
-    const dark = await evaluate(`document.documentElement.classList.contains("dark")`);
+    const dark = await isDark();
     await click("[role=group] button, [role=radiogroup] button, [data-slot=toggle-group-item]", "System");
     await sleep(500);
     return dark;
@@ -218,12 +282,12 @@ try {
   await trial("general: the assistant's Name saves", async () => {
     await open("general");
     await click("input", "Name");
-    await evaluate(`document.getElementById("identity-name").select(), true`);
+    await inPage(() => (document.getElementById("identity-name") as HTMLInputElement).select());
     await type("Platy");
     await key("Enter", 13);
     await until(async () => (await call<{ name: string }>("dashboard:getPersona", { key: KEY })).name === "Platy", "the name saved", 15);
     await open("general");
-    return (await evaluate(`document.getElementById("identity-name")?.value`)) === "Platy";
+    return (await inPage(() => (document.getElementById("identity-name") as HTMLInputElement | null)?.value)) === "Platy";
   });
   // A radio: the default engine.
   await trial("engines: choosing the default engine saves", async () => {
@@ -231,7 +295,7 @@ try {
     await click("[role=radio]", "Claude Code");
     await until(async () => (await call<string>("dashboard:getDefaultEngine", { key: KEY })) === "claude", "default engine saved", 10);
     await open("engines");
-    const on = await state("[role=radio]", "Claude Code", `(el) => el.getAttribute("aria-checked") === "true" || el.hasAttribute("data-checked")`);
+    const on = await state("[role=radio]", "Claude Code", "on");
     await call("dashboard:setDefaultEngine", { key: KEY, engine: "codex" });
     return Boolean(on);
   });
@@ -241,12 +305,13 @@ try {
     await click("input", "Gemini");
     await type("AIzaFakeKeyForTheSettingsCheck1234");
     await key("Enter", 13);
-    await until(() => evaluate(`Boolean(document.querySelector('[data-key="GEMINI_API_KEY"]')?.innerText.includes("1234"))`), "key shows as set", 15);
+    const keySet = () => inPage(() => Boolean((document.querySelector('[data-key="GEMINI_API_KEY"]') as HTMLElement | null)?.innerText.includes("1234")));
+    await until(keySet, "key shows as set", 15);
     await open("engines");
-    const set = await evaluate(`Boolean(document.querySelector('[data-key="GEMINI_API_KEY"]')?.innerText.includes("1234"))`);
+    const set = await keySet();
     await click("[data-key=GEMINI_API_KEY] button", "Clear", "page");
     await click("[role=alertdialog] button, [data-slot=alert-dialog-content] button", "Clear", "page");
-    await until(() => evaluate(`!document.querySelector('[data-key="GEMINI_API_KEY"]')?.innerText.includes("1234")`), "key cleared", 15);
+    await until(async () => !(await keySet()), "key cleared", 15);
     return set;
   });
   // A form: a login added, kept, then deleted.
@@ -257,34 +322,50 @@ try {
     await click("input", "Password");
     await type("not-a-real-password");
     await click("button", "Add login");
-    await until(() => evaluate(`${CONTENT}.innerText.includes("Settings check")`), "login listed", 15);
+    const listed = () => inPage(() => (globalThis as unknown as Helpers).__column()?.innerText.includes("Settings check") ?? false);
+    await until(listed, "login listed", 15);
     await open("logins");
-    const kept = await evaluate(`${CONTENT}.innerText.includes("Settings check")`);
-    const row = `[...${CONTENT}.querySelectorAll("li")].find((li) => li.innerText.includes("Settings check"))`;
-    await evaluate(`(() => { const li = ${row}; [...li.querySelectorAll("button")].find((b) => /^delete/i.test(b.getAttribute("aria-label") || b.innerText.trim()))?.setAttribute("data-e2e-delete", ""); return true; })()`);
+    const kept = await listed();
+    await inPage(() => {
+      const li = [...((globalThis as unknown as Helpers).__column()?.querySelectorAll("li") ?? [])].find((item) => item.innerText.includes("Settings check"));
+      [...(li?.querySelectorAll("button") ?? [])].find((button) => /^delete/i.test(button.getAttribute("aria-label") || button.innerText.trim()))?.setAttribute("data-e2e-delete", "");
+    });
     await click("[data-e2e-delete]", "", "page");
     await click("[role=alertdialog] button, [data-slot=alert-dialog-content] button", "Delete", "page");
-    await until(() => evaluate(`!${CONTENT}.innerText.includes("Settings check")`), "login deleted", 15);
+    await until(async () => !(await listed()), "login deleted", 15);
     return kept;
   });
   // Keyboard: Tab reaches the section's controls, each with a visible focus ring.
   await trial("general: Tab moves through the controls with a visible focus ring", async () => {
     await open("general");
-    await evaluate(`document.getElementById("identity-name").focus()`);
+    await inPage(() => document.getElementById("identity-name")?.focus());
     const rings: boolean[] = [];
     for (let i = 0; i < 6; i++) {
       await key("Tab", 9);
       await sleep(150);
-      rings.push(await evaluate(`(() => { const el = document.activeElement; if (!el || el === document.body) return false; const cs = getComputedStyle(el); return cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0 || cs.boxShadow !== "none"; })()`));
+      rings.push(await inPage(() => {
+        const el = document.activeElement;
+        if (!el || el === document.body) return false;
+        const style = getComputedStyle(el);
+        return (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0) || style.boxShadow !== "none";
+      }));
     }
     notes.focusRings = rings;
     return rings.filter(Boolean).length >= 5;
   });
 
   // 5. Against the run on main: the word table, and no section without a control it had.
-  // An earlier run that stopped before counting has no words to compare with: then the table has one column.
-  const earlier = beforeFile && existsSync(beforeFile) ? JSON.parse(readFileSync(beforeFile, "utf8")).notes : null;
-  const before = earlier?.words ? earlier : null;
+  // Without --before the table has one column. A --before that can't be read, or has no counts, is a failed check.
+  let before: { words: Record<string, number>; controls?: Record<string, string[]> } | null = null;
+  if (beforeFile !== undefined) {
+    let problem = "";
+    try {
+      const earlier = existsSync(beforeFile) ? JSON.parse(readFileSync(beforeFile, "utf8")).notes : null;
+      if (earlier?.words && earlier?.controls) before = earlier;
+      else problem = !beforeFile ? "no path given" : !existsSync(beforeFile) ? "no such file" : "it has no word or control counts";
+    } catch (error) { problem = String(error); }
+    check("the --before run can be compared with", Boolean(before), problem ? `${beforeFile}: ${problem}` : undefined);
+  }
   const total = (counts: Record<string, number>) => Object.values(counts).reduce((sum, n) => sum + n, 0);
   const lines = SECTIONS.map((section) => {
     const was = before?.words?.[section];
@@ -300,16 +381,17 @@ try {
   console.log(`\n${table}\n`);
   writeFileSync(join(output, "table.md"), `${table}\n`);
   if (before?.controls) {
+    const earlier = before.controls;
     const roles = (list: string[]) => list.reduce<Record<string, number>>((counts, item) => { const role = item.split(" · ")[0]; counts[role] = (counts[role] ?? 0) + 1; return counts; }, {});
     const lost: Record<string, Record<string, string>> = {};
     const renamed: Record<string, { gone: string[]; new: string[] }> = {};
     for (const section of SECTIONS) {
-      const was = roles(before.controls[section] ?? []);
+      const was = roles(earlier[section] ?? []);
       const now = roles(controls[section]);
       // A link is not a setting: an explanatory link that went with its sentence is not a lost control.
       for (const role of Object.keys(was)) if (role !== "link" && (now[role] ?? 0) < was[role]) (lost[section] ??= {})[role] = `${was[role]} → ${now[role] ?? 0}`;
-      const gone = (before.controls[section] ?? []).filter((item: string) => !controls[section].includes(item));
-      const added = controls[section].filter((item) => !(before.controls[section] ?? []).includes(item));
+      const gone = (earlier[section] ?? []).filter((item: string) => !controls[section].includes(item));
+      const added = controls[section].filter((item) => !(earlier[section] ?? []).includes(item));
       if (gone.length || added.length) renamed[section] = { gone, new: added };
     }
     notes.controlChanges = renamed;

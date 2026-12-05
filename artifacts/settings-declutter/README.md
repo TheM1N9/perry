@@ -28,7 +28,8 @@ The exit code is 0 only when every check passed.
 
 - **Cutting words drops a setting.** Each section's controls are listed by
   role (button, switch, combobox, input, textarea, radio, checkbox). With
-  `--before`, a section with fewer of any role fails. Links are left out,
+  `--before`, a section with fewer of any role fails, and so does a
+  `--before` file that is missing or has no counts. Links are left out,
   since an explanatory link can go with its sentence.
 - **A setting is still drawn but no longer saves.** A sample of each kind is
   changed through real mouse and key events, the page is reloaded, and the new
@@ -45,7 +46,8 @@ The exit code is 0 only when every check passed.
   Switches, the theme, the default engine, the key and the login are set back
   afterwards; each run starts from a fresh temporary home anyway.
 - **A new layout breaks the phone width or a long value.** No section may
-  scroll sideways at 1280 or 390. The seeded computer has a long folder path
+  scroll sideways at 1280, 390 or 320. At 320, every switch must still share
+  a line with its name (General's diagnostics is checked with Reload showing). The seeded computer has a long folder path
   and the login has a long name, address and username, so truncation shows in
   the photographs.
 - **Keyboard users lose their way.** On General, Tab must move through the

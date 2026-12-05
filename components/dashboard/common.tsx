@@ -222,8 +222,8 @@ export function SettingRow({ label, htmlFor, description, tip, control, children
   const Label = htmlFor ? "label" : "p";
   return (
     <div data-slot="setting-row" data-find={typeof label === "string" ? label : undefined} className={cn("scroll-mt-16 rounded-sm py-3 outline-offset-4 outline-primary/50 data-found:outline-2", className)} {...props}>
-      {/* A switch stays beside its name at any width; a wide control wraps under it when the two don't fit. */}
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+      {/* A switch stays beside its name at any width, the name wrapping instead; a wide control wraps under it when the two don't fit. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 has-[>[data-slot=setting-control]_[role=switch]]:flex-nowrap has-[>[data-slot=setting-control]_[role=switch]]:gap-x-4">
         <div className="min-w-0 flex-[1_1_12rem]">
           <div className="flex min-h-5 items-center gap-1.5">
             <Label {...(htmlFor ? { htmlFor } : {})} className="text-sm font-medium">{label}</Label>
@@ -232,7 +232,7 @@ export function SettingRow({ label, htmlFor, description, tip, control, children
           {/* With htmlFor, the line is <htmlFor>-description, for the control's aria-describedby. */}
           {description && <div id={htmlFor && `${htmlFor}-description`} className="mt-0.5 text-xs text-pretty text-muted-foreground">{description}</div>}
         </div>
-        {control && <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">{control}</div>}
+        {control && <div data-slot="setting-control" className="flex max-w-full min-w-0 flex-wrap items-center gap-2 has-[[role=switch]]:shrink-0 has-[[role=switch]]:flex-nowrap">{control}</div>}
       </div>
       {children}
     </div>
