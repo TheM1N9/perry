@@ -43,10 +43,13 @@ export default function Pair() {
   }, [pair]);
 
   // perry://pair?… opened from the camera app or another app lands here with its fields as parameters.
-  const linked = useRef(false);
+  // Once per link: a second, different link opened while this screen is up is taken too.
+  const linked = useRef<string | null>(null);
   useEffect(() => {
-    if (linked.current || params.c === undefined) return;
-    linked.current = true;
+    if (params.c === undefined) return;
+    const link = JSON.stringify([params.c, params.u, params.s]);
+    if (linked.current === link) return;
+    linked.current = link;
     void start(pairPayload(params));
   }, [params, start]);
 

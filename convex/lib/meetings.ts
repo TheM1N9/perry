@@ -95,7 +95,7 @@ type CalendarEvent = {
   onlineMeeting?: { joinUrl?: unknown }; onlineMeetingUrl?: unknown; bodyPreview?: unknown;
   start?: { dateTime?: unknown; timeZone?: unknown }; end?: { dateTime?: unknown; timeZone?: unknown };
   conferenceData?: { entryPoints?: Array<{ entryPointType?: unknown; uri?: unknown }> };
-  attendees?: Array<{ email?: unknown; displayName?: unknown; self?: unknown; responseStatus?: unknown; emailAddress?: { name?: unknown; address?: unknown } }>;
+  attendees?: Array<{ email?: unknown; displayName?: unknown; self?: unknown; responseStatus?: unknown; resource?: unknown; type?: unknown; emailAddress?: { name?: unknown; address?: unknown } }>;
 };
 
 /** The event list, wherever the connector put it. */
@@ -125,8 +125,8 @@ function eventTime(value: CalendarEvent["start"]): number {
 
 /**
  * Meetings out of a Google Calendar or Outlook answer. An event is one when there is a
- * link to join or someone else on it; "Gym" with neither is not. All-day events,
- * focus time, and ones the owner said no to are not.
+ * link to join or someone else on it; "Gym" with neither is not, nor is "Lunch" with
+ * only a room booked. All-day events, focus time, and ones the owner said no or maybe to are not.
  */
 export function meetingsIn(data: unknown): Upcoming[] {
   const found: Upcoming[] = [];
@@ -134,10 +134,10 @@ export function meetingsIn(data: unknown): Upcoming[] {
     const startsAt = eventTime(event.start);
     const endsAt = eventTime(event.end);
     if (typeof event.id !== "string" || !Number.isFinite(startsAt) || !Number.isFinite(endsAt) || endsAt <= startsAt) continue;
-    if (event.status === "cancelled" || event.isCancelled || event.isAllDay || event.responseStatus?.response === "declined" || (typeof event.eventType === "string" && event.eventType !== "default")) continue;
+    if (event.status === "cancelled" || event.isCancelled || event.isAllDay || event.responseStatus?.response === "declined" || event.responseStatus?.response === "tentativelyAccepted" || (typeof event.eventType === "string" && event.eventType !== "default")) continue;
     const people = event.attendees ?? [];
-    if (people.some((person) => person.self === true && person.responseStatus === "declined")) continue;
-    const others = people.filter((person) => person.self !== true);
+    if (people.some((person) => person.self === true && (person.responseStatus === "declined" || person.responseStatus === "tentative"))) continue;
+    const others = people.filter((person) => person.self !== true && person.resource !== true && person.type !== "resource");
     const text = [event.location, event.description, event.bodyPreview].filter((part) => typeof part === "string").join(" ");
     const joinUrl = [event.hangoutLink, event.onlineMeeting?.joinUrl, event.onlineMeetingUrl, ...(event.conferenceData?.entryPoints ?? []).filter((point) => point.entryPointType === "video").map((point) => point.uri), ...(text.match(LINK) ?? [])]
       .map(joinable).find(Boolean);

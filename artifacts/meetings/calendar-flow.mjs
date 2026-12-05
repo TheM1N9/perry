@@ -15,14 +15,24 @@ export const calendarConnector = {
   execute: def(async (_ctx, { slug, args }) => {
     calendarCalls.push({ slug, args });
     if (fail) return { ok: false, error: "Synthetic provider unavailable" };
-    if (slug === "GOOGLECALENDAR_LIST_CALENDARS") return { ok: true, data: { items: args.page_token ? [{ id: "secondary", selected: true }] : [{ id: "primary", selected: true }], ...(args.page_token ? {} : { next_page_token: "calendars-two" }) } };
-    if (slug === "GOOGLECALENDAR_EVENTS_LIST") return { ok: true, data: { items: args.pageToken ? [event("next-page")] : [
-      event("shared-id"), event("cancelled", { status: "cancelled" }), event("declined", { attendees: [{ self: true, responseStatus: "declined" }] }),
+    // A colleague's calendar the owner can only read, and a hidden one: neither holds the owner's meetings.
+    if (slug === "GOOGLECALENDAR_LIST_CALENDARS") return { ok: true, data: { items: args.page_token ? [{ id: "secondary", selected: true }, { id: "colleague", selected: true, accessRole: "reader" }, { id: "hidden", selected: false, accessRole: "owner" }] : [{ id: "primary", selected: true, primary: true, accessRole: "owner" }], ...(args.page_token ? {} : { next_page_token: "calendars-two" }) } };
+    if (slug === "GOOGLECALENDAR_EVENTS_LIST") return { ok: true, data: { items: args.pageToken ? [event("next-page")] : args.calendarId === "colleague" || args.calendarId === "hidden" ? [event(`${args.calendarId}-meeting`)] : [
+      // The same meeting on two of the owner's calendars keeps one ID.
+      event("shared-id"), ...(args.calendarId === "secondary" ? [event("secondary-only")] : []),
+      event("cancelled", { status: "cancelled" }), event("declined", { attendees: [{ self: true, responseStatus: "declined" }] }),
+      event("tentative", { attendees: [{ self: true, responseStatus: "tentative" }, { email: "ci@example.test" }] }),
+      event("room-only", { hangoutLink: undefined, attendees: [{ self: true, responseStatus: "accepted" }, { email: "room@resource.calendar.google.com", displayName: "Room 4", resource: true }] }),
       event("all-day", { start: { date: "2026-11-04" } }), event("focus", { eventType: "focusTime" }), event("backwards", { end: { dateTime: new Date(now).toISOString() } }),
       event("unsafe", { hangoutLink: "https://meet.google.com.evil.test/", attendees: [] }),
     ], ...(!args.pageToken && args.calendarId === "primary" ? { nextPageToken: "events-two" } : {}) } };
-    if (slug === "OUTLOOK_LIST_CALENDARS") return { ok: true, data: { value: [{ id: "outlook-calendar" }] } };
-    if (slug === "OUTLOOK_LIST_USER_CALENDAR_VIEW") return { ok: true, data: { response_data: { value: [{ id: "shared-id", subject: "CI Outlook meeting", start: { dateTime: new Date(now + 180_000).toISOString().replace(/Z$/, ""), timeZone: "UTC" }, end: { dateTime: new Date(now + 3_600_000).toISOString().replace(/Z$/, ""), timeZone: "UTC" }, onlineMeeting: { joinUrl: "https://teams.microsoft.com/l/meetup-join/ci" } }] } } };
+    if (slug === "OUTLOOK_LIST_CALENDARS") return { ok: true, data: { value: [{ id: "outlook-calendar" }, { id: "outlook-shared", canEdit: false }] } };
+    if (slug === "OUTLOOK_LIST_USER_CALENDAR_VIEW") {
+      const outlook = (id, extra = {}) => ({ id, subject: "CI Outlook meeting", start: { dateTime: new Date(now + 180_000).toISOString().replace(/Z$/, ""), timeZone: "UTC" }, end: { dateTime: new Date(now + 3_600_000).toISOString().replace(/Z$/, ""), timeZone: "UTC" }, onlineMeeting: { joinUrl: "https://teams.microsoft.com/l/meetup-join/ci" }, ...extra });
+      return { ok: true, data: { response_data: { value: args.calendar_id === "outlook-shared" ? [outlook("outlook-shared-meeting")] : [outlook("shared-id"),
+        outlook("outlook-tentative", { responseStatus: { response: "tentativelyAccepted" } }),
+        outlook("outlook-room-only", { onlineMeeting: null, attendees: [{ type: "resource", emailAddress: { name: "Room 4", address: "room4@example.test" } }] })] } } };
+    }
     throw new Error(`Unexpected calendar call ${slug}`);
   }),
 };
@@ -32,6 +42,10 @@ export async function calendarFlow(call, key, check) {
   let data = await call("meetings:recommendations", { key });
   check("calendar lists and event pages include secondary calendars and Outlook", data.events.length === 4 && calendarCalls.some(({ args }) => args.calendarId === "secondary") && calendarCalls.some(({ args }) => args.pageToken === "events-two"));
   check("calendar event IDs are scoped and unwanted invites filtered", new Set(data.events.map((event) => event.eventId)).size === 4 && !data.calendar.error);
+  const ids = data.events.map((event) => JSON.parse(event.eventId));
+  check("calendar heads-ups skip maybes, room-only bookings, colleagues' and hidden calendars, and second copies",
+    !ids.some(([, calendar, id]) => /tentative|room-only|colleague|hidden|outlook-shared/.test(`${calendar} ${id}`))
+    && ids.filter(([source, , id]) => source === "googlecalendar" && id === "shared-id").length === 1 && ids.some(([, , id]) => id === "secondary-only"));
   await call("meetings:replaceUpcoming", { events: [], calendar: { at: data.calendar.at - 1, sources: [] } });
   check("an older overlapping refresh cannot erase newer recommendations", (await call("meetings:recommendations", { key })).events.length === 4);
   const first = data.events[0];

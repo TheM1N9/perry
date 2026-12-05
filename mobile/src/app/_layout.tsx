@@ -1,3 +1,5 @@
+// The classes T3 Code's kit (src/t3) is styled with; loaded once, before any screen.
+import "../../global.css";
 // One file per weight: the packages' index would bundle every weight and italic.
 import { InterTight_400Regular } from "@expo-google-fonts/inter-tight/400Regular";
 import { InterTight_500Medium } from "@expo-google-fonts/inter-tight/500Medium";
@@ -6,7 +8,10 @@ import { JetBrainsMono_400Regular } from "@expo-google-fonts/jetbrains-mono/400R
 import { useFonts } from "expo-font";
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useColorScheme, View } from "react-native";
+import { StyleSheet, useColorScheme, View } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { KeyboardProvider } from "react-native-keyboard-controller";
+import { OverlayPortalHost } from "~/t3/components/ui/OverlayPortal";
 import { PerryProvider, usePerry } from "~/perry/provider";
 import { useColors } from "~/theme";
 import { Loading } from "~/ui";
@@ -18,12 +23,18 @@ export default function RootLayout() {
   // Without the fonts the system's are used (theme.ts).
   if (!loaded && !failed) return null;
   return (
-    <ThemeProvider value={{ ...base, colors: { ...base.colors, primary: colors.primary, background: colors.background, card: colors.background, text: colors.foreground, border: colors.border, notification: colors.destructive } }}>
-      <PerryProvider>
-        <StatusBar style="auto" />
-        <Navigation />
-      </PerryProvider>
-    </ThemeProvider>
+    // Gestures, the keyboard's position frame by frame, and toasts above every screen, as T3 Code's App.tsx sets them up.
+    <GestureHandlerRootView style={styles.root}>
+      <KeyboardProvider statusBarTranslucent>
+        <ThemeProvider value={{ ...base, colors: { ...base.colors, primary: colors.primary, background: colors.background, card: colors.background, text: colors.foreground, border: colors.border, notification: colors.destructive } }}>
+          <PerryProvider>
+            <StatusBar style="auto" />
+            <Navigation />
+          </PerryProvider>
+        </ThemeProvider>
+        <OverlayPortalHost />
+      </KeyboardProvider>
+    </GestureHandlerRootView>
   );
 }
 
@@ -43,3 +54,5 @@ function Navigation() {
     </Stack>
   );
 }
+
+const styles = StyleSheet.create({ root: { flex: 1 } });
