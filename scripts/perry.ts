@@ -245,6 +245,51 @@ export async function runnerReady(): Promise<boolean> {
   } catch { return false; }
 }
 
+/**
+ * Whether the process a Perry PID file names (perry.pid, the supervisor's lock; service/runner.pid, the Windows task's
+ * runner) is still there and still Perry's: its command names perry, and on Windows it was born when the file says. A
+ * file left by a crash may name a process that took its number since. What can't be told counts as there.
+ */
+function perryProcessAlive(file: string): boolean {
+  let record: string;
+  try { record = readFileSync(file, "utf8").trim(); } catch { return false; }
+  const parts = /^(\d+)(?: (\d+))?$/.exec(record);
+  const pid = Number(parts?.[1]);
+  if (!parts || !Number.isSafeInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+  if (process.platform !== "win32") {
+    const shown = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" });
+    // ps finds no such process with 1; one that can't run at all can't tell.
+    if (shown.status === 0) return /perry/i.test(shown.stdout);
+    return shown.error !== undefined || shown.status !== 1;
+  }
+  // Not filtered by program: the release before this one runs on its own Node.
+  const script = `$ProgressPreference = 'SilentlyContinue'; $p = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}'; if ($p) { [string]$p.CreationDate.ToUniversalTime().Ticks; [string]$p.CommandLine } else { 'gone' }`;
+  const found = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8", windowsHide: true });
+  const [born = "", command = ""] = (found.stdout ?? "").trim().split(/\r?\n/);
+  if (born === "gone") return false;
+  if (!/^\d+$/.test(born)) return true;
+  if (parts[2]) {
+    const delta = BigInt(born) - BigInt(parts[2]);
+    return delta > -10n && delta < 10n;
+  }
+  return /perry/i.test(command);
+}
+
+/**
+ * `perry running`: whether Perry runs in this home, as one JSON line, for the desktop app's setup (pet/desktop/setup.js),
+ * which starts a new release only once the one before has stopped: { supervisor, service, detail }. `supervisor` is
+ * whether a `perry run` holds this home's lock, or the Windows task's runner is there; `service` is the service
+ * manager's word (launchd, systemd, the task), a unit still stopping or starting counting as running.
+ */
+async function running() {
+  const supervisor = perryProcessAlive(join(HOME, "perry.pid")) || (process.platform === "win32" && perryProcessAlive(join(HOME, "service", "runner.pid")));
+  const { serviceState } = await import("./service");
+  const state = serviceState();
+  const service = state.running || /^(activating|deactivating|reloading)\b/.test(state.detail);
+  console.log(JSON.stringify({ supervisor, service, detail: state.detail }));
+}
+
 /** The runner already running with this token, if another process holds its lock. */
 function runnerHeldBy(token: string): number | null {
   const lock = join(HOME, `runner-${createHash("sha256").update(token).digest("hex").slice(0, 12)}.lock`);
@@ -1191,6 +1236,7 @@ async function main() {
     case "desktop": return process.exit((await (await import("../pet/desktop/cli")).desktop(rest)) ? 0 : 1);
     case "run": return runForeground(rest.includes("--background"));
     case "link": return process.exit(link() ? 0 : 1);
+    case "running": return running();
     case "uninstall": return process.exit((await uninstall(rest)) ? 0 : 1);
     case "help": case "--help": case "-h": return say(HELP);
     default:

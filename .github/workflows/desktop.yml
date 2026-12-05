@@ -107,6 +107,14 @@ jobs:
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}pnpm --dir pet/installer run smoke
         env:
           PERRY_SMOKE_ENGINE: pi
+      # What the setup-over-a-running-Perry check found (artifacts/desktop-setup-stop), passed or not.
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: 14
+          name: desktop-setup-stop-${{ matrix.name }}
+          path: ${{ runner.temp }}/desktop-setup-stop
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 14

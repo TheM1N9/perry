@@ -41,8 +41,10 @@ import { appDir, ensureSource, ensureTool, manifest, MIN_DARWIN, runProgram, Set
 
 /** pnpm install and the dashboard's build each get this long. */
 const LONG_MS = 45 * 60_000;
-/** How long a Perry that was asked to stop may take to stop answering. */
-const STOP_WAIT_MS = 20_000;
+/** How long a Perry that was asked to stop may take to be gone. */
+const STOP_WAIT_MS = 30_000;
+/** How many looks in a row his address must not answer before he counts as stopped: a busy server may miss one. */
+const QUIET_LOOKS = 3;
 /** How often the checklist is sent to the screen while a download runs. */
 const SAY_EVERY_MS = 250;
 
@@ -168,21 +170,53 @@ export function setupFlow({ fetch, home, commit, bundled = null, execPath = proc
     try { port ||= /^\s*PERRY_PORT\s*=\s*(\d+)\s*$/m.exec(readFileSync(join(home, "settings.env"), "utf8"))?.[1]; } catch { /* no settings yet */ }
     return `http://127.0.0.1:${port || 7377}`;
   };
-  /** Whether a Perry still answers there after STOP_WAIT_MS, looked at each second. */
-  async function stillAnswers(signal) {
+  /** Whether this computer's Perry answers at his address now. */
+  async function answers(signal) {
+    try {
+      const response = await fetch(`${localBase()}/api/backend/http/health`, { signal: AbortSignal.any([AbortSignal.timeout(3000), signal]), redirect: "error" });
+      const body = await response.json().catch(() => null);
+      return response.ok && body?.service === "perry";
+    } catch {
+      // Nothing answers, or not Perry.
+      return false;
+    }
+  }
+  /**
+   * What `release`'s `perry running` says of this home: { supervisor, service, detail }. A release whose answer can't
+   * be read counts as one saying Perry still runs.
+   */
+  async function told(release, signal) {
+    const { program, env: programEnv } = releaseProgram(release, { platform, execPath });
+    const childEnv = { ...env, NO_COLOR: "1", CI: "1" };
+    delete childEnv.ELECTRON_RUN_AS_NODE;
+    const ran = await runProgram(program, [join(release, "scripts", "perry.mjs"), "running"], { cwd: home, env: { ...childEnv, ...programEnv }, signal, timeoutMs: 20_000 });
+    try {
+      const said = JSON.parse(ran.output.trim().split("\n").at(-1));
+      if (typeof said?.supervisor === "boolean" && typeof said?.service === "boolean") return said;
+    } catch { /* not its answer */ }
+    return { supervisor: true, service: true, detail: `perry running: ${ran.output.slice(-500) || `exit ${ran.code}`}` };
+  }
+  /**
+   * Why the Perry asked to stop still counts as running after STOP_WAIT_MS, or null once he is gone: his supervisor
+   * (its lock in his folder) and his service (the service manager's word) gone, as `release` tells them, and his
+   * address not answering QUIET_LOOKS times in a row, looked at each second. A failed look at his address alone never
+   * counts as stopped.
+   */
+  async function stillRunning(release, signal) {
     const until = Date.now() + STOP_WAIT_MS;
+    let quiet = 0;
     while (!signal.aborted) {
-      let up = false;
-      try {
-        const response = await fetch(`${localBase()}/api/backend/http/health`, { signal: AbortSignal.any([AbortSignal.timeout(3000), signal]), redirect: "error" });
-        const body = await response.json().catch(() => null);
-        up = response.ok && body?.service === "perry";
-      } catch { /* nothing answers */ }
-      if (!up) return false;
-      if (Date.now() >= until) return true;
+      const [said, up] = await Promise.all([told(release, signal), answers(signal)]);
+      quiet = up ? 0 : quiet + 1;
+      if (!said.supervisor && !said.service && quiet >= QUIET_LOOKS) return null;
+      // Past the deadline only while something still runs: one gone just then is looked at until it counts as stopped.
+      if (Date.now() >= until && (said.supervisor || said.service || up)) {
+        return [said.supervisor && "its supervisor is still running", said.service && `its service is still running (${said.detail})`, up && `it still answers at ${localBase()}`]
+          .filter(Boolean).join("; ");
+      }
       await new Promise((done) => setTimeout(done, 1000));
     }
-    return false;
+    return null;
   }
 
   const work = {
@@ -203,10 +237,12 @@ export function setupFlow({ fetch, home, commit, bundled = null, execPath = proc
         delete childEnv.ELECTRON_RUN_AS_NODE;
         const stopped = await runProgram(program, [join(copied.previous, "scripts", "perry.mjs"), "stop", "--keep-pet"], { cwd: home, env: { ...childEnv, ...programEnv }, signal, timeoutMs: 60_000 });
         if (signal.aborted) return;
-        // Whatever its stop said (it may not run at all), what counts is that no Perry still answers: the new release
-        // never starts beside one. One that is not running, or cannot run, lets setup go on.
-        if (await stillAnswers(signal)) {
-          throw new SetupError("The Perry already running on this computer didn't stop. Quit it, or restart this computer, then try again.", { details: stopped.output.slice(-3000) || null });
+        // Whatever its stop said (it may not run at all), what counts is that Perry is gone: no supervisor, no service,
+        // nothing answering at his address. The new release tells, its `perry running` being one the old may not have;
+        // it never starts beside the old one.
+        const why = await stillRunning(copied.target, signal);
+        if (why) {
+          throw new SetupError("The Perry already running on this computer didn't stop. Quit it, or restart this computer, then try again.", { details: `${why}\n\n${stopped.output.slice(-3000)}`.trim() });
         }
         if (signal.aborted) return;
       }
@@ -314,6 +350,8 @@ export function setupFlow({ fetch, home, commit, bundled = null, execPath = proc
     try {
       for (const item of steps) {
         if (item.state === "done") continue;
+        // Cancelled as the step before ended: the next one never starts.
+        if (abort.signal.aborted) return false;
         set(item.id, { state: "running", detail: "" });
         await work[item.id](abort.signal);
         if (abort.signal.aborted) {

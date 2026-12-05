@@ -25,6 +25,7 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, "dist", "out");
 const SMOKE_ARTIFACT = join(HERE, "..", "..", "scripts", "smoke-artifact.mjs");
+const SETUP_STOP = join(HERE, "..", "..", "artifacts", "desktop-setup-stop", "run.mjs");
 
 /** [program, app.asar, folder name] of each unpacked app electron-builder left beside its installers. */
 const apps = readdirSync(OUT, { withFileTypes: true }).filter((entry) => entry.isDirectory()).flatMap(({ name }) => {
@@ -75,6 +76,10 @@ for (const [program, asar, name] of apps) {
   // As pet/desktop/release.js runs him: copied out of the app (and out of this checkout, whose packages a Perry
   // missing one of his own would find), on the Node he carries. With PERRY_SMOKE_ENGINE, an engine is installed from
   // Settings too, with no Node on PATH (scripts/smoke-artifact.mjs, --engine).
+  // No link in him (scripts/build-artifact.ts): Windows' installer can't pack one, and none may lead out of the app.
+  const links = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isSymbolicLink() ? [join(dir, entry.name)] : entry.isDirectory() ? links(join(dir, entry.name)) : []);
+  const found = links(perry);
+  if (found.length) throw new Error(`${program} carries Perry with links (or junctions) in him: ${found.slice(0, 20).join(", ")}`);
   const copy = mkdtempSync(join(tmpdir(), "perry-carried-"));
   try {
     cpSync(perry, join(copy, "perry"), { recursive: true, verbatimSymlinks: true });
@@ -82,6 +87,8 @@ for (const [program, asar, name] of apps) {
     if (!existsSync(own) && process.env.PERRY_PREBUILT) throw new Error(`${program} carries Perry without his Node.`);
     const engine = process.env.PERRY_SMOKE_ENGINE ? ["--engine", process.env.PERRY_SMOKE_ENGINE] : [];
     execFileSync(process.execPath, [SMOKE_ARTIFACT, join(copy, "perry"), "--node", existsSync(own) ? own : program, ...engine], { stdio: "inherit", timeout: 20 * 60_000 });
+    // Set up over a Perry that didn't stop, the desktop app's setup never starts this one beside it.
+    execFileSync(process.execPath, [SETUP_STOP, join(copy, "perry"), join(process.env.RUNNER_TEMP ?? tmpdir(), "desktop-setup-stop", name)], { stdio: "inherit", timeout: 5 * 60_000 });
   } finally {
     // Windows may still hold a file a moment after Perry's processes are ended (a terminal's ConPTY agent): with the
     // checks passed, a copy left in the temporary folder is only said.
