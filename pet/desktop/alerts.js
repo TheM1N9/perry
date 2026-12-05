@@ -107,7 +107,8 @@ export function alertTracker() {
       }
       // Off the page: deleted (or settled) when the page holds every chat, or when it was newer than the oldest
       // still on it; otherwise only pushed down by newer ones.
-      const oldest = Math.min(...snapshot.chats.map((chat) => chat.lastMessageAt ?? 0));
+      // The oldest unpinned one: an older Perry's page puts pinned chats first, whatever their age.
+      const oldest = Math.min(...snapshot.chats.filter((chat) => !chat.pinned).map((chat) => chat.lastMessageAt ?? 0));
       const off = [];
       for (const [id, before] of known.chats ?? []) {
         if (chats.has(id)) continue;

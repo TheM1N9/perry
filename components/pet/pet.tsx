@@ -356,7 +356,7 @@ function Pet() {
   // While it is asked, one in the list (just picked from the menu) is trusted, so the panel does not blink; one
   // older than the list is "choosing" meanwhile, never a new chat (a send then would start one).
   const chatId = selectedChatId && (petChat || (petChat === undefined && chats?.some((chat) => chat.id === selectedChatId))) ? selectedChatId : null;
-  const choosing = Boolean(selectedChatId) && petChat === undefined && !chatId;
+  const choosing = selectedChatId && petChat === undefined && !chatId ? selectedChatId : null;
   const [draft, setDraft] = useState("");
   const petStream = useQuery(api.turnStreams.getChatStream, chatId ? { key, id: chatId } : "skip");
   // What he is doing, step by step: in his chat, and anywhere else (a job, a message on the phone).

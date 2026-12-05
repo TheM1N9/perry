@@ -112,6 +112,26 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
   };
   const checkInTimer = connection.mode === "paired" ? setInterval(checkIn, CHECK_IN_MS) : null;
 
+  /** Refused as too old for it (403 to a device key, 404, or 400/500 for an unknown function or argument), not failed. */
+  const tooOld = (error) => Boolean(error?.status) && error.status !== 401 && error.status !== 429 && error.status <= 500;
+  /**
+   * The chats, from the newest Perry has: the page by activity; from before `newest`, its pinned-first page; from
+   * before the page, the whole list as it was read then. Each refusal remembered until the stream connects again.
+   */
+  async function askChats(path, args) {
+    const tries = [["newest", path, args], [path, path, { cursor: null, numItems: args.numItems }]];
+    for (const [mark, askPath, askArgs] of tries) {
+      if (refusedHere.has(mark)) continue;
+      try {
+        return await ask(askPath, askArgs);
+      } catch (error) {
+        if (!tooOld(error)) throw error;
+        refusedHere.add(mark);
+      }
+    }
+    return { ...(await ask("dashboard:listChats")), fallback: true };
+  }
+
   async function refresh() {
     // Not while the stream is down: connecting again reads everything, once it is known who answers.
     if (closed || running || status !== "connected") return;
@@ -122,16 +142,8 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
     try {
       for (const name of names) {
         const { path, args, pick, done } = watched(name);
-        const older = async () => ({ ...(await ask("dashboard:listChats")), fallback: true });
-        const answer = name === "chats" && refusedHere.has(path) ? await older() : await ask(path, args).catch(async (error) => {
-          if (error?.status === 401 || error?.status === 429 || !error?.status || error.status > 500) throw error;
-          // A Perry from before the page that refuses it (403 to a device key, 404, or 500 for an unknown function):
-          // the whole list, as it was read then.
-          if (name === "chats") {
-            refusedHere.add(path);
-            return await older();
-          }
-          if (!OPTIONAL.has(name)) throw error;
+        const answer = name === "chats" ? await askChats(path, args) : await ask(path, args).catch(async (error) => {
+          if (!tooOld(error) || !OPTIONAL.has(name)) throw error;
           return { value: undefined, reads: [] };
         });
         results.set(name, answer.fallback ? { ...answer, done: true } : { ...answer, value: pick(answer.value), ...(done ? { done: done(answer.value) } : {}) });
@@ -149,7 +161,7 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
           chatQuestions = (await ask("questions:pendingForOwner")).value ?? [];
         } catch (error) {
           // A Perry from before it: 404, or 500 from builds that answered an unknown function so (server/api.ts).
-          if (!error?.status || error.status === 401 || error.status === 429 || error.status > 500) throw error;
+          if (!tooOld(error)) throw error;
           refusedHere.add("questions:pendingForOwner");
           chatQuestions = [];
           for (const chat of (value("chats") ?? []).filter((chat) => chat.status === "running" || chat.status === "needs-approval")) {

@@ -358,7 +358,8 @@ export function createDesktop(host) {
       // Only the notification replied to: a newer one under the same id (another reply meanwhile) stays.
       if (mine === life && notifications.get(alert.id) === shown) dismiss(alert.id);
     } catch {
-      if (mine === life && notifications.get(alert.id) === shown) notify({ id: alert.id, title: "Couldn't send your reply", body: "Open the chat to send it there.", route: alert.route, group: alert.group });
+      // Said either way; under an id of its own when a newer notification for the chat is up, which stays.
+      if (mine === life) notify({ id: notifications.get(alert.id) === shown ? alert.id : `failed:${alert.id}`, title: "Couldn't send your reply", body: "Open the chat to send it there.", route: alert.route, group: alert.group });
     } finally {
       replying.delete(shown);
     }
