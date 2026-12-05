@@ -74,7 +74,7 @@ import { readable } from "./readable";
 import { review } from "./review";
 import { writeUpMeeting } from "./meeting-notes";
 import { nameChat } from "./title";
-import { asNode, ensureHome, HOME, isPrebuilt, PATHS, perryFile, readRunnerConfig, writeRunnerConfig, type RunnerConfig } from "./home";
+import { asNode, ensureHome, HOME, isPrebuilt, PATHS, perryFile, readRunnerConfig, steady, writeRunnerConfig, type RunnerConfig } from "./home";
 import { installCoreSkills } from "./core-skills";
 import { TurnTrace } from "./trace";
 import { addEngineBins, installPlan, runUpdate, updatePlan, withVersions } from "./versions";
@@ -221,7 +221,9 @@ async function main() {
     writeFileSync(pidFile, String(process.pid));
   }
 
-  const workdir = resolve(flags.dir ?? stored.dir ?? process.cwd());
+  // Inside a release (its folder is where `perry run` starts it), by the link to the release in use: a version's own
+  // folder goes once a newer release replaces it, and one kept from before is put right here.
+  const workdir = steady(resolve(flags.dir ?? stored.dir ?? process.cwd()));
   if (!existsSync(workdir)) {
     console.error(`\n${red(`No such directory: ${workdir}`)}\n`);
     process.exit(1);

@@ -30,6 +30,10 @@
  * his service and launcher again for the release, and once it answers, <home>/app and the tools in <home>/runtime
  * go. His data (perry.sqlite and the rest of <home>) never moves.
  *
+ * And they move Perry onto a newer release than the one in use, once this app has updated itself (updater.js) and
+ * carries one (release.js, carriedNewer): the release before stopped, current pointed at the new one, and `perry setup`
+ * writing his service for it, his settings as they are. Never onto an older one.
+ *
  * The engine Perry thinks with is chosen and installed afterwards, on the
  * dashboard's first page (Settings → Engines has the same Install and Sign in).
  *
@@ -43,7 +47,7 @@ import { accessSync, constants, existsSync, readFileSync, realpathSync } from "n
 import { chmod, copyFile, readFile, rename, rm } from "node:fs/promises";
 import { release } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { copyRelease, currentDir, releaseProgram, useRelease } from "./release.js";
+import { carriedNewer, copyRelease, currentDir, releaseProgram, useRelease } from "./release.js";
 import { appDir, ensureSource, ensureTool, manifest, MIN_DARWIN, runProgram, SetupError, toolDir, toolPath, TOOLS, withTools } from "./runtime.js";
 import { launcherCheckout } from "./server.js";
 
@@ -146,6 +150,12 @@ export function oldSetupInUse(home, platform = process.platform) {
 }
 
 /**
+ * Whether this app, updated, carries a newer Perry than the release in use (release.js, carriedNewer), and that
+ * release is what the `perry` launcher runs: never a home whose Perry is someone's own checkout.
+ */
+export const releaseMoveDue = (home, bundled, platform = process.platform) => Boolean(bundled) && launcherCheckout(home, platform) === null && carriedNewer(home, bundled);
+
+/**
  * What this app's setup left before, gone once a release runs in its place: his source and packages (<home>/app) and
  * the tools it ran on (<home>/runtime/node, bun, pnpm), never the releases beside them, nor any of it while that
  * Perry is the one in use. A folder still in use (Windows) stays, and goes when this is next called: after a setup,
@@ -158,8 +168,10 @@ export async function removeOldSetup(home, platform = process.platform) {
 }
 
 export function setupFlow({ fetch, home, commit, bundled = null, execPath = process.execPath, env = process.env, platform = process.platform, kernelRelease = release(), onChange, onError }) {
-  /** Moving Perry from what this app's setup left before it carried him (oldSetupInUse), rather than setting him up. */
-  const moving = Boolean(bundled) && oldSetupInUse(home, platform);
+  /** Moving Perry from what this app's setup left before it carried him (oldSetupInUse). */
+  const fromOld = Boolean(bundled) && oldSetupInUse(home, platform);
+  /** Moving Perry rather than setting him up: from the old setup, or onto the newer release this app now carries. */
+  const moving = fromOld || releaseMoveDue(home, bundled, platform);
   const steps = (bundled ? BUNDLED_STEPS : STEPS).map((step) => ({ ...step, state: "todo", detail: "" }));
   const phases = bundled ? BUNDLED_PHASES : PHASES;
   const phaseIndex = (name) => name === "finish" ? phases.length : phases.indexOf(bundled && name === "build" ? "settings" : name);
@@ -209,7 +221,7 @@ export function setupFlow({ fetch, home, commit, bundled = null, execPath = proc
     // Moving, the Perry being stopped listens where his checkout's .env.local says, which becomes settings.env only
     // once he has stopped.
     const settings = [join(home, "settings.env"), join(appDir(home), ".env.local")];
-    for (const file of moving ? settings.reverse() : settings) {
+    for (const file of fromOld ? settings.reverse() : settings) {
       // KEY=value, spaces around either let be, as Perry reads it.
       try { port ||= /^\s*PERRY_PORT\s*=\s*(\d+)\s*$/m.exec(readFileSync(file, "utf8"))?.[1]; } catch { /* not there */ }
     }
@@ -240,7 +252,7 @@ export function setupFlow({ fetch, home, commit, bundled = null, execPath = proc
     const to = join(home, "settings.env");
     if (!existsSync(from)) return;
     if (existsSync(to)) {
-      if (!moving) return;
+      if (!fromOld) return;
       const [mine, theirs] = await Promise.all([readFile(from, "utf8"), readFile(to, "utf8")]);
       if (mine === theirs) return;
       await rename(to, `${to}.before-move`);

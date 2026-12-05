@@ -264,7 +264,9 @@ if (links(OUT).length) fail(`Links left in ${OUT}: ${links(OUT).map((link) => re
 const commit = spawnSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout?.trim() || "unknown";
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version: string };
 const artifact = {
-  version: process.env.PERRY_VERSION || `${pkg.version}-${commit.slice(0, 7)}`,
+  // CI names a release's (prebuilt.yml): 1.2.0 from a tag, 1.2.0-nightly.<run> from main. Otherwise the commit, after a
+  // letter so the version stays a semantic one whatever its digits (pet/desktop/version.js).
+  version: process.env.PERRY_VERSION || `${pkg.version}-g${commit.slice(0, 7)}`,
   commit,
   platform: process.platform,
   arch: process.arch,

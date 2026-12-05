@@ -27,7 +27,23 @@ those three tools. His chats, files and engines in `~/.perry` stay where they
 are. A `~/.perry/settings.env` that was there already, and differs, is kept as
 `settings.env.before-move`.
 
-It does not update itself; to update, install a newer build over the old one.
+The app keeps itself up to date from the releases it came from: a nightly
+(built from `main`, versioned `1.2.0-nightly.41`) from the nightly
+pre-release, a stable one (from a `v1.2.0` tag) from the latest release. On
+Windows and in the AppImage, a newer app downloads in the background and goes
+in when you quit Perry, or at once with **Restart to update** in Perry's menu.
+On a Mac (until the app is signed: macOS updates only a signed app) and from
+the deb (which needs your password to install), the menu offers **Download
+Perry …** instead, which opens the release to download it from.
+
+Opened again, a newer app carries a newer Perry, and moves him onto it by
+itself with the same **Updating Perry** checklist: the Perry before stops,
+`~/.perry/runtime/current` points at the new release (the one before is kept),
+and his service is written for it. His settings and data don't change. It never
+moves him onto an older release than the one he runs, so a Perry the perry
+command updated further stays as he is. Settings → General → Updates on the
+dashboard updates him too, from the same releases.
+
 `perry pet`, which runs the same app from source, works as before.
 
 The installers are **not signed** with a paid certificate, so macOS and Windows
@@ -45,11 +61,11 @@ him from that pull request.
 
 | System | File |
 |---|---|
-| Mac with Apple Silicon | `Perry-<version>-mac-arm64.dmg` |
-| Mac with Intel | `Perry-<version>-mac-x64.dmg` |
-| Windows (x64) | `Perry-<version>-win-x64.exe` |
-| Linux, any distribution (x64) | `Perry-<version>-linux-x86_64.AppImage` |
-| Debian, Ubuntu (x64) | `Perry-<version>-linux-amd64.deb` |
+| Mac with Apple Silicon | `Perry-mac-arm64.dmg` |
+| Mac with Intel | `Perry-mac-x64.dmg` |
+| Windows (x64) | `Perry-win-x64.exe` |
+| Linux, any distribution (x64) | `Perry-linux-x86_64.AppImage` |
+| Debian, Ubuntu (x64) | `Perry-linux-amd64.deb` |
 
 ## macOS
 
