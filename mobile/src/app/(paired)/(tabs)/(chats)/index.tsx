@@ -161,9 +161,10 @@ export default function Chats() {
   const orphans = outgoing.filter((item) => item.stage === "failed" && !item.chatId);
 
   // What waits on the owner, read once for the whole list: each chat's approval says what Perry wants, and a chat
-  // asking a question says so; together they are the banner's count.
-  const approvals = useQuery(api.approvals.pending, { key });
-  const questions = useQuery(api.questions.pendingForOwner, { key });
+  // asking a question says so; together they are the banner's count. Neither takes the list down when it fails or an
+  // older Perry lacks it: a chat's own status still says it waits on an approval (status.tsx).
+  const { value: approvals } = useOptionalQuery(api.approvals.pending, { key }, { missingOk: true });
+  const { value: questions } = useOptionalQuery(api.questions.pendingForOwner, { key }, { missingOk: true });
   const waiting = useMemo((): Waiting => {
     const byChat = new Map<string, string>();
     for (const approval of approvals ?? []) if (approval.chat && !byChat.has(approval.chat.id)) byChat.set(approval.chat.id, `Perry wants to ${APPROVAL_ASKS[approval.kind]}`);
@@ -213,8 +214,9 @@ export default function Chats() {
   const seen = connection.status === "connecting" && down ? down : connection;
   const offline = seen.status !== "online" && seen.status !== "connecting";
   const showCached = Boolean(!search && cached?.length && chats.length === 0 && (offline || error || (loadingFirst && !firstCame)));
-  // Without Perry the kept list is read only; while Perry's list comes it opens chats, with a line saying it updates.
-  const readOnly = showCached && offline;
+  // Without Perry the list is read only, the kept one and one loaded before alike; while Perry's list comes the kept
+  // one opens chats, with a line saying it updates.
+  const readOnly = offline && (showCached || chats.length > 0);
   const updating = useSteady(showCached && !offline && loadingFirst);
   const loadingShown = useSteady(loadingFirst && !offline);
   const loadingMoreShown = useSteady(loadingMore);
@@ -222,8 +224,9 @@ export default function Chats() {
   const newChatDisabled = connection.status !== "online";
   const openChat = (id: string) => router.push(`/chat/${id}`);
 
-  // How often each chat has left the list: one that comes back (Undo, Settled, a new message) gets a fresh row even
-  // where the list reuses the view it was dismissed in. Keyed on the chat, so it holds one number per chat.
+  // How often each chat has left the list, or been brought back by Undo: one that comes back (Undo, Settled, a new
+  // message) gets a fresh row even where the list reuses the view it was dismissed in, or never dropped the chat.
+  // Keyed on the chat, so it holds one number per chat.
   const [left, setLeft] = useState<Record<string, number>>({});
   const shownIds = useRef<ReadonlySet<string>>(new Set());
   const idsKey = chats.map((chat) => chat.id).join("\n");
@@ -348,7 +351,12 @@ export default function Chats() {
         headerRight: Platform.OS === "android" ? undefined : () => <NewChatButton disabled={newChatDisabled} onPress={() => router.push("/chat/new")} />,
       }} />
       <HomeScreen rows={rows} header={header} footer={footer} empty={empty} onEndReached={() => { if (!showCached) loadMore(); }}>
-        <ThreadUndoNotice notice={undo} onUndo={() => { if (undo) void unsettle(undo, true); }} onDismiss={dismiss} />
+        <ThreadUndoNotice notice={undo} onUndo={() => {
+          if (!undo) return;
+          const { id } = undo;
+          // A list that never dropped the chat still has its row collapsed: a fresh key brings it back.
+          void unsettle(undo, true).then((ok) => { if (ok) setLeft((all) => ({ ...all, [id]: (all[id] ?? 0) + 1 })); });
+        }} onDismiss={dismiss} />
       </HomeScreen>
     </AndroidHomeFabLayout>
   );

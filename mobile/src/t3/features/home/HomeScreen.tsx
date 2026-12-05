@@ -57,7 +57,8 @@ export function HomeScreen(props: HomeScreenProps) {
   const fabShown = use(FabTopContext) !== undefined;
   const handleSwipeableWillOpen = (methods: SwipeableMethods, key: string) => {
     const open = openSwipeableRef.current;
-    if (open && open.key !== key) open.methods.close();
+    // A recycled row's handle is the same one: closing it would close this reveal.
+    if (open && open.key !== key && open.methods !== methods) open.methods.close();
     openSwipeableRef.current = { key, methods };
   };
 

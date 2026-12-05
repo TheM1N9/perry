@@ -126,7 +126,9 @@ try {
           // Headers, then the connection cut mid-answer: a browser retries a POST whose socket closed before any byte, never this.
           if (drop) { answer.resume(); res.writeHead(200, { "content-type": "application/json", "content-length": "1000" }); res.write("{"); setTimeout(() => res.destroy(), 50); return; }
           res.writeHead(answer.statusCode ?? 502, answer.headers);
-          if (listPage) answer.on("end", () => { if (startedAt >= listCountFrom) listAnswers++; });
+          // Only a page Perry gave counts: a failed answer isn't Perry's list.
+          const gave = (answer.statusCode ?? 502) >= 200 && (answer.statusCode ?? 502) < 300;
+          if (listPage && gave) answer.on("end", () => { if (startedAt >= listCountFrom) listAnswers++; });
           answer.pipe(res);
         });
         upstream.on("error", () => { try { res.writeHead(502); res.end(); } catch {} });

@@ -423,7 +423,7 @@ export const listChatsPage = query({
  * A chat's newest message in a line: its words, markdown marks and code blocks left out, cut at about 120 characters.
  * One read of the newest few saved messages by the thread's index (a tool or system message is passed over); while
  * the chat works, what was just sent and is not saved yet (its outbox, its queued or running turns and the follow-ups
- * that joined them, as getChatMessages shows them) is newer, and stands.
+ * that joined them, as getChatMessages shows them) is newer, and stands. A task chat's brief is passed over.
  */
 async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolean): Promise<string | undefined> {
   const line = (text: string) => {
@@ -445,10 +445,17 @@ async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolea
   }
   const threadId = ctx.db.normalizeId("agentThreads", chat.threadId);
   const recent = threadId ? await ctx.db.query("agentMessages").withIndex("by_thread_order", (q) => q.eq("threadId", threadId)).order("desc").take(3) : [];
-  const saved = recent.find((message) => (message.message.role === "user" || message.message.role === "assistant") && words(message.text));
+  const saved = recent.find((message) => (message.message.role === "user" || message.message.role === "assistant")
+    && !taskBrief(chat, message.message.role, message.text) && words(message.text));
+  // What is not saved yet is newest, as getChatMessages shows it after the history, whatever its time says.
   const newest = sent.filter((item) => words(item.text)).sort((a, b) => b.at - a.at)[0];
-  if (newest && (!saved || newest.at > saved._creationTime)) return words(newest.text);
+  if (newest) return words(newest.text);
   return saved ? words(saved.text) : undefined;
+}
+
+/** A task chat's brief, the prompt its background task was started with: kept out of what the chat shows. */
+function taskBrief(chat: Doc<"conversations">, role: string | undefined, text: string) {
+  return Boolean(chat.taskId) && role === "user" && text.startsWith("\u{1F9E9}");
 }
 
 /** One chat as the list shows it (its status above all), for a window that has it open without reading the list. */
@@ -1106,7 +1113,7 @@ export const getChatMessages = query({
               : doc.message?.role === "assistant" ? assistantMedia(raw) : [],
         };
       }).filter((message) => (message.text.trim().length > 0 || message.attachments.length > 0)
-        && !(conversation.taskId && message.role === "user" && message.text.startsWith("\u{1F9E9}")));
+        && !taskBrief(conversation, message.role, message.text));
     // The newest page also carries what was sent and is not in the history yet, from the same read, so
     // a message never shows twice or blinks out between the outbox, its turn and the history.
     const activeOutput = new Set<string>();

@@ -46,10 +46,13 @@ export function useSettleChat(key: string) {
   const [undo, setUndo] = useState<Undo | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
+  // The notice showing, as set: a settle's answer extends its Undo only while that notice is still up.
+  const current = useRef<Undo | null>(null);
   const show = (next: typeof undo, ms = 5000) => {
     clearTimeout(timer.current);
+    current.current = next;
     setUndo(next);
-    if (next) timer.current = setTimeout(() => setUndo(null), ms);
+    if (next) timer.current = setTimeout(() => { current.current = null; setUndo(null); }, ms);
   };
   // The last settle sent, and whether Perry took it: Undo waits for it, so it never reaches Perry first.
   const pending = useRef<Promise<boolean>>(Promise.resolve(true));
@@ -57,8 +60,10 @@ export function useSettleChat(key: string) {
   const latest = useRef(0);
   const settle = async (chat: { id: string; title: string }): Promise<boolean> => {
     const op = ++latest.current;
-    // Undo shows as the row leaves, as T3's does; Perry's answer can still turn it into a note or a refusal.
-    show({ id: chat.id, title: chat.title, settled: true });
+    // Undo shows as the row leaves, as T3's does; Perry's answer can still turn it into a note or a refusal. Its
+    // seconds count from that answer, so a slow one doesn't eat them; until then it waits for as long as a send might.
+    const shown: Undo = { id: chat.id, title: chat.title, settled: true };
+    show(shown, 60_000);
     const sent = settleChat({ key, id: chat.id });
     // Whether this swipe settled it: one already settled elsewhere leaves nothing for Undo to take back.
     pending.current = sent.then((done) => done.changed !== false, () => false);
@@ -66,6 +71,7 @@ export function useSettleChat(key: string) {
       const done = await sent;
       // Already settled elsewhere (another app, an agent): nothing of this swipe's to undo.
       if (done.changed === false && op === latest.current) show({ id: chat.id, title: chat.title, settled: true, note: `“${chat.title}” was already settled` });
+      else if (current.current === shown) show(shown);
       AccessibilityInfo.announceForAccessibility(`Settled ${chat.title}`);
       return true;
     } catch (cause) {
@@ -78,6 +84,8 @@ export function useSettleChat(key: string) {
     // An Undo of a settle Perry refused, or of a chat that was already settled, has nothing to undo; the notice says so.
     // Numbered before the wait: a settle that starts meanwhile is newer, and keeps its notice.
     const before = latest.current;
+    // An Undo tapped before Perry answered the settle: the answer doesn't bring its notice back for five more seconds.
+    if (asUndo) current.current = null;
     if (asUndo && !(await pending.current)) return true;
     const op = latest.current === before ? ++latest.current : -1;
     try {
@@ -89,7 +97,7 @@ export function useSettleChat(key: string) {
       return false;
     }
   };
-  const dismiss = useCallback(() => { clearTimeout(timer.current); setUndo(null); }, []);
+  const dismiss = useCallback(() => { clearTimeout(timer.current); current.current = null; setUndo(null); }, []);
   return { settle, unsettle, undo, dismiss };
 }
 

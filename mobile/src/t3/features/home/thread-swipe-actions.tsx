@@ -3,7 +3,8 @@
 // swipeable opens on release (the full-swipe mark is kept as it is crossed) in place of the patch's release hook, and
 // vertical pans are not refused natively (the scroll gate still closes rows while the list scrolls); there is no
 // app-wide list-scrolling flag; the words are plain strings (lib/gt); and on the web, where a drag ends in a click,
-// the click that ends a swipe is swallowed so it doesn't open the chat (that click only; a new press starts clean); a
+// the click that ends a swipe is swallowed so it doesn't open the chat (that click only, after a drag only; a new
+// press starts clean); a recycled row tells the list it no longer shows the previous chat; a
 // dismissal slide cut short still ends, so its action runs; the open row is reported with its chat. Delete is optional: Perry's rows pass no
 // secondary action, so a full swipe is always the primary one. The haptic as the full swipe arms is light, as
 // Perry's motion table has it, in place of T3's medium, and the dismissal's slide after a tap on the button doesn't
@@ -390,10 +391,13 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets the swipeable and its shared values when the list recycles this row for new content
   useLayoutEffect(() => {
     if (contentRef.current === content) return;
+    const previous = contentRef.current;
     contentRef.current = content;
     finishDismiss();
     restoreRow();
-  }, [content, finishDismiss, restoreRow]);
+    // The list stops knowing this row as the previous chat's, open or not: its next reveal is the new chat's.
+    if (swipeableRef.current && previous.threadKey !== content.threadKey) onSwipeableClose?.(swipeableRef.current, previous.threadKey);
+  }, [content, finishDismiss, onSwipeableClose, restoreRow]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the open swipeable and resets its shared values when the row goes dormant
   useLayoutEffect(() => {
@@ -527,8 +531,9 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     }
     handleWillOpen();
   }, [commitFullSwipe, handleWillOpen]);
-  // A release that snaps the row back closed ends in a click too; the close itself comes after the spring.
-  const handleReleaseClose = useCallback(() => {
+  // A drag that starts on an open row ends in a click too. Only a drag arms the web's guard: a close() from elsewhere
+  // (another row opening) is no drag, and the next click, a keyboard's or an assistive one, is a real tap.
+  const handleCloseDrag = useCallback(() => {
     draggedRef.current = true;
   }, []);
   const handleSwipeableClose = useCallback(() => {
@@ -640,8 +645,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             enableTrackpadTwoFingerGesture={props.enableTrackpadSwipe ?? true}
             friction={1}
             onSwipeableClose={handleSwipeableClose}
-            onSwipeableWillClose={handleReleaseClose}
-            onSwipeableCloseStartDrag={handleReleaseClose}
+            onSwipeableCloseStartDrag={handleCloseDrag}
             onSwipeableOpenStartDrag={handleWillOpen}
             onSwipeableWillOpen={handleReleaseOpen}
             overshootFriction={1}

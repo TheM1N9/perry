@@ -77,8 +77,8 @@ spinner for a chat that is working, a semibold title for an unseen reply, a chat
 long-press menu, snooze, pin or archive, and the swipe's action on the row for VoiceOver and TalkBack),
 `features/home/thread-swipe-actions.tsx` (a full swipe read when the stock gesture handler's swipeable
 opens on release, in place of T3's patched release hook and native vertical-pan refusal; no app-wide
-scrolling flag; the click that ends a swipe, or a release that snaps it back, swallowed on the web, that
-click only; a dismissal's slide cut short still ending, so its action runs; a light
+scrolling flag; the click that ends a drag swallowed on the web, that click only; a dismissal's slide cut
+short still ending, so its action runs; a recycled row telling the list it shows another chat; a light
 haptic as a full swipe arms, not set off by the dismissal's slide), `features/home/ThreadUndoNotice.tsx`
 (Perry's settle state and words in T3's toast, with refusals and a chat brought back, no machine load
 pill, opaque over the rows, and above an iPhone's tab bar), `features/threads/use-visible-second-clock.ts` (the shared second
