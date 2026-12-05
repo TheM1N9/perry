@@ -5,7 +5,7 @@
  * a reply runs. The screen opens over the tabs, so no tab bar is under the composer.
  */
 import * as Haptics from "expo-haptics";
-import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Platform, useColorScheme, View, type LayoutChangeEvent } from "react-native";
 import { useReducedMotion, useSharedValue } from "react-native-reanimated";
@@ -73,15 +73,18 @@ export default function Thread() {
     for (const item of mine) if (listed.has(item.requestId)) outbox.discard(item.requestId);
   }, [mine, listed, outbox]);
 
-  // An open chat is seen, and each reply that lands while it is open and on screen.
+  // An open chat is seen, and each reply that lands while it is open and on screen: not while another chat covers
+  // it, and again when it is uncovered.
   const isRunning = Boolean(chat?.isRunning);
+  const hasChat = Boolean(chat);
+  const focused = useIsFocused();
   useEffect(() => {
-    if (!id || !chat || isRunning) return;
+    if (!id || !hasChat || isRunning || !focused) return;
     const mark = () => { if (AppState.currentState === "active") void markSeen({ key, id }).catch(() => {}); };
     mark();
     const subscription = AppState.addEventListener("change", mark);
     return () => subscription.remove();
-  }, [id, Boolean(chat), isRunning, key, markSeen]);
+  }, [id, hasChat, isRunning, focused, key, markSeen]);
 
   const sending = mine.filter((item) => !listed.has(item.requestId));
   const replying = Boolean(chat?.isRunning && !chat.waiting);
@@ -140,6 +143,11 @@ export default function Thread() {
     askedAt.current = results.length;
     loadMore(PAGE);
   }, [status, results.length, loadMore]);
+  // A finished page re-arms it: a page whose messages are all left out (a task's prompts) adds no row, and must not
+  // stop the next one.
+  useEffect(() => {
+    if (status !== "LoadingMore") askedAt.current = -1;
+  }, [status]);
   const header = status === "LoadingMore" ? "Loading earlier messages…" : status === "Exhausted" && messages.length > PAGE ? "The start of this chat" : null;
 
   // The composer's measured height is the list's end inset, plus a gap, or the working capsule's room (T3).
@@ -171,6 +179,11 @@ export default function Thread() {
     if (fresh) setMade({ requestId });
     void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => { freeze.set(false); });
   }, [fresh, id, outbox, replying, scrollMessageToEnd, freeze, reduceMotion]);
+  // Removing a new chat's failed first message (it never became a chat) frees the composer to try again.
+  const discard = useCallback((requestId: string) => {
+    outbox.discard(requestId);
+    setMade((current) => current?.requestId === requestId ? null : current);
+  }, [outbox]);
   const stop = useCallback(() => { if (id) void stopChat({ key, id }).catch(() => {}); }, [id, key, stopChat]);
 
   const now = useSecondClock(showWorking);
@@ -214,7 +227,7 @@ export default function Thread() {
       <View className="px-4"><ConnectionBanner />{id && chat?.settledAt !== undefined ? <SettledLine id={id} title={title} settledAt={chat.settledAt} deletesAt={chat.deletesAt} offline={offline} /> : null}</View>
       <View style={{ flex: 1 }}>
         <ChatFeed listRef={listRef} chatKey={id ?? param} entries={entries} server={server} header={header}
-          onRetry={(requestId) => outbox.retry(requestId)} onDiscard={(requestId) => outbox.discard(requestId)}
+          onRetry={(requestId) => outbox.retry(requestId)} onDiscard={discard}
           onAtEndChange={setAtEnd} onStartReached={older} freeze={freeze}
           {...(COMPOSER_OVERLAYS ? { contentInsetEndAdjustment, keyboardOffset: composerBottomInset } : {})} />
         {empty ? (

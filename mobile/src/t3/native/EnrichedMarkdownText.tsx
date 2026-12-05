@@ -1,7 +1,8 @@
 // From T3 Code's apps/mobile/src/native/EnrichedMarkdownText.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 // Perry's edits: no file embeds, model references, skill links, link chips or composer context clipboard (Perry's
 // replies have none of them); no Mermaid diagrams or HighlightedCodeBlock, so code blocks are the library's own,
-// which colours the languages it knows; links open in the browser; a `streaming` prop for the reply being written.
+// which colours the languages it knows, with darker light-theme colours that stay readable in a light user bubble;
+// links open in the browser; a `streaming` prop for the reply being written.
 import { useGT } from "../lib/gt";
 import { useMemo, type ReactElement } from "react";
 import { Linking, StyleSheet, useWindowDimensions, View } from "react-native";
@@ -104,16 +105,17 @@ function enrichedStyle(
             attribute: "#79c0ff",
           }
         : {
-            keyword: "#cf222e",
-            string: "#0a3069",
-            number: "#0550ae",
-            constant: "#0550ae",
-            comment: "#6e7781",
-            function: "#8250df",
-            type: "#953800",
-            property: "#0550ae",
-            tag: "#116329",
-            attribute: "#0550ae",
+            // Perry: GitHub's high-contrast light colours, at least 4.5:1 on a light user bubble's code block too.
+            keyword: "#a0111f",
+            string: "#032563",
+            number: "#023b95",
+            constant: "#023b95",
+            comment: "#4b535d",
+            function: "#622cbc",
+            type: "#702c00",
+            property: "#023b95",
+            tag: "#024c1a",
+            attribute: "#023b95",
           },
     },
     blockquote: {

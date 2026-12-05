@@ -142,15 +142,17 @@ export const Composer = memo(function Composer({ draftKey, busy, replying, disab
 
   const recording = voice.state.phase === "recording" ? voice.state : null;
   const attachDisabled = disabled || files.length >= MAX_FILES;
+  // iPhone opens a native menu, which VoiceOver opens too. Android's menu view opens only from a touch, not from
+  // TalkBack, and the web has none: there the choices open in a row above the box.
+  const inline = Platform.OS !== "ios";
   const attachButton = (
     <Pressable
       accessibilityLabel={attaching ? "Close attachments" : "Add photos or files"}
       accessibilityRole="button"
-      accessibilityState={{ disabled: attachDisabled, ...(Platform.OS === "web" ? { expanded: attaching } : {}) }}
+      accessibilityState={{ disabled: attachDisabled, ...(inline ? { expanded: attaching } : {}) }}
       className="size-[44px] shrink-0 items-center justify-center rounded-full active:opacity-70 disabled:opacity-50"
       disabled={attachDisabled}
-      // On a phone the menu opens on the tap; the web has no native menu, so the choices open in a row.
-      onPress={Platform.OS === "web" ? () => setAttaching((open) => !open) : undefined}
+      onPress={inline ? () => setAttaching((open) => !open) : undefined}
     >
       <SymbolView name={attaching ? "xmark" : "plus"} size={20} weight="regular" tintColorClassName="accent-icon" type="monochrome" />
     </Pressable>
@@ -160,9 +162,10 @@ export const Composer = memo(function Composer({ draftKey, busy, replying, disab
     <View className="px-[12px]" style={{ paddingTop: 6, paddingBottom: bottomInset + COMPOSER_BOTTOM_GUTTER }}>
       <ComposerFade color={theme["--color-screen"]} />
       <View className="relative w-full self-center" style={{ maxWidth: CONTENT_MAX_WIDTH }}>
-        {attaching && Platform.OS === "web" ? (
+        {attaching && inline ? (
           <View className="flex-row gap-2 pb-2">
             <ComposerToolbarButton label="Photos" icon="photo" showChevron={false} onPress={() => void add(pickPhotos)} />
+            {Platform.OS === "web" ? null : <ComposerToolbarButton label="Camera" icon="camera" showChevron={false} onPress={() => void add(takePhoto)} />}
             <ComposerToolbarButton label="File" icon="doc" showChevron={false} onPress={() => void add(pickFiles)} />
           </View>
         ) : null}
@@ -194,7 +197,7 @@ export const Composer = memo(function Composer({ draftKey, busy, replying, disab
             {recording ? (
               <RecordingBar startedAt={recording.startedAt} handsFree={recording.handsFree} cancelling={recording.cancelling} onCancel={voice.cancel} onSend={voice.send} />
             ) : (<>
-              {Platform.OS === "web" || attachDisabled ? attachButton : (
+              {inline || attachDisabled ? attachButton : (
                 <Menu accessible accessibilityLabel="Add photos or files" accessibilityRole="button" actions={ATTACH_ACTIONS}
                   onPressAction={({ nativeEvent }) => { const pick = pickers[nativeEvent.event]; if (pick) void add(pick); }}>
                   {attachButton}

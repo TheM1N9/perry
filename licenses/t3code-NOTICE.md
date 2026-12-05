@@ -38,17 +38,18 @@ are recoloured to Perry's teal, with the dark theme's user bubble a little light
 The chat screen is built from T3 Code's thread screen. As is: the user-message fold
 (`features/threads/CollapsibleUserMessageBody.tsx`), the work-log layout and shimmer
 steps, the feed's end-follow settings (`threadFeedEndFollow.ts`), the read-only bar,
-`components/ComposerToolbar.tsx`, `lib/appState.ts` and `lib/useUniwindTheme.ts`.
+`components/ComposerToolbar.tsx` and `lib/useUniwindTheme.ts`.
 Adapted, each naming Perry's edits on its second line: `ThreadFeed.tsx` (the rows,
 taking Perry's messages as plain props), `thread-work-log.tsx` (the chevron, the
 shimmering label and the thinking row, without T3's tool and provider icons, and
 without the shimmer on the web, which has no mask, and its animated value made
 in place of `useAnimatedValue`, which the web lacks), `floating-working-control.tsx`
-(the working status and Jump to latest only), `CopyTextButton.tsx`,
+(the working status and Jump to latest only), `CopyTextButton.tsx`, `lib/appState.ts`
+(a stale reduce-motion seed is dropped),
 `components/ComposerSurface.tsx`, `components/ComposerAttachmentStrip.tsx` (Perry's
 photos, files and voice notes), `native/EnrichedMarkdownText.tsx` (no file embeds,
-model references, link chips, Mermaid or highlighted code blocks; a `streaming`
-prop), and subsets of `native/SelectableMarkdownText.types.ts` and `lib/layout.ts`.
+model references, link chips, Mermaid or highlighted code blocks; darker light-theme
+code colours; a `streaming` prop), and subsets of `native/SelectableMarkdownText.types.ts` and `lib/layout.ts`.
 The appearance stand-in gains the font families the markdown asks for, and the
 theme stand-in T3's colour-contrast helpers as written. The list's behaviour (its
 keyboard handling, landing at the newest, end following and Jump to latest) follows
