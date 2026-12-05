@@ -10,6 +10,7 @@
 import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
+import { LayoutAnimationConfig } from "react-native-reanimated";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Board, TodoView } from "@/convex/todos";
@@ -66,7 +67,9 @@ export default function Todos() {
   }, [serverId, keptJson]);
   const shown = live ?? last ?? kept;
   const readOnly = offline || !live;
-  const updating = focused && !live && !offline;
+  // A read Perry couldn't answer ends the wait and says so, rather than updating for ever.
+  const failed = board.unavailable && !live && !offline;
+  const updating = focused && !live && !offline && !failed;
   const lining = useSteady(updating && shown !== null);
   const checking = useSteady(updating && shown === null);
 
@@ -120,14 +123,16 @@ export default function Todos() {
         contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-28 pt-3">
         <ConnectionBanner />
         {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">Can't reach Perry. This is your list as last seen, and nothing can be changed until Perry is back.</Text> : null}
+        {failed ? <Text accessibilityRole="alert" className="px-2 text-sm text-foreground-muted">Perry can't show your to-dos right now{shown ? ". This is your list as last seen." : "."}</Text> : null}
         <QuickAdd disabled={readOnly} zone={shown?.timezone} />
         {!sections ? checking ? <Text accessibilityLiveRegion="polite" className="px-2 text-sm text-foreground-muted">Loading your to-dos…</Text> : null : (
-          <>
+          // Rows there at first paint just show; a row that moves, or comes, fades in where it lands, as the Board's do.
+          <LayoutAnimationConfig skipEntering>
             {sections.today.length ? <Section id="today" title="Today" count={sections.today.length}>{sections.today.map(row)}</Section> : null}
             {sections.later.length ? <Section id="later" title="Later" count={sections.later.length}>{sections.later.map(row)}</Section> : null}
             {!sections.today.length && !sections.later.length ? <View className="py-4"><EmptyState variant="plain" title="Nothing to do" detail="Add one above, or ask Perry in a chat." /></View> : null}
             {sections.done.length ? <Section id="done" title="Done today" count={sections.done.length}>{sections.done.map(row)}</Section> : null}
-          </>
+          </LayoutAnimationConfig>
         )}
       </ScrollView>
       <TodoUndoNotice />

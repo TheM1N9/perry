@@ -28,7 +28,7 @@ export function WhenField({ dueAt, disabled, onChange }: WhenFieldProps) {
   };
   return (
     <View className="gap-1.5">
-      <AppTextInput testID="todo-when" accessibilityLabel="When" placeholder="No time: “tomorrow 9am”" value={typed} editable={!disabled}
+      <AppTextInput testID="todo-when" className="border-control-border" accessibilityLabel="When" placeholder="No time: “tomorrow 9am”" value={typed} editable={!disabled}
         autoCapitalize="none" autoCorrect={false} returnKeyType="done" submitBehavior="blurAndSubmit"
         onChangeText={(value) => { setWords(value); setProblem(""); }} onSubmitEditing={set} onBlur={set} />
       {problem ? <Text accessibilityRole="alert" className="px-1 text-sm text-danger-foreground">{problem}</Text>

@@ -7,6 +7,7 @@ import { DatePickerDialog, TimePickerDialog } from "@expo/ui/jetpack-compose";
 import { useState } from "react";
 import { View } from "react-native";
 import { serverNow } from "~/perry/clock";
+import { Action } from "~/board/button";
 import { Button } from "~/t3/components/ui/Button";
 import { NativeThemeHost } from "~/t3/components/ui/NativeThemeHost.android";
 import { useColors } from "~/theme";
@@ -19,7 +20,7 @@ export function WhenField({ dueAt, disabled, onChange }: WhenFieldProps) {
   const start = new Date(dueAt ?? firstTime(serverNow()));
   return (
     <View className="flex-row flex-wrap items-center justify-between gap-2">
-      <Button label={dueAt === undefined ? "Add a time" : readingOf(dueAt, serverNow())} tone="secondary" disabled={disabled}
+      <Action label={dueAt === undefined ? "Add a time" : readingOf(dueAt, serverNow())} disabled={disabled}
         accessibilityLabel={dueAt === undefined ? "Add a time" : `When: ${readingOf(dueAt, serverNow())}, change`}
         onPress={() => setOpen({ step: "date", day: start })} />
       {dueAt !== undefined ? <Button label="No time" tone="text" size="compact" disabled={disabled} onPress={() => onChange(null)} /> : null}

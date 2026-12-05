@@ -7,6 +7,7 @@ import { datePickerStyle, disabled as disabledModifier } from "@expo/ui/swift-ui
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { serverNow } from "~/perry/clock";
+import { Action } from "~/board/button";
 import { Button } from "~/t3/components/ui/Button";
 import { useColors } from "~/theme";
 import { firstTime, type WhenFieldProps } from "./when";
@@ -33,7 +34,7 @@ export function WhenField({ dueAt, disabled, onChange }: WhenFieldProps) {
   useEffect(() => { if (picked !== null && picked === dueAt) setPicked(null); }, [picked, dueAt]);
 
   if (dueAt === undefined && picked === null) {
-    return <View className="flex-row"><Button label="Add a time" tone="secondary" disabled={disabled} onPress={() => onChange(firstTime(serverNow()))} /></View>;
+    return <View className="flex-row"><Action label="Add a time" disabled={disabled} onPress={() => onChange(firstTime(serverNow()))} /></View>;
   }
   const pick = (date: Date) => {
     const at = date.getTime();
