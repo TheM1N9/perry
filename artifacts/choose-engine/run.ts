@@ -82,8 +82,10 @@ const tailOf = (text: string, lines = 6) => text.trim().split("\n").slice(-lines
 type Standing = "missing" | "signed-out" | "signed-in";
 type World = { root: string; bin: string; state: string; acp: string; env: Record<string, string> };
 const PATH_KEY = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
-const ENGINE_CLIS = ["codex", "claude", "grok", "opencode"];
-/** This machine's PATH without any folder that holds a real codex, claude or grok. */
+// Every engine CLI with a name of its own. Cursor's "agent", "pi" and "fx" are left out: dropping each folder that holds
+// a command so generic could drop /usr/bin; the runners have none of them.
+const ENGINE_CLIS = ["codex", "claude", "grok", "opencode", "gemini", "copilot", "cursor-agent", "devin", "droid", "kimi", "kiro-cli", "muse"];
+/** This machine's PATH without any folder that holds a real engine CLI. */
 const cleanPath = (process.env[PATH_KEY] ?? "").split(delimiter).filter((dir) => dir && !ENGINE_CLIS.some((name) =>
   ["", ".cmd", ".exe", ".bat", ".ps1"].some((ext) => existsSync(join(dir, name + ext))))).join(delimiter);
 let worlds = 0;
@@ -135,7 +137,7 @@ const forRunner = (w: World) => { const { PERRY_HOME: _home, ...env } = w.env; r
 const logOf = (dir: string): Array<Record<string, any>> => existsSync(join(dir, "log.jsonl"))
   ? readFileSync(join(dir, "log.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
-/** Where codex, claude and grok resolve with this world's PATH: only its own stand-ins, or nowhere. */
+/** Where each engine CLI resolves with this world's PATH: only its own stand-ins, or nowhere. */
 function resolved(w: World): Record<string, string[]> {
   const found: Record<string, string[]> = {};
   for (const name of ENGINE_CLIS) {
