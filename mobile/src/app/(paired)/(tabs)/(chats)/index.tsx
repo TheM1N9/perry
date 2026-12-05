@@ -281,7 +281,7 @@ export default function Chats() {
   });
 
   const away = unreachable(seen, rows.length > 0);
-  const emptyState = deriveHomeEmptyState({ offline, loading: loadingShown, search, settledCount: settledCount.value ?? 0, newChatButton: NEW_CHAT_BUTTON });
+  const emptyState = deriveHomeEmptyState({ offline, phoneOffline: connection.status === "offline" && connection.cause === "phone", loading: loadingShown, search, settledCount: settledCount.value ?? 0, newChatButton: NEW_CHAT_BUTTON });
   const header = (
     <View>
       {/* Its room is kept, so the list doesn't move when it goes. */}

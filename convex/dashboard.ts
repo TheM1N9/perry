@@ -430,6 +430,8 @@ async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolea
     const words = text.replace(/```[\s\S]*?(```|$)/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`#>~|]+/g, "").replace(/\s+/g, " ").trim();
     return words.length > 120 ? `${words.slice(0, 119).trimEnd()}…` : words;
   };
+  // The words alone, as getChatMessages shows them: no attachments or cited-memories marker, a question's answer as its words.
+  const words = (text: string) => line(questionAnswerText(text.replace(ATTACHMENTS_MARKER, "").replace(MEMORIES_MARKER, "").trimEnd()));
   const sent = (chat.outbox ?? []).filter((item) => item.at > Date.now() - OUTBOX_TTL_MS).map((item) => ({ text: item.text, at: item.at }));
   if (busy) for (const status of ["running", "queued"] as const) {
     const turns = await ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", chat._id).eq("status", status)).collect();
@@ -437,11 +439,10 @@ async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolea
   }
   const threadId = ctx.db.normalizeId("agentThreads", chat.threadId);
   const recent = threadId ? await ctx.db.query("agentMessages").withIndex("by_thread_order", (q) => q.eq("threadId", threadId)).order("desc").take(3) : [];
-  const saved = recent.find((message) => (message.message.role === "user" || message.message.role === "assistant") && line(message.text));
-  const newest = sent.filter((item) => line(questionAnswerText(item.text.replace(ATTACHMENTS_MARKER, ""))))
-    .sort((a, b) => b.at - a.at)[0];
-  if (newest && (!saved || newest.at > saved._creationTime)) return line(questionAnswerText(newest.text.replace(ATTACHMENTS_MARKER, "")));
-  return saved ? line(saved.text) : undefined;
+  const saved = recent.find((message) => (message.message.role === "user" || message.message.role === "assistant") && words(message.text));
+  const newest = sent.filter((item) => words(item.text)).sort((a, b) => b.at - a.at)[0];
+  if (newest && (!saved || newest.at > saved._creationTime)) return words(newest.text);
+  return saved ? words(saved.text) : undefined;
 }
 
 /** One chat as the list shows it (its status above all), for a window that has it open without reading the list. */

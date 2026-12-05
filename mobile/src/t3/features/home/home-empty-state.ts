@@ -11,6 +11,8 @@ export interface HomeEmptyState {
 export function deriveHomeEmptyState(input: {
   /** Perry can't be reached (not merely connecting). */
   readonly offline: boolean;
+  /** It is this phone that has no connection, not Perry that doesn't answer. */
+  readonly phoneOffline?: boolean;
   /** The first page hasn't come yet. */
   readonly loading: boolean;
   readonly search: string;
@@ -20,8 +22,8 @@ export function deriveHomeEmptyState(input: {
 }): HomeEmptyState {
   if (input.offline) {
     return {
-      title: "Can't reach Perry",
-      detail: "Your chats show here once Perry is back.",
+      title: input.phoneOffline ? "You're offline" : "Can't reach Perry",
+      detail: input.phoneOffline ? "Your chats show here once you're back online." : "Your chats show here once Perry is back.",
       loading: false,
     };
   }

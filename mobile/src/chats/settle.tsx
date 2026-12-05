@@ -57,7 +57,8 @@ export function useSettleChat(key: string) {
     // Undo shows as the row leaves, as T3's does; Perry's answer can still turn it into a note or a refusal.
     show({ id: chat.id, title: chat.title, settled: true });
     const sent = settleChat({ key, id: chat.id });
-    pending.current = sent.then(() => true, () => false);
+    // Whether this swipe settled it: one already settled elsewhere leaves nothing for Undo to take back.
+    pending.current = sent.then((done) => done.changed !== false, () => false);
     try {
       const done = await sent;
       // Already settled elsewhere (another app, an agent): nothing of this swipe's to undo.
@@ -70,7 +71,7 @@ export function useSettleChat(key: string) {
     }
   };
   const unsettle = async (chat: { id: string; title: string }, asUndo = false): Promise<boolean> => {
-    // An Undo of a settle Perry refused has nothing to undo; the refusal says so.
+    // An Undo of a settle Perry refused, or of a chat that was already settled, has nothing to undo; the notice says so.
     if (asUndo && !(await pending.current)) return true;
     try {
       await unsettleChat({ key, id: chat.id, ...(asUndo ? { undo: true } : {}) });
