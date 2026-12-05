@@ -17,6 +17,7 @@ import { errorText } from "@/lib/format";
 import { dueLabel } from "@/lib/when";
 import { decide } from "~/needs-you/decide";
 import { KIND } from "~/needs-you/approvals";
+import { serverNow } from "~/perry/clock";
 import { usePerry } from "~/perry/provider";
 import { usePush } from "~/push/push";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
@@ -157,13 +158,21 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   return <View className="gap-0.5"><Text className="text-xs text-foreground-muted">{label}</Text>{children}</View>;
 }
 
+/** "Waiting 4 days" for a question left more than a day, as the desktop's Board says it; nothing for a fresh one. */
+function waitingFor(at: number): string | undefined {
+  const days = Math.floor((serverNow() - at) / 86_400_000);
+  return days >= 1 ? `Waiting ${days} ${days === 1 ? "day" : "days"}` : undefined;
+}
+
+const joined = (...parts: Array<string | undefined>) => parts.filter(Boolean).join(" · ");
+
 /** A question in a chat or a task's, or a result to review: each opens where it is answered. */
 export const NeedRow = memo(function NeedRow({ need, offline }: { need: Exclude<Need, { kind: "approval" }>; offline: boolean }) {
   if (need.kind === "chat-question") {
     return (
       <Tap testID="board-question" label={`Question in ${need.where ?? "a chat"}: ${need.question}. Open the chat`}
         onPress={() => router.push({ pathname: "/chat/[id]", params: { id: need.chatId, question: need.questionId } })}>
-        <Kicker tone="warning">{`Question · ${need.where ?? "Chat"}`}</Kicker>
+        <Kicker tone="warning">{joined("Question", need.where ?? "Chat", waitingFor(need.at))}</Kicker>
         <Line lines={3}>{need.question}</Line>
       </Tap>
     );
@@ -172,7 +181,7 @@ export const NeedRow = memo(function NeedRow({ need, offline }: { need: Exclude<
     return (
       <Tap testID="board-task-question" label={`Question from ${need.where}: ${need.question}. Answer`} disabled={offline}
         onPress={() => router.push({ pathname: "/ask/[id]", params: { id: `question:${need.taskId}` } })}>
-        <Kicker tone="warning">{need.count ? `Question · asked ${need.count} times` : "Question"}</Kicker>
+        <Kicker tone="warning">{joined("Question", need.count ? `asked ${need.count} times` : undefined, waitingFor(need.at))}</Kicker>
         <Title>{need.where}</Title>
         <Line lines={3}>{need.question}</Line>
       </Tap>

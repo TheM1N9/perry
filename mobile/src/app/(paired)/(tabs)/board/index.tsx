@@ -8,7 +8,7 @@
  * A notification or link opens it with the item named in the address (src/push/payload.ts).
  */
 import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -49,10 +49,8 @@ export default function Board() {
   const offline = connection.status !== "online";
 
   const fresh = useMemo(() => board.value && approvals.value ? lanesOf(board.value, approvals.value, pause.value, serverNow()) : null, [board.value, approvals.value, pause.value]);
-  const live = useStable(fresh);
-  // The last lanes seen this launch, then the kept copy from an earlier one.
-  const last = useRef<Lanes | null>(null);
-  if (live) last.current = live;
+  // The lanes now, and the last ones seen this launch; then the kept copy from an earlier one.
+  const [live, last] = useStable(fresh);
   const [kept, setKept] = useState<Lanes | null>(null);
   useEffect(() => {
     let current = true;
@@ -65,7 +63,7 @@ export default function Board() {
     const timer = setTimeout(() => writeCachedBoard(serverId, JSON.parse(keptKey) as Lanes), KEEP_AFTER_MS);
     return () => clearTimeout(timer);
   }, [serverId, keptKey]);
-  const lanes = live ?? last.current ?? kept;
+  const lanes = live ?? last ?? kept;
   const stale = !live && lanes !== null;
   const readOnly = offline || !live;
   const updating = focused && !live && !offline;
@@ -76,7 +74,7 @@ export default function Board() {
   useEffect(() => {
     setGone((before) => before.size ? new Set([...before].filter((id) => approvals.value?.some((approval) => approval.id === id))) : before);
   }, [approvals.value]);
-  const hide = useRef((id: string) => setGone((before) => new Set(before).add(id))).current;
+  const hide = useCallback((id: string) => setGone((before) => new Set(before).add(id)), []);
 
   // What a notification or link opened: a task's question or a change to Brain in its sheet, an approval above the lanes.
   const opened = useOpened(focus, key, focused);
@@ -86,7 +84,7 @@ export default function Board() {
 
   const control = usePauseControl({ serverKey: key, view: pause.value, disabled: readOnly });
   const needs = lanes?.needs.filter((need) => need.kind !== "approval" || (!gone.has(need.approval.id) && need.approval.id !== shownApproval?.id)) ?? [];
-  const empty = lanes !== null && !needs.length && !lanes.working.length && !lanes.next.length && !lanes.done.length && !lanes.failed.length;
+  const empty = lanes !== null && !shownApproval && !needs.length && !lanes.working.length && !lanes.next.length && !lanes.done.length && !lanes.failed.length;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -153,24 +151,27 @@ export default function Board() {
 
 /**
  * Rows keep the same objects while what they show is unchanged, so a running reply's next step re-renders its own
- * row only. The map is replaced on each update, so it holds only what is on the Board now.
+ * row only. Each update is compared with the last lanes (held in state, so only what is on the Board now is kept);
+ * those last lanes also stand in while the reads are paused or failing.
  */
-function useStable(lanes: Lanes | null): Lanes | null {
-  const seen = useRef(new Map<string, { json: string; value: unknown }>());
-  return useMemo(() => {
-    if (!lanes) return null;
-    const next = new Map<string, { json: string; value: unknown }>();
-    const keep = <T extends { id: string }>(item: T): T => {
-      const json = JSON.stringify(item);
-      const before = seen.current.get(item.id);
-      const value = before && before.json === json ? before.value as T : item;
-      next.set(item.id, { json, value });
-      return value;
-    };
-    const stable: Lanes = { needs: lanes.needs.map(keep), working: lanes.working.map(keep), next: lanes.next.map(keep), done: lanes.done.map(keep), failed: lanes.failed.map(keep) };
-    seen.current = next;
-    return stable;
-  }, [lanes]);
+function useStable(lanes: Lanes | null): [live: Lanes | null, last: Lanes | null] {
+  const [held, setHeld] = useState<{ from: Lanes | null; stable: Lanes | null }>({ from: null, stable: null });
+  if (!lanes) return [null, held.stable];
+  if (lanes === held.from) return [held.stable, held.stable];
+  const before = new Map<string, { json: string; value: unknown }>();
+  if (held.stable) {
+    for (const item of [...held.stable.needs, ...held.stable.working, ...held.stable.next, ...held.stable.done, ...held.stable.failed]) {
+      before.set(item.id, { json: JSON.stringify(item), value: item });
+    }
+  }
+  const keep = <T extends { id: string }>(item: T): T => {
+    const seen = before.get(item.id);
+    return seen && seen.json === JSON.stringify(item) ? seen.value as T : item;
+  };
+  const stable: Lanes = { needs: lanes.needs.map(keep), working: lanes.working.map(keep), next: lanes.next.map(keep), done: lanes.done.map(keep), failed: lanes.failed.map(keep) };
+  // Derived from the last render's lanes, as React's "storing information from previous renders" does.
+  setHeld({ from: lanes, stable });
+  return [stable, stable];
 }
 
 /**
@@ -183,6 +184,8 @@ function useOpened(focus: Focus, key: string, focused: boolean) {
   const recent = useQuery(api.approvals.recent, focus.approval && approval === null ? { key } : "skip");
   const done = useRef<string | null>(null);
   useEffect(() => {
+    // Once the address no longer names it, the same link opens it again.
+    if (!focus.question && !focus.approval) done.current = null;
     if (!focused) return;
     if (focus.question && !focus.chat && done.current !== `question:${focus.question}`) {
       done.current = `question:${focus.question}`;
@@ -197,6 +200,6 @@ function useOpened(focus: Focus, key: string, focused: boolean) {
       router.setParams({ approval: undefined });
       router.push({ pathname: "/ask/[id]", params: { id: `approval:${approval.id}` } });
     }
-  }, [focused, focus.question, focus.chat, focus.answering, approval]);
+  }, [focused, focus.question, focus.approval, focus.chat, focus.answering, approval]);
   return { approval: approval && (approval.chat && !approval.proposal || focus.answering) ? approval : approval === null ? null : undefined, recent };
 }

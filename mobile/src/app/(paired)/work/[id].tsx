@@ -7,7 +7,7 @@
  * changing tasks and schedules stays on the computer.
  */
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";
 import { useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -112,6 +112,14 @@ function Standing({ thread }: { thread: BoardThread }) {
   return <Text testID="work-standing" className={`font-t3-medium text-sm ${tone}`}>{words}</Text>;
 }
 
+/** Whether Stop applies: a task that is going or waits its turn, or a reply (a chat's, or a schedule's run) still going. */
+function stoppable(thread: BoardThread): boolean {
+  const isJob = thread.kind === "job" || thread.kind === "heartbeat";
+  if (thread.kind === "task") return thread.status === "working" || thread.status === "waiting" || thread.status === "queued" || (thread.status === "blocked" && thread.label !== "Tracked");
+  return (thread.kind === "chat" || isJob) && Boolean(thread.chatId)
+    && (thread.status === "working" || thread.status === "waiting" || (thread.status === "blocked" && !["Stopping", "Finishing", "Not running"].includes(thread.label)));
+}
+
 type Act = { label: string; tone?: "primary" | "danger" | "secondary"; run: () => void | Promise<unknown>; done?: string };
 
 function Actions({ view, thread, raw, serverKey }: { view: ThreadView; thread: BoardThread; raw: string; serverKey: string }) {
@@ -131,6 +139,9 @@ function Actions({ view, thread, raw, serverKey }: { view: ThreadView; thread: B
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ tone: "quiet" | "error"; text: string } | null>(null);
   const sending = useSteady(busy);
+  // Where it stands now, for a confirmation answered after the item moved on.
+  const latest = useRef(thread);
+  useEffect(() => { latest.current = thread; }, [thread]);
 
   const perform = (act: Act) => {
     if (busy) return;
@@ -163,18 +174,15 @@ function Actions({ view, thread, raw, serverKey }: { view: ThreadView; thread: B
   if (thread.kind === "task" && thread.status === "failed" && thread.fix?.action === "retry") {
     acts.push({ label: "Try again", tone: "primary", run: () => answer({ key: serverKey, id: raw as Id<"tasks">, answer: RETRY }), done: "Trying again from where it stopped." });
   }
-  // Stopping: a task that is going or waits its turn, or a reply (a chat's, or a schedule's run) still going.
-  const taskGoing = thread.kind === "task" && (thread.status === "working" || thread.status === "waiting" || thread.status === "queued" || (thread.status === "blocked" && thread.label !== "Tracked"));
-  const replyGoing = (thread.kind === "chat" || isJob) && thread.chatId
-    && (thread.status === "working" || thread.status === "waiting" || (thread.status === "blocked" && !["Stopping", "Finishing", "Not running"].includes(thread.label)));
-  if (taskGoing || replyGoing) {
+  if (stoppable(thread)) {
     acts.push({
       label: "Stop", tone: "danger",
       run: () => ask({
         title: thread.kind === "task" ? "Stop this task?" : "Stop this reply?",
         message: thread.kind === "task" ? `Perry stops working on “${thread.title}”. What it already did stays done.` : "Perry stops the reply. What it already wrote stays.",
         choice: { label: "Stop", destructive: true },
-        onChoose: () => perform(thread.kind === "task"
+        // Confirmed after it ended: nothing to stop. Perry refuses to cancel a finished task too.
+        onChoose: () => !stoppable(latest.current) ? setSaid({ tone: "quiet", text: "It already finished, so there was nothing to stop." }) : perform(thread.kind === "task"
           ? { label: "Stop", run: () => cancelTask({ key: serverKey, taskId: raw }), done: "Stopped." }
           : { label: "Stop", run: () => stopChat({ key: serverKey, id: thread.chatId! }), done: "Stopped." }),
       }),
@@ -282,14 +290,18 @@ function Note({ label, placeholder, sent, send }: { label: string; placeholder: 
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ tone: "quiet" | "error"; text: string } | null>(null);
-  const request = useRef<{ text: string; id: string } | null>(null);
+  // `tried`: the result version an earlier send of these words went with.
+  const request = useRef<{ text: string; id: string; tried?: string } | null>(null);
   const offline = connection.status !== "online";
   const submit = async () => {
     const value = text.trim();
     if (!value || busy || offline) return;
     // Kept after an answer that was lost on the way, so a retry is the same request; edited words are a new one.
     if (request.current?.text !== value) request.current = { text: value, id: newRequestId() };
-    const call = send(value, request.current.id);
+    const held = request.current;
+    const call = send(value, held.id);
+    const earlier = held.tried;
+    if (call.kind === "changes") held.tried = call.version;
     setBusy(true);
     setSaid(null);
     try {
@@ -299,7 +311,12 @@ function Note({ label, placeholder, sent, send }: { label: string; placeholder: 
       setText("");
       setSaid({ tone: "quiet", text: sent });
     } catch (cause) {
-      setSaid({ tone: "error", text: errorText(cause) });
+      // The same words sent before for this result, and the result has moved on: that earlier send got through.
+      if (call.kind === "changes" && earlier === call.version && /saved result changed/i.test(errorText(cause))) {
+        request.current = null;
+        setText("");
+        setSaid({ tone: "quiet", text: sent });
+      } else setSaid({ tone: "error", text: errorText(cause) });
     } finally {
       setBusy(false);
     }

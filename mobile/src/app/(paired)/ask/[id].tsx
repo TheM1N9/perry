@@ -5,7 +5,7 @@
  * longer waits says what became of it.
  */
 import { router, useLocalSearchParams } from "expo-router";
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useDerivedValue, useSharedValue, type DerivedValue } from "react-native-reanimated";
 import { useConvex, useQuery } from "@/client/react";
@@ -63,15 +63,15 @@ function TaskQuestion({ taskId, maxHeight }: { taskId: string; maxHeight: Room }
   const cardProgress = useSharedValue(1);
   const cardCoverage = useSharedValue(0);
   // Once Perry has the answer the sheet closes; the task moving on meanwhile is not news.
-  const answered = useRef(false);
-  if (answered.current) return null;
+  const [answered, setAnswered] = useState(false);
+  if (answered) return null;
   if (view === undefined) return <Loading label="Opening the question" />;
   const thread = view?.thread;
   if (!thread || thread.status !== "waiting" || !thread.question) return <Gone>That question has already been answered or is no longer waiting.</Gone>;
   const asked: Asked = { kind: "task", id: thread.id, item: { kind: "question", id: taskId as Id<"tasks">, title: thread.title, text: thread.question, at: thread.updatedAt } };
   return (
     <QuestionDock asked={asked} onAnswering={() => {}}
-      onAnswered={() => { answered.current = true; haptic.success(); router.back(); }}
+      onAnswered={() => { setAnswered(true); haptic.success(); router.back(); }}
       layout={{ canOperateThread: connection.status === "online", maxHeight, collapsed: false, onToggleCollapsed: () => router.back(), cardProgress, cardCoverage }} />
   );
 }
@@ -92,16 +92,27 @@ function ApprovalCard({ approval, offline, maxHeight }: { approval: PendingAppro
   const { key } = usePerry().session!.server;
   const { say } = usePush();
   const [responding, setResponding] = useState<string | null>(null);
+  // What went wrong stays in the sheet, over the card it is about, not on the Board behind it.
+  const [warning, setWarning] = useState("");
   const respond = async (requestId: string, decision: ApprovalDecision) => {
     if (responding !== null || offline) return;
     setResponding(requestId);
+    setWarning("");
     if (decision === "decline") haptic.light();
     const outcome = await decide(client, key, approval, decision);
-    say(outcome);
     if (outcome.tone === "quiet" || outcome.about) {
+      say(outcome);
       if (outcome.tone === "quiet" && decision !== "decline") haptic.success();
       router.back();
-    } else setResponding(null);
+    } else {
+      setWarning(outcome.text);
+      setResponding(null);
+    }
   };
-  return <PendingApprovalCard canOperateThread={!offline} approval={approval} count={1} respondingApprovalId={responding} onRespond={respond} maxHeight={maxHeight} />;
+  return (
+    <View className="gap-2">
+      {warning ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" className="px-2 text-sm text-danger-foreground">{warning}</Text> : null}
+      <PendingApprovalCard canOperateThread={!offline} approval={approval} count={1} respondingApprovalId={responding} onRespond={respond} maxHeight={maxHeight} />
+    </View>
+  );
 }

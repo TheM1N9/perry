@@ -18,19 +18,22 @@ import { useSteady } from "./motion";
 export function usePauseControl({ serverKey, view, disabled }: { serverKey: string; view: PauseView | undefined; disabled: boolean }): { button: ReactNode; sheet: ReactNode; status: ReactNode } {
   const set = useMutation(api.pause.set);
   const [ask, sheet] = useAsk();
-  const [saving, setSaving] = useState(false);
+  // What was asked for, so "Pausing…" or "Resuming…" stays right after the switch lands.
+  const [saving, setSaving] = useState<boolean | null>(null);
   const [error, setError] = useState("");
-  const busy = useSteady(saving);
+  const busy = useSteady(saving !== null);
+  const [asked, setAsked] = useState(false);
   const paused = Boolean(view?.paused);
   const change = (next: boolean) => {
-    setSaving(true);
+    setSaving(next);
+    setAsked(next);
     setError("");
-    set({ key: serverKey, paused: next }).catch((cause: unknown) => setError(errorText(cause))).finally(() => setSaving(false));
+    set({ key: serverKey, paused: next }).catch((cause: unknown) => setError(errorText(cause))).finally(() => setSaving(null));
   };
   const open = () => ask(paused
     ? { title: "Resume Perry?", message: "Replies, tasks and schedules start again. Schedules missed while paused wait for you to run or skip them.", choice: { label: "Resume Perry" }, onChoose: () => change(false) }
     : { title: "Pause Perry?", message: "Stops current replies and tasks, and nothing new starts until you resume. Finished work isn't undone.", choice: { label: "Pause Perry", destructive: true }, onChoose: () => change(true) });
-  const off = disabled || !view || saving;
+  const off = disabled || !view || saving !== null;
   const button = (
     <Pressable testID="board-pause" accessibilityRole="button" accessibilityLabel={paused ? "Resume" : "Pause"} accessibilityState={{ disabled: off }} disabled={off} onPress={open}
       hitSlop={8} className={`min-h-[44px] min-w-[44px] flex-row items-center justify-center gap-1.5 active:opacity-60 ${off ? "opacity-40" : ""}`}>
@@ -42,7 +45,7 @@ export function usePauseControl({ serverKey, view, disabled }: { serverKey: stri
     <View accessibilityLiveRegion="polite" className="gap-0.5 rounded-2xl bg-subtle px-4 py-3">
       {paused ? <Text testID="board-paused" className="font-t3-medium text-base text-warning-foreground">Perry is paused</Text> : null}
       {paused ? <Text className="text-sm text-foreground-muted">Nothing runs until you resume.</Text> : null}
-      {busy ? <Text className="text-sm text-foreground-muted">{paused ? "Resuming…" : "Pausing…"}</Text> : null}
+      {busy ? <Text className="text-sm text-foreground-muted">{asked ? "Pausing…" : "Resuming…"}</Text> : null}
       {error ? <Text accessibilityRole="alert" className="text-sm text-danger-foreground">{`Couldn't change it: ${error}`}</Text> : null}
     </View>
   ) : null;

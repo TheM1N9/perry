@@ -74,7 +74,8 @@ needs you (approvals, chats' and tasks' questions, changes to Brain, results
 to review), what Perry is working on (with a timer that counts on its own),
 what is up next (queued tasks, schedules with their time, and schedules missed
 while paused, to run or skip), what was done today, and what failed. Its badge
-counts what needs you. An approval is answered on its row (Decline, Allow
+counts approvals waiting, tasks' questions and replies' questions, as the
+desktop's Needs you count does (not results to review or failures). An approval is answered on its row (Decline, Allow
 once; its folder, the reviewer and Always allow under Details); a chat's
 question opens its chat; a task's question and a change to Brain open in a
 sheet (`/ask/<question|approval>:<id>`); everything else opens its work page
