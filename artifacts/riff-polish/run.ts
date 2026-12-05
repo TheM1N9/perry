@@ -82,7 +82,12 @@ try {
     values[column] = typeof sample === "number" ? Date.now() : sample ?? "";
   }
   sql(`INSERT INTO "doc_runners" (${columns.map((column) => `"${column}"`).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`, columns.map((column) => values[column]));
-  const options = await call<{ models: Array<{ id: string; name: string; engine: string }> }>("models:options", { key: KEY });
+  // Queries are shared for a moment (server/query-share.ts), so the new row shows on a later read.
+  let options: { models: Array<{ id: string; name: string; engine: string }> } = { models: [] };
+  await until(async () => {
+    options = await call<typeof options>("models:options", { key: KEY });
+    return new Set(options.models.map((model) => model.engine)).size === 4;
+  }, "the other computer's models", 30).catch(() => { /* said by the check below */ });
   const allKeys = options.models.map((model) => `${model.engine}/${model.id}`).sort();
   check("catalogueHasFourEngines", new Set(options.models.map((model) => model.engine)).size === 4, { models: allKeys.length });
 
