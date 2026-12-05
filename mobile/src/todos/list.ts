@@ -21,7 +21,8 @@ export function sectionsOf(board: Board, now: number): Sections {
   return {
     today: board.open.filter((todo) => dueToday(todo, now)),
     later: board.open.filter((todo) => !dueToday(todo, now)),
-    done: board.doneToday,
+    // A kept copy from an earlier day has that day's ticks: only today's are Done today.
+    done: board.doneToday.filter((todo) => todo.doneAt !== undefined && endOfDay(todo.doneAt) === endOfDay(now)),
   };
 }
 

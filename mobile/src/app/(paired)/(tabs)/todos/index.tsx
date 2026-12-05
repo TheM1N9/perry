@@ -34,6 +34,8 @@ export { ScreenError as ErrorBoundary } from "~/ui";
 const KEEP_AFTER_MS = 3000;
 /** How long a to-do opened from a notification stays lit. */
 const LIT_MS = 2400;
+/** How long a to-do named by a notification may take to show before it is called gone. */
+const GONE_AFTER_MS = 3000;
 /** Rows turn late, or due within the hour, while the screen stays open: on Perry's clock, this often. */
 const CLOCK_MS = 30_000;
 
@@ -88,9 +90,17 @@ export default function Todos() {
   useEffect(() => {
     if (!params.todo || !live) return;
     const found = findTodo(live, params.todo);
-    if (found) setLit(found.id);
-    else sayTodo({ message: "That to-do is gone." });
-    router.setParams({ todo: undefined });
+    if (found) {
+      setLit(found.id);
+      router.setParams({ todo: undefined });
+      return;
+    }
+    // The list just back in focus may be a moment behind: gone only if it still isn't there once Perry has answered.
+    const timer = setTimeout(() => {
+      sayTodo({ message: "That to-do is gone." });
+      router.setParams({ todo: undefined });
+    }, GONE_AFTER_MS);
+    return () => clearTimeout(timer);
   }, [params.todo, live]);
   useEffect(() => {
     if (!lit) return;
