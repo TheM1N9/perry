@@ -58,7 +58,7 @@ export function QuickAdd({ disabled, zone }: { disabled: boolean; zone: string |
   return (
     <View className="gap-1.5">
       <View className="flex-row items-center gap-2">
-        <AppTextInput testID="todo-add" className={cn("flex-1 border-control-border", disabled && "opacity-50")} accessibilityLabel="Add a to-do" placeholder="Add a to-do: “call Sam 2pm”"
+        <AppTextInput testID="todo-add" className={cn("flex-1 border-control-border", disabled && "opacity-40")} accessibilityLabel="Add a to-do" placeholder="Add a to-do: “call Sam 2pm”"
           value={draft.text} editable={!disabled} autoCapitalize="sentences" autoCorrect returnKeyType="done" submitBehavior="submit"
           onChangeText={(value) => { setDraft({ text: value, literal: false }); setError(""); }} onSubmitEditing={() => void submit()} />
         <View><Action label="Add" accessibilityLabel="Add to-do" disabled={!read || disabled} onPress={() => void submit()} /></View>

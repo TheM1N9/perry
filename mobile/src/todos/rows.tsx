@@ -50,8 +50,8 @@ export function Streak({ days, bare = false }: { days: number; bare?: boolean })
 export type RowActions = { done: (todo: TodoView) => void; undone: (todo: TodoView) => void; tomorrow: (todo: TodoView) => void; remove: (todo: TodoView) => void; open: (todo: TodoView) => void };
 
 /** One row's place in a section: it takes its place at once and fades in, as the Board's rows do (src/board/motion.tsx). */
-export const TodoRow = memo(function TodoRow({ todo, now, first, readOnly, highlighted, actions }: {
-  todo: TodoView; now: number; first: boolean; readOnly: boolean; highlighted: boolean; actions: RowActions;
+export const TodoRow = memo(function TodoRow({ todo, now, first, readOnly, offline, highlighted, actions }: {
+  todo: TodoView; now: number; first: boolean; readOnly: boolean; offline: boolean; highlighted: boolean; actions: RowActions;
 }) {
   const done = Boolean(todo.doneAt);
   const pending = isPending(todo);
@@ -96,27 +96,30 @@ export const TodoRow = memo(function TodoRow({ todo, now, first, readOnly, highl
         left={done ? undefined : { label: "Tomorrow", icon: "calendar.badge.clock", tone: "primary", onCommit: () => actions.tomorrow(todo) }}
         right={{ label: "Delete", icon: "trash", tone: "danger", onCommit: () => actions.remove(todo) }}>
         <View testID="todo-row" className={cn("min-h-14 flex-row items-center bg-grouped-card", highlighted && "bg-update")}>
-          <Check done={done || ticking} disabled={locked} title={todo.title} onPress={tick} />
-          <RowButton accessibilityRole="button" accessibilityLabel={spoken} accessibilityHint={locked ? undefined : "Opens it to edit"}
-            accessibilityActions={accessibilityActions} onAccessibilityAction={onAccessibilityAction}
-            disabled={locked} onPress={() => actions.open(todo)}
-            className="min-w-0 flex-1 flex-row items-center gap-2 py-3 pr-4 active:bg-row-hover">
-            <View className="min-w-0 flex-1 gap-0.5">
-              <Text numberOfLines={2} className={cn("text-base", done ? "text-foreground-muted line-through" : "text-foreground")}>{todo.title}</Text>
-              {when || repeats ? (
-                <View className="flex-row items-center gap-1.5">
-                  {when ? <Text className={cn("text-sm tabular-nums", late ? "font-t3-semibold text-danger-foreground" : soon ? "font-t3-medium text-warning-foreground" : "text-foreground-muted")}>{when}</Text> : null}
-                  {repeats ? (
-                    <View className="flex-row items-center gap-1">
-                      <SymbolView name="repeat" size={12} tintColorClassName="accent-icon-muted" type="monochrome" />
-                      <Text className="text-sm text-foreground-muted">{repeats}</Text>
-                    </View>
-                  ) : null}
-                </View>
-              ) : null}
-            </View>
-            {todo.by === "assistant" ? <SymbolView name="sparkles" size={14} tintColorClassName="accent-primary-text" type="monochrome" /> : null}
-          </RowButton>
+          {/* Offline it can't be changed, and looks it, as the Board's rows do (src/board/rows.tsx). */}
+          <View className={cn("min-w-0 flex-1 flex-row items-center", offline && "opacity-60")}>
+            <Check done={done || ticking} disabled={locked} title={todo.title} onPress={tick} />
+            <RowButton accessibilityRole="button" accessibilityLabel={spoken} accessibilityHint={locked ? undefined : "Opens it to edit"}
+              accessibilityActions={accessibilityActions} onAccessibilityAction={onAccessibilityAction}
+              disabled={locked} onPress={() => actions.open(todo)}
+              className="min-w-0 flex-1 flex-row items-center gap-2 py-3 pr-4 active:bg-row-hover">
+              <View className="min-w-0 flex-1 gap-0.5">
+                <Text numberOfLines={2} className={cn("text-base", done ? "text-foreground-muted line-through" : "text-foreground")}>{todo.title}</Text>
+                {when || repeats ? (
+                  <View className="flex-row items-center gap-1.5">
+                    {when ? <Text className={cn("text-sm tabular-nums", late ? "font-t3-semibold text-danger-foreground" : soon ? "font-t3-medium text-warning-foreground" : "text-foreground-muted")}>{when}</Text> : null}
+                    {repeats ? (
+                      <View className="flex-row items-center gap-1">
+                        <SymbolView name="repeat" size={12} tintColorClassName="accent-icon-muted" type="monochrome" />
+                        <Text className="text-sm text-foreground-muted">{repeats}</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                ) : null}
+              </View>
+              {todo.by === "assistant" ? <SymbolView name="sparkles" size={14} tintColorClassName="accent-primary-text" type="monochrome" /> : null}
+            </RowButton>
+          </View>
         </View>
       </TodoSwipe>
     </Animated.View>

@@ -50,12 +50,14 @@ export function WhenField({ dueAt, disabled, onChange }: WhenFieldProps) {
         <DatePicker selection={new Date(picked ?? dueAt!)} displayedComponents={["date", "hourAndMinute"]} onDateChange={pick}
           modifiers={[datePickerStyle("wheel"), disabledModifier(disabled)]} />
       </Host>
-      <Button label="No time" tone="text" size="compact" disabled={disabled} onPress={() => {
-        if (timer.current) { clearTimeout(timer.current); timer.current = null; }
-        pending.current = null;
-        setPicked(null);
-        onChange(null);
-      }} />
+      <View className="flex-row justify-center">
+        <Button label="No time" tone="text" size="compact" disabled={disabled} onPress={() => {
+          if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+          pending.current = null;
+          setPicked(null);
+          onChange(null);
+        }} />
+      </View>
     </View>
   );
 }
