@@ -27,6 +27,9 @@ pnpm exec expo run:ios                         # builds, installs on the simulat
 with the Apple ID signed in under Xcode → Settings → Accounts; the iPhone needs
 Developer Mode on (Settings → Privacy & Security). With a free Apple ID the app
 stays installed for 7 days and can't have push (see below: `PERRY_IOS_PUSH=off`).
+A debug build loads its JavaScript from Metro on the Mac. For a phone that should
+work away from the Mac, add `--configuration Release`, which builds the
+JavaScript into the app.
 Android: `pnpm exec expo run:android` with Android Studio's SDK.
 
 Once installed, `pnpm --dir mobile start` serves the JavaScript to it; native
