@@ -57,7 +57,6 @@ import { hostname, platform } from "node:os";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { approvalPath } from "./approval-path";
 import { createInterface } from "node:readline/promises";
-import { fileURLToPath } from "node:url";
 import { BackendClient } from "../client/backend";
 import { getFunctionName, type FunctionArgs, type FunctionReference, type FunctionReturnType } from "convex/server";
 import type { Doc, Id } from "../convex/_generated/dataModel";
@@ -75,7 +74,7 @@ import { readable } from "./readable";
 import { review } from "./review";
 import { writeUpMeeting } from "./meeting-notes";
 import { nameChat } from "./title";
-import { ensureHome, HOME, PATHS, readRunnerConfig, writeRunnerConfig, type RunnerConfig } from "./home";
+import { asNode, ensureHome, HOME, isPrebuilt, PATHS, perryFile, readRunnerConfig, writeRunnerConfig, type RunnerConfig } from "./home";
 import { installCoreSkills } from "./core-skills";
 import { TurnTrace } from "./trace";
 import { addEngineBins, installPlan, runUpdate, updatePlan, withVersions } from "./versions";
@@ -107,7 +106,7 @@ const WATCHDOG_TICK_MS = 5_000;
 const COMPACT_TIMEOUT_MS = 11 * 60_000;
 const KILL_GRACE_MS = 30_000;
 /** Perry's tools over stdio, for engines that take MCP servers only as a command. */
-const MCP_BRIDGE = fileURLToPath(new URL("./mcp-bridge.ts", import.meta.url));
+const MCP_BRIDGE = perryFile("runner", "mcp-bridge");
 
 const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 const bold = (s: string) => `\x1b[1m${s}\x1b[0m`;
@@ -183,7 +182,7 @@ async function main() {
   if (flags.help) {
     console.log(
       `\n${bold("Assistant runner")}  ${dim(`${platform()}, home ${HOME}`)}\n\n` +
-        `  bun runner/index.ts [--url <convex url>] [--token <token>] [--dir <folder>] [--name <name>] [--policy ask|review|trust]\n\n` +
+        `  ${process.versions.bun ? "bun runner/index.ts" : "node runner/index.mjs"} [--url <convex url>] [--token <token>] [--dir <folder>] [--name <name>] [--policy ask|review|trust]\n\n` +
         dim(`  Flags are saved to ${PATHS.runnerConfig}; later runs need none.\n`),
     );
     return;
@@ -196,7 +195,8 @@ async function main() {
   // On the machine Perry is installed on, its server connects this runner as it starts (server/index.ts).
   if (!url || !token) {
     console.log(dim("  Waiting for Perry's server to connect this computer…"));
-    console.log(dim(`  On another machine: ${bold("pnpm run connect -- --url <server url> --token <token>")}`));
+    // Prebuilt there is no pnpm: another computer joins from its own Perry app (Settings → Computers).
+    if (!isPrebuilt()) console.log(dim(`  On another machine: ${bold("pnpm run connect -- --url <server url> --token <token>")}`));
     while (!url || !token) {
       await new Promise((resolve) => setTimeout(resolve, 2_000));
       const fresh = readRunnerConfig();
@@ -265,7 +265,8 @@ async function main() {
   console.log(dim(`  directory  ${workdir}`));
   console.log(dim("  access     set per chat: Ask, Auto or Full access, from the chat or Settings"));
   console.log(dim(`  connection outbound only, nothing is listening here`));
-  console.log(dim(`\n  ${process.stdin.isTTY ? "Ctrl-C" : "`pnpm run service stop`"} takes Assistant's hands away.\n`));
+  const stopWith = process.stdin.isTTY ? "Ctrl-C" : isPrebuilt() ? "Stop Perry (the Perry app's menu, or `perry stop`)" : "`pnpm run service stop`";
+  console.log(dim(`\n  ${stopWith} takes Assistant's hands away.\n`));
 
   /**
    * Subscribe for as long as the runner lives. A query can fail for a moment
@@ -891,7 +892,7 @@ ${text}` } : asked;
     return {
       name: "assistant",
       http: { url: address, headers: { Authorization: `Bearer ${token}`, "X-Perry-Chat": chat, "X-Perry-Grant": grant } },
-      stdio: { command: process.execPath, args: [MCP_BRIDGE], env: { PERRY_MCP_URL: address, PERRY_MCP_TOKEN: token, PERRY_MCP_CHAT: chat, PERRY_MCP_GRANT: grant } },
+      stdio: { command: process.execPath, args: [MCP_BRIDGE], env: { ...asNode(), PERRY_MCP_URL: address, PERRY_MCP_TOKEN: token, PERRY_MCP_CHAT: chat, PERRY_MCP_GRANT: grant } },
       chat,
       grant,
     };

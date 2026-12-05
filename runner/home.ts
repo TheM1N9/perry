@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 /**
  * Assistant's home on this machine, the way Claude Code has ~/.claude and
@@ -23,6 +24,8 @@ import { join } from "node:path";
  *   default-engine.json  the default engine `perry setup` chose while Perry was not running, for its server to take when it starts
  *   runtime/        Node.js, Bun and pnpm, when the desktop app set Perry up (pet/desktop/runtime.js)
  *   app/            Perry's own files, when the desktop app set him up
+ *   settings.env    Perry's settings when he runs prebuilt (the release archive or the desktop app); a checkout keeps
+ *                   them in its .env.local (envFile)
  *   engines/        engines' CLIs Perry installed from Settings, one npm folder each (versions.ts, installPlan)
  *
  * PERRY_HOME moves the whole thing.
@@ -51,9 +54,43 @@ export const PATHS = {
   engines: join(HOME, "engines"),
 };
 
+/**
+ * Perry's own files, wherever they are: a checkout, whose scripts Bun runs as TypeScript, or the prebuilt artifact
+ * (scripts/build-artifact.ts), laid out the same way with each script bundled beside it as .mjs for Node. In a
+ * bundle every module's import.meta.url is the bundle's, so a path is found from Perry's root, never relative to
+ * the file asking.
+ */
+export function perryRoot(): string {
+  // runner/home.ts in a checkout, runner/index.mjs or scripts/<name>.mjs in the artifact: one folder below the root.
+  // The dashboard's server, compiled by Next, runs from Perry's root, so asks with process.cwd() instead.
+  return dirname(dirname(fileURLToPath(import.meta.url)));
+}
+
+/** `<folder>/<name>`: the bundled .mjs where the artifact has it, else the checkout's .ts. */
+export function perryFile(folder: "runner" | "scripts", name: string, root = perryRoot()): string {
+  // Perry's own folder, not the dashboard's sources: nothing here belongs in the server build's file trace.
+  const bundled = join(/*turbopackIgnore: true*/ root, folder, `${name}.mjs`);
+  return existsSync(/*turbopackIgnore: true*/ bundled) ? bundled : join(/*turbopackIgnore: true*/ root, folder, `${name}.ts`);
+}
+
+/**
+ * What a program started with process.execPath needs to run as Node: on the desktop app's Electron, ELECTRON_RUN_AS_NODE,
+ * which an engine does not pass on to the MCP servers it starts.
+ */
+export const asNode = (): Record<string, string> => (process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {});
+
+/** Whether Perry runs prebuilt: the artifact's dashboard is its standalone server.js, with nothing to build. */
+export const isPrebuilt = (root = perryRoot()) => existsSync(/*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ root, "server.js"));
+
+/**
+ * Perry's settings file (DASHBOARD_KEY, PERRY_HOST, the Telegram bot): PERRY_ENV_FILE when set, which a prebuilt
+ * Perry sets to settings.env in his home, else .env.local in the folder he runs from, a checkout.
+ */
+export const envFile = () => process.env.PERRY_ENV_FILE || join(process.cwd(), ".env.local");
+
 /** The folders of the desktop app's tools for Perry (pet/desktop/runtime.js, binDirs), whether there or not. */
 export function runtimeBins(platform: NodeJS.Platform = process.platform): string[] {
-  return [join(PATHS.runtime, "node", platform === "win32" ? "" : "bin"), join(PATHS.runtime, "bun", "bin"), join(PATHS.runtime, "pnpm")];
+  return [join(/*turbopackIgnore: true*/ PATHS.runtime, "node", platform === "win32" ? "" : "bin"), join(/*turbopackIgnore: true*/ PATHS.runtime, "bun", "bin"), join(/*turbopackIgnore: true*/ PATHS.runtime, "pnpm")];
 }
 
 /** Where Perry installs an engine's CLI himself, and the folder its programs land in. */

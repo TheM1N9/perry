@@ -2,11 +2,10 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 import { CLI_PACKAGES, CLI_SOURCES, versionIn, type EngineKind } from "../convex/lib/engines";
 import type { EngineStatus } from "./engine";
 import { killTree } from "./engines/process";
-import { engineBins, engineDir, engineOwnBin, PATHS } from "./home";
+import { engineBins, engineDir, engineOwnBin, PATHS, perryFile } from "./home";
 
 /**
  * How current each engine's CLI is on this computer: the newest release, and
@@ -173,9 +172,9 @@ function perryNpm(): { command: string; folder?: string } {
   return existsSync(own) ? { command: `"${own}"`, folder } : { command: "npm" };
 }
 
-/** The runtime that runs Perry's own scripts, such as the download below: the runner's own (Bun). */
+/** The runtime that runs Perry's own scripts, such as the download below: the runner's own (Bun, or Node prebuilt). */
 const runtime = () => `"${process.execPath}"`;
-const DOWNLOAD = fileURLToPath(new URL("./engine-download.ts", import.meta.url));
+const DOWNLOAD = perryFile("runner", "engine-download");
 
 /**
  * Installing an engine into Perry's own folder for it, from its source (convex/lib/engines.ts, CLI_SOURCES): npm

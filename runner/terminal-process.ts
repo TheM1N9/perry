@@ -1,11 +1,16 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import type { IPtyForkOptions } from "node-pty";
+import { perryRoot } from "./home";
 
-/** node-pty's Windows pipes require Node; the main runner may be Bun. */
+/**
+ * node-pty's Windows pipes require Node; the runner may be Bun (a checkout), which then starts the Node on PATH.
+ * Prebuilt, the runner already runs on Node (or Electron's, with ELECTRON_RUN_AS_NODE inherited), which runs it.
+ */
 export async function openTerminalProcess(file: string, args: string[], options: IPtyForkOptions) {
-  const child = spawn("node", [fileURLToPath(new URL("./pty-host.cjs", import.meta.url))], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+  const node = process.versions.bun ? "node" : process.execPath;
+  const child = spawn(node, [join(perryRoot(), "runner", "pty-host.cjs")], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   const data = new Set<(text: string) => void>(), exits = new Set<(event: { exitCode: number }) => void>();
   let stderr = "", ended = false, ready = false, startup: ReturnType<typeof setTimeout>;
