@@ -188,7 +188,7 @@ try {
       }))()`);
       // At a phone's width the composer's controls still share one row.
       if (page.startsWith("/chat")) {
-        rowHeights[`composerTops ${name}`] = await evaluate(`["Reply options", "Access"].map((label) => Math.round(document.querySelector(\`[aria-label="\${label}"]\`)?.getBoundingClientRect().top ?? -1))`);
+        rowHeights[`composerTops ${name}`] = await evaluate(`["Reply options", "Access"].map((label) => Math.round(document.querySelector(\`[aria-label^="\${label}"]\`)?.getBoundingClientRect().top ?? -1))`);
       }
       if (name === "desktop" && page.startsWith("/chat")) {
         rowHeights.chatRows = await evaluate(`[...document.querySelectorAll("[data-slot=sidebar-inner] a[href^='/chat/']")].map((el) => Math.round(el.getBoundingClientRect().height))`);
