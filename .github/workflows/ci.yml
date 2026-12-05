@@ -39,7 +39,7 @@ jobs:
       - run: git diff --exit-code -- convex/_generated/api.d.ts server/modules.ts
       - run: pnpm exec node artifacts/macos-git-preflight/run.mjs
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           retention-days: 14
           name: installer-git-preflight-${{ runner.os }}
@@ -63,7 +63,7 @@ jobs:
       - if: runner.os == 'macOS'
         run: bun artifacts/screen-look/look.ts "$RUNNER_TEMP/screen-look"
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           retention-days: 14
           name: replays-${{ runner.os }}-1-of-${{ matrix.shards }}
@@ -108,7 +108,7 @@ jobs:
           PERRY_E2E_PLAYWRIGHT: ${{ runner.temp }}/page-recovery-browser-tools/node_modules/playwright/index.mjs
           PERRY_E2E_BROWSER: C:/Program Files/Google/Chrome/Application/chrome.exe
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           retention-days: 14
           name: replays-Windows-2-of-2
