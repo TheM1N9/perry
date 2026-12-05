@@ -336,7 +336,7 @@ function CompletionActions({ task }: { task: Doc<"tasks"> }) {
       void attempt(() => perform("continue", text), { success: "Sent. Perry carries on from the saved result." }).then((ok) => { if (ok) setChanges(""); });
     }}>
       <InputGroup className="h-9">
-        <InputGroupInput aria-label={`Changes for ${task.title}`} placeholder="Ask for changes…" value={changes} readOnly={sending} onChange={(event) => setChanges(event.target.value)} className="text-sm" />
+        <InputGroupInput aria-label={`Changes for ${task.title}`} placeholder="Ask for changes…" maxLength={3500} value={changes} readOnly={sending} onChange={(event) => setChanges(event.target.value)} className="text-sm" />
         <InputGroupAddon align="inline-end">
           <InputGroupButton type="submit" size="xs" className="text-primary hover:text-primary" disabled={!changes.trim() || sending} aria-busy={sending || undefined}>Send</InputGroupButton>
         </InputGroupAddon>

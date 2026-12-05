@@ -800,8 +800,9 @@ export const resolveCompletionFromDashboard = mutation({
       if (task.conversationId) await ctx.runMutation(internal.tasks.afterTurn, { id: task._id });
     } else {
       await assertRunning(ctx);
-      const changes = args.changes?.trim().slice(0, 4000);
-      const instruction = (changes ? `The owner reviewed the saved result and asks for these changes: ${changes}\n\n` : "") + "Continue the unfinished steps of this same task. Review the saved result and current facts before acting. Preserve completed work and deliverables; do not repeat an external action merely because its checklist was not updated. Update the plan and obtain any required fresh approval.";
+      // The guidance comes first, so the owner's changes, however long, never push it past the answer's 4000 characters.
+      const changes = args.changes?.trim();
+      const instruction = "Continue the unfinished steps of this same task. Review the saved result and current facts before acting. Preserve completed work and deliverables; do not repeat an external action merely because its checklist was not updated. Update the plan and obtain any required fresh approval." + (changes ? `\n\nThe owner reviewed the saved result and asks for these changes: ${changes}` : "");
       if (task.conversationId) {
         if (!await ctx.runMutation(internal.tasks.resume, { id: task._id, answer: instruction, completionVersion: task.completion.version })) throw new ArgumentError("This task cannot continue yet. Refresh the Board and review its chat.");
       } else {

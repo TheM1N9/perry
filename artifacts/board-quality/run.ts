@@ -52,6 +52,7 @@ try {
   await call("dashboard:skipOnboarding", { key: KEY });
 } catch (error) {
   await app.finish().catch(() => false); // the startup error below is the one worth seeing
+  rmSync(world, { recursive: true, force: true });
   throw error;
 }
 
@@ -66,7 +67,7 @@ const proxy: Server = createServer((req: IncomingMessage, res: ServerResponse) =
   req.pipe(onward);
 });
 await new Promise<void>((done, fail) => { proxy.once("error", fail); proxy.listen(PORT, own[0], () => done()); })
-  .catch(async (error) => { await app.finish().catch(() => false); throw error; });
+  .catch(async (error) => { await app.finish().catch(() => false); rmSync(world, { recursive: true, force: true }); throw error; });
 let phone: Phone | null = null;
 async function step(name: string, run: () => Promise<unknown>) {
   try { check(name, true, await run()); } catch (error) {

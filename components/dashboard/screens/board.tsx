@@ -260,7 +260,7 @@ export function Board() {
           </>} />
         <SearchWork place={place} channels={channels} board={board} />
         {place.view === "tasks"
-          ? <Tasks board={board} place={place} channel={channel} waitingFor={waitingFor} loose={loose} noticeFor={noticeFor} updates={inbox === undefined ? undefined : updates} health={grouped.health} unseen={unseen} />
+          ? <Tasks board={board} place={place} channel={channel} waitingFor={waitingFor} loose={loose} updates={inbox === undefined ? undefined : updates} health={grouped.health} unseen={unseen} />
           : <Activity board={board} place={place} channel={channel} />}
       </main>
       <Sheet open={Boolean(place.thread)} onOpenChange={open => { if (!open) place.go({ thread: null }); }}>
@@ -387,9 +387,9 @@ function Header({ place, board, updates, actions }: { place: ReturnType<typeof u
 /** Whether a thread passes the computer filter: what holds it now, or held it last. */
 const onComputer = (thread: BoardThread, computer: string | null) => !computer || thread.holder?.machine === computer;
 
-function Tasks({ board, place, channel, waitingFor, loose, noticeFor, updates, health, unseen }: {
+function Tasks({ board, place, channel, waitingFor, loose, updates, health, unseen }: {
   board?: BoardView; place: ReturnType<typeof useAddress>; channel?: Channel; waitingFor: Map<string, BoardWaiting>; loose: BoardWaiting[];
-  noticeFor: Map<string, Notice>; updates?: UpdateGroup[]; health: UpdateGroup[]; unseen: (thread: BoardThread) => boolean;
+  updates?: UpdateGroup[]; health: UpdateGroup[]; unseen: (thread: BoardThread) => boolean;
 }) {
   const [doneOpen, setDoneOpen] = useDoneFold();
   const [olderDone, setOlderDone] = useState(false);
@@ -531,7 +531,7 @@ function Kanban({ board, threads, loose, place, waitingFor, agentsOf, expanded, 
     const move = dragging;
     return () => { setDragging(null); void attempt(move.act, { success: move.done }); };
   };
-  useEffect(() => setShown({}), [place.channel, place.tab, place.computer, place.q, place.sort]);
+  useEffect(() => { setShown({}); setOlderDone(false); }, [place.channel, place.tab, place.computer, place.q, place.sort]);
   const requestAgentOf = (thread: BoardThread) => agentsOf.get(thread.id)?.find(agent => matches(agent) && standing(agent, waitingFor.get(agent.id)) === "waiting");
   const columnOf = (thread: BoardThread) => requestAgentOf(thread) ? "waiting" : standing(thread, waitingFor.get(thread.id));
   const groups = COLUMNS.map(column => ({ ...column, threads: threads.filter(thread => columnOf(thread) === column.status) }));
@@ -613,13 +613,13 @@ function Kanban({ board, threads, loose, place, waitingFor, agentsOf, expanded, 
   </div>;
 }
 
-/** Left more than a day: its age says how long it has been waiting. */
 /** When a schedule runs next, kept current while the card stays on screen. */
 function NextIn({ at }: { at: number }) {
   const now = useNow(60_000);
   return <span className="shrink-0" data-next-run>Next in {ahead(at - now)}</span>;
 }
 
+/** Left more than a day: its age says how long it has been waiting. */
 const waitedLong = (at: number) => Date.now() - at >= 86_400_000;
 
 /** One surface per card; its title's link covers the whole card, and the buttons inside sit above that link. */

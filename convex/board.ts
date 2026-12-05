@@ -717,8 +717,8 @@ export const get = query({
       const key = `${item.kind}\u0000${item.where ?? ""}\u0000${item.need.question}\u0000${item.need.details ?? ""}`;
       const kept = asked.get(key);
       if (!kept) { asked.set(key, item); continue; }
-      // Only a task's question has copies to answer with it; two chats asking alike are two items.
-      if (!item.also || !kept.also) continue;
+      // Only an expired approval asked again has copies to answer with it; two tasks or chats asking alike are two items.
+      if (!item.also || !kept.also || !item.need.expired || !kept.need.expired) continue;
       kept.count = (kept.count ?? 1) + 1;
       kept.also.push(...item.also);
       copies.add(item.id);
