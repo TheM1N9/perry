@@ -21,6 +21,12 @@
  * "Set up Perry on this computer" installs that, with nothing to download or
  * build. Without PERRY_PREBUILT the app carries none and sets Perry up from
  * source, as an app run from a checkout does.
+ *
+ * An app that carries Perry is his version (1.2.0 from a v1.2.0 tag, 1.2.0-nightly.41 from main), and updates itself
+ * from that version's channel (pet/desktop/version.js, pet/desktop/updater.js): electron-builder names the channel's
+ * address in the app's app-update.yml and writes the update files beside the installers (latest.yml, latest-mac.yml,
+ * latest-linux.yml), which desktop.yml publishes with them. Installers are named without the version
+ * (Perry-mac-arm64.dmg), so the same link always downloads the newest.
  */
 
 import { execSync } from "node:child_process";
@@ -29,6 +35,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Arch, Platform, build } from "electron-builder";
 import sharp from "sharp";
+import { channelBase, channelOf, compareVersions } from "../desktop/version.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PET = dirname(HERE);
@@ -53,10 +60,12 @@ function prebuiltFor(arch) {
   if (built.platform !== platform || built.arch !== arch) throw new Error(`${dir} is Perry prebuilt for ${built.platform}-${built.arch}, not ${platform}-${arch}.`);
   // He runs on the Node he carries, whose npm installs engines (pet/desktop/release.js): the perry command's release.
   if (!existsSync(join(dir, "node", platform === "win32" ? "node.exe" : join("bin", "node")))) throw new Error(`${dir} has no Node of its own: an app carries the perry command's release.`);
+  // electron-builder takes the app's version as a semantic version, and the app's updates compare them.
+  if (compareVersions(built.version, built.version) === null) throw new Error(`${dir} is Perry ${built.version}, not a version an app can update from.`);
   return { dir, version: built.version };
 }
 const pet = json(join(PET, "package.json"));
-const { version } = json(join(REPO, "package.json"));
+const { version: repoVersion } = json(join(REPO, "package.json"));
 /**
  * The commit this app is built from: "Set up Perry on this computer" (pet/desktop/setup.js) downloads Perry's
  * source at it, so the server set up beside the app is the one it was made with. None outside a git checkout.
@@ -87,8 +96,8 @@ async function icons() {
     .toFile(join(RESOURCES, "icon-mac.png"));
 }
 
-/** pet/ as the installed app, for one processor, in a folder of its own. */
-function stage(arch) {
+/** pet/ as the installed app, for one processor, in a folder of its own: Perry's `version`. */
+function stage(arch, version) {
   const dir = join(DIST, `app-${arch}`);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
@@ -154,7 +163,7 @@ const config = {
   productName: "Perry",
   electronVersion: pet.dependencies.electron,
   directories: { output: join(DIST, "out"), buildResources: RESOURCES },
-  artifactName: "Perry-${version}-${os}-${arch}.${ext}",
+  artifactName: "Perry-${os}-${arch}.${ext}",
   // transformers.js carries its own copy of the browser runtime inside its Node build, and never loads the package.
   files: ["**/*", "!pnpm-lock.yaml", "!pnpm-workspace.yaml", "!**/node_modules/onnxruntime-web/**"],
   // Libraries the system loads from disk, which it cannot do from inside app.asar.
@@ -165,7 +174,9 @@ const config = {
   ],
   // Both native packages ship builds for every system that work with any Electron (Node-API): nothing to compile.
   npmRebuild: false,
-  // No update feed: Perry's installers don't update themselves.
+  // The update files' names come from the publish channel (latest), never from the version.
+  detectUpdateChannel: false,
+  // An app carrying Perry is given its channel's update feed below; one without (built from a checkout) has none.
   publish: null,
   mac: {
     category: "public.app-category.productivity",
@@ -207,13 +218,22 @@ const [system, targets] = platform === "darwin" ? [Platform.MAC, ["dmg"]]
   : platform === "win32" ? [Platform.WINDOWS, ["nsis"]]
   : [Platform.LINUX, ["AppImage", "deb"]];
 rmSync(join(DIST, "out"), { recursive: true, force: true });
+/** latest-mac.yml as the first Mac build wrote it: each build writes its own processor's, and the second adds to it. */
+let macInfo = "";
+const macUpdates = join(DIST, "out", "latest-mac.yml");
+/** An update file's `files:` list, as electron-builder writes it (two-space indented entries). */
+const filesList = (text) => /^files:\n((?:[ ]{2}.*\n)+)/m.exec(text)?.[1] ?? "";
 for (const arch of archs) {
   const prebuilt = prebuiltFor(arch);
   if (prebuilt) console.log(`Carrying Perry ${prebuilt.version} for ${platform}-${arch}`);
   else console.warn(`No PERRY_PREBUILT: the ${arch} app carries no Perry, and sets him up from source.`);
-  const projectDir = stage(arch);
+  const projectDir = stage(arch, prebuilt?.version ?? repoVersion);
   // A copy each time: electron-builder rewrites the config it is given, which broke the second Mac build.
   const own = structuredClone(config);
+  // Where this version's channel publishes; electron-updater reads it from app-update.yml (pet/desktop/updater.js).
+  // Each channel has an address of its own, so both name their update files latest*.yml: electron-builder would
+  // otherwise name a pre-release's after its first word (nightly.yml), and the app looks for latest*.yml.
+  if (prebuilt) own.publish = { provider: "generic", url: channelBase(channelOf(prebuilt.version)), channel: "latest" };
   // Copied in as it is once the app is packed, before it is signed and made into installers: electron-builder's own
   // copying (extraResources) leaves every node_modules folder out, and a Perry run from inside this checkout would
   // still find his packages, in the checkout's.
@@ -224,4 +244,9 @@ for (const arch of archs) {
     };
   }
   await build({ projectDir, config: own, targets: system.createTarget(targets, Arch[arch]), publish: "never" });
+  if (platform === "darwin" && existsSync(macUpdates)) {
+    const written = readFileSync(macUpdates, "utf8");
+    if (macInfo) writeFileSync(macUpdates, macInfo.replace(filesList(macInfo), `${filesList(macInfo)}${filesList(written)}`));
+    macInfo = readFileSync(macUpdates, "utf8");
+  }
 }

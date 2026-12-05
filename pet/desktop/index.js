@@ -21,7 +21,8 @@ import { opensAtLogin, setOpenAtLogin } from "./login.js";
 import { dashboardPages } from "./pages.js";
 import { reports } from "./report.js";
 import { bundledPerry } from "./release.js";
-import { oldSetupInUse, removeOldSetup, setupFlow } from "./setup.js";
+import { oldSetupInUse, releaseMoveDue, removeOldSetup, setupFlow } from "./setup.js";
+import { appUpdates } from "./updater.js";
 import { call, desktopState, healthy, launcherFile, locate, moveTo, pair, perryCommand, resolveConnection, runPerry, serverVersion, settingsFile, startPerry, unencrypted, unpair } from "./server.js";
 import { watchPath } from "./watch.js";
 import { coverWhileLoading } from "./cover.js";
@@ -77,6 +78,8 @@ export function createDesktop(host) {
   /** The windows its dashboard opens, and its downloads (pages.js). */
   let pages = null;
   let tray = null;
+  /** The app's own updates (updater.js), while it is on: null for an app with no update feed. */
+  let updates = null;
   /** Null until known; false is window-only mode, with the menu in the window. */
   let hasTray = null;
   let watcher = null;
@@ -106,7 +109,7 @@ export function createDesktop(host) {
   let pairing = false;
   /** Setting Perry up on this computer (setup.js), once asked for: kept, as the window can close and open again meanwhile. */
   let setup = null;
-  /** Whether the move onto the carried release (setup.js, oldSetupInUse) was started this launch (load). */
+  /** Whether the move onto the carried release (setup.js: from the old setup, or onto a newer release) was started this launch (load). */
   let moveAsked = false;
   /** Whether what a move left behind was looked for this launch (load): once, and only with no move due. */
   let tidied = false;
@@ -170,8 +173,9 @@ export function createDesktop(host) {
     }
     // Setup's settings, once written, make this Perry's own: its checklist stays up until it is done.
     if (setup?.state().running) return showScreen("setup", { setup: setup.state() });
-    // What this app's setup left before it carried Perry (his source, on Bun) moves onto the release it carries, his
-    // data, settings and engines kept: on the first look of each launch, rather than started as he was.
+    // What this app's setup left before it carried Perry (his source, on Bun), or an older release than the one it
+    // carries now, moves onto that release, his data, settings and engines kept: on the first look of each launch,
+    // rather than started as he was.
     if (!setup && !moveAsked && !chore && !starting && connection.mode === "local" && movable()) {
       moveAsked = true;
       return void setUp();
@@ -800,6 +804,7 @@ export function createDesktop(host) {
       { type: "separator" },
       ...here,
       { type: "separator" },
+      ...(updates?.menuItem() ? [updates.menuItem()] : []),
       { label: "Open at login", type: "checkbox", checked: atLogin, click: (item) => setLogin(item.checked) },
       { label: "Quit Perry", click: () => host.quit() },
     ].filter((item, index, items) => item.type !== "separator" || items[index - 1]?.type !== "separator");
@@ -906,9 +911,13 @@ export function createDesktop(host) {
     return APPIMAGE && APPDIR && process.execPath.startsWith(join(APPDIR, sep)) ? APPIMAGE : process.execPath;
   }
 
-  /** Installed, with what this app's setup left before it carried Perry still in use: a move is due. */
+  /**
+   * Installed, with what this app's setup left before it carried Perry still in use, or an older release than the one
+   * this app carries (it updated itself): a move is due.
+   */
   function movable() {
-    return app.isPackaged && bundledPerry({ packaged: true }) !== null && oldSetupInUse(home);
+    const bundled = app.isPackaged ? bundledPerry({ packaged: true }) : null;
+    return bundled !== null && (oldSetupInUse(home) || releaseMoveDue(home, bundled));
   }
 
   /** Set Perry up on this computer, or go on where it stopped. Once he runs, the launcher it wrote is how he is found. */
@@ -999,6 +1008,13 @@ export function createDesktop(host) {
       notify({ id: "welcome", title: "Perry", body: "Approvals, questions and finished replies will show up here.", route: "/" });
     }
     connect();
+    updates = appUpdates({
+      onError: reportError,
+      onChange: ({ version, ready }) => {
+        refreshMenu();
+        if (ready) notify({ id: "app-update", title: `Perry ${version} is ready`, body: "It goes in when you quit Perry, or now from Perry's menu.", route: "/" });
+      },
+    });
     const available = await trayAvailable();
     if (!enabled) return;
     hasTray = available;
@@ -1047,6 +1063,8 @@ export function createDesktop(host) {
     envPath = null;
     launcherWatch?.close();
     launcherWatch = null;
+    updates?.dispose();
+    updates = null;
     app.off("activate", onActivate);
     for (const channel of Object.keys(handlers)) ipcMain.removeHandler(channel);
     tray?.destroy();

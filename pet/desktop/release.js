@@ -14,9 +14,10 @@
  * Electron with Chromium's --no-sandbox, which Electron run as Node refuses), else on this app's Electron run as Node.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readlinkSync } from "node:fs";
 import { cp, mkdir, readdir, readlink, rename, rm, symlink, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { compareVersions } from "./version.js";
 
 /** What a version may be called: it names a folder. */
 const VERSION = /^[A-Za-z0-9._+-]+$/;
@@ -53,16 +54,29 @@ export function releaseProgram(dir, { platform = process.platform, execPath = pr
   return { program: execPath, env: { ELECTRON_RUN_AS_NODE: "1" } };
 }
 
+/** Where `current` links: Windows hands a junction's target over as \\?\C:\… */
+const linked = (home, target) => resolve(dirname(currentDir(home)), target.replace(/^\\\\\?\\/, ""));
+
 /** The release `current` links to now, or null. */
 export async function releaseInUse(home) {
   try {
-    // Windows hands a junction's target over as \\?\C:\…
-    const target = (await readlink(currentDir(home))).replace(/^\\\\\?\\/, "");
-    return resolve(dirname(currentDir(home)), target);
+    return linked(home, await readlink(currentDir(home)));
   } catch {
     // No link: no release in use.
     return null;
   }
+}
+
+/**
+ * Whether the Perry this app carries is newer than the release in use: the app updated itself, and setup.js moves
+ * Perry onto the one it now carries. Never with no release in use (nothing set up yet), nor over a newer one (the perry
+ * command's `perry update` may have gone further), nor between versions that can't be compared.
+ */
+export function carriedNewer(home, bundle) {
+  if (!bundle) return false;
+  let inUse;
+  try { inUse = linked(home, readlinkSync(currentDir(home))); } catch { return false; }
+  return complete(inUse) && compareVersions(releaseVersion(bundle), releaseVersion(inUse)) === 1;
 }
 
 /**
