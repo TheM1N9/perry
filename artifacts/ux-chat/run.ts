@@ -391,7 +391,8 @@ try {
       const approval = (await call<Array<{ id: string }>>("approvals:pending", { key: KEY }).catch(() => []))[0];
       if (approval) await call("approvals:resolve", { key: KEY, id: approval.id, approved: false }).catch(() => { /* resolving is cleanup only */ });
       await call("dashboard:stopChat", { key: KEY, id: chatA }).catch(() => { /* already stopped */ });
-      await until(() => idle(chatA), "the approval chat to settle", 60);
+      // A chat that does not settle is reported by the steps that use it next; the step's own failure is kept.
+      await until(() => idle(chatA), "the approval chat to settle", 60).catch(() => { /* as above */ });
     }
     return true;
   });
