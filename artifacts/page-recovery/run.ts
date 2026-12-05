@@ -186,8 +186,16 @@ try {
       await noteLink().waitFor();
       check("changedDashboardBuildOffersReloadAndRecovers", true);
 
-      fault = { path: "notes:list", status: 500, error: "Synthetic failure before navigation", retryAfter: "2.137" };
-      const beforeLeave = count("notes:list");
+      // Armed when /brain commits, not before the navigation: the page being left can still refresh notes:list, and the
+      // timer patch below would then run in a document that the navigation is tearing down.
+      let beforeLeave = 0;
+      const arm = (frame: any) => {
+        if (frame !== page.mainFrame() || !frame.url().endsWith("/brain")) return;
+        page.off("framenavigated", arm);
+        beforeLeave = count("notes:list");
+        fault = { path: "notes:list", status: 500, error: "Synthetic failure before navigation", retryAfter: "2.137" };
+      };
+      page.on("framenavigated", arm);
       beforeFaultResponse = () => page.evaluate(() => {
         const nativeTimeout = window.setTimeout, nativeClearTimeout = window.clearTimeout;
         const observation = { timer: undefined as number | undefined, cancelled: false };
@@ -212,6 +220,7 @@ try {
         notes.navigationRetryCancelled = true;
         assert.equal(count("notes:list") - beforeLeave, 1);
       } finally {
+        page.off("framenavigated", arm);
         beforeFaultResponse = undefined;
         await page.evaluate(() => {
           (window as any).__restoreNavigationTimer?.();
