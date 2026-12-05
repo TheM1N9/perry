@@ -15,7 +15,7 @@
 #
 # PERRY_DIR, PERRY_REPO and PERRY_BRANCH change where it goes and what it
 # fetches. --engine (or PERRY_ENGINE) chooses the default engine without
-# asking: codex, claude, grok or antigravity. With it, an install with no
+# asking: codex, claude, cursor or another engine INSTALL.md lists. With it, an install with no
 # terminal to ask in sets up too:
 #
 #   curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | sh -s -- --engine claude
@@ -43,7 +43,7 @@ set -eu
 # --engine <name> is PERRY_ENGINE, and --lan or --no-lan PERRY_LAN, which perry setup reads.
 while [ $# -gt 0 ]; do
   case "$1" in
-    --engine) [ $# -ge 2 ] || { printf '  --engine needs a name: codex, claude, grok or antigravity.\n'; exit 1; }; PERRY_ENGINE=$2; export PERRY_ENGINE; shift 2 ;;
+    --engine) [ $# -ge 2 ] || { printf '  --engine needs a name: codex, claude, cursor or another engine INSTALL.md lists.\n'; exit 1; }; PERRY_ENGINE=$2; export PERRY_ENGINE; shift 2 ;;
     --engine=*) PERRY_ENGINE=${1#--engine=}; export PERRY_ENGINE; shift ;;
     --lan) PERRY_LAN=1; export PERRY_LAN; shift ;;
     --no-lan) PERRY_LAN=0; export PERRY_LAN; shift ;;
@@ -262,7 +262,7 @@ elif [ -n "${PERRY_ENGINE:-}" ]; then
   bun --cwd "$DIR" "$DIR/scripts/perry.ts" setup </dev/null
 else
   printf '\n  \033[32mInstalled.\033[0m There is no terminal to ask questions in; run \033[1mperry setup\033[0m in one,\n'
-  printf '  or this again with \033[1m--engine\033[0m codex, claude, grok or antigravity to set up without questions.\n\n'
+  printf '  or this again with \033[1m--engine\033[0m and an engine (codex, claude, cursor, …) to set up without questions.\n\n'
   bun --cwd "$DIR" "$DIR/scripts/perry.ts" link
 fi
 

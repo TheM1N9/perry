@@ -103,7 +103,14 @@ process.stdout.write(JSON.stringify(/^\\s*select/i.test(process.argv[2]) ? state
   const turnsOf = (chat: string) => rows("codexTurns").filter((turn) => turn.conversationId === chat).sort((a, b) => a.createdAt - b.createdAt);
 
   type Chat = { isRunning: boolean; streaming?: string; lastError?: string; engine: string; model?: string; title: string };
-  const getChat = (id: string) => call<Chat>("dashboard:getChat", { key: KEY, id });
+  // The streaming text is its own query (turnStreams.getChatStream), not part of getChat.
+  const getChat = async (id: string): Promise<Chat> => {
+    const chat = await call<Chat | null>("dashboard:getChat", { key: KEY, id });
+    // A chat that isn't there fails the wait for it, never reads as idle.
+    if (!chat) throw new Error(`no chat ${id}`);
+    const streaming = chat.isRunning ? await call<string | null>("turnStreams:getChatStream", { key: KEY, id }) : null;
+    return { ...chat, ...(streaming ? { streaming } : {}) };
+  };
   const messagesOf = async (id: string) => (await call<{ page: Array<{ role: string; text: string; createdAt: number }> }>("dashboard:getChatMessages", { key: KEY, id, paginationOpts: { numItems: 50, cursor: null } }))
     .page.sort((a, b) => a.createdAt - b.createdAt);
   const lastReply = async (id: string) => (await messagesOf(id)).filter((message) => message.role === "assistant").at(-1)?.text ?? "";

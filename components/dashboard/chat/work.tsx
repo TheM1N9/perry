@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  BrainIcon, EyeIcon, GlobeIcon, HammerIcon, HourglassIcon, ImageIcon, SearchIcon, SquarePenIcon, TerminalIcon, XIcon, type LucideIcon,
+  BrainIcon, EyeIcon, GlobeIcon, HammerIcon, HourglassIcon, ImageIcon, RefreshCwIcon, SearchIcon, SquareIcon, SquarePenIcon, TerminalIcon, type LucideIcon,
 } from "lucide-react";
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { useInView } from "motion/react";
@@ -10,6 +10,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { Work, WorkStep } from "@/convex/dashboard";
 import { tickText } from "@/lib/format";
+import { Button } from "@/components/ui/button";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -130,9 +131,29 @@ function ToolGroup({ steps, live, held, unresponsive }: { steps: WorkStep[]; liv
   </div>;
 }
 
+/** The runner's trace marks a snapshot it cut at 32 KB with this (runner/trace.ts, truncate). */
+const TRUNCATED = "... [truncated]";
+
+/**
+ * Whether a commentary step is the reply itself: the same words, or, while it streams, a snapshot a little behind or
+ * ahead of them (the trace and the stream save on their own clocks), or the first 32 KB of a long one. Shown, it would
+ * repeat the reply above itself.
+ */
+function isReplyCopy(step: string | undefined, reply: string) {
+  const text = step?.trim();
+  const words = reply.trim();
+  if (!text || !words) return false;
+  const kept = text.endsWith(TRUNCATED) ? text.slice(0, -TRUNCATED.length) : text;
+  return words.startsWith(kept) || text.startsWith(words);
+}
+
 /** A run's timeline as the chat shows it: steps grouped, updates as text, the step going on live. Also a Board thread's turns (screens/board.tsx). */
 /** `agent`: one sub-agent's steps of these runs (a Board sub-agent's pane); without it, the turn's own. */
-export function RunSteps({ runIds, live = false, held = false, unresponsive = false, omitText, agent, from, before }: { runIds: Id<"runs">[]; live?: boolean; held?: boolean; unresponsive?: boolean; omitText?: string; agent?: string; from?: number; before?: number }) {
+export function RunSteps({ runIds, live = false, held = false, unresponsive = false, omitText, streamsReply = false, agent, from, before }: {
+  runIds: Id<"runs">[]; live?: boolean; held?: boolean; unresponsive?: boolean; omitText?: string;
+  /** The reply's own words stream below these steps (the chat), so a commentary that is that reply is not shown twice. */
+  streamsReply?: boolean; agent?: string; from?: number; before?: number;
+}) {
   const { dashboardKey } = useSession();
   const container = useRef<HTMLDivElement>(null);
   const visible = useInView(container, { margin: "600px 0px" });
@@ -146,7 +167,12 @@ export function RunSteps({ runIds, live = false, held = false, unresponsive = fa
     : <Skeleton className="my-2 h-4 w-2/3" role="status" aria-label="Loading activity" />}</div>;
   const groups: Array<{ id: string; text: string } | { id: string; steps: WorkStep[] } | { id: string; plan: WorkStep }> = [];
   const latestPlan = [...steps].reverse().find((step) => step.kind === "plan")?.id;
-  const omitted = omitText?.trim() ? [...steps].reverse().find((step) => step.kind === "commentary" && step.text?.trim() === omitText.trim())?.id : undefined;
+  // In the chat, live with no words streamed yet, a trailing commentary is the reply arriving ahead of its own stream:
+  // it shows as the reply a moment later, not as a step first. Followed by another step, it is real commentary and
+  // shows. Where no reply streams (the Board), every commentary shows.
+  const last = steps.at(-1);
+  const omitted = omitText?.trim() ? [...steps].reverse().find((step) => step.kind === "commentary" && isReplyCopy(step.text, omitText))?.id
+    : live && streamsReply && last?.kind === "commentary" ? last.id : undefined;
   let previous: { id: string; steps: WorkStep[] } | undefined;
   for (const step of steps) {
     if ((from !== undefined && step.startedAt < from) || (before !== undefined && step.startedAt >= before)) continue;
@@ -186,20 +212,22 @@ export function WorkSummary({ work, state = "done", omitText, from, children }: 
   </div>;
 }
 
-export function Interrupted({ detail }: { detail?: string }) {
-  return <div role="status" className="flex items-center gap-3 py-3 text-sm text-destructive" data-run-interrupted>
+/** A reply you stopped: said quietly (it is not a failure), with Retry to have it written again. */
+export function Interrupted({ detail, onRetry, busy = false }: { detail?: string; onRetry?: () => void; busy?: boolean }) {
+  return <div role="status" className="flex items-center gap-3 py-3 text-sm text-muted-foreground" data-run-interrupted>
     <span className="h-px min-w-4 flex-1 bg-border/60" aria-hidden />
-    <span className="flex min-w-0 items-center gap-2"><XIcon className="size-4 shrink-0" aria-hidden /><span>Run interrupted{detail && <span className="text-destructive/80"> · {detail}</span>}</span></span>
+    <span className="flex min-w-0 items-center gap-2"><SquareIcon className="size-3.5 shrink-0" aria-hidden /><span>Stopped{detail && <span> · {detail}</span>}</span>
+      {onRetry && <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={onRetry}><RefreshCwIcon />Retry</Button>}</span>
     <span className="h-px min-w-4 flex-1 bg-border/60" aria-hidden />
   </div>;
 }
 
-export function LiveWork({ work, state, omitText, from, children }: { work: Turn; state: "working" | "waiting" | "unresponsive"; omitText?: string; from?: number; children?: ReactNode }) {
+export function LiveWork({ work, state, omitText, from, since, children }: { work: Turn; state: "working" | "waiting" | "unresponsive"; omitText?: string; from?: number; since?: number; children?: ReactNode }) {
   return <div className="mb-4" data-work data-work-state={state} data-run={work.runId}>
     <p className="nums border-b border-border/60 px-1 pb-2 pt-1 text-sm leading-relaxed text-muted-foreground">
-      {state === "unresponsive" ? "Computer unresponsive" : state === "waiting" ? "Waiting for your approval" : <>Working for <Ticking since={work.startedAt} /></>}
+      {state === "unresponsive" ? "Computer unresponsive" : state === "waiting" ? "Waiting for your approval" : <>Working for <Ticking since={Math.max(work.startedAt, since ?? 0)} /></>}
     </p>
-    <RunSteps runIds={work.runIds} live held={state === "waiting"} unresponsive={state === "unresponsive"} omitText={omitText} from={from} />
+    <RunSteps runIds={work.runIds} live held={state === "waiting"} unresponsive={state === "unresponsive"} omitText={omitText} streamsReply from={from} />
     {children}
   </div>;
 }

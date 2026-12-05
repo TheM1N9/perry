@@ -1427,6 +1427,8 @@ ${text}` } : asked;
       addEngineBins();
       engine.reload?.();
       replacing.delete(kind);
+      // Done with its files: a sign-in asked for the moment Settings shows it installed goes ahead.
+      updating.delete(kind);
       await refreshEngines(true);
       const after = versionIn(statuses.get(kind)?.version);
       if (ran.timedOut || ran.code !== 0) {

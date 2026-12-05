@@ -190,10 +190,46 @@ export const USAGE_REPORTS: Record<EngineKind, { limits: boolean; tokens: "all" 
   },
   cursor: {
     limits: false, tokens: "none",
-    note: "Cursor isn't one of Perry's engines yet.",
+    note: "Cursor reports neither limits nor tokens. Perry says so here when it refuses a reply for one.",
   },
   opencode: {
     limits: false, tokens: "none",
     note: "OpenCode reports neither limits nor tokens. Perry says so here when it refuses a reply for one.",
+  },
+  fx: {
+    limits: false, tokens: "most",
+    note: "fx reports the tokens of Perry's turns, not its plan's limits. Perry says so here when it refuses a reply for one.",
+  },
+  kiro: {
+    limits: false, tokens: "none",
+    note: "Kiro reports neither limits nor tokens. Perry says so here when it refuses a reply for one.",
+  },
+  muse: {
+    limits: false, tokens: "most",
+    note: "Muse Code reports the tokens of Perry's turns, not its plan's limits. Perry says so here when it refuses a reply for one.",
+  },
+  pi: {
+    limits: false, tokens: "most",
+    note: "Pi reports the tokens of Perry's turns, not its plan's limits. Perry says so here when it refuses a reply for one.",
+  },
+  copilot: {
+    limits: false, tokens: "most",
+    note: "GitHub Copilot reports the tokens of Perry's turns, not its plan's limits. Perry says so here when it refuses a reply for one.",
+  },
+  droid: {
+    limits: false, tokens: "most",
+    note: "Factory Droid reports the tokens of Perry's turns, not its plan's limits. Perry says so here when it refuses a reply for one.",
+  },
+  kimi: {
+    limits: false, tokens: "most",
+    note: "Kimi Code reports the tokens of Perry's turns, not its plan's limits. Perry says so here when it refuses a reply for one.",
+  },
+  devin: {
+    limits: false, tokens: "most",
+    note: "Devin reports the tokens of Perry's turns, not its plan's limits. Perry says so here when it refuses a reply for one.",
+  },
+  gemini: {
+    limits: false, tokens: "most",
+    note: "Gemini CLI reports the tokens of Perry's turns, not its plan's limits. Perry says so here when it refuses a reply for one.",
   },
 };

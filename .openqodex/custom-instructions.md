@@ -22,3 +22,4 @@ Perry: a Next.js 16 dashboard (`app/`, `components/`), convex-style functions in
 - The dashboard and the pet stay open for days. Every listener, observer, timer and `requestAnimationFrame` needs a teardown that runs, including on unmount mid-flight. Every module-level Map or Set needs eviction (keyed on id, never id plus revision). Flag any leak that would only show after hours.
 - Secrets (the dashboard key, tokens) must never be logged, sent to the client, or committed.
 - Phone code (`mobile/`) runs on Hermes: no browser-only APIs, and it must not embed the desktop dashboard in a WebView.
+- Never build code from values: a script string passed to `page.evaluate`, `executeJavaScript`, `Runtime.evaluate`, `new Function` or `eval` must be constant text. Values go in as arguments (`page.evaluate(fn, arg)`, CDP `Runtime.callFunctionOn` with arguments, or a preload bridge). CodeQL fails PRs on this ("Improper code sanitization"), including in `artifacts/` test scripts.
