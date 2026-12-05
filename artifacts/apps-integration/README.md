@@ -120,6 +120,9 @@ owner.
     deletes, and Undo restores it with its time and repeat.
     `todoNotificationOpensTheTab`: a to-do's notification, opened from the
     Chats tab, lands on `/todos` with the row lit for a moment.
+    `todosUndoTheFirstDeleteAfterARelaunch`: a reload paints the list kept on
+    the phone first; a full swipe left on "Buy milk" deletes it, and Undo at
+    once brings it back.
 14. `notificationSwitchSavedWithSetPrefs`, `pauseAndResume` (from Settings).
 15. `desktopLocalOwnerMode`: signed in with the owner key from `.env.local`;
     the tray's Needs you count and a notification follow an approval; the click

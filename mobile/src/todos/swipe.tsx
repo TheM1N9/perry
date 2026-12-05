@@ -2,8 +2,10 @@
 // Perry's edits: lifted pieces only, for a to-do's row: an action on each side (T3's rows have theirs on the right),
 // one action a side with no Delete fallback, menus or row activation; T3's spring, full-swipe mark, action circle that
 // stretches under the finger, and its light haptic as the full swipe arms; the stock swipeable's opening on release
-// read as the full swipe, as PR4's port does; the press that ends a drag kept from opening or ticking the row
-// (RowButton, and on the web the click swallowed too); and on a one-line row the actions show their circle only.
+// read as the full swipe, as PR4's port does, and done once the finger's touch has ended; one row open at a time, as
+// PR4's list keeps it (src/t3/features/home/HomeScreen.tsx), closed by a scroll or a tap on another row too; the press
+// that ends a drag kept from opening or ticking the row (RowButton, and on the web the click swallowed too); and on a
+// one-line row the actions show their circle only.
 // Screen readers get the same actions from the row itself (src/todos/rows.tsx).
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Platform, Pressable, View, type GestureResponderEvent, type PressableProps } from "react-native";
@@ -20,8 +22,19 @@ const LABELLED_HEIGHT = 60;
 // A press this soon after a drag ends is the drag's own lift; a drag "under way" longer than this has lost its end.
 const AFTER_DRAG_MS = 400;
 const STUCK_DRAG_MS = 10_000;
+// A full swipe's action waits this long, for the touch that made it to end first. The row it removes was holding that
+// touch (a press on it, which iPhone doesn't always take back as the swipe starts): removed while it still did, the
+// phone's next tap went nowhere, as Undo did.
+const COMMIT_AFTER_MS = 120;
 
-/** Whether a press now is the end of a swipe rather than a tap; rows' own buttons ask before they act. */
+/** The row swiped open, if any: one at a time, replaced as another opens, let go as it closes or goes. */
+let open: { close(): void } | null = null;
+/** Closes the row swiped open, as the list scrolls. */
+export function closeOpenRow() {
+  open?.close();
+}
+
+/** Whether a press now is the end of a swipe, or only closes another row left open; `() => false` off a swiping row. */
 const Swiped = createContext<() => boolean>(() => false);
 
 /** A button on a swiping row: the press that ends a swipe of the row isn't a tap on it. */
@@ -29,6 +42,7 @@ export function RowButton({ onPress, ...props }: PressableProps & { onPress: (ev
   const swiped = useContext(Swiped);
   return <Pressable {...props} onPress={(event) => { if (!swiped()) onPress(event); }} />;
 }
+
 const SPRING = { damping: 26, mass: 0.7, overshootClamping: true, stiffness: 330 };
 
 export type SwipeAction = {
@@ -65,6 +79,16 @@ export function TodoSwipe({ left, right, enabled, children }: { left?: SwipeActi
   const dragging = useRef(false);
   const actions = useRef({ left, right });
   useLayoutEffect(() => { actions.current = { left, right }; });
+  // This row, as the one open.
+  const [me] = useState(() => ({ close: () => swipeable.current?.close() }));
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const due = useRef<(() => void) | null>(null);
+  // Going with an action still to do, or open: the action is done now, and the slot let go.
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+    due.current?.();
+    if (open === me) open = null;
+  }, [me]);
 
   const onArmed = useCallback((side: Side, on: boolean) => {
     if (on) {
@@ -77,23 +101,42 @@ export function TodoSwipe({ left, right, enabled, children }: { left?: SwipeActi
     swipeable.current?.close();
     actions.current[side]?.onCommit();
   }, []);
+  const commitLater = useCallback((side: Side) => {
+    armed.current = null;
+    if (timer.current) clearTimeout(timer.current);
+    due.current = () => { due.current = null; commit(side); };
+    timer.current = setTimeout(() => { timer.current = null; due.current?.(); }, COMMIT_AFTER_MS);
+  }, [commit]);
   const started = useCallback(() => {
     dragging.current = true;
     draggedAt.current = Date.now();
-  }, []);
+    if (open && open !== me) open.close();
+  }, [me]);
   const released = useCallback(() => {
     if (dragging.current) draggedAt.current = Date.now();
     dragging.current = false;
   }, []);
   const onWillOpen = useCallback(() => {
     released();
-    if (armed.current) commit(armed.current);
-  }, [commit, released]);
-  const onClose = useCallback(() => { armed.current = null; }, []);
+    if (armed.current) commitLater(armed.current);
+    else {
+      if (open && open !== me) open.close();
+      open = me;
+    }
+  }, [commitLater, released, me]);
+  const onClose = useCallback(() => {
+    armed.current = null;
+    if (open === me) open = null;
+  }, [me]);
   const swiped = useCallback(() => {
+    // A tap on this row while another is open only closes that one.
+    if (open && open !== me) {
+      open.close();
+      return true;
+    }
     const since = Date.now() - draggedAt.current;
     return dragging.current ? since < STUCK_DRAG_MS : since < AFTER_DRAG_MS;
-  }, []);
+  }, [me]);
 
   // On the web a drag ends in a click on the row under the pointer; that click is the swipe's, not a tap.
   const clickTarget = useRef<ComponentRef<typeof View>>(null);

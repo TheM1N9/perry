@@ -821,6 +821,28 @@ try {
     return { lit, after };
   });
 
+  // A relaunch paints the list kept on the phone first; the first delete then, by a full swipe, Undone at once.
+  await step("todosUndoTheFirstDeleteAfterARelaunch", async () => {
+    const title = "Buy milk";
+    const id = await call("todos:add", { key: KEY, title }) as string;
+    await tab("To-dos", "/todos");
+    await onScreen(title);
+    await until(() => inPage<boolean>(`function (title) { return Object.keys(localStorage).some((k) => (localStorage.getItem(k) ?? "").includes(title)); }`, title), "the list kept on the phone", 20);
+    await p.send("Page.navigate", { url: `${ORIGIN}/todos` });
+    await until(() => inSection("later", title), "the kept list after the relaunch", 30);
+    await until(() => rowOpens(title), "its row, once Perry's list is read", 30);
+    assert.ok(await mark('[data-testid="todo-row"]', title), "the to-do's row");
+    await swipeRow(-1);
+    await until(async () => !(await todoNamed(title)), "deleted from Perry's list", 20);
+    await until(() => p.visible('[data-testid="todo-undo"]'), "the Undo notice", 10);
+    await p.tapText("Undo");
+    await until(async () => Boolean(await todoNamed(title)), "restored on Perry's list", 20);
+    await until(() => inSection("later", title), "back on the list", 20);
+    await until(async () => !(await p.visible('[data-testid="todo-undo"]')), "the notice gone", 10);
+    await p.shot("30-todos-undo-after-relaunch");
+    await call("todos:remove", { key: KEY, id: (await todoNamed(title))?.id ?? id }).catch(() => {});
+  });
+
   await step("notificationSwitchSavedWithSetPrefs", async () => {
     await tab("Settings", "/settings");
     await until(() => p.visible('[aria-label="Finished replies"]'), "the notification switches", 30);
