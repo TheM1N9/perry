@@ -1,10 +1,10 @@
 /**
- * Settled chats on the phone (convex/settle.ts, after T3 Code's): swipe a chat to settle it, Undo in a bar instead of
- * a confirmation, a Settled screen to bring one back, and the days in Settings. A Perry from before settling has
- * none of it, and the app then shows none of it.
+ * Settled chats on the phone (convex/settle.ts, after T3 Code's): swipe a chat to settle it, Undo in a notice instead
+ * of a confirmation, a Settled screen to bring one back, and the days in Settings. A Perry from before settling has
+ * none of it, and the app then shows none of it. The list's swipe and notice are T3's (src/t3/features/home).
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
-import { AccessibilityInfo, Alert, Animated, PanResponder, Platform, Pressable, StyleSheet, View } from "react-native";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AccessibilityInfo, Alert, Pressable, StyleSheet, View } from "react-native";
 import { BackendError, functionName } from "@/client/backend";
 import { useConvex, useMutation } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -36,64 +36,54 @@ export function useLiveMaybe<T>(name: string, args: Record<string, unknown> | nu
 export const retentionName = functionName(api.settle.getRetention);
 export const settledCountName = functionName(api.settle.settledCount);
 
-/** What the Undo bar says: a chat just settled (with Undo), just brought back, or what went wrong. */
-type Undo = { id: string; title: string; settled: boolean; error?: string; note?: string };
+/** What the Undo notice says: a chat just settled (with Undo), just brought back, or what went wrong. */
+export type Undo = { id: string; title: string; settled: boolean; error?: string; note?: string };
 
-/** Settle and unsettle, with the Undo bar's state: the chat just settled, for a few seconds. */
+/** Settle and unsettle, with the Undo notice's state: the chat just settled, for a few seconds. Each says whether it worked. */
 export function useSettleChat(key: string) {
   const settleChat = useMutation(api.settle.settleChat);
   const unsettleChat = useMutation(api.settle.unsettleChat);
   const [undo, setUndo] = useState<Undo | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const show = (next: typeof undo, ms = 6000) => {
+  const show = (next: typeof undo, ms = 5000) => {
     clearTimeout(timer.current);
     setUndo(next);
     if (next) timer.current = setTimeout(() => setUndo(null), ms);
   };
-  const settle = async (chat: { id: string; title: string }) => {
+  // The last settle sent, and whether Perry took it: Undo waits for it, so it never reaches Perry first.
+  const pending = useRef<Promise<boolean>>(Promise.resolve(true));
+  const settle = async (chat: { id: string; title: string }): Promise<boolean> => {
+    // Undo shows as the row leaves, as T3's does; Perry's answer can still turn it into a note or a refusal.
+    show({ id: chat.id, title: chat.title, settled: true });
+    const sent = settleChat({ key, id: chat.id });
+    // Whether this swipe settled it: one already settled elsewhere leaves nothing for Undo to take back.
+    pending.current = sent.then((done) => done.changed !== false, () => false);
     try {
-      const done = await settleChat({ key, id: chat.id });
+      const done = await sent;
       // Already settled elsewhere (another app, an agent): nothing of this swipe's to undo.
-      show(done.changed === false ? { id: chat.id, title: chat.title, settled: true, note: `“${chat.title}” was already settled` } : { id: chat.id, title: chat.title, settled: true });
+      if (done.changed === false) show({ id: chat.id, title: chat.title, settled: true, note: `“${chat.title}” was already settled` });
       AccessibilityInfo.announceForAccessibility(`Settled ${chat.title}`);
+      return true;
     } catch (cause) {
       show({ id: chat.id, title: chat.title, settled: false, error: `Couldn't settle it: ${errorText(cause)}` }, 8000);
+      return false;
     }
   };
-  const unsettle = async (chat: { id: string; title: string }, asUndo = false) => {
+  const unsettle = async (chat: { id: string; title: string }, asUndo = false): Promise<boolean> => {
+    // An Undo of a settle Perry refused, or of a chat that was already settled, has nothing to undo; the notice says so.
+    if (asUndo && !(await pending.current)) return true;
     try {
       await unsettleChat({ key, id: chat.id, ...(asUndo ? { undo: true } : {}) });
       show(asUndo ? null : { id: chat.id, title: chat.title, settled: false }, 3000);
+      return true;
     } catch (cause) {
       show({ id: chat.id, title: chat.title, settled: false, error: `Couldn't unsettle it: ${errorText(cause)}` }, 8000);
+      return false;
     }
   };
   const dismiss = useCallback(() => { clearTimeout(timer.current); setUndo(null); }, []);
   return { settle, unsettle, undo, dismiss };
-}
-
-/** At the foot of the list: "Settled “Trip plan” · Undo", or what went wrong. */
-export function UndoBar({ undo, onUndo, onDismiss }: { undo: Undo | null; onUndo: () => void; onDismiss: () => void }) {
-  const colors = useColors();
-  if (!undo) return null;
-  const { settled } = undo;
-  return (
-    <View accessibilityLiveRegion="polite" testID="undo-bar" style={[styles.bar, { backgroundColor: colors.foreground }]}>
-      <Text numberOfLines={2} style={{ flex: 1, color: colors.background }}>
-        {undo.error ?? undo.note ?? (settled ? `Settled “${undo.title}”` : `“${undo.title}” is back in your chats`)}
-      </Text>
-      {!undo.error && !undo.note && settled ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Undo" onPress={onUndo} hitSlop={8} style={styles.barAction}>
-          <Text style={[font("semibold"), { color: colors.background }]}>Undo</Text>
-        </Pressable>
-      ) : (
-        <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" onPress={onDismiss} hitSlop={8} style={styles.barAction}>
-          <Text style={[font("semibold"), { color: colors.background }]}>OK</Text>
-        </Pressable>
-      )}
-    </View>
-  );
 }
 
 /** In an open chat's header: Settle, or Unsettle once it is; refused with why while Perry is replying. */
@@ -134,66 +124,7 @@ export function SettledLine({ id, title, settledAt, deletesAt, offline }: { id: 
   );
 }
 
-/** The web's element under a row, which takes DOM listeners (react-native-web hands it over as the ref). */
-type Clickable = {
-  addEventListener?: (type: "click", listener: (event: { stopPropagation(): void; preventDefault(): void }) => void, capture: boolean) => void;
-  removeEventListener?: (type: "click", listener: (event: { stopPropagation(): void; preventDefault(): void }) => void, capture: boolean) => void;
-};
-
-/** How far a row moves before letting go settles it. */
-const SWIPE_AT = 96;
-
-/**
- * A row that settles (or unsettles) when swiped to the left past SWIPE_AT, the word showing behind it as it goes;
- * a shorter swipe springs back. VoiceOver and TalkBack get the same as an action on the row.
- */
-export function Swipeable({ label, onSwipe, disabled, children }: { label: string; onSwipe: () => void; disabled?: boolean; children: ReactNode }) {
-  const colors = useColors();
-  const x = useRef(new Animated.Value(0)).current;
-  const latest = useRef({ onSwipe, disabled });
-  latest.current = { onSwipe, disabled };
-  // When a drag last ended: on the web a press is the click that ends any drag, and that click is the swipe's, not a tap.
-  const dragged = useRef(0);
-  const row = useRef<ComponentRef<typeof View>>(null);
-  useEffect(() => {
-    const node = row.current as unknown as Clickable | null;
-    if (Platform.OS !== "web" || !node?.addEventListener) return;
-    const swallow = (event: { stopPropagation(): void; preventDefault(): void }) => {
-      if (Date.now() - dragged.current < 400) { event.stopPropagation(); event.preventDefault(); }
-    };
-    node.addEventListener("click", swallow, true);
-    return () => node.removeEventListener?.("click", swallow, true);
-  }, []);
-  const responder = useRef(PanResponder.create({
-    // Only a sideways drag: a vertical one scrolls the list.
-    onMoveShouldSetPanResponder: (_, gesture) => !latest.current.disabled && Math.abs(gesture.dx) > 12 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5,
-    onPanResponderMove: (_, gesture) => x.setValue(Math.min(0, gesture.dx)),
-    onPanResponderRelease: (_, gesture) => {
-      dragged.current = Date.now();
-      if (gesture.dx <= -SWIPE_AT) {
-        Animated.timing(x, { toValue: -400, duration: 160, useNativeDriver: true }).start(() => { x.setValue(0); latest.current.onSwipe(); });
-      } else {
-        Animated.spring(x, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start();
-      }
-    },
-    onPanResponderTerminate: () => { dragged.current = Date.now(); Animated.spring(x, { toValue: 0, useNativeDriver: true, bounciness: 0 }).start(); },
-  })).current;
-  useEffect(() => () => x.stopAnimation(), [x]);
-  return (
-    <View accessibilityActions={disabled ? [] : [{ name: "settle", label }]} onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === "settle") onSwipe(); }}>
-      <View style={[StyleSheet.absoluteFill, styles.behind, { backgroundColor: colors.brandSoft }]} importantForAccessibility="no-hide-descendants">
-        <Text style={[font("semibold"), { color: colors.primary }]}>{label}</Text>
-      </View>
-      <Animated.View ref={row} {...responder.panHandlers} testID="swipe-row" style={{ transform: [{ translateX: x }], backgroundColor: colors.background }}>
-        {children}
-      </Animated.View>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  bar: { position: "absolute", left: space[4], right: space[4], bottom: space[4], minHeight: TARGET, flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: space[4], paddingVertical: space[2], borderRadius: radius.lg },
   barAction: { minHeight: TARGET, minWidth: TARGET, alignItems: "center", justifyContent: "center" },
-  behind: { alignItems: "flex-end", justifyContent: "center", paddingHorizontal: space[4] },
   line: { flexDirection: "row", alignItems: "center", gap: space[2], marginTop: space[2], paddingLeft: space[3], borderRadius: radius.md },
 });
