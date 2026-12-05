@@ -704,7 +704,8 @@ async function selfUpdate({ pause, resume, note }: { pause: () => Promise<unknow
 /** `quiet`: for the desktop app's setup, whose owner never opens a terminal. */
 function link({ quiet = false } = {}): boolean {
   mkdirSync(BIN_DIR, { recursive: true });
-  const script = perryFile("scripts", "perry", REPO);
+  // By the link to the release in use, for a release run on the desktop app's Electron.
+  const script = steady(perryFile("scripts", "perry", REPO));
   // Bun is told the checkout to run in; Node, prebuilt, needs nothing more, and Electron's own Node is asked for.
   const runs = PREBUILT ? `"${process.execPath}"` : `"${process.execPath}" --cwd "${REPO}"`;
   const asNode = process.versions.electron ? { sh: "ELECTRON_RUN_AS_NODE=1; export ELECTRON_RUN_AS_NODE\n", cmd: "set ELECTRON_RUN_AS_NODE=1\r\n" } : { sh: "", cmd: "" };

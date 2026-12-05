@@ -3,16 +3,17 @@
 The desktop app is the Electron app in `pet/`, packaged. It connects to a
 Perry you already run (see [INSTALL.md](../INSTALL.md)), on this computer or,
 paired by code, on another; or, on a computer with nothing on it, its first
-screen sets Perry up here: **Set up Perry on this computer** downloads Node.js,
-Bun and pnpm (pinned versions, checked against their checksums) into
-`~/.perry/runtime`, Perry's source at the commit the app was built from into
-`~/.perry/app`, installs and builds him, and starts him in the background, with
-progress, plain words when a step fails, and Try again. No terminal, no git and
-no administrator. The one exception is Linux without a C++ compiler, which one
-of Perry's packages needs as it installs: the app shows the command to copy
-(it needs your password) and an "I've done it" button. The dashboard's first
-page then installs an engine (Settings → Engines, **Install**) and signs in to
-it.
+screen sets Perry up here. The app carries Perry prebuilt, built for its system
+from the same commit: **Set up Perry on this computer** copies him into
+`~/.perry/runtime/versions/<version>` (where the `perry` command's releases go,
+so the app and the command share one Perry), saves his settings in
+`~/.perry/settings.env`, and starts him in the background on the app's own
+Electron (on Linux, on the Node.js he carries), with progress, plain words when
+a step fails, and Try again. Nothing is downloaded or built: no terminal, no
+git and no administrator. On a Mac, move the app to Applications first, since
+Perry starts from where the app is. The dashboard's first page then installs an
+engine (Settings → Engines, **Install**) and signs in to it. When the app opens
+and Perry isn't running, it starts him.
 
 It does not update itself; to update, install a newer build over the old one.
 `perry pet`, which runs the same app from source, works as before.
@@ -26,8 +27,9 @@ repository's own workflow runs, or built yourself.
 In GitHub, open **Actions → Desktop installers**, pick a run, and download the
 artifact for your system (kept for 14 days; you need to be signed in). It is a
 zip with the installer in it. **Run workflow** on that page builds a fresh one.
-To share an installer, take one from a run on `main`: it sets Perry up from that
-commit's source, and a pull request's run sets him up from that pull request.
+To share an installer, take one from a run on `main`, or from the nightly
+pre-release: it carries Perry from that commit, and a pull request's run carries
+him from that pull request.
 
 | System | File |
 |---|---|

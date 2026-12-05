@@ -2,9 +2,11 @@
 # installer, and a Linux AppImage and deb, built by pet/installer from pet/ and kept as workflow artifacts.
 # Unsigned, so it needs no secrets.
 #
-# An installer downloads Perry's source at the commit it was built from (pet/desktop/setup.js), so that commit must
-# stay on GitHub: installers to share come from main (a push there, or a manual run on it), and a pull request's are
-# built from its own head commit, which GitHub keeps under refs/pull/<n>/head, never from the temporary merge commit.
+# Each app carries Perry prebuilt for its system and processor (prebuilt.yml, called here first; on Linux the perry
+# command's release, with its own Node), which "Set up Perry on this computer" installs with nothing to download or
+# build, and which the smoke test starts as the app would. So every installer waits for every system's build: one that
+# fails holds them all back. A pull request's installers are built from its own head commit, never from the temporary
+# merge commit.
 #
 # Each build of main is also published as the "nightly" pre-release, so its installers have public links that need
 # no GitHub login and stay the same from build to build: releases/download/nightly/<file>. The perry command's release
@@ -15,10 +17,12 @@ name: Desktop installers
 
 on:
   pull_request:
-    paths:
-      - 'pet/**'
-      - 'app/icon.svg'
-      - '.github/workflows/desktop.yml'
+    paths-ignore:
+      - 'docs/**'
+      - 'site/**'
+      - 'mobile/**'
+      - 'film/**'
+      - '**/*.md'
   push:
     branches: [main]
     paths-ignore:
@@ -38,17 +42,23 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Perry prebuilt and the perry command's release archives, which the installers carry and the nightly publishes.
+  prebuilt:
+    uses: ./.github/workflows/prebuilt.yml
+
   build:
     name: installers (${{ matrix.name }})
+    needs: prebuilt
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS, os: macos-latest }
-          - { name: Windows, os: windows-latest }
-          - { name: Linux, os: ubuntu-latest }
+          # What each carries: Perry prebuilt for each Mac processor; for Windows; on Linux the perry command's release.
+          - { name: macOS, os: macos-latest, perry: perry-prebuilt-darwin-* }
+          - { name: Windows, os: windows-latest, perry: perry-prebuilt-win32-x64 }
+          - { name: Linux, os: ubuntu-latest, perry: perry-cli-linux-x64 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       # electron-builder skips all Mac signing on a pull request, the ad hoc one too, and an Apple Silicon Mac
       # calls an app without it damaged. There is no certificate here for a pull request to reach.
@@ -66,6 +76,25 @@ jobs:
             pet/pnpm-lock.yaml
             pet/installer/pnpm-lock.yaml
       - run: pnpm install --dir pet/installer --frozen-lockfile
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: ${{ runner.temp }}/downloads
+          pattern: ${{ matrix.perry }}
+          merge-multiple: true
+      # Each archive into PERRY_PREBUILT/<platform>-<arch>/perry, as build.mjs looks for it. The shell's own tar reads
+      # the temporary folder as cygpath names it on Windows.
+      - name: Unpack Perry prebuilt
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp=$(cygpath -u "$RUNNER_TEMP" 2>/dev/null || printf '%s' "$RUNNER_TEMP")
+          for archive in "$temp"/downloads/perry-*.tar.gz; do
+            target=$(basename "$archive" .tar.gz); target=${target#perry-prebuilt-}; target=${target#perry-}
+            mkdir -p "$temp/prebuilt/$target"
+            tar -xzf "$archive" -C "$temp/prebuilt/$target"
+            echo "$target: $(cat "$temp/prebuilt/$target/perry/perry-artifact.json" | tr -d '\n ')"
+          done
+          echo "PERRY_PREBUILT=$RUNNER_TEMP/prebuilt" >> "$GITHUB_ENV"
       - run: pnpm --dir pet/installer run dist
       # Each packaged app's own program loads its native libraries (the Intel one under Rosetta on an Apple Silicon runner).
       # uiohook-napi needs a display to load on Linux, which the runner gets from Xvfb.
@@ -82,11 +111,6 @@ jobs:
           if-no-files-found: error
           # Installers are compressed already.
           compression-level: 0
-
-  # Perry prebuilt and the perry command's release archives, for main's nightly (a pull request runs prebuilt.yml itself).
-  prebuilt:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    uses: ./.github/workflows/prebuilt.yml
 
   nightly:
     name: nightly pre-release

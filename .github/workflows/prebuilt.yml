@@ -6,19 +6,12 @@
 # home, as the owner's computer would install it, and smoke-tested there on its own Node. Neither Bun nor pnpm is on
 # PATH for either. The packed builds, the release archives and the smoke results are kept as workflow artifacts.
 #
-# Main's builds run from the desktop installers' workflow (desktop.yml), which publishes the release archives with the
-# installers in the nightly pre-release. A pull request's build comes from its head commit, never from GitHub's
-# temporary merge commit.
+# It runs from the desktop installers' workflow (desktop.yml), for pull requests and main alike: each installer carries
+# its system's build, and main's publish the release archives with the installers in the nightly pre-release. A pull
+# request's build comes from its head commit, never from GitHub's temporary merge commit.
 name: Perry prebuilt
 
 on:
-  pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - 'site/**'
-      - 'mobile/**'
-      - 'film/**'
-      - '**/*.md'
   workflow_call:
   workflow_dispatch:
 
