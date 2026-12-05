@@ -116,6 +116,8 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
   const kept = useRef<string[]>([]);
   const keptTimer = useRef<number>(0);
   const polling = useRef<number>(0);
+  /** Hide was pressed on the download's row: it stays away until the download ends or the owner asks again. */
+  const hidden = useRef(false);
   const words = useRef(onWords);
   words.current = onWords;
 
@@ -152,6 +154,12 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
   };
 
   /** Send one piece to be written down. After a failure, the pieces after it wait with it, in order. */
+  /** A failure ends dictation, including one still opening: what is said next would only wait behind it. */
+  const halt = () => {
+    if (opening.current) { opening.current.cancelled = true; opening.current = null; }
+    if (session.current) close(session.current, true);
+  };
+
   const send = async (pcm: string) => {
     if (kept.current.length) { keep(pcm); return; }
     try {
@@ -160,7 +168,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       if ("missing" in result) {
         keep(pcm);
         setModel((was) => ({ state: "missing", size: was?.size ?? "" }));
-        if (session.current) close(session.current, true);
+        halt();
         return;
       }
       if (result.text) words.current(result.text);
@@ -168,7 +176,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       if (!mounted.current) return;
       keep(pcm);
       setError(`Couldn't write down what you said: ${errorText(cause)}`);
-      if (session.current) close(session.current, true);
+      halt();
     }
   };
 
@@ -257,7 +265,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       try {
         const next = await checkModel({ key });
         if (!mounted.current) return;
-        setModel(next);
+        if (next.state !== "downloading" || !hidden.current) setModel(next);
         if (next.state === "downloading") watchDownload();
         else if (next.state === "ready") {
           toast.success("The speech model is ready. Dictate whenever you like.");
@@ -313,6 +321,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
       // first phrase need not wait.
       const status = await checkModel({ key, warm: true });
       if (request.cancelled || !mounted.current) return;
+      hidden.current = false;
       setModel(status);
       if (status.state === "downloading") watchDownload();
       if (status.state !== "ready") return;
@@ -360,6 +369,7 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     try {
       const next = await fetchModel({ key });
       if (!mounted.current) return;
+      hidden.current = false;
       setModel(next);
       if (next.state === "downloading") watchDownload();
     } catch (cause) {
@@ -386,5 +396,5 @@ export function useLiveSpeech(onWords: (text: string) => void, meter?: RefObject
     setError("");
   };
 
-  return { supported, phase, interim: "", writing: writing > 0, error, model, failed, start, stop, download, retry, discard, clearModel: () => setModel(null), clearError: () => setError("") };
+  return { supported, phase, interim: "", writing: writing > 0, error, model, failed, start, stop, download, retry, discard, clearModel: () => { hidden.current = true; setModel(null); }, clearError: () => setError("") };
 }

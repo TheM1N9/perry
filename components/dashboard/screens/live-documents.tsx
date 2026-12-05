@@ -500,6 +500,16 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
       <Button size="sm" variant="ghost" onClick={() => setPreview(null)}>Cancel</Button>
       <Button size="sm" onClick={() => void restore(preview)}>Restore</Button>
     </>}>Version from {versionTime(preview.at)}</DockRow>;
+  } else if (proposal && changed) {
+    row = <DockRow key="changed" actions={<>
+      <Button size="sm" variant="ghost" onClick={reject}>Discard</Button>
+      {proposal.instruction && <Button size="sm" onClick={() => void redo()}>Redo on latest</Button>}
+    </>}>The document changed since this edit.</DockRow>;
+  } else if (proposal) {
+    row = <DockRow key={`edit-${proposal.at}`} actions={<>
+      <Button size="sm" variant="ghost" onClick={reject} data-riff-reject>Reject<Kbd className="ml-1 max-md:hidden">Esc</Kbd></Button>
+      <Button size="sm" onClick={() => void accept()} data-riff-accept>Accept<Kbd className="ml-1 bg-primary-foreground/15 text-primary-foreground max-md:hidden">{mac ? "⌘↵" : "Ctrl ↵"}</Kbd></Button>
+    </>}><span className="line-clamp-2 md:truncate md:block">{proposal.instruction ? `“${proposal.instruction}”` : "Perry's edit"}</span></DockRow>;
   } else if (speech.model && speech.model.state !== "ready") {
     const model = speech.model;
     row = <DockRow key={`model-${model.state}`} tone={model.state === "failed" ? "error" : undefined} actions={model.state === "downloading"
@@ -520,16 +530,6 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
       <Button size="sm" variant="ghost" onClick={speech.discard}>Discard</Button>
       <Button size="sm" variant="outline" onClick={speech.retry} data-riff-speech-retry>Try again</Button>
     </>}>{speech.error || "Some of what you said wasn't written down yet."}</DockRow>;
-  } else if (proposal && changed) {
-    row = <DockRow key="changed" actions={<>
-      <Button size="sm" variant="ghost" onClick={reject}>Discard</Button>
-      {proposal.instruction && <Button size="sm" onClick={() => void redo()}>Redo on latest</Button>}
-    </>}>The document changed since this edit.</DockRow>;
-  } else if (proposal) {
-    row = <DockRow key={`edit-${proposal.at}`} actions={<>
-      <Button size="sm" variant="ghost" onClick={reject} data-riff-reject>Reject<Kbd className="ml-1 max-md:hidden">Esc</Kbd></Button>
-      <Button size="sm" onClick={() => void accept()} data-riff-accept>Accept<Kbd className="ml-1 bg-primary-foreground/15 text-primary-foreground max-md:hidden">{mac ? "⌘↵" : "Ctrl ↵"}</Kbd></Button>
-    </>}><span className="line-clamp-2 md:truncate md:block">{proposal.instruction ? `“${proposal.instruction}”` : "Perry's edit"}</span></DockRow>;
   } else if (typed?.status === "unknown" || typed?.runId && typedRun === null) {
     row = <DockRow key="typed-unknown" tone="error" actions={<>
       <Button size="sm" variant="ghost" onClick={() => void copyText(typed.text).then(() => toast.success("Instruction copied."), cause => toast.error(errorText(cause)))}>Copy</Button>

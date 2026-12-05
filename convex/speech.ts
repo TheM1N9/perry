@@ -7,6 +7,7 @@ import { action, internalAction, internalMutation, internalQuery, type ActionCtx
 import { transcribeWhatsAppVoice } from "../server/whatsapp-voice";
 import { downloadModel, modelState, transcribePiece, type DictationModel, type DictationOptions } from "../server/dictation";
 import { assertDashboardKey } from "./lib/auth";
+import { ArgumentError } from "../server/validate";
 
 /**
  * A voice note from WhatsApp, the web app or an app, transcribed on this computer
@@ -144,10 +145,12 @@ export const dictate = action({
   args: { key: v.string(), audio: v.string() },
   handler: async (ctx, args): Promise<{ text: string } | { missing: true }> => {
     assertDashboardKey(args.key);
-    if (args.audio.length > 1_300_000) throw new Error("That piece of speech is too long. Pause now and then while you talk.");
+    // ArgumentError, so the dashboard shows these words rather than a generic failure.
+    if (args.audio.length > 1_300_000) throw new ArgumentError("That piece of speech is too long. Pause now and then while you talk.");
     const pcm = Buffer.from(args.audio, "base64");
-    if (pcm.length < 3_200 || pcm.length % 2) throw new Error("That piece of speech couldn't be read.");
-    const text = await transcribePiece(pcm, await dictationOptions(ctx));
+    if (pcm.length < 3_200 || pcm.length % 2) throw new ArgumentError("That piece of speech couldn't be read.");
+    const options = await dictationOptions(ctx);
+    const text = await transcribePiece(pcm, options).catch((error: unknown) => { throw new ArgumentError(error instanceof Error ? error.message : String(error)); });
     return text === null ? { missing: true } : { text: text.slice(0, 4_000) };
   },
 });

@@ -60,6 +60,8 @@ const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9.]+/g, "-");
 
 let desktopApp: { quit: () => Promise<unknown> } | null = null;
 let passed = false;
+// Ctrl-C or a kill mid-run still takes the throwaway .env.local away; the finally below covers the rest.
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => { if (!pickerOnly) rmSync(ENV_FILE, { force: true }); process.exit(130); });
 try {
   if (!pickerOnly) writeFileSync(ENV_FILE, `# written by artifacts/riff-polish/run.ts, deleted when it ends\nDASHBOARD_KEY=${KEY}\nPERRY_PORT=${PORT}\n`, { mode: 0o600 });
   app.start("server");
