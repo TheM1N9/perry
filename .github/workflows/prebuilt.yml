@@ -56,6 +56,23 @@ jobs:
       # D:\a\_temp for a remote host. Node is handed RUNNER_TEMP as it is.
       - name: Name the temporary folder for the shell
         run: echo "TEMP_DIR=$(cygpath -u "$RUNNER_TEMP" 2>/dev/null || printf '%s' "$RUNNER_TEMP")" >> "$GITHUB_ENV"
+      # Which Perry this is (pet/desktop/version.js): 1.2.0 from a v1.2.0 tag, 1.2.0-nightly.<run> from main (the run
+      # of desktop.yml, which calls this, so each nightly is newer than the last), and 1.2.0-g<commit> otherwise.
+      - name: Name the version
+        env:
+          REF: ${{ github.ref }}
+          RUN: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          base=$(node -p "require('./package.json').version")
+          case "$REF" in
+            refs/tags/v*)
+              version=${REF#refs/tags/v}
+              node --input-type=module -e "import { channelOf } from './pet/desktop/version.js'; if (channelOf(process.argv[1]) !== 'stable') process.exit(1)" "$version" \
+                || { echo "::error::$REF is not a stable version (v1.2.0)"; exit 1; }
+              echo "PERRY_VERSION=$version" >> "$GITHUB_ENV" ;;
+            refs/heads/main) echo "PERRY_VERSION=$base-nightly.$RUN" >> "$GITHUB_ENV" ;;
+          esac
       - run: bun scripts/build-artifact.ts --out "$RUNNER_TEMP/build/perry"
       - name: Pack
         run: |

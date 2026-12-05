@@ -13,6 +13,12 @@
 # archives (prebuilt.yml, called here) go up with them, from the same commit, so the app and the command in a nightly
 # are the same version, with SHA256SUMS over every file, which install.sh and install.ps1 check. So every push to main
 # that changes Perry, not only the app, builds a nightly.
+#
+# A v1.2.0 tag publishes the stable release the same way, as GitHub's latest release (releases/latest/download/<file>).
+# Each version is named in prebuilt.yml (pet/desktop/version.js): 1.2.0 from the tag, 1.2.0-nightly.<run> from main.
+# Each release carries release.json ({ version, commit, channel }), which `perry update` and the dashboard look at,
+# and the app's own update files (latest.yml, latest-mac.yml, latest-linux.yml, with their .blockmap files), which
+# the installed app looks at (pet/desktop/updater.js).
 name: Desktop installers
 
 on:
@@ -25,6 +31,8 @@ on:
       - '**/*.md'
   push:
     branches: [main]
+    # A stable release; path filters never apply to a tag.
+    tags: ['v*']
     paths-ignore:
       - 'docs/**'
       - 'site/**'
@@ -138,6 +146,14 @@ jobs:
           name: desktop-move-linux
           path: ${{ runner.temp }}/desktop-move
           if-no-files-found: ignore
+      # And a release updated: by perry update, from the dashboard, by a newer app (artifacts/release-update), on Linux.
+      - if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          retention-days: 14
+          name: release-update-linux
+          path: ${{ runner.temp }}/release-update
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 14
@@ -147,20 +163,22 @@ jobs:
             pet/installer/dist/out/*.exe
             pet/installer/dist/out/*.AppImage
             pet/installer/dist/out/*.deb
+            pet/installer/dist/out/latest*.yml
+            pet/installer/dist/out/*.blockmap
           if-no-files-found: error
           # Installers are compressed already.
           compression-level: 0
 
-  nightly:
-    name: nightly pre-release
+  publish:
+    name: ${{ startsWith(github.ref, 'refs/tags/v') && 'stable release' || 'nightly pre-release' }}
     needs: [build, prebuilt]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
     concurrency:
-      group: desktop-nightly
+      group: desktop-publish-${{ startsWith(github.ref, 'refs/tags/v') && github.ref || 'nightly' }}
       cancel-in-progress: false
     steps:
       # Pinned to a commit: this job can write to the repository.
@@ -174,42 +192,59 @@ jobs:
           path: cli
           pattern: perry-cli-*
           merge-multiple: true
-      # Version-free names (Perry-mac-arm64.dmg), so a link to releases/download/nightly/<file> survives a version bump.
-      - name: Name the installers without their version
-        run: |
-          set -euo pipefail
-          for file in out/Perry-*; do mv "$file" "out/$(basename "$file" | sed -E 's/^Perry-[0-9][^-]*-/Perry-/')"; done
-          ls -la out
       # The perry command's archives (perry-<target>.tar.gz, perry-win32-x64.zip), each checked against the checksum it
-      # was packed with, then one SHA256SUMS for every file in the release.
-      - name: Add the perry command and the checksums
+      # was packed with; every one, and every installer and update file, of the one version; then release.json naming
+      # it, and one SHA256SUMS for every file in the release.
+      - name: Add the perry command, release.json and the checksums
+        env:
+          CHANNEL: ${{ startsWith(github.ref, 'refs/tags/v') && 'stable' || 'nightly' }}
         run: |
           set -euo pipefail
           (cd cli && cat ./*.sha256 | sha256sum -c -)
           for target in darwin-arm64 darwin-x64 linux-x64; do test -f "cli/perry-$target.tar.gz"; done
           test -f cli/perry-win32-x64.zip
+          version=$(tar -xzOf cli/perry-linux-x64.tar.gz perry/perry-artifact.json | jq -r .version)
+          for target in darwin-arm64 darwin-x64; do
+            test "$(tar -xzOf "cli/perry-$target.tar.gz" perry/perry-artifact.json | jq -r .version)" = "$version"
+          done
+          test "$(unzip -p cli/perry-win32-x64.zip perry/perry-artifact.json | jq -r .version)" = "$version"
+          for file in out/latest*.yml; do grep -qxF "version: $version" "$file" || { echo "::error::$file is not $version"; exit 1; }; done
+          for file in latest.yml latest-mac.yml latest-linux.yml Perry-mac-arm64.dmg Perry-mac-x64.dmg Perry-win-x64.exe; do test -f "out/$file"; done
           cp cli/perry-*.tar.gz cli/perry-*.zip out/
+          jq -n --arg version "$version" --arg commit "$GITHUB_SHA" --arg channel "$CHANNEL" '{version: $version, commit: $commit, channel: $channel}' > out/release.json
           (cd out && sha256sum -- * > SHA256SUMS)
-          cat out/SHA256SUMS
+          cat out/release.json out/SHA256SUMS
+          echo "PERRY_VERSION=$version" >> "$GITHUB_ENV"
       # Updated in place, never deleted first: if a step fails, the last nightly stays up.
       - name: Update the nightly pre-release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           NOTES: >-
             The Perry desktop app, built from main. Not signed yet. Mac (macOS 13 or later): use the arm64 dmg on
             Apple Silicon and x64 on an Intel Mac; the first time it's blocked, open System Settings › Privacy &
-            Security and choose Open Anyway. Windows: choose More info › Run anyway.
+            Security and choose Open Anyway. Windows: choose More info › Run anyway. The app keeps itself up to date
+            from here.
             The perry command, the same version, for a terminal or a server: on macOS or Linux,
             `curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | sh`; on Windows,
             `irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.ps1 | iex`. Each file's SHA-256 is in
             SHA256SUMS.
         run: |
           set -euo pipefail
-          title="Nightly (${GITHUB_SHA::7})"
+          title="Nightly $PERRY_VERSION (${GITHUB_SHA::7})"
+          # A run of an older commit, run again, never puts its nightly over a newer one.
+          up=$(gh release download nightly --pattern release.json --output - 2>/dev/null | jq -r '.version // empty' || true)
+          if [ -n "$up" ] && [ "$up" != "$PERRY_VERSION" ] && [ "$(printf '%s\n%s\n' "$up" "$PERRY_VERSION" | sort -V | tail -n 1)" = "$up" ]; then
+            echo "The nightly is Perry $up already, newer than $PERRY_VERSION: left as it is."
+            exit 0
+          fi
           if gh release view nightly >/dev/null 2>&1; then
-            # SHA256SUMS last, so it never lists an archive older than the one up already.
-            find out -type f ! -name SHA256SUMS -exec gh release upload nightly --clobber {} +
+            # The update files and release.json after the files they name, and SHA256SUMS last, so none of them ever
+            # names a file older than the one up already.
+            find out -type f ! -name SHA256SUMS ! -name release.json ! -name 'latest*.yml' -exec gh release upload nightly --clobber {} +
+            find out -type f -name 'latest*.yml' -exec gh release upload nightly --clobber {} +
+            gh release upload nightly out/release.json --clobber
             gh release upload nightly out/SHA256SUMS --clobber
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true >/dev/null
             keep=$(cd out && ls)
@@ -220,3 +255,29 @@ jobs:
           else
             gh release create nightly out/* --prerelease --target "$GITHUB_SHA" --title "$title" --notes "$NOTES"
           fi
+      # A new release for each tag, made whole as a draft and then published, so GitHub's latest release (which the
+      # stable channel follows) is never one with files missing. Run again after a failure, it finishes the same
+      # release. GitHub decides which release is the latest (the newest version), so a fix tagged for an older line
+      # never takes its place.
+      - name: Publish the stable release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          NOTES: >-
+            The Perry desktop app. Not signed yet. Mac (macOS 13 or later): use the arm64 dmg on Apple Silicon and x64
+            on an Intel Mac; the first time it's blocked, open System Settings › Privacy & Security and choose Open
+            Anyway. Windows: choose More info › Run anyway. The app keeps itself up to date from the stable releases.
+            The perry command, the same version, for a terminal or a server: on macOS or Linux,
+            `curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | PERRY_CHANNEL=stable sh`; on
+            Windows, `$env:PERRY_CHANNEL='stable'; irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.ps1 | iex`.
+            Each file's SHA-256 is in SHA256SUMS.
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            find out -type f -exec gh release upload "$TAG" --clobber {} +
+          else
+            gh release create "$TAG" out/* --draft --verify-tag --title "Perry $PERRY_VERSION" --notes "$NOTES"
+          fi
+          gh release edit "$TAG" --draft=false
