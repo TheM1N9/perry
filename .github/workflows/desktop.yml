@@ -5,6 +5,9 @@
 # An installer downloads Perry's source at the commit it was built from (pet/desktop/setup.js), so that commit must
 # stay on GitHub: installers to share come from main (a push there, or a manual run on it), and a pull request's are
 # built from its own head commit, which GitHub keeps under refs/pull/<n>/head, never from the temporary merge commit.
+#
+# Each build of main is also published as the "nightly" pre-release, so its installers have public links that need
+# no GitHub login and stay the same from build to build: releases/download/nightly/<file>.
 name: Desktop installers
 
 on:
@@ -73,3 +76,32 @@ jobs:
           if-no-files-found: error
           # Installers are compressed already.
           compression-level: 0
+
+  nightly:
+    name: nightly pre-release
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: desktop-nightly
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          pattern: perry-desktop-*
+          merge-multiple: true
+      - name: Replace the nightly pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ls -la out
+          gh release delete nightly --cleanup-tag --yes || true
+          gh release create nightly out/* --prerelease --target "$GITHUB_SHA" \
+            --title "Nightly (${GITHUB_SHA::7})" \
+            --notes "The Perry desktop app, built from main at ${GITHUB_SHA::7}. Not signed yet: on a Mac, right-click Perry and choose Open the first time (macOS 13 or later). Use the arm64 dmg on Apple Silicon and x64 on an Intel Mac."
