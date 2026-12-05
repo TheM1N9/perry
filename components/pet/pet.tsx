@@ -14,7 +14,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { shownStep, type Pose } from "@/convex/lib/activity";
 import { limitWarning } from "@/convex/lib/usage";
 import type { Board, TodoView } from "@/convex/todos";
-import { errorText, plural, useNow } from "@/lib/format";
+import { errorText, plural, tickText } from "@/lib/format";
 import { KEY_STORAGE, SessionContext, useDashboardKey } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { countdown, dueLabel } from "@/lib/when";
@@ -32,6 +32,7 @@ import { useNeedsYouCount } from "@/components/dashboard/needs-you-count";
 import { QuickAdd, StreakBadge, TodoRows } from "@/components/todos/todos";
 import { PetChat, keepPicture, type PetChatId, type Shot, type TakenShot } from "./chat";
 import { Empty } from "./empty";
+import { useRecentChats } from "./recent-chats";
 import { PetNeedsYou } from "./needs-you";
 import { PetTip } from "./tip";
 import { useVoice, type HotkeyState, type VoiceBridge } from "./voice";
@@ -247,6 +248,27 @@ const CHAT_STORAGE = "perry.pet.chat";
 const ASKS = { command: "run a command", file: "change files", write: "write a file", browser: "do this in its browser", contact: "talk with someone new", message: "message someone", brain: "tidy Brain", tool: "confirm a tool request", permission: "use additional computer access" } as const;
 /** A step that has taken this long shows its time. */
 const STEP_TIMER_MS = 5_000;
+/** With nothing timed coming up, he looks at the time this often (a date changing, a meeting about to start). */
+const IDLE_TICK_MS = 30_000;
+/** While he is at work or listening: a step held a moment after it ends, the meeting's own times. */
+const BUSY_TICK_MS = 5_000;
+
+/**
+ * The time for his page moves on at `at` (the next moment something he shows changes, or a while after the last
+ * value at the latest). The timer is set again only when `at` changes, so renders in between (a reply streaming)
+ * do not put it off; it goes with him.
+ */
+function useWakeAt(at: number, setNow: (now: number) => void) {
+  useEffect(() => {
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(50, at - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [at, setNow]);
+}
+
+/** A time that runs ("2:41"), written into its own text each second from the shared clock (tickText): nothing around it renders again. */
+function Ticking({ format }: { format: (now: number) => string }) {
+  return <span className="nums" ref={tickText(format)} />;
+}
 
 function Pet() {
   const key = useDashboardKey();
@@ -279,7 +301,7 @@ function Pet() {
   const approvals = useQuery(api.approvals.pending, { key });
   const needs = useNeedsYouCount();
   const inbox = useQuery(api.dashboard.getInbox, { key });
-  const chats = useQuery(api.dashboard.listChats, { key });
+  const chats = useRecentChats(key);
   const setDone = useMutation(api.todos.setDone);
   const pushBack = useMutation(api.todos.pushBack);
   const presence = useMutation(api.todos.presence);
@@ -290,7 +312,9 @@ function Pet() {
   const { view: pauseView, setPaused } = usePause("pet");
   const pausedAt = pauseView?.paused?.at;
   const [pauseHidden, setPauseHidden] = useState<number | null>(null);
-  const now = useNow(1000);
+  // Not a re-render of all of him every second, for days: he renders again at the next moment something he shows
+  // changes (useWakeAt, worked out as he renders, below), and running times tick in their own text (Ticking).
+  const [now, setNow] = useState(() => Date.now());
   const meeting = useMeetings(key, now, Boolean(pausedAt));
   const connection = useConnection();
   const [offline, setOffline] = useState(false);
@@ -325,11 +349,15 @@ function Pet() {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("chat");
   const [selectedChatId, setChatIdState] = useState<PetChatId>(null);
-  // A saved selection can belong to a deleted chat or a previous install.
-  // Check the live list before any query (or the panel) receives that id.
-  const chatId = selectedChatId && chats?.some((chat) => chat.id === selectedChatId) ? selectedChatId : null;
+  // A saved selection can belong to a deleted chat or a previous install. getChat answers null for those (an id
+  // of another install too), and only a chat it found goes to the other queries and the panel. Not the chat
+  // list: his chat can be older than its newest page.
+  const petChat = useQuery(api.dashboard.getChat, selectedChatId ? { key, id: selectedChatId } : "skip");
+  // While it is asked, one in the list (just picked from the menu) is trusted, so the panel does not blink; one
+  // older than the list is "choosing" meanwhile, never a new chat (a send then would start one).
+  const chatId = selectedChatId && (petChat || (petChat === undefined && chats?.some((chat) => chat.id === selectedChatId))) ? selectedChatId : null;
+  const choosing = selectedChatId && petChat === undefined && !chatId ? selectedChatId : null;
   const [draft, setDraft] = useState("");
-  const petChat = useQuery(api.dashboard.getChat, chatId ? { key, id: chatId } : "skip");
   const petStream = useQuery(api.turnStreams.getChatStream, chatId ? { key, id: chatId } : "skip");
   // What he is doing, step by step: in his chat, and anywhere else (a job, a message on the phone).
   const activity = useQuery(api.dashboard.getActivity, chatId ? { key, id: chatId } : "skip");
@@ -415,8 +443,8 @@ function Pet() {
   }, [preferences]);
   useEffect(() => { setChatIdState(preferences.getItem(CHAT_STORAGE) as PetChatId); }, [preferences]);
   useEffect(() => {
-    if (selectedChatId && chats && !chatId) setChatId(null);
-  }, [selectedChatId, chats, chatId, setChatId]);
+    if (selectedChatId && petChat === null) setChatId(null);
+  }, [selectedChatId, petChat, setChatId]);
   const askToOpen = useMutation(api.pet.askToOpen);
   const claimOpen = useMutation(api.pet.claimOpen);
   /**
@@ -825,7 +853,7 @@ function Pet() {
   useEffect(() => { setAwaySeen(awayId ? { id: awayId, since: Date.now() } : null); }, [awayId]);
   const awayShowing = Boolean(awaySeen && awaySeen.id === awayId && now - awaySeen.since < AWAY_SHOWS_MS);
   // How long the step has taken, once that is worth saying.
-  const took = (since?: number) => since !== undefined && now - since >= STEP_TIMER_MS ? countdown(now - since) : undefined;
+  const took = (since?: number) => since !== undefined && now - since >= STEP_TIMER_MS ? <Ticking format={(at) => countdown(at - since)} /> : undefined;
   let bubble: ReactNode = null;
   let urgent = false;
   /** What he is saying can wait, so being quiet for an hour holds it back. */
@@ -835,7 +863,8 @@ function Pet() {
   if (meeting.state.phase !== "off" && !meeting.nativeControls) {
     const listening = meeting.state.phase === "listening";
     const warning = meeting.state.droppedMs ? "Some audio could not be transcribed." : meeting.state.system !== "live" ? /permission/i.test(meeting.state.system ?? "") ? meeting.state.system : "Microphone only. I can't hear the other side yet." : meeting.state.mic !== "live" ? "Computer sound only. I can't hear your microphone." : "Hearing you and the call. Only text is saved.";
-    bubble = <Bubble id="meeting" title={listening ? `Listening · ${clockOf(now - (meeting.state.startedAt ?? now))}` : meeting.state.phase === "starting" ? "Opening my ears…" : "Finishing the transcript…"}
+    const startedAt = meeting.state.startedAt ?? now;
+    bubble = <Bubble id="meeting" title={listening ? <>Listening · <Ticking format={(at) => clockOf(at - startedAt)} /></> : meeting.state.phase === "starting" ? "Opening my ears…" : "Finishing the transcript…"}
       detail={meeting.state.progress !== undefined ? `Downloading speech model: ${Math.round(meeting.state.progress * 100)}%` : warning}>
       {listening && <BubbleButton primary onClick={meeting.stop}>Stop</BubbleButton>}
       {meeting.state.phase === "starting" && <BubbleButton onClick={meeting.stop}>Cancel</BubbleButton>}
@@ -878,7 +907,7 @@ function Pet() {
     const todo = late[late.length - 1];
     urgent = true;
     bubble = (
-      <Bubble tone="late" title={todo.title} detail={`${countdown(now - todo.dueAt!)} late${late.length > 1 ? ` · ${late.length - 1} more` : ""}`}>
+      <Bubble tone="late" title={todo.title} detail={<><Ticking format={(at) => countdown(at - todo.dueAt!)} /> late{late.length > 1 ? ` · ${late.length - 1} more` : ""}</>}>
         <BubbleButton primary onClick={() => done(todo)}>Done</BubbleButton>
         <BubbleButton onClick={() => attempt(pushBack({ key, id: todo.id, minutes: 10 }))}>10 min</BubbleButton>
         <BubbleButton onClick={() => attempt(pushBack({ key, id: todo.id, minutes: 60 }))}>1 hour</BubbleButton>
@@ -887,7 +916,7 @@ function Pet() {
   } else if (next && next.dueAt! - now <= HOLD_MIN * 60_000) {
     urgent = true;
     bubble = (
-      <Bubble tone="soon" title={next.title} detail={`in ${countdown(next.dueAt! - now)}`}>
+      <Bubble tone="soon" title={next.title} detail={<>in <Ticking format={(at) => countdown(next.dueAt! - at)} /></>}>
         <BubbleButton primary onClick={() => done(next)}>Done</BubbleButton>
         <BubbleButton onClick={() => attempt(pushBack({ key, id: next.id, minutes: 10 }))}>Later</BubbleButton>
       </Bubble>
@@ -908,9 +937,10 @@ function Pet() {
     ambient = true;
     bubble = <Bubble id="working" title={step?.label ?? "On it…"} detail={writing ? excerpt(petStream!, true) : took(step?.since)} onOpen={() => openChat(chatId)} />;
   } else if (away && awayStep && awayShowing) {
-    const where = [away.chat && `In ${away.chat}`, took(awayStep.since)].filter(Boolean).join(" · ");
+    const time = took(awayStep.since);
+    const where = away.chat || time ? <>{away.chat && `In ${away.chat}`}{away.chat && time && " · "}{time}</> : undefined;
     ambient = true;
-    bubble = <Bubble id="elsewhere" title={awayStep.label} detail={where || undefined} onOpen={() => openChat(away.conversationId)} />;
+    bubble = <Bubble id="elsewhere" title={awayStep.label} detail={where} onOpen={() => openChat(away.conversationId)} />;
   } else if (next) {
     const minutes = (next.dueAt! - now) / 60_000;
     const step = [...HEADS_UP_MIN].reverse().find((mark) => minutes <= mark);
@@ -966,11 +996,27 @@ function Pet() {
   // Off duty, as in the show: with nothing going on he naps, hat off; anything at all and the fedora goes back on.
   const onDuty = Boolean(bubble) || open || urgent || Boolean(petChat?.isRunning) || voice.state !== "idle" || cheer !== cheerSeen.current;
   if (onDuty) {
-    lastBusy.current = now;
+    // The time now, not the page's last (up to IDLE_TICK_MS old): his nap is counted from the end of what kept him up.
+    lastBusy.current = Date.now();
     cheerSeen.current = cheer;
   }
   // Paused, he is off duty whatever else goes on, unless something needs the owner now.
   const asleep = meeting.state.phase !== "off" ? false : pausedAt ? !urgent && !open : !onDuty && now - lastBusy.current >= NAP_AFTER_MS;
+  // The next moment what he shows changes: an approval expiring, a to-do coming up, late or worth a heads-up, a
+  // bubble's time ending, his nap. Steps and the panel's own times are looked at more often while they show.
+  const moments: number[] = [lastBusy.current + NAP_AFTER_MS, quietUntil, updateNews ?? 0, limitNews?.until ?? 0, said?.until ?? 0];
+  for (const item of approvals ?? []) moments.push(item.expiresAt);
+  for (const todo of timed) {
+    const due = todo.dueAt!;
+    moments.push(due, due - HOLD_MIN * 60_000, ...HEADS_UP_MIN.map((mark) => due - mark * 60_000));
+    for (const shownAt of headsUp.current.get(todo.id)?.steps.values() ?? []) if (shownAt) moments.push(shownAt + HEADS_UP_SHOWS_MS);
+  }
+  if (awaySeen) moments.push(awaySeen.since + AWAY_SHOWS_MS);
+  moments.push(...meeting.edges);
+  for (const since of [step?.since, awayStep?.since]) if (since !== undefined) moments.push(since + STEP_TIMER_MS);
+  const wakeAt = Math.min(Number.POSITIVE_INFINITY, ...moments.filter((at) => at > now));
+  const idleMs = open ? 1000 : working || away || meeting.state.phase !== "off" ? BUSY_TICK_MS : IDLE_TICK_MS;
+  useWakeAt(Math.min(wakeAt + 20, now + idleMs), setNow);
   // Under his name: what he is doing, what waits on you, or a new version of him, a click away.
   const status: ReactNode = offline ? "Can't reach Perry. Trying again…" : pausedAt ? (
     <>Paused ·{" "}
@@ -999,12 +1045,12 @@ function Pet() {
           ) : "Here when you need him";
   const panel = (
     <Panel tab={tab} onTab={setTab} needs={needs} onClose={() => setOpen(false)} onOpenApp={() => openPath("/")}
-      status={meeting.state.phase === "listening" ? <Button variant="link" className="h-auto p-0 text-xs" onClick={meeting.stop}>Listening · {clockOf(now - (meeting.state.startedAt ?? now))} · Stop</Button> : status}
+      status={meeting.state.phase === "listening" ? <Button variant="link" className="h-auto p-0 text-xs" onClick={meeting.stop}>Listening · <Ticking format={(at) => clockOf(at - (meeting.state.startedAt ?? at))} /> · Stop</Button> : status}
       mode={meeting.state.phase === "listening" ? "call" : voice.state === "listening" ? "you" : petChat?.isRunning || voice.state === "transcribing" ? "busy" : "idle"}
       menu={window.perryPet ? <PetMenu voice={localVoice} onVoice={changeVoice} quiet={quiet} onQuiet={() => quietFor(quiet ? 0 : Date.now() + QUIET_MS)} /> : undefined}>
       {window.perryPet?.startMeeting && meeting.state.phase === "off" && <div className="flex justify-end px-3 pt-2"><Button variant="ghost" size="sm" onClick={() => void meeting.start()}>Take notes</Button></div>}
       {tab === "chat" ? (
-        <PetChat chatId={chatId} onChatId={setChatId} draft={draft} onDraft={setDraft} open={openPath}
+        <PetChat chatId={chatId} choosing={choosing} onChatId={setChatId} draft={draft} onDraft={setDraft} open={openPath}
           voice={window.perryPet ? voice : undefined} hotkey={hotkey.hotkey} hold={hotkey.hold ?? null} byHotkey={talkSends.current} sendSignal={sendSignal}
           onTalk={() => talk(false)} onTalkSend={() => void heard()} onTalkCancel={() => stopTalking()} onRetry={retryHeard} onSent={sentText} teachKeys={teachKeys}
           notice={firstWords ? "Well done! That's all it takes. Talk to me from anywhere." : undefined}
@@ -1096,7 +1142,7 @@ type Tone = "late" | "soon" | "ask";
 function Bubble({ id, title, detail, note, code, tone, onClose, onOpen, onPointer, children }: {
   /** Keeps it the same bubble while its words change, as a step does. */
   id?: string;
-  title: string; detail?: string;
+  title: ReactNode; detail?: ReactNode;
   /** A quiet last line, like what a reply took. */
   note?: string;
   code?: string; tone?: Tone; onClose?: () => void; onOpen?: () => void;
@@ -1110,7 +1156,7 @@ function Bubble({ id, title, detail, note, code, tone, onClose, onOpen, onPointe
   const rise = below ? -1 : 1;
   return (
     <motion.div
-      key={id ?? `${title}:${tone ?? ""}`}
+      key={id ?? `${typeof title === "string" ? title : ""}:${tone ?? ""}`}
       data-solid
       role="status"
       initial={{ opacity: 0, y: 10 * rise, scale: 0.92 }}

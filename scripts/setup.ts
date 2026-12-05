@@ -14,7 +14,7 @@
  * it lists each one as installed and signed in or not, asks which should be
  * the default, and offers to install and sign in to that one. With exactly
  * one ready it is offered first, and still confirmed. Without a terminal to
- * ask in, `--engine <codex|claude|grok|antigravity>` or PERRY_ENGINE says
+ * ask in, `--engine <kind>` or PERRY_ENGINE says
  * which, and without either it stops rather than guess.
  *
  * `--from-app` is the desktop app setting Perry up (pet/desktop/setup.js), with
@@ -258,8 +258,9 @@ async function chooseEngine(): Promise<{ engine: EngineKind; chosen: boolean; li
     const listed = [...statuses.values()].sort((a, b) => rank(a) - rank(b) || ENGINE_LABELS[a.kind].localeCompare(ENGINE_LABELS[b.kind]));
     const width = Math.max(...listed.map((item) => ENGINE_LABELS[item.kind].length));
     say(`  Perry thinks with a coding agent on this computer, signed in with your own subscription.`);
+    const digits = String(listed.length).length;
     for (const [index, item] of listed.entries()) {
-      say(`    ${bold(String(index + 1))}  ${ENGINE_LABELS[item.kind].padEnd(width)}  ${dim(standing(item))}`);
+      say(`    ${bold(String(index + 1).padStart(digits))}  ${ENGINE_LABELS[item.kind].padEnd(width)}  ${dim(standing(item))}`);
     }
     const readyOnes = listed.filter(ready);
     const offered = readyOnes.length === 1 ? readyOnes[0].kind : undefined;

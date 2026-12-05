@@ -150,7 +150,7 @@ function ownerChat(conversation: Doc<"conversations"> | null) {
 /** The channels the chat list shows. */
 const LISTED = ["web", "telegram", "whatsapp"] as const;
 const APP_NAME = { web: "Untitled chat", telegram: "Telegram", whatsapp: "WhatsApp" } as const;
-const titleOf = (chat: Doc<"conversations">) => chat.title ?? APP_NAME[chat.channel];
+export const titleOf = (chat: Doc<"conversations">) => chat.title ?? APP_NAME[chat.channel];
 
 /**
  * Whether a reply is on its way. A web chat counts what it sent (pendingTurns);
@@ -256,12 +256,14 @@ async function riffChats(ctx: QueryCtx): Promise<Set<Id<"conversations">>> {
  * reading about as many rows as it gives: the pinned few, then a merge of each channel's newest-first index that
  * stops once the page is full. listChats' order, without collecting every chat. `wanted` narrows it (settled or not).
  */
-async function listedPage(ctx: QueryCtx, after: ChatPlace | undefined, limit: number, wanted: (chat: Doc<"conversations">) => boolean = () => true): Promise<Doc<"conversations">[]> {
+async function listedPage(ctx: QueryCtx, after: ChatPlace | undefined, limit: number, wanted: (chat: Doc<"conversations">) => boolean = () => true, newest = false): Promise<Doc<"conversations">[]> {
   const riff = await riffChats(ctx);
   const listed = (chat: Doc<"conversations">) => (LISTED as readonly string[]).includes(chat.channel) && !riff.has(chat._id) && wanted(chat);
-  const later = (chat: Doc<"conversations">) => !after || byPlace(placeOf(chat), after) > 0;
+  // `newest`: by last activity alone, pinned chats among the rest (the first page only).
+  const place = newest ? (chat: Doc<"conversations">): ChatPlace => [0, chat.lastMessageAt, chat._id] : placeOf;
+  const later = (chat: Doc<"conversations">) => !after || byPlace(place(chat), after) > 0;
   const page: Doc<"conversations">[] = [];
-  if (!after || after[0] > 0) {
+  if (!newest && (!after || after[0] > 0)) {
     const pinned = (await ctx.db.query("conversations").withIndex("by_pinned", (q) => q.gt("pinnedAt", 0)).order("desc").collect())
       .filter((chat) => listed(chat) && later(chat)).sort((a, b) => byPlace(placeOf(a), placeOf(b)));
     page.push(...pinned.slice(0, limit));
@@ -271,13 +273,13 @@ async function listedPage(ctx: QueryCtx, after: ChatPlace | undefined, limit: nu
   const from = after && after[0] === 0 ? after[1] : undefined;
   const sources = LISTED.map((channel) => runsOf(ctx.db.query("conversations")
     .withIndex("by_channel_last", (q) => from === undefined ? q.eq("channel", channel) : q.eq("channel", channel).lte("lastMessageAt", from))
-    .order("desc")[Symbol.asyncIterator](), (chat) => chat.pinnedAt === undefined && listed(chat) && later(chat)));
+    .order("desc")[Symbol.asyncIterator](), (chat) => (newest || chat.pinnedAt === undefined) && listed(chat) && later(chat), place));
   try {
     const heads = await Promise.all(sources.map((source) => source.next()));
     while (page.length < limit) {
       let best = -1;
       for (const [index, head] of heads.entries()) {
-        if (!head.done && (best < 0 || byPlace(placeOf(head.value), placeOf(heads[best].value as Doc<"conversations">)) < 0)) best = index;
+        if (!head.done && (best < 0 || byPlace(place(head.value), place(heads[best].value as Doc<"conversations">)) < 0)) best = index;
       }
       if (best < 0) break;
       page.push(heads[best].value as Doc<"conversations">);
@@ -291,13 +293,13 @@ async function listedPage(ctx: QueryCtx, after: ChatPlace | undefined, limit: nu
 }
 
 /** One channel's chats newest first, those with the same lastMessageAt put in list order (the index has them by id descending). */
-async function* runsOf(rows: AsyncIterator<Doc<"conversations">>, keep: (chat: Doc<"conversations">) => boolean): AsyncGenerator<Doc<"conversations">, void, undefined> {
+async function* runsOf(rows: AsyncIterator<Doc<"conversations">>, keep: (chat: Doc<"conversations">) => boolean, place = placeOf): AsyncGenerator<Doc<"conversations">, void, undefined> {
   let run: Doc<"conversations">[] = [];
   try {
     for (;;) {
       const step = await rows.next();
       if (step.done || (run.length && step.value.lastMessageAt !== run[0].lastMessageAt)) {
-        yield* run.sort((a, b) => byPlace(placeOf(a), placeOf(b)));
+        yield* run.sort((a, b) => byPlace(place(a), place(b)));
         run = [];
       }
       if (step.done) return;
@@ -379,22 +381,28 @@ export const listChats = query({
  * between two pages is neither given twice nor pushes another off the next one.
  */
 export const listChatsPage = query({
-  /** `settled`: only the settled chats (true), or only the rest (false); unset, all of them, as apps from before settling read it. */
-  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()), settled: v.optional(v.boolean()) },
+  /**
+   * `settled`: only the settled chats (true), or only the rest (false); unset, all of them, as apps from before settling read it.
+   * `personal`: only the owner's own chats, without a schedule's, counted before the page is cut (the pet's chat menu).
+   * `newest`: the most recently active, pinned or not, rather than pinned first: what to look in for new replies
+   * (the pet, the desktop tray). The first page only.
+   */
+  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()), settled: v.optional(v.boolean()), personal: v.optional(v.boolean()), newest: v.optional(v.boolean()) },
   handler: async (ctx, args): Promise<{ page: Array<ChatSummary & { snippet?: string }>; isDone: boolean; continueCursor: string }> => {
     assertDashboardKey(args.key);
     if (!Number.isInteger(args.numItems) || args.numItems < 1 || args.numItems > 100) throw new ArgumentError("Ask for 1 to 100 chats at a time.");
+    if (args.newest && (args.cursor || args.search)) throw new ArgumentError("The newest chats come as one page, without search.");
     let after: ChatPlace | undefined;
     if (args.cursor) {
       const [pinnedAt, lastMessageAt, id] = args.cursor.split(":");
       after = [Number(pinnedAt), Number(lastMessageAt), id ?? ""];
       if (!id || !Number.isFinite(after[0]) || !Number.isFinite(after[1])) throw new ArgumentError("This list moved on. Load it again from the start.");
     }
-    const wanted = (chat: Doc<"conversations">) => args.settled === undefined || isSettled(chat) === args.settled;
+    const wanted = (chat: Doc<"conversations">) => (args.settled === undefined || isSettled(chat) === args.settled) && (!args.personal || !chat.jobId);
     const search = args.search?.trim().slice(0, 200) ?? "";
     if (!search) {
       // One more than asked says whether another page follows.
-      const found = await listedPage(ctx, after, args.numItems + 1, wanted);
+      const found = await listedPage(ctx, after, args.numItems + 1, wanted, args.newest === true);
       const shown = found.slice(0, args.numItems);
       return { page: await chatSummaries(ctx, shown), isDone: found.length <= args.numItems, continueCursor: shown.length ? placeOf(shown[shown.length - 1]).join(":") : args.cursor ?? "" };
     }
@@ -405,6 +413,17 @@ export const listChatsPage = query({
     const shown = rest.slice(0, args.numItems);
     const page = (await chatSummaries(ctx, shown)).map((chat) => snippets.has(chat.id) ? { ...chat, snippet: snippets.get(chat.id) } : chat);
     return { page, isDone: shown.length === rest.length, continueCursor: shown.length ? placeOf(shown[shown.length - 1]).join(":") : args.cursor ?? "" };
+  },
+});
+
+/** One chat as the list shows it (its status above all), for a window that has it open without reading the list. */
+export const chatSummary = query({
+  args: { key: vKey, id: v.string() },
+  handler: async (ctx, args): Promise<ChatSummary | null> => {
+    assertDashboardKey(args.key);
+    const id = ctx.db.normalizeId("conversations", args.id);
+    const chat = id ? await ctx.db.get(id) : null;
+    return chat ? (await chatSummaries(ctx, [chat]))[0] ?? null : null;
   },
 });
 
@@ -2147,6 +2166,19 @@ export const deleteMonitor = mutation({
   },
 });
 
+/** Set a goal aside from the Board, or bring it back: Undo is the same call with `archived` false. */
+export const archiveGoal = mutation({
+  args: { key: vKey, id: v.id("goals"), archived: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    assertDashboardKey(args.key);
+    const goal = await ctx.db.get(args.id);
+    if (!goal) throw new ArgumentError("That goal is gone. Refresh the Board.");
+    await ctx.db.patch(goal._id, { archivedAt: args.archived ? Date.now() : undefined });
+    return null;
+  },
+});
+
 /** A goal made or changed on the Work page. */
 export const saveGoal = mutation({
   args: {
@@ -2228,7 +2260,8 @@ export const checkMonitorsNow = action({
  */
 const deliveryRevision = (...content: unknown[]) => createHash("sha256").update(JSON.stringify(content)).digest("hex");
 
-export type InboxItem = { revision?: string } & (
+/** `system`: about Perry's own upkeep (its schedules, its own ideas, the server's scheduler), not the owner's work: shown under health, never counted as news for them. */
+export type InboxItem = { revision?: string; system?: true } & (
   | { kind: "delivery"; id: Id<"sent"> | Id<"codexTurns"> | Id<"scheduledFailures"> | Id<"whatsappInbox"> | Id<"whatsappOutbox">; title: string; text: string; at: number; chatId?: Id<"conversations"> }
   | { kind: "question"; id: Id<"tasks">; title: string; text: string; at: number }
   | { kind: "task-failed"; id: Id<"tasks">; title: string; text: string; at: number }
@@ -2252,7 +2285,7 @@ export const getInbox = query({
       if (!turn.deliverySeenAt && turn.deliveryError) items.push({ kind: "delivery", id: turn._id, title: "WhatsApp reply needs attention", text: turn.deliveryError, at: turn.outgoingQueuedAt ?? turn.createdAt, revision: deliveryRevision(turn.deliveryError), chatId: turn.conversationId });
     }
     for (const row of await ctx.db.query("scheduledFailures").withIndex("by_created").order("desc").filter(q => q.eq(q.field("seenAt"), undefined)).take(100)) {
-      if (!row.seenAt) items.push({ kind: "delivery", id: row._id, title: `Scheduled work ${row.state}`, text: `${row.functionName} (${row.scheduleId}). Inspect the existing task and server log before retrying; an uncertain action may already have happened.`, at: row.createdAt, revision: deliveryRevision(row.state, row.functionName, row.scheduleId) });
+      if (!row.seenAt) items.push({ kind: "delivery", id: row._id, title: `Scheduled work ${row.state}`, text: `${row.functionName} (${row.scheduleId}). Inspect the existing task and server log before retrying; an uncertain action may already have happened.`, at: row.createdAt, revision: deliveryRevision(row.state, row.functionName, row.scheduleId), system: true });
     }
     for (const row of await ctx.db.query("whatsappInbox").withIndex("by_state", q => q.eq("state", "failed")).order("desc").filter(q => q.eq(q.field("seenAt"), undefined)).take(100)) {
       if (!row.seenAt) items.push({ kind: "delivery", id: row._id, title: "WhatsApp input could not be accepted", text: row.error ?? "Intake failed after five attempts. Resend this message after checking the connection.", at: row.createdAt, revision: deliveryRevision(row.state, row.error) });
@@ -2264,12 +2297,12 @@ export const getInbox = query({
       if (task.question && (task.decision?.snoozedUntil ?? 0) <= Date.now()) items.push({ kind: "question", id: task._id, title: task.title, text: task.question, at: task.updatedAt });
     }
     for (const task of await ctx.db.query("tasks").withIndex("by_status", (q) => q.eq("status", "failed")).collect()) {
-      if ((task.seenAt ?? 0) < task.updatedAt) items.push({ kind: "task-failed", id: task._id, title: task.title, text: task.error ?? "It stopped without saying why.", at: task.updatedAt });
+      if ((task.seenAt ?? 0) < task.updatedAt) items.push({ kind: "task-failed", id: task._id, title: task.title, text: task.error ?? "It stopped without saying why.", at: task.updatedAt, ...(task.initiative && !task.goalId ? { system: true as const } : {}) });
     }
     for (const job of await ctx.db.query("jobs").collect()) {
       const ranAt = job.lastRunAt ?? 0;
       if (job.lastError && (job.seenAt ?? 0) < ranAt) {
-        items.push({ kind: "job-error", id: job._id, title: job.name, text: job.lastError, at: ranAt, chatId: job.conversationId });
+        items.push({ kind: "job-error", id: job._id, title: job.name, text: job.lastError, at: ranAt, chatId: job.conversationId, ...(job.builtin ? { system: true as const } : {}) });
         continue;
       }
       const chat = job.conversationId ? await ctx.db.get(job.conversationId) : null;

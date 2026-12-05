@@ -30,7 +30,7 @@
 
 import { app, BrowserWindow, Menu, Notification, Tray, ipcMain, nativeImage, nativeTheme, net, powerMonitor, screen, shell } from "electron";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, unwatchFile, watchFile, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,6 +42,7 @@ import { meetingNotice, recordingTrayIcon } from "./meeting-notice.js";
 import { createDesktop } from "./desktop/index.js";
 import { appDuties } from "./duties.js";
 import { checkoutOf, desktopState, reachable } from "./desktop/server.js";
+import { watchPath } from "./desktop/watch.js";
 import { clearHolder, holderOf, recordHolder, recordInstalled } from "./holder.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -287,6 +288,21 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     } catch { if (existsSync(join(HOME, "service", "status.json"))) label = "Perry is unavailable"; }
     if (label !== healthLabel) { healthLabel = label; refreshMenu(); }
   };
+  /**
+   * Perry's health shows only in his own tray (not the desktop app's, nor a paired pet's): looked at only while
+   * that tray is there, rather than every 3 seconds for as long as the app runs.
+   */
+  let healthTimer = null;
+  const watchHealth = () => {
+    const shown = Boolean(tray) && !PAIRED && !quitting;
+    if (shown && !healthTimer) {
+      refreshHealth();
+      healthTimer = setInterval(refreshHealth, 3000);
+    } else if (!shown && healthTimer) {
+      clearInterval(healthTimer);
+      healthTimer = null;
+    }
+  };
   /** Ghost: every click goes through him, even on him. */
   let ghost = Boolean(readState().ghost);
   /** Whether his page last said the pointer is on him (pet:solid): his window takes clicks then. */
@@ -308,6 +324,40 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     win.setIgnoreMouseEvents(true, { forward: false });
     win.setIgnoreMouseEvents(true, { forward: true });
   };
+  /**
+   * His two ticks, which run only while he is on screen (his window's show and hide, and its going, call this):
+   * other windows asking to be on top do not push him under for long; and on Windows, where the hook that brings
+   * him the pointer may silently go (applyMouse), a gap in the quarter-second tick (this process too busy, a
+   * sleep) puts it back. Elsewhere there is no such hook, so no quarter-second tick at all.
+   */
+  let topTimer = null;
+  let pointerTimer = null;
+  const watchPet = () => {
+    const onScreen = !quitting && Boolean(liveWindow()?.isVisible());
+    if (onScreen && !topTimer) {
+      topTimer = setInterval(() => {
+        const window = liveWindow();
+        if (!window?.isVisible()) return;
+        window.setAlwaysOnTop(true, "floating");
+        window.moveTop();
+      }, 15_000);
+      if (process.platform === "win32") {
+        let tick = Date.now();
+        pointerTimer = setInterval(() => {
+          const now = Date.now();
+          if (now - tick > 500) applyMouse();
+          tick = now;
+        }, 250);
+      }
+    } else if (!onScreen && topTimer) {
+      clearInterval(topTimer);
+      clearInterval(pointerTimer);
+      topTimer = null;
+      pointerTimer = null;
+    }
+  };
+  /** pet.json, watched for his theme. */
+  let themeWatch = null;
   let saveTimer = null;
   /** Where he stands (see keepOnScreen), and his window for it (frame). */
   let spot = null;
@@ -462,6 +512,9 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       },
     });
     win = self;
+    // His timers run only while he is on screen.
+    self.on("show", watchPet);
+    self.on("hide", watchPet);
     self.setAlwaysOnTop(true, "floating");
     // skipTransformProcessType: otherwise macOS turns him back into a regular app for this, and his Dock icon comes back.
     self.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false, skipTransformProcessType: true });
@@ -491,6 +544,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       win = null;
       solid = false;
       clearDrag();
+      watchPet();
       if (!quitting) loadLater(1000);
     });
     // His page loaded again in this window (it reloaded itself): it goes into a new one, as above.
@@ -508,6 +562,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       }
     });
     if (old && !old.isDestroyed()) old.destroy();
+    watchPet();
   }
 
   let loads = 0;
@@ -573,6 +628,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     win = null;
     solid = false;
     gone?.destroy();
+    watchPet();
   };
   /** Off, from the desktop app: his windows go, rather than staying loaded out of sight. */
   const sendHome = () => {
@@ -694,6 +750,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     const changed = now.base !== BASE || now.key !== KEY;
     if (changed) meetings?.quit();
     ({ base: BASE, key: KEY, paired: PAIRED, serverId: SERVER_ID } = now);
+    // Paired or unpaired just now: the tray's health check runs only for a computer that is not paired.
+    watchHealth();
     return changed;
   };
 
@@ -780,7 +838,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     if (args.includes("--desktop")) {
       // His own tray goes once the desktop app is up; one that could not start leaves him it.
       return void desktop.enable({ hidden: args.includes("--hidden") }).then(
-        () => { tray?.destroy(); tray = null; desktopUp(); },
+        () => { tray?.destroy(); tray = null; watchHealth(); desktopUp(); },
         (error) => { stopDuties(); reportPetError("Could not start the desktop app", error); refreshMenu(); },
       );
     }
@@ -807,7 +865,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       nativeTheme.themeSource = theme === "light" || theme === "dark" ? theme : "system";
     };
     applyTheme();
-    watchFile(STATE, { interval: 1000 }, applyTheme);
+    themeWatch = watchPath(STATE, applyTheme);
 
     // Started as the desktop app, or taking over from one: he is on if he was last left on there.
     const resumed = takeover > 0 && desktopFile.read().resume === true;
@@ -823,25 +881,11 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
 
     spot = startingPlace();
     framed = frame(spot);
-    // Other windows asking to be on top do not push him under for long.
-    const topTimer = setInterval(() => {
-      if (!win || win.isDestroyed() || !win.isVisible()) return;
-      win.setAlwaysOnTop(true, "floating");
-      win.moveTop();
-    }, 15_000);
     // A screen unplugged may take him with it; one changed (its size, its scale, the taskbar) may leave less room around him.
     const restand = () => { standAt(keepOnScreen(spot.x, spot.y)); applyMouse(); };
     screen.on("display-added", applyMouse);
     screen.on("display-removed", restand);
     screen.on("display-metrics-changed", restand);
-    // Where the hook that brings him the pointer may have gone (applyMouse), it is put back: after this process
-    // was too busy to answer it (a gap in these ticks: the voice model loading, a sleep), and on waking or unlocking.
-    let tick = Date.now();
-    const pointerTimer = setInterval(() => {
-      const now = Date.now();
-      if (now - tick > 500) applyMouse();
-      tick = now;
-    }, 250);
     powerMonitor.on("resume", applyMouse);
     powerMonitor.on("unlock-screen", applyMouse);
     // His page asks where he is in his window, and hears each time that changes (pet:place).
@@ -1040,18 +1084,17 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       refreshMenu();
     }
 
-    refreshHealth();
-    const healthTimer = setInterval(refreshHealth, 3000);
+    watchHealth();
     app.once("before-quit", () => {
       quitting = true;
       ++loads;
       loadRequest?.abort();
       clearTimeout(loadTimer);
       clearTimeout(saveTimer);
-      clearInterval(topTimer);
-      clearInterval(pointerTimer);
-      clearInterval(healthTimer);
-      unwatchFile(STATE, applyTheme);
+      watchPet();
+      watchHealth();
+      themeWatch?.close();
+      themeWatch = null;
       try { clearHolder(HOME); } catch { /* Quitting anyway; a stale record names a process that is gone, which holderOf ignores. */ }
       ipcMain.off("pet:render-error", renderError);
       screen.off("display-added", applyMouse);

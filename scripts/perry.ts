@@ -947,6 +947,15 @@ function killPort(port: number) {
   }
 }
 
+/**
+ * `[perry-step] <phase>` on a line of its own, for the desktop app's setup (pet/desktop/setup.js) to show which part
+ * of `perry setup --from-app` is running, and which one failed: settings, build, service, ready, then finish once Perry
+ * is up and only tidying remains. Nothing otherwise.
+ */
+function step(phase: "settings" | "build" | "service" | "ready" | "finish") {
+  if (process.argv.includes("--from-app")) say(`[perry-step] ${phase}`);
+}
+
 async function start({ pet = true } = {}): Promise<boolean> {
   const { install, serviceState, serviceContext, servicePlan, runSteps } = await import("./service");
   if (!readEnvFile().DASHBOARD_KEY) {
@@ -954,6 +963,7 @@ async function start({ pet = true } = {}): Promise<boolean> {
     return false;
   }
   if (!existsSync(BUILD_ID) && !(await build())) return false;
+  step("service");
   const ctx = serviceContext();
   const state = serviceState(ctx);
   // Replace the old PowerShell launcher when an existing Windows install is next started/updated.
@@ -961,6 +971,7 @@ async function start({ pet = true } = {}): Promise<boolean> {
   const ok = state.installed && state.running && !legacy ? true
     : ctx.platform === "win32" || !state.installed ? install() : runSteps(servicePlan(ctx).start, false);
   if (!ok) return false;
+  step("ready");
   const waiting = await spinner("Starting Perry…");
   const up = await waitFor(runnerReady, 90);
   if (!up) {
@@ -1009,13 +1020,16 @@ async function pairTelegram() {
 async function setup(args: string[]) {
   // The desktop app setting Perry up (pet/desktop/setup.js): it is the pet, and it opens the dashboard itself.
   const fromApp = args.includes("--from-app");
+  step("settings");
   const configured = exec(bunScript("setup.ts", ["--from-perry", ...args]));
   if (configured.code !== 0) process.exit(configured.code);
 
+  step("build");
   if (!(await build({ showProgress: true }))) process.exit(1);
   const { endServiceProcess } = await import("./service");
   if (process.platform === "win32") endServiceProcess();
   if (!(await start({ pet: !fromApp }))) process.exit(1);
+  step("finish");
   await pairTelegram();
 
   // An install that kept its data on Convex brings it over with an older Perry first (INSTALL.md).

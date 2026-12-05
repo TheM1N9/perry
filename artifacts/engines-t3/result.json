@@ -1,0 +1,828 @@
+{
+  "ranAt": "2026-12-05T08:01:12.300Z",
+  "engines": [
+    "fx",
+    "kiro",
+    "muse",
+    "pi",
+    "copilot",
+    "droid",
+    "kimi",
+    "devin",
+    "gemini",
+    "cursor"
+  ],
+  "served": [
+    "/acp/registry.json",
+    "/files/_earendil-works_pi-coding-agent.tgz",
+    "/files/_github_copilot.tgz",
+    "/files/_google_gemini-cli.tgz",
+    "/files/_moonshot-ai_kimi-code.tgz",
+    "/files/cursor.tar.gz",
+    "/files/devin.tar.gz",
+    "/files/droid.tgz",
+    "/files/fx-setup.sh",
+    "/files/kiro.tar.gz",
+    "/files/muse-build",
+    "/files/pi-acp.tgz",
+    "/registry/@earendil-works/pi-coding-agent",
+    "/registry/@earendil-works/pi-coding-agent/latest",
+    "/registry/@github/copilot",
+    "/registry/@github/copilot/latest",
+    "/registry/@google/gemini-cli",
+    "/registry/@google/gemini-cli/latest",
+    "/registry/@moonshot-ai/kimi-code",
+    "/registry/@moonshot-ai/kimi-code/latest",
+    "/registry/droid",
+    "/registry/droid/latest",
+    "/registry/pi-acp"
+  ],
+  "checks": {
+    "fx: offered to install, not installed": true,
+    "fx: installed from Settings into Perry's folder": true,
+    "fx: signed in from Settings": true,
+    "fx: its models and thinking levels for the picker": true,
+    "fx: a turn on the model picked, streamed": true,
+    "fx: Perry's tools reach it": true,
+    "fx: a command waits for approval, approved": true,
+    "fx: a reply stopped": true,
+    "fx: a message sent mid-reply reaches it": true,
+    "kiro: offered to install, not installed": true,
+    "kiro: installed from Settings into Perry's folder": true,
+    "kiro: signed in from Settings": true,
+    "kiro: its models and thinking levels for the picker": true,
+    "kiro: a turn on the model picked, streamed": true,
+    "kiro: Perry's tools reach it": true,
+    "kiro: a command waits for approval, approved": true,
+    "kiro: a reply stopped": true,
+    "kiro: a message sent mid-reply reaches it": true,
+    "muse: offered to install, not installed": true,
+    "muse: installed from Settings into Perry's folder": true,
+    "muse: signed in from Settings": true,
+    "muse: its models and thinking levels for the picker": true,
+    "muse: a turn on the model picked, streamed": true,
+    "muse: Perry's tools reach it": true,
+    "muse: a command waits for approval, approved": true,
+    "muse: a reply stopped": true,
+    "muse: a message sent mid-reply reaches it": true,
+    "pi: offered to install, not installed": true,
+    "pi: installed from Settings into Perry's folder": true,
+    "pi: signed in from Settings": true,
+    "pi: its models and thinking levels for the picker": true,
+    "pi: a turn on the model picked, streamed": true,
+    "pi: Perry's tools reach it": true,
+    "pi: a command waits for approval, approved": true,
+    "pi: a reply stopped": true,
+    "pi: a message sent mid-reply reaches it": true,
+    "copilot: offered to install, not installed": true,
+    "copilot: installed from Settings into Perry's folder": true,
+    "copilot: signed in from Settings": true,
+    "copilot: its models and thinking levels for the picker": true,
+    "copilot: a turn on the model picked, streamed": true,
+    "copilot: Perry's tools reach it": true,
+    "copilot: a command waits for approval, approved": true,
+    "copilot: a reply stopped": true,
+    "copilot: a message sent mid-reply reaches it": true,
+    "droid: offered to install, not installed": true,
+    "droid: installed from Settings into Perry's folder": true,
+    "droid: signed in from Settings": true,
+    "droid: its models and thinking levels for the picker": true,
+    "droid: a turn on the model picked, streamed": true,
+    "droid: Perry's tools reach it": true,
+    "droid: a command waits for approval, approved": true,
+    "droid: a reply stopped": true,
+    "droid: a message sent mid-reply reaches it": true,
+    "kimi: offered to install, not installed": true,
+    "kimi: installed from Settings into Perry's folder": true,
+    "kimi: signed in from Settings": true,
+    "kimi: its models and thinking levels for the picker": true,
+    "kimi: a turn on the model picked, streamed": true,
+    "kimi: Perry's tools reach it": true,
+    "kimi: a command waits for approval, approved": true,
+    "kimi: a reply stopped": true,
+    "kimi: a message sent mid-reply reaches it": true,
+    "devin: offered to install, not installed": true,
+    "devin: installed from Settings into Perry's folder": true,
+    "devin: signed in from Settings": true,
+    "devin: its models and thinking levels for the picker": true,
+    "devin: a turn on the model picked, streamed": true,
+    "devin: Perry's tools reach it": true,
+    "devin: a command waits for approval, approved": true,
+    "devin: a reply stopped": true,
+    "devin: a message sent mid-reply reaches it": true,
+    "gemini: offered to install, not installed": true,
+    "gemini: installed from Settings into Perry's folder": true,
+    "gemini: signed in from Settings": true,
+    "gemini: its models and thinking levels for the picker": true,
+    "gemini: a turn on the model picked, streamed": true,
+    "gemini: Perry's tools reach it": true,
+    "gemini: a command waits for approval, approved": true,
+    "gemini: a reply stopped": true,
+    "gemini: a message sent mid-reply reaches it": true,
+    "cursor: offered to install, not installed": true,
+    "cursor: installed from Settings into Perry's folder": true,
+    "cursor: signed in from Settings": true,
+    "cursor: its models and thinking levels for the picker": true,
+    "cursor: a turn on the model picked, streamed": true,
+    "cursor: Perry's tools reach it": true,
+    "cursor: a command waits for approval, approved": true,
+    "cursor: a reply stopped": true,
+    "cursor: a message sent mid-reply reaches it": true,
+    "restart: the runner comes back with every engine still installed and signed in": true,
+    "fx: the chat carries on after the restart": true,
+    "kiro: the chat carries on after the restart": true,
+    "muse: the chat carries on after the restart": true,
+    "pi: the chat carries on after the restart": true,
+    "copilot: the chat carries on after the restart": true,
+    "droid: the chat carries on after the restart": true,
+    "kimi: the chat carries on after the restart": true,
+    "devin: the chat carries on after the restart": true,
+    "gemini: the chat carries on after the restart": true,
+    "cursor: the chat carries on after the restart": true,
+    "one of them as Perry's default engine": true,
+    "Settings → Engines lists them, data-driven": true,
+    "fx: signed out from Settings": true
+  },
+  "notes": {
+    "fx: offered to install, not installed": {
+      "message": "Install fx with the Install button, then sign in here."
+    },
+    "fx: installed from Settings into Perry's folder": {
+      "version": "0.0.18-fake",
+      "at": "~/.perry/engines/fx/bin/fx"
+    },
+    "fx: signed in from Settings": {
+      "shown": {
+        "type": "deviceCode",
+        "verificationUrl": "https://vercel.com/device?fake=fx",
+        "userCode": "FXFX-1234"
+      },
+      "methods": [
+        "vercel",
+        "codex",
+        "grok"
+      ],
+      "account": {
+        "type": "fx",
+        "label": "fx (vercel)"
+      }
+    },
+    "fx: its models and thinking levels for the picker": {
+      "models": [
+        {
+          "id": "fx-fake-default",
+          "name": "fx-fake-default",
+          "isDefault": true,
+          "efforts": [
+            "auto",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "defaultEffort": "medium"
+        },
+        {
+          "id": "fx-fake-deep",
+          "name": "fx-fake-deep",
+          "isDefault": false,
+          "efforts": [
+            "auto",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "defaultEffort": "medium"
+        }
+      ]
+    },
+    "fx: a turn on the model picked, streamed": {
+      "streamedSnapshots": 10,
+      "model": "fx-fake-deep",
+      "mode": "ask"
+    },
+    "fx: Perry's tools reach it": {
+      "over": "http",
+      "reply": "Called remember: ok over HTTP."
+    },
+    "fx: a command waits for approval, approved": {
+      "answered": "allow-once",
+      "asked": "execute"
+    },
+    "fx: a reply stopped": {
+      "reply": "step 1. step 2. step 3. step 4."
+    },
+    "fx: a message sent mid-reply reaches it": {
+      "how": "joined the running reply"
+    },
+    "kiro: offered to install, not installed": {
+      "message": "Install Kiro with the Install button, then sign in here."
+    },
+    "kiro: installed from Settings into Perry's folder": {
+      "version": "3.8.2-fake",
+      "at": "~/.perry/engines/kiro/bin/kiro-cli"
+    },
+    "kiro: signed in from Settings": {
+      "shown": {
+        "type": "deviceCode",
+        "verificationUrl": "https://view.awsapps.com/start/#/device?fake=kiro",
+        "userCode": "KIRO-1234"
+      },
+      "methods": [
+        "builder-id",
+        "google",
+        "github"
+      ],
+      "account": {
+        "type": "kiro",
+        "label": "Kiro (BuilderId)",
+        "email": "owner@example.com"
+      }
+    },
+    "kiro: its models and thinking levels for the picker": {
+      "models": [
+        {
+          "id": "kiro-fake-auto",
+          "name": "Kiro auto",
+          "isDefault": true
+        },
+        {
+          "id": "kiro-fake-sonnet",
+          "name": "Kiro sonnet",
+          "isDefault": false
+        }
+      ]
+    },
+    "kiro: a turn on the model picked, streamed": {
+      "streamedSnapshots": 10,
+      "model": "kiro-fake-sonnet"
+    },
+    "kiro: Perry's tools reach it": {
+      "over": "stdio",
+      "reply": "Called remember: ok over stdio."
+    },
+    "kiro: a command waits for approval, approved": {
+      "answered": "allow-once",
+      "asked": "execute"
+    },
+    "kiro: a reply stopped": {
+      "reply": "step 1. step 2. step 3. step 4."
+    },
+    "kiro: a message sent mid-reply reaches it": {
+      "how": "joined the running reply"
+    },
+    "muse: offered to install, not installed": {
+      "message": "Install Muse Code with the Install button, then sign in here."
+    },
+    "muse: installed from Settings into Perry's folder": {
+      "version": "1.4.25",
+      "at": "~/.perry/engines/muse/bin/muse"
+    },
+    "muse: signed in from Settings": {
+      "shown": {
+        "type": "browser",
+        "url": "https://muse.meta.com/cli-login?fake=1"
+      },
+      "account": {
+        "type": "muse",
+        "label": "Muse Code"
+      }
+    },
+    "muse: its models and thinking levels for the picker": {
+      "models": [
+        {
+          "id": "muse-fake-1",
+          "name": "muse-fake-1",
+          "isDefault": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "defaultEffort": "medium"
+        },
+        {
+          "id": "muse-fake-2",
+          "name": "muse-fake-2",
+          "isDefault": false
+        }
+      ]
+    },
+    "muse: a turn on the model picked, streamed": {
+      "streamedSnapshots": 10,
+      "model": "muse-fake-2"
+    },
+    "muse: Perry's tools reach it": {
+      "over": "http",
+      "reply": "Called remember: ok over HTTP."
+    },
+    "muse: a command waits for approval, approved": {
+      "answered": "allow-once",
+      "asked": "execute"
+    },
+    "muse: a reply stopped": {
+      "reply": "step 1. step 2. step 3. step 4."
+    },
+    "muse: a message sent mid-reply reaches it": {
+      "how": "answered next"
+    },
+    "pi: offered to install, not installed": {
+      "message": "Install Pi with the Install button, then sign in here."
+    },
+    "pi: installed from Settings into Perry's folder": {
+      "version": "1.8.0-fake",
+      "at": "~/.perry/engines/pi/node_modules/.bin/pi"
+    },
+    "pi: signed in from Settings": {
+      "shown": {
+        "type": "browser",
+        "url": "https://auth.openai.com/oauth/authorize?fake=pi"
+      },
+      "methods": [
+        "openai-codex",
+        "github-copilot",
+        "google-gemini-cli"
+      ],
+      "account": {
+        "type": "pi",
+        "label": "Pi (openai-codex)"
+      }
+    },
+    "pi: its models and thinking levels for the picker": {
+      "models": [
+        {
+          "id": "pi-fake-codex",
+          "name": "pi-fake-codex",
+          "isDefault": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "defaultEffort": "medium"
+        },
+        {
+          "id": "pi-fake-copilot",
+          "name": "pi-fake-copilot",
+          "isDefault": false
+        }
+      ]
+    },
+    "pi: a turn on the model picked, streamed": {
+      "streamedSnapshots": 10,
+      "model": "pi-fake-copilot",
+      "mode": "medium"
+    },
+    "pi: Perry's tools reach it": {
+      "over": "stdio",
+      "reply": "Called remember: ok over stdio."
+    },
+    "pi: a command waits for approval, approved": {
+      "answered": "yes",
+      "asked": "pi-confirm"
+    },
+    "pi: a reply stopped": {
+      "reply": "step 1. step 2. step 3. step 4."
+    },
+    "pi: a message sent mid-reply reaches it": {
+      "how": "answered next"
+    },
+    "copilot: offered to install, not installed": {
+      "message": "Install GitHub Copilot with the Install button, then sign in here."
+    },
+    "copilot: installed from Settings into Perry's folder": {
+      "version": "1.0.9-fake",
+      "at": "~/.perry/engines/copilot/node_modules/.bin/copilot"
+    },
+    "copilot: signed in from Settings": {
+      "shown": {
+        "type": "deviceCode",
+        "verificationUrl": "https://github.com/login/device",
+        "userCode": "COPI-1234"
+      },
+      "account": {
+        "type": "copilot",
+        "label": "GitHub Copilot"
+      }
+    },
+    "copilot: its models and thinking levels for the picker": {
+      "models": [
+        {
+          "id": "copilot-fake-gpt",
+          "name": "copilot-fake-gpt",
+          "isDefault": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "defaultEffort": "medium"
+        },
+        {
+          "id": "copilot-fake-claude",
+          "name": "copilot-fake-claude",
+          "isDefault": false
+        }
+      ]
+    },
+    "copilot: a turn on the model picked, streamed": {
+      "streamedSnapshots": 10,
+      "model": "copilot-fake-claude"
+    },
+    "copilot: Perry's tools reach it": {
+      "over": "http",
+      "reply": "Called remember: ok over HTTP."
+    },
+    "copilot: a command waits for approval, approved": {
+      "answered": "allow-once",
+      "asked": "execute"
+    },
+    "copilot: a reply stopped": {
+      "reply": "step 1. step 2. step 3. step 4."
+    },
+    "copilot: a message sent mid-reply reaches it": {
+      "how": "answered next"
+    },
+    "droid: offered to install, not installed": {
+      "message": "Install Factory Droid with the Install button, then sign in here."
+    },
+    "droid: installed from Settings into Perry's folder": {
+      "version": "0.31.0-fake",
+      "at": "~/.perry/engines/droid/node_modules/.bin/droid"
+    },
+    "droid: signed in from Settings": {
+      "shown": {
+        "type": "deviceCode",
+        "verificationUrl": "https://app.factory.ai/cli/pair?fake=1",
+        "userCode": "DROI-1234"
+      },
+      "account": {
+        "type": "droid",
+        "label": "Factory Droid"
+      }
+    },
+    "droid: its models and thinking levels for the picker": {
+      "models": [
+        {
+          "id": "droid-fake-1",
+          "name": "droid-fake-1",
+          "isDefault": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "defaultEffort": "medium"
+        },
+        {
+          "id": "droid-fake-2",
+          "name": "droid-fake-2",
+          "isDefault": false
+        }
+      ]
+    },
+    "droid: a turn on the model picked, streamed": {
+      "streamedSnapshots": 11,
+      "model": "droid-fake-2"
+    },
+    "droid: Perry's tools reach it": {
+      "over": "http",
+      "reply": "Called remember: ok over HTTP."
+    },
+    "droid: a command waits for approval, approved": {
+      "answered": "allow-once",
+      "asked": "execute"
+    },
+    "droid: a reply stopped": {
+      "reply": "step 1. step 2. step 3. step 4. step 5."
+    },
+    "droid: a message sent mid-reply reaches it": {
+      "how": "answered next"
+    },
+    "kimi: offered to install, not installed": {
+      "message": "Install Kimi Code with the Install button, then sign in here."
+    },
+    "kimi: installed from Settings into Perry's folder": {
+      "version": "1.4.0-fake",
+      "at": "~/.perry/engines/kimi/node_modules/.bin/kimi"
+    },
+    "kimi: signed in from Settings": {
+      "shown": {
+        "type": "deviceCode",
+        "verificationUrl": "https://www.kimi.com/device?fake=1",
+        "userCode": "KIMI-1234"
+      },
+      "account": {
+        "type": "kimi",
+        "label": "Kimi Code"
+      }
+    },
+    "kimi: its models and thinking levels for the picker": {
+      "models": [
+        {
+          "id": "kimi-fake-k3",
+          "name": "kimi-fake-k3",
+          "isDefault": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "defaultEffort": "medium"
+        },
+        {
+          "id": "kimi-fake-k3-turbo",
+          "name": "kimi-fake-k3-turbo",
+          "isDefault": false
+        }
+      ]
+    },
+    "kimi: a turn on the model picked, streamed": {
+      "streamedSnapshots": 10,
+      "model": "kimi-fake-k3-turbo"
+    },
+    "kimi: Perry's tools reach it": {
+      "over": "http",
+      "reply": "Called remember: ok over HTTP."
+    },
+    "kimi: a command waits for approval, approved": {
+      "answered": "allow-once",
+      "asked": "execute"
+    },
+    "kimi: a reply stopped": {
+      "reply": "step 1. step 2. step 3. step 4."
+    },
+    "kimi: a message sent mid-reply reaches it": {
+      "how": "answered next"
+    },
+    "devin: offered to install, not installed": {
+      "message": "Install Devin with the Install button, then sign in here."
+    },
+    "devin: installed from Settings into Perry's folder": {
+      "version": "3000.16.16-fake",
+      "at": "~/.perry/engines/devin/bin/devin"
+    },
+    "devin: signed in from Settings": {
+      "shown": {
+        "type": "browser",
+        "url": "https://app.devin.ai/cli-auth?fake=1"
+      },
+      "account": {
+        "type": "devin",
+        "label": "Devin",
+        "email": "owner@example.com"
+      }
+    },
+    "devin: its models and thinking levels for the picker": {
+      "models": [
+        {
+          "id": "devin-fake-1",
+          "name": "Devin 1",
+          "isDefault": true
+        },
+        {
+          "id": "devin-fake-2",
+          "name": "Devin 2",
+          "isDefault": false
+        }
+      ]
+    },
+    "devin: a turn on the model picked, streamed": {
+      "streamedSnapshots": 11,
+      "model": "devin-fake-2",
+      "mode": "accept-edits"
+    },
+    "devin: Perry's tools reach it": {
+      "over": "http",
+      "reply": "Called remember: ok over HTTP."
+    },
+    "devin: a command waits for approval, approved": {
+      "answered": "allow-once",
+      "asked": "execute"
+    },
+    "devin: a reply stopped": {
+      "reply": "step 1. step 2. step 3. step 4."
+    },
+    "devin: a message sent mid-reply reaches it": {
+      "how": "answered next"
+    },
+    "gemini: offered to install, not installed": {
+      "message": "Install Gemini CLI with the Install button, then sign in here."
+    },
+    "gemini: installed from Settings into Perry's folder": {
+      "version": "0.20.0-fake",
+      "at": "~/.perry/engines/gemini/node_modules/.bin/gemini"
+    },
+    "gemini: signed in from Settings": {
+      "shown": {
+        "type": "credentials",
+        "message": "Perry is checking your Gemini API key. This page updates by itself."
+      },
+      "methods": [
+        "gemini-api-key",
+        "oauth-personal"
+      ],
+      "account": {
+        "type": "gemini",
+        "label": "Gemini API key"
+      }
+    },
+    "gemini: its models and thinking levels for the picker": {
+      "models": [
+        {
+          "id": "gemini-cli-fake-pro",
+          "name": "gemini-cli-fake-pro",
+          "isDefault": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "defaultEffort": "medium"
+        },
+        {
+          "id": "gemini-cli-fake-flash",
+          "name": "gemini-cli-fake-flash",
+          "isDefault": false
+        }
+      ]
+    },
+    "gemini: a turn on the model picked, streamed": {
+      "streamedSnapshots": 12,
+      "model": "gemini-cli-fake-flash",
+      "mode": "default"
+    },
+    "gemini: Perry's tools reach it": {
+      "over": "http",
+      "reply": "Called remember: ok over HTTP."
+    },
+    "gemini: a command waits for approval, approved": {
+      "answered": "allow-once",
+      "asked": "execute"
+    },
+    "gemini: a reply stopped": {
+      "reply": "step 1. step 2. step 3. step 4."
+    },
+    "gemini: a message sent mid-reply reaches it": {
+      "how": "answered next"
+    },
+    "cursor: offered to install, not installed": {
+      "message": "Install Cursor with the Install button, then sign in here."
+    },
+    "cursor: installed from Settings into Perry's folder": {
+      "version": "2026.09.18",
+      "at": "~/.perry/engines/cursor/bin/cursor-agent"
+    },
+    "cursor: signed in from Settings": {
+      "shown": {
+        "type": "browser",
+        "url": "https://cursor.com/loginDeepControl?fake=1"
+      },
+      "account": {
+        "type": "cursor",
+        "label": "Cursor",
+        "email": "owner@example.com",
+        "plan": "pro"
+      }
+    },
+    "cursor: its models and thinking levels for the picker": {
+      "models": [
+        {
+          "id": "cursor-fake-auto",
+          "name": "Cursor 1",
+          "isDefault": true
+        },
+        {
+          "id": "cursor-fake-sonnet",
+          "name": "Cursor 2",
+          "isDefault": false
+        }
+      ]
+    },
+    "cursor: a turn on the model picked, streamed": {
+      "streamedSnapshots": 12,
+      "model": "cursor-fake-sonnet",
+      "mode": "agent"
+    },
+    "cursor: Perry's tools reach it": {
+      "over": "stdio",
+      "reply": "Called remember: ok over stdio."
+    },
+    "cursor: a command waits for approval, approved": {
+      "answered": "allow-once",
+      "asked": "execute"
+    },
+    "cursor: a reply stopped": {
+      "reply": "step 1. step 2. step 3. step 4."
+    },
+    "cursor: a message sent mid-reply reaches it": {
+      "how": "answered next"
+    },
+    "restart: the runner comes back with every engine still installed and signed in": true,
+    "fx: the chat carries on after the restart": {
+      "how": "session/resume",
+      "reply": "You said before: hello from the fx run | TOOL remember {\"text\":\"The fx engine reaches Perry's tools.\",\"kind\":\"daily\"} | "
+    },
+    "kiro: the chat carries on after the restart": {
+      "how": "history given",
+      "reply": "You said before: nothing."
+    },
+    "muse: the chat carries on after the restart": {
+      "how": "session/resume",
+      "reply": "You said before: hello from the muse run | TOOL remember {\"text\":\"The muse engine reaches Perry's tools.\",\"kind\":\"daily\""
+    },
+    "pi: the chat carries on after the restart": {
+      "how": "session/load",
+      "reply": "You said before: hello from the pi run | TOOL remember {\"text\":\"The pi engine reaches Perry's tools.\",\"kind\":\"daily\"} | "
+    },
+    "copilot: the chat carries on after the restart": {
+      "how": "session/load",
+      "reply": "You said before: hello from the copilot run | TOOL remember {\"text\":\"The copilot engine reaches Perry's tools.\",\"kind\":\""
+    },
+    "droid: the chat carries on after the restart": {
+      "how": "session/resume",
+      "reply": "You said before: hello from the droid run | TOOL remember {\"text\":\"The droid engine reaches Perry's tools.\",\"kind\":\"dail"
+    },
+    "kimi: the chat carries on after the restart": {
+      "how": "session/resume",
+      "reply": "You said before: hello from the kimi run | TOOL remember {\"text\":\"The kimi engine reaches Perry's tools.\",\"kind\":\"daily\""
+    },
+    "devin: the chat carries on after the restart": {
+      "how": "session/load",
+      "reply": "You said before: hello from the devin run | TOOL remember {\"text\":\"The devin engine reaches Perry's tools.\",\"kind\":\"dail"
+    },
+    "gemini: the chat carries on after the restart": {
+      "how": "session/load",
+      "reply": "You said before: hello from the gemini run | TOOL remember {\"text\":\"The gemini engine reaches Perry's tools.\",\"kind\":\"da"
+    },
+    "cursor: the chat carries on after the restart": {
+      "how": "session/load",
+      "reply": "You said before: hello from the cursor run | TOOL remember {\"text\":\"The cursor engine reaches Perry's tools.\",\"kind\":\"da"
+    },
+    "one of them as Perry's default engine": {
+      "engine": "fx"
+    },
+    "Settings → Engines lists them, data-driven": {
+      "missing": [],
+      "terminal": []
+    },
+    "fx: signed out from Settings": true,
+    "runnerLog": [
+      "\u001b[2m    approve or decline it in the dashboard or on Telegram\u001b[0m",
+      "\u001b[2m  approved in the dashboard or on Telegram.\u001b[0m",
+      "\u001b[2m  saved turn 12p8y9tc90xqdecqqdbdg4djxy\u001b[0m",
+      "\u001b[33m  stopping the Gemini CLI turn, as asked\u001b[0m",
+      "\u001b[2m  saved turn 20ags3n7h5xh26bv0whaey1rgx\u001b[0m",
+      "\u001b[2m  saved turn 7772a04jq7tdpaga00mk09casb\u001b[0m",
+      "\u001b[2m  saved turn j4jd75w2fqyxgksvhnv9f18j6y\u001b[0m",
+      "\u001b[2m  installing Cursor: \"/home/owner/.bun/bin/bun\" \"/home/owner/.t3/worktrees/perry/t3-4ac92f57-35cd8792e131fde3/runner/engine-download.ts\" cursor cursor\u001b[0m",
+      "\u001b[32m  installed Cursor 2026.09.18\u001b[0m",
+      "\u001b[2m  saved turn emq2tczhp8zzwv2jcsh74wb7j3\u001b[0m",
+      "\u001b[2m  saved turn f56m0gmy0j43t3ztcd15a40drv\u001b[0m",
+      "\u001b[1m  Assistant wants to run:\u001b[0m",
+      "    \u001b[36mecho approved-cursor\u001b[0m",
+      "\u001b[2m    in /tmp/perry-engines-t3-imh7x3/workspace\u001b[0m",
+      "\u001b[2m    The owner asked for it\u001b[0m",
+      "\u001b[2m    approve or decline it in the dashboard or on Telegram\u001b[0m",
+      "\u001b[2m  approved in the dashboard or on Telegram.\u001b[0m",
+      "\u001b[2m  saved turn 95t090qajnx28tnd23c5192sca\u001b[0m",
+      "\u001b[33m  stopping the Cursor turn, as asked\u001b[0m",
+      "\u001b[2m  saved turn teg2f51p1t2a7brmmcv9dytdta\u001b[0m",
+      "\u001b[2m  saved turn b4e4amh15p78my23qsd2k7r0cs\u001b[0m",
+      "\u001b[2m  saved turn v9vy42e88apkvqy106absv45m4\u001b[0m",
+      "\u001b[2m",
+      "  runner stopped. Assistant has no hands here now.",
+      "\u001b[0m",
+      "\u001b[1mAssistant runner\u001b[0m",
+      "\u001b[2m  machine    THIS-PC (linux)\u001b[0m",
+      "\u001b[2m  directory  /tmp/perry-engines-t3-imh7x3/workspace\u001b[0m",
+      "\u001b[2m  access     set per chat: Ask, Auto or Full access, from the chat or Settings\u001b[0m",
+      "\u001b[2m  connection outbound only, nothing is listening here\u001b[0m",
+      "\u001b[2m",
+      "  `pnpm run service stop` takes Assistant's hands away.",
+      "\u001b[0m",
+      "\u001b[32m  connected.",
+      "\u001b[0m",
+      "\u001b[2m  saved turn s5s01dkjad1fqgcyny8aedtxa6\u001b[0m",
+      "\u001b[33m  Kiro could not resume this chat's session (Kiro cannot resume a session.); starting a new one.\u001b[0m",
+      "\u001b[2m  saved turn yqad4wkxd9zzhr2d67ynq6034s\u001b[0m",
+      "\u001b[2m  saved turn zyyrb7hp5037e6p92nhprs68cd\u001b[0m",
+      "\u001b[2m  saved turn se0geq9ehptewemxmxw97ec4wp\u001b[0m",
+      "\u001b[2m  saved turn 2pzcqvfv7nmn0man1hcnez7ee7\u001b[0m",
+      "\u001b[2m  saved turn 4f6eyaa32ytydyra620r4jspc2\u001b[0m",
+      "\u001b[2m  saved turn 02serdj58k5cer7wdcf9shph56\u001b[0m",
+      "\u001b[2m  saved turn 5f3jkwvz5y95360nrjczww8stm\u001b[0m",
+      "\u001b[2m  saved turn jz0869zbdcxpwtppnj7x03yvds\u001b[0m",
+      "\u001b[2m  saved turn j0yg8wdw7n13vwj0e53mg9e7rk\u001b[0m",
+      "\u001b[2m  saved turn qms5p33w2w21em4ftxhnyzjhh3\u001b[0m",
+      "\u001b[2m",
+      "  runner stopped. Assistant has no hands here now.",
+      "\u001b[0m"
+    ],
+    "tempHomeRemoved": true
+  },
+  "passed": true
+}

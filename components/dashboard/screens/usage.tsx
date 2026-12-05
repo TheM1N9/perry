@@ -49,7 +49,7 @@ export function Usage() {
     <>
       <Section title="Your plans" tip={`All your use of each plan counts, not only Perry's. Perry warns in the chat and on the pet from ${WARN_PERCENT}%.`} actions={refreshButton || undefined}>
         {overview === undefined && <ListSkeleton rows={2} />}
-        {overview && overview.computers === 0 && <EmptyState title="No computer connected">Open the Perry app’s menu on your computer (its icon in the menu bar or tray): choose Start Perry if it says Perry isn’t running, or Restart Perry if it says he is.</EmptyState>}
+        {overview && overview.computers === 0 && <EmptyState title="No computer connected">In the Perry app’s menu, choose Start Perry, or Restart Perry if it says he’s running.</EmptyState>}
         {overview && overview.computers > 0 && (
           <List label="Plans">
             {overview.engines.map((engine) => <PlanRow key={engine.kind} engine={engine} now={now} />)}
@@ -102,7 +102,7 @@ function PlanRow({ engine, now }: { engine: EngineOverview; now: number }) {
           {engine.label} refused a reply for your plan&apos;s limit at {new Date(hit.at).toDateString() === new Date(now).toDateString() ? timeOf(hit.at) : fullDate(hit.at)}: “{hit.message.slice(0, 300)}”
         </p>
       )}
-      <p className="mt-2 text-sm text-pretty text-muted-foreground">{engine.note}</p>
+      <p className="mt-2 text-xs text-pretty text-muted-foreground">{engine.note}</p>
       {engine.share.week.turns > 0 && (
         <p className="mt-1 text-sm text-muted-foreground">
           Perry this week: {engine.tokens === "none" ? plural(engine.share.week.turns, "reply", "replies") : `${tokens(engine.share.week.tokens)} over ${plural(engine.share.week.turns, "reply", "replies")}`}.

@@ -102,7 +102,11 @@ export const vCodexModel = v.object({
   defaultEffort: v.optional(v.string()),
 });
 /** The engine a chat, turn or job runs on (lib/engines.ts). */
-export const vEngine = v.union(v.literal("codex"), v.literal("claude"), v.literal("grok"), v.literal("cursor"), v.literal("antigravity"), v.literal("opencode"));
+export const vEngine = v.union(
+  v.literal("codex"), v.literal("claude"), v.literal("grok"), v.literal("cursor"), v.literal("antigravity"), v.literal("opencode"),
+  v.literal("fx"), v.literal("kiro"), v.literal("muse"), v.literal("pi"), v.literal("copilot"), v.literal("droid"), v.literal("kimi"),
+  v.literal("devin"), v.literal("gemini"),
+);
 /** What the owner does to finish signing an engine in (lib/engines.ts, LoginInteraction). */
 export const vLoginInteraction = v.union(
   v.object({ type: v.literal("browser"), url: v.string() }),
@@ -131,6 +135,8 @@ export const vEngineStatus = v.object({
   update: v.optional(v.string()),
   /** It can be locked down for a chat with someone else (runner/engine.ts, guestLockdown). Unset from a runner from before it said. */
   guestLockdown: v.optional(v.boolean()),
+  /** The ways in, for an engine with more than one (fx's providers, Gemini's key or Google): Settings shows a button each. */
+  methods: v.optional(v.array(v.object({ id: v.string(), label: v.string() }))),
 });
 /** An engine's plan limits, as it reports them (lib/usage.ts, PlanLimits). */
 export const vPlanLimits = v.object({
@@ -701,6 +707,8 @@ export default defineSchema({
     milestones: v.array(v.object({ title: v.string(), done: v.boolean() })),
     createdAt: v.number(),
     updatedAt: v.number(),
+    /** Set aside by the owner from the Board: off it, kept as it was, and brought back with the same switch. */
+    archivedAt: v.optional(v.number()),
   }).index("by_status", ["status"]),
 
   /**

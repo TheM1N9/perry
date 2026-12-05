@@ -15,7 +15,7 @@
 # updates what is there.
 #
 # PERRY_DIR, PERRY_REPO and PERRY_BRANCH change where it goes and what it
-# fetches. PERRY_ENGINE (codex, claude, grok or antigravity) chooses the
+# fetches. PERRY_ENGINE (codex, claude, cursor or another engine INSTALL.md lists) chooses the
 # default engine without asking, for an install with no one to answer:
 #
 #   powershell -c "Set-Item Env:PERRY_ENGINE claude; irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.ps1 | iex"

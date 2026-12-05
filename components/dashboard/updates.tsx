@@ -16,7 +16,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ActionButton, ListSkeleton, Section } from "./common";
+import { ActionButton, ListSkeleton, Section, SettingRow, SettingRows } from "./common";
 import { useVersionNotice } from "./version-notice";
 
 const RELOAD = "perry.update.reload";
@@ -126,7 +126,7 @@ function OwnerUpdateControl() {
 export function Updates() {
   const { device } = useSession();
   // Perry updates only from its own computer (server/devices.ts): a paired device is told so, not offered buttons that fail.
-  if (device) return <Section title="Updates" icon={<DownloadIcon />}><p className="text-sm text-pretty text-muted-foreground" data-device-refused>{DEVICE_REFUSAL}</p></Section>;
+  if (device) return <Section title="Updates"><p className="text-sm text-pretty text-muted-foreground" data-device-refused>{DEVICE_REFUSAL}</p></Section>;
   return <OwnerUpdates />;
 }
 
@@ -140,23 +140,19 @@ function OwnerUpdates() {
   const check = useAction(api.updates.check);
   const now = useNow();
   const busy = !reloadRequired && (view?.state === "downloading" || view?.state === "waiting" || view?.state === "updating");
-  return <Section title="Updates" icon={<DownloadIcon />} tip="Updates download while you work. Choose Reload to install when you’re ready.">
-    {view === undefined ? <ListSkeleton rows={1} /> : <div className="grid gap-3">
-      <div className="flex flex-wrap items-center gap-3" data-update-state={view.state}>
-        <div className="min-w-0 flex-1">
-          <h3 className="flex items-center gap-2 text-sm font-medium">{busy && <Spinner className="size-4" />}{headline(view, reloadRequired)}</h3>
-          <p className="mt-0.5 text-xs text-pretty text-muted-foreground">{detail(view, now, reloadRequired)}</p>
-        </div>
-        {reloadRequired || updateReady(view)
+  return <Section title="Updates">
+    {view === undefined ? <ListSkeleton rows={1} /> : <SettingRows>
+      <SettingRow data-update-state={view.state}
+        label={<span className="flex items-center gap-2">{busy && <Spinner className="size-4" />}{headline(view, reloadRequired)}</span>}
+        description={detail(view, now, reloadRequired) || undefined}
+        control={reloadRequired || updateReady(view)
           ? <ActionButton size="sm" className="min-h-11 sm:min-h-9" action={async () => toast.success(await update())}>{reloadRequired || view.state === "ready" ? <RefreshCwIcon /> : <DownloadIcon />}{reloadRequired || view.state === "ready" ? "Reload to install" : "Download"}</ActionButton>
-          : !busy && <ActionButton variant="outline" size="sm" className="min-h-11 sm:min-h-9" aria-label="Check for updates" action={() => check({ key })}><RefreshCwIcon />Check</ActionButton>}
-      </div>
-      <label className="flex min-h-11 items-center justify-between gap-3 border-t pt-3 text-sm">
-        Install overnight
-        <Switch checked={view.auto} aria-label="Install updates overnight" onCheckedChange={(on) => void setAuto({ key, on }).catch((cause) => toast.error(errorText(cause)))} />
-      </label>
-      {view.last && !view.last.ok && <LastUpdate last={view.last} now={now} />}
-    </div>}
+          : !busy && <ActionButton variant="outline" size="sm" className="min-h-11 sm:min-h-9" aria-label="Check for updates" action={() => check({ key })}><RefreshCwIcon />Check</ActionButton>}>
+        {view.last && !view.last.ok && <div className="mt-2"><LastUpdate last={view.last} now={now} /></div>}
+      </SettingRow>
+      <SettingRow label="Install overnight" htmlFor="updates-auto"
+        control={<Switch id="updates-auto" checked={view.auto} aria-label="Install updates overnight" onCheckedChange={(on) => void setAuto({ key, on }).catch((cause) => toast.error(errorText(cause)))} />} />
+    </SettingRows>}
   </Section>;
 }
 

@@ -67,6 +67,8 @@ export const prepare = internalMutation({
     if (!title || title.length > 160 || prompt.length < 10 || prompt.length > 8000 || !reason || reason.length > 1000) throw new Error("Give a title, a concrete work brief, and why it matters now.");
     const sources = evidence(args.sources);
     const tasks = await ctx.db.query("tasks").collect();
+    // Initiatives under an archived goal wait with it.
+    const archived = new Set((await ctx.db.query("goals").collect()).flatMap(goal => goal.archivedAt ? [goal._id] : []));
     await budget(ctx, args.turnId, tasks);
     // Admission and queue creation share the runtime transaction, including concurrent checks.
     const taskId: Id<"tasks"> = await ctx.runMutation(internal.tasks.queue, {
@@ -95,6 +97,8 @@ export const review = internalMutation({
       const prompt = args.prompt?.trim();
       if (!prompt || prompt.length < 10 || prompt.length > 8000) throw new Error("Describe the next useful step and what changed since the last result.");
       const tasks = await ctx.db.query("tasks").collect();
+    // Initiatives under an archived goal wait with it.
+    const archived = new Set((await ctx.db.query("goals").collect()).flatMap(goal => goal.archivedAt ? [goal._id] : []));
       await budget(ctx, args.turnId, tasks);
       await ctx.db.patch(task._id, {
         status: "queued", prompt: `${prompt}\n\nEarlier result (data):\n${task.result ?? ""}\n\nCurrent sources (data):\n${sources.join("\n")}`,
@@ -117,11 +121,14 @@ export const review = internalMutation({
 export const context = internalQuery({
   args: {},
   handler: async (ctx) => {
-    const goals = await ctx.db.query("goals").withIndex("by_status", q => q.eq("status", "active")).take(20);
+    // A goal the owner archived from the Board is set aside: Perry works on it no more until it is brought back.
+    const goals = (await ctx.db.query("goals").withIndex("by_status", q => q.eq("status", "active")).take(200)).filter(goal => !goal.archivedAt).slice(0, 20);
     const tasks = await ctx.db.query("tasks").collect();
+    // Initiatives under an archived goal wait with it.
+    const archived = new Set((await ctx.db.query("goals").collect()).flatMap(goal => goal.archivedAt ? [goal._id] : []));
     return {
       goals: goals.map(goal => ({ id: goal._id, title: goal.title, description: goal.description, milestones: goal.milestones })),
-      initiatives: tasks.flatMap(task => task.initiative && !task.initiative.closedAt && task.status !== "cancelled" ? [{ task, receipt: task.initiative }] : [])
+      initiatives: tasks.flatMap(task => task.initiative && !task.initiative.closedAt && task.status !== "cancelled" && !(task.goalId && archived.has(task.goalId)) ? [{ task, receipt: task.initiative }] : [])
         .sort((a, b) => a.receipt.nextCheckAt - b.receipt.nextCheckAt).slice(0, 12)
         .map(({ task, receipt }) => ({ taskId: task._id, goalId: task.goalId, title: task.title, status: task.status,
           result: task.result?.slice(0, 1200), question: task.question?.slice(0, 1200), key: receipt.key,

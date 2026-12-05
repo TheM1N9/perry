@@ -61,7 +61,7 @@ const probes = (chat: string): Probe[] => [
   { name: "Board card title", page: "/board", find: { css: "main h3", text: "Sort the receipts" }, t3: 14, t3Class: "text-sm" },
   { name: "Board card body", page: "/board", find: { css: "main h3 + p" }, t3: 14, t3Class: "text-sm" },
   { name: "Board card meta", page: "/board", find: { css: "main h3 ~ div [data-age]" }, t3: 12, t3Class: "text-xs" },
-  { name: "Board header button", page: "/board", find: { css: "main button", text: "new task" }, t3: 12, t3Class: "Button compact (text-xs)" },
+  { name: "Board header button", page: "/board", find: { css: "main button", text: "New task" }, t3: 12, t3Class: "Button compact (text-xs)" },
   { name: "Board list row meta", page: "/board?layout=list", find: { css: "main [data-line], main [data-age]" }, t3: 12, t3Class: "text-xs", viewports: ["desktop"] },
   // Popups.
   { name: "Menu item", page: `/chat/${chat}`, steps: [{ click: { css: "[aria-label='Account options']" } }], find: { css: "[data-slot=dropdown-menu-item]" }, t3: 14, t3Class: "text-sm (sm:)", viewports: ["desktop"] },
@@ -188,7 +188,7 @@ try {
       }))()`);
       // At a phone's width the composer's controls still share one row.
       if (page.startsWith("/chat")) {
-        rowHeights[`composerTops ${name}`] = await evaluate(`["Reply options", "Access"].map((label) => Math.round(document.querySelector(\`[aria-label="\${label}"]\`)?.getBoundingClientRect().top ?? -1))`);
+        rowHeights[`composerTops ${name}`] = await evaluate(`["Reply options", "Access"].map((label) => Math.round(document.querySelector(\`[aria-label^="\${label}"]\`)?.getBoundingClientRect().top ?? -1))`);
       }
       if (name === "desktop" && page.startsWith("/chat")) {
         rowHeights.chatRows = await evaluate(`[...document.querySelectorAll("[data-slot=sidebar-inner] a[href^='/chat/']")].map((el) => Math.round(el.getBoundingClientRect().height))`);

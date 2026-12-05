@@ -1,8 +1,8 @@
 "use client";
 
-import { BrainIcon, CheckIcon, CopyIcon, FilePlusIcon, GitBranchIcon, PencilIcon, RefreshCwIcon } from "lucide-react";
+import { BrainIcon, CheckIcon, CircleAlertIcon, Clock3Icon, CopyIcon, FilePlusIcon, GitBranchIcon, PencilIcon, RefreshCwIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import Link from "next/link";
-import { Fragment, memo, type ReactNode } from "react";
+import { Fragment, memo, useMemo, type ReactNode } from "react";
 import type { ChatAgent, ChatMessage as ServerMessage, QueuedTurn } from "@/convex/dashboard";
 import { STARTING } from "@/convex/lib/activity";
 import { fullDate, timeOf } from "@/lib/format";
@@ -74,14 +74,14 @@ export const MessageRow = memo(function MessageRow({ message, work, agents, assi
         {mine ? (
           <Bubble align="end" variant="muted" className="max-w-[85%]">
             <BubbleContent className="rounded-3xl px-4 py-2.5 text-md [overflow-wrap:anywhere]">
-              <div data-cite-text><Markdown text={message.text} skills={skills} /></div>
+              <div data-cite-text data-message-text><Markdown text={message.text} skills={skills} /></div>
               <AttachmentList attachments={message.attachments} align="end" />
             </BubbleContent>
           </Bubble>
         ) : (
           <div className="w-full min-w-0">
             {work && <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={message.text}><AgentRows agents={agents ?? []} /></WorkSummary>}
-            <div data-cite-text><Markdown text={message.text} /></div>
+            <div data-cite-text data-message-text><Markdown text={message.text} /></div>
             <AttachmentList attachments={message.attachments} />
             {message.memories && message.memories.length > 0 && <FromMemory memories={message.memories} />}
           </div>
@@ -102,7 +102,7 @@ export const MessageRow = memo(function MessageRow({ message, work, agents, assi
             <CopyAction text={message.text} />
             {saved && onReact && <ReactionPicker current={message.reactions?.owner} onChange={(emoji) => onReact(message, emoji)} />}
             {mine && canEdit && saved && <Action label="Edit and resend" disabled={busy} onClick={() => onEdit(message)}><PencilIcon /></Action>}
-            {!mine && canRegenerate && saved && <Action label="Write this reply again" disabled={busy} onClick={() => onRegenerate(message)}><RefreshCwIcon /></Action>}
+            {!mine && canRegenerate && saved && <Action label="Regenerate reply" disabled={busy} onClick={() => onRegenerate(message)}><RefreshCwIcon /></Action>}
             {saved && canBranch && <Action label="Branch into a new chat" disabled={busy} onClick={() => onBranch(message)}><GitBranchIcon /></Action>}
             {!mine && saved && onSaveNote && <Action label="Save as note" onClick={() => onSaveNote?.(message)}><FilePlusIcon /></Action>}
             {!mine && (
@@ -143,22 +143,45 @@ function FromMemory({ memories }: { memories: Array<{ id: string; text: string }
   );
 }
 
-/** Show the message immediately while admission and preparation run in the background. */
-export function PendingRow({ text, attachments, skills, delivery }: { text: string; attachments: Attachment[]; skills?: ReadonlySet<string>; delivery?: ServerMessage["delivery"] }) {
+/**
+ * Your message, shown the moment you send it while it uploads and Perry takes it in. One that could not be sent stays
+ * here, in place, saying why, with Retry, Edit (back into the composer) and Discard (undone from its toast).
+ */
+export function PendingRow({ text, attachments, skills, delivery, failed, requestId, onRetry, onEdit, onDiscard }: {
+  text: string; attachments: Attachment[]; skills?: ReadonlySet<string>; delivery?: ServerMessage["delivery"];
+  /** Not sent: why, whether it goes again by itself, and whether Perry is out of reach right now. */
+  failed?: { error: string; retryable: boolean; offline: boolean };
+  requestId?: string;
+  onRetry?: (requestId: string) => void;
+  onEdit?: (requestId: string) => void;
+  onDiscard?: (requestId: string) => void;
+}) {
+  const waitingForNetwork = Boolean(failed?.retryable && failed.offline);
   return (
-    <Message align="end" data-role="user" data-pending>
+    <Message align="end" data-role="user" data-pending={failed ? "failed" : true}>
       <MessageContent className="gap-1">
-        <Bubble align="end" variant="muted" className="max-w-[85%]">
+        <Bubble align="end" variant="muted" className={cn("max-w-[85%]", failed && "opacity-70")}>
           <BubbleContent className="rounded-3xl px-4 py-2.5 text-md [overflow-wrap:anywhere]">
             <Markdown text={text} skills={skills} />
             <AttachmentList attachments={attachments} align="end" />
           </BubbleContent>
         </Bubble>
-        <MessageDeliveryStatus delivery={delivery ?? { stage: "sending" }} />
+        {failed && requestId ? (
+          // Waiting for the network is not an error: said quietly, and only a refusal is in red.
+          <div role={waitingForNetwork ? "status" : "alert"} data-unsent className="flex max-w-[85%] flex-wrap items-center justify-end gap-x-1 gap-y-0.5 self-end text-xs">
+            {waitingForNetwork ? <Clock3Icon className="size-3 shrink-0 text-muted-foreground" aria-hidden /> : <CircleAlertIcon className="size-3 shrink-0 text-destructive" aria-hidden />}
+            <span className={waitingForNetwork ? "text-muted-foreground" : "text-destructive"}>{waitingForNetwork ? "Not sent yet. It sends when Perry is reachable." : `Couldn't send: ${failed.error.replace(/\.$/, "")}.`}</span>
+            <Button type="button" variant="ghost" size="xs" onClick={() => onRetry?.(requestId)}><RotateCcwIcon />Retry</Button>
+            <Button type="button" variant="ghost" size="xs" onClick={() => onEdit?.(requestId)}><PencilIcon />Edit</Button>
+            <Button type="button" variant="ghost" size="xs" className="text-muted-foreground" onClick={() => onDiscard?.(requestId)}><XIcon />Discard</Button>
+          </div>
+        ) : <MessageDeliveryStatus delivery={delivery ?? { stage: "sending" }} />}
       </MessageContent>
     </Message>
   );
 }
+
+const NO_AGENTS: ChatAgent[] = [];
 
 /**
  * The reply being written: "Working for 12s" and the step it is on
@@ -166,26 +189,40 @@ export function PendingRow({ text, attachments, skills, delivery }: { text: stri
  * then what has streamed of the words, or "Thinking" before the turn's run
  * is in.
  */
-export function ReplyInProgress({ streaming, fullText = streaming, work, workFrom, agents = [], approving = false, unresponsive = false }: { streaming?: string; fullText?: string; work?: Turn; workFrom?: number; agents?: ChatAgent[]; approving?: boolean; unresponsive?: boolean }) {
+export function ReplyInProgress({ streaming, fullText = streaming, work, workFrom, agents = NO_AGENTS, approving = false, unresponsive = false, waitingForSlot = false, since }: {
+  streaming?: string; fullText?: string; work?: Turn; workFrom?: number; agents?: ChatAgent[]; approving?: boolean; unresponsive?: boolean;
+  /** Not started: held in Perry's queue until its computer has a free slot. */
+  waitingForSlot?: boolean;
+  /** When its turn started on the computer, which is later than the run when it waited for a slot. */
+  since?: number;
+}) {
   // Over (its reply on its way to the page), held for the owner's approval, or with its computer gone: not writing.
   const over = work?.finishedAt !== undefined;
   const busy = unresponsive || over || approving;
+  // A typewriter tick changes only the words: the activity above them renders when it changes, not with each tick.
+  const activity = useMemo(() => work && !waitingForSlot && (over
+    ? <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={fullText} from={workFrom}><AgentRows agents={agents} /></WorkSummary>
+    : <LiveWork work={work} state={unresponsive ? "unresponsive" : approving ? "waiting" : "working"} omitText={fullText} from={workFrom} since={since}><AgentRows agents={agents} /></LiveWork>),
+  [work, waitingForSlot, over, fullText, workFrom, agents, unresponsive, approving, since]);
   return (
     <div className="min-w-0 space-y-2" data-role="assistant" {...(unresponsive ? { "data-unresponsive": true } : streaming !== undefined ? { "data-streaming": true } : { "data-thinking": true })}>
-      {work && (over
-        ? <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={fullText} from={workFrom}><AgentRows agents={agents} /></WorkSummary>
-        : <LiveWork work={work} state={unresponsive ? "unresponsive" : approving ? "waiting" : "working"} omitText={fullText} from={workFrom}><AgentRows agents={agents} /></LiveWork>)}
+      {activity}
       {streaming !== undefined ? (
         <div>
           <div data-cite-text><Markdown text={streaming} streaming /></div>
           {!busy && <span className="mt-1 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-foreground/60 align-middle motion-reduce:animate-none" aria-hidden />}
         </div>
-      ) : !work && (
+      ) : (waitingForSlot || !work) && (waitingForSlot ? (
+        <p className="flex items-center gap-2 text-md font-medium text-muted-foreground" data-step="waiting-for-slot" title="Your computer is running as many replies as it can. This one starts when one finishes.">
+          <Clock3Icon className="size-4" aria-hidden />
+          <span>Waiting for a free slot</span>
+        </p>
+      ) : (
         <p className="flex items-center gap-2 text-md font-medium" data-step={STARTING.label}>
           <Spinner />
           <span className="shimmer motion-reduce:shimmer-none">{STARTING.label}</span>
         </p>
-      )}
+      ))}
     </div>
   );
 }
