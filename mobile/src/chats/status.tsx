@@ -1,12 +1,10 @@
 /**
  * Where a chat in the list stands, as the dashboard shows it: an icon and a short word, readable without
  * hovering, never a bare coloured dot. Working (a spinner and how long), Needs you (amber), Failed (red),
- * Done (a green check until the chat is opened); an idle chat that has been read shows nothing.
+ * Done (a green check until the chat is opened); an idle chat that has been read shows nothing. The row draws
+ * it with T3 Code's status (src/t3/features/threads/thread-list-v2-items.tsx).
  */
 import { useEffect, useState } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
-import { font, size, space, useColors } from "~/theme";
-import { Text } from "~/ui";
 import type { CachedChat } from "./cache";
 import type { ChatListItem } from "./contract";
 
@@ -60,23 +58,12 @@ export function useClock(ticking: boolean): number {
   return now;
 }
 
-export function ChatStateLabel({ state, now }: { state: ChatState; now: number }) {
-  const colors = useColors();
-  const tone = state.kind === "working" ? colors.primary : state.kind === "needs-you" ? colors.warning : state.kind === "failed" ? colors.destructive : colors.success;
-  const word = state.kind === "working" ? `Working${elapsed(now - state.since) === "now" ? "" : ` · ${elapsed(now - state.since)}`}`
-    : state.kind === "needs-you" ? "Needs you" : state.kind === "failed" ? state.word : "Done";
-  // The row's own label says it in words; this is what is seen.
-  return (
-    <View style={styles.label} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden testID={`chat-state-${state.kind}`}>
-      {state.kind === "working" ? <ActivityIndicator size="small" color={tone} style={styles.spinner} />
-        : <Text style={[styles.icon, { color: tone }]}>{state.kind === "needs-you" ? "⚠︎" : state.kind === "failed" ? "✕" : "✓"}</Text>}
-      <Text style={{ ...font("medium"), fontSize: size.sm, color: tone }}>{word}</Text>
-    </View>
-  );
+/** What the row shows for it: "Working · 4m", "Needs you", "Failed", "Not sent", "Done" (src/t3's ThreadRowStatus draws it). */
+export function stateLabel(state: ChatState, now: number): string {
+  switch (state.kind) {
+    case "working": { const time = elapsed(now - state.since); return time === "now" ? "Working" : `Working · ${time}`; }
+    case "needs-you": return "Needs you";
+    case "failed": return state.word;
+    case "done": return "Done";
+  }
 }
-
-const styles = StyleSheet.create({
-  label: { flexDirection: "row", alignItems: "center", gap: space[1] },
-  spinner: { transform: [{ scale: 0.8 }] },
-  icon: { ...font("semibold"), fontSize: size.sm },
-});

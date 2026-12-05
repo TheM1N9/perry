@@ -1,20 +1,38 @@
+/**
+ * The Chats tab: T3 Code's home list (src/t3/features/home/HomeScreen.tsx) over Perry's chats, as T3's
+ * HomeRouteScreen feeds its HomeScreen. Pages and search (pages.ts), the list kept for offline (cache.ts), settling
+ * with Undo (settle.tsx), states in words (status.tsx), unsent messages (outbox.ts); a new chat from the header on
+ * iPhone and from T3's floating button on Android.
+ */
 import { Stack, useRouter } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Platform, Pressable, View, type TextInputInstance } from "react-native";
 import { useConvex, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { isRunnable } from "@/convex/lib/engines";
+import { whyNotSettle } from "@/lib/settled";
 import { readCachedChats, writeCachedChats, type CachedChat } from "~/chats/cache";
 import type { ChatListItem } from "~/chats/contract";
 import { chatLabel, when } from "~/chats/labels";
 import { outboxFor, useOutbox } from "~/chats/outbox";
 import { useChatPages } from "~/chats/pages";
-import { settledCountName, Swipeable, UndoBar, useLiveMaybe, useSettleChat } from "~/chats/settle";
-import { ChatStateLabel, chatState, stateWords, useClock } from "~/chats/status";
-import { whyNotSettle } from "@/lib/settled";
+import { settledCountName, useLiveMaybe, useSettleChat } from "~/chats/settle";
+import { chatState, stateLabel, stateWords, useClock } from "~/chats/status";
 import { usePerry } from "~/perry/provider";
-import { font, radius, size, space, TARGET, useColors } from "~/theme";
-import { Button, ConnectionBanner, Empty, Loading, Notice, Text } from "~/ui";
+import { AppActivityIndicator } from "~/t3/components/ui/AppActivityIndicator";
+import { SymbolView } from "~/t3/components/ui/AppSymbol";
+import { AppText } from "~/t3/components/ui/AppText";
+import { EmptyState } from "~/t3/components/ui/EmptyState";
+import { Notice as T3Notice } from "~/t3/components/ui/Notice";
+import { SearchField } from "~/t3/components/ui/SearchField";
+import { AndroidHomeFabLayout } from "~/t3/features/home/AndroidHomeFab";
+import { deriveHomeEmptyState } from "~/t3/features/home/home-empty-state";
+import { HomeScreen, type HomeListRow } from "~/t3/features/home/HomeScreen";
+import { withThreadDismissal } from "~/t3/features/home/thread-dismissal";
+import { ThreadUndoNotice } from "~/t3/features/home/ThreadUndoNotice";
+import { ThreadListV2SectionLink, type ThreadRowSwipeAction } from "~/t3/features/threads/thread-list-v2-items";
+import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
+import { Button, ConnectionBanner, Notice } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -31,14 +49,25 @@ function NoEngineNotice({ serverKey }: { serverKey: string }) {
   if (!computers) return null;
   const ready = computers.some((computer) => computer.online && computer.engines.some((engine) => isRunnable(engine.kind) && engine.installed && engine.signedIn && engine.update?.need !== "required"));
   if (ready) return null;
-  return <Notice message="Perry can't answer yet: no engine is installed and signed in on your computer. Open Perry on that computer and choose Settings → Engines to install and sign in to one." />;
+  return <T3Notice icon="exclamationmark.triangle" message="Perry can't answer yet: no engine is installed and signed in on your computer. Open Perry on that computer and choose Settings → Engines to install and sign in to one." />;
+}
+
+/** T3's new-task button in the header (iPhone and the web; Android has the floating one). */
+function NewChatButton({ disabled, onPress }: { disabled: boolean; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel="New chat" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} hitSlop={8}
+      className="min-h-[44px] min-w-[44px] items-center justify-center" style={({ pressed }) => ({ opacity: disabled ? 0.4 : pressed ? 0.6 : 1 })}>
+      <SymbolView name="square.and.pencil" size={20} tintColorClassName="accent-primary" fallback={<AppText className="font-t3-medium text-primary">New</AppText>} />
+    </Pressable>
+  );
 }
 
 export default function Chats() {
   const { session, connection } = usePerry();
   const { key, serverId } = session!.server;
   const router = useRouter();
-  const colors = useColors();
+  const theme = useUniwindTheme();
+  const searchRef = useRef<TextInputInstance>(null);
   const [typed, setTyped] = useState("");
   const [search, setSearch] = useState("");
   useEffect(() => {
@@ -72,103 +101,107 @@ export default function Chats() {
   const offline = connection.status !== "online" && connection.status !== "connecting";
   // Working chats say for how long: the clock ticks only while one is.
   const now = useClock(chats.some((chat) => chat.status === "running"));
-  const showCached = !search && cached && chats.length === 0 && (offline || Boolean(error));
+  const showCached = Boolean(!search && cached?.length && chats.length === 0 && (offline || error));
+  const newChatDisabled = showCached || offline;
+  const openChat = (id: string) => router.push(`/chat/${id}`);
 
-  return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <Stack.Screen options={{
-        headerRight: () => (
-          <Pressable accessibilityRole="button" accessibilityLabel="New chat" disabled={showCached || offline} onPress={() => router.push("/chat/new")}
-            hitSlop={8} style={({ pressed }) => ({ minHeight: TARGET, minWidth: TARGET, alignItems: "center", justifyContent: "center", opacity: showCached || offline ? 0.4 : pressed ? 0.6 : 1 })}>
-            <Text style={{ color: colors.primary, ...font("medium") }}>New</Text>
-          </Pressable>
-        ),
-      }} />
-      <FlatList<ChatListItem | CachedChat>
-        data={showCached ? cached : chats}
-        keyExtractor={(chat) => chat.id}
-        contentInsetAdjustmentBehavior="automatic"
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        contentContainerStyle={styles.list}
-        onEndReachedThreshold={0.5}
-        onEndReached={() => { if (!showCached) loadMore(); }}
-        ListHeaderComponent={
-          <View style={{ gap: space[3], paddingBottom: space[2] }}>
-            <ConnectionBanner />
-            {offline ? undefined : <NoEngineNotice serverKey={key} />}
-            <TextInput value={typed} onChangeText={setTyped} placeholder="Search chats" placeholderTextColor={colors.mutedForeground}
-              accessibilityLabel="Search chats" autoCorrect={false} clearButtonMode="while-editing" returnKeyType="search" editable={!showCached}
-              style={[styles.search, font("regular"), { color: colors.foreground, backgroundColor: colors.secondary }]} />
-            {showCached ? <Notice tone="quiet" message="Perry isn't reachable. These are your chats as last seen; they open when Perry is back." /> : undefined}
-            {error && !showCached ? <Notice message={error.message} /> : undefined}
-            {orphans.map((item) => (
-              <Notice key={item.requestId} message={`A new chat's first message wasn't sent${item.error ? `: ${item.error}` : "."} “${(item.text || item.files.map((file) => file.voice ? "Voice note" : file.name).join(", ")).slice(0, 80)}”`}>
-                <View style={styles.actions}>
-                  <Button variant="secondary" label="Remove" onPress={() => outbox.discard(item.requestId)} />
-                  <Button label="Retry" disabled={offline} onPress={() => outbox.retry(item.requestId)} />
-                </View>
-              </Notice>
-            ))}
+  // How often each chat has left the list: one that comes back (Undo, Settled, a new message) gets a fresh row even
+  // where the list reuses the view it was dismissed in. Keyed on the chat, so it holds one number per chat.
+  const [left, setLeft] = useState<Record<string, number>>({});
+  const shownIds = useRef<ReadonlySet<string>>(new Set());
+  const idsKey = chats.map((chat) => chat.id).join("\n");
+  useEffect(() => {
+    const ids = new Set(idsKey ? idsKey.split("\n") : []);
+    const gone = [...shownIds.current].filter((id) => !ids.has(id));
+    shownIds.current = ids;
+    if (gone.length) setLeft((all) => ({ ...all, ...Object.fromEntries(gone.map((id) => [id, (all[id] ?? 0) + 1])) }));
+  }, [idsKey]);
+  // A swipe dismisses the row first (T3's withThreadDismissal), then settles; the row comes back if Perry refuses.
+  const settleRow = (chat: ChatListItem) => void withThreadDismissal(chat.id, () => settle(chat), (ok) => ok);
+  const unsettleRow = (chat: ChatListItem) => void withThreadDismissal(chat.id, () => unsettle(chat), (ok) => ok);
+
+  const rows = (showCached ? cached! : chats).map((chat: ChatListItem | CachedChat): HomeListRow => {
+    const full = "status" in chat ? chat : null;
+    const label = full ? chatLabel(full) : (chat as CachedChat).label;
+    const state = chatState(chat, unsent.has(chat.id));
+    const time = when(chat.lastMessageAt);
+    const settled = full?.settledAt !== undefined;
+    const why = full && !settled ? whyNotSettle(full) : null;
+    const swipeAction: ThreadRowSwipeAction | null = !full || showCached || !settledKnown || why ? null : settled
+      ? { label: "Unsettle", icon: "arrow.uturn.backward", accessibilityLabel: `Unsettle ${chat.title}`, swipeHint: "Opens the chat. Swipe left to unsettle.", onPress: () => unsettleRow(full) }
+      : { label: "Settle", icon: "checkmark", accessibilityLabel: `Settle ${chat.title}`, swipeHint: "Opens the chat. Swipe left to settle.", onPress: () => settleRow(full) };
+    return {
+      key: chat.id,
+      threadKey: chat.id,
+      testID: "chat-row",
+      title: chat.title,
+      naming: full?.naming,
+      unread: Boolean(chat.unseen),
+      status: state ? { kind: state.kind, word: stateLabel(state, now) } : null,
+      timeLabel: time,
+      label,
+      pinned: full?.pinned,
+      snippet: full?.snippet,
+      searchQuery: search,
+      // The chat's title first, then what it is and where it stands: what VoiceOver says, and what the checks read.
+      accessibilityLabel: [chat.title, label, stateWords(state, now), time].filter(Boolean).join(", "),
+      accessibilityHint: showCached ? "Opens when Perry is back." : swipeAction ? swipeAction.swipeHint : why ? `Opens the chat. It can't be settled now: ${why}` : "Opens the chat.",
+      disabled: showCached,
+      onPress: () => openChat(chat.id),
+      swipeAction,
+      resetKey: `${full?.settledAt ?? ""}:${left[chat.id] ?? 0}`,
+    };
+  });
+
+  const emptyState = deriveHomeEmptyState({ offline, loading: loadingFirst, search, settledCount: settledCount.value ?? 0 });
+  const header = (
+    <View className="gap-3 px-4 pb-2 pt-2">
+      <ConnectionBanner />
+      {offline ? null : <NoEngineNotice serverKey={key} />}
+      {showCached ? null : (
+        <View className="flex-row">
+          <SearchField inputRef={searchRef} autoFocus={false} accessibilityLabel="Search chats" clearAccessibilityLabel="Clear search" placeholder="Search" value={typed} onChangeText={setTyped} />
+        </View>
+      )}
+      {showCached ? <T3Notice icon="wifi.slash" message="Perry isn't reachable. These are your chats as last seen; they open when Perry is back." /> : null}
+      {error && !showCached ? <T3Notice tone="danger" message={error.message} /> : null}
+      {orphans.map((item) => (
+        <Notice key={item.requestId} message={`A new chat's first message wasn't sent${item.error ? `: ${item.error}` : "."} “${(item.text || item.files.map((file) => file.voice ? "Voice note" : file.name).join(", ")).slice(0, 80)}”`}>
+          <View className="flex-row gap-2">
+            <Button variant="secondary" label="Remove" onPress={() => outbox.discard(item.requestId)} />
+            <Button label="Retry" disabled={offline} onPress={() => outbox.retry(item.requestId)} />
           </View>
-        }
-        ListEmptyComponent={loadingFirst && !showCached ? <Loading label={search ? "Searching" : "Loading chats"} />
-          : error ? undefined
-          : search ? <Empty title="Nothing found" message={`No chat has “${search}” in its title or messages.`} />
-          : settledCount.value ? <Empty title="All settled" message="Start a new chat with New, or bring one back from Settled below." />
-          : <Empty title="No chats yet" message="Start one with New. Your chats with Perry on any device show up here." />}
-        ListFooterComponent={loadingMore ? <ActivityIndicator style={{ padding: space[4] }} color={colors.primary} accessibilityLabel="Loading more chats" />
-          : done && !showCached && !search && settledCount.value ? (
-            <Pressable testID="settled-row" accessibilityRole="button" accessibilityLabel={`Settled, ${settledCount.value} ${settledCount.value === 1 ? "chat" : "chats"}`} onPress={() => router.push("/settled")}
-              style={({ pressed }) => [styles.row, styles.rowTop, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1, marginBottom: space[8] }]}>
-              <Text variant="muted" style={{ flex: 1 }}>Settled</Text>
-              <Text variant="muted" style={{ fontVariant: ["tabular-nums"] }}>{settledCount.value}</Text>
-              <Text variant="muted" importantForAccessibility="no">›</Text>
-            </Pressable>
-          )
-          : chats.length > 0 && done && !showCached ? <View style={{ height: space[8] }} /> : undefined}
-        renderItem={({ item }) => {
-          const row = <ChatRow chat={item} now={now} unsent={unsent.has(item.id)} readOnly={Boolean(showCached)} onPress={() => router.push(`/chat/${item.id}`)} />;
-          if (showCached || !settledKnown || !("status" in item)) return row;
-          const settled = item.settledAt !== undefined;
-          return <Swipeable label={settled ? "Unsettle" : "Settle"} disabled={!settled && Boolean(whyNotSettle(item))} onSwipe={() => void (settled ? unsettle(item) : settle(item))}>{row}</Swipeable>;
-        }}
-      />
-      <UndoBar undo={undo} onUndo={() => undo && void unsettle(undo, true)} onDismiss={dismiss} />
+        </Notice>
+      ))}
     </View>
   );
-}
-
-function ChatRow({ chat, onPress, readOnly, unsent, now }: { chat: ChatListItem | CachedChat; onPress: () => void; readOnly: boolean; unsent: boolean; now: number }) {
-  const colors = useColors();
-  const full = "status" in chat ? chat : null;
-  const label = full ? chatLabel(full) : (chat as CachedChat).label;
-  const state = chatState(chat, unsent);
-  const description = [chat.title, label, stateWords(state, now), when(chat.lastMessageAt)].filter(Boolean).join(", ");
-  return (
-    <Pressable testID="chat-row" accessibilityRole="button" accessibilityLabel={description} accessibilityState={{ disabled: readOnly }} disabled={readOnly} onPress={onPress}
-      style={({ pressed }) => [styles.row, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
-      <View style={styles.rowTop}>
-        {full?.pinned ? <Text variant="muted" importantForAccessibility="no">📌</Text> : undefined}
-        <Text numberOfLines={1} style={[{ flex: 1 }, chat.unseen ? font("semibold") : null]}>{chat.title}</Text>
-        <Text variant="muted">{when(chat.lastMessageAt)}</Text>
+  // Never a spinner without a connection: the kept list, or a plain offline state (deriveHomeEmptyState).
+  const empty = error && !showCached && !offline ? null : (
+    <View className="flex-1 items-center justify-center px-8 py-8">
+      <View className="w-full max-w-[430px]">
+        <EmptyState variant="plain" title={emptyState.title} detail={emptyState.detail} />
+        {emptyState.loading ? (
+          <View className="mt-4 items-center" accessible accessibilityRole="progressbar" accessibilityLabel={emptyState.title}>
+            <AppActivityIndicator colorClassName="accent-icon-muted" />
+          </View>
+        ) : null}
       </View>
-      {label || state ? (
-        <View style={styles.rowTop}>
-          {state ? <ChatStateLabel state={state} now={now} /> : undefined}
-          {label ? <Text variant="muted" style={[styles.chip, { backgroundColor: colors.secondary }]}>{label}</Text> : undefined}
-        </View>
-      ) : undefined}
-      {full?.snippet ? <Text variant="muted" numberOfLines={2}>{full.snippet}</Text> : undefined}
-    </Pressable>
+    </View>
+  );
+  const settledShown = done && !showCached && !search && Boolean(settledCount.value);
+  const footer = loadingMore ? (
+    <View className="items-center py-4"><AppActivityIndicator colorClassName="accent-icon-muted" accessibilityLabel="Loading more chats" /></View>
+  ) : settledShown ? (
+    <ThreadListV2SectionLink testID="settled-row" label={`Settled (${settledCount.value})`}
+      accessibilityLabel={`Settled, ${settledCount.value} ${settledCount.value === 1 ? "chat" : "chats"}`} onPress={() => router.push("/settled")} />
+  ) : null;
+
+  return (
+    <AndroidHomeFabLayout label="New chat" disabled={newChatDisabled} onStartNewTask={() => router.push("/chat/new")}>
+      <Stack.Screen options={{ headerStyle: { backgroundColor: theme["--color-screen"] }, headerRight: Platform.OS === "android" ? undefined : () => <NewChatButton disabled={newChatDisabled} onPress={() => router.push("/chat/new")} /> }} />
+      <HomeScreen rows={rows} header={header} footer={footer} empty={empty} extraData={now} onEndReached={() => { if (!showCached) loadMore(); }}>
+        <ThreadUndoNotice notice={undo} onUndo={() => { if (undo) void unsettle(undo, true); }} onDismiss={dismiss} />
+      </HomeScreen>
+    </AndroidHomeFabLayout>
   );
 }
-
-const styles = StyleSheet.create({
-  list: { flexGrow: 1, width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: space[4], paddingTop: space[2] },
-  search: { minHeight: TARGET, borderRadius: radius.lg, paddingHorizontal: space[3], fontSize: size.base },
-  row: { minHeight: TARGET + 12, justifyContent: "center", gap: space[1], paddingVertical: space[3], borderBottomWidth: StyleSheet.hairlineWidth },
-  rowTop: { flexDirection: "row", alignItems: "center", gap: space[2] },
-  actions: { flexDirection: "row", gap: space[2] },
-  chip: { paddingHorizontal: space[2], paddingVertical: 1, borderRadius: radius.sm, overflow: "hidden", fontSize: size.xs },
-});
