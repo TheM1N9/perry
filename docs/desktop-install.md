@@ -39,8 +39,8 @@ commit's source, and a pull request's run sets him up from that pull request.
 
 ## macOS
 
-**Perry needs macOS 13 (Ventura) or later.** On an older Mac the app opens, but
-setting Perry up stops before downloading anything and says so.
+**Perry needs macOS 13 (Ventura) or later.** Electron, which the app is made
+with, needs it too, so on an older Mac macOS itself refuses to open the app.
 
 **On an Intel Mac, Perry cannot transcribe on the computer itself**: ONNX
 Runtime, which runs Whisper, no longer ships an Intel Mac library. Talking to

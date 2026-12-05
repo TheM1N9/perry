@@ -949,9 +949,10 @@ function killPort(port: number) {
 
 /**
  * `[perry-step] <phase>` on a line of its own, for the desktop app's setup (pet/desktop/setup.js) to show which part
- * of `perry setup --from-app` is running, and which one failed: settings, build, service, ready. Nothing otherwise.
+ * of `perry setup --from-app` is running, and which one failed: settings, build, service, ready, then finish once Perry
+ * is up and only tidying remains. Nothing otherwise.
  */
-function step(phase: "settings" | "build" | "service" | "ready") {
+function step(phase: "settings" | "build" | "service" | "ready" | "finish") {
   if (process.argv.includes("--from-app")) say(`[perry-step] ${phase}`);
 }
 
@@ -1028,6 +1029,7 @@ async function setup(args: string[]) {
   const { endServiceProcess } = await import("./service");
   if (process.platform === "win32") endServiceProcess();
   if (!(await start({ pet: !fromApp }))) process.exit(1);
+  step("finish");
   await pairTelegram();
 
   // An install that kept its data on Convex brings it over with an older Perry first (INSTALL.md).
