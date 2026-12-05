@@ -9,7 +9,7 @@
  */
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Image, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { Image, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { useAction, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { LibraryDetail, LibraryItem } from "@/convex/library";
@@ -17,7 +17,7 @@ import { BY, HOW, KINDS, previewOf } from "@/convex/lib/library";
 import { bytes, errorText, fullDate } from "@/lib/format";
 import { useAsk } from "~/board/ask";
 import { readKeptFiles } from "~/library/cache";
-import { fetchFile, forgetFile, imageSource, keptFile, openFile, OPENS_FILES, shareFile, type Server } from "~/library/files";
+import { fetchFile, forgetFile, keptFile, openFile, OPENS_FILES, shareFile, type Server } from "~/library/files";
 import { fromLabel, sourceChat } from "~/library/list";
 import { sayLibrary } from "~/library/notice";
 import { Thumb } from "~/library/rows";
@@ -139,7 +139,8 @@ function FileView({ item, live, server, offline }: { item: Shown; live: boolean;
         <Button label="Share" loading={busy === "share"} tone={preview === "image" || !OPENS_FILES ? "primary" : "secondary"} disabled={!reachable || busy !== null} onPress={() => run("share")} />
         <Button label="Delete" loading={busy === "delete"} tone="danger" disabled={offline || !live || busy !== null} onPress={askDelete} />
       </View>
-      {working ? <Text accessibilityLiveRegion="polite" className="text-sm text-foreground-muted">{onPhone ? "Opening the file…" : "Getting the file from Perry…"}</Text> : null}
+      {/* Share from the phone's own copy needs no word: the share sheet is the answer. */}
+      {working && (!onPhone || busy === "open") ? <Text accessibilityLiveRegion="polite" className="text-sm text-foreground-muted">{onPhone ? "Opening the file…" : "Getting the file from Perry…"}</Text> : null}
       {said ? <Text accessibilityRole={said.tone === "error" ? "alert" : undefined} accessibilityLiveRegion="polite" className={`text-sm ${said.tone === "error" ? "text-danger-foreground" : "text-foreground-muted"}`}>{said.text}</Text> : null}
       <View accessibilityLabel="Details" className="overflow-hidden rounded-[20px] bg-grouped-card">
         <Fact first label="Size" value={`${bytes(item.size)} · ${noun(item)}`} />
@@ -149,8 +150,8 @@ function FileView({ item, live, server, offline }: { item: Shown; live: boolean;
           <Pressable testID="library-file-source" accessibilityRole="link" accessibilityLabel={`From the chat ${item.source.label}`} accessibilityHint="Opens the chat"
             onPress={() => router.push({ pathname: "/chat/[id]", params: { id: chat } })}
             className="min-h-12 flex-row items-center gap-3 border-t border-separator px-4 py-3 active:bg-row-hover">
-            <Text className="w-[72px] text-sm text-foreground-muted">From</Text>
-            <Text numberOfLines={2} className="min-w-0 flex-1 text-sm text-foreground">From the chat “{item.source.label}”</Text>
+            <Text className="w-[72px] text-sm text-foreground-muted">Chat</Text>
+            <Text numberOfLines={2} className="min-w-0 flex-1 text-sm text-foreground">{item.source.label}</Text>
             <SymbolView name="chevron.right" size={13} tintColorClassName="accent-icon-muted" type="monochrome" />
           </Pressable>
         ) : <Fact testID="library-file-source" label="From" value={fromLabel(item)} />}
@@ -172,27 +173,26 @@ function Fact({ label, value, first = false, mono = false, testID }: { label: st
 }
 
 /**
- * The picture, full width. On an iPhone the scroll view pinches to zoom; on Android it shows as it is. It loads from
- * the copy on the phone when there is one, else from Perry; in a browser it is fetched with the phone's key, which
- * React Native Web's Image can't send.
+ * The picture, full width; on an iPhone the scroll view pinches to zoom, on Android it shows as it is. It is
+ * downloaded as Open and Share do (src/library/files.ts), so a picture viewed once shows offline later, within the
+ * download cache's cap; one already on the phone shows at once. In a browser it is fetched with the phone's key,
+ * which React Native Web's Image can't send.
  */
 function Picture({ item, server, offline }: { item: Shown; server: Server; offline: boolean }) {
   const { width: screen } = useWindowDimensions();
   const side = Math.min(screen, 640) - 32;
-  const [fetched, setFetched] = useState<string | null>(null);
+  const [shown, setShown] = useState<string | null>(() => keptFile(item.id));
   const [failed, setFailed] = useState(false);
+  // Perry back: a picture that failed is tried again.
+  useEffect(() => { if (!offline) setFailed(false); }, [offline]);
   useEffect(() => {
-    if (offline) return;
-    // Perry back, or another picture: tried again.
-    setFailed(false);
-    if (Platform.OS !== "web") return;
+    if (shown || offline || failed) return;
     const controller = new AbortController();
     fetchFile(server, { id: item.id, name: item.name, contentType: item.contentType }, controller.signal)
-      .then(setFetched, () => { if (!controller.signal.aborted) setFailed(true); });
+      .then(setShown, () => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [server, item.id, item.name, item.contentType, offline]);
-  const kept = keptFile(item.id);
-  const source = Platform.OS === "web" ? (fetched ? { uri: fetched } : null) : kept ? { uri: kept } : offline ? null : imageSource(server, item.id);
+  }, [server, item.id, item.name, item.contentType, offline, shown, failed]);
+  const source = shown ? { uri: shown } : null;
   if (failed || !source) {
     return (
       <View className="items-center justify-center gap-2 rounded-[20px] bg-grouped-card px-6" style={{ height: side * 0.75 }}>

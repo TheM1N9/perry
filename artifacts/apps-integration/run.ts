@@ -944,6 +944,8 @@ try {
     await p.tap('[data-e2e="row"]');
     await until(async () => (await p.js(`location.pathname`)) === `/meeting/${meetingId}`, "the meeting's page", 20);
     await until(async () => (await inPage<string>(`function () { return document.querySelector('[data-testid="meeting-summary"]')?.innerText ?? ""; }`)).includes("ship the Library tab on Friday"), "its summary", 20);
+    // Its notes and transcript kept on the phone, for the next look and for offline.
+    await until(() => inPage<boolean>(`function (id) { const kept = localStorage.getItem("perry.library-meeting-pages") ?? ""; return kept.includes(id) && kept.includes("ship the Library tab") && kept.includes("Sam sends the release notes."); }`, meetingId), "the meeting's notes and transcript kept on the phone", 20);
     const actions = await inPage<string>(`function () { return document.querySelector('[data-testid="meeting-actions"]')?.innerText ?? ""; }`);
     assert.ok(actions.includes(MEETING_ACTION) && actions.includes("Sam"), `not its action item with who: ${actions}`);
     await p.tap(`[aria-label="Add to to-dos: ${MEETING_ACTION}"]`);
@@ -965,7 +967,8 @@ try {
     const asked = (await p.js(`location.pathname`) as string).split("/").pop()!;
     assert.notEqual(asked, chatId);
     const question = (await app.messagesOf(asked)).find((m) => m.role === "user")?.text ?? "";
-    assert.ok(question.includes(`Let's review meeting ${meetingId}`) && question.includes("What did we agree?"), `not the meeting's question: ${question}`);
+    assert.ok(question.includes(`Let's review my meeting “${MEETING_TITLE}”`) && question.includes("What did we agree?"), `not the meeting's question: ${question}`);
+    assert.ok(!question.includes(meetingId), `the meeting's id is in what the owner sees: ${question}`);
     await until(async () => !(await app.getChat(asked)).isRunning && (await app.lastReply(asked)).length > 0, "Perry's answer", 90);
     const answer = await app.lastReply(asked);
     await onScreen(answer.slice(0, 20));

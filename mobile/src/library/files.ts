@@ -3,10 +3,10 @@
  * dashboard's previews and downloads use), with this phone's key in a bearer header, as a chat's photos do
  * (src/chats/feed.tsx): never in the address, never to anywhere else.
  *
- * A file is downloaded only to open or share it, into the app's cache (`perry-library/<id>/<its name>`), so a second
- * look works offline and its name reaches the app it is shared to. The cache keeps the newest few, within a size cap,
- * and is emptied on unpairing; a file deleted from the Library leaves it too. Each download stops when nothing waits
- * for it any more (its page closed mid-download). `files.web.ts` is the browser's.
+ * A file is downloaded to view, open or share it, into the app's cache (`perry-library/<id>/<its name>`), so a second
+ * look works offline (the grid's tile too) and its name reaches the app it is shared to. The cache keeps the newest
+ * few, within a size cap, and is emptied on unpairing; a file deleted from the Library leaves it too. Each download
+ * stops when nothing waits for it any more (its page closed mid-download). `files.web.ts` is the browser's.
  */
 import { Directory, File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
@@ -33,17 +33,30 @@ export function imageSource(server: Server, id: string) {
 /** A name that stays inside its folder. */
 const safeName = (name: string) => name.replace(/[/\\:\0]/g, "_").replace(/^\.+/, "").slice(0, 120) || "file";
 
+/**
+ * What is downloaded, folder name → file: read from the cache once, then kept up to date by each download, eviction
+ * and deletion, so a tile can ask without reading the disk. It holds no more than the cache does.
+ */
+let index: Map<string, string> | null = null;
+function downloaded(): Map<string, string> {
+  if (index) return index;
+  index = new Map();
+  try {
+    for (const folder of root().exists ? root().list() : []) {
+      if (!(folder instanceof Directory)) continue;
+      const file = folder.list().find((entry): entry is File => entry instanceof File);
+      if (file?.exists && file.size > 0) index.set(folder.name, file.uri);
+    }
+  } catch {
+    // The cache can't be read: as if nothing were kept.
+  }
+  return index;
+}
+
 /** The file's copy on this phone, already downloaded, or null (while it is still downloading, too). */
 export function keptFile(id: string): string | null {
   if (flights.has(id)) return null;
-  try {
-    const folder = new Directory(root(), safeName(id));
-    if (!folder.exists) return null;
-    const file = folder.list().find((entry): entry is File => entry instanceof File);
-    return file?.exists && file.size > 0 ? file.uri : null;
-  } catch {
-    return null;
-  }
+  return downloaded().get(safeName(id)) ?? null;
 }
 
 type Flight = { promise: Promise<string>; controller: AbortController; waiting: number };
@@ -55,7 +68,9 @@ const stopped = () => Object.assign(new Error("Stopped."), { name: "AbortError" 
 /** The file on this phone, downloaded first when it isn't yet. Rejects when `signal` aborts. */
 export function fetchFile(server: Server, file: FileRef, signal: AbortSignal): Promise<string> {
   const kept = keptFile(file.id);
-  if (kept) return Promise.resolve(kept);
+  // The system may have cleared its cache since: then it is downloaded again.
+  if (kept && new File(kept).exists) return Promise.resolve(kept);
+  if (kept) downloaded().delete(safeName(file.id));
   if (signal.aborted) return Promise.reject(stopped());
   let flight = flights.get(file.id);
   // One stopped a moment ago (its page closed) is still ending: a new one starts once it has cleared its folder.
@@ -100,10 +115,12 @@ async function download(server: Server, file: FileRef, signal: AbortSignal): Pro
     const saved = await File.downloadFileAsync(fileUrl(server, file.id, true), new File(folder, safeName(file.name)), {
       headers: { authorization: `Bearer ${server.key}` }, idempotent: true, signal,
     });
+    downloaded().set(safeName(file.id), saved.uri);
     evict(file.id);
     return saved.uri;
   } catch (error) {
     // Half a file is no file.
+    downloaded().delete(safeName(file.id));
     try { if (folder.exists) folder.delete(); } catch { /* Gone already. */ }
     throw error;
   }
@@ -124,7 +141,10 @@ function evict(keep: string) {
     for (const { folder, size } of folders) {
       count += 1;
       bytes += size;
-      if (folder.name !== kept && (count > MAX_FILES || bytes > MAX_BYTES)) folder.delete();
+      if (folder.name !== kept && (count > MAX_FILES || bytes > MAX_BYTES)) {
+        folder.delete();
+        downloaded().delete(folder.name);
+      }
     }
   } catch {
     // The cache can't be read: the system clears it in time.
@@ -134,6 +154,7 @@ function evict(keep: string) {
 /** Deleted from the Library: its copy on the phone goes too. */
 export function forgetFile(id: string) {
   flights.get(id)?.controller.abort();
+  downloaded().delete(safeName(id));
   try { const folder = new Directory(root(), safeName(id)); if (folder.exists) folder.delete(); } catch { /* Not kept. */ }
 }
 
@@ -141,6 +162,7 @@ export function forgetFile(id: string) {
 export function clearFiles() {
   for (const flight of flights.values()) flight.controller.abort();
   flights.clear();
+  index = new Map();
   try { const folder = root(); if (folder.exists) folder.delete(); } catch { /* Nothing kept. */ }
 }
 

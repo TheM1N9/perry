@@ -182,28 +182,32 @@ opens the share sheet; Delete asks first, in the desktop's words, and says so
 when the file stays on the computer.
 
 A file's bytes come from Perry's `/api/media/library/<id>` with this phone's
-key in a bearer header, never in the address, as a chat's photos do. Pictures
-in the grid load straight from there; a file is downloaded only to open or
-share it, into the app's cache (`perry-library/<id>/`), where the newest 30,
-within 150 MB, are kept for a second look offline. A download stops when its
+key in a bearer header, never in the address, as a chat's photos do. A file is
+downloaded to view, open or share it, into the app's cache
+(`perry-library/<id>/`), where the newest 30, within 150 MB, are kept for a
+second look offline; a picture's tile shows the copy on the phone when there
+is one, and otherwise loads straight from Perry. A download stops when its
 page closes first. Unpairing empties that cache, and a file deleted here
 leaves it.
 
 Meetings lists the calls the desktop pet took notes of, newest first, by day,
-with their time and length, and says when one is still being recorded or
-written up. A meeting opens its page (`/meeting/<id>`): the summary, the
+with their time and length, found by title, and says when one is still being
+recorded or written up. A meeting opens its page (`/meeting/<id>`): the summary, the
 action items with who (Add to to-dos puts one on your list, as on the
 desktop), your own notes, and Transcript, which opens what was said
 (`/meeting/<id>/transcript`). The header's menu renames it (the title is
 edited in place) and deletes it, asked first. "Ask about this meeting…" at
-the bottom asks Perry in a new chat, as the desktop's Ask Perry does, and
+the bottom asks Perry in a new chat, as the desktop's Ask Perry does, naming
+the meeting by its title and when (Perry finds it with `list_meetings`), and
 opens that chat for the answer. Recording, note templates and meeting
 settings stay with the desktop pet.
 
 Both views paint from the copy kept on the phone (what the lists say about
 each file and meeting, never a file's bytes), with a thin line while they
 update, and offline show that copy, read only. A file not downloaded yet says
-it needs Perry.
+it needs Perry. The notes and transcripts of the last 20 meetings opened (once
+written up) are kept too, so their pages paint at once and read offline, with
+Rename, Delete, Add to to-dos and Ask off until Perry is back.
 
 ## Dashboard and Settings
 

@@ -2,13 +2,17 @@
  * What was said in a meeting, in order, as the desktop's transcript panel shows it
  * (components/dashboard/screens/meetings.tsx, TranscriptPanel): who spoke (you, or the others on the call), when in
  * the call, and their words. New words show as they come while the call is still being recorded; it is read only
- * while the page is open.
+ * while the page is open. The transcript kept with the meeting's notes (src/library/cache.ts) paints first and reads
+ * offline.
  */
 import { Stack, useLocalSearchParams } from "expo-router";
+import { useEffect, useState } from "react";
 import { FlatList, View } from "react-native";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { clockOf } from "@/convex/lib/meetings";
+import type { MeetingSegment } from "@/convex/meetings";
+import { readKeptMeetingPage } from "~/library/cache";
 import { usePerry } from "~/perry/provider";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { EmptyState } from "~/t3/components/ui/EmptyState";
@@ -21,11 +25,17 @@ export { ScreenError as ErrorBoundary } from "~/ui";
 export default function Transcript() {
   const { id = "" } = useLocalSearchParams<{ id: string }>();
   const { session, connection } = usePerry();
-  const key = session!.server.key;
+  const { key, serverId } = session!.server;
   const colors = useColors();
   const offline = connection.status !== "online";
   const segments = useOptionalQuery(api.meetings.transcript, { key, id });
-  const said = segments.value?.filter((segment) => segment.text.trim());
+  const [kept, setKept] = useState<MeetingSegment[] | undefined>(undefined);
+  useEffect(() => {
+    let current = true;
+    void readKeptMeetingPage(serverId, id).then((page) => { if (current) setKept(page?.transcript); });
+    return () => { current = false; };
+  }, [serverId, id]);
+  const said = (segments.value ?? kept)?.filter((segment) => segment.text.trim());
   const loading = useSteady(said === undefined && !offline && !segments.unavailable);
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>

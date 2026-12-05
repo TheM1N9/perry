@@ -8,8 +8,9 @@
  * with the desktop's words, which have Perry read the transcript and notes first, then the question, and the answer
  * comes in that chat, which opens. It goes through the outbox, so it is sent once even if the connection drops.
  *
- * It paints at once from the kept meeting list (title and time) while Perry answers; offline, that is all it shows.
- * A "Meeting notes ready" notification opens this page.
+ * It paints at once from the notes kept on the phone for the meetings opened last (src/library/cache.ts), or else
+ * the kept meeting list's title and time, while Perry answers; offline, the kept notes show read only, with Rename,
+ * Delete, Add to to-dos and Ask off until Perry is back. A "Meeting notes ready" notification opens this page.
  */
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -21,10 +22,10 @@ import { useConvex, useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { MeetingSummary, MeetingView } from "@/convex/meetings";
 import { clockOf } from "@/convex/lib/meetings";
-import { errorText } from "@/lib/format";
+import { errorText, fullDate } from "@/lib/format";
 import { useAsk } from "~/board/ask";
 import { outboxFor, useOutbox } from "~/chats/outbox";
-import { readKeptMeetings } from "~/library/cache";
+import { forgetMeetingPage, keepMeetingPage, readKeptMeetingPage, readKeptMeetings, type KeptMeetingPage } from "~/library/cache";
 import { meetingWhen, MEETING_STATUS } from "~/library/list";
 import { MeetingMenu } from "~/library/meeting-menu";
 import { usePerry } from "~/perry/provider";
@@ -51,37 +52,51 @@ export default function MeetingPage() {
   const colors = useColors();
   const offline = connection.status !== "online";
   const view = useOptionalQuery(api.meetings.get, { key, id });
-  const [kept, setKept] = useState<MeetingSummary | null | undefined>(undefined);
+  const [kept, setKept] = useState<{ summary: MeetingSummary | null; page: KeptMeetingPage | null } | undefined>(undefined);
   useEffect(() => {
     let current = true;
-    void readKeptMeetings(serverId).then((meetings) => { if (current) setKept(meetings?.find((meeting) => meeting.id === id) ?? null); });
+    void Promise.all([readKeptMeetings(serverId), readKeptMeetingPage(serverId, id)]).then(([meetings, page]) => {
+      if (current) setKept({ summary: meetings?.find((meeting) => meeting.id === id) ?? null, page });
+    });
     return () => { current = false; };
   }, [serverId, id]);
-  const meeting = view.value;
-  const opening = useSteady(meeting === undefined && !kept && !offline);
+  const fresh = view.value;
+  // A written-up meeting's notes and transcript are kept for next time and for offline; one still recording or being
+  // written isn't, as it is about to change.
+  const settled = fresh && (fresh.status === "done" || fresh.status === "failed") ? fresh : null;
+  const transcript = useOptionalQuery(api.meetings.transcript, settled ? { key, id } : "skip");
+  useEffect(() => { if (settled) keepMeetingPage(serverId, id, { meeting: settled }); }, [settled, serverId, id]);
+  useEffect(() => { if (settled && transcript.value) keepMeetingPage(serverId, id, { transcript: transcript.value }); }, [settled, transcript.value, serverId, id]);
+  useEffect(() => { if (fresh === null) forgetMeetingPage(serverId, id); }, [fresh, serverId, id]);
+  const meeting = fresh ?? (fresh === null ? undefined : kept?.page?.meeting);
+  const opening = useSteady(fresh === undefined && !meeting && !kept?.summary && !offline);
 
-  if (meeting) return <MeetingDetail key={meeting.id} meeting={meeting} serverKey={key} offline={offline} />;
+  if (meeting) return <MeetingDetail key={meeting.id} meeting={meeting} serverKey={key} serverId={serverId} offline={offline} asSeen={!fresh} unreachable={offline || view.unavailable} />;
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <Stack.Screen options={{ title: "" }} />
       <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerClassName="w-full max-w-[640px] self-center gap-4 px-4 pb-12 pt-3">
         <ConnectionBanner />
-        {meeting === null ? <Empty title="This meeting isn't here" message="It may have been deleted." />
-          : kept ? (
+        {fresh === null ? <Empty title="This meeting isn't here" message="It may have been deleted." />
+          : kept?.summary ? (
             <View className="gap-1.5">
-              <Text className="font-t3-bold text-xl text-foreground">{kept.title}</Text>
-              <Text className="text-sm text-foreground-muted">{meetingWhen(kept)}</Text>
+              <Text className="font-t3-bold text-xl text-foreground">{kept.summary.title}</Text>
+              <Text className="text-sm text-foreground-muted">{meetingWhen(kept.summary)}</Text>
               {offline || view.unavailable ? <Text className="pt-3 text-sm text-foreground-muted">Can't reach Perry. The notes show here once Perry is back.</Text> : <Loading label="Opening the notes" />}
             </View>
           )
-            : kept === null && (offline || view.unavailable) ? <Empty title="Can't open this meeting" message="Can't reach Perry, and this meeting isn't in the list kept on this phone." />
+            : kept && !kept.summary && (offline || view.unavailable) ? <Empty title="Can't open this meeting" message="Can't reach Perry, and this meeting isn't in the list kept on this phone." />
               : opening ? <Loading label="Opening" /> : null}
       </ScrollView>
     </View>
   );
 }
 
-function MeetingDetail({ meeting, serverKey: key, offline }: { meeting: MeetingView; serverKey: string; offline: boolean }) {
+function MeetingDetail({ meeting, serverKey: key, serverId, offline: disconnected, asSeen, unreachable }: {
+  meeting: MeetingView; serverKey: string; serverId: string; offline: boolean; asSeen: boolean; unreachable: boolean;
+}) {
+  // The kept copy, until Perry answers (or while it can't): read only.
+  const offline = disconnected || asSeen;
   const colors = useColors();
   const theme = useUniwindTheme();
   const markdown = useMarkdownStyles().assistant.nativeTextStyle;
@@ -116,7 +131,7 @@ function MeetingDetail({ meeting, serverKey: key, offline }: { meeting: MeetingV
     message: "Its notes and transcript are deleted. To-dos you added stay.",
     choice: { label: "Delete", destructive: true },
     onChoose: () => {
-      void remove({ key, id: meeting.id }).then(() => router.back(), (cause: unknown) => setSaid(`Couldn't delete it: ${errorText(cause)}`));
+      void remove({ key, id: meeting.id }).then(() => { forgetMeetingPage(serverId, meeting.id); router.back(); }, (cause: unknown) => setSaid(`Couldn't delete it: ${errorText(cause)}`));
     },
   });
 
@@ -138,6 +153,7 @@ function MeetingDetail({ meeting, serverKey: key, offline }: { meeting: MeetingV
               {status && meeting.status !== "done" ? <Text className={`text-sm ${meeting.status === "failed" ? "font-t3-medium text-warning-foreground" : "text-primary-text"}`}>· {status}</Text> : null}
             </View>
           </View>
+          {asSeen && unreachable ? <Text className="text-sm text-foreground-muted">Can't reach Perry. These are the notes as last seen, and nothing can be changed until Perry is back.</Text> : null}
           {said ? <Text accessibilityRole="alert" className="text-sm text-danger-foreground">{said}</Text> : null}
           <Warnings meeting={meeting} />
           {live ? (
@@ -176,7 +192,7 @@ function MeetingDetail({ meeting, serverKey: key, offline }: { meeting: MeetingV
             <SymbolView name="chevron.right" size={13} tintColorClassName="accent-icon-muted" type="monochrome" />
           </Pressable>
         </ScrollView>
-        <AskBar meetingId={meeting.id} disabled={offline} onHeight={setDock} />
+        <AskBar meeting={meeting} disabled={offline} onHeight={setDock} />
       </KeyboardColumn>
       {sheet}
     </View>
@@ -243,14 +259,16 @@ function useWaiting(since: number | undefined): boolean {
 /** The page above the keyboard on a phone; a browser has no keyboard to make room for. */
 function KeyboardColumn({ children }: { children: ReactNode }) {
   if (Platform.OS === "web") return <View style={{ flex: 1 }}>{children}</View>;
-  return <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>{children}</KeyboardAvoidingView>;
+  // Under the navigation bar: where the view sits is measured, so the Ask bar lands right above the keyboard.
+  return <KeyboardAvoidingView automaticOffset behavior="padding" style={{ flex: 1 }}>{children}</KeyboardAvoidingView>;
 }
 
 /**
- * "Ask about this meeting…": a new chat with the desktop's Ask Perry words and the question, sent through the outbox
+ * "Ask about this meeting…": a new chat with the desktop's Ask Perry words (naming the meeting by its title and when,
+ * not its id) and the question, sent through the outbox
  * (src/chats/outbox.ts); once Perry has made the chat, it opens, and the answer comes there.
  */
-function AskBar({ meetingId, disabled, onHeight }: { meetingId: string; disabled: boolean; onHeight: (height: number) => void }) {
+function AskBar({ meeting, disabled, onHeight }: { meeting: MeetingView; disabled: boolean; onHeight: (height: number) => void }) {
   const { session } = usePerry();
   const theme = useUniwindTheme();
   const insets = useSafeAreaInsets();
@@ -293,7 +311,8 @@ function AskBar({ meetingId, disabled, onHeight }: { meetingId: string; disabled
     seen.current = false;
     const requestId = outbox.send({
       chatId: null, files: [], duringReply: false,
-      text: `Let's review meeting ${meetingId}. Read its transcript and notes first, then help me with my questions.\n\n${question}`,
+      // Named by its title and when, as the owner knows it; Perry finds it among its meetings (list_meetings).
+      text: `Let's review my meeting “${meeting.title}” from ${fullDate(meeting.startedAt)}. Read its transcript and notes first, then help me with my questions.\n\n${question}`,
     });
     setAsking(requestId);
   };

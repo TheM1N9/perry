@@ -2,7 +2,7 @@
  * The Library tab: Perry's Library and Meetings (components/dashboard/screens/library.tsx, meetings.tsx), switched by
  * a segmented control. Files: a grid of every file the owner gave Perry and every file Perry made, filtered by who
  * made it, found by name and grouped by how recent it is; a tap opens its page (file/[id].tsx). Meetings: the calls
- * the desktop pet took notes of, by day, newest first; a tap opens its notes (meeting/[id]/index.tsx). Recording,
+ * the desktop pet took notes of, by day, newest first, found by title; a tap opens its notes (meeting/[id]/index.tsx). Recording,
  * templates and meeting settings stay with the desktop pet.
  *
  * Each view paints at once from the copy kept on the phone, with a thin line while it updates, and offline shows that
@@ -156,7 +156,14 @@ function Files({ items, total, server, now, checking, unavailable }: {
 }
 
 function Meetings({ meetings, now, checking, unavailable }: { meetings: MeetingSummary[] | null; now: number; checking: boolean; unavailable: boolean }) {
-  const days = useMemo(() => meetings ? meetingDays(meetings, now).map((group) => ({ title: group.day, count: group.meetings.length, data: [group.meetings] })) : [], [meetings, now]);
+  const [typed, setTyped] = useState("");
+  const search = useDeferredValue(typed.trim().toLowerCase());
+  const input = useRef<TextInputInstance>(null);
+  const days = useMemo(() => {
+    if (!meetings) return [];
+    const found = search ? meetings.filter((meeting) => meeting.title.toLowerCase().includes(search)) : meetings;
+    return meetingDays(found, now).map((group) => ({ title: group.day, count: group.meetings.length, data: [group.meetings] }));
+  }, [meetings, now, search]);
   const open = useCallback((meeting: MeetingSummary) => router.push({ pathname: "/meeting/[id]", params: { id: meeting.id } }), []);
   return (
     <SectionList
@@ -164,7 +171,14 @@ function Meetings({ meetings, now, checking, unavailable }: { meetings: MeetingS
       sections={days}
       keyExtractor={(group) => group[0]!.id}
       stickySectionHeadersEnabled={false}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
       contentContainerStyle={{ width: "100%", maxWidth: MAX_WIDTH, alignSelf: "center", paddingHorizontal: 16, paddingBottom: 112 }}
+      ListHeaderComponent={meetings?.length ? (
+        <View className="flex-row pt-3">
+          <SearchField inputRef={input} autoFocus={false} accessibilityLabel="Search your meetings" clearAccessibilityLabel="Clear search" placeholder="Search by title" value={typed} onChangeText={setTyped} />
+        </View>
+      ) : undefined}
       renderSectionHeader={({ section }) => <GroupHeader title={section.title} count={section.count} />}
       renderItem={({ item: group }) => (
         <View className="overflow-hidden rounded-[20px] bg-grouped-card">
@@ -174,7 +188,8 @@ function Meetings({ meetings, now, checking, unavailable }: { meetings: MeetingS
       ListEmptyComponent={
         unavailable ? <EmptyState variant="plain" title="Can't show your meetings" detail="Perry can't show your meetings right now. Try again in a moment." />
           : meetings === null ? checking ? <Text accessibilityLiveRegion="polite" className="px-2 pt-5 text-sm text-foreground-muted">Loading your meetings…</Text> : undefined
-            : <EmptyState variant="plain" title="No meetings yet" detail="The desktop pet takes notes when you record a call." />
+            : meetings.length && search ? <EmptyState variant="plain" title="Nothing matches" detail={`No meeting's title has “${typed.trim()}”.`} action={<Button label="Clear" tone="secondary" onPress={() => setTyped("")} />} />
+              : <EmptyState variant="plain" title="No meetings yet" detail="The desktop pet takes notes when you record a call." />
       }
     />
   );
