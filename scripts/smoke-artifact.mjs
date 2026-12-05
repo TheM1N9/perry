@@ -47,6 +47,9 @@ const env = {
   ...(NODE !== process.execPath || process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
 };
 delete env.PERRY_ENV_FILE;
+// Windows names it Path, and a child given both would pick one of them: only the filtered PATH is kept.
+for (const name of Object.keys(env)) if (name.toUpperCase() === "PATH" && name !== "PATH") delete env[name];
+env.PATH = path.join(delimiter);
 
 const steps = [];
 let failed = false;
@@ -147,7 +150,7 @@ await check("a terminal opens", () => new Promise((done, fail) => {
     }
   });
   host.once("exit", (code) => { if (!output.includes(marker)) { clearTimeout(timer); fail(new Error(`pty-host exited ${code}: ${(errors || output).slice(-600)}`)); } });
-  const shell = windows ? { file: "cmd.exe", args: ["/d", "/c", `echo ${marker}`] } : { file: "/bin/sh", args: ["-c", `echo ${marker}`] };
+  const shell = windows ? { file: process.env.ComSpec || "C:\\Windows\\System32\\cmd.exe", args: ["/d", "/c", `echo ${marker}`] } : { file: "/bin/sh", args: ["-c", `echo ${marker}`] };
   host.stdin.write(`${JSON.stringify({ kind: "open", ...shell, options: { name: "xterm-256color", cols: 80, rows: 24, cwd: scratch, env } })}\n`);
 }));
 

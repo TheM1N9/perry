@@ -48,9 +48,6 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      # Git's tar on Windows reads "D:" in a path as a remote host without this.
-      TAR_LOCAL: ${{ startsWith(matrix.os, 'windows') && '--force-local' || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -64,20 +61,25 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       # Real folders rather than pnpm's links, so the build packs and moves as it is, Windows included.
       - run: pnpm install --frozen-lockfile --config.node-linker=hoisted
+      # The temporary folder as the shell's own tools (tar, mkdir, cd, du) read a path: on Windows Git's tar takes
+      # D:\a\_temp for a remote host. Node is handed RUNNER_TEMP as it is.
+      - name: Name the temporary folder for the shell
+        run: echo "TEMP_DIR=$(cygpath -u "$RUNNER_TEMP" 2>/dev/null || printf '%s' "$RUNNER_TEMP")" >> "$GITHUB_ENV"
       - run: bun scripts/build-artifact.ts --out "$RUNNER_TEMP/build/perry"
       - name: Pack
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/out"
-          tar $TAR_LOCAL -czf "$RUNNER_TEMP/out/perry-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP/build" perry
-          ls -la "$RUNNER_TEMP/out"
-          du -sh "$RUNNER_TEMP/build/perry" "$RUNNER_TEMP/build/perry/node_modules"
+          mkdir -p "$TEMP_DIR/out"
+          tar -czf "$TEMP_DIR/out/perry-${{ matrix.target }}.tar.gz" -C "$TEMP_DIR/build" perry
+          ls -la "$TEMP_DIR/out"
+          du -sh "$TEMP_DIR/build/perry" "$TEMP_DIR/build/perry/node_modules"
       # What is packed is what is tested, from somewhere else.
       - name: Unpack into a fresh folder
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/unpacked"
-          tar $TAR_LOCAL -xzf "$RUNNER_TEMP/out/perry-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP/unpacked"
+          mkdir -p "$TEMP_DIR/unpacked"
+          tar -xzf "$TEMP_DIR/out/perry-${{ matrix.target }}.tar.gz" -C "$TEMP_DIR/unpacked"
+          ls "$TEMP_DIR/unpacked/perry/server.js" "$TEMP_DIR/unpacked/perry/scripts/perry.mjs"
       - name: Smoke test on Node
         run: node scripts/smoke-artifact.mjs "$RUNNER_TEMP/unpacked/perry" --out "$RUNNER_TEMP/out/smoke-node-${{ matrix.target }}.json"
       # The desktop app's Electron, at the version pet/package.json pins, fetched on its own.
@@ -85,8 +87,8 @@ jobs:
         run: |
           set -euo pipefail
           version=$(node -p "require('./pet/package.json').dependencies.electron")
-          mkdir -p "$RUNNER_TEMP/electron"
-          cd "$RUNNER_TEMP/electron"
+          mkdir -p "$TEMP_DIR/electron"
+          cd "$TEMP_DIR/electron"
           echo '{"private":true}' > package.json
           pnpm add --save-exact "electron@$version"
           node node_modules/electron/install.js
