@@ -26,7 +26,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join, posix, win32 } from "node:path";
-import { HOME, PATHS, perryFile } from "../runner/home";
+import { HOME, PATHS, perryFile, steady } from "../runner/home";
 import { bold, dim, green, isEntry, red, yellow } from "./lib";
 
 export const LABEL = "com.perry.runner";
@@ -70,13 +70,16 @@ export type ServicePlan = {
 export function serviceContext(): ServiceContext {
   const env: Record<string, string> = {};
   // launchd and systemd start services with a bare PATH, where bun and codex are not.
-  if (process.platform !== "win32" && process.env.PATH) env.PATH = process.env.PATH;
+  // A release's own Node is on it by the link to the release in use, like the rest, not by a folder a later one removes.
+  if (process.platform !== "win32" && process.env.PATH) env.PATH = process.env.PATH.split(":").map(steady).join(":");
   for (const name of CARRIED_ENV) if (process.env[name]) env[name] = process.env[name]!;
   return {
     platform: process.platform,
-    repo: process.cwd(),
-    bun: process.execPath,
-    entry: perryFile("scripts", "perry", process.cwd()),
+    // A release of the perry command by the link to the release in use (steady), so the service runs a newer one once
+    // it is installed. Not on Windows, whose launcher checks the program a process was started from by its path.
+    repo: process.platform === "win32" ? process.cwd() : steady(process.cwd()),
+    bun: process.platform === "win32" ? process.execPath : steady(process.execPath),
+    entry: process.platform === "win32" ? perryFile("scripts", "perry", process.cwd()) : steady(perryFile("scripts", "perry", process.cwd())),
     home: HOME,
     userHome: homedir(),
     logFile: join(PATHS.logs, "runner.log"),

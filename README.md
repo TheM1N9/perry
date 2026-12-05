@@ -40,7 +40,7 @@ Paste this into **Terminal**:
 curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | sh
 ```
 
-The installer sets up a Git checkout in `~/perry`, installs dependencies, and opens your dashboard. Perry runs in the background and starts when you log in. Setup asks which engine to use and offers to install and sign in to it. You can skip Telegram and start with web chat alone.
+The installer puts Perry's prebuilt release for your computer in `~/.perry`, with a Node.js of its own, so nothing is compiled and nothing else needs installing, then opens your dashboard. Run it again to update. Perry runs in the background and starts when you log in. Setup asks which engine to use and offers to install and sign in to it. You can skip Telegram and start with web chat alone.
 
 Want to inspect the installer first? Read [install.ps1](install.ps1) or [install.sh](install.sh). For requirements, server setup and troubleshooting, see [INSTALL.md](INSTALL.md).
 
@@ -60,7 +60,7 @@ Your computer needs to stay on and connected for Perry to answer or run schedule
 <details>
 <summary>Install from source or on a server</summary>
 
-For source setup, install Git, Node.js 22.13 or newer, pnpm and Bun, then run:
+For a checkout you can change, `sh -s -- --source` (macOS, Linux) or `Set-Item Env:PERRY_SOURCE 1` (Windows) makes the installer clone Perry into `~/perry` and install Git, Node.js, pnpm and Bun where missing. Or install Git, Node.js 22.13 or newer, pnpm and Bun yourself, then run:
 
 ```sh
 git clone https://github.com/TheM1N9/perry.git

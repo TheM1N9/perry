@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HOME } from "../runner/home";
+import { isEntry } from "./lib";
 
 type Milestone = "Installation completed" | "Setup configured";
 type Receipt = { uuid: string; timestamp: string; sent?: boolean };
@@ -53,7 +54,8 @@ export async function trackInstallation(event: Milestone): Promise<void> {
   }
 }
 
-if (import.meta.main) {
+// Run by the installers after they install; setup imports it, bundled with it prebuilt (isEntry tells them apart).
+if (isEntry(import.meta.url, "telemetry")) {
   const event = process.argv[2];
   if (event === "Installation completed" || event === "Setup configured") await trackInstallation(event);
 }
