@@ -8,6 +8,7 @@ import { Platform, useWindowDimensions, View } from "react-native";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Work, WorkStep } from "@/convex/dashboard";
+import { serverNow } from "~/perry/clock";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { useAppearancePreferences } from "~/t3/features/settings/appearance/AppearancePreferencesProvider";
@@ -34,13 +35,16 @@ export function hasFold(work: Work | undefined): work is Work {
   return Boolean(work && work.status !== "running" && (work.stepCount > 0 || work.summary));
 }
 
-/** The time now, a second at a time while `active`; the timer stops when it is not, and on unmount. */
+/**
+ * The time now by Perry's clock (run times are Perry's), a second at a time while `active`; the timer stops when it
+ * is not, and on unmount.
+ */
 export function useSecondClock(active: boolean): number {
-  const [now, setNow] = useState(Date.now);
+  const [now, setNow] = useState(serverNow);
   useEffect(() => {
     if (!active) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    setNow(serverNow());
+    const timer = setInterval(() => setNow(serverNow()), 1000);
     return () => clearInterval(timer);
   }, [active]);
   return now;

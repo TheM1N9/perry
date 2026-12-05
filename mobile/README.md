@@ -27,11 +27,12 @@ pnpm exec expo run:ios                         # builds, installs on the simulat
 with the Apple ID signed in under Xcode → Settings → Accounts; the iPhone needs
 Developer Mode on (Settings → Privacy & Security). With a free Apple ID the app
 stays installed for 7 days and can't have push. The push switch is read when
-`ios/` is generated, and `expo run:ios` doesn't regenerate an existing `ios/`, so
-set it on the prebuild step:
+`ios/` is generated (`expo run:ios` doesn't regenerate an existing `ios/`) and
+again during the build, so keep it set for both:
 
 ```bash
-PERRY_IOS_PUSH=off pnpm exec expo prebuild --platform ios --clean
+export PERRY_IOS_PUSH=off
+pnpm exec expo prebuild --platform ios --clean
 pnpm exec expo run:ios --device --configuration Release
 ```
 

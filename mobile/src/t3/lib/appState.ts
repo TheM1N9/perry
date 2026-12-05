@@ -1,4 +1,5 @@
 // From T3 Code's apps/mobile/src/lib/appState.ts, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
+// Perry's edit: the reduce-motion seed is dropped when a change event arrived while it was being read.
 import { useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState } from "react-native";
 
@@ -50,19 +51,28 @@ function setReduceMotionEnabled(next: boolean) {
   for (const listener of reduceMotionListeners) listener();
 }
 
+// Perry: counts the change events, so a seed read before the latest one is dropped.
+let reduceMotionEvents = 0;
+function onReduceMotionChanged(next: boolean) {
+  reduceMotionEvents += 1;
+  setReduceMotionEnabled(next);
+}
+
 export function subscribeReduceMotion(onChange: Listener): () => void {
   reduceMotionListeners.add(onChange);
   if (reduceMotionSubscription === null) {
     const subscription = AccessibilityInfo.addEventListener(
       "reduceMotionChanged",
-      setReduceMotionEnabled,
+      onReduceMotionChanged,
     );
     reduceMotionSubscription = subscription;
     // The native event only reports changes; seed the current value once per
-    // observation, and drop a seed that resolves after observation stopped.
+    // observation, and drop a seed that resolves after observation stopped or
+    // after a newer change arrived.
+    const eventsAtQuery = reduceMotionEvents;
     void AccessibilityInfo.isReduceMotionEnabled().then(
       (enabled) => {
-        if (reduceMotionSubscription === subscription) setReduceMotionEnabled(enabled);
+        if (reduceMotionSubscription === subscription && reduceMotionEvents === eventsAtQuery) setReduceMotionEnabled(enabled);
       },
       () => undefined,
     );

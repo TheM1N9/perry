@@ -12,6 +12,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { ChatMessage, Work } from "@/convex/dashboard";
 import { turnErrorCopy } from "@/lib/turn-errors";
+import { serverNow } from "~/perry/clock";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { CopyTextButton } from "~/t3/features/threads/CopyTextButton";
@@ -85,7 +86,8 @@ export function ChatFeed({ chatKey, entries, server, onRetry, onDiscard, header,
   const fallback = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(fallback.current), []);
 
-  // The list's end state, reported as it changes; the listeners go with the list.
+  // The list's end state, reported as it changes (and once more when it has landed, which may be short of the end);
+  // the listeners go with the list.
   useEffect(() => {
     const state = listRef.current?.getState();
     if (!state) return;
@@ -106,7 +108,7 @@ export function ChatFeed({ chatKey, entries, server, onRetry, onDiscard, header,
       state.listen("headerSize", report),
     ];
     return () => { for (const stop of stops) stop(); };
-  }, [listRef, chatKey, readyKey]);
+  }, [listRef, chatKey, readyKey, settling]);
 
   // A tap on the messages, not a scroll, puts the keyboard away (T3's feed touch).
   const touch = useRef<{ x: number; y: number } | null>(null);
@@ -327,7 +329,7 @@ function LiveReply({ server, id, since, markdownStyles }: { server: Server; id: 
   const text = useThrottled(stream ?? "", 100);
   const step = activity?.running ? activity.step?.label : undefined;
   const capped = (stream?.length ?? 0) >= STREAM_LIMIT;
-  const [mounted] = useState(Date.now);
+  const [mounted] = useState(serverNow);
   const now = useSecondClock(true);
   const working = `Working for ${took(Math.max(0, now - (since ?? mounted)))}`;
   return (

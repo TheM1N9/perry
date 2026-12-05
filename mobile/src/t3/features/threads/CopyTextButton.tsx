@@ -1,6 +1,7 @@
 // From T3 Code's apps/mobile/src/features/threads/CopyTextButton.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 // Perry's edits: the copy and its light tap are inline (T3's lib/copyTextWithHaptic.ts), the "Copied" tick ends on a
-// timer cleared on unmount (for T3's deadline clock), and a failed copy says so in a plain alert.
+// timer cleared on unmount (for T3's deadline clock), a failed copy says so in a plain alert, and the web's refused
+// write counts as failed.
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { memo, useEffect, useState } from "react";
@@ -13,8 +14,8 @@ const COPY_FEEDBACK_DURATION_MS = 1200;
 async function tryCopyTextWithHaptic(value: string): Promise<boolean> {
   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
   try {
-    await Clipboard.setStringAsync(value);
-    return true;
+    // Perry: the web reports a refused write by returning false.
+    return await Clipboard.setStringAsync(value);
   } catch {
     return false;
   }
