@@ -4,7 +4,7 @@
  * A new time or repeat is set at once; a new title when Done is pressed or the title is left.
  */
 import { router, useLocalSearchParams } from "expo-router";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -46,25 +46,32 @@ export default function TodoSheet() {
       </View>
       {board.value === undefined ? <Loading label="Opening the to-do" />
         : !todo ? <View className="flex-1 items-center justify-center px-6"><Text className="text-center text-base text-foreground-muted">That to-do is gone.</Text></View>
-          : <Editor key={todo.id} todo={todo} readOnly={connection.status !== "online" || isPending(todo)} saveTitle={title} />}
+          : <Editor key={todo.id} todo={todo} zone={board.value.timezone} readOnly={connection.status !== "online" || isPending(todo)} saveTitle={title} />}
     </View>
   );
 }
 
-function Editor({ todo, readOnly, saveTitle }: { todo: TodoView; readOnly: boolean; saveTitle: { current: () => void } }) {
-  const actions = useTodoActions();
+function Editor({ todo, zone, readOnly, saveTitle }: { todo: TodoView; zone: string; readOnly: boolean; saveTitle: { current: () => void } }) {
+  const actions = useTodoActions(zone);
   const [ask, askSheet] = useAsk();
   const [words, setWords] = useState(todo.title);
+  // The title the field started from, so only the owner's own edit renames it. Renamed elsewhere while it is open and
+  // left alone here, the field takes the new title.
+  const [from, setFrom] = useState(todo.title);
+  if (todo.title !== from && (words === from || words === todo.title)) {
+    setFrom(todo.title);
+    if (words === from) setWords(todo.title);
+  }
   const [problem, setProblem] = useState("");
   const done = Boolean(todo.doneAt);
   const failed = (what: string) => (cause: unknown) => setProblem(`${what}: ${errorText(cause)}`);
 
   const save = () => {
     const next = words.replace(/\s+/g, " ").trim();
-    if (readOnly || !next || next === todo.title) return;
+    if (readOnly || !next || next === from || next === todo.title) return;
     void actions.rename(todo, next).catch((cause) => sayTodo({ message: `Couldn't rename “${todo.title}”: ${errorText(cause)}`, failed: true }));
   };
-  saveTitle.current = save;
+  useLayoutEffect(() => { saveTitle.current = save; });
 
   const current = repeatOf(todo.repeat);
   const other = todo.repeat && !current ? describeSchedule(todo.repeat) ?? todo.repeat : null;

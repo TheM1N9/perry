@@ -199,7 +199,7 @@ pnpm --dir mobile export    # bundles for iOS and Android
 | `src/chats/` | The Chats tab's parts: list pages, the outbox that sends each message once, uploads, voice notes, settling, and the chat screen's message list (`feed.tsx`, on Legend List: `feed-list.tsx` on the phone, `feed-list.web.tsx` in a browser), run folds (`work.tsx`), composer, and the approvals and questions docked above it (`dock.tsx`) |
 | `src/board/` | The Board's parts: lanes from Perry's Board (`lanes.ts`), rows, the kept copy, the badge's count, Pause, the shared one-second tick, motion, and the action sheet (`ask.tsx`, drawn in the page on the web) |
 | `src/needs-you/` | The answering the Board and a chat's docked cards share (`decide.ts`, `useQuestionAnswers`, `useTaskAnswer`) |
-| `src/todos/` | The To-dos tab's parts: sections and the badge's count (`list.ts`), the calls with their Undo (`actions.ts`, `undo.tsx`), quick add, rows and their swipe, the kept copy, and the sheet's date and time picker (`when-field.tsx`, `.ios.tsx`, `.android.tsx`) |
+| `src/todos/` | The To-dos tab's parts: sections and the badge's count (`list.ts`), days and repeats on Perry's clock, the owner's timezone (`zone.ts`), the calls with their Undo (`actions.ts`, `undo.tsx`), quick add, rows and their swipe, the kept copy, and the sheet's date and time picker (`when-field.tsx`, `.ios.tsx`, `.android.tsx`) |
 | `src/push/` | Registering for push, taps and notification buttons |
 | `src/ui/` | The shared building blocks, the thin progress line and the steady status (`progress-line.tsx`, `steady.ts`) |
 | `src/theme.ts` | Colours, fonts, radius and spacing from the dashboard |

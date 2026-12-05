@@ -27,8 +27,9 @@ export function readingOf(dueAt: number, now: number): string {
   return `${day}, ${clock}`;
 }
 
-export function QuickAdd({ disabled }: { disabled: boolean }) {
-  const actions = useTodoActions();
+/** `zone`: Perry's timezone, for a repeat said with it (src/todos/actions.ts). */
+export function QuickAdd({ disabled, zone }: { disabled: boolean; zone: string | undefined }) {
+  const actions = useTodoActions(zone);
   const [draft, setDraft] = useState<Draft>({ text: "", literal: false });
   const [error, setError] = useState("");
   const flight = useRef(false);
