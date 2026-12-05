@@ -1,4 +1,16 @@
+const { chmodSync, statSync } = require("node:fs");
+const { dirname, join } = require("node:path");
 const { createInterface } = require("node:readline");
+// pnpm unpacks node-pty's prebuilt spawn-helper without its execute bit, and on a Mac every terminal then fails with
+// "posix_spawnp failed". Set here, where node-pty is loaded, so installs made before this line are put right too.
+if (process.platform === "darwin") {
+  try {
+    const helper = join(dirname(require.resolve("node-pty/package.json")), "prebuilds", `${process.platform}-${process.arch}`, "spawn-helper");
+    if ((statSync(helper).mode & 0o111) === 0) chmodSync(helper, 0o755);
+  } catch {
+    // No prebuilt one (built from source) or not this user's to change: node-pty says why if a terminal fails.
+  }
+}
 const { spawn } = require("node-pty");
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 let terminal;
