@@ -5,7 +5,7 @@
 // saved, decline), with how many more wait in this chat; the provider-process, push-hooks and full-access notes go.
 // Only the details scroll, under the height the screen gives the card (`maxHeight`), so the buttons always show; the
 // command sits on a grouped surface, and Always allow is outlined on one, as the secondary tone draws nothing on the
-// card in Perry's dark theme. A rule's folder, already shown, is "this folder".
+// card in Perry's dark theme. A rule's folder, already shown, is "this folder", and what it saves sits with the buttons.
 import { Button } from "../../components/ui/Button";
 import type { PendingApproval } from "@/convex/approvals";
 import { dueLabel } from "@/lib/when";
@@ -154,11 +154,12 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         <Text className="font-sans text-xs leading-normal text-foreground-muted">
           {gt`Unanswered, it is declined at ${dueLabel(approval.expiresAt)}.`}
         </Text>
+      </ScrollView>
+      <View className="gap-2">
+        {/* With the buttons, not in the details: what Always allow saves stays in view when the details scroll. */}
         {warning ? (
           <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
         ) : null}
-      </ScrollView>
-      <View className="gap-2">
         {options.map((option) => option.decision === "always" ? (
           <OutlinedButton
             key={option.decision}
