@@ -11,6 +11,19 @@ include (keyboard-controller, reanimated, gesture-handler, native menus), so the
 app runs as a **development build**: Perry's own app, built once with Xcode or
 Android Studio, then loading its JavaScript from Metro.
 
+## What is on the phone
+
+Four tabs: **Chats**, **Board**, **To-dos**
+and **Library**. Settings opens from the gear at the left of the Chats header,
+as a page over the tabs (`src/app/(paired)/settings/`). A chat, a piece of the
+Board's work, a file and a meeting open full screen over the tabs too, and a
+task's question, a change to Brain and a to-do open as sheets.
+
+What needs a bigger screen or the computer's own permissions stays on the
+computer, and Settings → On your computer names each such area in the
+desktop's words (Riff, Brain, Projects, Apps & skills, the desktop's Settings
+sections and the rest). Nothing in the app asks you to type a command.
+
 ## Build and run it
 
 On a Mac with Xcode and CocoaPods (`brew install cocoapods`):
@@ -54,20 +67,30 @@ kept in the Keychain or Keystore. It needs a Perry with devices
 (`devices:redeem`) and `GET /api/version`; an older one gets "Update Perry".
 
 The QR code lists every address Perry has, in order: the `https://…ts.net` one
-(`tailscale serve`, see `perry remote`), the Tailscale IP, then the local
-network. The app takes the first that answers with the right server id, and
-looks again when the network changes or the app comes back to the foreground.
-A local-network address is `http://<computer's address>:7377`, which needs
-Perry to listen beyond this computer (`PERRY_HOST=0.0.0.0`) and is not
-encrypted: the app says so.
+("Reach Perry from anywhere" in Settings → Devices, over Tailscale), the
+Tailscale IP, then the local network. The app takes the first that answers with
+the right server id, and looks again when the network changes or the app comes
+back to the foreground. A local-network address is
+`http://<computer's address>:7377`, which needs "Let other devices reach Perry"
+turned on and is not encrypted: Settings → Connection says so.
+
+A pairing link opened while the phone is already paired asks first, in an
+action sheet (`src/perry/pair-link-sheet.tsx`; `src/app/+native-intent.tsx`
+keeps the router off the pair screen, which is shut while paired): the same
+Perry says "Already paired with this Perry" and nothing changes; another one
+asks "Pair with the new Perry? This phone will forget <name>.", and Pair
+unpairs and pairs with the new one on the pair screen.
 
 The banner tells apart this phone being offline, the network being in the way
 (a Wi-Fi sign-in page, DNS), Tailscale being off on the phone, Perry restarting
 and Perry not being reachable. A phone removed in Settings → Devices goes back
-to pairing and says why. Unpairing forgets the key on the phone only; remove
-the phone in Settings → Devices too.
+to pairing and says why. Unpair this phone, in Settings and asked first in an
+action sheet, forgets the key and everything kept on the phone (chats, Board,
+to-dos, the Library's lists and downloads), and asks Perry to forget its push
+token (`push:unregister`) when Perry can be reached. The device stays listed in
+Perry's Settings → Devices, without a push token, until it is removed there.
 
-## The Board and notifications
+## The Board
 
 The Board tab, in the desktop Board's lanes (`src/board/lanes.ts`), shows what
 needs you (approvals, chats' and tasks' questions, changes to Brain, results
@@ -94,12 +117,6 @@ go when answered anywhere or when they run out, and can't be answered offline.
 While an approval waits, the composer stays under it and a message steers the
 reply, as on the dashboard.
 
-Push needs a phone paired with a key of its own (not the dashboard key) and a
-Perry with `push:register`. The app asks for permission only when you press
-"Turn on notifications" on the Board or in Settings, registers on every
-connection, and unregisters when you unpair. Approve and Deny on a
-notification open the app, which sends the answer once Perry is connected.
-
 ## To-dos
 
 The To-dos tab is the owner's own to-do list, the one the desktop pet keeps on
@@ -118,41 +135,6 @@ title, when (the phone's own date and time picker; a field read the same way as
 "Add a to-do" in a browser), how it repeats (as the desktop offers: every day,
 weekdays, every week, every month), and Delete, asked first. The list paints
 from the copy kept on the phone and offline shows it, read only.
-
-An approval notification uses the category `perry_approval` with the actions
-`approve` and `deny`, and `data` `{kind, chatId?, approvalId?, questionId?,
-todoId?, meetingId?}` (`src/push/payload.ts`, `convex/notify.ts`). An
-approval or question in a chat opens that chat (`/chat/<id>?approval=<id>` or
-`?question=<id>`), with the card above the composer, or what became of it; a
-task's question and a change to Brain open the Board with its sheet; an
-approval without a chat and Approve or Deny pressed on the notification open
-the Board (`/board?approval=<id>`, `?question=<id>`); a to-do's reminder opens
-the To-dos tab with that to-do lit for a moment (`/todos?todo=<id>`); "Meeting
-notes ready" opens that meeting's notes over the Library tab
-(`/meeting/<id>`); a reply opens `/chat/<id>`, the Chats tab's screen. `perry://approval/<id>` opens the
-approval's chat, or the Board on that approval when it has none, and an older
-`/needs-you` link goes to the Board with what it named, or to the To-dos tab
-for a to-do.
-
-| Where the app runs | Push |
-|---|---|
-| Development build, Android | Needs a project id and Firebase (FCM). |
-| Development build, iPhone | Needs a project id and a paid Apple Developer account. |
-
-For a push token:
-
-1. `pnpm --dir mobile dlx eas-cli init` once, signed in to Expo: it writes
-   `extra.eas.projectId` into `app.json`.
-2. Android: add the Firebase `google-services.json` as `android.googleServicesFile`
-   and give EAS the FCM service account key
-   ([Expo's guide](https://docs.expo.dev/push-notifications/fcm-credentials/)).
-3. iPhone with a paid account: EAS or Xcode creates the push key.
-
-**iPhone without a paid Apple account:** Xcode refuses to sign an app that asks
-for push. Build with `PERRY_IOS_PUSH=off` in the environment (`app.config.ts`
-then turns off `enableRemoteNotifications` for `expo-notifications`). The app
-asks for no notification permission, says in Settings that notifications are off
-and why, and everything else works, the Board included. Android builds ignore it.
 
 ## The Library
 
@@ -195,27 +177,76 @@ each file and meeting, never a file's bytes), with a thin line while they
 update, and offline show that copy, read only. A file not downloaded yet says
 it needs Perry.
 
-## Dashboard and Settings
+## Notifications
 
-The Dashboard tab is Perry's dashboard in a web view, signed in as this phone:
-it loads `<address>/#key=<the phone's key>`, and the page trades the key for a
-device session cookie, as `perry open`'s link does. It runs with the phone's
-scope, so what a phone may not do says "Not available on this device". Links to
-other sites open in the system browser, downloads and stored files go to the
-share sheet (`src/dashboard/page.ts`), iPhone has pull to refresh, and
-Android's back button goes back in the page first.
+Push needs a phone paired with a key of its own (not the dashboard key) and a
+Perry with `push:register`. The app asks for permission only when you press
+"Turn on notifications" on the Board or in Settings → Notifications, registers
+on every connection, and unregisters when you unpair. Settings → Notifications
+also has the previews switch and what this phone is told about (approvals,
+questions, finished replies, to-do reminders, meeting notes, and Telegram and
+WhatsApp too), saved with `push:setPrefs`. Approve and Deny on a notification
+open the app, which sends the answer once Perry is connected.
 
-Unpairing from Settings also ends the dashboard's sign-in on the phone when
-Perry can be reached. When it can't, the sign-in's cookie stays in the app's
-private storage until the phone is removed in Settings → Devices.
+An approval's notification uses the category `perry_approval` with the
+actions `approve` and `deny`; every notification's `data` is `{kind, chatId?,
+approvalId?, questionId?, todoId?, meetingId?}` (`src/push/payload.ts`,
+`convex/notify.ts`). Where each opens:
 
-Settings pauses and resumes Perry and chooses what this phone is notified of
-(the previews switch is with the push status). The notification switches need a
-phone paired with a key of its own (not the dashboard key) and a Perry with
-`push:setPrefs`.
+| Notification | Opens |
+|---|---|
+| An approval or question in a chat | That chat (`/chat/<id>?approval=<id>` or `?question=<id>`), with the card above the composer, or what became of it |
+| A task's question, a change to Brain | The Board with it in a sheet |
+| An approval without a chat; Approve or Deny pressed on a notification | The Board (`/board?approval=<id>`, `?question=<id>`), which says what became of it |
+| A to-do's reminder | The To-dos tab with that to-do lit for a moment (`/todos?todo=<id>`) |
+| Meeting notes ready | That meeting's notes over the Library tab (`/meeting/<id>`) |
+| A finished reply | The chat (`/chat/<id>`) |
 
-The web target has no web view, so the Dashboard tab only works on a phone or
-simulator.
+`perry://approval/<id>` opens the approval's chat, or the Board on that
+approval when it has none, and an older `/needs-you` link goes to the Board
+with what it named, or to the To-dos tab for a to-do.
+
+| Where the app runs | Push |
+|---|---|
+| Development build, Android | Needs a project id and Firebase (FCM). |
+| Development build, iPhone | Needs a project id and a paid Apple Developer account. |
+
+For a push token:
+
+1. `pnpm --dir mobile dlx eas-cli init` once, signed in to Expo: it writes
+   `extra.eas.projectId` into `app.json`.
+2. Android: add the Firebase `google-services.json` as `android.googleServicesFile`
+   and give EAS the FCM service account key
+   ([Expo's guide](https://docs.expo.dev/push-notifications/fcm-credentials/)).
+3. iPhone with a paid account: EAS or Xcode creates the push key.
+
+**iPhone without a paid Apple account:** Xcode refuses to sign an app that asks
+for push. Build with `PERRY_IOS_PUSH=off` in the environment (`app.config.ts`
+then turns off `enableRemoteNotifications` for `expo-notifications`). The app
+asks for no notification permission, says in Settings → Notifications that they
+are off and why, and everything else works, the Board included. Android builds
+ignore it.
+
+## Settings
+
+Settings is a grouped list in T3 Code's look (`src/t3/features/settings`), each
+row a label and where it stands, the details a page down:
+
+- **Perry on <the computer's name>**, Connected, Reconnecting… or Can't reach;
+  it opens Connection.
+- **Pause Perry** (Running) or **Resume Perry** (Paused), through the Board's
+  own action sheet and call (`src/board/pause.tsx`, `pause:set`). Schedules
+  missed while paused show under it, with "Run now or Skip them on the Board",
+  and open the Board.
+- **This phone:** Notifications (On or Off), Chats ("Settle after 7 days": the
+  settle and delete days, `settle:setRetention`), and Connection (Tailscale,
+  Wi-Fi or Internet: the address in use, the others, the warning for one not
+  encrypted, and Try again).
+- **On your computer**, which lists what stays on the computer, each with a
+  line on what it is. Its rows open nothing.
+- **About**: the app's and Perry's versions on the row, Perry's build on its
+  page.
+- **Unpair this phone**, asked first.
 
 ## Checks
 
@@ -224,15 +255,34 @@ pnpm --dir mobile typecheck
 pnpm --dir mobile export    # bundles for iOS and Android
 ```
 
+## End-to-end checks
+
+The harnesses in `artifacts/` run the app's web export (`expo export --platform
+web`, made by `artifacts/mobile-chats/phone.ts`) in headless Chrome against a
+throwaway Perry: `apps-integration` (pairing, chats, the Board, To-dos, Library,
+Settings and On your computer, the desktop app), `apps-push`,
+`apps-pairing-network`, `mobile-chats`, `apps-chats`, `settle-chats` and
+`apps-dashboard-security`. Each takes an output folder and writes
+`result.json` and screenshots there:
+
+```bash
+pnpm build                                   # at the repository root
+bun artifacts/apps-integration/run.ts <out>  # PERRY_E2E_WEB=<export> reuses a web export
+```
+
+In the web export the action sheets are drawn in the page (`src/board/ask.web.tsx`)
+and `src/push/device.web.ts` stands in for the phone's notifications. No harness
+runs a native build: native action sheets, push delivery, the camera and the
+share sheet need a simulator or a phone.
+
 ## What is where
 
 | Path | What is there |
 |---|---|
-| `src/app/` | The screens (Expo Router): pairing, then, behind the pairing (`(paired)/`), the tabs (Chats, Board, To-dos, Library, Dashboard, Settings), and over them a chat, a work item (`work/[id].tsx`), the Board's sheet (`ask/[id].tsx`), a to-do's sheet (`todo/[id].tsx`), a Library file (`file/[id].tsx`) and a meeting with its transcript (`meeting/[id]/`); `needs-you.tsx` sends older links to the Board or the To-dos tab |
+| `src/app/` | The screens (Expo Router): pairing, then, behind the pairing (`(paired)/`), the tabs (Chats, Board, To-dos, Library), and over them Settings and its pages (`settings/`), a chat, a work item (`work/[id].tsx`), the Board's sheet (`ask/[id].tsx`), a to-do's sheet (`todo/[id].tsx`), a Library file (`file/[id].tsx`) and a meeting with its transcript (`meeting/[id]/`); `needs-you.tsx` sends older links to the Board or the To-dos tab |
 | `src/t3/` | T3 Code's mobile components, ported with its file layout; `src/t3/lib/gt.tsx` and the appearance and layout stand-ins replace T3-only modules |
-| `src/perry/` | `usePerry()`, pairing, finding the server's address, the connection, where the key is kept |
-| `src/dashboard/` | The dashboard's web view, its links and downloads |
-| `src/settings/` | Pause and the notification switches |
+| `src/perry/` | `usePerry()`, pairing, a pairing link opened while paired (`pair-link.ts`, `pair-link-sheet.tsx`), finding the server's address, the connection, where the key is kept |
+| `src/settings/` | The Settings gear, the page frame and its words, and the Notifications and Chats pages' parts |
 | `src/chats/` | The Chats tab's parts: list pages, the outbox that sends each message once, uploads, voice notes, settling, and the chat screen's message list (`feed.tsx`, on Legend List: `feed-list.tsx` on the phone, `feed-list.web.tsx` in a browser), run folds (`work.tsx`), composer, and the approvals and questions docked above it (`dock.tsx`) |
 | `src/board/` | The Board's parts: lanes from Perry's Board (`lanes.ts`), rows, the kept copy, the badge's count, Pause, the shared one-second tick, motion, and the action sheet (`ask.tsx`, drawn in the page on the web) |
 | `src/needs-you/` | The answering the Board and a chat's docked cards share (`decide.ts`, `useQuestionAnswers`, `useTaskAnswer`) |

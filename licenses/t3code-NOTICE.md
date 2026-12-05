@@ -96,3 +96,13 @@ isn't in Perry's build, so Android and the web show T3's flat control, and an iP
 `themeColorContrastRatio` as written. Its views use T3's `Chip`, `SearchField`, `EmptyState`, `Button` and `Menu`, with
 no further edits; its words, filters, groups and what a file and a meeting offer follow Perry's desktop Library and
 Meetings (`components/dashboard/screens/library.tsx`, `meetings.tsx`), in Perry's own `mobile/src/library/`.
+
+Settings, opened from a gear on the Chats tab, is laid out as T3 Code's settings screens are. Adapted, each naming
+Perry's edits at its top: `features/settings/components/SettingsRow.tsx` (a row opens an Expo Router address or runs
+its action, with no split-view sidebar), Perry's `mobile/src/app/(paired)/settings/index.tsx` from
+`features/settings/SettingsRouteScreen.tsx` (Perry's own rows in T3's grouped list, without its search, sidebar or
+environment filter) and `mobile/src/app/(paired)/settings/about.tsx` from `features/settings/SettingsAboutRouteScreen.tsx`
+(the app's and Perry's versions and Perry's build, without the update check, licenses or diagnostics). Its pages use
+T3's `ListSection`, `ListRowLayout`, `ListToggleRow` and `ListActionRow`; `ListRow.tsx` and `ListActionRow.tsx` take a
+test id, named at their top. Pause reuses the Board's sheet, and its words, the On your computer list and the
+Notifications, Chats and Connection pages follow Perry's desktop and its earlier phone Settings.
