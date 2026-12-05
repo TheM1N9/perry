@@ -53,6 +53,7 @@ import * as lib_library from "../convex/lib/library";
 import * as lib_meetings from "../convex/lib/meetings";
 import * as lib_notes from "../convex/lib/notes";
 import * as lib_pages from "../convex/lib/pages";
+import * as lib_plain from "../convex/lib/plain";
 import * as lib_price from "../convex/lib/price";
 import * as lib_provenance from "../convex/lib/provenance";
 import * as lib_recall from "../convex/lib/recall";
@@ -87,6 +88,7 @@ import * as lib_turn_delivery from "../convex/lib/turn-delivery";
 import * as lib_turn_health from "../convex/lib/turn-health";
 import * as lib_turn_stream from "../convex/lib/turn-stream";
 import * as lib_turnLimits from "../convex/lib/turnLimits";
+import * as lib_updates from "../convex/lib/updates";
 import * as lib_usage from "../convex/lib/usage";
 import * as lib_whatsappFormat from "../convex/lib/whatsappFormat";
 import * as lib_workspace from "../convex/lib/workspace";
@@ -191,6 +193,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/meetings": lib_meetings,
   "lib/notes": lib_notes,
   "lib/pages": lib_pages,
+  "lib/plain": lib_plain,
   "lib/price": lib_price,
   "lib/provenance": lib_provenance,
   "lib/recall": lib_recall,
@@ -225,6 +228,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/turn-health": lib_turn_health,
   "lib/turn-stream": lib_turn_stream,
   "lib/turnLimits": lib_turnLimits,
+  "lib/updates": lib_updates,
   "lib/usage": lib_usage,
   "lib/whatsappFormat": lib_whatsappFormat,
   "lib/workspace": lib_workspace,
