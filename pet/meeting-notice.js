@@ -312,9 +312,12 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
   const hover = (resting) => {
     if (prompt?.hover === "ending") { holdEnding?.(resting); return; }
     if (!expiry || expiry.id !== prompt?.id) return;
-    clearTimeout(expiryTimer);
-    if (resting && expiry.at) expiry = { id: expiry.id, left: Math.max(0, expiry.at - Date.now()) };
-    else if (!resting && expiry.left !== undefined) {
+    // Only a pause or a resume touches the clock: a leave that heard no hover on this card (it came in under a resting pointer) leaves it running.
+    if (resting && expiry.at) {
+      clearTimeout(expiryTimer);
+      expiry = { id: expiry.id, left: Math.max(0, expiry.at - Date.now()) };
+    } else if (!resting && expiry.left !== undefined) {
+      clearTimeout(expiryTimer);
       const left = Math.max(expiry.left, AFTER_HOVER_MS);
       expiry = { id: expiry.id, at: Date.now() + left };
       expiryTimer = setTimeout(expire, left);
