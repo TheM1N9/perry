@@ -88,6 +88,8 @@ function FileView({ item, live, server, offline, here }: { item: Shown; live: bo
   const flight = useRef<AbortController | null>(null);
   useEffect(() => () => flight.current?.abort(), []);
   const onPhone = keptFile(item.id) !== null;
+  // The page's own width, which the picture fills as the details card does.
+  const [width, setWidth] = useState<number | null>(null);
   const reachable = !offline || onPhone;
 
   const run = (what: "open" | "share") => {
@@ -97,7 +99,8 @@ function FileView({ item, live, server, offline, here }: { item: Shown; live: bo
     setBusy(what);
     setSaid(null);
     const file = { id: item.id, name: item.name, contentType: item.contentType };
-    const job = what === "share" ? shareFile(server, file, controller.signal)
+    // Share is done once the share sheet is up: the sheet is the answer, and Open and Delete wait no longer for it.
+    const job = what === "share" ? shareFile(server, file, controller.signal, () => { if (!controller.signal.aborted) setBusy(null); })
       : fetchFile(server, file, controller.signal).then((uri) => openFile(uri, file)).then((opened) => {
         if (!opened) setSaid({ tone: "quiet", text: "No app on this phone opens this kind of file. Share it to save it or send it on." });
       });
@@ -132,8 +135,8 @@ function FileView({ item, live, server, offline, here }: { item: Shown; live: bo
   return (
     <>
       <Text testID="library-file-name" selectable className="font-t3-bold text-xl text-foreground">{item.name}</Text>
-      <View testID="library-preview" accessibilityLabel={preview === "image" ? item.name : undefined}>
-        {preview === "image" ? <Picture item={item} server={server} offline={offline} />
+      <View testID="library-preview" accessibilityLabel={preview === "image" ? item.name : undefined} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+        {preview === "image" ? <Picture item={item} server={server} offline={offline} width={width} />
           : (
             <View className="h-44 overflow-hidden rounded-[20px] bg-grouped-card">
               <Thumb item={item} server={server} large />
@@ -143,7 +146,7 @@ function FileView({ item, live, server, offline, here }: { item: Shown; live: bo
       {!reachable ? <Text className="text-sm text-foreground-muted">This file isn't on this phone yet. It needs Perry to open or share it.</Text> : null}
       <View className="flex-row flex-wrap gap-2">
         {preview !== "image" && OPENS_FILES ? <Button label="Open" loading={busy === "open"} tone="primary" disabled={!reachable || busy !== null} onPress={() => run("open")} /> : null}
-        <Button label="Share" loading={busy === "share"} tone={preview === "image" || !OPENS_FILES ? "primary" : "secondary"} disabled={!reachable || busy !== null} onPress={() => run("share")} />
+        <Button label="Share" loading={busy === "share"} tone={preview === "image" || !OPENS_FILES ? "primary" : "outline"} disabled={!reachable || busy !== null} onPress={() => run("share")} />
         <Button label="Delete" loading={busy === "delete"} tone="danger" disabled={offline || !live || busy !== null} onPress={askDelete} />
       </View>
       {/* Share from the phone's own copy needs no word: the share sheet is the answer. */}
@@ -154,7 +157,7 @@ function FileView({ item, live, server, offline, here }: { item: Shown; live: bo
         <Fact label="Added" value={fullDate(item.createdAt)} />
         <Fact label="By" value={`${BY[item.by]} · ${HOW[item.how]}`} />
         {chat ? (
-          <Pressable testID="library-file-source" accessibilityRole="link" accessibilityLabel={`From the chat ${item.source.label}`} accessibilityHint="Opens the chat"
+          <Pressable testID="library-file-source" accessibilityRole="link" accessibilityLabel={`Chat: ${item.source.label}`} accessibilityHint="Opens the chat"
             onPress={() => router.push({ pathname: "/chat/[id]", params: { id: chat } })}
             className="min-h-12 flex-row items-center gap-3 border-t border-separator px-4 py-3 active:bg-row-hover">
             <Text className="w-[72px] text-sm text-foreground-muted">Chat</Text>
@@ -185,9 +188,10 @@ function Fact({ label, value, first = false, mono = false, testID }: { label: st
  * download cache's cap; one already on the phone shows at once. In a browser it is fetched with the phone's key,
  * which React Native Web's Image can't send.
  */
-function Picture({ item, server, offline }: { item: Shown; server: Server; offline: boolean }) {
+function Picture({ item, server, offline, width }: { item: Shown; server: Server; offline: boolean; width: number | null }) {
   const { width: screen } = useWindowDimensions();
-  const side = Math.min(screen, 640) - 32;
+  // Until the page is measured, the screen less the page's sides (px-4, at Perry's 14-point rem).
+  const side = width ?? Math.min(screen, 640) - 28;
   const [shown, setShown] = useState<string | null>(() => keptFile(item.id));
   const [failed, setFailed] = useState(false);
   // A copy that won't load (the system cleared it) is fetched once more, which downloads it again.

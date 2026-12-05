@@ -173,10 +173,13 @@ export function clearFiles() {
 }
 
 /** The file out through the share sheet, downloaded first when it isn't yet. */
-export async function shareFile(server: Server, file: FileRef, signal: AbortSignal) {
+export async function shareFile(server: Server, file: FileRef, signal: AbortSignal, onShown?: () => void) {
   const uri = await fetchFile(server, file, signal);
   if (!(await Sharing.isAvailableAsync())) throw new Error("This phone can't share files.");
-  await Sharing.shareAsync(uri, { dialogTitle: file.name, mimeType: file.contentType.split(";")[0] });
+  // The share sheet answers only once it closes; onShown says it is going up.
+  const shown = Sharing.shareAsync(uri, { dialogTitle: file.name, mimeType: file.contentType.split(";")[0] });
+  onShown?.();
+  await shown;
 }
 
 /** Opens the file in the phone's own viewer (Quick Look on an iPhone, the app that opens it on Android), when it has one. */

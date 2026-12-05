@@ -972,7 +972,7 @@ try {
     const asked = (await p.js(`location.pathname`) as string).split("/").pop()!;
     assert.notEqual(asked, chatId);
     const question = (await app.messagesOf(asked)).find((m) => m.role === "user")?.text ?? "";
-    assert.ok(question.startsWith(`Let's review my meeting “${MEETING_TITLE}”`) && question.includes("What did we agree?"), `not the meeting's question: ${question}`);
+    assert.ok(question.startsWith(`“${MEETING_TITLE}” (`) && question.includes("What did we agree?"), `not the meeting's question: ${question}`);
     // Its id last, for Perry to open it by (read_meeting_transcript), after what the owner reads.
     assert.ok(question.trimEnd().endsWith(`(Meeting id: ${meetingId})`), `not the meeting's id at the end: ${question}`);
     await until(async () => !(await app.getChat(asked)).isRunning && (await app.lastReply(asked)).length > 0, "Perry's answer", 90);

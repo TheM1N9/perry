@@ -150,7 +150,7 @@ owner.
     `meeting-actions`), its notes and transcript kept on the phone
     (`perry.library-meeting-pages`); Add to to-dos puts it on `todos:board`; Transcript opens
     `/meeting/<id>/transcript` with what was said; "Ask about this meeting"
-    opens a new chat that starts "Let's review my meeting “Phone sync”" with the
+    opens a new chat that starts "“Phone sync” (<when>):" with the
     question and ends with "(Meeting id: <id>)", and the fake engine answers there. `meetingNotificationOpensItsPage`: the
     meeting's notification, opened from the Chats tab, lands on
     `/meeting/<id>`; Rename (in the header, `[data-testid="meeting-menu"]`, on

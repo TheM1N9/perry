@@ -230,7 +230,7 @@ function ActionItem({ text, owner, added, first, disabled, onAdd }: { text: stri
           <Text selectable className="text-base text-foreground">{text}</Text>
           {owner ? <Text className="text-sm text-foreground-muted">{owner}</Text> : null}
         </View>
-        <Button label={added ? "Added" : "Add to to-dos"} accessibilityLabel={added ? `Added to to-dos: ${text}` : `Add to to-dos: ${text}`} tone={added ? "text" : "secondary"} size="compact"
+        <Button label={added ? "Added" : "Add to to-dos"} accessibilityLabel={added ? `Added to to-dos: ${text}` : `Add to to-dos: ${text}`} tone={added ? "text" : "outline"} size="compact"
           loading={busy} disabled={added || disabled}
           onPress={() => {
             setBusy(true);
@@ -311,9 +311,10 @@ function AskBar({ meeting, disabled, onHeight }: { meeting: MeetingView; disable
     seen.current = false;
     const requestId = outbox.send({
       chatId: null, files: [], duringReply: false,
-      // Named by its title and when, as the owner knows it, and its id last, which Perry opens it by
-      // (read_meeting_transcript): no hidden context reaches the engine, and list_meetings shows only the newest.
-      text: `Let's review my meeting “${meeting.title}” from ${fullDate(meeting.startedAt)}. Read its transcript and notes first, then help me with my questions.\n\n${question}\n\n(Meeting id: ${meeting.id})`,
+      // The meeting first, by its title and when, so the chat's title reads at a glance, then the question; last, its id,
+      // which Perry opens it by (read_meeting_transcript): no hidden context reaches the engine, and list_meetings shows
+      // only the newest.
+      text: `“${meeting.title}” (${fullDate(meeting.startedAt)}): ${question}\n\nRead this meeting's transcript and notes first. (Meeting id: ${meeting.id})`,
     });
     setAsking(requestId);
   };

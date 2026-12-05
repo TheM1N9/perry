@@ -36,6 +36,8 @@ export default function Transcript() {
     return () => { current = false; };
   }, [serverId, id]);
   const said = (segments.value ?? kept)?.filter((segment) => segment.text.trim());
+  // The kept transcript, shown because Perry can't answer: said so, as the notes page says it.
+  const asSeen = segments.value === undefined && kept !== undefined && (offline || segments.unavailable);
   const loading = useSteady(said === undefined && !offline && !segments.unavailable);
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -47,7 +49,12 @@ export default function Transcript() {
         contentInsetAdjustmentBehavior="automatic"
         initialNumToRender={30}
         contentContainerStyle={{ width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: 16, paddingTop: 12, paddingBottom: 40, gap: 18 }}
-        ListHeaderComponent={<ConnectionBanner />}
+        ListHeaderComponent={
+          <View className="gap-3">
+            <ConnectionBanner />
+            {asSeen ? <Text className="text-sm text-foreground-muted">Can't reach Perry. This is the transcript as last seen.</Text> : null}
+          </View>
+        }
         renderItem={({ item: segment }) => (
           <View className="gap-1">
             <View className="flex-row items-baseline gap-2">

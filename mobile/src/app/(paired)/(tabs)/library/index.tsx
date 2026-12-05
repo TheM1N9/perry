@@ -78,7 +78,8 @@ export default function Library() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       {lining ? <ProgressLine label={view === "files" ? "Updating your files" : "Updating your meetings"} /> : <View style={{ height: 2 }} />}
-      <View className="w-full gap-3 self-center px-4 pt-3" style={{ maxWidth: MAX_WIDTH }}>
+      {/* The list's own sides (16), not px-4, which is 14 at Perry's rem: the switch lines up with the search and grid. */}
+      <View className="w-full gap-3 self-center pt-3" style={{ maxWidth: MAX_WIDTH, paddingHorizontal: 16 }}>
         <ConnectionBanner />
         <SegmentedControl options={PANES} selected={view} onSelect={(next) => { setView(next); router.setParams({ view: next }); }} role="tab" />
         {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">Can't reach Perry. {view === "files" ? "These are your files" : "These are your meetings"} as last seen, and nothing can be changed until Perry is back.</Text> : null}
@@ -147,7 +148,7 @@ function Files({ items, total, server, now, checking, unavailable }: {
           unavailable ? <EmptyState variant="plain" title="Can't show your files" detail="Perry can't show the Library right now. Try again in a moment." />
             : items === null ? checking ? <Text accessibilityLiveRegion="polite" className="px-2 pt-5 text-sm text-foreground-muted">Loading your files…</Text> : undefined
               : none ? <EmptyState variant="plain" title="No files yet" detail="What you send Perry and what it makes show here." />
-                : filtered ? <EmptyState variant="plain" title="Nothing matches" detail={search ? `No file's name has “${search}”.` : "No files like that yet."} action={<Button label="Clear" tone="secondary" onPress={clear} />} />
+                : filtered ? <EmptyState variant="plain" title="Nothing matches" detail={search ? `No file's name has “${search}”.` : "No files like that yet."} action={<Button label="Clear" tone="outline" onPress={clear} />} />
                   : undefined
         }
       />
@@ -188,7 +189,7 @@ function Meetings({ meetings, now, checking, unavailable }: { meetings: MeetingS
       ListEmptyComponent={
         unavailable ? <EmptyState variant="plain" title="Can't show your meetings" detail="Perry can't show your meetings right now. Try again in a moment." />
           : meetings === null ? checking ? <Text accessibilityLiveRegion="polite" className="px-2 pt-5 text-sm text-foreground-muted">Loading your meetings…</Text> : undefined
-            : meetings.length && search ? <EmptyState variant="plain" title="Nothing matches" detail={`No meeting's title has “${typed.trim()}”.`} action={<Button label="Clear" tone="secondary" onPress={() => setTyped("")} />} />
+            : meetings.length && search ? <EmptyState variant="plain" title="Nothing matches" detail={`No meeting's title has “${typed.trim()}”.`} action={<Button label="Clear" tone="outline" onPress={() => setTyped("")} />} />
               : <EmptyState variant="plain" title="No meetings yet" detail="The desktop pet takes notes when you record a call." />
       }
     />

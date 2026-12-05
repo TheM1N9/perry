@@ -56,7 +56,7 @@ export function clearFiles() {
   kept.clear();
 }
 
-export async function shareFile(server: Server, file: FileRef, signal: AbortSignal) {
+export async function shareFile(server: Server, file: FileRef, signal: AbortSignal, onShown?: () => void) {
   const url = await fetchFile(server, file, signal);
   const link = document.createElement("a");
   link.href = url;
@@ -65,6 +65,7 @@ export async function shareFile(server: Server, file: FileRef, signal: AbortSign
   document.body.appendChild(link);
   link.click();
   link.remove();
+  onShown?.();
 }
 
 export async function openFile(_uri: string, _file: FileRef): Promise<boolean> {

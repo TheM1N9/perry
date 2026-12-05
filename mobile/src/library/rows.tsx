@@ -26,6 +26,8 @@ export function GroupHeader({ title, count }: { title: string; count: number }) 
 }
 
 const KIND_SYMBOL: Record<LibraryKind, AppSymbolName> = { image: "photo", document: "doc.text", media: "play", other: "doc" };
+/** What a screen reader calls a file it can't show, after its extension: "PDF document", not the symbol's own name. */
+const KIND_WORD: Record<LibraryKind, string> = { image: "image", document: "document", media: "audio or video", other: "file" };
 
 /** What a tile shows of a file: the picture itself, or its kind and the end of its name. */
 export function Thumb({ item, server, large = false }: { item: Pick<LibraryItem, "id" | "name" | "kind" | "contentType">; server: Server; large?: boolean }) {
@@ -53,7 +55,7 @@ export function Thumb({ item, server, large = false }: { item: Pick<LibraryItem,
   }
   const ext = extension(item.name);
   return (
-    <View className="h-full w-full items-center justify-center gap-1">
+    <View accessible accessibilityRole="image" accessibilityLabel={ext ? `${ext} ${KIND_WORD[item.kind]}` : KIND_WORD[item.kind]} className="h-full w-full items-center justify-center gap-1">
       <SymbolView name={KIND_SYMBOL[item.kind]} size={large ? 40 : 24} tintColorClassName="accent-icon-muted" type="monochrome" />
       {ext ? <Text className={cn("font-t3-medium tracking-wide text-foreground-muted", large ? "text-sm" : "text-[11px]")}>{ext}</Text> : null}
     </View>
