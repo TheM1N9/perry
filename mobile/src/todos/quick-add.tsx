@@ -58,7 +58,7 @@ export function QuickAdd({ disabled }: { disabled: boolean }) {
         <AppTextInput testID="todo-add" className="flex-1" accessibilityLabel="Add a to-do" placeholder="Add a to-do: “call Sam 2pm”"
           value={draft.text} editable={!disabled} autoCapitalize="sentences" autoCorrect returnKeyType="done" submitBehavior="submit"
           onChangeText={(value) => { setDraft({ text: value, literal: false }); setError(""); }} onSubmitEditing={() => void submit()} />
-        <Button label="Add" accessibilityLabel="Add to-do" tone="secondary" disabled={!read || disabled} onPress={() => void submit()} />
+        <View><Button label="Add" accessibilityLabel="Add to-do" tone="secondary" disabled={!read || disabled} onPress={() => void submit()} /></View>
       </View>
       <View accessibilityLiveRegion="polite" className="min-h-5 flex-row flex-wrap items-center gap-x-1.5 gap-y-1 px-1">
         {read ? (

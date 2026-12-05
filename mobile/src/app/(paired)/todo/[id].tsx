@@ -38,7 +38,7 @@ export default function TodoSheet() {
   const title = useRef<() => void>(() => {});
   const done = () => { title.current(); router.back(); };
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <View testID="todo-sheet" style={{ flex: 1, backgroundColor: colors.background }}>
       <View className="flex-row items-center justify-end px-3 pt-2">
         <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={done} hitSlop={8} className="min-h-[44px] justify-center px-2 active:opacity-60">
           <Text className="font-t3-semibold text-base text-primary-text">Done</Text>
