@@ -123,7 +123,13 @@ try {
   const lost = chat(dailyChat)?.resume?.cursor as string | undefined;
   notes.deadSession_setup = { firstRun: first.turn?.status, engine: first.turn?.engine, cursor: lost ?? null };
   if (!lost || first.turn?.status !== "done") throw new Error("the daily summary's first run on Claude did not make a session");
-  rmSync(join(claudeHome, "sessions", `${lost}.json`));
+  // An owner's chat in a project loses its session the same way: the new one needs the project's instructions again.
+  const project = await call<string>("projects:create", { key: KEY, name: "Lamps", instructions: "Answer in one line." });
+  const projectChat = await call<string>("dashboard:createChat", { key: KEY });
+  await call("projects:moveChat", { key: KEY, id: projectChat, projectId: project });
+  await p.exchange(projectChat, "Which lamp first?");
+  const projectLost = chat(projectChat)?.resume?.cursor as string | undefined;
+  for (const session of [lost, projectLost]) rmSync(join(claudeHome, "sessions", `${session}.json`));
   p.stop(runner);
   await until(() => runner!.exitCode !== null || runner!.signalCode !== null, "the runner to stop", 30);
   await startRunner();
@@ -136,8 +142,12 @@ try {
   check("deadSession_newSessionTakesOver", Boolean(after) && after !== lost && fresh.length > 0, { before: lost, after: after ?? null });
   check("deadSession_keepsTheChatSoFar", fresh.some((entry) => entry.message.history === true), fresh.map((entry) => entry.message));
   const again = await runJob(daily);
-  check("deadSession_nextRunResumesTheNewOne", again.turn?.status === "done" && chat(dailyChat)?.resume?.cursor === after && claudeLog().filter((entry) => entry.missing).length === 1,
+  check("deadSession_nextRunResumesTheNewOne", again.turn?.status === "done" && chat(dailyChat)?.resume?.cursor === after && claudeLog().filter((entry) => entry.missing === lost).length === 1,
     { status: again.turn?.status, cursor: chat(dailyChat)?.resume?.cursor ?? null });
+  await p.exchange(projectChat, "And after that?").catch((error) => { notes.projectChat = String(error).slice(0, 300); });
+  const projectNow = chat(projectChat)?.resume?.cursor as string | undefined;
+  const projectTold = claudeLog().filter((entry) => entry.message?.session === projectNow).map((entry) => ({ project: entry.message.project, history: entry.message.history }));
+  check("deadSession_projectChatIsToldItsProjectAgain", Boolean(projectLost) && projectNow !== projectLost && projectTold[0]?.project === true && projectTold[0]?.history === true, { newSession: projectNow !== projectLost, told: projectTold });
 
   // 2. The daily summary's chat pinned to a computer that is offline (last heard from ten minutes ago): it runs on the
   //    computer that is online, starting a session there. A job the owner made and an owner's own chat, pinned the same
@@ -265,6 +275,9 @@ try {
     copies[kind] = made.id;
   }
   sql(`UPDATE "doc_jobs" SET doc = json_set(doc, '$.lastError', 'The runner for this chat is offline.') WHERE _id = ?`, [originals.heartbeat._id]);
+  // The owner's own time for the heartbeat is on the copy that will be retired.
+  const OWN_TIME = "15,45 9-20 * * *";
+  await call("jobs:update", { id: originals.heartbeat._id, schedule: OWN_TIME });
   // A copy whose last run hit a plan's limit: retired, it must not be picked up as a run to make good.
   sql(`UPDATE "doc_jobs" SET doc = json_set(doc, '$.lastError', 'You have hit your usage limit.', '$.lastRunAt', ?) WHERE _id = ?`, [Date.now(), copies.consolidate]);
   const heartbeatChat = originals.heartbeat.conversationId as string | undefined;
@@ -280,14 +293,15 @@ try {
   { heartbeatKept: live.find((row) => row.builtin === "heartbeat")?._id === copies.heartbeat ? "the healthy copy" : "the broken original" });
   const retiredHeartbeat = job(originals.heartbeat._id);
   const historyAfter = await history(heartbeatChat);
-  check("duplicates_retiredCopyKeepsItsHistory", retired.length === 4 && !retiredHeartbeat.enabled && retiredHeartbeat.duplicateOf === copies.heartbeat && /\(duplicate\)$/.test(retiredHeartbeat.name)
+  check("duplicates_retiredCopyKeepsItsHistory", retired.length === 4 && !retiredHeartbeat.enabled && retiredHeartbeat.duplicateOf === copies.heartbeat && retiredHeartbeat.name.endsWith("(duplicate)")
     && Boolean(heartbeatChat) && chat(heartbeatChat!)?.title === `⏰ ${retiredHeartbeat.name}` && historyAfter.messages === kept.messages && historyAfter.runs === kept.runs && kept.runs > 0,
   { retired: retired.length, name: retiredHeartbeat.name, enabled: retiredHeartbeat.enabled, chatTitle: heartbeatChat ? chat(heartbeatChat)?.title ?? null : null, before: kept, after: historyAfter });
   await call("jobs:tick");
   check("duplicates_stayDone", jobs().filter((row) => row.builtin).length === 4 && jobs().filter((row) => row.duplicateOf).length === 4, { builtins: jobs().filter((row) => row.builtin).length });
 
+  check("duplicates_ownersScheduleCarriesOver", builtin("heartbeat").schedule === OWN_TIME && builtin("heartbeat").nextRunAt > Date.now(), { schedule: builtin("heartbeat").schedule });
   const spare = jobs().filter((row) => row.duplicateOf);
-  check("duplicates_nothingWaitsForARetiredCopy", spare.length === 4 && spare.every((row) => !row.waiting && !row.recovery), spare.map((row) => ({ name: row.name, waiting: row.waiting ?? null, recovery: row.recovery ?? null })));
+  check("duplicates_nothingWaitsForARetiredCopy", spare.length === 4 && spare.every((row) => !row.waiting && !row.recovery && !row.lastError), spare.map((row) => ({ name: row.name, lastError: row.lastError ?? null, waiting: row.waiting ?? null, recovery: row.recovery ?? null })));
   const refusals = await Promise.all([call("jobs:runNow", { key: KEY, id: copies.consolidate }), call("jobs:setEnabled", { key: KEY, id: copies.consolidate, enabled: true })].map((asked) => asked.then(() => null, (error) => String(error).slice(0, 300))));
   check("duplicates_runAndResumeSayWhyNot", refusals.every((said) => /spare copy of a built-in job/.test(said ?? "")) && !job(copies.consolidate).enabled, refusals);
 

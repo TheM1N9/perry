@@ -238,18 +238,30 @@ const keepFirst = (a: Doc<"jobs">, b: Doc<"jobs">) => Number(!a.enabled) - Numbe
  * Each built-in job is one job. A second copy came from a computer that joined sync and ran the minute cron
  * before the group's jobs reached it (server/sync/engine.ts holds main duties back until it has caught up now),
  * and each copy ran on its own, with its own chat. The copy that works stays; each other one is retired: no longer
- * built-in, paused, named as a duplicate, and nothing waiting for it, while its chat and what it said are kept for
- * the owner to read or delete. Returns the jobs as they stand.
+ * built-in, paused, named as a duplicate, and nothing waiting for it or left to make good, while its chat and what
+ * it said are kept for the owner to read or delete. A schedule, model or note the owner set on it goes to the copy
+ * kept, where that still has none of its own. Returns the jobs as they stand.
  */
 async function oneOfEach(ctx: MutationCtx, jobs: Doc<"jobs">[]): Promise<Doc<"jobs">[]> {
   const retired = new Set<Id<"jobs">>();
-  for (const { builtin } of BUILTINS) {
+  const timezone = await timezoneOf(ctx);
+  for (const { builtin, schedule } of BUILTINS) {
     const [kept, ...extra] = jobs.filter((job) => job.builtin === builtin).sort(keepFirst);
+    const own = (job: Doc<"jobs">) => job.schedule !== schedule && job.schedule !== OLD_HEARTBEAT_SCHEDULE;
+    const picked = (job: Doc<"jobs">) => Boolean(job.model || job.engine || job.stay || job.pick);
+    const timed = extra.length && !own(kept) ? extra.find(own) : undefined;
+    const modelled = extra.length && !picked(kept) ? extra.find(picked) : undefined;
+    const noted = extra.length && !kept.noteId ? extra.find((job) => job.noteId) : undefined;
+    if (timed || modelled || noted) await ctx.db.patch(kept._id, {
+      ...(timed ? { schedule: timed.schedule, nextRunAt: upcoming(timed, timezone) } : {}),
+      ...(modelled ? { model: modelled.model, engine: modelled.engine, stay: modelled.stay, pick: modelled.pick } : {}),
+      ...(noted ? { noteId: noted.noteId } : {}),
+    });
     for (const job of extra) {
       const name = `${job.name} (duplicate)`.slice(0, 80);
       await ctx.db.patch(job._id, {
         builtin: undefined, duplicateOf: kept._id, name, enabled: false, nextRunAt: NEVER,
-        waiting: undefined, noEngine: undefined, recovery: undefined, missed: undefined,
+        waiting: undefined, noEngine: undefined, recovery: undefined, missed: undefined, lastError: undefined,
       });
       const chat = job.conversationId ? await ctx.db.get(job.conversationId) : null;
       if (chat) await ctx.db.patch(chat._id, { title: `⏰ ${name}` });
@@ -645,7 +657,7 @@ export const finished = internalMutation({
       if (thread && !thread.tags.includes("asked")) await ctx.db.patch(thread._id, { tags: [...thread.tags, "asked"] });
     }
     const report = files.length ? `Files prepared; delivery is not confirmed yet.\n\nRun report (written before delivery):\n${result}` : result;
-    await ctx.db.patch(job._id, { lastResult: report === undefined ? undefined : clip(report, 500), lastError: args.error === undefined ? undefined : clip(args.error, 500), ...(args.error ? {} : { recovery: undefined }) });
+    await ctx.db.patch(job._id, { lastResult: report === undefined ? undefined : clip(report, 500), lastError: args.error === undefined || job.duplicateOf ? undefined : clip(args.error, 500), ...(args.error ? {} : { recovery: undefined }) });
     // Stopped by a plan's limit: it runs again where there is room, or after the reset.
     const recovering = args.error && LIMIT_HIT.test(args.error) && await recoverJob(ctx, (await ctx.db.get(job._id))!);
     if (job.activeFiles?.length && !recovering) {

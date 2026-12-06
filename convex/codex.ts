@@ -399,7 +399,10 @@ export async function noRunner(ctx: MutationCtx, conversation: Doc<"conversation
 }
 
 async function noRunnerFailure(ctx: MutationCtx, conversation: Doc<"conversations">, engine: EngineKind): Promise<{ errorCode: "offline" | "engine_old" | "engine_failed"; detail: string }> {
-  const pinned = conversation.codexRunnerId ? await ctx.db.get(conversation.codexRunnerId) : null;
+  let pinned = conversation.codexRunnerId ? await ctx.db.get(conversation.codexRunnerId) : null;
+  // Removed and connected again since, its computer is there under a new runner (pickRunner): what stops it there is the reason.
+  const was = pinned;
+  if (was?.revoked && was.hostname) pinned = (await ctx.db.query("runners").order("desc").take(20)).find((runner) => isOnline(runner) && runner.hostname === was.hostname && runner.platform === was.platform) ?? was;
   // An engine too old for Perry says so, with the command that updates it, whether or not it is signed in.
   const old = (runner: Doc<"runners">) => {
     const update = tooOld(runner, engine);
@@ -689,20 +692,27 @@ export const runningTurns = query({
   },
 });
 
+/**
+ * The chat so far, for a session that takes over from one the engine no longer has. In a project, the project's
+ * block comes first: the turn left it out when the lost session had it already (brain.prepareTurn).
+ */
 export const sessionHistory = query({
   args: { token: v.string(), id: v.id("codexTurns") },
-  handler: async (ctx, args) => {
+  handler: async (ctx, args): Promise<string | null> => {
     const runner = await authenticate(ctx, args.token), turn = await ctx.db.get(args.id);
     if (!turn || turn.runnerId !== runner._id || turn.status !== "running") throw new Error("This session is unavailable.");
     const chat = await ctx.db.get(turn.conversationId);
     const threadId = chat ? ctx.db.normalizeId("agentThreads", chat.threadId) : null;
     if (!chat || !threadId) return null;
+    const about: string | null = turn.guest ? null : await ctx.runQuery(internal.projects.forTurn, { conversationId: chat._id });
+    const project = about && !turn.recalled?.includes(about) ? about : undefined;
     const first = await ctx.db.query("agentMessages").withIndex("by_thread_order", q => q.eq("threadId", threadId)).order("asc").take(8);
     const recent = await ctx.db.query("agentMessages").withIndex("by_thread_order", q => q.eq("threadId", threadId)).order("desc").take(150);
     const seen = new Set(first.map(message => message._id));
     const older = recent.length === 150 && first.some(message => !recent.some(item => item._id === message._id))
       ? [{ message: { role: "assistant" }, text: `[Messages between the opening and recent history are available through read_chat, chatId ${chat._id}, cursor ${recent.at(-1)!.order}.]` }] : [];
-    return handoffText([...first, ...older, ...recent.reverse().filter(message => !seen.has(message._id))], chat._id) ?? null;
+    const history = handoffText([...first, ...older, ...recent.reverse().filter(message => !seen.has(message._id))], chat._id);
+    return [project, history].filter(Boolean).join("\n\n") || null;
   },
 });
 

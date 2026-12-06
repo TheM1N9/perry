@@ -23,7 +23,8 @@ import { perry, sleep } from "../engine-acp/harness";
 
 const outDir = process.argv[2] ?? join(process.env.TMPDIR ?? "/tmp", "perry-scheduled-jobs-join");
 // Pairing asks that Perry listens on the network; the servers themselves listen on this computer alone.
-const env = { PERRY_HOST: "0.0.0.0", PERRY_WAKE_DISABLED: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "", OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", GEMINI_API_KEY: "", GOOGLE_API_KEY: "" };
+// Joining can tidy the settings file it finds (server/sync/engine.ts): one that isn't there, never this checkout's .env.local.
+const env = { PERRY_ENV_FILE: join(outDir, "no-settings.env"), PERRY_HOST: "0.0.0.0", PERRY_WAKE_DISABLED: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "", OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", GEMINI_API_KEY: "", GOOGLE_API_KEY: "" };
 const A = await perry({ name: "join-desk", outDir: join(outDir, "desk"), engine: "grok", runnerEnv: () => ({}), env, host: "127.0.0.1" });
 const B = await perry({ name: "join-laptop", outDir: join(outDir, "laptop"), engine: "grok", runnerEnv: () => ({}), env, host: "127.0.0.1" });
 writeFileSync(join(A.home, "runner.json"), JSON.stringify({ name: "Desk" }));
