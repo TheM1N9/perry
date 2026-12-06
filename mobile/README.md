@@ -64,13 +64,15 @@ app already installed (`phone-app.tar.gz`). `scripts/app-update.mjs` makes it an
 `scripts/sign-app-update.mjs` signs it, in two jobs of `desktop.yml`: the one that
 runs packages never has the key. An update is only for a build whose native side has
 the same hash (`fingerprint.config.js`); a change to a native module, a permission
-or `app.json` needs the app built again.
+or `app.json` needs the app built again. Nightlies make it for an iPhone app built
+with `PERRY_IOS_PUSH=off`, so one built with push gets none.
 
-The app checks updates with the certificate it was built with,
-`certs/phone-updates.crt`, valid until December 2046. Its private key is the secret
-`PHONE_UPDATE_KEY` of the GitHub environment `phone-app-signing`, which only `main`
-may use. A new certificate, or a lost key, means installing the app again. Without
-the key, or when the update can't be made, the nightly goes out without one.
+The app doesn't install updates yet. When it does, it will check them with the
+certificate it was built with, `certs/phone-updates.crt`, valid until December
+2046. Its private key is the secret `PHONE_UPDATE_KEY` of the GitHub environment
+`phone-app-signing`, which only `main` may use. A new certificate, or a lost key,
+means installing the app again. Without the key, or when the update can't be made,
+the nightly goes out without one.
 
 ### Pairing with Perry
 
