@@ -157,7 +157,7 @@ export default function Chats() {
   const client = useConvex();
   const outbox = outboxFor(session!.server, client);
   const outgoing = useOutbox(outbox);
-  const unsent = useMemo(() => new Set(outgoing.flatMap((item) => item.stage === "failed" && item.chatId ? [item.chatId as string] : [])), [outgoing]);
+  const unsent = useMemo(() => new Set(outgoing.flatMap((item) => item.stage === "failed" && !isWaiting(item) && item.chatId ? [item.chatId as string] : [])), [outgoing]);
   // A new chat's first message that never made the chat has no row to show it in.
   const orphans = outgoing.filter((item) => item.stage === "failed" && !item.chatId);
 

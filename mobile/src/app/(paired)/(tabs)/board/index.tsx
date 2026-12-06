@@ -10,7 +10,7 @@
  * (~/board/motion.tsx), so nothing ever draws over anything else.
  */
 import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 import { functionName } from "@/client/backend";
@@ -33,6 +33,7 @@ import { AppText as Text } from "~/t3/components/ui/AppText";
 import { EmptyState } from "~/t3/components/ui/EmptyState";
 import { ConnectionBanner } from "~/ui";
 import { tabTitle, UnderBar } from "~/ui/header";
+import { useKeepTop } from "~/ui/keep-top";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -166,6 +167,9 @@ export default function Board() {
   const openedSettling = shownApproval ? settling.get(shownApproval.id) : undefined;
   const empty = lanes !== null && !shownApproval && !needs.length && !lanes.working.length && !lanes.next.length && !lanes.done.length && !lanes.failed.length;
 
+  const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const keepTop = useKeepTop((y) => list.current?.scrollTo({ y, animated: false }));
+
   return (
     <View className="flex-1 bg-screen">
       <Stack.Screen options={{
@@ -173,7 +177,7 @@ export default function Board() {
         ...tabTitle("Board", control.paused ? { title: "Perry is paused", tone: "warning", testID: "board-paused" } : undefined),
         headerRight: () => control.button,
       }} />
-      <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
+      <ScrollView ref={list} {...keepTop} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
         contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-10 pt-2">
         {/* Lanes there at first paint just show; ones that come later fade in where they land; going, they collapse. */}
         <LayoutAnimationConfig skipEntering>

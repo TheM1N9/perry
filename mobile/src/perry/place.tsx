@@ -19,7 +19,7 @@ type Place = { serverId: string; path: string; at: number };
 /** New chat as the app opens on it: without sliding in, and with the keyboard down. */
 export const OPENING = "/chat/new?opening=1";
 /** Screens to come back to. A sheet isn't one: the screen under it is. */
-const SCREENS = /^\/((chat|work|file|meeting)\/[\w-]+(\/transcript)?|settings(\/[a-z]+)?|settled|board|todos|library)?$/;
+const SCREENS = /^\/((chat|work|file|meeting)\/([\w:-]|%3A)+(\/transcript)?|settings(\/[a-z]+)?|settled|board|todos|library)?$/i;
 
 export const clearPlace = () => clearKept(KEPT);
 
@@ -70,8 +70,9 @@ export function Place({ serverId }: { serverId: string }) {
       if (state !== "active" || leftAt === null) return;
       const since = leftAt;
       leftAt = null;
-      if (!opensOnItsOwn() || Date.now() - since < AWAY_MS || sentSince(since)) return;
+      if (!opensOnItsOwn() || Date.now() - since < AWAY_MS) return;
       forgetNewAccess(serverId);
+      if (sentSince(since)) return;
       if (here.current === "/chat/new") return;
       // What was open goes, so days of use don't pile screens up; the tabs stay under New chat for Back.
       const stack = pairedStack(navigation.getRootState() as State | undefined);

@@ -14,7 +14,7 @@
  */
 import * as Haptics from "expo-haptics";
 import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
-import { Linking, Platform, Pressable, TextInput, useWindowDimensions, View, type TextInputInstance } from "react-native";
+import { Linking, Platform, Pressable, TextInput, useColorScheme, useWindowDimensions, View, type TextInputInstance } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import type { EngineKind } from "@/convex/lib/engines";
 import { ComposerAttachmentStrip } from "~/t3/components/ComposerAttachmentStrip";
@@ -114,6 +114,8 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
   const [files, setFiles] = useState<Array<LocalFile & { id: string }>>(() => withIds(first.files));
   const [problem, setProblem] = useState<{ message: string; settings?: boolean } | null>(null);
   const [attaching, setAttaching] = useState(false);
+  const scheme = useColorScheme();
+  const writing = useRef(false);
   const focused = useRef(false);
   useEffect(() => {
     if (!focusFirst || disabled || focused.current) return;
@@ -132,8 +134,11 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
   const rowHeight = Math.max(ROW, Math.ceil(line) + 12);
   const beside = (rowHeight - line) / 2;
   const padding = wrapped ? WRAPPED_PADDING : { top: beside, bottom: beside };
+  /** How many lines the words take now: it isn't said again for a change within a line (onChangeText). */
+  const taking = useRef(1);
   const onContentSize = (height: number) => {
     const taken = Math.round((height - padding.top - padding.bottom) / line);
+    taking.current = taken;
     if (!wrapped && taken > 1) {
       wrappedAt.current = text.current.length;
       setWrapped(true);
@@ -160,16 +165,22 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
     keep();
     const some = value.trim().length > 0;
     setHasText((before) => before === some ? before : some);
-    if (!value) setWrapped(false);
+    if (!value || (taking.current <= 1 && value.length < wrappedAt.current)) setWrapped(false);
   }, [keep]);
 
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const add = async (pick: (existing: LocalFile[]) => Promise<Picked>) => {
     setAttaching(false);
     try {
       const picked = await pick(files);
       if (picked.problem) setProblem({ message: picked.problem, settings: /Settings/.test(picked.problem) });
-      // The pickers took the limits into account already (pick.ts, admit).
-      if (picked.files.length) changeFiles((items) => [...items, ...withIds(picked.files)].slice(0, MAX_FILES));
+      // The pickers took the limits into account already (pick.ts, admit). Left meanwhile, they wait in the draft.
+      if (!picked.files.length) return;
+      if (!mounted.current) {
+        const draft = readDraft(serverId, draftKey);
+        keepDraft(serverId, draftKey, { ...draft, files: [...draft.files, ...picked.files].slice(0, MAX_FILES) });
+      } else changeFiles((items) => [...items, ...withIds(picked.files)].slice(0, MAX_FILES));
     } catch (error) {
       setProblem({ message: `Couldn't add that: ${error instanceof Error ? error.message : String(error)}` });
     }
@@ -239,15 +250,17 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
             </View>
           ) : null}
           <View>
-            <TextInput ref={input} defaultValue={first.text} onChangeText={onChangeText} multiline
+            {/* iPhone leaves words already typed in the colour they were typed in: light and dark each have their own box. */}
+            <TextInput key={scheme} ref={input} defaultValue={text.current} autoFocus={writing.current} onFocus={() => { writing.current = true; }} onBlur={() => { writing.current = false; }} onChangeText={onChangeText} multiline
               onContentSizeChange={(event) => onContentSize(event.nativeEvent.contentSize.height)}
               placeholder={replying ? "Steer the reply…" : "Message Perry"} placeholderTextColor={theme["--color-foreground-muted"]} cursorColor={theme["--color-focus"]} selectionColor={theme["--color-focus"]}
               accessibilityLabel={replying ? "Message, to steer the reply" : "Message"} editable={!disabled} allowFontScaling={Platform.OS !== "ios"}
               style={{
                 fontFamily: fontFamilies.regular, fontSize: textRole.fontSize, lineHeight: textRole.lineHeight, color: theme["--color-foreground"], paddingHorizontal: 0, paddingTop: padding.top, paddingBottom: padding.bottom,
+                // Beside the controls there is room for a second line: an iPhone's box that can't grow doesn't say the words need one.
                 ...(wrapped
                   ? { marginLeft: 13, marginRight: 13, marginBottom: rowHeight, minHeight: 0, maxHeight: line * lines + padding.top + padding.bottom }
-                  : { marginLeft: ROW + 4, marginRight: controlsWidth + 4, marginBottom: 0, minHeight: rowHeight, maxHeight: rowHeight }),
+                  : { marginLeft: ROW + 4, marginRight: controlsWidth + 4, marginBottom: 0, minHeight: rowHeight, maxHeight: rowHeight + line }),
                 ...(Platform.OS === "web" ? { outlineStyle: "none", resize: "none", fieldSizing: "content" } as object : {}),
               }} />
             {/* The same row whether the words are beside it or above it. */}
@@ -264,7 +277,7 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
                     accessibilityLabel={`Chat settings: ${model.name}${model.level ? `, ${model.level} thinking` : ""}`}
                     renderIcon={(size) => <EngineIcon engine={model.engine} size={size} />}
                     suffix={model.level ? <Text className="text-sm text-foreground-muted" numberOfLines={1}>{model.level}</Text> : undefined}
-                    onPress={onModel} />
+                    disabled={disabled} onPress={onModel} />
                 ) : null}
                 {replying && !something ? (
                   <ComposerActionButton accessibilityLabel="Stop the reply" icon="stop.fill" onPress={onStop} />

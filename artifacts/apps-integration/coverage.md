@@ -134,7 +134,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | id | status | where |
 |---|---|---|
 | E14 | done | `perry/connection.ts:33,111,153` (1, 2, 5, 10 and 30 s, ±20% jitter), `pet/desktop/live.js:19,206-207` — |
-| E15 | partial | `ui/index.tsx:68-70`, `chats/outbox.ts:85-98`, `chats/rows.tsx:103-108`. While the app is not online, "connecting" included, the composer is disabled (`[id].tsx:104,164`): a new message can't be written and left to wait |
+| E15 | done | `ui/index.tsx` (the banner), `chats/outbox.ts`: a message written while Perry is away waits and goes once it is back, in order ✓ `offlineMessagesWaitAndGoInOrder` |
 | E16 | done | `client/backend.ts:205-250,464-475`, `chats/outbox.ts:192-210`, `convex/dashboard.ts:1148-1157,1217-1224` ✓ MC lostAnswerSendsOnceByRequestId |
 | E17 | done | `server/request-limits.ts:25-34`, `perry/connection.ts:129,155-165`, `client/backend.ts:189-213`, `pet/desktop/live.js:125` — |
 | E18 | done | `app/api/backend/events/route.ts:40-44`, `perry/provider.tsx:112-151`. One stream per app since the Dashboard tab's web view, which kept a second, went |
@@ -254,12 +254,12 @@ S1–S5 are the plan's latency streams, not the apps. They are listed so the tab
 | Phone features (29) | 26 | 2 | 0 | 1 | 0 |
 | Desktop features (22) | 20 | 0 | 0 | 0 | 2 |
 | Contract (13) | 13 | 0 | 0 | 0 | 0 |
-| Edge cases (78) | 64 | 10 | 1 | 1 | 2 |
+| Edge cases (78) | 65 | 9 | 1 | 1 | 2 |
 
 Rows marked "done (… needs real device)" are counted as done; only the part named in brackets waits for a device. The
 partial or missing items, grouped by the agent that owns each area in the current split of the work:
 
-- **Pairing and network (E1–E22):** E2, E3, E5, E15, E18.
+- **Pairing and network (E1–E22):** E2, E3, E5, E18.
 - **Replies, sending and voice (E23–E39, E49–E54):** E32, E50, E51, E53, P-dynamic-type, P-voiceover.
 - **Push and Needs you (E40–E48):** E45, E48.
 - **Dashboard view and security (E55–E58, E70–E78):** none left. E56 and E57 (desktop side) were fixed after the audit.

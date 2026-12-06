@@ -124,7 +124,7 @@ still there. A notification or a link goes to what it is about instead. The tabs
 under it: Back shows Chats, and the button at the right, "2 waiting", the Board.
 
 A chat has one composer (`src/chats/composer.tsx`), the same with the keyboard open or
-closed: add, the engine's logo, the text and Send on one line. A message that wraps gets
+closed: add, the text, the engine's logo and Send on one line. A message that wraps gets
 the whole width over that row, up to six lines, then scrolls. What is typed and not sent
 is kept on the phone, for each chat (`src/chats/drafts.ts`).
 

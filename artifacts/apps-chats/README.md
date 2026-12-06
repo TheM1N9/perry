@@ -44,9 +44,9 @@ for the app being killed: nothing in memory survives it.
   `deepLinksOpenTheItem` (the same routes, loaded fresh).
 - Too many files, a file over 50 MB or an empty message gets as far as an
   upload → `limitsSaidBeforeUpload` (11 files: 10 kept and the limit named;
-  51 MB: refused by name; no Send button without text; no upload address asked).
+  51 MB: refused by name; Send disabled without text; no upload address asked).
 - An upload cut off partway fails the message, or starts over with a new
-  address → `cutUploadRetriedOnTheSameAddress` (the second POST goes to the same
+  address → `cutUploadRetriedOnTheSameAddress` (the last POST goes to the same
   ticket a second later; one `generateUploadUrl`).
 - An app killed mid-upload loses the message, or shows it as sending forever →
   `killedUploadNotSentInTheList`, `killedUploadFailedWithRetry` ("The app closed

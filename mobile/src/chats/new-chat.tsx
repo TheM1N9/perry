@@ -55,11 +55,12 @@ export function NewChatHeader({ chatKey, serverId, background }: { chatKey: stri
 export function WhereItRuns({ chat, onOpen }: { chat: ChatPicks; onOpen: () => void }) {
   if (!chat.computers.length) return null;
   const label = chat.computer ? `on ${chat.computer.name}` : "Any computer";
-  const control = <ComposerInlineControl icon="desktopcomputer" label={label} accessibilityLabel={`Runs ${label}`} accessibilityHint="Chooses the computer." chevronDirection="right" maxWidth={260} onPress={Platform.OS === "ios" ? undefined : onOpen} />;
+  const spoken = chat.computer ? `Runs on ${chat.computer.name}` : "Runs on any computer";
+  const control = <ComposerInlineControl icon="desktopcomputer" label={label} accessibilityLabel={spoken} accessibilityHint="Chooses the computer." chevronDirection="right" maxWidth={260} onPress={Platform.OS === "ios" ? undefined : onOpen} />;
   // Android's menu view doesn't open from TalkBack, and the web has none: there the settings sheet has the choice.
   if (Platform.OS !== "ios") return control;
   return (
-    <Menu accessible accessibilityRole="button" accessibilityLabel={`Runs ${label}`}
+    <Menu accessible accessibilityRole="button" accessibilityLabel={spoken}
       actions={[{ id: "any", title: "Any computer", state: chat.computer ? "off" : "on" }, ...chat.computers.map((item) => ({ id: item.id as string, title: item.name, state: chat.computer?.id === item.id ? "on" as const : "off" as const }))]}
       onPressAction={({ nativeEvent }) => void chat.pickComputer(chat.computers.find((item) => item.id === nativeEvent.event)?.id)}>
       {control}

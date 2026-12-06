@@ -34,6 +34,7 @@ import { EmptyState } from "~/t3/components/ui/EmptyState";
 import { SearchField } from "~/t3/components/ui/SearchField";
 import { SegmentedControl } from "~/t3/components/ui/SegmentedControl";
 import { MOBILE_SHAPE } from "~/t3/lib/designTokens";
+import { useKeepTop } from "~/ui/keep-top";
 import { ConnectionBanner } from "~/ui";
 import { UnderBar } from "~/ui/header";
 import { ProgressLine } from "~/ui/progress-line";
@@ -129,10 +130,12 @@ function Files({ top, items, total, server, now, checking, unavailable }: {
   const none = items !== null && (total === 0 || (items.length === 0 && total === undefined));
   const clear = () => { setWho("all"); setTyped(""); };
 
+  const scrollTo = useRef<(y: number) => void>(undefined);
+  const keepTop = useKeepTop((y) => scrollTo.current?.(y));
   return (
     <Animated.View entering={FadeIn.duration(160)} style={{ flex: 1 }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
       <SectionList
-        testID="library-files"
+        testID="library-files" ref={(view) => { scrollTo.current = (y) => view?.getScrollResponder()?.scrollTo({ y, animated: false }); }} {...keepTop}
         contentInsetAdjustmentBehavior="automatic"
         sections={width ? sections : []}
         keyExtractor={(row) => row[0]!.id}
@@ -180,10 +183,12 @@ function Meetings({ top, meetings, now, checking, unavailable }: { top: ReactNod
     return meetingDays(found, now).map((group) => ({ title: group.day, count: group.meetings.length, data: [group.meetings] }));
   }, [meetings, now, search]);
   const open = useCallback((meeting: MeetingSummary) => router.push({ pathname: "/meeting/[id]", params: { id: meeting.id } }), []);
+  const scrollTo = useRef<(y: number) => void>(undefined);
+  const keepTop = useKeepTop((y) => scrollTo.current?.(y));
   return (
     <Animated.View entering={FadeIn.duration(160)} style={{ flex: 1 }}>
     <SectionList
-      testID="library-meetings"
+      testID="library-meetings" ref={(view) => { scrollTo.current = (y) => view?.getScrollResponder()?.scrollTo({ y, animated: false }); }} {...keepTop}
       contentInsetAdjustmentBehavior="automatic"
       sections={days}
       keyExtractor={(group) => group[0]!.id}

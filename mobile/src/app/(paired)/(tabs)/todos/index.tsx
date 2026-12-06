@@ -29,6 +29,7 @@ import { Section, Streak, TodoRow, type RowActions } from "~/todos/rows";
 import { closeOpenRow } from "~/todos/swipe";
 import { useSayTodo, TodoUndoNotice } from "~/todos/undo";
 import { ConnectionBanner } from "~/ui";
+import { useKeepTop } from "~/ui/keep-top";
 import { UnderBar } from "~/ui/header";
 import { ProgressLine } from "~/ui/progress-line";
 import { useSteady } from "~/ui/steady";
@@ -96,6 +97,7 @@ export default function Todos() {
   const sayTodo = useSayTodo();
   const viewport = useRef<ComponentRef<typeof View>>(null);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const keepTop = useKeepTop((y) => scroll.current?.scrollTo({ y, animated: false }));
   const targetRow = useRef<ComponentRef<typeof View>>(null);
   const headerHeight = useHeaderHeight();
   const insets = useSafeAreaInsets();
@@ -162,7 +164,7 @@ export default function Todos() {
   return (
     <View ref={viewport} collapsable={false} className="flex-1 bg-screen">
       <Stack.Screen options={{ headerRight: shown?.streak ? () => <Streak days={shown.streak} bare={Platform.OS === "ios"} /> : undefined }} />
-      <ScrollView ref={scroll} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets onScrollBeginDrag={closeOpenRow}
+      <ScrollView ref={scroll} {...keepTop} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets onScrollBeginDrag={closeOpenRow}
         contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-28 pt-2">
         <ConnectionBanner />
         {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">Can't reach Perry. This is your list as last seen, and nothing can be changed until Perry is back.</Text> : null}

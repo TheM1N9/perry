@@ -16,6 +16,7 @@ import { GestureDetector, useNativeGesture } from "react-native-gesture-handler"
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useKeepTop } from "~/ui/keep-top";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { ThreadListV2Row, useThreadRowMetrics } from "../threads/thread-list-v2-items";
 import { THREAD_LIST_ROW_LAYOUT } from "../threads/threadListAnimations";
@@ -102,6 +103,8 @@ export function HomeScreen(props: HomeScreenProps) {
     onScroll: handleListScroll,
     onScrollBeginDrag: handleScrollBeginDrag,
   });
+  // Perry: a list at its top comes back at its top (~/ui/keep-top).
+  const keepTop = useKeepTop((y) => listRef.current?.getNativeScrollRef()?.scrollTo({ y, animated: false }));
   const { rows } = props;
   // A one-line row: its padding (py-2.5), the title, the line under it (mt-1) and the divider.
   const screen = useWindowDimensions();
@@ -155,6 +158,9 @@ export function HomeScreen(props: HomeScreenProps) {
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
       {...scrollGateHandlers}
+      onScrollEndDrag={(event) => { scrollGateHandlers.onScrollEndDrag(); keepTop.onScrollEndDrag(event); }}
+      onMomentumScrollEnd={(event) => { scrollGateHandlers.onMomentumScrollEnd(); keepTop.onMomentumScrollEnd(event); }}
+      onScrollToTop={keepTop.onScrollToTop}
       scrollEventThrottle={16}
       contentContainerStyle={{
         flexGrow: 1,

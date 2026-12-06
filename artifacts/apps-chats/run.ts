@@ -89,7 +89,7 @@ try {
   const workingChat = await titled("Slow one");
 
   // --- The app and Perry on one origin, with a proxy that can cut, stall or hold ------------------------
-  const knobs = { version: null as number | null, cutNextUpload: 0, stallUploads: false, holdNextSend: 0 };
+  const knobs = { version: null as number | null, cutUploadsUntil: 0, stallUploads: false, holdNextSend: 0 };
   const uploads: Array<{ ticket: string; at: number }> = [];
   const uploadUrls: number[] = [];
   const sendLog: string[] = [];
@@ -108,7 +108,7 @@ try {
     if (url.pathname === "/api/backend/storage/upload") {
       uploads.push({ ticket: url.searchParams.get("ticket") ?? "", at: Date.now() });
       // The connection drops partway through the file (E35).
-      if (knobs.cutNextUpload > 0) { knobs.cutNextUpload--; req.once("data", () => req.socket.destroy()); return; }
+      if (Date.now() < knobs.cutUploadsUntil) { req.once("data", () => req.socket.destroy()); return; }
       // Never answered: the app is closed while it waits (E50).
       if (knobs.stallUploads) { req.resume(); held.push(res); return; }
     }
@@ -219,7 +219,7 @@ try {
 
   // --- Limits, said before anything is uploaded (E34) --------------------------------------------------------
   await openChat(projectChat);
-  const noSendWhenEmpty = (await count('[aria-label="Send"]')) === 0;
+  const noSendWhenEmpty = await js(`document.querySelector('[aria-label="Send"]')?.getAttribute("aria-disabled") === "true" || document.querySelector('[aria-label="Send"]')?.disabled === true`);
   const urlsBefore = uploadUrls.length;
   await tap('[aria-label="Add photos or files"]');
   let chosen = pickFiles(many);
@@ -240,7 +240,6 @@ try {
 
   // --- An upload cut off partway is sent again to the same address (E35, E36) ---------------------------------
   await openChat(projectChat);
-  knobs.cutNextUpload = 1;
   const [uploadsBefore, urlsBeforeCut] = [uploads.length, uploadUrls.length];
   await tap('[aria-label="Add photos or files"]');
   chosen = pickFile(join(fixtures, "notes.txt"));
@@ -248,14 +247,17 @@ try {
   await chosen;
   await until(async () => (await text()).includes("notes.txt"), "the file in the composer", 20);
   await type('textarea[aria-label="Message"]', "after a cut");
+  // Long enough that a browser's own retry of a reset socket, at once, is cut too: the app's comes a second later.
+  knobs.cutUploadsUntil = Infinity;
   await tap('[aria-label="Send"]');
+  await until(() => uploads.length > uploadsBefore, "the first upload", 20);
+  knobs.cutUploadsUntil = uploads[uploadsBefore]!.at + 400;
   await until(async () => (await userMessages(projectChat)).some((m: any) => m.text === "after a cut"), "the message after the cut upload", 40);
   const posts = uploads.slice(uploadsBefore);
   const attached = rows("chatAttachments").filter((a: any) => a.conversationId === projectChat && a.fileName === "notes.txt");
-  // The app's own retry waits a second; a browser's retry of a reset socket would be at once.
-  const gap = posts.length === 2 ? posts[1]!.at - posts[0]!.at : 0;
-  check("cutUploadRetriedOnTheSameAddress", posts.length === 2 && posts[0]!.ticket === posts[1]!.ticket && gap >= 800 && uploadUrls.length - urlsBeforeCut === 1 && attached.length === 1 && Boolean(attached[0].storageId),
-    { posts: posts.length, sameTicket: posts[0]?.ticket === posts[1]?.ticket, gapMs: gap, urlsAsked: uploadUrls.length - urlsBeforeCut, attached: attached.length });
+  const gap = posts.length > 1 ? posts.at(-1)!.at - posts[0]!.at : 0;
+  check("cutUploadRetriedOnTheSameAddress", posts.every((post) => post.ticket === posts[0]!.ticket) && gap >= 800 && uploadUrls.length - urlsBeforeCut === 1 && attached.length === 1 && Boolean(attached[0].storageId),
+    { posts: posts.length, tickets: new Set(posts.map((post) => post.ticket)).size, gapMs: gap, urlsAsked: uploadUrls.length - urlsBeforeCut, attached: attached.length });
   await until(async () => !(await app.getChat(projectChat)).isRunning, "its reply", 60);
 
   // --- The app closed mid-upload: not sent on the next launch, with Retry; the file is gone, so it says so (E50) ---
@@ -322,7 +324,7 @@ try {
   await until(async () => (await userMessages(projectChat)).some((m: any) => m.text.includes("Voice transcription unavailable")), "Perry told it couldn't be transcribed", 60);
   const voice = rows("chatAttachments").filter((a: any) => a.conversationId === projectChat && /^voice-note\./.test(a.fileName));
   const told = (await userMessages(projectChat)).find((m: any) => m.text.includes("Voice transcription unavailable"));
-  await until(async () => (await text()).includes("🎙 Voice note"), "the voice note kept on screen", 20);
+  await until(async () => (await text()).includes("Voice note"), "the voice note kept on screen", 20);
   check("failedTranscriptionKeepsAudioAndTellsPerry", transcribing && voice.length === 1 && Boolean(voice[0].storageId) && /playable original is attached/.test(told?.text ?? "") && (told as any)?.attachments?.length === 1,
     { transcribing, voice: voice.map((a: any) => [a.fileName, a.contentType]), told: told?.text.slice(0, 160) });
   await shot("8-voice-failed");

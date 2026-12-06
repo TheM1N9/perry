@@ -10,12 +10,13 @@
  */
 import type { FunctionReference } from "convex/server";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import { useMutation, useOptionalQuery } from "@/client/react";
+import { useConvex, useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { chatModel, currentModel, effortUnused, type Access, type ModelOption } from "@/convex/lib/commands";
 import type { EngineKind } from "@/convex/lib/engines";
 import { clearKept, readKeptNow, writeKept } from "./kept";
+import { outboxFor } from "./outbox";
 
 export type Picks = { engine?: EngineKind; model?: string; effort?: string; access?: Access; runnerId?: Id<"runners"> };
 export type Computer = { id: Id<"runners">; name: string; online: boolean; engines: EngineKind[] };
@@ -46,6 +47,11 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 /** A new chat was sent: its model and thinking are the last chat's now; access and the computer were for that chat alone. */
 export const sentNewChat = (serverId: string) => setNewPicks(serverId, {});
 
+/** Its first message was taken back before Perry had it: what was picked for it is there for the next try. */
+export function unsentNewChat(serverId: string, picks: Picks | undefined) {
+  if (picks && !Object.keys(newPicks(serverId)).length) setNewPicks(serverId, picks);
+}
+
 /** New chat opened afresh: Full access picked for one that was never sent is not still on. */
 export function forgetNewAccess(serverId: string) {
   const picks = newPicks(serverId);
@@ -75,11 +81,9 @@ function keptOffered(serverId: string): Offered {
 
 /** A read that only leaves its control out when it fails, or when this Perry doesn't have it, rather than taking the chat down. */
 function useQuiet<Q extends FunctionReference<"query", "public">>(query: Q, args: Q["_args"] | "skip"): { value?: Q["_returnType"]; gone: boolean } {
-  // The hook has run before anything throws, so catching keeps the hooks' order.
-  try {
-    const { value, unavailable } = useOptionalQuery(query, args);
-    return { value, gone: unavailable && value === undefined };
-  } catch { return { gone: true }; }
+  // The hook has run before anything throws, so catching keeps the hooks' order. A Perry that is only away for now
+  // doesn't throw: what it offered last stands.
+  try { return { value: useOptionalQuery(query, args).value, gone: false }; } catch { return { gone: true }; }
 }
 
 type Chat = { engine?: EngineKind; model?: string; effort?: string; access?: Access; isRunning?: boolean } | null | undefined;
@@ -105,8 +109,13 @@ export type ChatPicks = {
   pickComputer: (id: Id<"runners"> | undefined) => Promise<void>;
 };
 
-/** `id` unset: a new chat. `chat`: the open chat as Perry has it (getChat). */
-export function useChatPicks({ key, serverId }: { key: string; serverId: string }, id: Id<"conversations"> | undefined, chat?: Chat): ChatPicks {
+/**
+ * `id` unset: a new chat. `chat`: the open chat as Perry has it (getChat). `sending`: what its first message, still on
+ * its way, was picked with: those are its settings until Perry has them.
+ */
+export function useChatPicks(server: { key: string; serverId: string }, id: Id<"conversations"> | undefined, chat: Chat, sending: Picks | undefined): ChatPicks {
+  const { key, serverId } = server;
+  const client = useConvex();
   const own = useSyncExternalStore(subscribe, () => newPicks(serverId), () => newPicks(serverId));
   const known = keptOffered(serverId);
   const scope = id ? { key, conversationId: id } : { key };
@@ -117,7 +126,7 @@ export function useChatPicks({ key, serverId }: { key: string; serverId: string 
   const all = (computersNow === undefined ? (id ? undefined : known.computers) : computersNow && computersNow.computers as Computer[]) ?? null;
   const usable = useMemo(() => all?.filter((item) => item.online && item.engines.length) ?? [], [all]);
   // A computer picked for a new chat that has gone offline since is not where it runs.
-  const target = id ? undefined : usable.find((item) => item.id === own.runnerId);
+  const target = id ? undefined : usable.find((item) => item.id === (sending ?? own).runnerId);
   const modelsRead = useQuiet(api.models.options, asked === "skip" ? asked : { ...asked, ...(target ? { runnerId: target.id } : {}) });
   const lastRead = useQuiet(api.dashboard.getLastPicks, id ? "skip" : { key });
   const accessRead = useQuiet(api.dashboard.getDefaultAccess, { key });
@@ -139,17 +148,19 @@ export function useChatPicks({ key, serverId }: { key: string; serverId: string 
   }, [keep, serverId]);
 
   // As the desktop resolves them (components/dashboard/chat/chat-screen.tsx).
+  const has = sending ? { ...chat, ...sending } : chat;
+  const set = Boolean(id || sending);
   const preferred = own.engine ?? last?.engine;
-  const engine = id ? chat?.engine : preferred && target && !target.engines.includes(preferred) ? target.engines[0] : preferred;
-  const candidate = id ? chat?.model : own.model ?? last?.model;
-  const modelId = (id || models.some((option) => option.id === candidate && option.engine === engine) ? candidate : undefined) || currentModel(models, undefined, engine);
+  const engine = set ? has?.engine : preferred && target && !target.engines.includes(preferred) ? target.engines[0] : preferred;
+  const candidate = set ? has?.model : own.model ?? last?.model;
+  const modelId = (set || models.some((option) => option.id === candidate && option.engine === engine) ? candidate : undefined) || currentModel(models, undefined, engine);
   const model = chatModel(models, modelId, engine);
-  const picked = (id ? chat?.effort : own.effort ?? last?.effort) || undefined;
+  const picked = (set ? has?.effort : own.effort ?? last?.effort) || undefined;
   const levels = useMemo(() => (model?.efforts ?? []).filter((level) => level !== "default"), [model]);
   const level = model && picked && !effortUnused(model, picked) ? picked : model?.defaultEffort;
-  const access = defaultAccess === undefined ? undefined : (id ? chat?.access : own.access) ?? defaultAccess;
+  const access = defaultAccess === undefined ? undefined : (set ? has?.access : own.access) ?? defaultAccess;
 
-  const currentId = id ? computersNow?.current : target?.id;
+  const currentId = id ? sending?.runnerId ?? computersNow?.current : target?.id;
   const current = all?.find((item) => item.id === currentId);
   const choice = usable.length > 1 || Boolean(current && usable.length && !usable.includes(current));
   const computers = useMemo(() => !choice ? [] : current && !usable.includes(current) ? [current, ...usable] : usable, [choice, current, usable]);
@@ -159,31 +170,38 @@ export function useChatPicks({ key, serverId }: { key: string; serverId: string 
   const setEffort = useMutation(api.dashboard.setChatEffort);
   const setAccess = useMutation(api.dashboard.setChatAccess);
   const select = useMutation(api.computers.select);
+  /** Of a chat that exists: what its first message was picked with no longer counts. */
+  const instead = useCallback((...names: Array<keyof Picks>) => { if (id) outboxFor({ serverId, key }, client).dropPicks(id, names); }, [id, key, serverId, client]);
   const pickModel = useCallback(async (next: ModelOption) => {
     if (!id) return setNewPicks(serverId, { ...newPicks(serverId), engine: next.engine, model: next.id });
+    instead("engine", "model");
     await setModel.withOptimisticUpdate((store, args) => {
       const now = store.getQuery(api.dashboard.getChat, { key, id });
       if (now) store.setQuery(api.dashboard.getChat, { key, id }, { ...now, model: args.model, engine: args.engine ?? now.engine });
     })({ key, id, model: next.id, engine: next.engine });
-  }, [id, key, serverId, setModel]);
+  }, [id, key, serverId, instead, setModel]);
   const pickLevel = useCallback(async (next: string) => {
     if (!id) return setNewPicks(serverId, { ...newPicks(serverId), effort: next });
+    instead("effort");
     await setEffort.withOptimisticUpdate((store, args) => {
       const now = store.getQuery(api.dashboard.getChat, { key, id });
       if (now) store.setQuery(api.dashboard.getChat, { key, id }, { ...now, effort: args.effort });
     })({ key, id, effort: next });
-  }, [id, key, serverId, setEffort]);
+  }, [id, key, serverId, instead, setEffort]);
   const pickAccess = useCallback(async (next: Access) => {
     if (!id) return setNewPicks(serverId, { ...newPicks(serverId), access: next });
+    instead("access");
     await setAccess.withOptimisticUpdate((store, args) => {
       const now = store.getQuery(api.dashboard.getChat, { key, id });
       if (now) store.setQuery(api.dashboard.getChat, { key, id }, { ...now, access: args.access });
     })({ key, id, access: next });
-  }, [id, key, serverId, setAccess]);
+  }, [id, key, serverId, instead, setAccess]);
   const pickComputer = useCallback(async (next: Id<"runners"> | undefined) => {
     if (!id) return setNewPicks(serverId, { ...newPicks(serverId), runnerId: next });
-    if (next) await select({ key, conversationId: id, runnerId: next });
-  }, [id, key, serverId, select]);
+    if (!next) return;
+    instead("runnerId");
+    await select({ key, conversationId: id, runnerId: next });
+  }, [id, key, serverId, instead, select]);
 
   return {
     models, engine, model, levels, level, access, computers, computer: current,

@@ -23,11 +23,11 @@ import { Composer, type ComposerModel } from "~/chats/composer";
 import { ApprovalDock, QuestionDock, useChatRequests, useUserInputMotion } from "~/chats/dock";
 import { ChatFeed, type Entry, type Server } from "~/chats/feed";
 import { COMPOSER_OVERLAYS, ComposerDock, useScrollToEnd, type FeedListRef } from "~/chats/feed-list";
-import { keepDraft } from "~/chats/drafts";
+import { keepDraft, readDraft } from "~/chats/drafts";
 import { ComposerLine, NewChatHeader, Question, QUESTION_GAP, WhereItRuns } from "~/chats/new-chat";
 import { NoEngineNotice } from "~/chats/no-engine";
 import { outboxFor, useOutbox } from "~/chats/outbox";
-import { levelName, modelName, sentNewChat, useChatPicks } from "~/chats/picks";
+import { levelName, modelName, sentNewChat, unsentNewChat, useChatPicks } from "~/chats/picks";
 import { SettleControl, SettledLine } from "~/chats/settle";
 import { holdChat, knownTitle, releaseChat } from "~/chats/warm";
 import { hasFold, took, useSecondClock } from "~/chats/work";
@@ -82,11 +82,16 @@ export default function Thread() {
   // A new chat's first message makes it: then this screen becomes that chat.
   const [made, setMade] = useState<{ requestId: string; id?: ChatId } | null>(null);
   const id = (fresh ? made?.id : param) as ChatId | undefined;
+  // Only while it is what shows: replacing from under another screen would replace that one.
+  const focused = useIsFocused();
   useEffect(() => {
-    if (!fresh || !made) return;
+    if (!fresh || !made || !focused) return;
     const chatId = outgoing.find((item) => item.requestId === made.requestId)?.chatId;
-    if (chatId) router.replace(`/chat/${chatId}`);
-  }, [fresh, made, outgoing, router]);
+    // `opening`: without sliding in, as it is the same chat.
+    if (chatId) router.replace({ pathname: "/chat/[id]", params: { id: chatId, opening: "1" } });
+  }, [fresh, made, focused, outgoing, router]);
+  // There now: going back slides as from any chat.
+  useEffect(() => { if (!fresh && opening) router.setParams({ opening: undefined }); }, [fresh, opening, router]);
 
   // Held in memory once opened (warm.ts), so coming back to it shows it at once; the top of Chats is held already.
   useEffect(() => { if (id) holdChat(client, key, id); }, [client, key, id]);
@@ -126,7 +131,6 @@ export default function Thread() {
   // it, and again when it is uncovered.
   const isRunning = Boolean(chat?.isRunning);
   const hasChat = Boolean(chat);
-  const focused = useIsFocused();
   useEffect(() => {
     if (!id || !hasChat || isRunning || !focused) return;
     const mark = () => { if (AppState.currentState === "active") void markSeen({ key, id }).catch(() => {}); };
@@ -268,7 +272,9 @@ export default function Thread() {
   const offline = connection.status !== "online";
 
   // --- The model, thinking, access and computer, and what New chat shows --------------------------------------------
-  const settings = useChatPicks(session!.server, id, chat);
+  const settings = useChatPicks(session!.server, id, chat, mine.find((item) => item.picks)?.picks);
+  // While a new chat is being made its settings are on their way with its message.
+  const making = fresh && made !== null;
   const openSettings = useCallback(() => router.push({ pathname: "/chat-settings", params: { chat: id ?? "new" } }), [router, id]);
   const { engine, model, level, access, picks } = settings;
   const shownModel = model ? modelName(model) : undefined;
@@ -290,12 +296,18 @@ export default function Thread() {
   }, [fresh, id, needsModel, openSettings, outbox, replying, serverId, scrollMessageToEnd, freeze, reduceMotion]);
   // Removing a new chat's failed first message (it never became a chat) frees the composer to try again.
   const discard = useCallback((requestId: string) => {
+    const item = outbox.snapshot().find((one) => one.requestId === requestId);
+    if (item && !item.chatId) unsentNewChat(serverId, item.picks);
     outbox.discard(requestId);
     setMade((current) => current?.requestId === requestId ? null : current);
-  }, [outbox]);
-  // A starter goes in the box to be finished, with the keyboard up: the composer opens again on it.
+  }, [outbox, serverId]);
+  // A starter goes in the box, under what is there, to be finished with the keyboard up: the composer opens again on it.
   const [started, setStarted] = useState(0);
-  const start = useCallback((text: string) => { keepDraft(serverId, "new", { text, files: [] }); setStarted((count) => count + 1); }, [serverId]);
+  const start = useCallback((text: string) => {
+    const draft = readDraft(serverId, "new");
+    keepDraft(serverId, "new", { ...draft, text: draft.text.trim() ? `${draft.text.trimEnd()}\n${text}` : text });
+    setStarted((count) => count + 1);
+  }, [serverId]);
   const stop = useCallback(() => { if (id) void stopChat({ key, id }).catch(() => {}); }, [id, key, stopChat]);
 
   // Out of reach stays said while the next look connects, so the composer doesn't move twice.
@@ -323,7 +335,7 @@ export default function Thread() {
           </View>
         </ComposerLine>
       ) : null}
-      {full ? <ComposerLine><ComposerInlineControl icon="exclamationmark.triangle" tone="warning" label="Full access" accessibilityHint="Opens Chat settings." chevronDirection="right" onPress={openSettings} /></ComposerLine> : null}
+      {full ? <ComposerLine><ComposerInlineControl icon="exclamationmark.triangle" tone="warning" label="Full access" static={making} {...(making ? {} : { accessibilityHint: "Opens Chat settings." })} chevronDirection="right" onPress={openSettings} /></ComposerLine> : null}
     </>
   );
 
@@ -409,7 +421,7 @@ export default function Thread() {
       }} />}
       <View className="px-4">
         {/* What the line over the composer says is enough, unless there is something to do about it. */}
-        {connection.status === "outdated" || connection.status === "unauthorized" || (connection.status === "offline" && connection.cause !== "phone") ? <ConnectionBanner /> : null}
+        {connection.status === "outdated" || connection.status === "unauthorized" || (connection.status === "offline" && (connection.cause === "network" || connection.cause === "tailscale")) ? <ConnectionBanner /> : null}
         {asking && connection.status === "online" ? <NoEngineNotice serverKey={key} /> : null}
         {id && chat?.settledAt !== undefined ? <SettledLine id={id} title={title} settledAt={chat.settledAt} deletesAt={chat.deletesAt} offline={offline} /> : null}
       </View>

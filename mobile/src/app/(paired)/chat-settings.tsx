@@ -6,13 +6,14 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useOptionalQuery } from "@/client/react";
+import { useConvex, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, enginesOf, modelsOf, type ModelOption } from "@/convex/lib/commands";
 import { ENGINE_LABELS, type EngineKind } from "@/convex/lib/engines";
 import { errorText } from "@/lib/format";
 import { EngineIcon } from "~/chats/engine-icon";
+import { outboxFor, useOutbox } from "~/chats/outbox";
 import { levelName, modelName, useChatPicks } from "~/chats/picks";
 import { usePerry } from "~/perry/provider";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
@@ -37,7 +38,8 @@ export default function ChatSettings() {
   const { session, connection } = usePerry();
   const { key } = session!.server;
   const chat = useOptionalQuery(api.dashboard.getChat, id ? { key, id } : "skip").value;
-  const settings = useChatPicks(session!.server, id, chat);
+  const outgoing = useOutbox(outboxFor(session!.server, useConvex()));
+  const settings = useChatPicks(session!.server, id, chat, id && outgoing.find((item) => item.chatId === id && item.picks)?.picks);
   const [problem, setProblem] = useState("");
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -51,13 +53,14 @@ export default function ChatSettings() {
 
   return (
     <View testID="chat-settings" collapsable={false} className="bg-sheet-solid">
-      <ScrollView style={{ flexGrow: 0, maxHeight: height * 0.86 }} contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }} contentContainerClassName="gap-[14px] px-4 pt-4">
-        <View className="flex-row items-center justify-between pl-1">
-          <Text accessibilityRole="header" className="font-t3-bold text-lg text-foreground">Chat settings</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => router.back()} hitSlop={6} className="size-[36px] items-center justify-center rounded-full bg-subtle-strong active:opacity-60">
-            <SymbolView name="xmark" size={15} weight="semibold" tintColorClassName="accent-icon" type="monochrome" />
-          </Pressable>
-        </View>
+      {/* Over the list, so Close stays in reach however long it is. */}
+      <View className="flex-row items-center justify-between px-4 pb-[14px] pl-5" style={{ paddingTop: 14 + (Platform.OS === "android" ? insets.top : 0) }}>
+        <Text accessibilityRole="header" className="font-t3-bold text-lg text-foreground">Chat settings</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => router.back()} hitSlop={6} className="size-[36px] items-center justify-center rounded-full bg-subtle-strong active:opacity-60">
+          <SymbolView name="xmark" size={15} weight="semibold" tintColorClassName="accent-icon" type="monochrome" />
+        </Pressable>
+      </View>
+      <ScrollView style={{ flexGrow: 0, maxHeight: height * 0.86 - 64 }} contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }} contentContainerClassName="gap-[14px] px-4">
         {locked && connection.status !== "online" ? <Text className="px-1 text-sm text-foreground-muted">You can change these once Perry is connected.</Text> : null}
         {problem ? <Text accessibilityRole="alert" className="px-1 text-sm text-danger-foreground">{problem}</Text> : null}
 
