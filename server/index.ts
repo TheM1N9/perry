@@ -8,6 +8,7 @@ import http from "../convex/http";
 import schema from "../convex/schema";
 import { HOME, PATHS, readRunnerConfig, writeRunnerConfig } from "../runner/home";
 import { backupBeforeModelChange, moveVectorsOut } from "./brainIndex";
+import { runningCommit } from "../convex/lib/checkout";
 import { EMBED_MODEL } from "../convex/lib/embed";
 import { modules } from "./modules";
 import { Runtime } from "./runtime";
@@ -258,6 +259,8 @@ export async function startBackend() {
   const runtime = backend();
   if (box.__perry!.started) return;
   box.__perry!.started = true;
+  // Now, while the files here are still the ones it runs: a pull later changes them, and not this server.
+  void runningCommit();
   let engine: SyncEngine;
   try {
     engine = await startParts(runtime);
