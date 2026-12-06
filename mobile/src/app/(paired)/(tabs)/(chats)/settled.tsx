@@ -1,69 +1,92 @@
 import { Stack, useRouter } from "expo-router";
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from "react-native";
+import { View } from "react-native";
 import { deletesIn } from "@/lib/settled";
 import type { ChatListItem } from "~/chats/contract";
-import { when } from "~/chats/labels";
+import { chatLabel, when } from "~/chats/labels";
 import { useChatPages } from "~/chats/pages";
-import { Swipeable, UndoBar, useSettleChat } from "~/chats/settle";
+import { useSettleChat } from "~/chats/settle";
 import { usePerry } from "~/perry/provider";
-import { space, TARGET, useColors } from "~/theme";
-import { ConnectionBanner, Empty, Loading, Notice, Text } from "~/ui";
+import { AppActivityIndicator } from "~/t3/components/ui/AppActivityIndicator";
+import { AppText } from "~/t3/components/ui/AppText";
+import { EmptyState } from "~/t3/components/ui/EmptyState";
+import { Notice as T3Notice } from "~/t3/components/ui/Notice";
+import { HomeScreen, type HomeListRow } from "~/t3/features/home/HomeScreen";
+import { withThreadDismissal } from "~/t3/features/home/thread-dismissal";
+import { ThreadUndoNotice } from "~/t3/features/home/ThreadUndoNotice";
+import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
+import { ConnectionBanner } from "~/ui";
+import { useSteady } from "~/ui/steady";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
 /**
- * Settled chats, newest settled first as Perry pages them, each a swipe from coming back (convex/settle.ts). A
- * settled chat Perry deletes after the owner's days says when.
+ * Settled chats, newest settled first as Perry pages them, each a swipe from coming back (convex/settle.ts), in the
+ * Chats tab's rows (T3 Code's, src/t3). A settled chat Perry deletes after the owner's days says when.
  */
 export default function Settled() {
-  const { session } = usePerry();
+  const { session, connection } = usePerry();
   const { key } = session!.server;
   const router = useRouter();
-  const colors = useColors();
+  const theme = useUniwindTheme();
   const { chats, loadingFirst, loadingMore, error, loadMore } = useChatPages(key, "", true);
   const { unsettle, undo, dismiss } = useSettleChat(key);
+  const offline = connection.status !== "online" && connection.status !== "connecting";
+  // Spinners wait a moment and then stay a moment, so a quick answer never flashes one.
+  const loadingShown = useSteady(loadingFirst && !offline);
+  const loadingMoreShown = useSteady(loadingMore);
   const sorted = [...chats].sort((a, b) => (b.settledAt ?? 0) - (a.settledAt ?? 0));
-  return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <Stack.Screen options={{ title: "Settled", headerBackTitle: "Chats" }} />
-      <FlatList<ChatListItem>
-        data={sorted}
-        keyExtractor={(chat) => chat.id}
-        contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={styles.list}
-        onEndReachedThreshold={0.5}
-        onEndReached={loadMore}
-        ListHeaderComponent={<View style={{ gap: space[3], paddingBottom: space[2] }}>
-          <ConnectionBanner />
-          {error ? <Notice message={error.message} /> : undefined}
-          {sorted.length ? <Text variant="muted">Swipe a chat left to bring it back. A new message in it does too.</Text> : undefined}
-        </View>}
-        ListEmptyComponent={loadingFirst ? <Loading label="Loading settled chats" /> : error ? undefined
-          : <Empty title="Nothing settled" message="Swipe a chat left in Chats to settle it when you're done with it. Settled chats wait here." />}
-        ListFooterComponent={loadingMore ? <ActivityIndicator style={{ padding: space[4] }} color={colors.primary} accessibilityLabel="Loading more chats" /> : <View style={{ height: space[8] }} />}
-        renderItem={({ item }) => {
-          const gone = item.deletesAt !== undefined ? deletesIn(item.deletesAt) : undefined;
-          return (
-            <Swipeable label="Unsettle" onSwipe={() => void unsettle(item)}>
-              <Pressable testID="settled-chat" accessibilityRole="button" accessibilityLabel={[item.title, "settled", gone, when(item.lastMessageAt)].filter(Boolean).join(", ")}
-                onPress={() => router.push(`/chat/${item.id}`)} style={({ pressed }) => [styles.row, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
-                <View style={styles.rowTop}>
-                  <Text numberOfLines={1} style={{ flex: 1 }}>{item.title}</Text>
-                  <Text variant="muted">{when(item.lastMessageAt)}</Text>
-                </View>
-                {gone ? <Text variant="muted" testID="deletes-in">{gone}</Text> : undefined}
-              </Pressable>
-            </Swipeable>
-          );
-        }}
-      />
-      <UndoBar undo={undo} onUndo={dismiss} onDismiss={dismiss} />
+  const unsettleRow = (chat: ChatListItem) => void withThreadDismissal(chat.id, () => unsettle(chat), (ok) => ok);
+  const rows = sorted.map((chat): HomeListRow => {
+    const gone = chat.deletesAt !== undefined ? deletesIn(chat.deletesAt) : undefined;
+    const time = when(chat.lastMessageAt);
+    const swipeAction = offline ? null : { label: "Unsettle", icon: "arrow.uturn.backward" as const, accessibilityLabel: `Unsettle ${chat.title}`, swipeHint: "Opens the chat. Swipe left to unsettle.", onPress: () => unsettleRow(chat) };
+    return {
+      key: chat.id,
+      threadKey: chat.id,
+      testID: "settled-chat",
+      title: chat.title,
+      naming: chat.naming,
+      unread: false,
+      status: null,
+      timeLabel: time,
+      // When Perry deletes it takes the line under the title; what kind of chat it is otherwise.
+      label: gone ?? chatLabel(chat),
+      preview: chat.preview,
+      accessibilityLabel: [chat.title, "settled", gone ?? chatLabel(chat), chat.preview, time].filter(Boolean).join(", "),
+      accessibilityHint: swipeAction ? swipeAction.swipeHint : "Opens the chat. It can be unsettled when Perry is back.",
+      onPress: () => router.push(`/chat/${chat.id}`),
+      resetKey: String(chat.settledAt ?? ""),
+      swipeAction,
+    };
+  });
+  const header = (
+    <View className="gap-3 px-4 pb-2 pt-2">
+      <ConnectionBanner />
+      {error ? <T3Notice tone="danger" message={error.message} /> : null}
+      {sorted.length ? <AppText textRole="footnote" className="px-1 text-foreground-muted">A new message, or a swipe left, brings a chat back.</AppText> : null}
     </View>
   );
+  // Never a spinner without a connection.
+  const empty = error || (loadingFirst && !offline && !loadingShown) ? null : (
+    <View className="flex-1 items-center justify-center px-8 py-8">
+      <View className="w-full max-w-[430px]">
+        {offline ? <EmptyState variant="plain" title="Can't reach Perry" detail="Your settled chats show here once Perry is back." />
+          : loadingShown ? (
+            <>
+              <EmptyState variant="plain" title="Loading settled chats" detail="Getting them from Perry." />
+              <View className="mt-4 items-center" accessible accessibilityRole="progressbar" accessibilityLabel="Loading settled chats"><AppActivityIndicator colorClassName="accent-icon-muted" /></View>
+            </>
+          ) : <EmptyState variant="plain" title="Nothing settled" detail="Swipe a chat left in Chats to settle it. Settled chats wait here." />}
+      </View>
+    </View>
+  );
+  return (
+    <>
+      <Stack.Screen options={{ title: "Settled", headerBackTitle: "Chats", headerStyle: { backgroundColor: theme["--color-screen"] } }} />
+      <HomeScreen rows={rows} header={header} empty={empty} onEndReached={loadMore}
+        footer={loadingMoreShown ? <View className="items-center py-4"><AppActivityIndicator colorClassName="accent-icon-muted" accessibilityLabel="Loading more chats" /></View> : null}>
+        <ThreadUndoNotice notice={undo} onDismiss={dismiss} />
+      </HomeScreen>
+    </>
+  );
 }
-
-const styles = StyleSheet.create({
-  list: { flexGrow: 1, width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: space[4], paddingTop: space[2] },
-  row: { minHeight: TARGET + 12, justifyContent: "center", gap: space[1], paddingVertical: space[3], borderBottomWidth: StyleSheet.hairlineWidth },
-  rowTop: { flexDirection: "row", alignItems: "center", gap: space[2] },
-});

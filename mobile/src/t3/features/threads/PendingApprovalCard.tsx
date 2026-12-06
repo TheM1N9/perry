@@ -9,7 +9,7 @@
 import { Button } from "../../components/ui/Button";
 import type { PendingApproval } from "@/convex/approvals";
 import { dueLabel } from "@/lib/when";
-import { KIND, Proposal } from "~/needs-you/approvals";
+import { APPROVAL_ASKS, Proposal } from "~/needs-you/approvals";
 import { T, useGT } from "../../lib/gt";
 import { type ComponentRef, useRef } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -90,7 +90,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         ) : null}
       </View>
       <Text className="font-t3-bold text-lg text-foreground">
-        {approval.runner} wants to {KIND[approval.kind]}
+        {approval.runner} wants to {APPROVAL_ASKS[approval.kind]}
       </Text>
       <ScrollView
         ref={details}

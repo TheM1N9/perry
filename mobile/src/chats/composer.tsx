@@ -98,6 +98,13 @@ export const Composer = memo(function Composer({ draftKey, busy, replying, disab
   const [files, setFiles] = useState<Array<LocalFile & { id: string }>>([]);
   const [problem, setProblem] = useState<{ message: string; settings?: boolean } | null>(null);
   const [attaching, setAttaching] = useState(false);
+  // A new chat opens with the keyboard up, once a message can be typed in it (at once, when Perry is reachable).
+  const focusedNew = useRef(false);
+  useEffect(() => {
+    if (draftKey !== "new" || disabled || focusedNew.current) return;
+    focusedNew.current = true;
+    input.current?.focus();
+  }, [draftKey, disabled]);
   const nextId = useRef(0);
   const withIds = (added: LocalFile[]) => added.map((file) => ({ ...file, id: String(nextId.current++) }));
   const voice = useVoiceNote({

@@ -59,12 +59,16 @@ export function useQuery<Q extends Query>(query: Q, args: FunctionArgs<Q> | "ski
   return state?.loaded ? state.value as FunctionReturnType<Q> : undefined;
 }
 
-/** An ancillary read can fail while the page's primary content remains available. */
-export function useOptionalQuery<Q extends Query>(query: Q, args: FunctionArgs<Q> | "skip") {
+/**
+ * An ancillary read can fail while the page's primary content remains available. With `missingOk`, a Perry too old to
+ * have the function (404) leaves it unavailable too; a refused key still throws.
+ */
+export function useOptionalQuery<Q extends Query>(query: Q, args: FunctionArgs<Q> | "skip", options?: { missingOk?: boolean }) {
   const state = useQueryState(query, args);
   const error = state?.error;
   if (error && !(error instanceof BackendError && !/dashboard key|DASHBOARD_KEY/i.test(error.message)
-    && ([500, 502, 503, 504].includes(error.status) || (error.status === 400 && /^Argument .* should be an id in /.test(error.message))))) throw error;
+    && ([500, 502, 503, 504].includes(error.status) || (options?.missingOk && error.status === 404)
+      || (error.status === 400 && /^Argument .* should be an id in /.test(error.message))))) throw error;
   return { value: state?.loaded ? state.value as FunctionReturnType<Q> : undefined, unavailable: Boolean(error) };
 }
 

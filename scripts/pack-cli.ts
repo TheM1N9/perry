@@ -14,7 +14,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
@@ -65,9 +65,16 @@ if (windows) {
   cpSync(nodeExe, join(root, "node", "bin", "node"));
   chmodSync(join(root, "node", "bin", "node"), 0o755);
   cpSync(npmHome, join(root, "node", "lib", "node_modules", "npm"), { recursive: true });
-  // As in Node's own build: npm and npx are links to npm's scripts.
-  symlinkSync("../lib/node_modules/npm/bin/npm-cli.js", join(root, "node", "bin", "npm"));
-  symlinkSync("../lib/node_modules/npm/bin/npx-cli.js", join(root, "node", "bin", "npx"));
+  // npm and npx run npm's scripts on this Node: scripts rather than the links Node's own build has, since a release
+  // holds no link (the desktop app carries it, and an installer may not pack one).
+  for (const [name, script] of [["npm", "npm-cli.js"], ["npx", "npx-cli.js"]]) {
+    writeFileSync(join(root, "node", "bin", name), [
+      "#!/bin/sh",
+      'here=$(cd "$(dirname "$0")" && pwd -P)',
+      `exec "$here/node" "$here/../lib/node_modules/npm/bin/${script}" "$@"`,
+      "",
+    ].join("\n"), { mode: 0o755 });
+  }
   mkdirSync(join(root, "bin"), { recursive: true });
   writeFileSync(join(root, "bin", "perry"), [
     "#!/bin/sh",

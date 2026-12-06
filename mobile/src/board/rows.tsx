@@ -15,7 +15,7 @@ import type { PendingApproval } from "@/convex/approvals";
 import { ENGINE_LABELS } from "@/convex/lib/engines";
 import { errorText } from "@/lib/format";
 import { decide, type Outcome } from "~/needs-you/decide";
-import { KIND } from "~/needs-you/approvals";
+import { APPROVAL_ASKS } from "~/needs-you/approvals";
 import { usePerry } from "~/perry/provider";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
@@ -102,7 +102,7 @@ type Choice = "approve" | "decline" | "always";
 
 /** The label on an approval's yes. */
 export const yesLabel = (approval: PendingApproval) => approval.proposal ? "Apply change" : approval.kind === "write" || approval.kind === "file" ? "Allow this write once" : "Allow once";
-export const approvalWhat = (approval: PendingApproval) => `${approval.runner} wants to ${KIND[approval.kind]}`;
+export const approvalWhat = (approval: PendingApproval) => `${approval.runner} wants to ${APPROVAL_ASKS[approval.kind]}`;
 
 /** What an approval would do, past its first line: folder, paths, details, the reviewer and when it is declined. */
 export function ApprovalDetails({ approval }: { approval: PendingApproval }) {
