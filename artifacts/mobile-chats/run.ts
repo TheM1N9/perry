@@ -469,9 +469,10 @@ try {
   const oldWords = { shown: (await text()).includes("OLD-KEPT-WORDS"), kept: await js(`(localStorage.getItem("perry.chats") ?? "").includes("OLD-KEPT-WORDS")`) as boolean };
   check("keptListHoldsNoMessageWords", keptHasNoWords && !oldWords.shown && !oldWords.kept, { keptHasNoWords, ...oldWords });
   // Nothing Perry saved in a chat is kept on the phone's disk, though chats were read, made ready and opened (warm.ts).
-  // The outbox is left out: it keeps what the owner wrote until Perry has it (outbox.ts), as it did before.
+  // The outbox is left out: it keeps what the owner wrote until Perry has it (outbox.ts), as it did before. So are the
+  // chats' titles (the kept list), one of which is that chat's first message: only later messages and replies are looked for.
   const keptWords = await js(`Object.keys(localStorage).filter((key) => key !== "perry.outbox").map((key) => localStorage.getItem(key)).join(" ")`) as string;
-  const savedWords = ["seed message", "Fake grok reply", "SLOW please count", "here are two files"].filter((words) => keptWords.includes(words));
+  const savedWords = ["seed message", "Fake grok reply", "SLOW again", "here are two files"].filter((words) => keptWords.includes(words));
   check("noSavedMessageWordsOnTheDisk", savedWords.length === 0, { savedWords, keys: await js(`Object.keys(localStorage)`) });
 
   // --- Cold start without Perry and nothing kept: a plain offline state, never an endless "Loading chats" -------
