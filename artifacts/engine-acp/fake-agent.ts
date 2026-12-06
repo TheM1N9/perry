@@ -21,7 +21,9 @@
  * FAKE_ACP_HOME holds its state: whether it is signed in, its sessions (so a
  * new process can load them), and log.jsonl, every call it got and what it
  * decided, which the runs check. Nothing real is run: a command it is allowed
- * to run is only reported as run.
+ * to run is only reported as run. FAKE_ACP_HOME/grok-retired-model names a
+ * model `grok models` still lists, as its default, that no session offers:
+ * Grok after it retired a model (grok-4.7), with a list older than its agent.
  *
  * What a message makes it do (the last text block of the prompt):
  *   REMEMBER <text>  call Perry's `remember` tool through the MCP server it was given
@@ -156,8 +158,11 @@ async function cli(): Promise<boolean> {
     const started = Date.now();
     await sleep(300);
     console.log(signedIn() ? "You are logged in with grok.com." : "You are not authenticated.");
-    console.log(`\nDefault model: ${MODELS.grok[0]}\n\nAvailable models:`);
-    MODELS.grok.forEach((model, index) => console.log(index === 0 ? `  * ${model} (default)` : `  - ${model}`));
+    // A model the CLI still lists, as its default, that sessions no longer offer (FAKE_ACP_HOME/grok-retired-model).
+    const retired = join(HOME, "grok-retired-model");
+    const listed = existsSync(retired) ? [readFileSync(retired, "utf8").trim(), ...MODELS.grok] : MODELS.grok;
+    console.log(`\nDefault model: ${listed[0]}\n\nAvailable models:`);
+    listed.forEach((model, index) => console.log(index === 0 ? `  * ${model} (default)` : `  - ${model}`));
     log({ cli: "models", started, ended: Date.now() });
     return true;
   }

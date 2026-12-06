@@ -329,6 +329,12 @@ export type TurnInput = {
   projectId?: string;
   /** One of the engine's models. Unset leaves the engine's own. */
   model?: string;
+  /**
+   * `model` is routing's pick, not the owner's (convex/lib/routing.ts): should the engine no longer offer it (the
+   * list Perry has is older than the engine), the turn runs on the engine's own model rather than fail. Read by the
+   * ACP agents that check a model against their session's list (engines/acp.ts).
+   */
+  modelFallback?: boolean;
   /** A reasoning effort the model takes. Unset leaves the session's own. */
   effort?: string;
   access: Access;

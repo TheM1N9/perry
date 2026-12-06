@@ -1,0 +1,70 @@
+{
+  "ranAt": "2026-12-06T18:06:02.099Z",
+  "checks": {
+    "join_laptopMakesNoJobsWhileCatchingUp": false,
+    "join_oneOfEachOnTheDesk": false,
+    "join_oneOfEachOnTheLaptop": false,
+    "join_laptopStartsNoMainDuties": false,
+    "stranded_noMainDutiesWhileBehind": false,
+    "stranded_stopSyncingRunsOnItsOwnAgain": true
+  },
+  "notes": {
+    "laptopWhileDeskFrozen": {
+      "builtinJobs": [
+        0,
+        4
+      ],
+      "rowsArrived": 499
+    },
+    "join_laptopMakesNoJobsWhileCatchingUp": {
+      "mostBuiltinJobsOnTheLaptopWhileCatchingUp": 4
+    },
+    "join_oneOfEachOnTheDesk": {
+      "heartbeat": 2,
+      "daily-summary": 2,
+      "consolidate": 2,
+      "brain-review": 2
+    },
+    "join_oneOfEachOnTheLaptop": {
+      "heartbeat": 2,
+      "daily-summary": 2,
+      "consolidate": 2,
+      "brain-review": 2
+    },
+    "join_laptopStartsNoMainDuties": [
+      "[perry] telegram: left to the main computer",
+      "[perry] triggers: left to the main computer",
+      "[perry] wake: left to the main computer"
+    ],
+    "stranded_noMainDutiesWhileBehind": {
+      "builtinJobs": [
+        0,
+        4
+      ],
+      "syncOn": true,
+      "links": [
+        "offline"
+      ]
+    },
+    "stranded_stopSyncingRunsOnItsOwnAgain": {
+      "syncOn": false,
+      "builtinJobs": {
+        "heartbeat": 1,
+        "daily-summary": 1,
+        "consolidate": 1,
+        "brain-review": 1
+      }
+    },
+    "laptopLog": [
+      "[perry] sync: this computer acts as main",
+      "[perry] sync: this computer is not main",
+      "[perry] sync: this computer acts as main"
+    ],
+    "deskLog": [
+      "[perry] sync: this computer acts as main"
+    ],
+    "runnerLog": [],
+    "tempHomeRemoved": true
+  },
+  "passed": false
+}
