@@ -23,7 +23,7 @@ export type Roles = {
   silentPeers(graceMs: number): string[];
 };
 /** Crons that look after one computer only: its own updates and its own files folder. */
-const PER_COMPUTER_CRONS = new Set(["updates:tick", "library:sync"]);
+const PER_COMPUTER_CRONS = new Set(["updates:tick", "library:sync", "phoneApp:tick"]);
 /** A call scheduled this soon runs on the computer that made it, next to the data it was made with. */
 export const SHORT_SCHEDULE_MS = 60_000;
 /** How long past its time a silent computer's short call waits before the main computer takes it over. */
