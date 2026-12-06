@@ -109,6 +109,7 @@ export default function Pair() {
     void start(payload ?? new Error("That QR code isn't a Perry pairing code. Scan the one in Perry's Settings → Devices."));
   }, [start]);
 
+  /** A code, or a whole pairing link pasted: the field is long enough for one with every address, or its end (the server id) is cut off. */
   const typed = (text: string) => {
     if (/^perry:\/\//i.test(text.trim())) return scanned(text);
     setCode(shownCode(text));
@@ -149,7 +150,7 @@ export default function Pair() {
       <View className="gap-2">
         <Text accessibilityRole="header" className="px-4 text-sm font-t3-medium text-foreground-muted">Or type it</Text>
         <View className="overflow-hidden rounded-[26px] border-continuous bg-grouped-card">
-          <PairingInputRow label="Code" accessibilityLabel="Pairing code" value={code} onChangeText={typed} placeholder="XXXX-XXXX" autoCapitalize="characters" returnKeyType="next" maxLength={200} />
+          <PairingInputRow label="Code" accessibilityLabel="Pairing code" value={code} onChangeText={typed} placeholder="XXXX-XXXX" autoCapitalize="characters" returnKeyType="next" maxLength={4000} />
           <View className="ml-4 border-t border-border-subtle" />
           <PairingInputRow label="Address" accessibilityLabel="Perry's address" value={address} onChangeText={setAddress} placeholder="https://my-computer.tailnet.ts.net" keyboardType="url" textContentType="URL" returnKeyType="go" onSubmitEditing={submit} />
         </View>
