@@ -796,10 +796,10 @@ try {
   await until(async () => (await text()).includes("as last seen"), "the offline list", 60);
   // The list draws its first rows, then the rest in batches: waited for, not counted at the first paint.
   const keptRows = await until(async () => (await count('[data-testid="chat-row"]')) >= 20, "the kept rows", 10).then(() => true, () => false);
-  // The header says so a moment later, so a quick reconnect doesn't flash it.
-  await until(async () => (await text()).includes("Can't reach"), "the header to say so", 20).catch(() => {});
+  // The header says why a moment later, so a quick reconnect doesn't flash it. A gateway that answers for Perry (502) is a restart.
+  await until(async () => (await text()).includes("Perry is restarting…"), "the header to say so", 20).catch(() => {});
   const offlineList = await text();
-  check("offlineColdStartShowsLastList", keptRows && offlineList.includes("Can't reach"), { rows: await count('[data-testid="chat-row"]'), text: offlineList.slice(0, 300) });
+  check("offlineColdStartShowsLastList", keptRows && offlineList.includes("Perry is restarting…"), { rows: await count('[data-testid="chat-row"]'), text: offlineList.slice(0, 300) });
   await shot("10-offline");
   // The kept list holds no message words: Perry's vault can redact a message after the phone kept it.
   const keptHasNoWords = await js(`(() => { const kept = JSON.parse(localStorage.getItem("perry.chats") ?? "null"); return Boolean(kept?.chats?.length) && kept.chats.every((chat) => !("preview" in chat)); })()`) as boolean;

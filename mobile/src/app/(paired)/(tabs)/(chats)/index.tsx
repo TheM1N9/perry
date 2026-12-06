@@ -91,7 +91,7 @@ function unreachable(connection: Connection, kept: boolean): { lead: string; mes
   const lead = phone ? "You're offline." : "Can't reach Perry.";
   const list = !kept ? "" : phone ? "These are your chats as last seen; they open when you're back online." : "These are your chats as last seen; they open when Perry is back.";
   // The box's own words when they name something to do (a Wi-Fi sign-in, Tailscale), not an address that didn't answer.
-  const why = connection.status === "restarting" ? "Perry is restarting and reconnects on its own."
+  const why = connection.status === "restarting" ? "It reconnects on its own."
     : connection.cause === "network" || connection.cause === "tailscale" ? connection.reason
     : connection.cause === "server" ? "Check that your computer is awake and Perry is running." : "";
   return { lead, message: [list, why].filter(Boolean).join("\n"), why, retry: !phone };
