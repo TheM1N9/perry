@@ -666,11 +666,11 @@ try {
 
   // --- Two computers: each one's own models, only of engines that can answer there ---------------------------------
   // The second is a row like the runner's own, with a Codex that works and a Claude Code too old for Perry.
-  const { _id: firstId, ...first } = rows("runners")[0] as Record<string, any>;
+  const { _id: firstId, ...desk } = rows("runners")[0] as Record<string, any>;
   const secondId = `e2esc${String(firstId).slice(5)}`;
   const status = (kind: string, version: string, name: string) => ({ kind, version, installed: true, signedIn: true, models: [{ id: name.toLowerCase().replaceAll(" ", "-"), name, efforts: ["low", "high"], defaultEffort: "high", isDefault: true }], updatedAt: Date.now() });
   const columns = app.sql(`SELECT * FROM "doc_runners" LIMIT 1`)[0] as Record<string, unknown>;
-  const second = { ...columns, _id: secondId, doc: JSON.stringify({ ...first, name: "Home PC", token: `e2e-${Date.now()}`, hostname: "home-pc", engines: [status("codex", "99.0.0", "GPT Test"), status("claude", "1.0.0", "Claude Test")], lastSeenAt: Date.now() + 10 * 60_000 }) };
+  const second = { ...columns, _id: secondId, doc: JSON.stringify({ ...desk, name: "Home PC", token: `e2e-${Date.now()}`, hostname: "home-pc", engines: [status("codex", "99.0.0", "GPT Test"), status("claude", "1.0.0", "Claude Test")], lastSeenAt: Date.now() + 10 * 60_000 }) };
   // Both names short enough for the buttons side by side: this computer's own could be any length.
   app.sql(`UPDATE "doc_runners" SET doc = json_set(doc, '$.name', ?) WHERE _id = ?`, ["Desk", firstId]);
   app.sql(`INSERT INTO "doc_runners" (${Object.keys(second).map((name) => `"${name}"`).join(",")}) VALUES (${Object.keys(second).map(() => "?").join(",")})`, Object.values(second) as any[]);
@@ -692,7 +692,7 @@ try {
   await openSettings();
   await sleep(1500);
   const stays = await visible('[data-testid="chat-settings"] [aria-label="Runs on: Any"]');
-  enginesOfFirst(first.engines);
+  enginesOfFirst(desk.engines);
   await tap('[data-testid="chat-settings"] [aria-label="Runs on: Any"]');
   await closeSettings();
   app.sql(`DELETE FROM "doc_runners" WHERE _id = ?`, [secondId]);

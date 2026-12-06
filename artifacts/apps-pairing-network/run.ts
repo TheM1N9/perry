@@ -430,6 +430,9 @@ try {
     // soon as the first look has waited its 3 s, never that it is restarting, and what was shown stays.
     await tab("Chats", "/");
     await onScreen("Restart e2e");
+    // Connected again after the last check, not only trying.
+    await until(() => phoneStreams() === 1, "the stream back", 40);
+    await sleep(1500);
     const from = Date.now();
     // The other Perry among its addresses sleeps too: while it answers, the app says that instead.
     setMode("asleep", phoneApp, alt, other);

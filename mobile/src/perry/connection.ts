@@ -207,7 +207,10 @@ export async function watchConnection(options: {
           // A refused key: a 401 is caught by the fetch itself; a 403 on this check means the same (E6).
           if (error instanceof BackendError && error.status === 403) return refused();
           const serverDown = error instanceof BackendError && [502, 503, 504].includes(error.status);
-          report(serverDown || justSeen() ? { status: "restarting" } : { status: "offline", cause: "server", reason: error instanceof Error ? error.message : String(error) });
+          // It fell asleep in between: no answer at all, where one that restarts refuses.
+          const silent = error instanceof Error && error.name === "TimeoutError";
+          report(serverDown || (justSeen() && !silent) ? { status: "restarting" }
+            : { status: "offline", cause: "server", reason: silent ? "No answer from your computer. Check that it's awake and Perry is running." : error instanceof Error ? error.message : String(error) });
           if (error instanceof BackendError && error.retryAfterMs && Number.isFinite(error.retryAfterMs)) delay = error.retryAfterMs;
         } finally {
           signal.removeEventListener("abort", release);

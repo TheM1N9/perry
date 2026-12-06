@@ -50,7 +50,7 @@ export const sentNewChat = (serverId: string) => setNewPicks(serverId, {});
 /** The owner takes a message back. What a chat not made yet was picked with is there for the next new one; a chat that was made keeps its own (outbox.ts). */
 export function takeBack(serverId: string, outbox: Outbox, requestId: string) {
   const item = outbox.snapshot().find((one) => one.requestId === requestId);
-  if (item?.picks && !item.chatId && !Object.keys(newPicks(serverId)).length) setNewPicks(serverId, item.picks);
+  if (item?.picks && !item.chatId && Object.values(newPicks(serverId)).every((pick) => pick === undefined)) setNewPicks(serverId, item.picks);
   outbox.discard(requestId);
 }
 
