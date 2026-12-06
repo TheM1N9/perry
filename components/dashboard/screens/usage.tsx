@@ -5,6 +5,7 @@ import { RefreshCwIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { ENGINE_LABELS } from "@/convex/lib/engines";
 import { resetsText, standing, usedNow, WARN_PERCENT, type PlanWindow } from "@/convex/lib/usage";
 import type { EngineOverview, ShareItem, UsageOverview as UsageView } from "@/convex/usage";
@@ -56,12 +57,16 @@ export function planState(engine: EngineOverview, now: number): { tone: Tone; la
  * One engine's plan, under its row in Settings → Engines: each of its windows, how full, when it resets, and
  * Perry's part of it. All of the owner's use counts, not only Perry's. The last reading stays while its computer is
  * offline or the engine is signed out; with nothing to tell, there is nothing here. The reading's plan is named when
- * it isn't `accountPlan`, the one the row says: another computer's account, or one since signed out.
+ * it isn't `accountPlan`, the one the row says: another computer's account, or one since signed out. What went wrong on
+ * a computer other than the row's, `runnerId`, says which.
  */
-export function PlanUsage({ engine, accountPlan, now }: { engine: EngineOverview; accountPlan?: string; now: number }) {
+export function PlanUsage({ engine, runnerId, accountPlan, now }: { engine: EngineOverview; runnerId: Id<"runners">; accountPlan?: string; now: number }) {
   const limits = engine.usage?.limits;
   const unread = engine.usage?.unread;
   const { hit } = standing(engine.usage, now);
+  const elsewhere = (part: "hit" | "unread") => engine.from[part]?.id !== runnerId ? engine.from[part]?.name : undefined;
+  const unreadOn = elsewhere("unread");
+  const hitOn = elsewhere("hit");
   const week = engine.share.week;
   const plan = limits?.plan && limits.plan.toLowerCase() !== accountPlan?.toLowerCase() ? limits.plan : undefined;
   const windows = engine.reportsLimits ? limits?.windows ?? [] : [];
@@ -72,11 +77,11 @@ export function PlanUsage({ engine, accountPlan, now }: { engine: EngineOverview
       {windows.map((window) => <WindowRow key={window.id} window={window} share={engine.share.windows[window.id]} now={now} />)}
       {reading && !windows.length && !unread && <p className="text-xs text-muted-foreground">Waiting for {engine.label} to report its limits…</p>}
       {reading && unread && (
-        <p className="text-xs text-pretty text-muted-foreground">Couldn&apos;t read its limits{engine.unreadOn && ` on ${engine.unreadOn}`}: “{unread.message.slice(0, 300)}” If it keeps happening, sign in again{engine.unreadOn && " there"}.</p>
+        <p className="text-xs text-pretty text-muted-foreground">Couldn&apos;t read its limits{unreadOn && ` on ${unreadOn}`}: “{unread.message.slice(0, 300)}” If it keeps happening, sign in again{unreadOn && " there"}.</p>
       )}
       {hit && (
         <p className="text-sm text-pretty text-destructive" role="alert">
-          {engine.label} refused a reply for your plan&apos;s limit at {new Date(hit.at).toDateString() === new Date(now).toDateString() ? timeOf(hit.at) : fullDate(hit.at)}: “{hit.message.slice(0, 300)}”
+          {engine.label}{hitOn && ` on ${hitOn}`} refused a reply for your plan&apos;s limit at {new Date(hit.at).toDateString() === new Date(now).toDateString() ? timeOf(hit.at) : fullDate(hit.at)}: “{hit.message.slice(0, 300)}”
         </p>
       )}
       <p className="text-xs text-muted-foreground">

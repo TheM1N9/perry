@@ -94,7 +94,7 @@ function EnginesSection() {
   const { value: plans, unavailable } = usePlans();
   if (computers === undefined || current === undefined || (plans === undefined && !unavailable)) {
     // Not a Section: a search jump (?find=Engines) would mark this and lose it when the real one mounts.
-    return <div aria-busy><ListSkeleton rows={4} /></div>;
+    return <div aria-busy data-section-loading><ListSkeleton rows={4} /></div>;
   }
   return <><DefaultEngine /><Engines /><PerryShare /></>;
 }
@@ -105,7 +105,7 @@ function DevicesSection() {
   const devices = useQuery(api.devices.list, { key: dashboardKey });
   const compute = useQuery(api.dashboard.getCompute, { key: dashboardKey });
   const sync = useQuery(api.sync.status, { key: dashboardKey });
-  if (devices === undefined || compute === undefined || sync === undefined) return <div aria-busy><ListSkeleton rows={4} /></div>;
+  if (devices === undefined || compute === undefined || sync === undefined) return <div aria-busy data-section-loading><ListSkeleton rows={4} /></div>;
   return <><Devices /><Computers /><SyncDevices /></>;
 }
 
@@ -151,8 +151,8 @@ function DefaultEngine() {
  * Perry thinks with a coding agent on a connected computer, signed in with the
  * owner's own subscription: each computer's engines, signing them in and out,
  * and how much of each plan is used (convex/usage.ts). A plan is the account's,
- * not the computer's, so it shows once: under the computer that read it last, or
- * else an online one signed in to it, or the first that lists the engine. The Gemini API key, Antigravity's way in, is entered here too.
+ * not the computer's, so it shows once: of the computers on the account last
+ * read, under one online and signed in, or else the first. The Gemini API key, Antigravity's way in, is entered here too.
  */
 function Engines() {
   const { dashboardKey } = useSession();
@@ -163,8 +163,12 @@ function Engines() {
   const loading = computers === undefined || (plans === undefined && !unavailable);
   const planOn = new Map<EngineKind, { plan: EngineOverview; computer: Id<"runners"> }>();
   for (const plan of plans?.engines ?? []) {
-    const on = (computers ?? []).flatMap((computer) => computer.engines.filter((engine) => engine.kind === plan.kind).map((engine) => ({ id: computer.id, online: computer.online, signedIn: engine.signedIn })));
-    const shown = on.find((computer) => computer.id === plan.readOn) ?? on.find((computer) => computer.online && computer.signedIn) ?? on.find((computer) => computer.signedIn) ?? on[0];
+    const all = (computers ?? []).flatMap((computer) => computer.engines.filter((engine) => engine.kind === plan.kind)
+      .map((engine) => ({ id: computer.id, online: computer.online, signedIn: engine.signedIn, account: `${engine.auth.label ?? ""} ${engine.auth.email ?? ""}` })));
+    // By account, not by which computer read it last: two on one account take turns, and the plan would move between them.
+    const reader = all.find((computer) => computer.id === (plan.from.limits ?? plan.from.unread ?? plan.from.hit)?.id);
+    const on = reader ? all.filter((computer) => computer.account === reader.account) : all;
+    const shown = on.find((computer) => computer.online && computer.signedIn) ?? on.find((computer) => computer.signedIn) ?? on[0];
     if (shown) planOn.set(plan.kind, { plan, computer: shown.id });
   }
   const planOf = (runnerId: Id<"runners">, kind: EngineKind) => planOn.get(kind)?.computer === runnerId ? planOn.get(kind)?.plan : undefined;
@@ -314,7 +318,7 @@ export function EngineRow({ runnerId, computer, online, engine, usage, now }: {
         {request?.status === "error" && request.error && (request.kind === "logout"
           ? <p className="mt-2 text-sm text-pretty text-destructive">Sign-out didn&apos;t finish: {request.error}.</p>
           : <p className="mt-2 text-sm text-pretty text-destructive">Didn&apos;t finish: {request.error?.replace(/\.+$/, "")}. Try again.</p>)}
-        {usage && now !== undefined && <PlanUsage engine={usage} accountPlan={engine.auth.plan} now={now} />}
+        {usage && now !== undefined && <PlanUsage engine={usage} runnerId={runnerId} accountPlan={engine.auth.plan} now={now} />}
       </div>
     </div>
   );

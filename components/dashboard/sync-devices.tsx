@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { PlusIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -73,7 +74,7 @@ function PairButton({ view, label }: { view: SyncView; label: string }) {
     return (
       <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2">
         <Button variant="outline" disabled><PlusIcon />{label}</Button>
-        <span className="text-xs text-muted-foreground">First turn on <a href="#reach" className="link">Let other devices reach Perry</a>.</span>
+        <span className="text-xs text-muted-foreground">First turn on <Link href="#reach" className="link">Let other devices reach Perry</Link>.</span>
       </div>
     );
   }

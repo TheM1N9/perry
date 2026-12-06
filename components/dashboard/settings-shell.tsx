@@ -196,7 +196,8 @@ function FindBlock() {
     const look = () => {
       // A block is a section, by its title, or one setting's row, by its name.
       const block = [...document.querySelectorAll<HTMLElement>("section[aria-label], [data-find]")].find((element) => (element.getAttribute("aria-label") ?? element.dataset.find) === find);
-      if (!block) { if (++tries < 40) timer = window.setTimeout(look, 100); return; }
+      // A section still loading is waited for, however long it takes.
+      if (!block) { if (document.querySelector("[data-section-loading]") || ++tries < 40) timer = window.setTimeout(look, 100); return; }
       const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       block.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
       unmark.current?.();

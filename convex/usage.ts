@@ -189,10 +189,8 @@ export type EngineOverview = {
   signedIn: boolean;
   plan?: string;
   usage?: EngineUsage;
-  /** The computer that read the limits shown (or failed to, or hit one): another may be signed in to another account. */
-  readOn?: Id<"runners">;
-  /** The computer the failed read was on, when it isn't `readOn`. */
-  unreadOn?: string;
+  /** The computers the parts of `usage` came from: another may be signed in to another account. */
+  from: Partial<Record<keyof EngineUsage, { id: Id<"runners">; name: string }>>;
   /** Perry's use of it: this week, and within each of its limit windows so far. */
   share: { week: { tokens: number; turns: number }; windows: Record<string, { tokens: number; turns: number; since: number }> };
 };
@@ -229,9 +227,11 @@ export const overview = query({
       }
       const signedIn = found.find((status) => status.signedIn);
       // What usageByEngine kept is the very reading of one of them.
-      const from = (part: keyof EngineUsage) => usage?.[part] && runners.find((runner) => runner.usage?.[kind]?.[part] === usage[part]);
-      const readOn = from("limits") ?? from("unread") ?? from("hit");
-      const unreadOn = from("unread");
+      const from: EngineOverview["from"] = {};
+      for (const part of ["limits", "hit", "unread"] as const) {
+        const runner = usage?.[part] && runners.find((each) => each.usage?.[kind]?.[part] === usage[part]);
+        if (runner) from[part] = { id: runner._id, name: runner.name };
+      }
       return [{
         kind,
         label: ENGINE_LABELS[kind],
@@ -242,8 +242,7 @@ export const overview = query({
         signedIn: Boolean(signedIn),
         plan: usage?.limits?.plan ?? signedIn?.auth.plan,
         usage,
-        ...(readOn ? { readOn: readOn._id } : {}),
-        ...(unreadOn && unreadOn !== readOn ? { unreadOn: unreadOn.name } : {}),
+        from,
         share: { week: count(since), windows },
       }];
     });
