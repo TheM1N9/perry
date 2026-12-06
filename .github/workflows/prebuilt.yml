@@ -31,7 +31,6 @@ jobs:
       matrix:
         include:
           - { target: darwin-arm64, os: macos-latest }
-          - { target: darwin-x64, os: macos-15-intel }
           - { target: linux-x64, os: ubuntu-latest }
           - { target: win32-x64, os: windows-latest }
     runs-on: ${{ matrix.os }}
