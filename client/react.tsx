@@ -61,7 +61,7 @@ export function useQuery<Q extends Query>(query: Q, args: FunctionArgs<Q> | "ski
 
 /**
  * An ancillary read can fail while the page's primary content remains available. With `missingOk`, a Perry too old to
- * have the function (404) leaves it unavailable too; a refused key still throws.
+ * have the function (404) leaves it unavailable too, with no value; a refused key still throws.
  */
 export function useOptionalQuery<Q extends Query>(query: Q, args: FunctionArgs<Q> | "skip", options?: { missingOk?: boolean }) {
   const state = useQueryState(query, args);
@@ -69,7 +69,10 @@ export function useOptionalQuery<Q extends Query>(query: Q, args: FunctionArgs<Q
   if (error && !(error instanceof BackendError && !/dashboard key|DASHBOARD_KEY/i.test(error.message)
     && ([500, 502, 503, 504].includes(error.status) || (options?.missingOk && error.status === 404)
       || (error.status === 400 && /^Argument .* should be an id in /.test(error.message))))) throw error;
-  return { value: state?.loaded ? state.value as FunctionReturnType<Q> : undefined, unavailable: Boolean(error) };
+  // A function gone from Perry has no current value: what an earlier read gave isn't reported as one. A server error or
+  // a lost connection keeps it, as the page keeps what it shows.
+  const gone = error instanceof BackendError && error.status === 404;
+  return { value: state?.loaded && !gone ? state.value as FunctionReturnType<Q> : undefined, unavailable: Boolean(error) };
 }
 
 type Mutation = FunctionReference<"mutation", "public">;
