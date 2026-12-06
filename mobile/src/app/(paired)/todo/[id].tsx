@@ -48,7 +48,7 @@ export default function TodoSheet() {
   }, [serverId]);
   const shown = board.value ?? kept ?? undefined;
   const todo = findTodo(shown, id);
-  const failedRead = board.value === undefined && (board.unavailable || connection.status === "offline");
+  const failedRead = board.value === undefined && (board.unavailable || (connection.status !== "online" && connection.status !== "connecting"));
   return (
     <View testID="todo-sheet" collapsable={false} className="flex-1 bg-sheet-solid">
       <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={{ flexGrow: 1 }} contentContainerClassName="gap-6 px-4 pb-10 pt-2">

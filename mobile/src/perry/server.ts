@@ -197,6 +197,7 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
   try {
     taken = await new Promise<number | null>((resolve) => {
       let grace: ReturnType<typeof setTimeout> | undefined;
+      let since: number | undefined;
       let settled = false;
       const finish = (index: number | null) => { if (settled) return; settled = true; clearTimeout(grace); resolve(index); };
       const look = () => {
@@ -206,7 +207,11 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
         if (probes.every((probe) => probe !== undefined)) return finish(decided(true));
         // An answer from a worse address: taken after the grace unless a better one answers first.
         const next = decided(true);
-        if (grace === undefined && next !== null) grace = setTimeout(() => { const index = decided(true); if (index !== null) finish(index); }, graceMs(next));
+        if (next === null) return;
+        // Counted from the first such answer, and looked at again with each one: the address in use may have answered.
+        since ??= performance.now();
+        clearTimeout(grace);
+        grace = setTimeout(() => { const index = decided(true); if (index !== null) finish(index); }, Math.max(0, since + graceMs(next) - performance.now()));
       };
       if (!urls.length || signal?.aborted) return finish(null);
       urls.forEach((url, index) => {

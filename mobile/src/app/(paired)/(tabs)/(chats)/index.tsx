@@ -23,6 +23,7 @@ import { outboxFor, useOutbox } from "~/chats/outbox";
 import { useChatPages } from "~/chats/pages";
 import { settledCountName, useLiveMaybe, useSettleChat } from "~/chats/settle";
 import { chatState, stateLabel, stateWords, type Waiting } from "~/chats/status";
+import { rememberTitle } from "~/chats/warm";
 import { APPROVAL_ASKS } from "~/needs-you/approvals";
 import type { Connection } from "~/perry/connection";
 import { usePerry } from "~/perry/provider";
@@ -166,7 +167,8 @@ export default function Chats() {
   const settledCount = ownRefused ? allSettled : ownSettled;
   const { settle, unsettle, undo, dismiss } = useSettleChat(key);
   // Messages that did not get to Perry, the app closed mid-send among them (E50): their chats say so.
-  const outbox = outboxFor(session!.server, useConvex());
+  const client = useConvex();
+  const outbox = outboxFor(session!.server, client);
   const outgoing = useOutbox(outbox);
   const unsent = useMemo(() => new Set(outgoing.flatMap((item) => item.stage === "failed" && item.chatId ? [item.chatId as string] : [])), [outgoing]);
   // A new chat's first message that never made the chat has no row to show it in.
@@ -245,7 +247,7 @@ export default function Chats() {
   const loadingMoreShown = useSteady(loadingMore);
   // A new chat needs Perry: the button waits for the connection, not merely for no failure yet.
   const newChatDisabled = connection.status !== "online";
-  const openChat = (id: string) => router.push(`/chat/${id}`);
+  const openChat = (chat: { id: string; title: string }) => { rememberTitle(client, chat); router.push(`/chat/${chat.id}`); };
 
   // How often each chat has left the list, or been brought back by Undo: one that comes back (Undo, Settled, a new
   // message) gets a fresh row even where the list reuses the view it was dismissed in, or never dropped the chat.
@@ -304,7 +306,7 @@ export default function Chats() {
       accessibilityLabel: state?.kind === "working" ? spoken : spoken(Date.now()),
       accessibilityHint: readOnly ? "Opens when Perry is back." : swipeAction ? swipeAction.swipeHint : why ? `Opens the chat. It can't be settled now: ${why}` : "Opens the chat.",
       disabled: readOnly,
-      onPress: () => openChat(chat.id),
+      onPress: () => openChat(chat),
       swipeAction,
       resetKey: `${full?.settledAt ?? ""}:${left[chat.id] ?? 0}`,
     };

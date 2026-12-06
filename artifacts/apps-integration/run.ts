@@ -93,6 +93,10 @@ let cutAfterHeaders: string | null = null;
 let rejectRename = false;
 /** While set, the phone's read of the to-do list fails. */
 let failTodos = false;
+/** The Board item whose page the phone is given as it was before its task asked anything, and how long its reads wait. */
+let olderThread = "";
+let holdThreadMs = 0;
+let olderGiven = 0;
 const cuts: string[] = [];
 const streams = new Set<ServerResponse>();
 const localPeers = new Set(["127.0.0.1", "::1", ...own]);
@@ -124,8 +128,24 @@ const handler = (via: Sent["via"]) => (req: IncomingMessage, res: ServerResponse
     }
     const cut = cutAfterHeaders !== null && path === cutAfterHeaders;
     if (cut) { cutAfterHeaders = null; cuts.push(path); }
+    const thread = via === "phone" && path === "board:thread" ? String((JSON.parse(raw.toString()) as { args?: { id?: string } }).args?.id) : "";
+    const older = thread !== "" && thread === olderThread;
     const onward = forward({ host: "127.0.0.1", port: PORT, path: req.url, method: req.method, headers: { ...req.headers, "accept-encoding": "identity" } }, (answer) => {
       row.status = answer.statusCode;
+      if (older) {
+        const parts: Buffer[] = [];
+        answer.on("data", (part: Buffer) => parts.push(part));
+        answer.on("end", () => {
+          const body = JSON.parse(Buffer.concat(parts).toString()) as { value?: { thread?: { status: string; question?: string } | null }; etag?: string };
+          if (body.value?.thread) { body.value.thread.status = "working"; delete body.value.thread.question; }
+          // Without its id, Perry sends the next answer whole.
+          delete body.etag;
+          res.writeHead(answer.statusCode ?? 502, { "content-type": "application/json" });
+          res.end(JSON.stringify(body));
+          olderGiven++;
+        });
+        return;
+      }
       if (cut) {
         // Perry answered; the connection drops after the headers, before any of the body.
         answer.resume();
@@ -142,7 +162,8 @@ const handler = (via: Sent["via"]) => (req: IncomingMessage, res: ServerResponse
     });
     onward.on("error", () => { try { res.writeHead(502); res.end(); } catch { res.destroy(); } });
     res.on("close", () => { streams.delete(res); if (!cut) onward.destroy(); });
-    onward.end(raw.length ? raw : undefined);
+    const go = () => { onward.end(raw.length ? raw : undefined); };
+    if (thread && holdThreadMs) setTimeout(go, holdThreadMs); else go();
   });
 };
 const listeners: Server[] = [];
@@ -592,6 +613,34 @@ try {
     await p.js(`history.back(), true`);
     await until(async () => (await p.js(`location.pathname`) as string).startsWith("/board"), "back on the Board", 20);
     await until(async () => !(await inLane("working", chatTitle)), "the chat out of Working", 30);
+  });
+
+  await step("boardQuestionNotCalledAnsweredFromMemory", async () => {
+    assert.ok(boardTask, "no blocked task");
+    const SAID = `function () { return document.body.innerText.includes("has already been answered"); }`;
+    try {
+      olderThread = `task:${boardTask}`;
+      await p.send("Page.navigate", { url: `${ORIGIN}/board` });
+      await until(() => inLane("needs", BOARD_QUESTION), "the question in Needs you", 40);
+      await until(() => olderGiven > 0, "the item's page asked ahead", 30);
+      await sleep(2000); // the Board's other reads ahead
+      olderThread = "";
+      holdThreadMs = 3000;
+      await p.tap('[data-testid="board-task-question"]');
+      await until(async () => decodeURIComponent(await p.js(`location.pathname`) as string).startsWith("/ask/question:"), "the question's sheet", 20);
+      let looks = 0;
+      for (const end = Date.now() + 2000; Date.now() < end; looks++) {
+        assert.equal(await inPage<boolean>(SAID), false, "a waiting question called answered");
+        await sleep(50);
+      }
+      await until(() => p.visible('[data-testid="ask-question"]'), "the question in its sheet", 30);
+      return { olderGiven, looks };
+    } finally {
+      olderThread = "";
+      holdThreadMs = 0;
+      await p.send("Page.navigate", { url: `${ORIGIN}/board` });
+      await until(() => inLane("needs", BOARD_QUESTION), "back on the Board", 40);
+    }
   });
 
   await step("boardAnswersATaskFromItsSheet", async () => {

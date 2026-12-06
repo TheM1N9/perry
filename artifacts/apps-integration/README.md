@@ -87,7 +87,10 @@ owner.
     moves between Perry's updates, and a schedule in Up next with its time.
     `boardStopsARunningItem`: the chat's row opens its work page ("Working
     for …"); Stop asks in an action sheet (drawn in the page on the web) and
-    the reply stops. `boardAnswersATaskFromItsSheet`: the question's row opens
+    the reply stops. `boardQuestionNotCalledAnsweredFromMemory`: the proxy gives
+    the phone the task's page as it was before it asked, then holds the next read
+    three seconds; the question opened meanwhile is never called answered, and
+    shows once Perry answers. `boardAnswersATaskFromItsSheet`: the question's row opens
     its sheet (`/ask/question:<id>`), the answer goes with Continue, and the
     task leaves Needs you for Working (or, the fake engine being quick, Done
     today). `boardPausesAndResumes`: the header's Pause and Resume, "Perry is

@@ -64,6 +64,7 @@ export default function WorkItem() {
       <Stack.Screen options={{ title: thread ? NOUN[thread.kind] : "" }} />
       <KeyboardScroll>
         <ConnectionBanner />
+        {view.unavailable && !view.value && listed ? <Head thread={listed} /> : null}
         {view.unavailable && !view.value ? <Empty title="Can't open this" message="Perry can't show this work right now. Try again in a moment." />
           : view.value === undefined ? listed ? <Head thread={listed} /> : null
             : !view.value || !view.value.thread ? <Empty title="It's gone" message="This work is no longer on the Board." />

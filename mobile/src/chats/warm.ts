@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 import { functionName, type BackendClient } from "@/client/backend";
 import { CHAT_PAGE_SIZE } from "@/client/recent-chat";
-import { useConvex } from "@/client/react";
+import { useConvex, useDropped } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 
 /** Chats held at most, the least recently opened or listed let go first. */
@@ -17,7 +17,7 @@ const TOP = 3;
 /** One chat is made ready at a time, so what the owner opens meanwhile isn't queued behind them; a slow one is let go of after this. */
 const READY_WAIT_MS = 5_000;
 /** Titles remembered for headers, while the chat's own read comes. */
-const TITLES = 200;
+const TITLES = 50;
 
 const CHAT = functionName(api.dashboard.getChat);
 const MESSAGES = functionName(api.dashboard.getChatMessages);
@@ -38,8 +38,7 @@ const warmOf = (client: BackendClient) => {
 
 /**
  * The titles remembered, emptied once the client has let go of what no screen shows since (a vault change, a lock, the
- * change stream back after missing changes): a title may hold words the vault now hides; the list read again brings
- * them back.
+ * change stream back after missing changes): a title may hold words the vault now hides.
  */
 const titlesOf = (client: BackendClient) => {
   const warm = warmOf(client);
@@ -82,13 +81,11 @@ export function holdChat(client: BackendClient, key: string, id: string) {
   }
 }
 
-/** Remember chat titles from a list, for a chat's header before its own read has come. */
-export function rememberTitles(client: BackendClient, chats: ReadonlyArray<{ id: string; title: string }>) {
+/** Remember the title on the row just tapped, for the chat's header before its own read has come. */
+export function rememberTitle(client: BackendClient, { id, title }: { id: string; title: string }) {
   const titles = titlesOf(client);
-  for (const { id, title } of chats) {
-    titles.delete(id);
-    titles.set(id, title);
-  }
+  titles.delete(id);
+  titles.set(id, title);
   for (const oldest of titles.keys()) {
     if (titles.size <= TITLES) break;
     titles.delete(oldest);
@@ -107,20 +104,15 @@ export function releaseChat(client: BackendClient, id: string) {
 }
 
 /**
- * Once the list is known and Perry is online, its top few chats are made ready, one after another, quietly. Their
- * titles are remembered for the header. True once they are ready (at once with none to make ready), so what comes
- * next waits for them.
+ * Once the list is known and Perry is online, its top few chats are made ready, one after another, quietly. True once
+ * they are ready (at once with none to make ready), so what comes next waits for them; again after the client let go
+ * of them (a vault change, the change stream back).
  */
-export function useWarmChats(key: string, chats: ReadonlyArray<{ id: string; title: string }>, online: boolean): boolean {
+export function useWarmChats(key: string, chats: ReadonlyArray<{ id: string }>, online: boolean): boolean {
   const client = useConvex();
   const top = chats.slice(0, TOP).map((chat) => chat.id).join("\n");
-  const titled = JSON.stringify(chats.slice(0, 50).map(({ id, title }) => [id, title]));
-  // Again when Perry is back: the titles kept went if the client let go of what no screen shows meanwhile.
-  useEffect(() => {
-    rememberTitles(client, (JSON.parse(titled) as [string, string][]).map(([id, title]) => ({ id, title })));
-  }, [client, titled, online]);
   const [readyFor, setReadyFor] = useState<string | null>(null);
-  const run = `${key}\n${top}`;
+  const run = `${useDropped()}\n${key}\n${top}`;
   useEffect(() => {
     if (!online || !top) return;
     let cancelled = false;

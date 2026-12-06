@@ -73,6 +73,8 @@ type Subscription = {
   generation?: number;
   /** The last ask did not reach the server: a screen that takes it up from the background asks again. */
   missed?: boolean;
+  /** Answered since a listener took it up, not kept from when the last one left (isCurrent). */
+  current?: boolean;
   retainedBytes?: number;
   /** A value shown before the server confirms it (withOptimisticUpdate). */
   override?: { value: unknown };
@@ -172,6 +174,17 @@ export class BackendClient {
    * change stream back after missing changes): anything kept beside the client from its answers goes with it.
    */
   unshownGeneration = 0;
+  /**
+   * How often that was for a vault change or the change stream back, when reads made ready ahead are worth asking
+   * again (useDropped). Not for a refused call or a lock: asked again, a refused read would go round and round.
+   */
+  private dropped = 0;
+  private droppedListeners = new Set<Listener>();
+  droppedSnapshot = () => this.dropped;
+  subscribeDropped = (listener: Listener) => {
+    this.droppedListeners.add(listener);
+    return () => { this.droppedListeners.delete(listener); };
+  };
   /** Called when the change stream connects or drops, for anything that shows it. */
   onConnection?: (connected: boolean) => void;
   private connection: "connecting" | "connected" | "disconnected" = "connecting";
@@ -415,8 +428,36 @@ export class BackendClient {
       sub!.background?.delete(listener);
       if (sub!.listeners.size === 0) {
         this.keepIdle(key, sub!);
+      } else if (!this.closed && this.inBackground(sub!) && this.outlived(sub!)) {
+        // The screen closed before its new answer came, and only the background keeps it now.
+        this.empty(sub!);
+        void this.fetch(sub!);
       }
     };
+  }
+
+  /** An answer from before a vault change (or a gap in the change stream): it may hold words the vault now hides. */
+  private outlived(sub: Subscription) {
+    return sub.loaded && !sub.error && sub.generation !== this.unshownGeneration;
+  }
+
+  /** Nothing of its answer is left, and one on its way from before is not taken. */
+  private empty(sub: Subscription) {
+    this.backgroundDue.delete(sub);
+    sub.revision++;
+    sub.value = undefined;
+    sub.etag = undefined;
+    sub.text = undefined;
+    sub.retainedBytes = 0;
+    sub.override = undefined;
+    sub.loaded = false;
+    this.notify(sub);
+  }
+
+  /** Whether what `snapshot` gives was read since a screen took it up, rather than kept from before it opened. */
+  isCurrent(name: string, args: unknown): boolean {
+    const sub = this.subscriptions.get(keyOf(name, args));
+    return Boolean(sub?.loaded && sub.current && !sub.missed && !this.backgroundDue.has(sub));
   }
 
   private keepIdle(key: string, sub: Subscription) {
@@ -429,15 +470,15 @@ export class BackendClient {
     this.refreshPending?.due.delete(sub);
     this.backgroundDue.delete(sub);
     sub.again = false;
+    sub.current = false;
     sub.controller?.abort();
     sub.idleAt = Date.now();
     // Map insertion order is the LRU order, including visits in the same millisecond.
     this.subscriptions.delete(key);
     this.subscriptions.set(key, sub);
     const retained = !sub.error && sub.retainedBytes;
-    // A failed snapshot would throw before a retry can mount and subscribe. An answer from before a vault change (or a
-    // gap in the change stream), closed before its new one came, may hold words the vault now hides.
-    const ttl = sub.error || (sub.loaded && sub.generation !== this.unshownGeneration) ? 0 : isChatHistory(sub.name) ? (retained ? RECENT_CHAT_TTL : 0) : isChatPayload(sub.name) ? 0 : this.idleTtl;
+    // A failed snapshot would throw before a retry can mount and subscribe.
+    const ttl = sub.error || this.outlived(sub) ? 0 : isChatHistory(sub.name) ? (retained ? RECENT_CHAT_TTL : 0) : isChatPayload(sub.name) ? 0 : this.idleTtl;
     if (!ttl) {
       if (this.subscriptions.get(key) === sub) this.subscriptions.delete(key);
       return;
@@ -608,11 +649,13 @@ export class BackendClient {
           if (revision !== sub.revision || this.closed) continue;
           const text = result.text ?? JSON.stringify(result.value);
           const changed = !sub.loaded || sub.error || text !== (sub.text ?? JSON.stringify(sub.value));
+          const confirmed = !sub.current || sub.missed;
           sub.reads = result.reads ?? null;
           sub.error = undefined;
           sub.retryDelay = undefined;
           sub.serverFailures = undefined;
           sub.missed = false;
+          sub.current = sub.listeners.size > 0;
           sub.generation = generation;
           sub.loaded = true;
           sub.etag = result.etag;
@@ -621,7 +664,8 @@ export class BackendClient {
           if (changed) sub.value = result.same ? JSON.parse(text) : result.value;
           sub.retainedBytes = retainedChatBytes(sub.name, sub.args, sub.value);
           const optimistic = this.replayOptimisticUpdates();
-          if (changed && !optimistic.has(sub)) this.notify(sub);
+          // The same answer as the one kept is told too: it is now the current one (isCurrent).
+          if ((changed || confirmed) && !optimistic.has(sub)) this.notify(sub);
         } catch (error) {
           if (revision !== sub.revision || this.closed) continue;
           if (controller.signal.aborted) continue;
@@ -724,19 +768,15 @@ export class BackendClient {
         clearTimeout(sub.expiry);
         this.subscriptions.delete(key);
       } else if (sensitive || scrubbed(sub)) {
-        this.backgroundDue.delete(sub);
-        sub.revision++;
-        sub.value = undefined;
-        sub.etag = undefined;
-        sub.text = undefined;
-        sub.retainedBytes = 0;
-        sub.override = undefined;
-        sub.loaded = false;
-        this.notify(sub);
+        this.empty(sub);
       }
     }
     for (const sub of optimistic) if (!isChatPayload(sub.name)) this.notify(sub);
     if (this.closed) return Promise.resolve();
+    if (sensitive || reopened) {
+      this.dropped++;
+      for (const listener of [...this.droppedListeners]) listener();
+    }
     // A vault change asks every live query again: Perry hides the saved value wherever it may show.
     const changed = [...this.subscriptions.values()].filter(sub => sub.listeners.size > 0
       && (!wanted || sub.reads === null || readsChanged(sub.reads, wanted) || sensitive));

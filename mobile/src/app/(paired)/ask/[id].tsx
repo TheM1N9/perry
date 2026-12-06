@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, ScrollView, useWindowDimensions, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { functionName } from "@/client/backend";
-import { useConvex, useQuery } from "@/client/react";
+import { useConvex, useIsCurrent, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { PendingApproval } from "@/convex/approvals";
@@ -88,7 +88,10 @@ type Shown = Pick<BoardThread, "id" | "title" | "question" | "updatedAt">;
 /** A blocked task's question, as the Board asks it: Yes or No where it reads as one, Ask again once it expired, or your words. */
 function TaskQuestion({ taskId }: { taskId: string }) {
   const { session } = usePerry();
-  const view = useQuery(api.board.thread, { key: session!.server.key, id: `task:${taskId}` });
+  const args = { key: session!.server.key, id: `task:${taskId}` };
+  const view = useQuery(api.board.thread, args);
+  // An answer the Board asked ahead may be from before the task asked: only one read since says it isn't waiting.
+  const asked = useIsCurrent(api.board.thread, args);
   const thread = view?.thread;
   const waiting = thread && thread.status === "waiting" && thread.question ? thread : null;
   const [shown, setShown] = useState<Shown | null>(null);
@@ -99,7 +102,7 @@ function TaskQuestion({ taskId }: { taskId: string }) {
   }
   const current = answering ? shown : waiting && shown;
   // Not come yet (the Board asks it ahead, so it seldom isn't): the sheet's top line, no spinner.
-  if (view === undefined && !current) return <Waiting kicker="Question" title="A question from Perry" />;
+  if ((view === undefined || !asked) && !current) return <Waiting kicker="Question" title="A question from Perry" />;
   if (!current) return <Gone>That question has already been answered or is no longer waiting.</Gone>;
   const item: TaskQuestionItem = { kind: "question", id: taskId as Id<"tasks">, title: current.title, text: current.question!, at: current.updatedAt };
   return <TaskForm key={`${current.updatedAt}`} item={item} onAnswering={setAnswering} />;
