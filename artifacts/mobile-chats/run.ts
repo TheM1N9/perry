@@ -223,13 +223,14 @@ try {
 
   // --- Chats open at once: the top ones are made ready in memory, and one opened stays ready -----------------------
   // Perry's answers to a chat's reads are held back for longer than the check waits, so what it sees comes from memory.
-  /** Taps the row, then reads each frame: when messages show, and whether a loading line showed before them. */
+  /** A function run in the page with JSON arguments: values are never spliced into a script's text. */
   const inPage = async <T,>(fn: string, ...args: unknown[]) => {
     const { result: global } = await send("Runtime.evaluate", { expression: "globalThis" });
     const done = await send("Runtime.callFunctionOn", { objectId: global.objectId, functionDeclaration: fn, arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true });
     if (done.exceptionDetails) throw new Error(done.exceptionDetails.exception?.description ?? done.exceptionDetails.text);
     return done.result.value as T;
   };
+  /** Taps the row, then reads each frame: when messages show, and whether a loading line showed before them. */
   const openTimed = async (title: string) => {
     await inPage(`function (title) {
       document.querySelectorAll('[data-e2e="row"]').forEach((e) => e.removeAttribute("data-e2e"));

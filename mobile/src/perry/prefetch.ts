@@ -4,19 +4,23 @@
  * screen opened paints it at once while Perry is asked again. Nothing is written to disk.
  */
 import { useEffect } from "react";
-import { useConvex } from "@/client/react";
+import { useConnection, useConvex } from "@/client/react";
 
 /** A read that does not answer in this long is let go, and the next one asked. */
 const READY_WAIT_MS = 5_000;
 
 export type Read = { name: string; args: Record<string, unknown> };
 
-/** Asks `reads` in order while `enabled`, those not already in memory. */
+/**
+ * Asks `reads` in order while `enabled`, those not already in memory. Again each time the change stream opens: the
+ * client lets go of what no screen shows then (a vault change may have been missed), as after the app was away.
+ */
 export function usePrefetch(reads: Read[], enabled: boolean) {
   const client = useConvex();
+  const connected = useConnection() === "connected";
   const wanted = JSON.stringify(reads);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !connected) return;
     const queue = JSON.parse(wanted) as Read[];
     if (!queue.length) return;
     let cancelled = false;
@@ -37,5 +41,5 @@ export function usePrefetch(reads: Read[], enabled: boolean) {
     };
     next();
     return () => { cancelled = true; clearTimeout(timer); release(); };
-  }, [client, wanted, enabled]);
+  }, [client, wanted, enabled, connected]);
 }

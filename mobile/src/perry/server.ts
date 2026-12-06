@@ -191,7 +191,8 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
     return null;
   };
   const inUse = current === undefined ? -1 : urls.indexOf(current);
-  const graceMs = () => inUse >= 0 && probes[inUse] === undefined ? CURRENT_ADDRESS_GRACE_MS : BETTER_ADDRESS_GRACE_MS;
+  /** Longer only for the address in use still asking, and better than the one that answered (`index`). */
+  const graceMs = (index: number) => inUse >= 0 && inUse < index && probes[inUse] === undefined ? CURRENT_ADDRESS_GRACE_MS : BETTER_ADDRESS_GRACE_MS;
   let taken: number | null = null;
   try {
     taken = await new Promise<number | null>((resolve) => {
@@ -204,7 +205,8 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
         if (index !== null) return finish(index);
         if (probes.every((probe) => probe !== undefined)) return finish(decided(true));
         // An answer from a worse address: taken after the grace unless a better one answers first.
-        if (grace === undefined && decided(true) !== null) grace = setTimeout(() => { const index = decided(true); if (index !== null) finish(index); }, graceMs());
+        const next = decided(true);
+        if (grace === undefined && next !== null) grace = setTimeout(() => { const index = decided(true); if (index !== null) finish(index); }, graceMs(next));
       };
       if (!urls.length || signal?.aborted) return finish(null);
       urls.forEach((url, index) => {

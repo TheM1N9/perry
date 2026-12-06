@@ -59,7 +59,6 @@ export function holdChat(client: BackendClient, key: string, id: string) {
     held.set(id, stop);
     return;
   }
-  const noop = () => {};
   // Kept in the background: a change asks them again after what is on screen (client/backend.ts).
   const background = { background: true };
   // A chat deleted (here or elsewhere), or one whose read failed, is let go of: held, its reads would only fail again
@@ -67,12 +66,13 @@ export function holdChat(client: BackendClient, key: string, id: string) {
   const gone = () => {
     const chat = client.snapshot(CHAT, { key, id });
     const page = client.snapshot(MESSAGES, firstPage(key, id));
-    if ((chat.loaded && (chat.value === null || chat.error)) || (page.loaded && page.error)) releaseChat(client, id);
+    const runs = client.snapshot(RUNS, { key, id });
+    if ((chat.loaded && (chat.value === null || chat.error)) || (page.loaded && page.error) || (runs.loaded && runs.error)) releaseChat(client, id);
   };
   const stops = [
     client.subscribe(CHAT, { key, id }, gone, background),
     client.subscribe(MESSAGES, firstPage(key, id), gone, background),
-    client.subscribe(RUNS, { key, id }, noop, background),
+    client.subscribe(RUNS, { key, id }, gone, background),
   ];
   held.set(id, () => { for (const each of stops) each(); });
   for (const [oldest, release] of held) {

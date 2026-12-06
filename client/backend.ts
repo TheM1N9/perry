@@ -69,6 +69,10 @@ type Subscription = {
   idleAt?: number;
   expiry?: ReturnType<typeof setTimeout>;
   revision: number;
+  /** The client's `unshownGeneration` when the answer held was asked for: from before it moved, it is not kept unshown. */
+  generation?: number;
+  /** The last ask did not reach the server: a screen that takes it up from the background asks again. */
+  missed?: boolean;
   retainedBytes?: number;
   /** A value shown before the server confirms it (withOptimisticUpdate). */
   override?: { value: unknown };
@@ -401,7 +405,7 @@ export class BackendClient {
     sub.listeners.add(listener);
     if (options.background) (sub.background ??= new Set()).add(listener);
     // A screen takes up a query kept only in the background, which a change has left to ask again later: now.
-    const due = !options.background && wasBackground && this.backgroundDue.delete(sub);
+    const due = !options.background && wasBackground && (this.backgroundDue.delete(sub) || (sub.missed && !sub.inFlight));
     // A prefetch's listener can span lock/re-unlock. Its invalidated request
     // cannot satisfy a new subscriber, even though the subscription is active.
     if (wasIdle || due || (!sub.loaded && sub.revision > 0)) void this.fetch(sub);
@@ -431,8 +435,9 @@ export class BackendClient {
     this.subscriptions.delete(key);
     this.subscriptions.set(key, sub);
     const retained = !sub.error && sub.retainedBytes;
-    // A failed snapshot would throw before a retry can mount and subscribe.
-    const ttl = sub.error ? 0 : isChatHistory(sub.name) ? (retained ? RECENT_CHAT_TTL : 0) : isChatPayload(sub.name) ? 0 : this.idleTtl;
+    // A failed snapshot would throw before a retry can mount and subscribe. An answer from before a vault change (or a
+    // gap in the change stream), closed before its new one came, may hold words the vault now hides.
+    const ttl = sub.error || (sub.loaded && sub.generation !== this.unshownGeneration) ? 0 : isChatHistory(sub.name) ? (retained ? RECENT_CHAT_TTL : 0) : isChatPayload(sub.name) ? 0 : this.idleTtl;
     if (!ttl) {
       if (this.subscriptions.get(key) === sub) this.subscriptions.delete(key);
       return;
@@ -585,6 +590,7 @@ export class BackendClient {
       do {
         sub.again = false;
         const revision = sub.revision;
+        const generation = this.unshownGeneration;
         const controller = new AbortController();
         sub.controller = controller;
         let release: (() => void) | undefined;
@@ -606,6 +612,8 @@ export class BackendClient {
           sub.error = undefined;
           sub.retryDelay = undefined;
           sub.serverFailures = undefined;
+          sub.missed = false;
+          sub.generation = generation;
           sub.loaded = true;
           sub.etag = result.etag;
           sub.text = result.etag ? text : undefined;
@@ -639,7 +647,7 @@ export class BackendClient {
           }
           // The server unreachable (restarting, say) is not the query's error: what is shown stays,
           // and the change stream fetches everything again once it reconnects.
-          if (!(error instanceof BackendError)) break;
+          if (!(error instanceof BackendError)) { sub.missed = true; break; }
           sub.error = error;
           sub.loaded = true;
           this.notify(sub);
