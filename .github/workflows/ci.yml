@@ -193,3 +193,21 @@ jobs:
       - run: pnpm --dir mobile install --frozen-lockfile
       - run: pnpm --dir mobile typecheck
       - run: pnpm --dir mobile export
+      # The update a nightly carries for the phone app (desktop.yml), signed with a key made here and thrown away, then
+      # checked with another program than the one that signed it. A key that isn't the certificate's is refused.
+      - name: The phone app's update, built and signed
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          for name in app other; do
+            openssl req -x509 -newkey rsa:2048 -nodes -keyout "$name.pem" -out "$name.crt" -days 2 -subj "/CN=Thrown away" \
+              -addext keyUsage=critical,digitalSignature -addext extendedKeyUsage=critical,codeSigning 2>/dev/null
+          done
+          (cd "$GITHUB_WORKSPACE/mobile" && PERRY_IOS_PUSH=off node scripts/app-update.mjs "$RUNNER_TEMP/phone-app")
+          sign() { PHONE_UPDATE_KEY=$(cat "$1") node "$GITHUB_WORKSPACE/mobile/scripts/sign-app-update.mjs" phone-app app.crt; }
+          if sign other.pem; then echo "::error::A key that isn't the certificate's was taken"; exit 1; fi
+          sign app.pem
+          update=$(dirname phone-app/ios/*/manifest.json)
+          sed -E 's/^sig="([^"]+)".*/\1/' "$update/signature" | base64 -d > signature
+          openssl x509 -in app.crt -pubkey -noout > app.pub
+          openssl dgst -sha256 -verify app.pub -signature signature "$update/manifest.json"
