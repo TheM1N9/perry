@@ -163,14 +163,23 @@ export default function Chats() {
   // What waits on the owner, read once for the whole list: each chat's approval says what Perry wants, and a chat
   // asking a question says so; together they are the banner's count. Neither takes the list down when it fails or an
   // older Perry lacks it: a chat's own status still says it waits on an approval (status.tsx).
-  const { value: approvals } = useOptionalQuery(api.approvals.pending, { key }, { missingOk: true });
-  const { value: questions } = useOptionalQuery(api.questions.pendingForOwner, { key }, { missingOk: true });
-  const waiting = useMemo((): Waiting => {
+  const approvalsRead = useOptionalQuery(api.approvals.pending, { key }, { missingOk: true });
+  const questionsRead = useOptionalQuery(api.questions.pendingForOwner, { key }, { missingOk: true });
+  const { waiting, waitingCount } = useMemo(() => {
+    // A read that failed keeps what it last gave (react.tsx), which can hold what was answered elsewhere since; for a
+    // chat the list has loaded, its live row decides then. An approval stays while its chat says it waits on one (and
+    // a chat newly saying so counts), and a question while its chat still works (a question waits inside its reply), so
+    // a pending one isn't lost either. What the list hasn't loaded keeps the last read.
+    const live = new Map(chats.map((chat) => [chat.id as string, chat.status]));
+    const stands = (chatId: string | undefined, status: string) => chatId === undefined || !live.has(chatId) || live.get(chatId) === status;
+    const approvals = (approvalsRead.value ?? []).filter((approval) => !approvalsRead.unavailable || stands(approval.chat?.id, "needs-approval"));
+    const questions = (questionsRead.value ?? []).filter((question) => !questionsRead.unavailable || stands(question.chatId as string, "running"));
     const byChat = new Map<string, string>();
-    for (const approval of approvals ?? []) if (approval.chat && !byChat.has(approval.chat.id)) byChat.set(approval.chat.id, `Perry wants to ${APPROVAL_ASKS[approval.kind]}`);
-    return { approvals: byChat, questions: new Set((questions ?? []).map((question) => question.chatId as string)) };
-  }, [approvals, questions]);
-  const waitingCount = (approvals?.length ?? 0) + (questions?.length ?? 0);
+    for (const approval of approvals) if (approval.chat && !byChat.has(approval.chat.id)) byChat.set(approval.chat.id, `Perry wants to ${APPROVAL_ASKS[approval.kind]}`);
+    const unread = approvalsRead.unavailable ? [...live].filter(([id, status]) => status === "needs-approval" && !byChat.has(id)).length : 0;
+    const approvalCount = approvals.length + unread;
+    return { waiting: { approvals: byChat, questions: new Set(questions.map((question) => question.chatId as string)) } satisfies Waiting, waitingCount: approvalCount + questions.length };
+  }, [chats, approvalsRead.value, approvalsRead.unavailable, questionsRead.value, questionsRead.unavailable]);
 
   // Perry's status in the title's place, as the Board reads the pause (board/pause.tsx), only after a moment.
   const { value: pause } = useOptionalQuery(api.pause.status, { key });
@@ -191,7 +200,6 @@ export default function Chats() {
   // A first page that failed keeps what was kept: its empty list isn't Perry's.
   const firstPage = useMemo(() => search || loadingFirst || error ? null : chats.slice(0, 30).map((chat): CachedChat => ({
     id: chat.id, title: chat.title, lastMessageAt: chat.lastMessageAt, ...(chatLabel(chat) ? { label: chatLabel(chat) } : {}), ...(chat.unseen ? { unseen: true } : {}),
-    ...(chat.preview ? { preview: chat.preview } : {}),
   })), [chats, search, loadingFirst, error]);
   const firstPageKey = firstPage ? JSON.stringify(firstPage) : null;
   // What is kept is what was last shown, here as on the phone's disk.
@@ -258,7 +266,8 @@ export default function Chats() {
     // An approval says what Perry wants on the line under the title, where the chat's kind goes otherwise.
     const line = state?.kind === "approval" && state.line ? state.line : label;
     // The last message goes under the title too, unless a search shows the words it found or an approval says what it wants.
-    const preview = search || (state?.kind === "approval" && state.line) ? undefined : chat.preview;
+    // Only from Perry: the kept list holds no message words (cache.ts).
+    const preview = search || (state?.kind === "approval" && state.line) ? undefined : full?.preview;
     const spoken = (at: number) => [chat.title, stateWords(state, at), label, full?.snippet && search ? full.snippet : preview, time].filter(Boolean).join(", ");
     return {
       key: chat.id,
@@ -295,7 +304,7 @@ export default function Chats() {
         {/* Being out of reach is said once, below; a Perry that refuses this phone or needs an update keeps the box. */}
         {connection.status === "outdated" || connection.status === "unauthorized" ? <ConnectionBanner /> : null}
         {offline ? null : <NoEngineNotice serverKey={key} />}
-        {waitingCount > 0 && !search ? <NeedsYouBanner count={waitingCount} onPress={() => router.push("/needs-you")} /> : null}
+        {waitingCount > 0 && !search ? <NeedsYouBanner count={waitingCount} onPress={() => router.navigate("/board")} /> : null}
         {/* A search typed before Perry went out of reach keeps its field, so it can still be cleared. */}
         {readOnly && !typed ? null : (
           <View className="flex-row">
