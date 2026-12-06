@@ -11,7 +11,7 @@ import { perry, sleep } from "../engine-acp/harness";
  *   2. counts the words the section shows (its column only: not the nav, not tips that open on hover);
  *   3. lists its controls (buttons, links, switches, selects, inputs, radios, checkboxes) by role and name.
  * Then it changes a sample of each kind of control, reloads, and checks the change held: a switch, a select, a
- * segmented choice, a text field, a radio, a key and a form. With `--before <result.json>` (the same run on main)
+ * segmented choice, a text field, a dropdown, a key and a form. With `--before <result.json>` (the same run on main)
  * it prints the word table side by side and fails if any section lost a control of some role.
  */
 const args = process.argv.slice(2);
@@ -44,10 +44,11 @@ try {
   const checkIn = () => call("runner:checkIn", { token: RUNNER_TOKEN, platform: "darwin", hostname: "studio", workdir: WORKDIR });
   await checkIn();
   heartbeat = setInterval(() => void checkIn().catch(() => {}), 20_000);
-  await call("engines:report", { token: RUNNER_TOKEN, engines: [
-    { kind: "codex", installed: true, version: "0.130.0", signedIn: true, auth: { type: "chatgpt", label: "ChatGPT", email: "owner@example.com", plan: "pro" }, models: [] },
-    { kind: "claude", installed: true, version: "2.1.0", signedIn: false, auth: {}, models: [] },
+  const reportEngines = (claude: boolean) => call("engines:report", { token: RUNNER_TOKEN, engines: [
+    { kind: "codex", installed: true, version: "9.0.0", signedIn: true, auth: { type: "chatgpt", label: "ChatGPT", email: "owner@example.com", plan: "pro" }, models: [] },
+    { kind: "claude", installed: true, version: "9.0.0", signedIn: claude, auth: claude ? { type: "claudeai", label: "Claude", email: "owner@example.com", plan: "max" } : {}, models: [] },
   ] });
+  await reportEngines(false);
   await call("dashboard:setDefaultEngine", { key: KEY, engine: "codex" });
   await call("dashboard:saveToVault", { key: KEY, label: "A shop with a rather long name for its login", url: "https://accounts.example.com/a/very/long/path/to/the/sign-in/page?with=query", username: "a.rather.long.username.for.this.shop", value: "hunter2" });
 
@@ -289,15 +290,17 @@ try {
     await open("general");
     return (await inPage(() => (document.getElementById("identity-name") as HTMLInputElement | null)?.value)) === "Platy";
   });
-  // A radio: the default engine.
+  // A dropdown of the engines signed in: the default engine.
   await trial("engines: choosing the default engine saves", async () => {
+    await reportEngines(true);
     await open("engines");
-    await click("[role=radio]", "Claude Code");
+    await click("[role=combobox]", "Default engine");
+    await click("[role=option]", "Claude Code", "page");
     await until(async () => (await call<string>("dashboard:getDefaultEngine", { key: KEY })) === "claude", "default engine saved", 10);
     await open("engines");
-    const on = await state("[role=radio]", "Claude Code", "on");
+    const now = await shown("Default engine");
     await call("dashboard:setDefaultEngine", { key: KEY, engine: "codex" });
-    return Boolean(on);
+    return now === "Claude Code";
   });
   // A key: saved, shown as set, and cleared.
   await trial("engines: a key saves and clears", async () => {

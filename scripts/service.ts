@@ -74,7 +74,8 @@ export type ServicePlan = {
 
 export function serviceContext(): ServiceContext {
   const env: Record<string, string> = {};
-  // launchd and systemd start services with a bare PATH, where bun and codex are not.
+  // launchd and systemd start services with a bare PATH, where bun and codex are not. So does the desktop app start
+  // this command, which has made its PATH the owner's by now (path.ts).
   // A release's own Node is on it by the link to the release in use, like the rest, not by a folder a later one removes.
   if (process.platform !== "win32" && process.env.PATH) env.PATH = process.env.PATH.split(":").map(steady).join(":");
   for (const name of CARRIED_ENV) if (process.env[name]) env[name] = process.env[name]!;
@@ -335,6 +336,19 @@ export function serviceCurrent(ctx = serviceContext()): boolean {
       return false;
     }
   });
+}
+
+/** The PATH in the service file on this computer, whichever Perry wrote it; "" when there is none (always, on Windows). */
+export function writtenPath(ctx = serviceContext()): string {
+  if (ctx.platform === "win32") return "";
+  let text: string;
+  try { text = readFileSync(servicePlan(ctx).files[0].path, "utf8"); } catch { return ""; }
+  // Undoing xml() and unitWord().
+  if (ctx.platform === "darwin") {
+    const entities: Record<string, string> = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
+    return (/<key>PATH<\/key>\s*<string>([^<]*)<\/string>/.exec(text)?.[1] ?? "").replace(/&(lt|gt|quot|apos|amp);/g, (_, name: string) => entities[name]);
+  }
+  return (/^Environment="PATH=((?:[^"\\]|\\.)*)"$/m.exec(text)?.[1] ?? "").replace(/%%/g, "%").replace(/\\(.)/g, "$1");
 }
 
 /** What the service manager says, in a word or two. Reads only. */

@@ -319,9 +319,16 @@ async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { appr
   if (row.kind === "brain" && row.proposalId) {
     await ctx.scheduler.runAfter(0, internal.compaction.decided, { id: row.proposalId, approved: answer.approved && answer.by !== "timeout", ...(answer.by === "timeout" ? { expired: true } : {}) });
   }
-  // Someone Perry may now talk with, or not (contacts.ts).
+  // Someone Perry may now talk with, or not (contacts.ts). In the same step, so nobody is found answered yet still waiting.
   if ((row.kind === "contact" || row.kind === "message") && row.contactId) {
-    await ctx.scheduler.runAfter(0, internal.contacts.decided, { contactId: row.contactId, kind: row.kind, approved: answer.approved && answer.by !== "timeout", ...(answer.by === "timeout" ? { expired: true } : {}) });
+    await ctx.runMutation(internal.contacts.decided, { contactId: row.contactId, kind: row.kind, approved: answer.approved && answer.by !== "timeout", ...(answer.by === "timeout" ? { expired: true } : {}) });
+    // What the answer settles besides: allowing a message to them allows them too, and a message to someone blocked never goes.
+    const settled = answer.by === "timeout" ? null : row.kind === "message" && answer.approved ? "contact" : row.kind === "contact" && !answer.approved ? "message" : null;
+    if (settled) {
+      for (const other of await ctx.db.query("approvals").withIndex("by_status", (q) => q.eq("status", "pending")).collect()) {
+        if (other.kind === settled && other.contactId === row.contactId) await settleRow(ctx, other, answer);
+      }
+    }
   }
   if (row.telegramMessageId) await ctx.scheduler.runAfter(0, internal.approvals.showOutcomeOnTelegram, { id: row._id });
   if (answer.by === "timeout") await ctx.scheduler.runAfter(0, internal.notify.appExpired, { id: row._id });
@@ -534,6 +541,32 @@ export async function askAboutContact(ctx: MutationCtx, args: { kind: "contact" 
   });
   await ask(ctx, id);
   return id;
+}
+
+/**
+ * The owner's answer about someone who waits, from that person's own page (contacts.answerForDashboard), whether or
+ * not a request about them is still open. An open one is settled with it. With none (it expired, or there was no
+ * computer to ask on), the answer is recorded as a request answered the moment it was made, and nobody is asked.
+ */
+export async function answerAboutContact(ctx: MutationCtx, args: { contactId: Id<"contacts">; title: string; approved: boolean; device?: Id<"petDevices"> }): Promise<void> {
+  const { by, device, name } = await deciderOf(ctx, args.device);
+  let open: Doc<"approvals"> | null = null;
+  for (const row of await ctx.db.query("approvals").withIndex("by_status", (q) => q.eq("status", "pending")).collect()) {
+    if (row.kind !== "contact" || row.contactId !== args.contactId) continue;
+    // Past its time but not settled yet: it expired, and this answer is recorded apart from it.
+    if (!open && await isPendingForOwner(ctx, row)) open = row;
+    else await settleRow(ctx, row, { approved: false, by: "timeout" });
+  }
+  if (!open) {
+    const runnerId = (await ctx.db.query("runners").first())?._id;
+    if (!runnerId) {
+      // A request belongs to a runner (askAboutContact): with none there is nothing to record it on, only to do.
+      await ctx.runMutation(internal.contacts.decided, { contactId: args.contactId, kind: "contact", approved: args.approved });
+      return;
+    }
+    open = await ctx.db.get(await ctx.db.insert("approvals", { runnerId, kind: "contact", contactId: args.contactId, title: args.title.slice(0, 900), status: "pending", createdAt: Date.now() }));
+  }
+  await settleRow(ctx, open!, { approved: args.approved, by, device, name });
 }
 
 // --- Asking the owner ---------------------------------------------------

@@ -47,6 +47,12 @@ async function drop(ctx: MutationCtx, id: Id<"_storage"> | undefined) {
   if (id) await ctx.storage.delete(id).catch(() => {});
 }
 
+/** Delete a stored picture whose saving failed, unless it was saved after all and only the answer was lost. */
+async function dropUnsaved(ctx: MutationCtx, id: Id<"contacts">, storageId: Id<"_storage">) {
+  const avatar = (await ctx.db.get(id))?.avatar;
+  if (avatar?.photo !== storageId && avatar?.upload !== storageId) await drop(ctx, storageId);
+}
+
 /** Write a contact's avatar, leaving out what is unset so an empty one goes. */
 async function setAvatar(ctx: MutationCtx, contact: Contact, avatar: Avatar) {
   const kept = Object.fromEntries(Object.entries(avatar).filter(([, value]) => value !== undefined)) as Avatar;
@@ -81,9 +87,9 @@ export const claimPhotos = internalMutation({
 });
 
 /**
- * What asking the app for someone's photo found: a photo, now stored; none (removed, hidden, or never set),
- * which lets go of the one kept; or a failure, which keeps it and tries again later. The same photo again
- * keeps the stored copy, so its address and the browser's copy of it stay.
+ * What asking the app for someone's photo found: a photo, now stored; none (the app says it is removed, hidden, or
+ * never set), which lets go of the one kept; or a failure, a file that is no picture among them, which keeps it and
+ * tries again later. The same photo again keeps the stored copy, so its address and the browser's copy of it stay.
  */
 export const setPhoto = internalMutation({
   args: { id: v.id("contacts"), outcome: v.union(v.literal("photo"), v.literal("none"), v.literal("failed")), storageId: v.optional(v.id("_storage")) },
@@ -103,6 +109,13 @@ export const setPhoto = internalMutation({
   },
 });
 
+/** A fetched photo that was stored, but that setPhoto then failed to save. */
+export const discardPhoto = internalMutation({
+  args: { id: v.id("contacts"), storageId: v.id("_storage") },
+  returns: v.null(),
+  handler: async (ctx, args) => { await dropUnsaved(ctx, args.id, args.storageId); return null; },
+});
+
 /** Telegram: the photos due, through the Bot API, every few minutes (crons.ts). Nothing happens without a bot. */
 export const refreshTelegram = internalAction({
   args: {},
@@ -112,18 +125,28 @@ export const refreshTelegram = internalAction({
     if (!token) return null;
     const due = await ctx.runMutation(internal.avatars.claimPhotos, { channel: "telegram" });
     for (const contact of due) {
+      let outcome: "photo" | "none" | "failed" = "failed";
+      let storageId: Id<"_storage"> | undefined;
       try {
-        const found = await profilePhoto(token, contact.externalId, contact.kind);
-        if (!found || (found.size ?? 0) > PHOTO_LIMIT) { await ctx.runMutation(internal.avatars.setPhoto, { id: contact.id, outcome: "none" }); continue; }
-        const bytes = await downloadSmallFile(token, found.fileId, PHOTO_LIMIT);
-        const type = photoType(bytes);
-        if (!type) { await ctx.runMutation(internal.avatars.setPhoto, { id: contact.id, outcome: "none" }); continue; }
-        const storageId = await ctx.storage.store(new Blob([bytes as BlobPart], { type }));
-        await ctx.runMutation(internal.avatars.setPhoto, { id: contact.id, outcome: "photo", storageId });
+        const found = await profilePhoto(token, contact.externalId, contact.kind).catch((error: unknown) => {
+          // A user or chat the bot cannot see is as good as no photo.
+          if (error instanceof TelegramError && (error.code === 400 || error.code === 403)) return null;
+          throw error;
+        });
+        if (!found) outcome = "none";
+        else if ((found.size ?? 0) <= PHOTO_LIMIT) {
+          const bytes = await downloadSmallFile(token, found.fileId, PHOTO_LIMIT);
+          const type = photoType(bytes);
+          if (type) { storageId = await ctx.storage.store(new Blob([bytes as BlobPart], { type })); outcome = "photo"; }
+        }
+      } catch {
+        // They may well have a photo: the one kept stays, and it is tried again later.
+      }
+      try {
+        await ctx.runMutation(internal.avatars.setPhoto, { id: contact.id, outcome, ...(storageId ? { storageId } : {}) });
       } catch (error) {
-        // A user or chat the bot cannot see is as good as no photo; anything else is tried again later.
-        const gone = error instanceof TelegramError && (error.code === 400 || error.code === 403);
-        await ctx.runMutation(internal.avatars.setPhoto, { id: contact.id, outcome: gone ? "none" : "failed" });
+        console.error(`[perry] Telegram photos: ${String(error)}`);
+        if (storageId) await ctx.runMutation(internal.avatars.discardPhoto, { id: contact.id, storageId });
       }
     }
     return null;
@@ -159,6 +182,17 @@ export const editForDashboard = mutation({
     await setAvatar(ctx, contact, args.change === "shuffle"
       ? { ...avatar, upload: undefined, seed: (avatar.seed ?? 0) + 1, show: "generated" }
       : { ...avatar, upload: undefined, seed: undefined, show: undefined });
+    return null;
+  },
+});
+
+/** An upload that editForDashboard then failed to save. */
+export const discardUpload = mutation({
+  args: { key: v.string(), id: v.id("contacts"), storageId: v.id("_storage") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    await dropUnsaved(ctx, args.id, args.storageId);
     return null;
   },
 });
