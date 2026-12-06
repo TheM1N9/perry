@@ -373,7 +373,9 @@ export const startPerry = ({ repo, home, signal }) => runPerry({ repo, home, sig
 
 /**
  * One of Perry's own commands run for the owner, from the tray (start, stop, update, doctor, logs), so nobody
- * opens a terminal. Resolves with how it went and the last `lines` of what it said; `signal` ends it.
+ * opens a terminal. Resolves with how it went and the last `lines` of what it said, with `needs` when it said what this
+ * computer lacks (scripts/perry.ts, hasNode); `signal` ends it. Its PATH is this app's, which a desktop keeps short: the
+ * command looks for the owner's itself (scripts/path.ts).
  */
 export function runPerry({ repo, home, signal, args = ["start"], timeoutMs = START_TIMEOUT_MS + 30_000, lines = 6, kept = OUTPUT_KEPT }) {
   const command = perryCommand({ repo, home, args });
@@ -401,7 +403,8 @@ export function runPerry({ repo, home, signal, args = ["start"], timeoutMs = STA
       child.stderr.destroy();
       child.unref();
       // eslint-disable-next-line no-control-regex
-      resolve({ ok, output: output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim().split(/\r?\n/).slice(-lines).join("\n") });
+      const said = output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim();
+      resolve({ ok, output: said.split(/\r?\n/).slice(-lines).join("\n"), needs: ok ? undefined : /^\s*(Perry needs .+)$/m.exec(said)?.[1] });
     };
     const stop = () => { endTree(child); finish(false); };
     const timer = setTimeout(stop, timeoutMs);
