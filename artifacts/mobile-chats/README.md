@@ -40,8 +40,14 @@ check reads attachments from Perry's tables instead.
 - Opening a chat waits on Perry although the phone could have it ready, or a chat
   opened again loads all over → `prefetchedChatOpensWithItsMessages` (the top of
   the list is made ready in memory; the proxy holds the chat's own reads eight
-  seconds, and its messages show within 1.5 s with no "Loading the conversation"),
-  `chatOpenedAgainPaintsAtOnce` (back and in again, still held).
+  seconds, and its messages are visible, not only there at opacity 0, within 1.5 s
+  with no loading line or Loading/Opening spinner), `chatOpenedAgainPaintsAtOnce`
+  (back and in again, still held).
+- A word the vault hides still shows from memory → `vaultChangeEmptiesWhatMemoryHeld`
+  (a chat held in memory, a value saved from it with Perry's reads held back: it
+  opens without the word, then shows Perry's answer with it hidden),
+  `streamBackAfterMissedChangeEmptiesWhatMemoryHeld` (the change stream cut at the
+  proxy while the vault hides another word, then let back: the same).
 - A message sent during a reply waits silently, or starts a new turn →
   `sendingWhileReplyingSteers` (it joins the running reply).
 - Stop doesn't stop, or leaves the live reply on screen → `stopEndsTheReply`.

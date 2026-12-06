@@ -91,6 +91,10 @@ try {
   let holdListMs = 0;
   /** While set, a chat's own reads (the chat, its messages, its work) are held this long: what shows first is from memory. */
   let holdChatMs = 0;
+  /** While set, the change stream is refused and those open are cut: changes go by unheard. */
+  let streamCut = false;
+  const streams = new Set<ServerResponse>();
+  const cutStream = (cut: boolean) => { streamCut = cut; if (cut) for (const each of streams) each.destroy(); };
   /** Chat list pages answered for requests made since listCountFrom (a page that unloads takes its held ones along). */
   let listAnswers = 0;
   let listCountFrom = Infinity;
@@ -109,6 +113,11 @@ try {
     }
     if (url.pathname.startsWith("/api/")) {
       if (offline) { res.writeHead(502); return res.end(); }
+      if (url.pathname === "/api/backend/events") {
+        if (streamCut) { res.writeHead(503); return res.end(); }
+        streams.add(res);
+        res.on("close", () => streams.delete(res));
+      }
       const chunks: Buffer[] = [];
       req.on("data", (chunk) => chunks.push(chunk));
       req.on("end", () => {
@@ -237,7 +246,8 @@ try {
           // Any loading or opening state shown on the way, as words or as a spinner's label (a reply working, or the list behind loading more, is not one).
           if (/Loading the conversation/.test(document.body.innerText) || [...document.querySelectorAll('[role="progressbar"]')]
             .some((e) => /^(Loading|Opening)(?! (more|settled) chats)/.test(e.getAttribute("aria-label") ?? "") && e.checkVisibility({ opacityProperty: true, visibilityProperty: true }))) loading = true;
-          if (document.querySelectorAll('[data-testid^="message-"]').length > 0) return done({ ms: Math.round(t), loading });
+          // Shown, not only there: the list keeps its rows at opacity 0 while it settles.
+          if ([...document.querySelectorAll('[data-testid^="message-"]')].some((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }))) return done({ ms: Math.round(t), loading });
           if (t > 6000) return done({ ms: -1, loading });
           requestAnimationFrame(frame);
         };
@@ -259,6 +269,64 @@ try {
   holdChatMs = 0;
   await js(`history.back(), true`);
   await until(() => visible('[aria-label="New chat"]'), "back at the list", 20);
+
+  // --- What memory holds goes when the vault hides a word: on the change, and when the change stream comes back after
+  // missing it. Perry's answers are held back meanwhile, so what the chat shows is only what memory kept.
+  const words = ["e2e-secret-word-41", "e2e-secret-word-52"];
+  const vaultChat = await call<string>("dashboard:createChat", { key: KEY });
+  await call("dashboard:renameChat", { key: KEY, id: vaultChat, title: `Vault chat ${words[0]}` });
+  for (const word of words) {
+    const before = (await app.messagesOf(vaultChat)).at(-1)?.createdAt ?? 0;
+    await call("dashboard:sendChat", { key: KEY, id: vaultChat, text: `my code is ${word}` });
+    await until(async () => { const last = (await app.messagesOf(vaultChat)).at(-1); return !(await app.getChat(vaultChat)).isRunning && last?.role === "assistant" && last.createdAt > before; }, `the reply about ${word}`, 60);
+  }
+  const vaultRow = `[...document.querySelectorAll('[data-testid="chat-row"]')].find((e) => e.getAttribute("aria-label").startsWith("Vault chat"))`;
+  /** The chat's own words as shown: its visible messages and its header, not the list behind it. */
+  const chatWords = () => js(`[...document.querySelectorAll('[data-testid^="message-"], [role="heading"]')].filter((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true })).map((e) => e.innerText).join(" ")`) as Promise<string>;
+  const openVaultChat = async () => {
+    await until(async () => Boolean(await js(`(() => { const row = ${vaultRow}; if (!row) return false; row.setAttribute("data-e2e", "vault-row"); return true; })()`)), "the vault chat's row", 30);
+    await tap('[data-e2e="vault-row"]');
+    await until(async () => (await js(`location.pathname`) as string) === `/chat/${vaultChat}`, "the vault chat", 20);
+  };
+  const toList = async () => { await js(`history.back(), true`); await until(() => visible('[aria-label="New chat"]'), "back at the list", 20); };
+  // Opened once: held in memory from then on (warm.ts), with both words in it.
+  await openVaultChat();
+  await until(async () => (await chatWords()).includes(words[1]), "the vault chat's words", 20);
+  const heldBefore = await chatWords();
+  await toList();
+  await sleep(1500);
+
+  holdChatMs = 8000;
+  await call("vault:save", { label: "E2E one", value: words[0], by: "owner", conversationId: vaultChat });
+  await sleep(1500);
+  await openVaultChat();
+  await sleep(1200);
+  const afterVault = await chatWords();
+  holdChatMs = 0;
+  const hiddenOnce = await until(async () => { const now = await chatWords(); return now.includes("[saved in Logins & secrets]") && now.includes(words[1]); }, "Perry's answer, the word hidden", 30).then(() => true, () => false);
+  const vaultAnswered = await chatWords();
+  check("vaultChangeEmptiesWhatMemoryHeld", heldBefore.includes(words[0]) && !afterVault.includes(words[0]) && hiddenOnce && !vaultAnswered.includes(words[0]),
+    { heldBefore: heldBefore.includes(words[0]), afterVault: afterVault.includes(words[0]), hiddenOnce, answeredHasWord: vaultAnswered.includes(words[0]) });
+  await toList();
+  await sleep(1500);
+
+  // The change stream cut: the vault hides the other word unheard; the stream back.
+  cutStream(true);
+  await until(() => streams.size === 0, "the change stream cut", 10);
+  await call("vault:save", { label: "E2E two", value: words[1], by: "owner", conversationId: vaultChat });
+  holdChatMs = 8000;
+  cutStream(false);
+  const streamBack = await until(() => streams.size > 0, "the change stream back", 60).then(() => true, () => false);
+  await sleep(1500);
+  await openVaultChat();
+  await sleep(1200);
+  const afterReconnect = await chatWords();
+  holdChatMs = 0;
+  const hiddenTwice = await until(async () => { const now = await chatWords(); return now.split("[saved in Logins & secrets]").length - 1 >= 2 && !now.includes(words[1]); }, "Perry's answer, both words hidden", 30).then(() => true, () => false);
+  check("streamBackAfterMissedChangeEmptiesWhatMemoryHeld", streamBack && !afterReconnect.includes(words[1]) && hiddenTwice,
+    { streamBack, afterReconnect: afterReconnect.includes(words[1]), hiddenTwice });
+  await shot("1c-vault-hidden");
+  await toList();
 
   // --- New chat, a reply streams in live, steer it, stop it ---------------------------------------------
   await tap('[aria-label="New chat"]');

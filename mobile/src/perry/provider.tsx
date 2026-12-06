@@ -7,9 +7,9 @@ import * as Network from "expo-network";
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState } from "react-native";
 import { BackendClient } from "@/client/backend";
-import { watchConnection, type Connection, type NetworkState } from "./connection";
+import { watchConnection, type Connection, type Found, type NetworkState } from "./connection";
 import { redeem, RedeemError, type PairPayload } from "./pairing";
-import { perryFetch, probeAddresses, type Gate, type ServerVersion } from "./server";
+import { perryFetch, probeAddresses, type Gate } from "./server";
 import { clearStored, readStored, writeStored } from "./store";
 
 /** `url` is the address in use; `urls` all of the server's, in the order they are tried. */
@@ -80,7 +80,7 @@ export function PerryProvider({ children }: { children: ReactNode }) {
   const seen = useRef({ at: -Infinity });
   const warm = useRef(new Set<string>());
   /** Where the last probe found the server, for the watch on that address (connection.ts). */
-  const found = useRef<{ url: string; version: ServerVersion; at: number } | null>(null);
+  const found = useRef<Found | null>(null);
 
   /** Back to pairing: the key is forgotten, and why is shown there. */
   const forget = useCallback(async (why: Perry["notice"]) => {
@@ -92,12 +92,12 @@ export function PerryProvider({ children }: { children: ReactNode }) {
     await clearStored();
   }, []);
 
-  /** `from`: the client for the same server at its last address, whose answers the screens keep showing. */
-  const open = useCallback((server: Server, from?: BackendClient) => {
+  // A client for another address starts with nothing in memory: the old one's answers may be from before a vault
+  // change it missed. What the phone keeps on disk still paints the lists at once.
+  const open = useCallback((server: Server) => {
     const gate: Gate = { calls: false, stream: false };
     const refused = () => { void forget({ message: REMOVED, url: server.url }); };
     const client = new BackendClient(server.url, { fetch: perryFetch(server.key, gate, refused), idle: IDLE });
-    if (from) client.adopt(from);
     setNotice(null);
     setSession({ server, gate, client });
   }, [forget]);
@@ -156,7 +156,7 @@ export function PerryProvider({ children }: { children: ReactNode }) {
       signal: controller.signal, network: () => network.current, seen: seen.current, warm: warm.current, found,
       report: setConnection,
       // Another address answers (the phone left the Wi-Fi): the same server over it, with a client of its own.
-      moved: (url) => { if (!controller.signal.aborted) open({ ...server, url }, client); },
+      moved: (url) => { if (!controller.signal.aborted) open({ ...server, url }); },
       refused: () => { void forget({ message: REMOVED, url: server.url }); },
     });
     return () => controller.abort();
@@ -167,7 +167,10 @@ export function PerryProvider({ children }: { children: ReactNode }) {
     // A new pairing starts from nothing known about the server.
     warm.current = new Set();
     seen.current = { at: -Infinity };
+    // The network as the probe found it, and when it answered: the watch takes its answer only on the same network.
+    const onNetwork = network.current.changedAt;
     const probe = await probeAddresses(payload.urls, { serverId: payload.serverId, warm: warm.current });
+    const probedAt = Date.now();
     switch (probe.kind) {
       case "outdated": throw new PairError(probe.reason, "outdated", probe.update);
       // The code is not sent to another server (E10).
@@ -189,7 +192,7 @@ export function PerryProvider({ children }: { children: ReactNode }) {
     await writeStored(JSON.stringify({ urls: server.urls, key: server.key, serverId: server.serverId, name: server.name, deviceId: server.deviceId }));
     setConnection({ status: "connecting" });
     // Just found there: the connection need not ask it again.
-    found.current = { url: probe.url, version: probe.version, at: Date.now() };
+    found.current = { url: probe.url, version: probe.version, at: probedAt, network: onNetwork };
     open(server);
   }, [open]);
 

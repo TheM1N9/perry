@@ -26,13 +26,28 @@ const RUNS = functionName(api.dashboard.getChatRuns);
 /** The first page as the chat screen asks for it (usePaginatedQuery's arguments, in the same order). */
 export const firstPage = (key: string, id: string) => ({ key, id, paginationOpts: { numItems: CHAT_PAGE_SIZE, cursor: null } });
 
-type Warm = { held: Map<string, () => void>; titles: Map<string, string> };
+/** `generation`: the client's unshown generation the titles were remembered in (client/backend.ts). */
+type Warm = { held: Map<string, () => void>; titles: Map<string, string>; generation: number };
 /** Per client: a new pairing or address starts with nothing, and a closed client's go with it. */
 const warmth = new WeakMap<BackendClient, Warm>();
 const warmOf = (client: BackendClient) => {
   let warm = warmth.get(client);
-  if (!warm) warmth.set(client, warm = { held: new Map(), titles: new Map() });
+  if (!warm) warmth.set(client, warm = { held: new Map(), titles: new Map(), generation: client.unshownGeneration });
   return warm;
+};
+
+/**
+ * The titles remembered, emptied once the client has let go of what no screen shows since (a vault change, a lock, the
+ * change stream back after missing changes): a title may hold words the vault now hides; the list read again brings
+ * them back.
+ */
+const titlesOf = (client: BackendClient) => {
+  const warm = warmOf(client);
+  if (warm.generation !== client.unshownGeneration) {
+    warm.titles.clear();
+    warm.generation = client.unshownGeneration;
+  }
+  return warm.titles;
 };
 
 /** Keep this chat's reads live (it becomes the most recent); the oldest beyond HELD is let go. */
@@ -47,8 +62,13 @@ export function holdChat(client: BackendClient, key: string, id: string) {
   const noop = () => {};
   // Kept in the background: a change asks them again after what is on screen (client/backend.ts).
   const background = { background: true };
+  // A chat deleted (here or elsewhere) is let go of: its reads would only fail again on every change.
+  const gone = () => {
+    const chat = client.snapshot(CHAT, { key, id });
+    if (chat.loaded && (chat.value === null || chat.error)) releaseChat(client, id);
+  };
   const stops = [
-    client.subscribe(CHAT, { key, id }, noop, background),
+    client.subscribe(CHAT, { key, id }, gone, background),
     client.subscribe(MESSAGES, firstPage(key, id), noop, background),
     client.subscribe(RUNS, { key, id }, noop, background),
   ];
@@ -62,7 +82,7 @@ export function holdChat(client: BackendClient, key: string, id: string) {
 
 /** Remember chat titles from a list, for a chat's header before its own read has come. */
 export function rememberTitles(client: BackendClient, chats: ReadonlyArray<{ id: string; title: string }>) {
-  const { titles } = warmOf(client);
+  const titles = titlesOf(client);
   for (const { id, title } of chats) {
     titles.delete(id);
     titles.set(id, title);
@@ -73,7 +93,7 @@ export function rememberTitles(client: BackendClient, chats: ReadonlyArray<{ id:
   }
 }
 
-export const knownTitle = (client: BackendClient, id: string) => warmth.get(client)?.titles.get(id);
+export const knownTitle = (client: BackendClient, id: string) => warmth.has(client) ? titlesOf(client).get(id) : undefined;
 
 /** Let go of a chat held here: it is gone (deleted), and its reads would only fail again on every change. */
 export function releaseChat(client: BackendClient, id: string) {
@@ -93,9 +113,10 @@ export function useWarmChats(key: string, chats: ReadonlyArray<{ id: string; tit
   const client = useConvex();
   const top = chats.slice(0, TOP).map((chat) => chat.id).join("\n");
   const titled = JSON.stringify(chats.slice(0, 50).map(({ id, title }) => [id, title]));
+  // Again when Perry is back: the titles kept went if the client let go of what no screen shows meanwhile.
   useEffect(() => {
     rememberTitles(client, (JSON.parse(titled) as [string, string][]).map(([id, title]) => ({ id, title })));
-  }, [client, titled]);
+  }, [client, titled, online]);
   const [readyFor, setReadyFor] = useState<string | null>(null);
   const run = `${key}\n${top}`;
   useEffect(() => {

@@ -43,6 +43,12 @@ const FOUND_FRESH_MS = 10_000;
 
 export type NetworkState = { connected: boolean; changedAt: number };
 
+/**
+ * Where a probe found the server: `at` when it answered, `network` the phone's network (its changedAt) when it was
+ * asked. Taken only on that same network, while fresh.
+ */
+export type Found = { url: string; version: ServerVersion; at: number; network: number };
+
 const PHONE_OFFLINE = "This phone is offline. Perry reconnects when it's back.";
 
 function wait(ms: number, signal: AbortSignal) {
@@ -97,7 +103,7 @@ export async function watchConnection(options: {
    * The address a probe just found the server at, handed to the watch for it (`moved`) so it need not ask again.
    * Taken once, and only while fresh.
    */
-  found: { current: { url: string; version: ServerVersion; at: number } | null };
+  found: { current: Found | null };
   report: (connection: Connection) => void;
   /** Another of the server's addresses answers instead: the caller opens a client for it. */
   moved: (url: string) => void;
@@ -124,11 +130,13 @@ export async function watchConnection(options: {
       }
       const handed = found.current;
       found.current = null;
-      const probe: AddressProbe = handed && handed.url === url && Date.now() - handed.at < FOUND_FRESH_MS
-        ? { kind: "ok", url, version: handed.version } : await probeAddresses(urls, { serverId, signal, warm });
+      const onNetwork = network().changedAt;
+      const fresh = handed && handed.url === url && handed.version.serverId === serverId && handed.network === onNetwork
+        && Date.now() - handed.at < FOUND_FRESH_MS;
+      const probe: AddressProbe = fresh ? { kind: "ok", url, version: handed.version } : await probeAddresses(urls, { serverId, signal, warm });
       if (signal.aborted) break;
       if (probe.kind === "ok" && probe.url !== url) {
-        found.current = { url: probe.url, version: probe.version, at: Date.now() };
+        found.current = { url: probe.url, version: probe.version, at: Date.now(), network: onNetwork };
         return moved(probe.url);
       }
       if (probe.kind === "outdated") {
