@@ -62,4 +62,4 @@ the worker (`server/anywhere-worker.mjs`) that answers it and passes its request
     request of its own, from this computer and without the mark.
 35. While the worker stops or is replaced, requests it has already passed on are refused as if the phone had been removed,
     and the app goes back to pairing.
-36. Perry answers before a phone has sent its whole upload (too large), and the phone sees a broken connection instead.
+36. Perry answers before a phone has sent its whole upload (too large), and the phone sees a broken connection instead, or the rest of the upload holds its stream open for good.

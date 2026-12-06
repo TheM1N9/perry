@@ -536,7 +536,7 @@ try {
     response.on("close", () => { open--; });
     if (request.url === "/api/backend/events" || request.url === "/api/backend/storage/held") { response.writeHead(200, { "content-type": "text/event-stream" }); response.write(":\n\n"); return; }
     if (request.url === "/api/backend/storage/big") { response.writeHead(200, { "content-type": "application/octet-stream" }); const block = Buffer.alloc(64 * 1024, 7); let sent = 0; const more = () => { while (sent < BIG) { sent += block.length; if (!response.write(block)) { response.once("drain", more); return; } } response.end(); }; more(); return; }
-    if (request.url!.endsWith("ticket=early")) { response.writeHead(413, { connection: "close" }); response.end("too large"); return; }
+    if (request.url!.endsWith("ticket=early")) { response.writeHead(413); response.end("too large"); return; }
     request.resume().on("end", () => { response.writeHead(200, { "set-cookie": "perry_session=v1.1.x", "content-type": "application/json" }); response.end("{}"); });
   });
   await new Promise<void>((done) => standIn.listen(0, "127.0.0.1", done));
@@ -586,9 +586,13 @@ try {
       assert.ok(wire.includes(hidden));
     }
   });
-  await step("36 an upload refused early: the phone hears why", async () => {
-    const answer = await ask(dan.port, "POST", "/api/backend/storage/upload?ticket=early", {}, Buffer.alloc(8 * 1024 * 1024, 1));
-    assert.deepEqual([answer.status, answer.body], [413, "too large"]);
+  await step("36 uploads refused early: the phone hears why each time, and nothing is left open", async () => {
+    for (let n = 0; n < 20; n++) {
+      const answer = await ask(dan.port, "POST", "/api/backend/storage/upload?ticket=early", { connection: n % 2 ? "close" : "keep-alive" }, Buffer.alloc(8 * 1024 * 1024, 1));
+      assert.deepEqual([answer.status, answer.body], [413, "too large"]);
+    }
+    let left = -1;
+    await until("Perry's side closed", () => { standIn.getConnections((_error, count) => { left = count; }); return left === 0; }, 3);
   });
   await step("33 the app's updates get through, with Expo's headers, and nothing else does that way", async () => {
     const expo = { "expo-platform": "ios", "expo-runtime-version": "made-up", "expo-protocol-version": "1", "expo-expect-signature": "sig", accept: "multipart/mixed", cookie: "x=1", "x-perry-key": "k" };

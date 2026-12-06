@@ -49,7 +49,13 @@ const proxy = createServer({ allowHalfOpen: true }, async (socket) => {
   socket.on("error", () => {});
   let stream;
   try { if (!connection) throw new Error("not connected"); stream = await connection.openBi(); } catch { socket.destroy(); return; }
-  socket.on("data", (chunk) => { socket.pause(); stream.send.writeAll(Array.from(chunk)).then(() => socket.resume(), () => socket.destroy()); });
+  // Perry may stop an upload and still be answering: the rest of it is dropped, and the answer read to its end.
+  let stopped = false;
+  socket.on("data", (chunk) => {
+    if (stopped) return;
+    socket.pause();
+    stream.send.writeAll(Array.from(chunk)).catch(() => { stopped = true; }).finally(() => socket.resume());
+  });
   socket.on("end", () => stream.send.finish().catch(() => {}));
   socket.on("close", () => { void Promise.allSettled([stream.send.reset(0n), stream.recv.stop(0n)]); });
   try {

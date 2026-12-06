@@ -81,7 +81,7 @@ function spend(phone, what, most) {
 
 /** An iroh stream as a Node one. The binding takes and gives plain arrays of numbers, not Buffers. */
 function duplexOf({ send, recv }) {
-  return new Duplex({
+  const stream = new Duplex({
     allowHalfOpen: true,
     read() {
       recv.read(CHUNK).then((bytes) => this.push(bytes?.length ? Buffer.from(bytes) : null), (error) => this.destroy(error));
@@ -95,6 +95,10 @@ function duplexOf({ send, recv }) {
       done(error);
     },
   });
+  // What Node's HTTP server calls after a last answer, as a net.Socket has it. Without it only the sending half ends, and
+  // the rest of an upload refused early would hold the stream open, neither read nor stopped.
+  stream.destroySoon = () => stream.end(() => stream.destroy());
+  return stream;
 }
 
 const http = createServer((incoming, outgoing) => {
@@ -119,10 +123,14 @@ const http = createServer((incoming, outgoing) => {
   const headers = { host: "phone.perry.invalid", "x-forwarded-for": "0.0.0.0", [perry.header]: `${perry.mark}.${phone.device}` };
   for (const name of PASS) if (incoming.headers[name] !== undefined && !(incoming.method === "GET" && name === "content-length")) headers[name] = incoming.headers[name];
   if (UPDATES.test(path)) for (const [name, value] of Object.entries(incoming.headers)) if (name.startsWith("expo-")) headers[name] = value;
+  // Asked to close, Perry would reset an upload he refuses early, and his answer could be lost with it. It is closed here.
+  if (incoming.method === "POST") headers.connection = "keep-alive";
   let answered = false;
   // A connection of its own each time: one kept open can be closed by Perry just as a request is written to it.
   const on = request({ host: perry.host, port: perry.port, method: incoming.method, path: incoming.url, headers, agent: false }, (reply) => {
     answered = true;
+    // Refused before all of it was sent: the rest is stopped once the answer is out (destroySoon).
+    if (!incoming.complete) outgoing.setHeader("connection", "close");
     outgoing.writeHead(reply.statusCode, Object.fromEntries(Object.entries(reply.headers).filter(([name]) => !KEEP.has(name))));
     outgoing.flushHeaders(); // The change stream's first bytes may be a while.
     reply.on("error", () => outgoing.destroy());
