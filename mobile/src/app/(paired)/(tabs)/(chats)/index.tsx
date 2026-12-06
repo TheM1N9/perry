@@ -41,6 +41,7 @@ import { withThreadDismissal } from "~/t3/features/home/thread-dismissal";
 import { ThreadUndoNotice } from "~/t3/features/home/ThreadUndoNotice";
 import { WorkspaceConnectionTitle } from "~/t3/features/home/WorkspaceConnectionTitle";
 import { ThreadListV2SectionLink, type ThreadRowSwipeAction } from "~/t3/features/threads/thread-list-v2-items";
+import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "~/t3/native/native-glass";
 import { Button, ConnectionBanner, Notice } from "~/ui";
 import { ProgressLine } from "~/ui/progress-line";
@@ -141,6 +142,7 @@ export default function Chats() {
   const { session, connection, retry } = usePerry();
   const { key, serverId } = session!.server;
   const router = useRouter();
+  const theme = useUniwindTheme();
   const searchRef = useRef<TextInputInstance>(null);
   const nativeSearchRef = useRef<SearchBarCommands>(null);
   const [typed, setTyped] = useState("");
@@ -313,7 +315,7 @@ export default function Chats() {
       setSearchOpen(false);
       setTyped("");
       setSearch("");
-    } else setSearchOpen(true);
+    } else if (!readOnly) setSearchOpen(true);
   };
 
   const away = unreachable(seen, rows.length > 0);
@@ -380,13 +382,16 @@ export default function Chats() {
       <Stack.Screen options={{
         title: "Chats",
         headerTitle: "",
+        // Without Liquid Glass the bar is solid, in the list's own colour so no seam shows.
+        ...(NATIVE_LIQUID_GLASS_SUPPORTED ? {} : { headerStyle: { backgroundColor: theme["--color-screen"] } }),
         // Android and the web: Perry's name at the leading edge, and round buttons at the trailing one.
         ...(NATIVE_BAR ? {} : {
           // A browser's header puts its leading item at the very edge.
           headerLeft: () => Platform.OS === "web" ? <View className="pl-4">{brand}</View> : brand,
           headerRight: () => (
             <View className="flex-row items-center gap-2">
-              <HeaderRoundButton icon="magnifyingglass" accessibilityLabel={searchOpen || typed ? "Close search" : "Search chats"} onPress={toggleSearch} />
+              {/* Without Perry there is nothing to search, unless a search typed before still shows. */}
+              <HeaderRoundButton icon="magnifyingglass" accessibilityLabel={searchOpen || typed ? "Close search" : "Search chats"} disabled={readOnly && !typed} onPress={toggleSearch} />
               <SettingsButton />
               {NEW_CHAT_IN_HEADER ? <HeaderRoundButton icon="square.and.pencil" accessibilityLabel="New chat" disabled={newChatDisabled} onPress={() => router.push("/chat/new")} /> : null}
             </View>

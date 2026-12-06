@@ -4,7 +4,8 @@
  * (src/t3/features/layout/workspace/WorkspaceTabDock); before it, and on Android, the system tab bar shows, and New
  * chat stays in the Chats header or floats over the list. The web keeps the words: it has no icons.
  */
-import { useRouter, useSegments } from "expo-router";
+import { useNavigationContainerRef, useRootNavigationState, useRouter, useSegments } from "expo-router";
+import { TabActions } from "expo-router/react-navigation";
 import { NativeTabs } from "expo-router/native-tabs";
 import { Platform, View } from "react-native";
 import { useNeedsYouBadge } from "~/board/count";
@@ -22,6 +23,17 @@ const TABS = [
   { id: "todos", label: "To-dos", icon: "checkmark.circle", md: "task_alt", path: "/todos" },
   { id: "library", label: "Library", icon: "books.vertical", md: "folder_open", path: "/library" },
 ] as const;
+
+/** The tab navigator's key in the app's navigation state, to switch tabs as the system bar does. */
+function tabsKey(state: { routes?: readonly { name: string; state?: unknown }[] } | undefined): string | undefined {
+  for (const route of state?.routes ?? []) {
+    const child = route.state as { key?: string; routes?: readonly { name: string; state?: unknown }[] } | undefined;
+    if (route.name === "(tabs)" && child?.key) return child.key;
+    const found = tabsKey(child);
+    if (found) return found;
+  }
+  return undefined;
+}
 
 /** The words stay only on the web, whose tab bar shows nothing else. */
 const LABEL_HIDDEN = Platform.OS !== "web";
@@ -63,6 +75,8 @@ function Tabs({ chatKey, serverId }: { chatKey: string; serverId: string }) {
 /** T3's floating tabs and New chat, over the tabs (iOS 26). A chat opened from any tab covers them. */
 function TabDock({ badges, badgeColor }: { badges: Record<string, string | undefined>; badgeColor: string }) {
   const router = useRouter();
+  const navigation = useNavigationContainerRef();
+  const target = tabsKey(useRootNavigationState() as Parameters<typeof tabsKey>[0]);
   const segments = useSegments() as string[];
   const { connection } = usePerry();
   const selected = TABS.find((tab) => segments.includes(tab.id))?.id ?? "(chats)";
@@ -71,9 +85,13 @@ function TabDock({ badges, badgeColor }: { badges: Record<string, string | undef
       tabs={TABS.map((tab) => ({ id: tab.id, label: tab.label, icon: tab.icon, ...("selectedIcon" in tab ? { selectedIcon: tab.selectedIcon } : {}), ...(badges[tab.id] ? { badge: badges[tab.id] } : {}) }))}
       selectedTab={selected}
       badgeColor={badgeColor}
+      // A jump to the tab keeps the screens open in it (Settled over Chats), as the system tab bar does; an address
+      // would open the tab's first screen.
       onSelectTab={(id) => {
         const tab = TABS.find((candidate) => candidate.id === id);
-        if (tab) router.navigate(tab.path);
+        if (!tab) return;
+        if (target) navigation.dispatch({ ...TabActions.jumpTo(tab.id), target });
+        else router.navigate(tab.path);
       }}
       // A new chat needs Perry: the button waits for the connection.
       compose={{ label: "New chat", disabled: connection.status !== "online", onPress: () => router.push("/chat/new") }}

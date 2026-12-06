@@ -13,7 +13,9 @@ import { Notice as T3Notice } from "~/t3/components/ui/Notice";
 import { HomeScreen, type HomeListRow } from "~/t3/features/home/HomeScreen";
 import { withThreadDismissal } from "~/t3/features/home/thread-dismissal";
 import { ThreadUndoNotice } from "~/t3/features/home/ThreadUndoNotice";
+import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { GLASS_HEADER_OPTIONS } from "~/t3/native/glass-header-options";
+import { NATIVE_LIQUID_GLASS_SUPPORTED } from "~/t3/native/native-glass";
 import { ConnectionBanner } from "~/ui";
 import { useSteady } from "~/ui/steady";
 
@@ -28,6 +30,7 @@ export default function Settled() {
   const { session, connection } = usePerry();
   const { key } = session!.server;
   const router = useRouter();
+  const theme = useUniwindTheme();
   const { chats, loadingFirst, loadingMore, error, loadMore } = useChatPages(key, "", true, true);
   const { unsettle, undo, dismiss } = useSettleChat(key);
   const offline = connection.status !== "online" && connection.status !== "connecting";
@@ -83,7 +86,7 @@ export default function Settled() {
   );
   return (
     <>
-      <Stack.Screen options={{ ...GLASS_HEADER_OPTIONS, title: "Settled" }} />
+      <Stack.Screen options={{ ...GLASS_HEADER_OPTIONS, title: "Settled", ...(NATIVE_LIQUID_GLASS_SUPPORTED ? {} : { headerStyle: { backgroundColor: theme["--color-screen"] } }) }} />
       <HomeScreen rows={rows} header={header} empty={empty} onEndReached={loadMore}
         footer={loadingMoreShown ? <View className="items-center py-4"><AppActivityIndicator colorClassName="accent-icon-muted" accessibilityLabel="Loading more chats" /></View> : null}>
         <ThreadUndoNotice notice={undo} onDismiss={dismiss} />

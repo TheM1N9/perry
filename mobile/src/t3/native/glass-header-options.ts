@@ -2,7 +2,8 @@
 // Perry's edits: Expo Router's stack options type, and no `unstable_navigationItemStyle`, which Perry's
 // react-native-screens doesn't have (T3's fork does): a screen that wants its title at the leading edge puts it
 // there itself (CompactBrandTitle in the header's left item); and no title style, so a title keeps the stack's own
-// (Perry's typeface and colour), since a screen's style replaces the stack's rather than adding to it.
+// (Perry's typeface and colour), since a screen's style replaces the stack's rather than adding to it; for the same
+// reason the bar's style and scroll-edge effects are set only with Liquid Glass.
 import type { ComponentProps } from "react";
 import type { Stack } from "expo-router";
 import { Platform } from "react-native";
@@ -19,9 +20,9 @@ export const GLASS_HEADER_OPTIONS: AppScreenOptions = {
   headerLargeTitle: false,
   headerShadowVisible: false,
   headerShown: true,
-  headerStyle: NATIVE_LIQUID_GLASS_SUPPORTED ? { backgroundColor: "transparent" } : undefined,
   headerTransparent: NATIVE_LIQUID_GLASS_SUPPORTED,
-  scrollEdgeEffects: NATIVE_LIQUID_GLASS_SUPPORTED
-    ? nativeHeaderScrollEdgeEffects(Platform.OS, Platform.Version)
-    : undefined,
+  // Only with Liquid Glass: an unset key would still replace the stack's own header style.
+  ...(NATIVE_LIQUID_GLASS_SUPPORTED
+    ? { headerStyle: { backgroundColor: "transparent" }, scrollEdgeEffects: nativeHeaderScrollEdgeEffects(Platform.OS, Platform.Version) }
+    : {}),
 };

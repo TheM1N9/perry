@@ -3,7 +3,7 @@
  * while the app was closed, or while another chat was open. It reads the newest chats the Chats list shows, the
  * owner's own (`personal`, as the list asks): a schedule's chats are on the Board, so their replies don't count here.
  */
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { functionName } from "@/client/backend";
 import { useConvex } from "@/client/react";
 import { listChatsPage, type ChatsPage } from "./contract";
@@ -27,10 +27,17 @@ function usePage(key: string, personal: boolean, wanted: boolean): { page?: Chat
 }
 
 export function useUnseenBadge(key: string): string | undefined {
-  const known = refusedKey === key;
+  const [refusedFor, setRefusedFor] = useState(refusedKey);
+  const known = refusedFor === key;
   const own = usePage(key, true, !known);
-  if (!known && own.error && REFUSED.test(own.error.message)) refusedKey = key;
-  const refused = refusedKey === key;
+  const refusedNow = !known && Boolean(own.error && REFUSED.test(own.error.message));
+  // Remembered after the render, and the refused page then let go.
+  useEffect(() => {
+    if (!refusedNow) return;
+    refusedKey = key;
+    setRefusedFor(key);
+  }, [refusedNow, key]);
+  const refused = known || refusedNow;
   const all = usePage(key, false, refused);
   // An error leaves no badge rather than taking the tabs down: the list itself says what went wrong.
   const page = refused ? all.page : own.page;
