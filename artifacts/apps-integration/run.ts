@@ -388,7 +388,7 @@ try {
   let push: Pushed | undefined;
   await step("approvalOnTheBoardAfterADroppedAnswer", async () => {
     await tab("Board", "/board");
-    await until(async () => /Nothing needs you|Needs you|Working|To-dos/.test(await p.text()), "the Board", 30);
+    await until(async () => /Nothing needs you|Needs you|Working|Up next|Done today/.test(await p.text()), "the Board", 30);
     // The next read of the approvals is answered with headers and no body (the suspected M4 bug).
     cutAfterHeaders = "approvals:pending";
     await call("dashboard:sendChat", { key: KEY, id: chatId, text: "RUN echo apps-e2e-secret-cmd" });
@@ -630,6 +630,217 @@ try {
     await until(() => rows("approvals").find((a) => a._id === waiting!.id)?.status === "approved", "approved from the Board", 30);
     await until(async () => !(await app.getChat(chatId)).isRunning, "its reply finished", 60);
     if (boardJob) await call("jobs:removeFromDashboard", { key: KEY, id: boardJob }).catch(() => {});
+  });
+
+  // --- The To-dos tab: quick add's reading, tick and Undo, Tomorrow, the edit sheet, Delete, and a reminder's link ---
+  type TodoRow = { id: string; title: string; dueAt?: number; repeat?: string; doneAt?: number };
+  type TodoList = { timezone: string; open: TodoRow[]; doneToday: TodoRow[] };
+  const todoList = () => call<TodoList>("todos:board", { key: KEY });
+  const todoNamed = async (title: string) => { const list = await todoList(); return [...list.open, ...list.doneToday].find((todo) => todo.title === title); };
+  /** A moment on the owner's clock: the day ("2026-12-05"), hour and minute in Perry's timezone. */
+  const onOwnersClock = (at: number, timezone: string) => {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at).map((part) => [part.type, part.value]));
+    return { day: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour), minute: Number(parts.minute) };
+  };
+  const dayAfter = (day: string) => new Date(Date.parse(`${day}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  /** Whether a section of the To-dos tab (its testID's end) shows these words. */
+  const inSection = (section: string, words: string) => inPage<boolean>(`function (section, words) { const e = document.querySelector('[data-testid="todos-' + section + '"]'); return Boolean(e) && e.innerText.includes(words); }`, section, words);
+  /** The visible element under `scope` whose accessible name is exactly `label`, marked to be tapped. */
+  const markLabel = (scope: string, label: string) => inPage<boolean>(`function (scope, label) {
+    const e = [...document.querySelectorAll(scope)].find((e) => e.getAttribute("aria-label") === label && e.getBoundingClientRect().height > 0);
+    document.querySelectorAll('[data-e2e="row"]').forEach((other) => other.removeAttribute("data-e2e"));
+    if (!e) return false; e.setAttribute("data-e2e", "row"); return true; }`, scope, label);
+  /** Whether the visible element under `scope` with this exact accessible name can be pressed (a to-do Perry has yet to confirm can't). */
+  const pressable = (scope: string, label: string) => inPage<boolean>(`function (scope, label) {
+    const e = [...document.querySelectorAll(scope)].find((e) => e.getAttribute("aria-label") === label && e.getBoundingClientRect().height > 0);
+    return Boolean(e) && e.getAttribute("aria-disabled") !== "true"; }`, scope, label);
+  /** Whether the row with these words has its open button pressable. */
+  const rowOpens = (words: string) => inPage<boolean>(`function (words) {
+    const e = [...document.querySelectorAll('[data-testid="todo-row"] [role="button"]')].find((e) => e.innerText.includes(words) && e.getBoundingClientRect().height > 0);
+    return Boolean(e) && e.getAttribute("aria-disabled") !== "true"; }`, words);
+  /** A thumb's swipe across the marked row: right (1) or left (-1), most of its width. */
+  const swipeRow = async (direction: 1 | -1) => {
+    const box = await inPage<{ x: number; y: number; width: number } | null>(`function () { const e = document.querySelector('[data-e2e="row"]'); if (!e) return null; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return { x: r.x, y: r.y + r.height / 2, width: r.width }; }`);
+    assert.ok(box, "no row to swipe");
+    const from = box.x + box.width * (direction > 0 ? 0.25 : 0.75);
+    await p.mouse("mouseMoved", from, box.y);
+    await p.mouse("mousePressed", from, box.y);
+    for (let i = 1; i <= 16; i++) {
+      await p.mouse("mouseMoved", from + direction * box.width * 0.7 * (i / 16), box.y);
+      await sleep(16);
+    }
+    await p.mouse("mouseReleased", from + direction * box.width * 0.7, box.y);
+  };
+  const TODO_TYPED = "call Sam 2pm";
+  const TODO_TITLE = "call Sam";
+  const TODO_RENAMED = "Call Sam back";
+  let todoId = "";
+  let todoDue = 0;
+
+  await step("todosTabQuickAddReadsTheTime", async () => {
+    await tab("To-dos", "/todos");
+    await until(() => p.visible('[data-testid="todo-add"]'), "Add a to-do", 30);
+    // The phone reads a typed time on its own clock; the owner's timezone is the computer's, which the dashboard sets
+    // from the browser that opens it (components/dashboard/shell.tsx). Here they are the same computer's.
+    await call("jobs:setTimezone", { key: KEY, timezone: await inPage<string>(`function () { return Intl.DateTimeFormat().resolvedOptions().timeZone; }`) });
+    const { timezone } = await todoList();
+    // "2pm" is always forward: today's while it is still to come on the owner's clock, else tomorrow's.
+    const today = onOwnersClock(Date.now(), timezone);
+    const tomorrow = today.hour >= 14;
+    const reading = `${tomorrow ? "Tomorrow" : "Today"}, 2:00 PM`;
+    await p.type('[data-testid="todo-add"]', TODO_TYPED);
+    await until(async () => (await inPage<string>(`function () { return document.querySelector('[data-testid="todo-reading"]')?.innerText ?? ""; }`)) === reading, `the reading "${reading}"`, 10);
+    await p.shot("18-todos-reading");
+    const from = sent.length;
+    await p.tap('[aria-label="Add to-do"]');
+    await until(async () => Boolean(await todoNamed(TODO_TITLE)), "the to-do on Perry's list", 20);
+    const added = (await todoNamed(TODO_TITLE))!;
+    assert.ok(sent.slice(from).some((s) => s.path === "todos:add"), "todos:add not called");
+    assert.ok(added.dueAt, "added without a time");
+    const due = onOwnersClock(added.dueAt, timezone);
+    assert.deepEqual(due, { day: tomorrow ? dayAfter(today.day) : today.day, hour: 14, minute: 0 }, `due ${JSON.stringify(due)} on the owner's clock (${timezone})`);
+    todoId = added.id;
+    todoDue = added.dueAt;
+    await until(() => inSection(tomorrow ? "later" : "today", TODO_TITLE), "the to-do in its section", 20);
+    assert.equal(await inPage<string>(`function () { return document.querySelector('[data-testid="todo-add"]').value; }`), "", "the field kept the words after adding");
+    await p.shot("19-todos-added");
+    return { reading, timezone, due };
+  });
+
+  await step("todosTickThenUndo", async () => {
+    assert.ok(todoId, "no to-do added");
+    await until(() => pressable('[role="checkbox"]', `Done: “${TODO_TITLE}”`), "its circle, once Perry has the to-do", 20);
+    const from = sent.length;
+    assert.ok(await markLabel('[role="checkbox"]', `Done: “${TODO_TITLE}”`), "no circle to tick");
+    await p.tap('[data-e2e="row"]');
+    await until(() => inSection("done", TODO_TITLE), "the to-do in Done today", 20);
+    await until(async () => Boolean((await todoNamed(TODO_TITLE))?.doneAt), "done on Perry's list", 20);
+    assert.ok(sent.slice(from).some((s) => s.path === "todos:setDone" && s.body.includes('"done":true')), "setDone not recorded");
+    await until(() => p.visible('[data-testid="todo-undo"]'), "the Undo notice", 10);
+    await p.shot("20-todos-ticked");
+    await p.tapText("Undo");
+    await until(async () => { const todo = await todoNamed(TODO_TITLE); return Boolean(todo && !todo.doneAt); }, "back on the list", 20);
+    await until(async () => !(await inSection("done", TODO_TITLE)), "out of Done today", 20);
+    await p.shot("21-todos-tick-undone");
+  });
+
+  await step("todosSwipeToTomorrowThenUndo", async () => {
+    const { timezone } = await todoList();
+    const today = onOwnersClock(Date.now(), timezone).day;
+    const tomorrow = dayAfter(today);
+    // Due tomorrow already (added after 2 pm), a swipe to tomorrow would change nothing: first it is today's, late.
+    if (onOwnersClock(todoDue, timezone).day !== today) {
+      // A day back, then by however far a clock change that night moved 2 pm, so it is today at 2 pm on the owner's clock.
+      const dayBack = onOwnersClock(todoDue - 86_400_000, timezone);
+      const todayAtTwo = todoDue - 86_400_000 - ((dayBack.hour - 14) * 60 + dayBack.minute) * 60_000;
+      await call("todos:edit", { key: KEY, id: todoId, dueAt: todayAtTwo });
+      todoDue = todayAtTwo;
+      assert.deepEqual(onOwnersClock(todoDue, timezone), { day: today, hour: 14, minute: 0 }, "not moved to today at 2 pm");
+      await until(() => inSection("today", TODO_TITLE), "the to-do in Today", 20);
+    }
+    const from = sent.length;
+    const edits = () => sent.slice(from).filter((s) => s.path === "todos:edit").length;
+    assert.ok(await mark('[data-testid="todo-row"]', TODO_TITLE), "the to-do's row");
+    await swipeRow(1);
+    await until(async () => edits() >= 1, "the swipe's todos:edit", 20);
+    await until(async () => { const todo = await todoNamed(TODO_TITLE); return Boolean(todo?.dueAt) && onOwnersClock(todo!.dueAt!, timezone).day === tomorrow; }, "moved to tomorrow", 20);
+    const moved = (await todoNamed(TODO_TITLE))!;
+    assert.deepEqual(onOwnersClock(moved.dueAt!, timezone), { day: tomorrow, hour: 14, minute: 0 });
+    await until(() => inSection("later", TODO_TITLE), "the to-do in Later", 20);
+    await until(() => p.visible('[data-testid="todo-undo"]'), "the Undo notice", 10);
+    await p.shot("22-todos-tomorrow");
+    await p.tapText("Undo");
+    await until(async () => edits() >= 2, "Undo's todos:edit", 20);
+    await until(async () => (await todoNamed(TODO_TITLE))?.dueAt === todoDue, "its time put back", 20);
+    await until(() => inSection("today", TODO_TITLE), "the to-do back in Today", 20);
+    await p.shot("23-todos-tomorrow-undone");
+  });
+
+  await step("todosEditSheetRenamesAndRepeats", async () => {
+    await until(() => rowOpens(TODO_TITLE), "its row, once Perry has it back", 20);
+    assert.ok(await mark('[data-testid="todo-row"] [role="button"]', TODO_TITLE), "the to-do's row to open");
+    await p.tap('[data-e2e="row"]');
+    await until(async () => decodeURIComponent(await p.js(`location.pathname`) as string).startsWith("/todo/"), "the to-do's sheet", 20);
+    await until(() => p.visible('[data-testid="todo-title"]'), "the title in the sheet", 20);
+    await inPage<boolean>(`function () { const e = document.querySelector('[data-testid="todo-title"]'); e.focus(); e.select(); return true; }`);
+    await p.send("Input.insertText", { text: TODO_RENAMED });
+    await p.tapText("Every day", "radio");
+    await until(async () => /^\d+ \d+ \* \* \*$/.test((await todoNamed(TODO_TITLE) ?? await todoNamed(TODO_RENAMED))?.repeat ?? ""), "a daily repeat on Perry's list", 20);
+    await p.shot("24-todos-sheet");
+    await p.tap('[data-testid="todo-sheet"] [aria-label="Done"]');
+    await until(async () => Boolean(await todoNamed(TODO_RENAMED)), "the new title on Perry's list", 20);
+    const edited = (await todoNamed(TODO_RENAMED))!;
+    assert.match(edited.repeat ?? "", /^0 14 \* \* \*$/, `repeat ${edited.repeat}`);
+    await until(async () => (await p.js(`location.pathname`) as string).startsWith("/todos"), "back on the To-dos tab", 20);
+    await onScreen(TODO_RENAMED);
+    await p.shot("25-todos-edited");
+    return { repeat: edited.repeat };
+  });
+
+  await step("todosDeleteConfirmedThenUndo", async () => {
+    await until(() => rowOpens(TODO_RENAMED), "its row", 20);
+    assert.ok(await mark('[data-testid="todo-row"] [role="button"]', TODO_RENAMED), "the to-do's row to open");
+    await p.tap('[data-e2e="row"]');
+    await until(() => p.visible('[data-testid="todo-sheet"] [aria-label="Delete"]'), "Delete in the sheet", 20);
+    await p.tap('[data-testid="todo-sheet"] [aria-label="Delete"]');
+    await until(() => p.visible('[data-testid="action-sheet"]'), "Delete asks first", 10);
+    await p.shot("26-todos-delete-asks");
+    await p.tap('[data-testid="action-sheet"] [aria-label="Delete"]');
+    await until(async () => !(await todoNamed(TODO_RENAMED)), "deleted from Perry's list", 20);
+    await until(async () => (await p.js(`location.pathname`) as string).startsWith("/todos"), "back on the To-dos tab", 20);
+    await until(() => p.visible('[data-testid="todo-undo"]'), "the Undo notice", 10);
+    await p.shot("27-todos-deleted");
+    await p.tapText("Undo");
+    await until(async () => Boolean(await todoNamed(TODO_RENAMED)), "restored on Perry's list", 20);
+    const back = (await todoNamed(TODO_RENAMED))!;
+    assert.equal(back.dueAt, todoDue, "restored at another time");
+    assert.match(back.repeat ?? "", /^0 14 \* \* \*$/, "restored without its repeat");
+    todoId = back.id;
+    await onScreen(TODO_RENAMED);
+    await p.shot("28-todos-restored");
+  });
+
+  await step("todoNotificationOpensTheTab", async () => {
+    assert.ok(todoId, "no to-do to be reminded of");
+    await tab("Chats", "/");
+    await until(() => p.visible('[aria-label="New chat"]'), "the chat list", 20);
+    assert.equal(await openNotification("push-todo", { kind: "todo", todoId }), true, "the app does not listen for taps");
+    await until(async () => (await p.js(`location.pathname`) as string).startsWith("/todos"), "the To-dos tab from the notification", 30);
+    await onScreen(TODO_RENAMED);
+    await until(() => rowOpens(TODO_RENAMED), "its row, restored", 20);
+    // Lit for a moment: its row's colour now, and once it has faded.
+    assert.ok(await mark('[data-testid="todo-row"]', TODO_RENAMED), "the to-do's row");
+    const colour = () => inPage<string>(`function () { const e = document.querySelector('[data-e2e="row"]'); return e ? getComputedStyle(e).backgroundColor : ""; }`);
+    const lit = await colour();
+    await p.shot("29-todos-from-notification");
+    await sleep(3200);
+    assert.ok(await mark('[data-testid="todo-row"]', TODO_RENAMED), "the to-do's row");
+    const after = await colour();
+    assert.notEqual(lit, after, "the row was not lit");
+    await call("todos:remove", { key: KEY, id: todoId }).catch(() => {});
+    return { lit, after };
+  });
+
+  // A relaunch paints the list kept on the phone first; the first delete then, by a full swipe, Undone at once.
+  await step("todosUndoTheFirstDeleteAfterARelaunch", async () => {
+    const title = "Buy milk";
+    const id = await call("todos:add", { key: KEY, title }) as string;
+    await tab("To-dos", "/todos");
+    await onScreen(title);
+    await until(() => inPage<boolean>(`function (title) { return Object.keys(localStorage).some((k) => (localStorage.getItem(k) ?? "").includes(title)); }`, title), "the list kept on the phone", 20);
+    await p.send("Page.navigate", { url: `${ORIGIN}/todos` });
+    await until(() => inSection("later", title), "the kept list after the relaunch", 30);
+    await until(() => rowOpens(title), "its row, once Perry's list is read", 30);
+    assert.ok(await mark('[data-testid="todo-row"]', title), "the to-do's row");
+    await swipeRow(-1);
+    await until(async () => !(await todoNamed(title)), "deleted from Perry's list", 20);
+    await until(() => p.visible('[data-testid="todo-undo"]'), "the Undo notice", 10);
+    await p.tapText("Undo");
+    await until(async () => Boolean(await todoNamed(title)), "restored on Perry's list", 20);
+    await until(() => inSection("later", title), "back on the list", 20);
+    await until(async () => !(await p.visible('[data-testid="todo-undo"]')), "the notice gone", 10);
+    await p.shot("30-todos-undo-after-relaunch");
+    await call("todos:remove", { key: KEY, id: (await todoNamed(title))?.id ?? id }).catch(() => {});
   });
 
   await step("notificationSwitchSavedWithSetPrefs", async () => {

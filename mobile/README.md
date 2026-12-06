@@ -87,7 +87,7 @@ sub-agents, page watches and goals. The header's Pause pauses and resumes
 Perry; while it is paused the header's title says so. What an answer led to
 is one line that goes by itself. The Board paints at once from the copy kept
 on the phone, and offline shows that copy, read only, and keeps the badge's
-last count. To-dos are at its end, read only offline.
+last count.
 
 An open chat docks what its reply waits on above the composer, as T3 Code's
 thread screen does (`src/chats/dock.tsx`, `src/t3/features/threads`): the
@@ -104,17 +104,41 @@ Perry with `push:register`. The app asks for permission only when you press
 connection, and unregisters when you unpair. Approve and Deny on a
 notification open the app, which sends the answer once Perry is connected.
 
+## To-dos
+
+The To-dos tab is the owner's own to-do list, the one the desktop pet keeps on
+screen. "Add a to-do" reads what is typed the way the desktop does (`lib/when.ts`):
+"call Sam 2pm" shows "Today, 2:00 PM · “call Sam”" before it is added, and a
+repeat said with it ("every monday") makes it repeat. Below it, Today (late ones
+first), Later (dated after today, then those with no time) and Done today, with
+the streak in the header and a sparkle on what Perry added. The tab's badge
+counts what is due today or late, as the pet's "left today" does; offline it
+counts the kept copy.
+
+The circle ticks a to-do off. Swiped right it moves to tomorrow at its time (9
+in the morning when it has none; one already due tomorrow goes a day later),
+swiped left it is deleted; each says so with
+Undo for 5 seconds above the tab bar, and a screen reader gets Done, Tomorrow
+and Delete as actions on the row. A tap opens its sheet (`/todo/<id>`): the
+title, when (the phone's own date and time picker, wheels in the sheet on
+iPhone; a field read the same way as
+"Add a to-do" in a browser), how it repeats (as the desktop offers: every day,
+weekdays, every week, every month), and Delete, asked first. The list paints
+from the copy kept on the phone and offline shows it, read only.
+
 An approval notification uses the category `perry_approval` with the actions
 `approve` and `deny`, and `data` `{kind, chatId?, approvalId?, questionId?,
 todoId?, meetingId?}` (`src/push/payload.ts`, `convex/notify.ts`). An
 approval or question in a chat opens that chat (`/chat/<id>?approval=<id>` or
 `?question=<id>`), with the card above the composer, or what became of it; a
 task's question and a change to Brain open the Board with its sheet; an
-approval without a chat, Approve or Deny pressed on the notification, and a
-to-do open the Board (`/board?approval=<id>`, `?question=<id>`, `?todo=<id>`);
-a reply opens `/chat/<id>`, the Chats tab's screen. `perry://approval/<id>`
-opens the approval's chat, or the Board on that approval when it has none, and
-an older `/needs-you` link goes to the Board with what it named.
+approval without a chat and Approve or Deny pressed on the notification open
+the Board (`/board?approval=<id>`, `?question=<id>`); a to-do's reminder opens
+the To-dos tab with that to-do lit for a moment (`/todos?todo=<id>`); a reply
+opens `/chat/<id>`, the Chats tab's screen. `perry://approval/<id>` opens the
+approval's chat, or the Board on that approval when it has none, and an older
+`/needs-you` link goes to the Board with what it named, or to the To-dos tab
+for a to-do.
 
 | Where the app runs | Push |
 |---|---|
@@ -190,7 +214,7 @@ pnpm --dir mobile export    # bundles for iOS and Android
 
 | Path | What is there |
 |---|---|
-| `src/app/` | The screens (Expo Router): pairing, then, behind the pairing (`(paired)/`), the tabs (Chats, Board, Dashboard, Settings), and over them a chat, a work item (`work/[id].tsx`) and the Board's sheet (`ask/[id].tsx`); `needs-you.tsx` sends older links to the Board |
+| `src/app/` | The screens (Expo Router): pairing, then, behind the pairing (`(paired)/`), the tabs (Chats, Board, To-dos, Dashboard, Settings), and over them a chat, a work item (`work/[id].tsx`), the Board's sheet (`ask/[id].tsx`) and a to-do's sheet (`todo/[id].tsx`); `needs-you.tsx` sends older links to the Board or the To-dos tab |
 | `src/t3/` | T3 Code's mobile components, ported with its file layout; `src/t3/lib/gt.tsx` and the appearance and layout stand-ins replace T3-only modules |
 | `src/perry/` | `usePerry()`, pairing, finding the server's address, the connection, where the key is kept |
 | `src/dashboard/` | The dashboard's web view, its links and downloads |
@@ -198,9 +222,10 @@ pnpm --dir mobile export    # bundles for iOS and Android
 | `src/chats/` | The Chats tab's parts: list pages and search (`pages.ts`), the list as last seen, painted at once and kept for offline (`cache.ts`), the outbox that sends each message once, uploads, voice notes, settling and its Undo (`settle.tsx`), states in words with what waits on the owner (`status.tsx`), and the chat screen's message list (`feed.tsx`, on Legend List: `feed-list.tsx` on the phone, `feed-list.web.tsx` in a browser), run folds (`work.tsx`), composer, and the approvals and questions docked above it (`dock.tsx`) |
 | `src/t3/features/home/` | The Chats list, T3 Code's home list: the list (`HomeScreen.tsx`, on Legend List), swipe to settle (`thread-swipe-actions.tsx`), the Undo notice, the empty states and Android's New chat button; its rows are `src/t3/features/threads/thread-list-v2-items.tsx` |
 | `src/board/` | The Board's parts: lanes from Perry's Board (`lanes.ts`), rows, the kept copy, the badge's count, Pause, the shared one-second tick, motion, and the action sheet (`ask.tsx`, drawn in the page on the web) |
-| `src/needs-you/` | The answering the Board and a chat's docked cards share (`decide.ts`, `useQuestionAnswers`, `useTaskAnswer`), and to-dos |
+| `src/needs-you/` | The answering the Board and a chat's docked cards share (`decide.ts`, `useQuestionAnswers`, `useTaskAnswer`) |
+| `src/todos/` | The To-dos tab's parts: sections and the badge's count (`list.ts`), days and repeats on Perry's clock, the owner's timezone (`zone.ts`), the calls with their Undo (`actions.ts`, `undo.tsx`), quick add, rows and their swipe, the kept copy, and the sheet's date and time picker (`when-field.tsx`, `.ios.tsx`, `.android.tsx`) |
 | `src/push/` | Registering for push, taps and notification buttons |
-| `src/ui/` | The shared building blocks |
+| `src/ui/` | The shared building blocks, the thin progress line and the steady status (`progress-line.tsx`, `steady.ts`) |
 | `src/theme.ts` | Colours, fonts, radius and spacing from the dashboard |
 | `metro.config.js` | Lets the app import `../client`, `../lib`, `../convex/_generated` and `../convex/lib` |
 

@@ -1,4 +1,5 @@
 // From T3 Code's apps/mobile/src/components/ui/AppSymbol.android.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
+// Perry's edits: the to-do list's flame, repeat and sparkle symbols.
 import type { Icon } from "@tabler/icons-react-native/types";
 /* Package-root imports eagerly register the entire Tabler icon set in Metro. */
 import IconAdjustmentsHorizontal from "@tabler/icons-react-native/IconAdjustmentsHorizontal";
@@ -98,6 +99,9 @@ import IconMessageDots from "@tabler/icons-react-native/IconMessageDots";
 import IconMessagePlus from "@tabler/icons-react-native/IconMessagePlus";
 import IconMinus from "@tabler/icons-react-native/IconMinus";
 import IconMoon from "@tabler/icons-react-native/IconMoon";
+import IconFlame from "@tabler/icons-react-native/IconFlame";
+import IconRepeat from "@tabler/icons-react-native/IconRepeat";
+import IconSparkles from "@tabler/icons-react-native/IconSparkles";
 import IconNetwork from "@tabler/icons-react-native/IconNetwork";
 import IconPalette from "@tabler/icons-react-native/IconPalette";
 import IconPencil from "@tabler/icons-react-native/IconPencil";
@@ -213,6 +217,9 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "file.diff": IconFileDiff,
   ellipsis: IconDots,
   moon: IconMoon,
+  "flame.fill": IconFlame,
+  repeat: IconRepeat,
+  sparkles: IconSparkles,
   "ellipsis.circle": IconDotsCircleHorizontal,
   "envelope.badge": IconMail,
   "exclamationmark.triangle": IconAlertTriangle,

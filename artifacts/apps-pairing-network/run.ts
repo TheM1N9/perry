@@ -338,11 +338,11 @@ try {
     assert.ok(Math.abs(await p.js(`Date.now()`) as number - Date.now() - 2 * 3600_000) < 60_000, "the phone's clock is not shifted");
     await call("todos:add", { key: KEY, title: "Due soon e2e", dueAt: Date.now() + 30 * 60_000 });
     await call("todos:add", { key: KEY, title: "Late e2e", dueAt: Date.now() - 30 * 60_000 });
-    await tab("Board", "/board");
+    await tab("To-dos", "/todos");
     await onScreen("Due soon e2e");
     await onScreen("Late e2e");
     const colors = await p.js(`(() => {
-      const rowOf = (title) => [...document.querySelectorAll('[role="checkbox"]')].find((e) => e.innerText.includes(title));
+      const rowOf = (title) => [...document.querySelectorAll('[data-testid="todo-row"]')].find((e) => e.innerText.includes(title));
       const due = (title) => { const texts = [...rowOf(title).querySelectorAll("div")].filter((e) => e.children.length === 0 && e.innerText && !e.innerText.includes(title)); return getComputedStyle(texts.at(-1)).color; };
       return { soon: due("Due soon e2e"), late: due("Late e2e") };
     })()`) as { soon: string; late: string };

@@ -23,7 +23,6 @@ import { Collapse, FADE_IN, ProgressLine, useSteady } from "~/board/motion";
 import { usePauseControl } from "~/board/pause";
 import { ApprovalRow, Lane, MissedRow, NeedRow, Slot, WorkRow } from "~/board/rows";
 import { describeSettled, type Outcome } from "~/needs-you/decide";
-import { Todos } from "~/needs-you/todos";
 import { serverNow } from "~/perry/clock";
 import { usePerry } from "~/perry/provider";
 import { PushCard } from "~/push/cards";
@@ -46,7 +45,7 @@ const GAP = 20;
 /** A quiet outcome's line goes by itself after this long. */
 const OUTCOME_MS = 4000;
 
-type Focus = { approval?: string; question?: string; chat?: string; todo?: string; answering?: string };
+type Focus = { approval?: string; question?: string; chat?: string; answering?: string };
 
 export default function Board() {
   const { session, connection } = usePerry();
@@ -142,7 +141,7 @@ export default function Board() {
   const settledText = focus.approval && !answeredHere && opened.approval === null && opened.recent && outcome?.about !== focus.approval ? describeSettled(opened.recent.find((row) => row.id === focus.approval)) : null;
   // The Board's own address, even when a line goes by itself while another screen is over it.
   const navigation = useNavigation();
-  const close = () => { say(null); navigation.setParams({ approval: undefined, question: undefined, chat: undefined, todo: undefined, answering: undefined } as never); };
+  const close = () => { say(null); navigation.setParams({ approval: undefined, question: undefined, chat: undefined, answering: undefined } as never); };
 
   const control = usePauseControl({ serverKey: key, view: pause.value ?? pauseSeen, disabled: readOnly, onError: (text) => say({ tone: "warning", text }) });
   const needs = useMemo(() => mergeNeeds(lanes?.needs ?? [], settling, gone, shownApproval?.id), [lanes, settling, gone, shownApproval?.id]);
@@ -227,8 +226,6 @@ export default function Board() {
                 ) : null}
               </>
             )}
-          {/* To-dos get a tab of their own; until then they stay here, at the Board's end. */}
-          <Todos focused={focus.todo || undefined} offline={offline} />
         </LayoutAnimationConfig>
       </ScrollView>
       {control.sheet}

@@ -50,7 +50,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | P-voice | done | `chats/voice.ts:35-163`, `chats/composer.tsx:109-114` ✓ MC voiceNoteShowsTranscribing, voiceNoteTranscribedThenTurn, slideLeftCancelsVoiceNote; AI voiceNoteTranscribed (web/webm only; recording m4a natively needs a real device) |
 | P-approvals | done | `board/rows.tsx` (`ApprovalRow`: details, allow once, decline, always allow), `app/(paired)/ask/[id].tsx` (a change to Brain), `needs-you/decide.ts` ✓ AI approvalOnTheBoardAfterADroppedAnswer, approveFromTheNotification, oldNeedsYouLinkLandsOnTheBoard (Allow once on the Board) |
 | P-questions | done | `chats/dock.tsx` (a chat's question docked in its chat, a task's in the Board's sheet), `needs-you/questions.tsx` ✓ AI questionDockedInItsChat, boardAnswersATaskFromItsSheet |
-| P-todos | done | `needs-you/todos.tsx:27-105` — |
+| P-todos | done | The To-dos tab: `app/(paired)/(tabs)/todos/index.tsx`, `todos/` (quick add, rows, swipe, Undo, the edit sheet `app/(paired)/todo/[id].tsx`) ✓ todosTabQuickAddReadsTheTime, todosTickThenUndo, todosSwipeToTomorrowThenUndo, todosEditSheetRenamesAndRepeats, todosDeleteConfirmedThenUndo, todoNotificationOpensTheTab |
 | P-push-kinds | done (delivery: needs real device) | `push/payload.ts:15,27-55`, `convex/notify.ts:606-683` ✓ AI approvalPushReachesExpo (approvals only) |
 | P-push-tap | done | `push/push.tsx:152-161`, `push/device.ts:69-81` ✓ AI approveFromTheNotification (the web stand-in) |
 | P-push-actions | done (native buttons: needs real device) | `push/device.ts:22-25`, `push/push.tsx:165-180` ✓ AI approveFromTheNotification (Approve only; Deny not checked) |
@@ -60,8 +60,8 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | P-notif-settings | done | `settings/notifications.tsx:18-100`, `push/cards.tsx:29-47` ✓ AI notificationSwitchSavedWithSetPrefs |
 | P-unpair | done | `app/(tabs)/settings/index.tsx:23-47`, `perry/provider.tsx:78-84`, `dashboard/sign-out.tsx` ✓ AI pairByQrPayload (the push token goes). The key stays valid on the server until the phone is removed in Settings → Devices, and the screen says so. |
 | P-dark | done | `theme.ts:28-30`, `app/_layout.tsx:16-21`, `mobile/app.json` (`userInterfaceStyle: automatic`) — |
-| P-dynamic-type | partial | Text scales: nothing sets `allowFontScaling`. These boxes keep a fixed size: the 44×44 composer buttons (`chats/composer.tsx:153`), the 22×22 to-do check (`needs-you/todos.tsx:125-126`) and the jump pill, fixed at `bottom:110` (`[id].tsx:177`) |
-| P-voiceover | partial | Labelled in `(chats)/index.tsx`, `chats/composer.tsx`, `chats/rows.tsx` and `needs-you/todos.tsx`. "Jump to latest" is about 34 pt tall (`[id].tsx:151-156`). `accessibilityLiveRegion` (`chats/rows.tsx:34,140`) works on Android only, so on iOS streaming text and "Copied" are not announced |
+| P-dynamic-type | partial | Text scales: nothing sets `allowFontScaling`. These boxes keep a fixed size: the 44×44 composer buttons (`chats/composer.tsx:153`), the 22×22 to-do check (`todos/rows.tsx`, in a 56×56 target) and the jump pill, fixed at `bottom:110` (`[id].tsx:177`) |
+| P-voiceover | partial | Labelled in `(chats)/index.tsx`, `chats/composer.tsx`, `chats/rows.tsx` and `todos/rows.tsx` (a to-do's row has Done, Tomorrow and Delete as actions). "Jump to latest" is about 34 pt tall (`[id].tsx:151-156`). `accessibilityLiveRegion` (`chats/rows.tsx:34,140`) works on Android only, so on iOS streaming text and "Copied" are not announced |
 
 ## Desktop app, v1 features
 

@@ -548,7 +548,7 @@ try {
   await step("E43_noPushBuildSaysWhy", async () => {
     // No token to give, as an iPhone build made with PERRY_IOS_PUSH=off: no permission asked, Settings says why.
     await launch({ permission: "undetermined" }, "/board");
-    await until(async () => /Nothing needs you|Needs you|To-dos/.test(await p.text()), "the Board", 60);
+    await until(async () => /Nothing needs you|Needs you|Working|Up next|Done today/.test(await p.text()), "the Board", 60);
     await sleep(2_000);
     assert.doesNotMatch(await p.text(), /Turn on notifications/);
     await until(() => tokensOf(device).length === 0, "no token kept", 30);
