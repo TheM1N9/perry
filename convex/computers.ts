@@ -147,7 +147,7 @@ export const moveChat = internalMutation({
     const found = await resolveComputer(ctx, args.computer);
     if ("error" in found) return { moved: false, error: found.error };
     const target = found.runner;
-    if (!isOnline(target)) return { moved: false, error: `${target.name} is offline. Ask the owner to open the Perry app's menu on it and choose Start Perry if it says Perry isn't running there, or Restart Perry if it says he is, or do it when it is back.` };
+    if (!isOnline(target)) return { moved: false, error: `${target.name} is offline. Ask the owner to open Perry on it, or do it when it is back.` };
     const project = chat.projectId ? await ctx.db.get(chat.projectId) : null;
     if (project?.workspace && project.workspace.runnerId !== target._id) {
       const home = await ctx.db.get(project.workspace.runnerId);

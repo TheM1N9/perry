@@ -267,7 +267,7 @@ async function main() {
   console.log(dim(`  directory  ${workdir}`));
   console.log(dim("  access     set per chat: Ask, Auto or Full access, from the chat or Settings"));
   console.log(dim(`  connection outbound only, nothing is listening here`));
-  const stopWith = process.stdin.isTTY ? "Ctrl-C" : isPrebuilt() ? "Stop Perry (the Perry app's menu, or `perry stop`)" : "`pnpm run service stop`";
+  const stopWith = process.stdin.isTTY ? "Ctrl-C" : isPrebuilt() ? "Quit Perry (the Perry app's menu), or `perry stop`," : "`pnpm run service stop`";
   console.log(dim(`\n  ${stopWith} takes Assistant's hands away.\n`));
 
   /**

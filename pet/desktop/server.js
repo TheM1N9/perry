@@ -22,7 +22,8 @@ import { currentDir, releaseProgram } from "./release.js";
 const DEFAULT_PORT = "7377";
 /** The lowest server API this app can pair with (GET /api/version). */
 const API_VERSION = 1;
-const START_TIMEOUT_MS = 90_000;
+/** The longest `perry start` takes: the login shell, an unfinished quit, a failed Perry stopped first, then 90 s for him to be ready. */
+const START_TIMEOUT_MS = 180_000;
 const OUTPUT_KEPT = 4000;
 /** How long one address gets to answer /api/version. */
 const PROBE_TIMEOUT_MS = 5000;
@@ -368,28 +369,42 @@ function endTree(child) {
   }
 }
 
-/** `perry start`, for the "Perry isn't running" screen. Resolves with how it went; `signal` ends it. */
-export const startPerry = ({ repo, home, signal }) => runPerry({ repo, home, signal });
+/** What one of Perry's commands (perryCommand) is run with. */
+function commandEnv(home, command) {
+  const env = { ...process.env, PERRY_HOME: home };
+  delete env.ELECTRON_RUN_AS_NODE;
+  Object.assign(env, command[2] ?? {});
+  // The default home is left unnamed, so the service it installs is the usual one.
+  if (!process.env.PERRY_HOME) delete env.PERRY_HOME;
+  return env;
+}
+
+/**
+ * Perry turned off, as the app quits: `perry stop --quit`, on its own from here on, so neither waits for the other. One
+ * from before --quit only stops.
+ */
+export function quitPerry({ repo, home }) {
+  const command = perryCommand({ repo, home, args: ["stop", "--keep-pet", "--quit"] });
+  if (!command) return;
+  // Not in the app's folder: an AppImage's is a mount that goes with the app.
+  spawn(command[0], command[1], { cwd: home, env: commandEnv(home, command), windowsHide: true, windowsVerbatimArguments: command[0].endsWith("cmd.exe"), stdio: "ignore", detached: true })
+    .on("error", () => { /* the app is going; Perry is left running */ }).unref();
+}
 
 /**
  * One of Perry's own commands run for the owner, from the tray (start, stop, update, doctor, logs), so nobody
  * opens a terminal. Resolves with how it went and the last `lines` of what it said, with `needs` when it said what this
- * computer lacks (scripts/perry.ts, hasNode); `signal` ends it. Its PATH is this app's, which a desktop keeps short: the
+ * computer lacks (scripts/perry.ts, start); `signal` ends it. Its PATH is this app's, which a desktop keeps short: the
  * command looks for the owner's itself (scripts/path.ts).
  */
-export function runPerry({ repo, home, signal, args = ["start"], timeoutMs = START_TIMEOUT_MS + 30_000, lines = 6, kept = OUTPUT_KEPT }) {
+export function runPerry({ repo, home, signal, args = ["start"], timeoutMs = START_TIMEOUT_MS, lines = 6, kept = OUTPUT_KEPT }) {
   const command = perryCommand({ repo, home, args });
-  if (!command) return Promise.resolve({ ok: false, output: "Perry isn't installed on this computer." });
+  if (!command) return Promise.resolve({ ok: false, output: "", needs: "Some of Perry's files are missing from this computer. Install Perry again, then try again." });
   return new Promise((resolve) => {
-    const env = { ...process.env, PERRY_HOME: home };
-    delete env.ELECTRON_RUN_AS_NODE;
-    Object.assign(env, command[2] ?? {});
-    // The default home is left unnamed, so the service it installs is the usual one.
-    if (!process.env.PERRY_HOME) delete env.PERRY_HOME;
     let output = "";
     let done = false;
     // A group of its own (POSIX), so giving up ends what it started too: `perry update`'s install and build.
-    const child = spawn(command[0], command[1], { cwd: repo, env, windowsHide: true, windowsVerbatimArguments: command[0].endsWith("cmd.exe"), stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
+    const child = spawn(command[0], command[1], { cwd: repo, env: commandEnv(home, command), windowsHide: true, windowsVerbatimArguments: command[0].endsWith("cmd.exe"), stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
     const keep = (chunk) => { output = `${output}${chunk}`.slice(-kept); };
     const finish = (ok) => {
       if (done) return;

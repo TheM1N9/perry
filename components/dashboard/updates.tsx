@@ -175,7 +175,7 @@ function detail(view: UpdateView, now: number, reloadRequired: boolean): string 
     if (/commits of its own|following a branch|git checkout|git isn't working/i.test(view.problem)) return "This copy of Perry needs a manual update.";
     return "Perry couldn’t reach the update service. Try again.";
   }
-  if (!view.supervised) return "Start Perry in the background to install updates here.";
+  if (!view.supervised) return "To update, choose Update Perry in the Perry app's menu.";
   if (view.state === "ready") return "Downloaded. Reload to install.";
   if (view.behind > 0) return "Download, then reload to install.";
   return view.checkedAt ? `Checked ${ago(view.checkedAt, now)}.` : "";

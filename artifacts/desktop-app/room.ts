@@ -4,15 +4,21 @@
  * (`pet/` with `--desktop`) started against a Perry and driven through the inspector. See README.md.
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer as listener } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { REPO, sleep, type perry } from "../engine-acp/harness";
 
 export const electron = createRequire(join(REPO, "pet", "package.json"))("electron") as unknown as string;
+/** The same program under another name, which Electron takes for an installed app (app.isPackaged). */
+export function installedElectron() {
+  const program = join(dirname(electron), "perry-installed");
+  if (!existsSync(program)) linkSync(electron, program);
+  return program;
+}
 export const SCREEN = { width: 1600, height: 1000 };
 
 export const freePort = () => new Promise<number>((done) => { const probe = listener().listen(0, "127.0.0.1", () => { const { port } = probe.address() as { port: number }; probe.close(() => done(port)); }); });
@@ -88,9 +94,9 @@ export function desktopApps({ room, dirs, shown }: Room, app: Perry, outDir: str
   });
 
 
-  async function launch(args: string[] = [], env: Record<string, string | undefined> = {}, appDir = join(REPO, "pet")) {
+  async function launch(args: string[] = [], env: Record<string, string | undefined> = {}, appDir = join(REPO, "pet"), program = electron) {
     const [inspect, devtools] = [await freePort(), await freePort()];
-    const child = spawn(electron, [`--inspect=127.0.0.1:${inspect}`, "--ozone-platform=x11", appDir, "--desktop", ...args], {
+    const child = spawn(program, [`--inspect=127.0.0.1:${inspect}`, "--ozone-platform=x11", appDir, "--desktop", ...args], {
       env: appEnv({ PERRY_PET_DEVTOOLS_PORT: String(devtools), ...env }), stdio: ["ignore", "pipe", "pipe"],
     });
     running.add(child);
@@ -128,7 +134,7 @@ export function desktopApps({ room, dirs, shown }: Room, app: Perry, outDir: str
     const page = <T>(script: string) => main<T>(`return await d.window().webContents.executeJavaScript(${JSON.stringify(script)});`);
     const menu = () => main<Item[]>(`return d.menu().map((i) => ({ label: i.label ?? null, type: i.type ?? null, enabled: i.enabled !== false, checked: Boolean(i.checked), sub: Array.isArray(i.submenu) ? i.submenu.map((s) => s.label ?? "-") : null }));`);
     /** Click an item of the tray's menu, as built by Electron. */
-    const click = (label: string) => main<boolean>(`const item = electron.Menu.buildFromTemplate(d.menu()).items.find((i) => i.label.startsWith(${JSON.stringify(label)})); if (!item || !item.enabled) throw new Error("no item to click: " + ${JSON.stringify(label)}); setTimeout(() => item.click(), 20); return true;`);
+    const click = (label: string) => main<boolean>(`const item = electron.Menu.buildFromTemplate(d.menu()).items.flatMap((i) => [i, ...(i.submenu?.items ?? [])]).find((i) => i.label.startsWith(${JSON.stringify(label)})); if (!item || !item.enabled) throw new Error("no item to click: " + ${JSON.stringify(label)}); setTimeout(() => item.click(), 20); return true;`);
     const close = () => main(`d.window()?.close(); return true;`);
     const titles = () => menu().then((items) => items.map((item) => item.label ?? "-"));
     /** Signed in with a session (a cookie the page cannot read), the key kept nowhere a script sees it. */

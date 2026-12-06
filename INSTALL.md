@@ -314,9 +314,9 @@ Windows background logs omit detailed child output, which can contain private
 chat titles, commands or credentials. For full troubleshooting output, run
 `perry stop`, then `perry run` in your own terminal; it uses the same checkout,
 configuration and environment. An existing instance must be stopped first.
-Perry never hides that terminal. After ten consecutive short-lived child
-failures, automatic retries stop; the tray and logs report the failure. Use
-`perry stop` then `perry start` after fixing it.
+Perry never hides that terminal. A child that keeps failing is started again
+after longer and longer waits, up to five minutes; the logs report each failure.
+Use `perry stop` then `perry start` after fixing it to try at once.
 
 The service remembers the `PATH` it was installed from (launchd and systemd
 start services with a bare one), and any `PERRY_HOME`, `PERRY_PORT`, `PERRY_HOST`, `PERRY_CODEX_SANDBOX`,

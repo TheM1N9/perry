@@ -23,7 +23,7 @@ checkout with a `.env.local`, and writes a throwaway one while it runs.
 - **The `perry` launcher** (`$PERRY_HOME/bin/perry`, which `perry setup`
   writes and the desktop app runs): `start` starts the real `bun
   scripts/perry.ts run` in the background and `stop` stops it, as the service
-  would; `logs` shows that supervisor's output; `doctor` is the real `perry
+  would; `running` says which; `logs` shows that supervisor's output; `doctor` is the real `perry
   doctor --machine`. `update` only says it is current: a real one would move
   this checkout. Every call is noted, and checked.
 - **Tailscale.** A fake `tailscale` (`fake-tailscale.ts`) is first on PATH for
@@ -37,13 +37,13 @@ checkout with a `.env.local`, and writes a throwaway one while it runs.
 Written before the check; each is asserted in `run.ts`.
 
 The desktop app's menu (Perry's computer)
-1. Perry stopped, and no Start in the menu, or Start runs nothing, or the window never signs in after.
-2. Restart, Stop, or Open in browser offered while Perry is stopped.
-3. Restart stops Perry and never starts it, or the window stays on the not-running screen.
-4. Stop quits the desktop app itself (`perry stop` quits the pet, which is this app's process).
+1. Opening the app doesn't start Perry, or the window never signs in after; or the menu speaks of a second Perry (is running, Start, Stop).
+2. Open in browser offered before Perry answers.
+3. Restart stops Perry and never starts it, or the window stays on its starting screen.
+4. Perry ends and nobody brings him back, or the page on screen goes; or one the owner stopped in a terminal is started under them, or takes the desktop app with him.
 5. Update runs `perry update` though Perry updates himself (then Settings → General → Updates is the place, with its wait-until-free and roll-back), or does not run it when he can't.
 6. After an update Perry stays stopped, or no notification says how it went.
-7. Show logs or Check Perry opens nothing, or shows the key, or runs the wrong command.
+7. Show logs or Check for problems opens nothing, or shows the key, or runs the wrong command.
 8. Open in browser opens an address that doesn't sign in, or the key goes to a server (it must stay in the fragment).
 
 Let other devices reach Perry (Settings → Devices)

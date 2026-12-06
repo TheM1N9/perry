@@ -54,7 +54,7 @@ export const request = mutation({
     const label = ENGINE_LABELS[args.engine];
     if (!runner || runner.revoked) throw new ArgumentError("That computer isn't connected to Perry.");
     if (!CLI_SOURCES[args.engine]) throw new ArgumentError(`${label} comes with Perry, which downloads the version it works with. A newer one comes with an update to Perry.`);
-    if (!isOnline(runner)) throw new ArgumentError(`Start Perry on ${runner.name} to update ${label} there.`);
+    if (!isOnline(runner)) throw new ArgumentError(`Open Perry on ${runner.name} to update ${label} there.`);
     const status = statusesOf(runner).find((item) => item.kind === args.engine);
     if (!status?.installed && !status?.version) throw new ArgumentError(`${label} isn't installed on ${runner.name}.`);
     const update = updateOf(status);
@@ -86,7 +86,7 @@ export const install = mutation({
     if (!runner || runner.revoked) throw new ArgumentError("That computer isn't connected to Perry.");
     if (!source) throw new ArgumentError(`${label} can't be installed from Perry.`);
     if (!canInstall(args.engine, runner.platform as NodeJS.Platform | undefined)) throw new ArgumentError(`${label} isn't made for ${runner.name}'s system.`);
-    if (!isOnline(runner)) throw new ArgumentError(`Start Perry on ${runner.name} to install ${label} there.`);
+    if (!isOnline(runner)) throw new ArgumentError(`Open Perry on ${runner.name} to install ${label} there.`);
     if (statusesOf(runner).find((item) => item.kind === args.engine)?.installed) throw new ArgumentError(`${label} is already installed on ${runner.name}.`);
     const rows = await rowsOf(ctx, runner._id, args.engine);
     if (rows.some((row) => OPEN.includes(row.status))) throw new ArgumentError(`${label} is already being installed on ${runner.name}.`);

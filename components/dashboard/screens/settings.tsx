@@ -128,7 +128,7 @@ function DefaultEngine() {
     <Section title="Default engine" tip="For new chats, phone messages, schedules and tasks. Chats already started keep theirs.">
       {current === undefined || engines === undefined ? <ListSkeleton rows={1} />
         : engines.length === 0 ? (
-          <EmptyState title="No engines yet">In the Perry app’s menu, choose Start Perry, or Restart Perry if it says he’s running.</EmptyState>
+          <EmptyState title="No engines yet">In the Perry app’s menu, choose Troubleshooting, then Restart Perry.</EmptyState>
         ) : (
           <div className="grid gap-3">
             {current === null && (
@@ -174,7 +174,7 @@ function Engines() {
     <Section title="Engines" tip={`Coding agents on your computers, signed in with your own subscriptions. Usage counts all your use of a plan; Perry warns from ${WARN_PERCENT}%.`}
       actions={plans && computers?.length ? <RefreshPlans overview={plans} now={now} /> : undefined}>
       {loading && <ListSkeleton rows={2} />}
-      {!loading && computers.length === 0 && <EmptyState title="No computer connected">In the Perry app’s menu, choose Start Perry, or Restart Perry if it says he’s running.</EmptyState>}
+      {!loading && computers.length === 0 && <EmptyState title="No computer connected">In the Perry app’s menu, choose Troubleshooting, then Restart Perry.</EmptyState>}
       {!loading && computers.length > 0 && (
         <div className="space-y-6">
           {computers.map((computer) => (
@@ -183,7 +183,7 @@ function Engines() {
                 <h3 className="font-medium">{computer.name}</h3>
                 <StatusBadge>{computer.online ? "Online" : "Offline"}</StatusBadge>
               </div>
-              {!computer.online && <p className="mt-0.5 text-xs text-muted-foreground">Start Perry on it.</p>}
+              {!computer.online && <p className="mt-0.5 text-xs text-muted-foreground">Open Perry on that computer.</p>}
               {computer.online && computer.engines.length === 0 && <Waiting>Checking its engines…</Waiting>}
               <List label={`Engines on ${computer.name}`} className="mt-1">
                 {computer.engines.map((engine) => <li key={engine.kind} className="py-4"><EngineRow runnerId={computer.id} computer={computer.name} online={computer.online} engine={engine} usage={planOf(computer.id, engine.kind)} now={now} /></li>)}

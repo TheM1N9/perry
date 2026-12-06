@@ -55,8 +55,8 @@ const SAY_EVERY_MS = 250;
 const STEPS = (bundled) => [
   { id: "perry", label: bundled ? "Unpack Perry" : "Download Perry" },
   { id: "settings", label: "Save Perry's settings" },
-  { id: "service", label: "Start Perry at login" },
-  { id: "ready", label: "Wait for Perry to answer" },
+  { id: "service", label: "Get Perry ready" },
+  { id: "ready", label: "Open your dashboard" },
 ];
 
 /**
@@ -66,11 +66,11 @@ const STEPS = (bundled) => [
 const PHASES = ["settings", "service", "ready"];
 const PHASE_FAILED = {
   settings: "Perry's settings couldn't be saved. Check there is free space on this computer, then try again.",
-  service: "Perry couldn't be set to start at login. Try again; if it fails again, restart this computer first.",
+  service: "Perry couldn't start. Try again; if it fails again, restart this computer first.",
   ready: "Perry started but didn't answer in time. Try again; a first start on a slow computer can take longer.",
 };
 /** After `finish`, Perry is running and setup is tidying up (the `perry` launcher, Telegram pairing). */
-const FINISH_FAILED = "Perry is running, but the last part of setting him up didn't finish. Try again.";
+const FINISH_FAILED = "Perry is ready, but the last part of setting him up didn't finish. Try again.";
 /** A Perry downloaded by an earlier version of this app prints no phase lines: its failure can't be pinned on one. */
 const UNMARKED_FAILED = "Perry didn't start.";
 const PHASE_LINE = /^\[perry-step\] (\w+)$/gm;
@@ -356,7 +356,7 @@ export function setupFlow({ fetch, home, bundled = null, execPath = process.exec
       }
       finished = true;
       for (const phase of phases.slice(1)) set(phase, { state: "done", detail: "" });
-      set("ready", { detail: "Perry is running" });
+      set("ready", { detail: "" });
       // The release runs, with its service and launcher: what ran before it isn't needed.
       await removeOldSetup(home);
     },

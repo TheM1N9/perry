@@ -110,7 +110,7 @@ export function NetworkAccess({ compact = false, onChange }: { compact?: boolean
         {stuck && (
           <p className="mt-2 flex items-start gap-1.5 text-sm text-muted-foreground" role="alert">
             <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" />
-            Perry didn&apos;t restart. Choose Restart Perry in the Perry app&apos;s menu.
+            Perry didn&apos;t restart. In the Perry app&apos;s menu, choose Troubleshooting, then Restart Perry.
           </p>
         )}
         {view.fromEnvironment && (

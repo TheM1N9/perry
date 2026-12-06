@@ -260,7 +260,7 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
     tailnet: allTailnet,
     reason: allTailnet ? "Can't reach Perry over Tailscale. Turn on Tailscale on this phone."
       : (urls.length === 1 ? failures[0]?.probe.reason ?? `Can't reach ${host(urls[0]!)}.`
-        : "Can't reach Perry at any of its addresses. Check that your computer is on and Perry is running.") + awayHint + localHint,
+        : "Can't reach Perry at any of its addresses. Check that your computer is on and Perry is open.") + awayHint + localHint,
   };
 }
 

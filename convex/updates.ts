@@ -81,6 +81,25 @@ async function busyWith(ctx: QueryCtx): Promise<string | undefined> {
   return undefined;
 }
 
+/**
+ * How many chats and jobs would be cut off if Perry quit now, for the desktop app to ask first. Fewer than busyWith
+ * counts: what is only queued, or waits for a limit to reset, goes on when Perry is opened again.
+ */
+export const working = query({
+  args: { key: v.string() },
+  handler: async (ctx, args): Promise<number> => {
+    assertDashboardKey(args.key);
+    const chats = new Set<string>();
+    for (const runner of await ctx.db.query("runners").collect()) {
+      for (const turn of await ctx.db.query("codexTurns").withIndex("by_runner_status", (q) => q.eq("runnerId", runner._id).eq("status", "running")).collect()) chats.add(turn.conversationId);
+    }
+    for (const chat of await ctx.db.query("conversations").collect()) {
+      if (chat.providerAgent?.status === "running" && Date.now() - (chat.providerAgent.updatedAt ?? chat.providerAgent.startedAt) < HOUR_MS) chats.add(chat._id);
+    }
+    return chats.size;
+  },
+});
+
 /** The hour and the day on the owner's clock. */
 function ownerTime(timezone: string, at = Date.now()): { hour: number; day: string } {
   try {
@@ -138,7 +157,7 @@ export const update = mutation({
   args: { key: v.string(), expectedSha: v.optional(v.string()) },
   handler: async (ctx, args): Promise<{ waitingFor?: string }> => {
     assertDashboardKey(args.key);
-    if (!supervised()) throw new ArgumentError("Perry updates himself when he runs in the background. Start him from the Perry app on this computer, or choose Update Perry in its menu.");
+    if (!supervised()) throw new ArgumentError("Open the Perry app on Perry's computer and choose Update Perry in its menu.");
     const row = await ctx.db.query("updates").first();
     if (!row || !available(row)) throw new ArgumentError(row?.problem ?? "There's nothing new to update to.");
     if (row.downloading) throw new ArgumentError("Wait for the download to finish.");
@@ -171,7 +190,7 @@ export const download = action({
 export const beginDownload = internalMutation({
   args: {},
   handler: async (ctx): Promise<string | null> => {
-    if (!supervised()) throw new ArgumentError("Start Perry from the Perry app on this computer to download updates, or choose Update Perry in its menu.");
+    if (!supervised()) throw new ArgumentError("Open the Perry app on Perry's computer and choose Update Perry in its menu.");
     const row = await ctx.db.query("updates").first();
     if (!row?.behind) throw new ArgumentError("You're up to date.");
     if (row.requested || row.wantedAt || (row.downloading && Date.now() - row.downloading.at < DOWNLOAD_MS)) return null;
@@ -337,7 +356,7 @@ export const tick = internalAction({
       const failed = (error: string) => ctx.runMutation(internal.updates.finished, { result: { id: requested.id, by: requested.by, at: now, ok: false, error } });
       if (waiting && now - requested.at > PICKUP_MS) {
         rmSync(/*turbopackIgnore: true*/ PATHS.updateRequest, { force: true });
-        await failed("Nothing picked the update up. Choose Restart Perry in the Perry app's menu once, or Update Perry there.");
+        await failed("The update didn't start. Choose Update Perry in the Perry app's menu.");
       } else if (!waiting && now - requested.at > LOST_MS) {
         await failed("The update never said how it ended; Perry may have been stopped partway through. If anything looks wrong, choose Update Perry in the Perry app's menu.");
       }

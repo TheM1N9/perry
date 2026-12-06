@@ -51,6 +51,12 @@ export const PATHS = {
   updateResult: join(HOME, "update-result.json"),
   /** The dashboard asking `perry run` to start it again, on where .env.local now says to listen (convex/network.ts). */
   restartRequest: join(HOME, "restart-request.json"),
+  /** The owner stopped or quit Perry, and he isn't to come back by himself (scripts/perry.ts, stoppedBy). */
+  stopped: join(HOME, "service", "stopped"),
+  /** The PID of the update that has Perry stopped, and starts him itself. */
+  updating: join(HOME, "service", "updating"),
+  /** What `perry run` says of itself. */
+  status: join(HOME, "service", "status.json"),
   engineChoice: join(HOME, "default-engine.json"),
   runtime: join(HOME, "runtime"),
   engines: join(HOME, "engines"),

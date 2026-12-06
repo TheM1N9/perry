@@ -86,7 +86,7 @@ export const setAccess = action({
     if (process.env.PERRY_HOST_SOURCE === "environment") {
       throw new ArgumentError("PERRY_HOST is set in the environment that starts Perry, so it can't be changed from here.");
     }
-    if (!supervised()) throw new ArgumentError("Perry can only restart himself when he runs in the background. Start him from the Perry app on this computer, then try again.");
+    if (!supervised()) throw new ArgumentError("Open the Perry app on Perry's computer, then try again.");
     const host = args.on ? "0.0.0.0" : "127.0.0.1";
     if (listensOnNetwork(process.env.PERRY_HOST?.trim() || "127.0.0.1") === args.on) {
       // Already so; only the file is brought in line.

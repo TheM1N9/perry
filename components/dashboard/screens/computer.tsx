@@ -28,9 +28,9 @@ export function Computers() {
   const revoked = compute?.runners.filter((runner) => runner.revoked) ?? [];
 
   return (
-    <Section title="Connected computers" tip="Add one by installing Perry there and starting it from the Perry app. Each computer dials out, so none is open to the internet.">
+    <Section title="Connected computers" tip="Add one by installing the Perry app there and opening it. Each computer dials out, so none is open to the internet.">
       {compute === undefined ? <ListSkeleton rows={2} /> : active.length === 0
-        ? <EmptyState title={compute.runners.length ? "Every computer here was revoked" : "No computer connected"}>In the Perry app’s menu, choose Start Perry, or Restart Perry if it says he’s running.</EmptyState>
+        ? <EmptyState title={compute.runners.length ? "Every computer here was revoked" : "No computer connected"}>In the Perry app’s menu, choose Troubleshooting, then Restart Perry.</EmptyState>
         : <List label="Computers">{[...active, ...(showRevoked ? revoked : [])].map((runner) => <RunnerRow key={runner.id} runner={runner} />)}</List>}
       {revoked.length > 0 && active.length > 0 && (
         <Button variant="link" size="sm" className="mt-2 px-0 text-muted-foreground" aria-expanded={showRevoked} onClick={() => setShowRevoked(!showRevoked)}>
@@ -58,7 +58,7 @@ function RunnerRow({ runner }: { runner: ComputeView["runners"][number] }) {
           {runner.workdir && <TextTip tip={runner.workdir} className="max-w-full truncate font-mono text-xs leading-5">{runner.workdir}</TextTip>}
           {runner.lastSeenAt && <span>Seen <RelativeTime at={runner.lastSeenAt} /></span>}
         </p>
-        {!runner.revoked && !runner.online && <p className="mt-1 text-xs text-muted-foreground">In the Perry app’s menu there, choose Start Perry, or Restart Perry if it says he’s running.</p>}
+        {!runner.revoked && !runner.online && <p className="mt-1 text-xs text-muted-foreground">Open Perry on that computer.</p>}
       </div>
       {!runner.revoked && (
         <ActionButton variant="ghost" size="sm" className="shrink-0 text-muted-foreground hover:text-destructive" action={() => revoke({ key: dashboardKey, runnerId: runner.id })} success={`${runner.name} can no longer run anything.`}

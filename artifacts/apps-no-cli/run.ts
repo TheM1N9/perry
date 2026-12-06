@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
-import { desktopApps, openRoom, type DesktopApp } from "../desktop-app/room";
+import { desktopApps, installedElectron, openRoom, type DesktopApp } from "../desktop-app/room";
 import { FAKE_AGENT, perry, REPO, sleep } from "../engine-acp/harness";
 
 const OUT = resolve(process.argv[2] ?? join(REPO, "node_modules", ".cache", "apps-no-cli"));
@@ -46,8 +46,9 @@ const call = app.call as <T = unknown>(path: string, args?: Record<string, unkno
 
 /**
  * The `perry` command `perry setup` writes, which the desktop app runs. Here it starts the real supervisor (`perry
- * run`, in the background, as the service would) and stops it; `update` says it is current (a real one would move
- * this checkout), `logs` shows the supervisor's output, and `doctor` is the real one. Each call is noted.
+ * run`, in the background, as the service would) and stops it; `running` says whether it is there, and whether `stop`
+ * ended it; `update` says it is current (a real one would move this checkout), `logs` shows the supervisor's output, and
+ * `doctor` is the real one. Each call but `running` is noted.
  */
 const supervisorEnv: Record<string, string> = {
   PATH, HOME: home, PERRY_HOME: app.home, PERRY_PORT: String(PORT), NODE_ENV: "production", PERRY_ENGINE: "grok", PERRY_WAKE_DISABLED: "1",
@@ -57,18 +58,25 @@ const supervisorEnv: Record<string, string> = {
 const exports = Object.entries(supervisorEnv).map(([name, value]) => `${name}='${value.replace(/'/g, "'\\''")}'; export ${name}`).join("\n");
 const supervisorLog = join(app.home, "supervisor.log");
 const pidFile = join(app.home, "e2e-supervisor.pid");
+const stoppedFile = join(app.home, "e2e-stopped");
 mkdirSync(join(app.home, "bin"), { recursive: true });
 script(join(app.home, "bin", "perry"), `#!/bin/sh
-echo "$*" >> "${join(app.home, "asked")}"
+[ "$1" = running ] || echo "$*" >> "${join(app.home, "asked")}"
 ${exports}
 cd "${REPO}"
 case "$1" in
+  running)
+    up=false; [ -f "${pidFile}" ] && kill -0 "$(cat "${pidFile}")" 2>/dev/null && up=true
+    stopped=false; [ -f "${stoppedFile}" ] && stopped=true
+    echo '{"supervisor":'$up',"service":false,"failed":false,"stopped":'$stopped',"updating":false}' ;;
   start)
+    rm -f "${stoppedFile}"
     if [ -f "${pidFile}" ] && kill -0 "$(cat "${pidFile}")" 2>/dev/null; then echo "already running"; exit 0; fi
     nohup "${process.execPath}" scripts/perry.ts run >> "${supervisorLog}" 2>&1 < /dev/null &
     echo $! > "${pidFile}"
     echo "starting Perry" ;;
   stop)
+    touch "${stoppedFile}"
     if [ -f "${pidFile}" ]; then pid="$(cat "${pidFile}")"; kill -TERM "$pid" 2>/dev/null; for i in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done; rm -f "${pidFile}"; fi
     echo "stopped" ;;
   update) echo "Updating Perry"; echo "already the latest" ;;
@@ -97,7 +105,8 @@ let desktop: DesktopApp | null = null;
 const desktops = desktopApps(room, app, OUT);
 try {
   writeFileSync(ENV_FILE, `${MARK}\nDASHBOARD_KEY=${KEY}\nPERRY_PORT=${PORT}\n`, { mode: 0o600 });
-  const one = desktop = await desktops.launch();
+  // As installed: it starts Perry, and keeps him up.
+  const one = desktop = await desktops.launch([], {}, undefined, installedElectron());
   const titles = () => one.titles();
   const screen = () => one.main<{ view: string; error?: string } | null>(`return d.screen();`);
   /** Text of the page in the window. */
@@ -113,15 +122,17 @@ try {
     const found = all.find((b) => (b.innerText || b.getAttribute("aria-label") || "").trim() === ${JSON.stringify(label)} && !b.disabled);
     if (!found) return false; found.click(); return true; })()`);
 
-  await step("trayStartsPerry", async () => {
-    await until(async () => (await screen())?.view === "down", "the not-running screen", 60);
+  await step("openingTheAppOpensPerry", async () => {
+    await until(async () => (await screen())?.view === "starting", "the starting screen", 60);
     const before = await titles();
-    for (const item of ["Perry isn't running", "Start Perry", "Update Perry…", "Check Perry for problems", "Show logs"]) assert.ok(before.includes(item), `no "${item}" in ${before.join(", ")}`);
-    assert.ok(!before.includes("Restart Perry"), "Restart offered while Perry is stopped");
-    await one.click("Start Perry");
-    await until(() => one.signedIn(), "the dashboard signed in after Start Perry", 150);
+    for (const item of ["Starting Perry…", "Update Perry…", "Troubleshooting"]) assert.ok(before.includes(item), `no "${item}" in ${before.join(", ")}`);
+    assert.ok(!before.includes("Open in browser"), "Open in browser offered before Perry answers");
+    await until(() => one.signedIn(), "the dashboard, signed in", 150);
+    await until(async () => (await titles()).includes("Open in browser"), "the menu once he answers", 30);
     const after = await titles();
-    for (const item of ["Perry is running", "Restart Perry", "Stop Perry", "Open in browser"]) assert.ok(after.includes(item), `no "${item}" in ${after.join(", ")}`);
+    for (const item of [...before, ...after]) assert.ok(!/is running|isn't running|Start Perry|Stop Perry/.test(item), `"${item}" is about a second Perry`);
+    const tools = (await one.menu()).find((item) => item.label === "Troubleshooting")?.sub;
+    for (const item of ["Restart Perry", "Check for problems", "Show logs"]) assert.ok(tools?.includes(item), `no "${item}" in ${tools?.join(", ")}`);
     assert.deepEqual(asked(), ["start"]);
     assert.match(log(), /\[perry\] starting the runner and the dashboard/);
     return { before, after };
@@ -198,13 +209,25 @@ try {
     await until(() => asked().slice(-2).join("|") === "stop --keep-pet|start", "stop, then start", 60);
     await until(() => one.signedIn(), "the dashboard back after Restart Perry", 150);
     assert.notEqual(supervisorPid(), before);
-    assert.ok(await titles().then((items) => items.includes("Perry is running")));
   });
 
-  await step("trayStopsPerry", async () => {
-    await one.click("Stop Perry");
-    await until(async () => (await screen())?.view === "down" && (await titles()).includes("Start Perry"), "the not-running screen after Stop Perry", 60);
-    assert.equal(asked().at(-1), "stop --keep-pet");
+  await step("anEndedPerryComesBackOnHisPage", async () => {
+    const before = supervisorPid(), count = asked().length;
+    await goTo("/board");
+    await one.page(`window.sameDocument = true`);
+    process.kill(before, "SIGTERM");
+    await until(() => supervisorPid() !== before && reaches("127.0.0.1"), "Perry back by himself", 90);
+    assert.deepEqual(asked().slice(count), ["start"]);
+    assert.ok((await one.state())!.url.startsWith(`${BASE}/board`) && await one.page<boolean>(`window.sameDocument === true`), "the page on screen went");
+    await until(() => one.main<boolean>(`return d.status() === "connected" && d.kept() === "up";`), "connected again", 60);
+  });
+
+  await step("aPerryStoppedInATerminalIsLeftSo", async () => {
+    const count = asked().length;
+    assert.equal(spawnSync(join(app.home, "bin", "perry"), ["stop", "--keep-pet"]).status, 0);
+    await until(() => one.main<boolean>(`return d.kept() === "stopped";`), "the app leaving him so", 60);
+    await sleep(8_000);
+    assert.deepEqual(asked().slice(count), ["stop --keep-pet"]);
     assert.equal(await reaches("127.0.0.1"), false);
     assert.ok(desktop!.child.exitCode === null, "the desktop app quit with Perry");
   });
@@ -239,13 +262,13 @@ try {
   });
 
   await step("trayChecksPerry", async () => {
-    await one.click("Check Perry for problems");
+    await one.click("Check for problems");
     await until(async () => (await reportText("doctor")) !== null, "the check's window", 120);
     const shown = (await reportText("doctor"))!;
     assert.match(shown, /ok +bun /);
     assert.ok(!/perry (setup|start)|pnpm run/.test(shown), "the check tells a person to run a command");
     const title = await one.main<string>(`return d.reports().get("doctor").getTitle();`);
-    assert.match(title, /^Perry check: /);
+    assert.match(title, /^(No problems found|Something needs fixing)$/);
     return { title, lines: shown.split("\n").length };
   });
 
