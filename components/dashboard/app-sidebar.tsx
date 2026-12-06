@@ -574,7 +574,7 @@ function AccountMenu() {
           <Tooltip>
             <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="Account options" data-account-menu
               className="shrink-0 touch-manipulation rounded-full data-popup-open:bg-sidebar-accent max-md:size-9 pointer-coarse:min-w-0!" />} />}>
-              <Avatar size="sm" aria-hidden className="size-7 after:hidden"><AvatarFallback className="bg-muted text-xs font-medium text-foreground">{name.charAt(0).toUpperCase()}</AvatarFallback></Avatar>
+              <Avatar size="sm" aria-hidden className="size-7 after:hidden"><AvatarFallback className="bg-sidebar-primary text-xs font-medium text-sidebar-primary-foreground">{name.charAt(0).toUpperCase()}</AvatarFallback></Avatar>
             </TooltipTrigger>
             <TooltipContent side={folded ? "right" : "top"}>{name}</TooltipContent>
           </Tooltip>
