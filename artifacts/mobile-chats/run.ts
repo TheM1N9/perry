@@ -352,9 +352,12 @@ try {
   await until(async () => (await userMessages(chatId)).some((m: any) => m.text.includes("steer: also say hello")), "the steer to reach Perry", 20);
   const steerShown = await until(async () => /Added to the reply|Queued for|Queued ·|Sent to/.test(await text()), "the steer's delivery", 20).then(() => true, () => false);
   // The words above can be the first message's "Sent to": the steer's own row may land a moment later.
-  await until(async () => rows("codexSteers").some((s: any) => s.conversationId === chatId) || app.turnsOf(chatId).some((t: any) => String(t.prompt).includes("steer: also say hello")), "the steer joined or queued", 20).catch(() => {});
-  const steers = rows("codexSteers").filter((s: any) => s.conversationId === chatId);
-  const queuedTurns = app.turnsOf(chatId).filter((t: any) => String(t.prompt).includes("steer: also say hello"));
+  // It is a turn being prepared first, then a steer in its place: read in that order, it is in one of the two.
+  const turnsNow = () => app.turnsOf(chatId).filter((t: any) => String(t.prompt).includes("steer: also say hello"));
+  const steersNow = () => rows("codexSteers").filter((s: any) => s.conversationId === chatId);
+  await until(() => turnsNow().length > 0 || steersNow().length > 0, "the steer joined or queued", 20).catch(() => {});
+  const queuedTurns = turnsNow();
+  const steers = steersNow();
   check("sendingWhileReplyingSteers", steerShown && (steers.length > 0 || queuedTurns.length > 0), { steers: steers.length, turns: queuedTurns.map((t: any) => t.status) });
   notes.steer = steers.length ? "joined the running reply (codexSteers)" : "queued behind the reply";
   await shot("3-steer");
@@ -736,7 +739,8 @@ try {
   await until(async () => (await userMessages(olderChat)).length === 3, "both messages at Perry", 90).catch(() => undefined);
   // A second copy of the last one would land after it.
   await sleep(3000);
-  const order = (await userMessages(olderChat)).map((m: any) => m.text);
+  // As the app and the dashboard order them: what is saved, then what still waits for its turn.
+  const order = (await userMessages(olderChat)).sort((x: any, y: any) => Number(Boolean(x.pending)) - Number(Boolean(y.pending)) || x.createdAt - y.createdAt).map((m: any) => m.text);
   check("offlineMessagesWaitAndGoInOrder", waitingLine && marked >= 2 && keptWaiting && landedWhileAway === 1 && order.join("|") === "hello from an older Perry|written offline one|written offline two", { waitingLine, marked, keptWaiting, landedWhileAway, order });
   await until(async () => !(await app.getChat(olderChat)).isRunning, "their replies", 90);
   await shot("28-back-online");
