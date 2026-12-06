@@ -1,5 +1,6 @@
 // What the desktop app's own screen (screen.html) may ask of it. The dashboard, in the same window, gets nothing
-// to call: only marks on its <html> saying the window has no title bar of its own (window.js).
+// to call: only marks on its <html> saying it is in the app, and whether the window has no title bar of its own
+// (window.js), and back and forward from the keyboard and the mouse.
 const { contextBridge, ipcRenderer, webFrame } = require("electron");
 
 if (location.protocol === "file:") {
@@ -21,6 +22,13 @@ if (location.protocol === "file:") {
   });
 }
 
+const root = () => document.documentElement;
+/** `mark` runs as the parser makes <html>, before anything of the page draws. */
+const whenRoot = (mark) => {
+  if (root()) mark();
+  else new MutationObserver((_records, observer) => { if (root()) { observer.disconnect(); mark(); } }).observe(document, { childList: true });
+};
+
 /**
  * In the main window with no title bar (null anywhere else): `data-desktop` names the platform, so the page makes
  * room for the window's buttons and is dragged by its top bars; `data-desktop-fullscreen` while macOS hides them;
@@ -29,7 +37,6 @@ if (location.protocol === "file:") {
  */
 const frame = /^(https?|file):$/.test(location.protocol) ? ipcRenderer.sendSync("desktop:frame") : null;
 if (frame) {
-  const root = () => document.documentElement;
   let zoom = 0;
   let dark = null;
   const isDark = () => root().classList.contains("dark") || (!root().classList.contains("light") && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -56,7 +63,70 @@ if (frame) {
     frame.fullscreen = on === true;
     root()?.toggleAttribute("data-desktop-fullscreen", frame.fullscreen);
   });
-  // Marked as the parser makes <html>, before anything of the page draws.
-  if (root()) mark();
-  else new MutationObserver((_records, observer) => { if (root()) { observer.disconnect(); mark(); } }).observe(document, { childList: true });
+  whenRoot(mark);
+}
+
+/**
+ * Back and forward, as T3 Code's app has them, in every window of the app that shows Perry's pages (the main one and
+ * those it opens; not the app's own screen, the pet or the meeting pill, which have other preloads). The page's own
+ * history (the Navigation API) says where it can go: only its own pages, so never back to the app's screen or the
+ * blank page the app loads between two of Perry's. `data-desktop-app` on <html> shows the dashboard's buttons
+ * (HistoryButtons in components/dashboard/history-buttons.tsx), which go the same way. The keys: ⌘[ and ⌘], and
+ * ⌘← and ⌘→, on a Mac; Alt+← and Alt+→ on Windows and Linux; the arrows not while typing, where they move the caret.
+ * The mouse's side buttons are heard here, where Chromium would otherwise go back through the window's whole history
+ * (to the app's screen too). The window passes on `app-command` (Windows, Linux: those buttons again, or a keyboard's
+ * Back key) and a Mac's `swipe` (historyGestures in window.js); a press heard both ways goes one step.
+ * Everything here belongs to this page, and goes with it.
+ */
+if (/^https?:$/.test(location.protocol)) {
+  const mac = process.platform === "darwin";
+  const SAME_PRESS_MS = 600;
+  const go = (direction) => {
+    const history = window.navigation;
+    if (!history || !(direction === "back" ? history.canGoBack : history.canGoForward)) return false;
+    const { committed, finished } = direction === "back" ? history.back() : history.forward();
+    // Given up for a newer navigation: nothing to say.
+    committed.catch(() => {});
+    finished.catch(() => {});
+    return true;
+  };
+  const typing = (target) => Boolean(target?.isContentEditable || target?.closest?.("input, textarea, select, [role='textbox']"));
+  const keyDirection = (event) => {
+    if (event.defaultPrevented || event.repeat || event.isComposing || event.shiftKey || event.ctrlKey) return null;
+    const arrow = event.key === "ArrowLeft" ? "back" : event.key === "ArrowRight" ? "forward" : null;
+    if (mac) {
+      if (!event.metaKey || event.altKey) return null;
+      if (event.key === "[") return "back";
+      if (event.key === "]") return "forward";
+    } else if (!event.altKey || event.metaKey) return null;
+    return arrow && !typing(event.target) ? arrow : null;
+  };
+  addEventListener("keydown", (event) => {
+    const direction = keyDirection(event);
+    if (direction && go(direction)) event.preventDefault();
+  });
+  /**
+   * The last step from the mouse, heard by the page (`button`) or from the window (`window`): a side button can come
+   * both ways, in either order, and is one step.
+   */
+  let last = { from: null, direction: null, at: -Infinity };
+  const fromMouse = (from, direction) => {
+    const now = performance.now();
+    if (from !== last.from && direction === last.direction && now - last.at < SAME_PRESS_MS) {
+      last = { from: null, direction: null, at: -Infinity };
+      return;
+    }
+    last = { from, direction, at: now };
+    go(direction);
+  };
+  // Buttons 3 and 4 are the mouse's back and forward.
+  addEventListener("mouseup", (event) => {
+    if (event.button !== 3 && event.button !== 4) return;
+    event.preventDefault();
+    fromMouse("button", event.button === 3 ? "back" : "forward");
+  });
+  ipcRenderer.on("desktop:history", (_event, direction) => {
+    if (direction === "back" || direction === "forward") fromMouse("window", direction);
+  });
+  whenRoot(() => { root().dataset.desktopApp = ""; });
 }

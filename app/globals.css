@@ -289,6 +289,21 @@ html[data-desktop="mac"][data-desktop-fullscreen] :is([data-collapsible="icon"],
     }
   }
 }
+/* Back and forward beside the name (HistoryButtons in components/dashboard/history-buttons.tsx), in any window of the
+   app (its preload marks <html data-desktop-app>): with the sidebar open, not folded to icons or as a sheet. */
+[data-history-buttons] {
+  display: none;
+}
+@media (width >= 48rem) {
+  html[data-desktop-app] [data-slot="sidebar"][data-state="expanded"]:not([data-peek]) [data-history-buttons] {
+    display: flex;
+  }
+  /* The name keeps its own width, so they sit right after it. */
+  html[data-desktop-app] [data-slot="sidebar"][data-state="expanded"]:not([data-peek]) [data-desktop-bar="sidebar"] [data-sidebar="menu-button"] {
+    flex: 0 1 auto;
+    width: auto;
+  }
+}
 /* Toasts come in below the caption buttons. */
 html:is([data-desktop="windows"], [data-desktop="linux"]) [data-sonner-toaster] {
   --offset-top: calc(var(--desktop-bar) + 0.5rem) !important;
