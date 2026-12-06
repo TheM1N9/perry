@@ -165,7 +165,8 @@ try {
   check("offlineComputer_chatMovesAndStartsASession", chat(dailyChat)?.codexRunnerId === realRunner()._id && chat(dailyChat)?.resume?.cursor !== before,
     { pinnedToOnline: chat(dailyChat)?.codexRunnerId === realRunner()._id, sessionBefore: before, sessionAfter: chat(dailyChat)?.resume?.cursor ?? null });
   const toldAbout = (session?: string) => claudeLog().filter((entry) => entry.message?.session === session).map((entry) => entry.message.about);
-  check("offlineComputer_newSessionIsToldAboutTheOwner", toldAbout(chat(dailyChat)?.resume?.cursor)[0] === true && toldAbout(before).at(-1) === false,
+  // The old session had been told by its last turn, so a turn prepared for it would have left About me out.
+  check("offlineComputer_newSessionIsToldAboutTheOwner", chat(dailyChat)?.resume?.cursor !== before && toldAbout(chat(dailyChat)?.resume?.cursor)[0] === true && toldAbout(before).at(-1) === true,
     { newSession: toldAbout(chat(dailyChat)?.resume?.cursor), oldSession: toldAbout(before) });
   // Two jobs the owner made, one on a schedule and one that watches a folder; each has run once, so has a session.
   const drop = join(p.home, "drop");
