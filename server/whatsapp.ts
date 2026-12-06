@@ -57,6 +57,8 @@ const LINK_WINDOW_MS = Number(process.env.PERRY_WHATSAPP_LINK_MINUTES ?? 10) * 6
 const RESTART_REQUIRED = 515;
 /** A pause between messages, so a long reply does not arrive as a burst. */
 const PACE_MS = 900;
+/** How long WhatsApp has to answer about someone's photo. */
+const PHOTO_WAIT_MS = 15_000;
 /**
  * In the owner's own "Message yourself" chat Perry writes as them, so its
  * messages start with this: they can tell which are Perry's, and so can this,
@@ -80,7 +82,7 @@ export type Socket = {
   /** Every group this account is in. */
   groupFetchAllParticipating?(): Promise<Record<string, { id: string; subject?: string }>>;
   phoneForLid?(jid: string): Promise<string | null>;
-  /** Someone's profile photo, or a group's: an address to fetch it from, or undefined when WhatsApp did not answer in time. Refused, it throws with the code as `data`: 401 hidden from this account, 404 none. */
+  /** Someone's profile photo, or a group's: an address to fetch it from, or undefined when there is none or WhatsApp did not answer in time. Refused, it throws with the code as `data`: 401 hidden from this account, 404 none. */
   profilePictureUrl?(jid: string, type?: "image" | "preview", timeoutMs?: number): Promise<string | undefined>;
   logout(): Promise<void>;
   end(error?: Error): void;
@@ -294,9 +296,12 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
         let outcome: "photo" | "none" | "failed" = "failed";
         let storageId: string | undefined;
         try {
-          const url = await current.profilePictureUrl!(contact.externalId, "image", 15_000);
+          const asked = performance.now();
+          const url = await current.profilePictureUrl!(contact.externalId, "image", PHOTO_WAIT_MS);
           const protocol = url ? new URL(url).protocol : "";
-          // No address is Baileys' timeout, not an answer: the photo kept stays, and it is asked for again later.
+          // No address: an answer that there is no photo, or, once the wait is used up, Baileys' timeout. That is no
+          // answer, so the photo kept stays, and it is asked for again later.
+          if (!url && performance.now() - asked < PHOTO_WAIT_MS - 1000) outcome = "none";
           if (url && protocol !== "https:" && protocol !== "data:") throw new Error(`Unexpected photo address (${protocol}).`);
           if (url) {
             const response = await fetch(url, { signal: AbortSignal.any([stop.signal, AbortSignal.timeout(20_000)]) });

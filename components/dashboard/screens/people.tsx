@@ -244,7 +244,7 @@ function AvatarEditor({ person }: { person: PersonView }) {
       <input ref={input} type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" hidden aria-hidden tabIndex={-1}
         onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void upload(file); }} />
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="outline" size="icon-sm" aria-label="Change picture" disabled={busy} className="absolute -right-1 -bottom-1 rounded-full bg-background shadow-sm" />}>
+        <DropdownMenuTrigger render={<Button variant="outline" size="icon-sm" aria-label="Change picture" disabled={busy} className="absolute -right-1 -bottom-1 rounded-full bg-background shadow-sm hover:bg-muted dark:bg-background dark:hover:bg-muted" />}>
           <PencilIcon />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-auto min-w-44">

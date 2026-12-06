@@ -17,7 +17,7 @@ export function PersonAvatar({ avatar, name, className }: { avatar: AvatarView; 
     <Avatar className={cn("size-10 overflow-hidden after:border-foreground/10", className)} {...label}>
       {/* Not AvatarFallback, which goes as the photo arrives and leaves it fading in over nothing. */}
       <span className="absolute inset-0"><GeneratedArt seed={avatar.seed} /></span>
-      {avatar.src && <AvatarImage src={avatar.src} alt="" decoding="async" className="relative animate-in fade-in duration-200 motion-reduce:animate-none" />}
+      {avatar.src && <AvatarImage src={avatar.src} alt="" decoding="async" className="relative bg-background animate-in fade-in duration-200 motion-reduce:animate-none" />}
     </Avatar>
   );
 }
