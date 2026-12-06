@@ -69,6 +69,18 @@ function Gone({ children }: { children: ReactNode }) {
   );
 }
 
+/** Before its read has come: the top line with Close at once, and a word when Perry can't be reached meanwhile. */
+function Waiting({ kicker, title }: { kicker: string; title: string }) {
+  const { connection } = usePerry();
+  const away = connection.status !== "online" && connection.status !== "connecting";
+  return (
+    <>
+      <Header kicker={kicker} title={title} />
+      {away ? <Text className="text-base text-foreground-muted">Perry can't be reached right now. This shows once it's back.</Text> : null}
+    </>
+  );
+}
+
 /** A task's question as last seen waiting: kept while the answer goes, so the task moving on doesn't flash "already answered". */
 type Shown = Pick<BoardThread, "id" | "title" | "question" | "updatedAt">;
 
@@ -85,8 +97,8 @@ function TaskQuestion({ taskId }: { taskId: string }) {
     setShown({ id: waiting.id, title: waiting.title, question: waiting.question, updatedAt: waiting.updatedAt });
   }
   const current = answering ? shown : waiting && shown;
-  // Not come yet (the Board asks it ahead, so it seldom isn't): the sheet waits empty rather than with a spinner.
-  if (view === undefined && !current) return null;
+  // Not come yet (the Board asks it ahead, so it seldom isn't): the sheet's top line, no spinner.
+  if (view === undefined && !current) return <Waiting kicker="Question" title="A question from Perry" />;
   if (!current) return <Gone>That question has already been answered or is no longer waiting.</Gone>;
   const item: TaskQuestionItem = { kind: "question", id: taskId as Id<"tasks">, title: current.title, text: current.question!, at: current.updatedAt };
   return <TaskForm key={`${current.updatedAt}`} item={item} onAnswering={setAnswering} />;
@@ -167,7 +179,7 @@ function Approval({ approvalId }: { approvalId: string }) {
   // Kept while an answer goes: Perry's list drops it before the sheet has closed.
   const [held, setHeld] = useState<PendingApproval | null>(null);
   if (held) return <ApprovalForm approval={held} onAnswering={(on) => setHeld(on ? held : null)} />;
-  if (approval === undefined || (approval === null && recent === undefined)) return null;
+  if (approval === undefined || (approval === null && recent === undefined)) return <Waiting kicker="Approval" title="Perry asks before going on" />;
   if (!approval) return <Gone>{describeSettled(recent?.find((row) => row.id === approvalId))}</Gone>;
   return <ApprovalForm approval={approval} onAnswering={(on) => setHeld(on ? approval : null)} />;
 }

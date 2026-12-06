@@ -677,9 +677,11 @@ export class BackendClient {
       this.backgroundRunning = true;
       void (async () => {
         try {
-          for (const sub of this.backgroundDue) {
+          // Those due when the round began: what changes meanwhile waits for the next round, after the pause.
+          for (const sub of [...this.backgroundDue]) {
             if (this.closed) break;
-            this.backgroundDue.delete(sub);
+            // Gone already: a screen asked for it at once (subscribe), or it closed.
+            if (!this.backgroundDue.delete(sub)) continue;
             if (!this.inBackground(sub) || this.subscriptions.get(keyOf(sub.name, sub.args)) !== sub) continue;
             await this.fetch(sub).catch(() => { /* each query keeps its own failure */ });
           }

@@ -89,8 +89,11 @@ const tsNet = (url: string) => /^https:\/\/[^/]+\.ts\.net(:|$)/i.test(url);
 
 const OUTDATED_PERRY = "Update Perry on your computer: this version does not work with the app. To update, open Perry's dashboard there, find Updates in its Settings, and install the update.";
 
-/** `clock: false`: a Perry that may not be the paired one, whose clock is not taken as Perry's (clock.ts). */
-export async function probeServer(url: string, options: { signal?: AbortSignal; timeoutMs?: number; clock?: boolean } = {}): Promise<Probe> {
+/**
+ * `clock: false`: a Perry that may not be the paired one, whose clock is not taken as Perry's (clock.ts). A function:
+ * handed the noting of its clock, for the caller to do only if it takes this address.
+ */
+export async function probeServer(url: string, options: { signal?: AbortSignal; timeoutMs?: number; clock?: boolean | ((note: () => void) => void) } = {}): Promise<Probe> {
   const { signal } = options;
   const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
   const controller = new AbortController();
@@ -115,7 +118,9 @@ export async function probeServer(url: string, options: { signal?: AbortSignal; 
     if (!response.ok || typeof version?.apiVersion !== "number" || typeof version.serverId !== "string") {
       return { kind: "blocked", reason: `${host(url)} answered, but not as Perry. A sign-in page on this network may be in the way.` };
     }
-    if (options.clock !== false) noteServerTime(version.now, sentAt, Date.now());
+    const receivedAt = Date.now();
+    if (typeof options.clock === "function") options.clock(() => noteServerTime(version.now, sentAt, receivedAt));
+    else if (options.clock !== false) noteServerTime(version.now, sentAt, receivedAt);
     if (version.apiVersion < MIN_API_VERSION) return { kind: "outdated", reason: OUTDATED_PERRY, update: "perry" };
     if (version.apiVersion > MAX_API_VERSION) return { kind: "outdated", reason: "Update the app: Perry on your computer is newer than it understands.", update: "app" };
     return { kind: "ok", version: { apiVersion: version.apiVersion, serverId: version.serverId, perryVersion: String(version.perryVersion ?? ""), commit: String(version.commit ?? ""), name: String(version.name ?? "") } };
@@ -161,12 +166,20 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
   signal?.addEventListener("abort", stop);
   if (signal?.aborted) stop();
   const probes: (Probe | undefined)[] = urls.map(() => undefined);
-  /** The address to take: the first in order that answered as the server or as outdated, once every better one has answered or the grace has passed. */
+  /** Each answer's clock, noted only for the address taken: another Perry answering meanwhile must not set it. */
+  const clocks: (() => void)[] = [];
+  /**
+   * The address to take: the first in order that answered as the server or as outdated, once every better one has
+   * answered. Once the grace has passed, a better one still asking is passed over for the server, never for outdated
+   * (any web server answers 404).
+   */
   const decided = (graceOver: boolean) => {
+    let asking = false;
     for (let index = 0; index < urls.length; index++) {
       const probe = probes[index];
-      if (probe === undefined) { if (!graceOver) return null; continue; }
-      if (probe.kind === "outdated" || (probe.kind === "ok" && (!serverId || probe.version.serverId === serverId))) return index;
+      if (probe === undefined) { if (!graceOver) return null; asking = true; continue; }
+      if (probe.kind === "ok" && (!serverId || probe.version.serverId === serverId)) return index;
+      if (probe.kind === "outdated" && !asking) return index;
     }
     return null;
   };
@@ -186,7 +199,7 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
       };
       if (!urls.length || signal?.aborted) return finish(null);
       urls.forEach((url, index) => {
-        void probeServer(url, { signal: controller.signal, timeoutMs: tsNet(url) && !warm?.has(url) ? FIRST_HTTPS_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS })
+        void probeServer(url, { signal: controller.signal, timeoutMs: tsNet(url) && !warm?.has(url) ? FIRST_HTTPS_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS, clock: (note) => { clocks[index] = note; } })
           .then((probe) => { probes[index] = probe; look(); });
       });
       controller.signal.addEventListener("abort", () => finish(null), { once: true });
@@ -199,6 +212,7 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
   if (taken !== null) {
     const url = urls[taken]!;
     const probe = probes[taken]!;
+    clocks[taken]?.();
     if (probe.kind === "ok") {
       warm?.add(url);
       return { kind: "ok", url, version: probe.version };

@@ -53,8 +53,8 @@ export default function WorkItem() {
   const client = useConvex();
   const view = useOptionalQuery(api.board.thread, { key, id });
   const colors = useColors();
-  // Until its own page comes (one the Board asked ahead comes at once), the Board's row for it: its name, how it
-  // stands and what was asked, in the places the page puts them.
+  // Until its own page comes (one the Board asked ahead comes at once), the Board's row for it: its name and how it
+  // stands, in the places the page puts them.
   const listed = view.value === undefined ? (client.snapshot(BOARD, { key }).value as BoardView | undefined)?.threads.find((each) => each.id === id) : undefined;
   const thread = view.value?.thread ?? listed;
   return (
