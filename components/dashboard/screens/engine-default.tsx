@@ -52,7 +52,9 @@ function leftOf(usage: EngineUsage, now: number): string | undefined {
 
 /** Of the computers an engine can't answer on, the one closest to it: what is in the way there, and its row further down. */
 function nearest(on: Array<{ computer: Computer; engine: EngineView }>): Pick<DefaultOption, "fix"> & { trouble: string } | undefined {
-  const first = [...on].sort((a, b) => distance(a.engine, a.computer.online) - distance(b.engine, b.computer.online))[0];
+  // An update comes before an install, and an install before a computer it can't be installed on from here.
+  const far = ({ computer, engine }: (typeof on)[number]) => distance(engine, computer.online) + (engine.installed ? 0 : engine.installable ? 0.25 : 0.5);
+  const first = [...on].sort((a, b) => far(a) - far(b))[0];
   if (!first) return undefined;
   const { computer, engine } = first;
   const [trouble, way] = !computer.online ? [`${computer.name} offline`]
@@ -77,8 +79,11 @@ function defaultOptions(computers: Computer[], plans: EngineOverview[], current:
       const read = plans.find((item) => item.kind === kind);
       const ours = (part: "limits" | "hit") => connected.some(({ computer, engine }) => computer.id === read?.from[part]?.id && accounts.has(accountOf(computer, engine)));
       const usage: EngineUsage = { limits: ours("limits") ? read?.usage?.limits : undefined, hit: ours("hit") ? read?.usage?.hit : undefined };
-      const { label: account, plan, type } = usable[0].engine.auth;
-      const named = accounts.size > 1 ? `${accounts.size} accounts` : account || type ? `${account ?? "Signed in"}${plan ? ` ${plan[0].toUpperCase()}${plan.slice(1)}` : ""}` : "Free models";
+      // With no email to tell them apart, two computers on the same plan are one name, not two accounts.
+      const signedIn = usable.filter(({ engine: { auth } }) => auth.label || auth.type);
+      const held = new Set(signedIn.map(({ engine: { auth } }) => `${auth.label ?? "Signed in"}${auth.plan ? ` ${auth.plan[0].toUpperCase()}${auth.plan.slice(1)}` : ""}`));
+      const emails = new Set(signedIn.flatMap(({ engine }) => engine.auth.email ?? []));
+      const named = held.size > 1 || emails.size > 1 ? `${Math.max(held.size, emails.size)} accounts` : [...held][0] ?? "Free models";
       return [{
         kind, label,
         detail: usable.length < computers.length ? `${named} · ${names}` : named,
