@@ -91,6 +91,12 @@ const sent: Sent[] = [];
 /** The next call to this function gets its headers (200), then the connection closes: no body. */
 let cutAfterHeaders: string | null = null;
 let rejectRename = false;
+/** While set, the phone's read of the to-do list fails. */
+let failTodos = false;
+/** The Board item whose page the phone is given as it was before its task asked anything, and how long its reads wait. */
+let olderThread = "";
+let holdThreadMs = 0;
+let olderGiven = 0;
 const cuts: string[] = [];
 const streams = new Set<ServerResponse>();
 const localPeers = new Set(["127.0.0.1", "::1", ...own]);
@@ -114,10 +120,32 @@ const handler = (via: Sent["via"]) => (req: IncomingMessage, res: ServerResponse
       res.end(JSON.stringify({ error: "Could not save the rename" }));
       return;
     }
+    if (via === "phone" && path === "todos:board" && failTodos) {
+      row.status = 503;
+      res.writeHead(503, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "Could not read the to-dos" }));
+      return;
+    }
     const cut = cutAfterHeaders !== null && path === cutAfterHeaders;
     if (cut) { cutAfterHeaders = null; cuts.push(path); }
+    const thread = via === "phone" && path === "board:thread" ? String((JSON.parse(raw.toString()) as { args?: { id?: string } }).args?.id) : "";
+    const older = thread !== "" && thread === olderThread;
     const onward = forward({ host: "127.0.0.1", port: PORT, path: req.url, method: req.method, headers: { ...req.headers, "accept-encoding": "identity" } }, (answer) => {
       row.status = answer.statusCode;
+      if (older) {
+        const parts: Buffer[] = [];
+        answer.on("data", (part: Buffer) => parts.push(part));
+        answer.on("end", () => {
+          const body = JSON.parse(Buffer.concat(parts).toString()) as { value?: { thread?: { status: string; question?: string } | null }; etag?: string };
+          if (body.value?.thread) { body.value.thread.status = "working"; delete body.value.thread.question; }
+          // Without its id, Perry sends the next answer whole.
+          delete body.etag;
+          res.writeHead(answer.statusCode ?? 502, { "content-type": "application/json" });
+          res.end(JSON.stringify(body));
+          olderGiven++;
+        });
+        return;
+      }
       if (cut) {
         // Perry answered; the connection drops after the headers, before any of the body.
         answer.resume();
@@ -134,7 +162,8 @@ const handler = (via: Sent["via"]) => (req: IncomingMessage, res: ServerResponse
     });
     onward.on("error", () => { try { res.writeHead(502); res.end(); } catch { res.destroy(); } });
     res.on("close", () => { streams.delete(res); if (!cut) onward.destroy(); });
-    onward.end(raw.length ? raw : undefined);
+    const go = () => { onward.end(raw.length ? raw : undefined); };
+    if (thread && holdThreadMs) setTimeout(go, holdThreadMs); else go();
   });
 };
 const listeners: Server[] = [];
@@ -586,6 +615,34 @@ try {
     await until(async () => !(await inLane("working", chatTitle)), "the chat out of Working", 30);
   });
 
+  await step("boardQuestionNotCalledAnsweredFromMemory", async () => {
+    assert.ok(boardTask, "no blocked task");
+    const SAID = `function () { return document.body.innerText.includes("has already been answered"); }`;
+    try {
+      olderThread = `task:${boardTask}`;
+      await p.send("Page.navigate", { url: `${ORIGIN}/board` });
+      await until(() => inLane("needs", BOARD_QUESTION), "the question in Needs you", 40);
+      await until(() => olderGiven > 0, "the item's page asked ahead", 30);
+      await sleep(2000); // the Board's other reads ahead
+      olderThread = "";
+      holdThreadMs = 3000;
+      await p.tap('[data-testid="board-task-question"]');
+      await until(async () => decodeURIComponent(await p.js(`location.pathname`) as string).startsWith("/ask/question:"), "the question's sheet", 20);
+      let looks = 0;
+      for (const end = Date.now() + 2000; Date.now() < end; looks++) {
+        assert.equal(await inPage<boolean>(SAID), false, "a waiting question called answered");
+        await sleep(50);
+      }
+      await until(() => p.visible('[data-testid="ask-question"]'), "the question in its sheet", 30);
+      return { olderGiven, looks };
+    } finally {
+      olderThread = "";
+      holdThreadMs = 0;
+      await p.send("Page.navigate", { url: `${ORIGIN}/board` });
+      await until(() => inLane("needs", BOARD_QUESTION), "back on the Board", 40);
+    }
+  });
+
   await step("boardAnswersATaskFromItsSheet", async () => {
     assert.ok(boardTask, "no blocked task");
     await p.tap('[data-testid="board-task-question"]');
@@ -880,6 +937,45 @@ try {
     await until(async () => !(await p.visible('[data-testid="todo-undo"]')), "the notice gone", 10);
     await p.shot("30-todos-undo-after-relaunch");
     await call("todos:remove", { key: KEY, id: (await todoNamed(title))?.id ?? id }).catch(() => {});
+  });
+
+  // Perry's list can't be read: the sheet says so, over the copy kept on the phone, read only, or alone without one.
+  await step("todoSheetSaysItsReadFailed", async () => {
+    const title = "Water the plants";
+    const id = await call("todos:add", { key: KEY, title }) as string;
+    const field = () => inPage<{ title: string; readOnly: boolean } | null>(`function () {
+      const e = document.querySelector('[data-testid="todo-title"]');
+      return e ? { title: e.value, readOnly: e.readOnly || e.disabled } : null;
+    }`);
+    const failed = () => inPage<boolean>(`function () {
+      return [...document.querySelectorAll('[data-testid="todo-sheet"] [role="alert"]')].some((e) => e.innerText.includes("Perry can't show this to-do right now."));
+    }`);
+    const loading = () => inPage<number>(`function () { return document.querySelectorAll('[data-testid="todo-sheet"] [role="progressbar"]').length; }`);
+    try {
+      await tab("To-dos", "/todos");
+      await onScreen(title);
+      await until(() => inPage<boolean>(`function (title) { return Object.keys(localStorage).some((k) => (localStorage.getItem(k) ?? "").includes(title)); }`, title), "the list kept on the phone", 20);
+      failTodos = true;
+      await p.send("Page.navigate", { url: `${ORIGIN}/todo/${id}` });
+      await until(async () => await failed() && (await field())?.title === title, "the message over the kept to-do", 40);
+      assert.equal((await field())!.readOnly, true, "the kept to-do can be edited");
+      assert.equal(await loading(), 0, "a spinner in the sheet");
+      await p.shot("30b-todo-sheet-read-failed");
+      failTodos = false;
+      // A change on Perry's list asks it again.
+      await call("todos:edit", { key: KEY, id, title: `${title} today` });
+      await until(async () => { const now = await field(); return now?.title === `${title} today` && !now.readOnly && !(await failed()); }, "Perry's to-do, to edit", 40);
+      failTodos = true;
+      await inPage(`function () { localStorage.removeItem("perry.todos"); }`);
+      await p.send("Page.navigate", { url: `${ORIGIN}/todo/${id}?again=1` });
+      await until(async () => await failed() && (await field()) === null, "the message alone", 40);
+      assert.equal(await loading(), 0, "a spinner in the sheet");
+    } finally {
+      failTodos = false;
+      await call("todos:remove", { key: KEY, id }).catch(() => {});
+      await p.send("Page.navigate", { url: `${ORIGIN}/todos` });
+      await until(() => p.visible('[data-testid="todo-add"]'), "back on the To-dos tab", 30);
+    }
   });
 
   // --- The Library tab: a file Perry made, its page, Share and Delete; a meeting's notes, Ask, and its notification ---

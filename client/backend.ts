@@ -57,6 +57,8 @@ type Subscription = {
   reads: string[] | null;
   loaded: boolean;
   listeners: Set<Listener>;
+  /** The listeners among them that only keep it ready (subscribe's `background`): it is asked again after the others. */
+  background?: Set<Listener>;
   inFlight: Promise<void> | null;
   controller?: AbortController;
   retry?: ReturnType<typeof setTimeout>;
@@ -67,6 +69,12 @@ type Subscription = {
   idleAt?: number;
   expiry?: ReturnType<typeof setTimeout>;
   revision: number;
+  /** The client's `unshownGeneration` when the answer held was asked for: from before it moved, it is not kept unshown. */
+  generation?: number;
+  /** The last ask did not reach the server: a screen that takes it up from the background asks again. */
+  missed?: boolean;
+  /** Answered since a listener took it up, not kept from when the last one left (isCurrent). */
+  current?: boolean;
   retainedBytes?: number;
   /** A value shown before the server confirms it (withOptimisticUpdate). */
   override?: { value: unknown };
@@ -111,6 +119,10 @@ function anySignal(sources: AbortSignal[]) {
  */
 const IDLE_QUERY_TTL = 60_000;
 
+/** A change asks again the queries kept only in the background this long after it, or after their last round. */
+const BACKGROUND_PAUSE_MS = 2_000;
+
+
 export const functionName = (ref: AnyFunction | string) => typeof ref === "string" ? ref : getFunctionName(ref);
 const keyOf = (name: string, args: unknown) => `${name}\u0000${JSON.stringify(args ?? {})}`;
 
@@ -141,15 +153,38 @@ export class BackendClient {
   private readonly base: string;
   private readonly adminKey?: string;
   private readonly fetcher: BackendFetch;
+  /** How long a query nobody shows keeps its last answer, and how many such queries are kept at most (oldest go first). */
+  private readonly idleTtl: number;
+  private readonly idleLimit: number;
   /** What the change stream is opened with; the dashboard needs none, its cookie goes along. */
   private streamKey?: string;
   private hoverTimer?: ReturnType<typeof setTimeout>;
   private prefetching = false;
   private activeQueries = 0;
   private queryWaiters = new Set<() => void>();
+  /** Background queries a change left to ask again, and the round that asks them (askInBackground). */
+  private backgroundDue = new Set<Subscription>();
+  private backgroundTimer?: ReturnType<typeof setTimeout>;
+  private backgroundRunning = false;
   private refreshPending?: { due: Map<Subscription, number>; promise: Promise<unknown>; resolve: (value: unknown) => void; timer?: ReturnType<typeof setTimeout> };
   /** Lets pagination discard its load-more fallback on redaction/session changes. */
   chatCacheGeneration = 0;
+  /**
+   * Moves on whenever what no screen shows is let go of for what the vault may now hide (a vault change, a lock, the
+   * change stream back after missing changes): anything kept beside the client from its answers goes with it.
+   */
+  unshownGeneration = 0;
+  /**
+   * How often that was for a vault change or the change stream back, when reads made ready ahead are worth asking
+   * again (useDropped). Not for a refused call or a lock: asked again, a refused read would go round and round.
+   */
+  private dropped = 0;
+  private droppedListeners = new Set<Listener>();
+  droppedSnapshot = () => this.dropped;
+  subscribeDropped = (listener: Listener) => {
+    this.droppedListeners.add(listener);
+    return () => { this.droppedListeners.delete(listener); };
+  };
   /** Called when the change stream connects or drops, for anything that shows it. */
   onConnection?: (connected: boolean) => void;
   private connection: "connecting" | "connected" | "disconnected" = "connecting";
@@ -173,8 +208,15 @@ export class BackendClient {
   /** Browser analytics receives only the operation name, outcome and duration. */
   onOperation?: (name: string, kind: "mutation" | "action", success: boolean, durationMs: number) => void;
 
-  constructor(base = "", options: { adminKey?: string; key?: string; fetch?: BackendFetch } = {}) {
+  /**
+   * `idle`: how long a query nobody shows keeps its last answer (IDLE_QUERY_TTL by default) and how many are kept at
+   * most, for a client whose screens come and go more than a page's do (the phone app). Chat payloads keep their own
+   * rules (recent-chat.ts).
+   */
+  constructor(base = "", options: { adminKey?: string; key?: string; fetch?: BackendFetch; idle?: { ttlMs: number; limit: number } } = {}) {
     this.base = base.replace(/\/+$/, "");
+    this.idleTtl = options.idle?.ttlMs ?? IDLE_QUERY_TTL;
+    this.idleLimit = options.idle?.limit ?? Infinity;
     this.adminKey = options.adminKey;
     this.streamKey = options.key ?? options.adminKey;
     // The global one is looked up on each request, as before.
@@ -354,7 +396,12 @@ export class BackendClient {
     return at === undefined ? undefined : at - this.serverOffset;
   }
 
-  subscribe(name: string, args: unknown, listener: Listener): () => void {
+  /**
+   * `background`: this listener only keeps the answer ready for a screen that may open (the phone's chats made ready
+   * ahead). While nothing else listens, a change Perry reports asks it again only after a pause, one such query at a
+   * time, so what is on screen is asked first; a screen that takes it up asks it again at once if it went stale.
+   */
+  subscribe(name: string, args: unknown, listener: Listener, options: { background?: boolean } = {}): () => void {
     if (this.closed) return () => {};
     this.pruneRecentChats();
     const stableArgs: unknown = JSON.parse(JSON.stringify(args ?? {}));
@@ -365,19 +412,52 @@ export class BackendClient {
       this.subscriptions.set(key, sub);
     }
     const wasIdle = sub.listeners.size === 0;
+    const wasBackground = !wasIdle && this.inBackground(sub);
     clearTimeout(sub.expiry);
     sub.idleAt = undefined;
     sub.listeners.add(listener);
+    if (options.background) (sub.background ??= new Set()).add(listener);
+    // A screen takes up a query kept only in the background, which a change has left to ask again later: now.
+    const due = !options.background && wasBackground && (this.backgroundDue.delete(sub) || (sub.missed && !sub.inFlight));
     // A prefetch's listener can span lock/re-unlock. Its invalidated request
     // cannot satisfy a new subscriber, even though the subscription is active.
-    if (wasIdle || (!sub.loaded && sub.revision > 0)) void this.fetch(sub);
+    if (wasIdle || due || (!sub.loaded && sub.revision > 0)) void this.fetch(sub);
     this.connect();
     return () => {
       sub!.listeners.delete(listener);
+      sub!.background?.delete(listener);
       if (sub!.listeners.size === 0) {
         this.keepIdle(key, sub!);
+      } else if (!this.closed && this.inBackground(sub!) && this.outlived(sub!)) {
+        // The screen closed before its new answer came, and only the background keeps it now.
+        this.empty(sub!);
+        void this.fetch(sub!);
       }
     };
+  }
+
+  /** An answer from before a vault change (or a gap in the change stream): it may hold words the vault now hides. */
+  private outlived(sub: Subscription) {
+    return sub.loaded && !sub.error && sub.generation !== this.unshownGeneration;
+  }
+
+  /** Nothing of its answer is left, and one on its way from before is not taken. */
+  private empty(sub: Subscription) {
+    this.backgroundDue.delete(sub);
+    sub.revision++;
+    sub.value = undefined;
+    sub.etag = undefined;
+    sub.text = undefined;
+    sub.retainedBytes = 0;
+    sub.override = undefined;
+    sub.loaded = false;
+    this.notify(sub);
+  }
+
+  /** Whether what `snapshot` gives was read since a screen took it up, rather than kept from before it opened. */
+  isCurrent(name: string, args: unknown): boolean {
+    const sub = this.subscriptions.get(keyOf(name, args));
+    return Boolean(sub?.loaded && sub.current && !sub.missed && !this.backgroundDue.has(sub));
   }
 
   private keepIdle(key: string, sub: Subscription) {
@@ -388,7 +468,9 @@ export class BackendClient {
     sub.retryAt = undefined;
     sub.serverFailures = undefined;
     this.refreshPending?.due.delete(sub);
+    this.backgroundDue.delete(sub);
     sub.again = false;
+    sub.current = false;
     sub.controller?.abort();
     sub.idleAt = Date.now();
     // Map insertion order is the LRU order, including visits in the same millisecond.
@@ -396,7 +478,7 @@ export class BackendClient {
     this.subscriptions.set(key, sub);
     const retained = !sub.error && sub.retainedBytes;
     // A failed snapshot would throw before a retry can mount and subscribe.
-    const ttl = sub.error ? 0 : isChatHistory(sub.name) ? (retained ? RECENT_CHAT_TTL : 0) : isChatPayload(sub.name) ? 0 : IDLE_QUERY_TTL;
+    const ttl = sub.error || this.outlived(sub) ? 0 : isChatHistory(sub.name) ? (retained ? RECENT_CHAT_TTL : 0) : isChatPayload(sub.name) ? 0 : this.idleTtl;
     if (!ttl) {
       if (this.subscriptions.get(key) === sub) this.subscriptions.delete(key);
       return;
@@ -405,6 +487,16 @@ export class BackendClient {
       if (sub.listeners.size === 0 && this.subscriptions.get(key) === sub) this.subscriptions.delete(key);
     }, ttl);
     this.pruneRecentChats();
+    if (Number.isFinite(this.idleLimit)) this.pruneIdle();
+  }
+
+  /** Past `idle.limit` idle queries (chat history has its own bound), the least recently shown go. */
+  private pruneIdle() {
+    const idle = [...this.subscriptions.entries()].filter(([, sub]) => sub.idleAt !== undefined && !sub.listeners.size && !isChatHistory(sub.name) && !sub.inFlight);
+    for (const [key, sub] of idle.slice(0, Math.max(0, idle.length - this.idleLimit))) {
+      clearTimeout(sub.expiry);
+      this.subscriptions.delete(key);
+    }
   }
 
   private pruneRecentChats() {
@@ -419,6 +511,16 @@ export class BackendClient {
         clearTimeout(sub.expiry);
         this.subscriptions.delete(key);
       } else bytes += size;
+    }
+  }
+
+  /** Every answer no screen shows: any may hold words the vault now hides (a Board item's replies, say). */
+  private discardIdle() {
+    this.unshownGeneration++;
+    for (const [key, sub] of this.subscriptions) {
+      if (sub.listeners.size) continue;
+      clearTimeout(sub.expiry);
+      this.subscriptions.delete(key);
     }
   }
 
@@ -454,7 +556,9 @@ export class BackendClient {
     clearTimeout(this.hoverTimer);
     const optimistic = this.discardOptimisticUpdates();
     for (const [key, sub] of this.subscriptions) {
-      if (!isChatPayload(sub.name)) continue;
+      // What only the background keeps goes too: a read asked ahead (a Board item's replies) may hold the same words.
+      if (!isChatPayload(sub.name) && !this.inBackground(sub)) continue;
+      this.backgroundDue.delete(sub);
       clearTimeout(sub.expiry);
       sub.revision++;
       clearTimeout(sub.retry);
@@ -475,6 +579,7 @@ export class BackendClient {
       else this.notify(sub);
     }
     for (const sub of optimistic) if (!isChatPayload(sub.name)) this.notify(sub);
+    this.discardIdle();
   }
 
   /** Like Convex's onUpdate: call back with every new result until unsubscribed. */
@@ -526,6 +631,7 @@ export class BackendClient {
       do {
         sub.again = false;
         const revision = sub.revision;
+        const generation = this.unshownGeneration;
         const controller = new AbortController();
         sub.controller = controller;
         let release: (() => void) | undefined;
@@ -543,10 +649,14 @@ export class BackendClient {
           if (revision !== sub.revision || this.closed) continue;
           const text = result.text ?? JSON.stringify(result.value);
           const changed = !sub.loaded || sub.error || text !== (sub.text ?? JSON.stringify(sub.value));
+          const confirmed = !sub.current || sub.missed;
           sub.reads = result.reads ?? null;
           sub.error = undefined;
           sub.retryDelay = undefined;
           sub.serverFailures = undefined;
+          sub.missed = false;
+          sub.current = sub.listeners.size > 0;
+          sub.generation = generation;
           sub.loaded = true;
           sub.etag = result.etag;
           sub.text = result.etag ? text : undefined;
@@ -554,7 +664,8 @@ export class BackendClient {
           if (changed) sub.value = result.same ? JSON.parse(text) : result.value;
           sub.retainedBytes = retainedChatBytes(sub.name, sub.args, sub.value);
           const optimistic = this.replayOptimisticUpdates();
-          if (changed && !optimistic.has(sub)) this.notify(sub);
+          // The same answer as the one kept is told too: it is now the current one (isCurrent).
+          if ((changed || confirmed) && !optimistic.has(sub)) this.notify(sub);
         } catch (error) {
           if (revision !== sub.revision || this.closed) continue;
           if (controller.signal.aborted) continue;
@@ -580,7 +691,7 @@ export class BackendClient {
           }
           // The server unreachable (restarting, say) is not the query's error: what is shown stays,
           // and the change stream fetches everything again once it reconnects.
-          if (!(error instanceof BackendError)) break;
+          if (!(error instanceof BackendError)) { sub.missed = true; break; }
           sub.error = error;
           sub.loaded = true;
           this.notify(sub);
@@ -592,8 +703,51 @@ export class BackendClient {
     return sub.inFlight;
   }
 
-  /** Re-run the live queries that read any of these tables; all of them when not known. */
-  refresh(tables?: string[]): Promise<unknown> {
+  /**
+   * Ask now the live queries that have no answer and none on its way: those a fetch that could not leave yet turned
+   * away (the phone's, until its server is known: mobile/src/perry/server.ts, perryFetch). The change stream's own
+   * refresh comes once it opens; this does not wait for it.
+   */
+  askUnanswered() {
+    if (this.closed) return;
+    for (const sub of this.subscriptions.values()) if (sub.listeners.size && !sub.loaded && !sub.inFlight && !sub.retry) void this.fetch(sub);
+  }
+
+  /** Only background listeners keep it (subscribe's `background`). */
+  private inBackground(sub: Subscription) {
+    return sub.listeners.size > 0 && sub.background !== undefined && sub.background.size === sub.listeners.size;
+  }
+
+  /** Ask these again after BACKGROUND_PAUSE_MS, one at a time, and again only that long after the last round ended. */
+  private askInBackground(subs: Subscription[]) {
+    for (const sub of subs) this.backgroundDue.add(sub);
+    if (this.backgroundTimer || this.backgroundRunning || this.closed) return;
+    this.backgroundTimer = setTimeout(() => {
+      this.backgroundTimer = undefined;
+      this.backgroundRunning = true;
+      void (async () => {
+        try {
+          // Those due when the round began: what changes meanwhile waits for the next round, after the pause.
+          for (const sub of [...this.backgroundDue]) {
+            if (this.closed) break;
+            // Gone already: a screen asked for it at once (subscribe), or it closed.
+            if (!this.backgroundDue.delete(sub)) continue;
+            if (!this.inBackground(sub) || this.subscriptions.get(keyOf(sub.name, sub.args)) !== sub) continue;
+            await this.fetch(sub).catch(() => { /* each query keeps its own failure */ });
+          }
+        } finally {
+          this.backgroundRunning = false;
+          if (this.backgroundDue.size) this.askInBackground([]);
+        }
+      })();
+    }, BACKGROUND_PAUSE_MS);
+  }
+
+  /**
+   * Re-run the live queries that read any of these tables; all of them when not known. `reopened`: the change stream
+   * has just opened again, after a time it heard nothing, so a vault change may have gone by unheard.
+   */
+  refresh(tables?: string[], reopened = false): Promise<unknown> {
     // A mutation that wrote nothing (the dashboard's timezone, unchanged, on every page load) changed no answer.
     // Asking again would fetch every query still loading a second time once its first answer came.
     if (tables?.length === 0) return Promise.resolve();
@@ -603,26 +757,34 @@ export class BackendClient {
     const sensitive = wanted?.has("vault") || wanted?.has("secrets");
     const optimistic = sensitive ? this.discardOptimisticUpdates() : [];
     if (sensitive) this.chatCacheGeneration++;
+    // What no screen shows is let go of, and what only the background keeps (chats made ready, reads asked ahead) is
+    // emptied and asked again: any of it may hold words the vault now hides. What a screen shows stays until its
+    // new answer comes, as before.
+    if (sensitive || reopened) this.discardIdle();
+    const scrubbed = (sub: Subscription) => (sensitive && isChatPayload(sub.name)) || ((sensitive || reopened) && this.inBackground(sub));
     for (const [key, sub] of this.subscriptions) {
-      if (!(isChatHistory(sub.name) || (sensitive && isChatPayload(sub.name))) || (wanted && sub.reads !== null && !readsChanged(sub.reads, wanted) && !sensitive)) continue;
+      if (!(isChatHistory(sub.name) || scrubbed(sub)) || (wanted && sub.reads !== null && !readsChanged(sub.reads, wanted) && !sensitive)) continue;
       if (!sub.listeners.size) {
         clearTimeout(sub.expiry);
         this.subscriptions.delete(key);
-      } else if (sensitive) {
-        sub.revision++;
-        sub.value = undefined;
-        sub.etag = undefined;
-        sub.text = undefined;
-        sub.retainedBytes = 0;
-        sub.override = undefined;
-        sub.loaded = false;
-        this.notify(sub);
+      } else if (sensitive || scrubbed(sub)) {
+        this.empty(sub);
       }
     }
     for (const sub of optimistic) if (!isChatPayload(sub.name)) this.notify(sub);
     if (this.closed) return Promise.resolve();
-    const due = [...this.subscriptions.values()].filter(sub => sub.listeners.size > 0
-      && (!wanted || sub.reads === null || readsChanged(sub.reads, wanted) || (sensitive && isChatPayload(sub.name))));
+    if (sensitive || reopened) {
+      this.dropped++;
+      for (const listener of [...this.droppedListeners]) listener();
+    }
+    // A vault change asks every live query again: Perry hides the saved value wherever it may show.
+    const changed = [...this.subscriptions.values()].filter(sub => sub.listeners.size > 0
+      && (!wanted || sub.reads === null || readsChanged(sub.reads, wanted) || sensitive));
+    // Kept only in the background: asked again later, unless emptied above, which is asked now, after what is on screen.
+    const later = changed.filter((sub) => this.inBackground(sub) && !scrubbed(sub));
+    if (later.length) this.askInBackground(later);
+    const now = changed.filter((sub) => !later.includes(sub));
+    const due = [...now.filter((sub) => !this.inBackground(sub)), ...now.filter((sub) => this.inBackground(sub))];
     if (!due.length) return Promise.resolve();
     if (this.refreshPending) { for (const sub of due) this.refreshPending.due.set(sub, sub.revision); return this.refreshPending.promise; }
     let resolve!: (value: unknown) => void;
@@ -749,7 +911,7 @@ export class BackendClient {
           this.setConnection(true);
           delay = 1_000;
           // Whatever changed while disconnected is unknown, so everything is fetched again.
-          void this.refresh();
+          void this.refresh(undefined, true);
           // Decoded by hand: pipeThrough(new TextDecoderStream()) needs TransformStream, which not every runtime has.
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
@@ -811,6 +973,8 @@ export class BackendClient {
     this.closed = true;
     this.lifetime.abort();
     clearTimeout(this.hoverTimer);
+    clearTimeout(this.backgroundTimer);
+    this.backgroundDue.clear();
     if (this.refreshPending) { clearTimeout(this.refreshPending.timer); this.refreshPending.resolve(undefined); this.refreshPending = undefined; }
     for (const sub of this.subscriptions.values()) { clearTimeout(sub.expiry); clearTimeout(sub.retry); }
     this.stream?.abort();

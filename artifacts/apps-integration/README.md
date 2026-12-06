@@ -87,7 +87,10 @@ owner.
     moves between Perry's updates, and a schedule in Up next with its time.
     `boardStopsARunningItem`: the chat's row opens its work page ("Working
     for …"); Stop asks in an action sheet (drawn in the page on the web) and
-    the reply stops. `boardAnswersATaskFromItsSheet`: the question's row opens
+    the reply stops. `boardQuestionNotCalledAnsweredFromMemory`: the proxy gives
+    the phone the task's page as it was before it asked, then holds the next read
+    three seconds; the question opened meanwhile is never called answered, and
+    shows once Perry answers. `boardAnswersATaskFromItsSheet`: the question's row opens
     its sheet (`/ask/question:<id>`), the answer goes with Continue, and the
     task leaves Needs you for Working (or, the fake engine being quick, Done
     today). `boardPausesAndResumes`: the header's Pause and Resume, "Perry is
@@ -118,6 +121,10 @@ owner.
     `todosUndoTheFirstDeleteAfterARelaunch`: the phone keeps "Buy milk" after
     switching tabs, and a reload shows it. A full swipe left deletes it, and Undo at
     once brings it back.
+    `todoSheetSaysItsReadFailed`: with `todos:board` failing, a to-do's sheet
+    opened cold says Perry can't show it, over the copy kept on the phone, read
+    only and with no spinner; once Perry answers it can be edited. With nothing
+    kept, the message shows alone.
 14. The Library tab (`libraryFileMadeByPerry` and the steps after it), each
     ending in a screenshot (`30-` to `41-`). `libraryFileMadeByPerry`: the
     fake agent shows a file in its reply (`TOOL share_file {"path": …}`),

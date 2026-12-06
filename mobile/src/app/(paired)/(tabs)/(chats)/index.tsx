@@ -23,9 +23,11 @@ import { outboxFor, useOutbox } from "~/chats/outbox";
 import { useChatPages } from "~/chats/pages";
 import { settledCountName, useLiveMaybe, useSettleChat } from "~/chats/settle";
 import { chatState, stateLabel, stateWords, type Waiting } from "~/chats/status";
+import { rememberTitle } from "~/chats/warm";
 import { APPROVAL_ASKS } from "~/needs-you/approvals";
 import type { Connection } from "~/perry/connection";
 import { usePerry } from "~/perry/provider";
+import { useWarmUp } from "~/perry/warm-up";
 import { HeaderRoundButton, SettingsButton } from "~/settings/button";
 import { CompactBrandTitle } from "~/t3/components/CompactBrandTitle";
 import { AppActivityIndicator } from "~/t3/components/ui/AppActivityIndicator";
@@ -53,6 +55,8 @@ export { ScreenError as ErrorBoundary } from "~/ui";
 const SEARCH_DELAY_MS = 300;
 /** Perry's status takes the title's place only after this long, so a moment's reconnect never flashes (T3's delay). */
 const HEADER_STATUS_DELAY_MS = 800;
+/** Over the kept list, "Updating chats" shows only once Perry's list has been this long coming. */
+const UPDATING_AFTER_MS = 1500;
 /** What the empty list calls the button that starts a chat. */
 const NEW_CHAT_BUTTON = Platform.OS === "android" ? "New chat" : "the pencil";
 /** iPhone's bar items and search are native; Android and the web draw round buttons and search in the list. */
@@ -163,7 +167,8 @@ export default function Chats() {
   const settledCount = ownRefused ? allSettled : ownSettled;
   const { settle, unsettle, undo, dismiss } = useSettleChat(key);
   // Messages that did not get to Perry, the app closed mid-send among them (E50): their chats say so.
-  const outbox = outboxFor(session!.server, useConvex());
+  const client = useConvex();
+  const outbox = outboxFor(session!.server, client);
   const outgoing = useOutbox(outbox);
   const unsent = useMemo(() => new Set(outgoing.flatMap((item) => item.stage === "failed" && item.chatId ? [item.chatId as string] : [])), [outgoing]);
   // A new chat's first message that never made the chat has no row to show it in.
@@ -222,6 +227,8 @@ export default function Chats() {
   // reload (a search cleared) keeps what it showed (pages.ts) rather than going back to it.
   const [firstCame, setFirstCame] = useState(false);
   if (!firstCame && !search && chats.length > 0) setFirstCame(true);
+  // The top chats, and what the other tabs open with, made ready in memory (warm-up.ts); from the kept list until Perry's comes.
+  useWarmUp(key, search ? [] : chats.length ? chats : cached ?? [], connection.status === "online", !loadingFirst || Boolean(cached?.length));
 
   // Out of reach stays said while Try again (or the next look) connects, so the list's top doesn't change twice.
   const [down, setDown] = useState<Connection | null>(null);
@@ -234,12 +241,13 @@ export default function Chats() {
   // Without Perry the list is read only, the kept one and one loaded before alike; while Perry's list comes the kept
   // one opens chats, with a line saying it updates.
   const readOnly = offline && (showCached || chats.length > 0);
-  const updating = useSteady(showCached && !offline && loadingFirst);
+  // The kept list is already there: the line says it updates only when Perry is slow to send its own.
+  const updating = useSteady(showCached && !offline && loadingFirst, UPDATING_AFTER_MS);
   const loadingShown = useSteady(loadingFirst && !offline);
   const loadingMoreShown = useSteady(loadingMore);
   // A new chat needs Perry: the button waits for the connection, not merely for no failure yet.
   const newChatDisabled = connection.status !== "online";
-  const openChat = (id: string) => router.push(`/chat/${id}`);
+  const openChat = (chat: { id: string; title: string }) => { rememberTitle(client, chat); router.push(`/chat/${chat.id}`); };
 
   // How often each chat has left the list, or been brought back by Undo: one that comes back (Undo, Settled, a new
   // message) gets a fresh row even where the list reuses the view it was dismissed in, or never dropped the chat.
@@ -298,7 +306,7 @@ export default function Chats() {
       accessibilityLabel: state?.kind === "working" ? spoken : spoken(Date.now()),
       accessibilityHint: readOnly ? "Opens when Perry is back." : swipeAction ? swipeAction.swipeHint : why ? `Opens the chat. It can't be settled now: ${why}` : "Opens the chat.",
       disabled: readOnly,
-      onPress: () => openChat(chat.id),
+      onPress: () => openChat(chat),
       swipeAction,
       resetKey: `${full?.settledAt ?? ""}:${left[chat.id] ?? 0}`,
     };

@@ -9,10 +9,14 @@
  */
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { useEffect } from "react";
-import { useQuery } from "@/client/react";
+import { View } from "react-native";
+import { functionName } from "@/client/backend";
+import { useConvex, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
+import type { PendingApproval } from "@/convex/approvals";
 import { usePerry } from "~/perry/provider";
-import { Loading } from "~/ui";
+
+const PENDING = functionName(api.approvals.pending);
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -22,12 +26,17 @@ export default function ApprovalLink() {
   // Still connecting (a cold start from a notification) or Perry restarting: wait for the answer. Offline, the Board
   // says why and shows the approval once Perry answers; a spinner here would wait without a word.
   const unreachable = connection.status === "offline" || connection.status === "unauthorized" || connection.status === "outdated";
-  const approval = useQuery(api.approvals.active, unreachable ? "skip" : { key: session!.server.key, id });
+  const client = useConvex();
+  const key = session!.server.key;
+  const active = useQuery(api.approvals.active, unreachable ? "skip" : { key, id });
+  // What waits, as Chats and the Board keep it live: its chat is known at once when the app was open.
+  const approval = active !== undefined ? active : (unreachable ? undefined : (client.snapshot(PENDING, { key }).value as PendingApproval[] | undefined)?.find((row) => row.id === id));
   const toBoard = unreachable || approval === null || (approval !== undefined && !approval.chat);
   useEffect(() => {
     if (toBoard) router.dismissTo({ pathname: "/board", params: { approval: id } });
   }, [toBoard, id]);
   if (toBoard) return null;
-  if (approval === undefined) return <Loading label="Opening the approval" />;
+  // Still asking (a cold start from a notification): the screen's colour, no spinner, until its chat opens.
+  if (approval === undefined) return <View className="flex-1 bg-screen" />;
   return <Redirect href={{ pathname: "/chat/[id]", params: { id: approval.chat!.id, approval: id } }} />;
 }

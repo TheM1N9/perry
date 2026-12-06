@@ -12,7 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, ScrollView, View } from "react-native";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
-import type { TodoView } from "@/convex/todos";
+import type { Board, TodoView } from "@/convex/todos";
 import { errorText } from "@/lib/format";
 import { describeSchedule, REPEAT_NAMES, REPEATS, repeatOf, type Repeat } from "@/lib/when";
 import { useAsk } from "~/board/ask";
@@ -27,27 +27,37 @@ import { RowPressable } from "~/t3/components/ui/RowPressable";
 import { SheetHeader } from "~/t3/components/ui/SheetHeader";
 import { MOBILE_SHAPE } from "~/t3/lib/designTokens";
 import { isPending, useTodoActions } from "~/todos/actions";
+import { readCachedTodos } from "~/todos/cache";
 import { findTodo } from "~/todos/list";
 import { useSayTodo } from "~/todos/undo";
 import { WhenField } from "~/todos/when-field";
-import { Loading } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
 export default function TodoSheet() {
   const { id = "" } = useLocalSearchParams<{ id: string }>();
   const { session, connection } = usePerry();
-  const board = useOptionalQuery(api.todos.board, { key: session!.server.key });
-  const todo = findTodo(board.value, id);
+  const { key, serverId } = session!.server;
+  const board = useOptionalQuery(api.todos.board, { key });
+  // Until Perry's list comes (the tab's is in memory, so it comes at once from there), the list kept on the phone, read only.
+  const [kept, setKept] = useState<Board | null | undefined>(undefined);
+  useEffect(() => {
+    let current = true;
+    void readCachedTodos(serverId).then((saved) => { if (current) setKept(saved); });
+    return () => { current = false; };
+  }, [serverId]);
+  const shown = board.value ?? kept ?? undefined;
+  const todo = findTodo(shown, id);
+  const failedRead = board.value === undefined && (board.unavailable || (connection.status !== "online" && connection.status !== "connecting"));
   return (
     <View testID="todo-sheet" collapsable={false} className="flex-1 bg-sheet-solid">
       <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={{ flexGrow: 1 }} contentContainerClassName="gap-6 px-4 pb-10 pt-2">
         <View className="-mx-4 -mb-3"><SheetHeader title="To-do" confirm={{ label: "Done", onPress: () => router.back() }} /></View>
-        {board.value === undefined ? board.unavailable || connection.status === "offline"
-          ? <View className="flex-1 items-center justify-center px-6"><Text accessibilityRole="alert" textRole="body" className="text-center text-foreground-muted">Perry can't show this to-do right now.</Text></View>
-          : <Loading label="Opening the to-do" />
-          : !todo ? <View className="flex-1 items-center justify-center px-6"><Text textRole="body" className="text-center text-foreground-muted">That to-do is gone.</Text></View>
-            : <Editor key={todo.id} todo={todo} zone={board.value.timezone} readOnly={connection.status !== "online" || isPending(todo)} />}
+        {/* Said whenever Perry's read failed, also over the copy kept on the phone. */}
+        {failedRead ? <View className={todo ? "px-4" : "flex-1 items-center justify-center px-6"}><Text accessibilityRole="alert" textRole="body" className="text-center text-foreground-muted">Perry can't show this to-do right now.</Text></View> : null}
+        {todo && shown ? <Editor key={todo.id} todo={todo} zone={shown.timezone} readOnly={connection.status !== "online" || board.value === undefined || isPending(todo)} />
+          : board.value !== undefined ? <View className="flex-1 items-center justify-center px-6"><Text textRole="body" className="text-center text-foreground-muted">That to-do is gone.</Text></View>
+            : null}
       </ScrollView>
     </View>
   );

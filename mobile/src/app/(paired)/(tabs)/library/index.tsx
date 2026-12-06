@@ -13,6 +13,7 @@ import { router, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SectionList, View, type TextInputInstance } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
+import { functionName } from "@/client/backend";
 import { useAction, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { LibraryItem } from "@/convex/library";
@@ -24,6 +25,7 @@ import { LibraryNotice } from "~/library/notice";
 import { FileTile, GroupHeader, MeetingRow } from "~/library/rows";
 import { useKept } from "~/library/use-kept";
 import { serverNow } from "~/perry/clock";
+import { usePrefetch } from "~/perry/prefetch";
 import { usePerry } from "~/perry/provider";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { Button } from "~/t3/components/ui/Button";
@@ -47,6 +49,10 @@ const GAP = 12;
 /** Dates turn from a time to a day as the day goes: Perry's clock, this often, while the tab is in focus. */
 const CLOCK_MS = 60_000;
 
+/** Meetings whose notes are asked ahead. */
+const AHEAD = 3;
+const MEETING = functionName(api.meetings.get);
+
 export default function Library() {
   const { session, connection } = usePerry();
   const { key, url, serverId } = session!.server;
@@ -62,6 +68,9 @@ export default function Library() {
   const meetings = useOptionalQuery(api.meetings.list, focused && view === "meetings" ? { key } : "skip");
   const shownFiles = useKept(files.value?.items, serverId, readKeptFiles, writeKeptFiles);
   const shownMeetings = useKept(meetings.value, serverId, readKeptMeetings, writeKeptMeetings);
+  // The newest meetings' notes asked ahead while their list shows, so the one opened shows them at once.
+  const ahead = useMemo(() => view === "meetings" && meetings.value ? meetings.value.slice(0, AHEAD).map((meeting) => ({ name: MEETING, args: { key, id: meeting.id } })) : [], [view, meetings.value, key]);
+  usePrefetch(ahead, focused && !offline);
   // Opened: what Perry wrote into his folder since, and what is gone from it, is caught up with (as the desktop does).
   const refresh = useAction(api.library.refresh);
   useEffect(() => {

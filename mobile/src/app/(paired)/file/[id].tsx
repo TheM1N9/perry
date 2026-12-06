@@ -26,7 +26,7 @@ import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { Button } from "~/t3/components/ui/Button";
 import { MOBILE_SHAPE } from "~/t3/lib/designTokens";
-import { ConnectionBanner, Empty, Loading } from "~/ui";
+import { ConnectionBanner, Empty } from "~/ui";
 import { useSteady } from "~/ui/steady";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
@@ -52,7 +52,6 @@ export default function FilePage() {
   }, [serverId, id]);
   // Perry's answer; until then the kept copy paints at once; gone only once Perry says so, or offline with no copy.
   const item: Shown | null | undefined = detail.value !== undefined ? detail.value : kept ? kept : kept === null && (offline || detail.unavailable) ? null : undefined;
-  const opening = useSteady(item === undefined && !offline);
   // Whether this page is the one showing: a delete that ends after the owner left it (its chat opened, or back) must
   // not go back from another screen. Kept here, not in the file's view, which Perry's answer that the file is gone
   // replaces before the delete itself has answered.
@@ -66,7 +65,8 @@ export default function FilePage() {
       <Stack.Screen options={{ title: item ? noun(item) : "" }} />
       <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-12 pt-3">
         <ConnectionBanner />
-        {item === undefined ? opening ? <Loading label="Opening" /> : null
+        {/* Not in the kept list and not come yet: the page's frame, and the file in it as soon as Perry answers. */}
+        {item === undefined ? null
           : item === null ? <Empty title="This file isn't here" message={offline ? "Can't reach Perry, and this file isn't in the list kept on this phone." : "It may have been deleted."} />
             : <FileView key={item.id} item={item} live={detail.value != null} server={server} offline={offline} here={here} />}
       </ScrollView>
@@ -216,7 +216,8 @@ function Picture({ item, server, offline, width }: { item: Shown; server: Server
     return (
       <View className="items-center justify-center gap-2 border-continuous bg-grouped-card px-6" style={{ height: side * 0.75, borderRadius: MOBILE_SHAPE.group.ios }}>
         <SymbolView name="photo" size={32} tintColorClassName="accent-icon-muted" type="monochrome" />
-        <Text className="text-center text-sm text-foreground-muted">{failed ? "This picture couldn't load." : offline ? "This picture needs Perry to show." : "Loading the picture…"}</Text>
+        {/* While it comes, its place and a picture's mark, with nothing to read. */}
+        {failed || offline ? <Text className="text-center text-sm text-foreground-muted">{failed ? "This picture couldn't load." : "This picture needs Perry to show."}</Text> : null}
       </View>
     );
   }
