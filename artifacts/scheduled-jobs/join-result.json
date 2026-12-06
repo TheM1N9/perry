@@ -1,16 +1,19 @@
 {
-  "ranAt": "2026-12-06T13:18:04.769Z",
+  "ranAt": "2026-12-06T18:54:20.259Z",
   "checks": {
     "join_laptopMakesNoJobsWhileCatchingUp": true,
     "join_oneOfEachOnTheDesk": true,
-    "join_oneOfEachOnTheLaptop": true
+    "join_oneOfEachOnTheLaptop": true,
+    "join_laptopStartsNoMainDuties": true,
+    "stranded_noMainDutiesWhileBehind": true,
+    "stranded_stopSyncingRunsOnItsOwnAgain": true
   },
   "notes": {
     "laptopWhileDeskFrozen": {
       "builtinJobs": [
         0
       ],
-      "rowsArrived": 0
+      "rowsArrived": 499
     },
     "join_laptopMakesNoJobsWhileCatchingUp": {
       "mostBuiltinJobsOnTheLaptopWhileCatchingUp": 0
@@ -27,10 +30,32 @@
       "consolidate": 1,
       "brain-review": 1
     },
+    "join_laptopStartsNoMainDuties": [
+      "[perry] sync: caught up with Desk"
+    ],
+    "stranded_noMainDutiesWhileBehind": {
+      "builtinJobs": [
+        0
+      ],
+      "syncOn": true,
+      "links": [
+        "catching-up"
+      ]
+    },
+    "stranded_stopSyncingRunsOnItsOwnAgain": {
+      "syncOn": false,
+      "builtinJobs": {
+        "heartbeat": 1,
+        "daily-summary": 1,
+        "consolidate": 1,
+        "brain-review": 1
+      }
+    },
     "laptopLog": [
       "[perry] sync: this computer acts as main",
+      "[perry] sync: this computer is not main",
       "[perry] sync: caught up with Desk",
-      "[perry] sync: this computer is not main"
+      "[perry] sync: this computer acts as main"
     ],
     "deskLog": [
       "[perry] sync: this computer acts as main"

@@ -34,3 +34,7 @@ Both use `../engine-acp/harness.ts`: a fresh Perry from the production build, on
 
 `result-before.json` and `join-result-before.json` are the same scripts run against `main` before these fixes (7ebd6cdf,
 with this folder and the fake agent copied in). `result.json` and `join-result.json` are the runs after.
+
+Some checks pass on `main` too: they guard what must not change (the owner's jobs and chats stay pinned, the heartbeat is
+still bounded). On `main`, `join_laptopStartsNoMainDuties` fails only because that version never says it has caught up;
+it started no duties there.
