@@ -162,8 +162,9 @@ const OWN: Partial<Record<EngineKind, Partial<Record<Installer, string>>>> = {
 };
 
 /**
- * The npm that installs engines for Perry: the one beside the Node.js the desktop app keeps for him
- * (pet/desktop/runtime.js), or the one beside the Node a release of the perry command runs on, else whichever is on PATH.
+ * The npm that installs engines for Perry: the one beside the Node.js an earlier desktop app's setup kept for him
+ * (pet/desktop/runtime.js), or the one beside the Node a release runs on (the perry command's, and the desktop app's),
+ * else whichever is on PATH.
  */
 function perryNpm(): { command: string; folder?: string } {
   const windows = process.platform === "win32";

@@ -19,7 +19,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -44,6 +44,29 @@ const ENTRIES = [
 ];
 /** Files used as they are: started by path, or read from Perry's folder. */
 const AS_IS = ["runner/pty-host.cjs", "runner/engines/opencode-permissions", "skills", "server/embed-worker.mjs", "server/dictation-worker.mjs", "server/whatsapp-voice-worker.mjs", "scripts/windows-launcher.cs", "scripts/windows-browser-import.cs", "LICENSE", "NOTICE"];
+
+/**
+ * The packages Next's server leaves external, each found by a hashed name in <dir>/.next/node_modules linked to the
+ * package in <dir>/node_modules: hashed name → package name. A link leading elsewhere is no such name.
+ */
+function hashedNames(dir: string): Map<string, string> {
+  const aliases = join(dir, ".next", "node_modules");
+  const names = new Map<string, string>();
+  for (const file of existsSync(aliases) ? readdirSync(aliases, { recursive: true, encoding: "utf8" }) : []) {
+    const path = join(aliases, file);
+    if (!lstatSync(path).isSymbolicLink()) continue;
+    const alias = file.split(sep).join("/");
+    const name = /^(.+)-[0-9a-f]{16}$/.exec(alias)?.[1];
+    const real = join(dir, "node_modules", ...(name ?? "").split("/"));
+    // Windows hands a junction's target over absolute: compared by where each leads.
+    if (!name || !existsSync(path) || !existsSync(real) || realpathSync(path) !== realpathSync(real)) continue;
+    names.set(alias, name);
+  }
+  return names;
+}
+
+/** Each hashed name in quotes, alone or with a subpath after it: (quote)(hashed name)(subpath). */
+const hashedImports = (names: Map<string, string>) => new RegExp(`(["'\`])(${[...names.keys()].map((alias) => alias.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join("|")})((?:/[^"'\`]*)?)(?=["'\`])`, "g");
 
 // --- The dashboard ---------------------------------------------------------------
 
@@ -97,8 +120,22 @@ const { nodeFileTrace } = createRequire(join(ROOT, "node_modules", "next", "pack
 // The dashboard's compiled server too: Turbopack's own traces name a package it requires at run time (Next's route
 // runtime among them) only by its folder, which pnpm makes a link, and the files in it are then left out.
 const serverChunks = readdirSync(join(ROOT, ".next", "server"), { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".js")).map((file) => join(ROOT, ".next", "server", file));
+// And what it imports by a hashed name: its runtime's import, which no tracer reads, so Next's own traces may keep no
+// more of such a package than its package.json (shiki, imported only by subpaths).
+const standaloneNames = hashedNames(STANDALONE);
+const external = new Set<string>();
+if (standaloneNames.size) {
+  const resolveFromRoot = createRequire(join(ROOT, "package.json")).resolve;
+  for (const chunk of serverChunks) {
+    for (const [, , alias, subpath] of readFileSync(chunk, "utf8").matchAll(hashedImports(standaloneNames))) {
+      const request = `${standaloneNames.get(alias)}${subpath}`;
+      try { external.add(resolveFromRoot(request)); } catch { external.add(fileURLToPath(import.meta.resolve(request))); }
+    }
+  }
+}
 const { fileList } = await nodeFileTrace([
   ...serverChunks,
+  ...external,
   ...ENTRIES.map((entry) => join(STAGE, entry.replace(/\.ts$/, ".mjs"))),
   ...AS_IS.filter((path) => /\.[cm]?js$/.test(path)).map((path) => join(ROOT, path)),
   join(ROOT, "runner", "engines", "opencode-permissions", "index.js"),
@@ -175,12 +212,61 @@ for (const file of [...fileList].filter((path) => /(^|[\\/])onnxruntime-node[\\/
   }
 }
 
+// --- No links --------------------------------------------------------------------------
+
+step("Leaving no links in it");
+// A link is what an installer can't always pack (the Windows one's 7-Zip is refused it) nor every system copy, so
+// Perry holds none. Next's server finds a package it leaves external by a hashed name in .next/node_modules, linked to
+// the package (there in case the bare name finds another from .next/server); here the bare name finds that same one,
+// node_modules being Perry's own and flat, so its chunks ask for that name and the links go.
+const aliases = join(OUT, ".next", "node_modules");
+const aliasNames = hashedNames(OUT);
+if (aliasNames.size) {
+  if (existsSync(join(OUT, ".next", "server", "node_modules")) || existsSync(join(OUT, ".next", "server", "chunks", "node_modules"))) fail("A node_modules in .next/server would take the bare names");
+  let rewritten = 0;
+  const requests = new Set<string>();
+  for (const file of readdirSync(join(OUT, ".next", "server"), { recursive: true, encoding: "utf8" })) {
+    if (!file.endsWith(".js")) continue;
+    const path = join(OUT, ".next", "server", file);
+    const code = readFileSync(path, "utf8");
+    const next = code.replace(hashedImports(aliasNames), (_, quote: string, alias: string, subpath: string) => {
+      requests.add(`${aliasNames.get(alias)}${subpath}`);
+      return `${quote}${aliasNames.get(alias)}${subpath}`;
+    });
+    if (next !== code) { writeFileSync(path, next); rewritten++; }
+  }
+  for (const alias of aliasNames.keys()) rmSync(join(aliases, ...alias.split("/")), { force: true });
+  // Each found from the server's chunks, in Perry's own node_modules.
+  const fromServer = createRequire(join(OUT, ".next", "server", "chunks", "index.js")).resolve;
+  const unfound = [...requests].filter((request) => {
+    try { return !fromServer(request).startsWith(join(OUT, "node_modules")); } catch { return true; }
+  });
+  if (unfound.length) fail(`The dashboard's server would not find ${unfound.join(", ")} in ${join(OUT, "node_modules")}`);
+  console.log(`  ${aliasNames.size} external packages asked for by name, in ${rewritten} chunks`);
+}
+// Any other link: a copy of what it names.
+const links = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+  const path = join(dir, entry.name);
+  return entry.isSymbolicLink() ? [path] : entry.isDirectory() ? links(path) : [];
+});
+for (const link of links(OUT)) {
+  const target = existsSync(link) ? realpathSync(link) : null;
+  rmSync(link, { force: true });
+  // One leading nowhere led nowhere before as well.
+  if (!target) { console.log(`  ${relative(OUT, link)} dropped: it leads nowhere`); continue; }
+  cpSync(target, link, { recursive: true, dereference: true });
+  console.log(`  ${relative(OUT, link)} copied from ${relative(OUT, target)}`);
+}
+if (links(OUT).length) fail(`Links left in ${OUT}: ${links(OUT).map((link) => relative(OUT, link)).join(", ")}`);
+
 // --- Which Perry ----------------------------------------------------------------------
 
 const commit = spawnSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout?.trim() || "unknown";
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version: string };
 const artifact = {
-  version: process.env.PERRY_VERSION || `${pkg.version}-${commit.slice(0, 7)}`,
+  // CI names a release's (prebuilt.yml): 1.2.0 from a tag, 1.2.0-nightly.<run> from main. Otherwise the commit, after a
+  // letter so the version stays a semantic one whatever its digits (pet/desktop/version.js).
+  version: process.env.PERRY_VERSION || `${pkg.version}-g${commit.slice(0, 7)}`,
   commit,
   platform: process.platform,
   arch: process.arch,

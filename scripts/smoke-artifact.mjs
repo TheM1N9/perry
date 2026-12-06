@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
- * `node scripts/smoke-artifact.mjs <artifact> [--node <program>] [--out <result.json>]`: Perry prebuilt
+ * `node scripts/smoke-artifact.mjs <artifact> [--node <program>] [--engine <kind>] [--out <result.json>]`: Perry prebuilt
  * (scripts/build-artifact.ts) started as its owner's computer would start it, in a throwaway home, and checked end to
  * end: the perry command, `perry run` with its dashboard and runner, a page and its scripts, and a terminal.
  *
  * Only Node's own modules, so it runs on the artifact's Node. `--node` is what runs Perry: the Node running this by
- * default, or the desktop app's Electron, run as Node. Neither Bun nor pnpm is on its PATH, as neither is on the
- * owner's. The dashboard listens on PERRY_PORT, 7399 unless set, never Perry's own 7377, and the result, step by step,
+ * default, the Node a release carries, or the desktop app's Electron, run as Node. Neither Bun, pnpm, Node nor npm is on
+ * its PATH, as none is on a fresh computer. `--engine` installs that engine's CLI from Settings (an npm one, such as
+ * pi, takes the npm and Node the release carries), and waits for the runner to find it, which it does by running it. The dashboard listens on PERRY_PORT, 7399 unless set, never Perry's own 7377, and the result, step by step,
  * goes to --out as JSON.
  */
 
@@ -21,6 +22,7 @@ const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : u
 const ARTIFACT = resolve(args.find((arg, i) => !arg.startsWith("--") && !args[i - 1]?.startsWith("--")) ?? "");
 const NODE = option("--node") ? resolve(option("--node")) : process.execPath;
 const OUT = option("--out") ? resolve(option("--out")) : null;
+const ENGINE = option("--engine");
 const PORT = Number(process.env.PERRY_PORT ?? 7399);
 if (PORT === 7377) throw new Error("The smoke test never uses 7377, the port of the owner's own Perry");
 if (!existsSync(join(ARTIFACT, "server.js"))) throw new Error(`${ARTIFACT} is not Perry prebuilt: it has no server.js`);
@@ -33,8 +35,8 @@ const key = randomBytes(24).toString("hex");
 writeFileSync(join(perryHome, "settings.env"), `DASHBOARD_KEY=${key}\nPERRY_HOST=127.0.0.1\n`);
 
 const windows = process.platform === "win32";
-/** PATH without the folders holding Bun or pnpm: the owner of a fresh computer has neither. */
-const path = (process.env.PATH ?? "").split(delimiter).filter((dir) => dir && !["bun", "pnpm"].some((tool) => [tool, `${tool}.exe`, `${tool}.cmd`].some((name) => existsSync(join(dir, name)))));
+/** PATH without the folders holding Bun, pnpm, Node or npm: the owner of a fresh computer has none of them. */
+const path = (process.env.PATH ?? process.env.Path ?? "").split(delimiter).filter((dir) => dir && !["bun", "pnpm", "node", "npm"].some((tool) => [tool, `${tool}.exe`, `${tool}.cmd`].some((name) => existsSync(join(dir, name)))));
 const env = {
   ...process.env,
   PATH: path.join(delimiter),
@@ -108,6 +110,7 @@ await check("dashboard answers", () => until("healthy dashboard", 240, async () 
   return body?.ok === true && body.service === "perry" ? "health ok" : false;
 }));
 
+let runnerId = null;
 await check("runner connects", () => until("connected runner", 180, async () => {
   const response = await fetch(url("/api/backend/admin"), {
     method: "POST",
@@ -118,8 +121,37 @@ await check("runner connects", () => until("connected runner", 180, async () => 
   if (!response.ok) throw new Error(`admin ${response.status}`);
   const { value } = await response.json();
   const live = value.find((runner) => !runner.revoked && (runner.lastSeenAt ?? 0) > Date.now() - 90_000);
+  runnerId = live?._id ?? null;
   return live ? `runner ${live.name ?? live.token.slice(0, 6)}` : false;
 }));
+
+const admin = async (path, args) => {
+  const response = await fetch(url("/api/backend/admin"), {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-perry-key": key },
+    body: JSON.stringify({ path, args }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body?.error) throw new Error(`${path}: ${body?.error ?? response.status}`);
+  return body.value;
+};
+const engineOf = async (kind) => (await admin("runner:listRunners", {})).find((runner) => runner._id === runnerId)?.engines?.find((engine) => engine.kind === kind);
+
+// As the owner installs one from Settings → Engines, on a computer with no Node: the runner installs it into Perry's
+// folder with the release's own npm, and finds it installed only once it has run it (`<cli> --version`).
+if (ENGINE) await check(`${ENGINE} installs from Settings, with no Node on PATH`, async () => {
+  if (!runnerId) throw new Error("no runner to install it on");
+  // Asked again until the runner has said which engines it has.
+  await until(`${ENGINE}'s install asked for`, 60, async () => { await admin("engineUpdates:install", { key, runnerId, engine: ENGINE }); return true; });
+  let last;
+  try {
+    await until(`${ENGINE} installed`, 480, async () => Boolean((last = await engineOf(ENGINE))?.installed));
+  } catch (error) {
+    throw new Error(`${error instanceof Error ? error.message : error}: ${JSON.stringify({ engine: last ? { message: last.message, error: last.error } : null, runner: log.split("\n").filter((line) => line.includes("[runner]")).slice(-15) }).slice(0, 3000)}`);
+  }
+  return `${ENGINE} ${last.version ?? ""}`.trim();
+});
 
 await check("a page and its scripts load", async () => {
   const page = await fetch(url("/"), { redirect: "follow", signal: AbortSignal.timeout(30_000) });

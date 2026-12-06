@@ -41,7 +41,7 @@ import { noticeCalls } from "./notice-calls.js";
 import { meetingNotice, recordingTrayIcon } from "./meeting-notice.js";
 import { createDesktop } from "./desktop/index.js";
 import { appDuties } from "./duties.js";
-import { checkoutOf, desktopState, reachable } from "./desktop/server.js";
+import { desktopState, reachable, readSettings, settingsFile } from "./desktop/server.js";
 import { watchPath } from "./desktop/watch.js";
 import { clearHolder, holderOf, recordHolder, recordInstalled } from "./holder.js";
 
@@ -106,17 +106,8 @@ body.armed #ring{transform:scale(1.2);background:var(--destructive);color:var(--
 <script>window.shown=(on)=>{all.style.opacity=on?"1":"0";};window.arm=(on)=>{document.body.classList.toggle("armed",on);label.textContent=on?"Let go to hide him":"Hide Perry";}</script>
 </body></html>`;
 
-/** The checkout's .env.local, where the dashboard key and any PERRY_PORT live. */
-function envFile() {
-  const values = {};
-  const file = join(checkoutOf({ repo: REPO, home: HOME }), ".env.local");
-  if (!existsSync(file)) return values;
-  for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
-    const eq = line.indexOf("=");
-    if (eq > 0 && !line.trimStart().startsWith("#")) values[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
-  }
-  return values;
-}
+/** The checkout's .env.local, or a prebuilt Perry's settings.env, where the dashboard key and any PERRY_PORT live. */
+const envFile = () => readSettings(settingsFile({ repo: REPO, home: HOME }));
 
 /**
  * Whether `perry pet` had him start at every login on this computer (scripts/pet.ts writes the entry): the

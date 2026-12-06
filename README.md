@@ -16,7 +16,7 @@ Use your own coding-agent account: Codex with ChatGPT, Claude Code with Claude, 
 
 ### With the desktop app (no terminal)
 
-Install the Perry app for your system ([docs/desktop-install.md](docs/desktop-install.md)), open it and choose **Set up Perry on this computer**. It downloads what Perry runs on (Node.js, Bun and pnpm, pinned and checked against their checksums) and Perry himself into Perry's own folder, builds him and starts him in the background; nothing else on your computer changes and nothing needs an administrator. The dashboard then opens and asks which engine Perry should use, installs it with a button, and signs you in with another. Already running Perry on another computer? Choose **Pair with your Perry on another computer** instead.
+Install the Perry app for your system ([docs/desktop-install.md](docs/desktop-install.md)), open it and choose **Set up Perry on this computer**. The app carries Perry, built for your system: it puts him in Perry's own folder and starts him in the background, with nothing to download or build; nothing else on your computer changes and nothing needs an administrator. The dashboard then opens and asks which engine Perry should use, installs it with a button, and signs you in with another. Already running Perry on another computer? Choose **Pair with your Perry on another computer** instead.
 
 ### Or with a command
 
@@ -115,7 +115,7 @@ Run `perry pet` to enable the desktop companion. Meetings and voice settings liv
 ## Phone and desktop apps
 
 - **Perry on your phone.** The app in `mobile/` (iPhone and Android) pairs with Perry from **Settings → Devices**: chats, voice notes, what needs you and notifications. See [mobile/README.md](mobile/README.md).
-- **The desktop app.** `perry desktop` opens the dashboard in its own window, with a tray, notifications for what needs you, and the pet as a mode of it. On another computer it pairs by code. Installers for macOS, Windows and Linux are built in CI and are not signed: [docs/desktop-install.md](docs/desktop-install.md) says how to get past Gatekeeper and SmartScreen.
+- **The desktop app.** `perry desktop` opens the dashboard in its own window, with a tray, notifications for what needs you, and the pet as a mode of it. On another computer it pairs by code. Installers for macOS, Windows and Linux are built in CI and published with each nightly and release, unsigned until the owner adds the signing certificates: [docs/desktop-install.md](docs/desktop-install.md) says how to get past Gatekeeper and SmartScreen meanwhile.
 
 ## What's new
 
