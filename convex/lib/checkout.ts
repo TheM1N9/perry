@@ -66,8 +66,8 @@ export function git(repo: string, args: string[], timeoutMs = 30_000): Promise<{
 let commit: Promise<string | null> | null = null;
 export const runningCommit = () => commit ??= git(process.cwd(), ["rev-parse", "HEAD"], 5_000).then((result) => {
   if (result.ok && /^[0-9a-f]{40}$/.test(result.output)) return result.output;
-  // git may answer next time.
-  commit = null;
+  // In a checkout, git may answer next time; a release has none to ask.
+  if (existsSync(/*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ process.cwd(), ".git"))) commit = null;
   return null;
 });
 

@@ -2,13 +2,13 @@ import { lookForPhoneApp } from "../server/phone-app";
 import { internal } from "./_generated/api";
 import { internalAction, internalQuery } from "./_generated/server";
 
-/** Getting the iPhone app's updates (server/phone-app.ts): only for an owner with a phone, and not at every tick. */
+/** Getting the iPhone app's updates (server/phone-app.ts): only for an owner with an iPhone, and not at every tick. */
 const EVERY_MS = 10 * 60_000;
 let lookedAt = 0;
 
 export const wanted = internalQuery({
   args: {},
-  handler: async (ctx): Promise<boolean> => (await ctx.db.query("petDevices").collect()).some((device) => device.kind === "phone"),
+  handler: async (ctx): Promise<boolean> => (await ctx.db.query("petDevices").collect()).some((device) => device.kind === "phone" && !device.platform?.toLowerCase().startsWith("android")),
 });
 
 export const tick = internalAction({
