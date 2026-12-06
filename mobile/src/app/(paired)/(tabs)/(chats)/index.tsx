@@ -47,6 +47,7 @@ import { ThreadListV2SectionLink, type ThreadRowSwipeAction } from "~/t3/feature
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "~/t3/native/native-glass";
 import { Button, ConnectionBanner, Notice } from "~/ui";
+import { awayWords } from "~/ui/header";
 import { ProgressLine } from "~/ui/progress-line";
 import { useSteady } from "~/ui/steady";
 
@@ -75,27 +76,25 @@ function headerStatus(connection: Connection, paused: boolean, wasOnline: boolea
   switch (connection.status) {
     case "online": return paused ? "Perry is paused" : null;
     case "connecting": return wasOnline ? "Reconnecting…" : "Connecting…";
-    case "restarting": return "Perry is restarting…";
-    case "offline": return connection.cause === "phone" ? "You're offline" : "Can't reach Perry";
-    case "outdated":
-    case "unauthorized": return "Can't reach Perry";
+    default: return awayWords(connection);
   }
 }
 
 /**
  * Without Perry, the one thing the Chats home says below the header (in place of the connection box other screens
- * show): what it is showing, and why Perry is out of reach when that adds something, in plain words.
+ * show): what it is showing, and why Perry is out of reach when that adds something, in plain words. That it is out
+ * of reach is in the header.
  */
 function unreachable(connection: Connection, kept: boolean): { lead: string; message: string; why: string; retry: boolean } | null {
   if (connection.status !== "offline" && connection.status !== "restarting") return null;
   const phone = connection.status === "offline" && connection.cause === "phone";
   const lead = phone ? "You're offline." : "Can't reach Perry.";
-  const list = !kept ? "" : phone ? " These are your chats as last seen; they open when you're back online." : " These are your chats as last seen; they open when Perry is back.";
+  const list = !kept ? "" : phone ? "These are your chats as last seen; they open when you're back online." : "These are your chats as last seen; they open when Perry is back.";
   // The box's own words when they name something to do (a Wi-Fi sign-in, Tailscale), not an address that didn't answer.
   const why = connection.status === "restarting" ? "Perry is restarting and reconnects on its own."
     : connection.cause === "network" || connection.cause === "tailscale" ? connection.reason
     : connection.cause === "server" ? "Check that your computer is awake and Perry is running." : "";
-  return { lead, message: `${lead}${list}${why ? `\n${why}` : ""}`, why, retry: !phone };
+  return { lead, message: [list, why].filter(Boolean).join("\n"), why, retry: !phone };
 }
 
 /** The Chats home's one notice without Perry, in T3's notice: what shows, why, and Try again. */
@@ -332,7 +331,7 @@ export default function Chats() {
         {away && rows.length > 0 ? <UnreachableNotice message={away.message} onRetry={away.retry ? retry : undefined} /> : null}
         {error && !readOnly ? <T3Notice tone="danger" message={error.message} /> : null}
         {orphans.map((item) => (
-          <Notice key={item.requestId} tone={isWaiting(item) ? "quiet" : "warning"} message={`${isWaiting(item) ? "A new chat is waiting for a connection." : `A new chat's first message wasn't sent${item.error ? `: ${item.error}` : "."}`} “${(item.text || item.files.map((file) => file.voice ? "Voice note" : file.name).join(", ")).slice(0, 80)}”`}>
+          <Notice key={item.requestId} tone={isWaiting(item) ? "quiet" : "warning"} message={`${isWaiting(item) ? connection.status === "online" ? "A new chat is waiting to send." : "A new chat is waiting for a connection." : `A new chat's first message wasn't sent${item.error ? `: ${item.error}` : "."}`} “${(item.text || item.files.map((file) => file.voice ? "Voice note" : file.name).join(", ")).slice(0, 80)}”`}>
             <View className="flex-row gap-2">
               <Button variant="secondary" label="Remove" onPress={() => takeBack(serverId, outbox, item.requestId, false)} />
               {isWaiting(item) ? null : <Button label="Retry" disabled={offline} onPress={() => outbox.retry(item.requestId)} />}

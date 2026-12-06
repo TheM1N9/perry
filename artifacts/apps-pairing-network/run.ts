@@ -460,6 +460,9 @@ try {
     // goes once.
     await p.go(`/chat/${chatId}`);
     await until(() => p.js(`(() => { const e = document.querySelector('textarea[aria-label="Message"]'); return Boolean(e && !e.disabled && !e.readOnly); })()`), "the composer", 60);
+    // The composer opens before Perry is connected: sent then, the message would wait for a connection instead.
+    await until(() => phoneStreams() === 1, "the stream back", 40);
+    await sleep(1500);
     await p.type('textarea[aria-label="Message"]', "sent while restarting");
     setMode("restarting", phoneApp, alt);
     await p.tap('[aria-label="Send"]');

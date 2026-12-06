@@ -30,7 +30,7 @@ import { closeOpenRow } from "~/todos/swipe";
 import { useSayTodo, TodoUndoNotice } from "~/todos/undo";
 import { ConnectionBanner } from "~/ui";
 import { useKeepTop } from "~/ui/keep-top";
-import { UnderBar } from "~/ui/header";
+import { BehindBar, tabTitle, UnderBar, useAwayTitle } from "~/ui/header";
 import { ProgressLine } from "~/ui/progress-line";
 import { useSteady } from "~/ui/steady";
 
@@ -94,6 +94,7 @@ export default function Todos() {
     open: (todo) => router.push({ pathname: "/todo/[id]", params: { id: todo.id } }),
   }));
 
+  const away = useAwayTitle();
   const sayTodo = useSayTodo();
   const viewport = useRef<ComponentRef<typeof View>>(null);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -168,7 +169,7 @@ export default function Todos() {
 
   return (
     <View ref={viewport} collapsable={false} className="flex-1 bg-screen">
-      <Stack.Screen options={{ headerRight: shown?.streak ? () => <Streak days={shown.streak} bare={Platform.OS === "ios"} /> : undefined }} />
+      <Stack.Screen options={{ ...tabTitle("To-dos", away), headerRight: shown?.streak ? () => <Streak days={shown.streak} bare={Platform.OS === "ios"} /> : undefined }} />
       <ScrollView ref={scroll} {...keepTop} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets onScrollBeginDrag={closeOpenRow}
         contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-28 pt-2">
         <ConnectionBanner />
@@ -185,6 +186,7 @@ export default function Todos() {
           </LayoutAnimationConfig>
         )}
       </ScrollView>
+      <BehindBar />
       {lining ? <UnderBar><ProgressLine label="Updating your to-dos" /></UnderBar> : null}
       <TodoUndoNotice />
     </View>

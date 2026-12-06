@@ -1,5 +1,5 @@
 /** Files on the phone: their size, HEIC photos as JPEG (E37), and uploading one to an address from generateUploadUrl. */
-import { File } from "expo-file-system";
+import { File, Paths } from "expo-file-system";
 import { fetch as expoFetch } from "expo/fetch";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import { GONE, readUpload, type LocalFile, type Uploaded } from "./files.shared";
@@ -18,6 +18,12 @@ export async function compatible(file: LocalFile): Promise<LocalFile> {
   const image = await (await ImageManipulator.manipulate(file.uri).renderAsync()).saveAsync({ format: SaveFormat.JPEG, compress: 0.9 });
   const name = file.name.replace(/\.hei[cf]$/i, "") + ".jpg";
   return { uri: image.uri, name, mime: "image/jpeg", size: await sizeOf(image.uri) };
+}
+
+/** A file picked before the app was installed again: iPhone moves the app's folder then, with its cache, and the file's address with it. */
+export function moved(file: LocalFile): LocalFile {
+  const inCache = /^file:\/\/.*\/Library\/Caches\/(.+)$/.exec(file.uri)?.[1];
+  return inCache ? { ...file, uri: `${Paths.cache.uri.replace(/\/$/, "")}/${inCache}` } : file;
 }
 
 /** Whether a file picked earlier is still there: the phone clears its cache when it needs the room. */

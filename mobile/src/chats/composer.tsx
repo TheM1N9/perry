@@ -158,8 +158,11 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
     setMeasured(null);
     if (wide > 0 && wide <= width - (ROW + 4) - (controlsWidth + 4) - FITS_WITH) setWrapped(false);
   };
+  /** What a problem and the choices to attach take above the words, while they show. */
+  const [problemHeight, setProblemHeight] = useState(0);
+  const [choicesHeight, setChoicesHeight] = useState(0);
   const lines = Math.max(1, Math.min(MAX_LINES, Math.floor(
-    (room - rowHeight - 2 * SURFACE_PADDING - COMPOSER_BOTTOM_GUTTER - 12 - WRAPPED_MARGIN - WRAPPED_PADDING.top - WRAPPED_PADDING.bottom - (files.length ? FILES_HEIGHT : 0)) / line)));
+    (room - (problem ? problemHeight : 0) - (attaching ? choicesHeight : 0) - rowHeight - 2 * SURFACE_PADDING - COMPOSER_BOTTOM_GUTTER - 12 - WRAPPED_MARGIN - WRAPPED_PADDING.top - WRAPPED_PADDING.bottom - (files.length ? FILES_HEIGHT : 0)) / line)));
 
   // Each change is kept as it is typed, so leaving the chat keeps the draft. Nothing is written on unmount: unpairing
   // clears the drafts while this screen unmounts. The chat screen gives each chat its own composer (keyed on it).
@@ -187,13 +190,16 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
   const take = useRef<(added: LocalFile[]) => void>(undefined);
   useEffect(() => { take.current = (added) => changeFiles((items) => [...items, ...withIds(added)].slice(0, MAX_FILES)); });
   useEffect(() => openBox(draftKey, (added) => take.current?.(added)), [draftKey]);
+  // A new chat sent while a photo was being picked is this chat by then.
+  const chat = useRef(draftKey);
+  useEffect(() => { chat.current = draftKey; }, [draftKey]);
   const add = async (pick: (existing: LocalFile[]) => Promise<Picked>) => {
     setAttaching(false);
     try {
       const picked = await pick(files);
       if (picked.problem) setProblem({ message: picked.problem, settings: /Settings/.test(picked.problem) });
       // The pickers took the limits into account already (pick.ts, admit).
-      if (picked.files.length) addToDraft(serverId, draftKey, picked.files, MAX_FILES);
+      if (picked.files.length) addToDraft(serverId, chat.current, picked.files, MAX_FILES);
     } catch (error) {
       setProblem({ message: `Couldn't add that: ${error instanceof Error ? error.message : String(error)}` });
     }
@@ -234,7 +240,7 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
       <ComposerFade color={theme["--color-screen"]} />
       <View className="relative w-full self-center" style={{ maxWidth: CONTENT_MAX_WIDTH }}>
         {attaching && inline ? (
-          <View className="flex-row gap-2 pb-2">
+          <View className="flex-row gap-2 pb-2" onLayout={(event) => setChoicesHeight(event.nativeEvent.layout.height)}>
             <ComposerToolbarButton label="Photos" icon="photo" showChevron={false} onPress={() => void add(pickPhotos)} />
             {Platform.OS === "web" ? null : <ComposerToolbarButton label="Camera" icon="camera" showChevron={false} onPress={() => void add(takePhoto)} />}
             <ComposerToolbarButton label="File" icon="doc" showChevron={false} onPress={() => void add(pickFiles)} />
@@ -242,7 +248,7 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
         ) : null}
         <ComposerSurface animateLayout={false} style={{ borderRadius: SURFACE_RADIUS, borderCurve: "circular", overflow: "hidden", padding: SURFACE_PADDING }}>
           {problem ? (
-            <View accessibilityRole="alert" className="flex-row items-center gap-1.5 px-4 py-1.5">
+            <View accessibilityRole="alert" className="flex-row items-center gap-1.5 px-4 py-1.5" onLayout={(event) => setProblemHeight(event.nativeEvent.layout.height)}>
               <SymbolView name="exclamationmark.triangle" size={13} tintColorClassName="accent-warning-foreground" type="monochrome" />
               <Text className="min-w-0 flex-1 text-xs text-warning-foreground">{problem.message}</Text>
               {problem.settings && Platform.OS !== "web" ? (

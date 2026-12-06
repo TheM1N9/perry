@@ -2,7 +2,7 @@
  * What was typed or attached and not sent, per chat ("new" for a chat not made yet). Kept on the phone, so it is still
  * there after leaving the chat or closing the app, and forgotten on unpairing. Bounded: the oldest goes first.
  */
-import { onPhone, type LocalFile } from "./files";
+import { moved, onPhone, type LocalFile } from "./files";
 import { clearKept, readKeptNow, writeKept } from "./kept";
 
 export type Draft = { text: string; files: LocalFile[] };
@@ -22,7 +22,7 @@ function draftsOf(serverId: string): Map<string, Draft> {
   clearTimeout(timer);
   timer = undefined;
   const kept = readKeptNow<Kept>(KEPT);
-  held = { serverId, drafts: new Map(kept?.serverId === serverId && Array.isArray(kept.drafts) ? kept.drafts : []) };
+  held = { serverId, drafts: new Map(kept?.serverId === serverId && Array.isArray(kept.drafts) ? kept.drafts.map(([chat, draft]) => [chat, { ...draft, files: draft.files.map(moved) }]) : []) };
   return held.drafts;
 }
 

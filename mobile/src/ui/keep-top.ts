@@ -9,8 +9,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "~/t3/native/native-glass";
 
-/** Frames a tab takes to come back into place, at most. */
-const SETTLES = 36;
+/** How long a tab takes to come back into place, at most. */
+const SETTLES_MS = 600;
 
 /**
  * Give the list the `props`; `scrollTo` moves it to an offset at once, also past its ends (scrollToOverflowEnabled), as
@@ -34,16 +34,17 @@ export function useKeepTop(scrollTo: (y: number) => void, elsewhere = false) {
     touched.current = false;
     put();
     // Again while the screen comes back into place, with its header's room: iPhone moves the list once more then.
-    let frames = SETTLES;
+    const until = Date.now() + SETTLES_MS;
     let frame = requestAnimationFrame(function again() {
       if (touched.current) return;
       put();
-      if (--frames > 0) frame = requestAnimationFrame(again);
+      if (Date.now() < until) frame = requestAnimationFrame(again);
     });
     return () => cancelAnimationFrame(frame);
   }, [put]));
   // The row was in view already, or is gone: what was held back is done now.
-  useEffect(() => { if (NATIVE_LIQUID_GLASS_SUPPORTED && shown.current && !elsewhere) put(); }, [elsewhere, put]);
+  const held = useRef(elsewhere);
+  useEffect(() => { if (NATIVE_LIQUID_GLASS_SUPPORTED && held.current && !elsewhere) put(); held.current = elsewhere; }, [elsewhere, put]);
   return useMemo(() => {
     const ended = (event: NativeSyntheticEvent<NativeScrollEvent>) => { atTop.current = event.nativeEvent.contentOffset.y <= latest.current.top + 1; };
     // The top is above 0 by the header, where a scroll doesn't go unless it is let.

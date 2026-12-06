@@ -265,13 +265,15 @@ export function AssistantMessageRow(props: {
   readonly createdAt: number;
   readonly timeLabel: string;
   readonly showMeta: boolean;
+  /** Its words were on screen already, as it was written: it doesn't come in again. */
+  readonly still?: boolean;
   readonly attachments?: ReactNode;
   readonly markdownStyles: MarkdownStyleSet;
 }) {
   const gt = useGT();
   const iconSubtleColor = useUniwindTheme()["--color-icon-subtle"]!;
   const replyActionSize = useReplyActionSize();
-  const [enterAnimated] = useState(() => isFreshTimestamp(props.createdAt));
+  const [enterAnimated] = useState(() => !props.still && isFreshTimestamp(props.createdAt));
   if (props.markdown.trim().length === 0 && props.attachments === undefined) return null;
   return (
     <Animated.View

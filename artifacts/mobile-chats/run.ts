@@ -92,6 +92,8 @@ try {
   let holdListMs = 0;
   /** While set, a chat's own reads (the chat, its messages, its work) are held this long: what shows first is from memory. */
   let holdChatMs = 0;
+  /** While set, a chat's messages come this long after the rest of it: that its reply has ended is known first. */
+  let holdMessagesMs = 0;
   /** While set, the change stream is refused and those open are cut: changes go by unheard. */
   let streamCut = false;
   /** While set, Perry is one from before the phone could choose a model, access or a computer: it has no such calls. */
@@ -129,11 +131,12 @@ try {
         let drop = false;
         let listPage = false;
         let chatRead = false;
+        let messagesRead = false;
         const startedAt = Date.now();
         if (url.pathname === "/api/backend/call") {
           try { const parsed = JSON.parse(body.toString()); if (parsed.path === "dashboard:listChatsPage") { listCalls.push(parsed.args); listPage = true; }
           if (older && NEWER.has(parsed.path)) { res.writeHead(404, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: `No such function: ${parsed.path}` })); }
-          if (parsed.path === "dashboard:getChatMessages") messageCalls.push(parsed.args);
+          if (parsed.path === "dashboard:getChatMessages") { messageCalls.push(parsed.args); messagesRead = true; }
           if (["dashboard:getChatMessages", "dashboard:getChat", "dashboard:getChatRuns"].includes(parsed.path)) chatRead = true;
           if (parsed.path === "dashboard:sendChat") { sends.push(parsed.args.requestId); if (dropNextSend > 0) { dropNextSend--; drop = true; } } } catch {}
         }
@@ -157,6 +160,7 @@ try {
         res.on("close", () => { if (!drop) upstream.destroy(); });
         if (listPage && holdListMs) setTimeout(() => upstream.end(body), holdListMs);
         else if (chatRead && holdChatMs) setTimeout(() => upstream.end(body), holdChatMs);
+        else if (messagesRead && holdMessagesMs) setTimeout(() => upstream.end(body), holdMessagesMs);
         else upstream.end(body);
       });
       return;
@@ -439,6 +443,30 @@ try {
   check("noDuplicateOnScreen", (await js(`[...document.querySelectorAll('[data-testid="message-user"], [data-testid="message-outgoing"]')].filter(e => e.innerText.includes("lost answer once")).length`)) === 1);
   notes.lostAnswerTrace = apiLog.filter((line) => /sendChat|sendReceipt/.test(line)).slice(-6);
   await until(async () => !(await app.getChat(chatId)).isRunning, "its reply", 60);
+
+  // --- A reply that ends stays where it is while its saved copy comes: never gone, never there twice -----
+  holdMessagesMs = 700;
+  await type('textarea[aria-label="Message"]', "say it once");
+  await tap('[aria-label="Send"]');
+  const handover = await inPage<{ least: number; most: number; saved: boolean }>(`function () {
+    return new Promise((done) => {
+      const start = performance.now();
+      let least = Infinity, most = 0, savedAt = 0;
+      const frame = () => {
+        const now = performance.now();
+        const shown = (id) => [...document.querySelectorAll('[data-testid="' + id + '"]')].filter((e) => e.innerText.includes("reply to: say it once") && e.checkVisibility({ opacityProperty: true, visibilityProperty: true })).length;
+        const saved = shown("message-assistant");
+        const all = saved + shown("live-text");
+        if (all || most) { least = Math.min(least, all); most = Math.max(most, all); }
+        if (saved && !savedAt) savedAt = now;
+        if ((savedAt && now - savedAt > 1500) || now - start > 60000) return done({ least: most ? least : 0, most, saved: savedAt > 0 });
+        requestAnimationFrame(frame);
+      };
+      frame();
+    });
+  }`);
+  holdMessagesMs = 0;
+  check("finishedReplyNeitherBlinksNorDoubles", handover.saved && handover.least === 1 && handover.most === 1, handover);
 
   // --- To the background mid-reply and back: refetched, streamed once, nothing doubled (E23) ----------
   await type('textarea[aria-label="Message"]', "SLOW again");
@@ -768,6 +796,8 @@ try {
   await until(async () => (await text()).includes("as last seen"), "the offline list", 60);
   // The list draws its first rows, then the rest in batches: waited for, not counted at the first paint.
   const keptRows = await until(async () => (await count('[data-testid="chat-row"]')) >= 20, "the kept rows", 10).then(() => true, () => false);
+  // The header says so a moment later, so a quick reconnect doesn't flash it.
+  await until(async () => (await text()).includes("Can't reach"), "the header to say so", 20).catch(() => {});
   const offlineList = await text();
   check("offlineColdStartShowsLastList", keptRows && offlineList.includes("Can't reach"), { rows: await count('[data-testid="chat-row"]'), text: offlineList.slice(0, 300) });
   await shot("10-offline");

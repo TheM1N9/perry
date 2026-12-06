@@ -44,11 +44,12 @@ type Attachment = ChatMessage["attachments"][number];
 type Shown = { url: string; fileName: string; contentType: string; removed?: boolean; local?: boolean; voice?: boolean };
 
 export type Entry =
-  /** `terminal`: the last of its run's replies, which carries Copy, Share and the time (T3's terminal message). */
-  | { kind: "message"; key: string; message: ChatMessage; terminal?: boolean }
+  /** `terminal`: the last of its run's replies, which carries Copy, Share and the time (T3's terminal message). `still`: a reply whose words were on screen as it was written. */
+  | { kind: "message"; key: string; message: ChatMessage; terminal?: boolean; still?: boolean }
   | { kind: "outgoing"; key: string; outgoing: Outgoing }
   | { kind: "work"; key: string; work: Work }
-  | { kind: "live"; key: string; id: Id<"conversations">; since?: number }
+  /** `after`: the last reply saved since the first run seen here. */
+  | { kind: "live"; key: string; id: Id<"conversations">; since?: number; after?: string }
   | { kind: "failure"; key: string; failure: { error?: string; errorCode?: string } };
 
 export function ChatFeed({ chatKey, entries, server, onRetry, onDiscard, header, onAtEndChange, onStartReached,
@@ -180,10 +181,10 @@ const FeedRow = memo(function FeedRow({ entry, server, markdownStyles, userBubbl
   onRetry: (requestId: string) => void; onDiscard: (requestId: string) => void;
 }) {
   switch (entry.kind) {
-    case "message": return <MessageRow message={entry.message} terminal={entry.terminal ?? true} server={server} markdownStyles={markdownStyles} userBubbleMaxWidth={userBubbleMaxWidth} />;
+    case "message": return <MessageRow message={entry.message} terminal={entry.terminal ?? true} still={entry.still ?? false} server={server} markdownStyles={markdownStyles} userBubbleMaxWidth={userBubbleMaxWidth} />;
     case "outgoing": return <OutgoingRow item={entry.outgoing} markdownStyles={markdownStyles} userBubbleMaxWidth={userBubbleMaxWidth} onRetry={onRetry} onDiscard={onDiscard} />;
     case "work": return <WorkFold work={entry.work} serverKey={server.key} />;
-    case "live": return <LiveReply server={server} id={entry.id} since={entry.since} markdownStyles={markdownStyles} />;
+    case "live": return <LiveReply server={server} id={entry.id} since={entry.since} after={entry.after} markdownStyles={markdownStyles} />;
     case "failure": return <TurnErrorRow {...entry.failure} />;
   }
 });
@@ -245,8 +246,8 @@ const cameIn = new Set<string>();
 const CAME_IN = 50;
 
 /** One message from the history, or one the server lists as on its way. */
-const MessageRow = memo(function MessageRow({ message, terminal, server, markdownStyles, userBubbleMaxWidth }: {
-  message: ChatMessage; terminal: boolean; server: Server; markdownStyles: MarkdownStyleSets; userBubbleMaxWidth: number;
+const MessageRow = memo(function MessageRow({ message, terminal, still, server, markdownStyles, userBubbleMaxWidth }: {
+  message: ChatMessage; terminal: boolean; still: boolean; server: Server; markdownStyles: MarkdownStyleSets; userBubbleMaxWidth: number;
 }) {
   const items = shownOf(message.attachments);
   const hasPhotos = items.some((item) => !item.removed && item.contentType.startsWith("image/") && !VOICE_NOTE.test(item.fileName));
@@ -263,7 +264,7 @@ const MessageRow = memo(function MessageRow({ message, terminal, server, markdow
     );
   }
   return (
-    <AssistantMessageRow testID={`message-${message.role}`} markdown={message.text} createdAt={message.createdAt} timeLabel={when(message.createdAt)}
+    <AssistantMessageRow testID={`message-${message.role}`} still={still} markdown={message.text} createdAt={message.createdAt} timeLabel={when(message.createdAt)}
       showMeta={terminal && !message.pending} markdownStyles={markdownStyles.assistant}
       attachments={items.length ? <><Photos items={items} server={server} mine={false} /><Files items={items} mine={false} /></> : undefined} />
   );
@@ -334,14 +335,22 @@ function TurnErrorRow({ error, errorCode }: { error?: string; errorCode?: string
 
 /**
  * The reply being written: T3's run fold counting "Working for 12s", the step it is on, then its words as they
- * stream (turnStreams.getChatStream, the dashboard's LiveReply), redrawn at most ten times a second.
+ * stream (turnStreams.getChatStream, the dashboard's LiveReply), redrawn at most ten times a second. The words stay
+ * until the chat holds them as a message, and go then: they are never gone in between, nor there twice.
  */
-function LiveReply({ server, id, since, markdownStyles }: { server: Server; id: Id<"conversations">; since?: number; markdownStyles: MarkdownStyleSets }) {
+function LiveReply({ server, id, since, after, markdownStyles }: { server: Server; id: Id<"conversations">; since?: number; after?: string; markdownStyles: MarkdownStyleSets }) {
   const iconColor = useUniwindTheme()["--color-icon-subtle"]!;
   const rowSizing = useWorkRowSizing();
   const stream = useQuery(api.turnStreams.getChatStream, { key: server.key, id });
   const activity = useOptionalQuery(api.dashboard.getActivity, { key: server.key, id }).value;
-  const text = useThrottled(stream ?? "", 100);
+  // The words last written, in which run, and the reply they come after. They go with that run, unless they go on in
+  // the next (a message that joined it). An older Perry doesn't list its runs: there they are the stream's own.
+  const [written, setWritten] = useState({ text: "", since, after });
+  if (stream ? stream !== written.text || since !== written.since : written.text && since !== written.since) {
+    setWritten({ text: stream ?? "", since, after: stream && written.text && stream.startsWith(written.text) ? written.after : after });
+  }
+  const shown = useThrottled(written, 100);
+  const text = since === undefined ? (stream ? shown.text : "") : shown.after === after ? shown.text : "";
   const step = activity?.running ? activity.step?.label : undefined;
   const capped = (stream?.length ?? 0) >= STREAM_LIMIT;
   const [mounted] = useState(serverNow);

@@ -9,7 +9,7 @@
  * Without a connection a message can still be written and sent; a line over the composer says it waits.
  */
 import * as Haptics from "expo-haptics";
-import { Stack, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Platform, useColorScheme, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -53,15 +53,8 @@ type ChatId = Id<"conversations">;
 const PAGE = 50;
 /** The feed's last row keeps this gap above the composer (T3's FEED_END_GAP). */
 const FEED_END_GAP = 12;
-/** What Back goes to, by the tab under the chat. */
-const TABS: Record<string, string> = { "(chats)": "Chats", board: "Board", todos: "To-dos", library: "Library" };
-/** The name of what is under this screen, or "Back" over anything but a tab. */
-function under(state: { index?: number; routes: Array<{ name: string; state?: object }> } | undefined): string {
-  const below = state?.routes[(state.index ?? state.routes.length - 1) - 1];
-  if (below?.name !== "(tabs)") return "Back";
-  const tabs = below.state as { index?: number; routes: Array<{ name: string }> } | undefined;
-  return TABS[tabs?.routes[tabs.index ?? 0]?.name ?? "(chats)"] ?? "Back";
-}
+/** A reply that has ended stays up at most this long while its saved copy comes: a run can end without one (a memory checkpoint). */
+const LANDING_MS = 2_000;
 
 /** Without a connection, over the composer: what is wrong, and that a message sent now still goes. */
 function waitingLine(connection: Connection): string | null {
@@ -77,7 +70,7 @@ const CONTENT_MAX_WIDTH = 720;
 
 export default function Thread() {
   // `approval`, `question`: what a notification opened the chat for (src/push/payload.ts).
-  const { id: param, approval: focusApproval, question: focusQuestion, from, opening } = useLocalSearchParams<{ id: string; approval?: string; question?: string; from?: string; opening?: string }>();
+  const { id: param, approval: focusApproval, question: focusQuestion, opening } = useLocalSearchParams<{ id: string; approval?: string; question?: string; opening?: string }>();
   const fresh = param === "new";
   const { session, connection } = usePerry();
   const server: Server = useMemo(() => ({ url: session!.server.url, key: session!.server.key }), [session]);
@@ -104,8 +97,6 @@ export default function Thread() {
   const madeHere = made?.id !== undefined && id === made.id;
   /** The messages and the composer are this chat's as long as this stays the same. */
   const screenKey = madeHere ? "new" : id ?? param;
-  const navigation = useNavigation();
-  const [backTo] = useState(() => under(navigation.getState() as Parameters<typeof under>[0]));
 
   // Held in memory once opened (warm.ts), so coming back to it shows it at once; the top of Chats is held already.
   useEffect(() => { if (id) holdChat(client, key, id); }, [client, key, id]);
@@ -155,9 +146,26 @@ export default function Thread() {
 
   const sending = mine.filter((item) => !listed.has(item.requestId));
   const replying = Boolean(chat?.isRunning && !chat.waiting);
-  const runningRun = runs?.findLast((run) => run.status === "running")?.runId;
   const works = useMemo(() => new Map<string, Work>((runs ?? []).map((run) => [run.runId as string, run])), [runs]);
   const runningSince = runs?.findLast((run) => run.status === "running")?.startedAt;
+
+  // The chat says the reply has ended a moment before its messages hold it (each is a read of its own): until they
+  // do, what was written stays up, so it doesn't blink out and come back.
+  // `first`: the first run seen on this screen; `since`: the one that runs, or ran last.
+  const [ran, setRan] = useState<{ id: ChatId; first: number; since: number } | null>(null);
+  if (replying && id && runningSince !== undefined && (ran?.id !== id || ran.since !== runningSince)) setRan({ id, first: ran?.id === id ? ran.first : runningSince, since: runningSince });
+  const run = ran && ran.id === id ? ran : undefined;
+  const lastReply = run && messages.findLast((message) => message.role === "assistant" && !message.pending && message.createdAt >= run.first);
+  const landing = !replying && run !== undefined && !(lastReply && lastReply.createdAt >= run.since) && Boolean(chat && !chat.waiting && !chat.lastError);
+  useEffect(() => {
+    if (!landing) return;
+    const timer = setTimeout(() => setRan(null), LANDING_MS);
+    return () => clearTimeout(timer);
+  }, [landing]);
+  const live = replying || landing;
+  const since = runningSince ?? run?.since;
+  const firstRun = run?.first;
+  const lastReplyId = lastReply?.id;
 
   // A reply that lands while the chat is open gets a light tap (it is not when it ends in an error).
   const wasReplying = useRef(replying);
@@ -175,14 +183,14 @@ export default function Thread() {
     const lastOfRun = new Map<string, string>();
     for (const message of messages) if (message.runId) lastOfRun.set(message.runId, message.id);
     const folded = new Set<string>();
-    // A reply that runs answers what is saved last, or goes on from it; else the first message on its way is what it
-    // answers, and goes above it whatever its stage says.
+    // A reply that runs goes on from what is saved last when that is of a run still going; else it answers a message on
+    // its way, which goes above it whatever its stage says: the one not waiting in the queue, or the first of those.
     const saved = messages.findLast((message) => !message.pending);
-    let answered = saved !== undefined && (saved.role === "user" || (saved.runId !== undefined && saved.runId === runningRun));
+    const goesOn = saved !== undefined && (runs ? saved.runId !== undefined && works.get(saved.runId)?.status === "running" : saved.role === "user");
+    const asking = goesOn ? [] : messages.filter((message) => message.pending && message.role === "user");
+    const answered = asking.find((message) => !message.queued && !message.steer) ?? asking.find((message) => message.queued?.now) ?? asking[0];
     for (const message of messages) {
-      const asks = !answered && message.pending && message.role === "user";
-      if (asks) answered = true;
-      const behind = replying && !asks && message.pending && (message.queued || message.steer?.status === "pending" || message.steer?.status === "preparing");
+      const behind = live && message !== answered && message.pending && (message.queued || message.steer?.status === "pending" || message.steer?.status === "preparing");
       const runId = message.role === "assistant" ? message.runId : undefined;
       const work = runId ? works.get(runId) : undefined;
       if (runId && !folded.has(runId) && hasFold(work)) {
@@ -191,7 +199,7 @@ export default function Thread() {
       }
       const terminal = !message.runId || lastOfRun.get(message.runId) === message.id;
       // One of this phone's keeps its place as the chat's own copy takes over.
-      (behind ? later : list).push({ kind: "message", key: message.role === "user" && message.attachmentKey ? `sent:${message.attachmentKey}` : message.id, message, terminal });
+      (behind ? later : list).push({ kind: "message", key: message.role === "user" && message.attachmentKey ? `sent:${message.attachmentKey}` : message.id, message, terminal, still: firstRun !== undefined && message.createdAt >= firstRun });
       if (message.failure && message.runId && lastOfRun.get(message.runId) === message.id) list.push({ kind: "failure", key: `failure:${message.id}`, failure: message.failure });
     }
     // The chat's last error, unless a message already shows it: its own run's, or (a reply stopped after a steer
@@ -201,10 +209,10 @@ export default function Thread() {
     if (chat?.lastError && !chat.isRunning && !repeated && !messages.some((message) => message.failure && message.runId === chat.lastErrorRunId)) {
       list.push({ kind: "failure", key: `failure:${chat.lastErrorRunId ?? "last"}`, failure: { error: chat.lastError, errorCode: chat.lastErrorCode } });
     }
-    for (const item of sending) (item.duringReply && replying ? later : list).push({ kind: "outgoing", key: `sent:${item.requestId}`, outgoing: item });
-    if (replying && id) list.push({ kind: "live", key: `live:${id}`, id, ...(runningSince !== undefined ? { since: runningSince } : {}) });
+    for (const item of sending) (item.duringReply && live ? later : list).push({ kind: "outgoing", key: `sent:${item.requestId}`, outgoing: item });
+    if (live && id) list.push({ kind: "live", key: `live:${id}`, id, ...(lastReplyId ? { after: lastReplyId } : {}), ...(since !== undefined ? { since } : {}) });
     return [...list, ...later];
-  }, [messages, sending, replying, chat, id, works, runningSince, runningRun]);
+  }, [messages, sending, live, chat, id, runs, works, since, firstRun, lastReplyId]);
 
   // --- The list -------------------------------------------------------------------------------------------------
   const listRef = useRef<FeedListRef>(null);
@@ -304,8 +312,8 @@ export default function Thread() {
   const offersModels = settings.models.length > 0 && (fresh || Boolean(chat));
   const composerModel = useMemo((): ComposerModel | null => offersModels ? { ...(engine ? { engine } : {}), name: shownModel ?? "Choose a model", ...(shownLevel ? { level: shownLevel } : {}) } : null, [offersModels, engine, shownModel, shownLevel]);
   // Perry never picks an engine for the owner: without one, sending asks for a model first.
-  // So does one picked before whose engine has signed out since.
-  const needsModel = fresh && offersModels && !(engine && model);
+  // So does one picked before whose engine has signed out since, or runs on no computer that is there.
+  const needsModel = fresh && offersModels && !(engine && model && settings.models.some((option) => option.id === model.id && option.engine === model.engine));
   const latestPicks = useRef(picks);
   useEffect(() => { latestPicks.current = picks; });
 
@@ -313,7 +321,7 @@ export default function Thread() {
     if (!fresh && !id) return false;
     if (needsModel) { openSettings(); return false; }
     const requestId = outbox.send({ chatId: id ?? null, text, files, duringReply: replying, ...(fresh ? { picks: latestPicks.current } : {}) });
-    if (fresh) { setMade({ requestId }); sentNewChat(serverId); }
+    if (fresh) { setMade({ requestId }); sentNewChat(serverId, latestPicks.current); }
     void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => { freeze.set(false); });
     return true;
   }, [fresh, id, needsModel, openSettings, outbox, replying, serverId, scrollMessageToEnd, freeze, reduceMotion]);
@@ -446,11 +454,10 @@ export default function Thread() {
     <View style={{ flex: 1, backgroundColor: theme["--color-screen"] }} onLayout={onScreenLayout}>
       {fresh ? <NewChatHeader chatKey={key} serverId={serverId} background={theme["--color-screen"]} /> : <Stack.Screen options={{
         title,
-        headerBackTitle: from === "board" ? "Board" : from === "work" ? "Back" : backTo,
         // What New chat had in the bar goes as it becomes this chat.
-        ...(madeHere ? { headerBackButtonDisplayMode: "default" as const, headerTitle: undefined, headerTitleAlign: undefined, unstable_headerLeftItems: undefined, unstable_headerRightItems: undefined, headerRight: undefined } : {}),
+        ...(madeHere ? { headerTitle: undefined, headerTitleAlign: undefined, unstable_headerLeftItems: undefined, unstable_headerRightItems: undefined, headerRight: undefined } : {}),
         headerStyle: { backgroundColor: theme["--color-screen"] },
-        ...(id && chat ? { headerRight: () => <SettleControl id={id} title={title} settled={chat.settledAt !== undefined} running={chat.isRunning} offline={offline} /> } : {}),
+        ...(id && chat ? { headerRight: () => <SettleControl id={id} title={title} settled={chat.settledAt !== undefined} running={chat.isRunning || busy} offline={offline} /> } : {}),
       }} />}
       <View className="px-4">
         {/* What the line over the composer says is enough, unless there is something to do about it, or nothing to write in. */}

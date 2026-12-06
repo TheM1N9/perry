@@ -12,6 +12,9 @@ export async function compatible(file: LocalFile): Promise<LocalFile> {
   return file;
 }
 
+/** A browser's addresses don't move. */
+export const moved = (file: LocalFile) => file;
+
 /** A blob: address may be from a page gone since, which only fetching it would tell. */
 export const onPhone = (uri: string) => !uri.startsWith("blob:");
 

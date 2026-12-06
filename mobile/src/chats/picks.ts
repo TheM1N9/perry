@@ -44,8 +44,16 @@ function setNewPicks(serverId: string, picks: Picks) {
 
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 
+/** The model and thinking of the new chat sent last, until Perry names another last chat than it did then (`over`): offline it can't yet. */
+let sent: { serverId: string; last: Picks; over: string } | null = null;
+/** The last chat's picks as Perry named them last. */
+let named = "";
+
 /** A new chat was sent: its model and thinking are the last chat's now; access and the computer were for that chat alone. */
-export const sentNewChat = (serverId: string) => setNewPicks(serverId, {});
+export function sentNewChat(serverId: string, { engine, model, effort }: Picks) {
+  sent = { serverId, last: { engine, model, effort }, over: named };
+  setNewPicks(serverId, {});
+}
 
 /**
  * The owner takes a message back. What a chat not made yet was picked with is there for the next new one (its access only
@@ -66,6 +74,7 @@ export function forgetNewAccess(serverId: string) {
 export function clearPicks() {
   held = null;
   offered = null;
+  sent = null;
   clearKept(PICKS);
   clearKept(OFFERED);
 }
@@ -137,7 +146,14 @@ export function useChatPicks(server: { key: string; serverId: string }, id: Id<"
   const accessRead = useQuiet(api.dashboard.getDefaultAccess, { key });
 
   const models = useMemo(() => modelsRead.value?.models ?? (modelsRead.gone ? [] : known.models ?? []), [modelsRead.value, modelsRead.gone, known.models]);
-  const last = lastRead.value ?? known.last;
+  const lastNamed = lastRead.value ?? known.last;
+  const lastKey = JSON.stringify(lastNamed ?? null);
+  useEffect(() => {
+    if (id) return;
+    named = lastKey;
+    if (sent && sent.over !== lastKey) sent = null;
+  }, [id, lastKey]);
+  const last = sent?.serverId === serverId && sent.over === lastKey ? sent.last : lastNamed;
   const defaultAccess = accessRead.value ?? (accessRead.gone ? undefined : known.access);
 
   // Kept as offered to a new chat on any computer, so the next launch starts with the same.

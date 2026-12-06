@@ -98,7 +98,7 @@ function Screens() {
     }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       {/* New chat as the app opens on it is simply there (src/perry/place.tsx); any other chat slides in. */}
-      <Stack.Screen name="chat/[id]" options={({ route }) => ({ headerBackTitle: "Chats", ...((route.params as { opening?: string } | undefined)?.opening ? { animation: "none" as const } : {}) })} />
+      <Stack.Screen name="chat/[id]" options={({ route }) => ({ headerBackTitle: "Back", headerBackButtonDisplayMode: "minimal", ...((route.params as { opening?: string } | undefined)?.opening ? { animation: "none" as const } : {}) })} />
       {/* A chat's model, thinking, access and computer, as tall as what it offers. */}
       <Stack.Screen name="chat-settings" options={Platform.OS === "android" ? { presentation: "modal", headerShown: false }
         : { presentation: "formSheet", sheetAllowedDetents: "fitToContents", sheetGrabberVisible: false, sheetCornerRadius: 34, headerShown: false,

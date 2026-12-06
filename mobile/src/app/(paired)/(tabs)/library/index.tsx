@@ -9,7 +9,7 @@
  * copy, read only. Only the view on screen is read, and only while the tab is in focus. `?view=meetings` opens on
  * Meetings.
  */
-import { router, useIsFocused, useLocalSearchParams } from "expo-router";
+import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SectionList, View, type TextInputInstance } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
@@ -36,7 +36,7 @@ import { SegmentedControl } from "~/t3/components/ui/SegmentedControl";
 import { MOBILE_SHAPE } from "~/t3/lib/designTokens";
 import { useKeepTop } from "~/ui/keep-top";
 import { ConnectionBanner } from "~/ui";
-import { UnderBar } from "~/ui/header";
+import { BehindBar, tabTitle, UnderBar, useAwayTitle } from "~/ui/header";
 import { ProgressLine } from "~/ui/progress-line";
 import { useSteady } from "~/ui/steady";
 
@@ -82,11 +82,13 @@ export default function Library() {
   const unavailable = view === "files" ? files.unavailable : meetings.unavailable;
   const shown = view === "files" ? shownFiles : shownMeetings;
   const updating = focused && !live && !offline && !unavailable;
+  const away = useAwayTitle();
   const lining = useSteady(updating && shown !== null);
   const checking = useSteady(updating && shown === null);
 
   return (
     <View className="flex-1 bg-screen">
+      <Stack.Screen options={tabTitle("Library", away)} />
       {/* The switch heads the list, so it scrolls under T3's clear bar with the rest. The list's own sides (16), not
           px-4, which is 14 at Perry's rem: the switch lines up with the search and grid. */}
       {(() => {
@@ -101,6 +103,7 @@ export default function Library() {
           ? <Files key="files" top={top} items={shownFiles} total={files.value?.total} server={server} now={now} checking={checking} unavailable={unavailable && !shownFiles} />
           : <Meetings key="meetings" top={top} meetings={shownMeetings} now={now} checking={checking} unavailable={unavailable && !shownMeetings} />;
       })()}
+      <BehindBar />
       {lining ? <UnderBar><ProgressLine label={view === "files" ? "Updating your files" : "Updating your meetings"} /></UnderBar> : null}
       <LibraryNotice />
     </View>

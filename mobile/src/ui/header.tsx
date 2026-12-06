@@ -9,14 +9,17 @@
  */
 import type { Stack } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
-import type { ComponentProps, ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { Platform, View } from "react-native";
+import type { Connection } from "~/perry/connection";
+import { usePerry } from "~/perry/provider";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { GLASS_HEADER_OPTIONS } from "~/t3/native/glass-header-options";
 import { nativeHeaderScrollEdgeEffects } from "~/t3/native/scrollEdgeEffects";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "~/t3/native/native-glass";
 import { font } from "~/theme";
+import { useSteady } from "./steady";
 
 export type ScreenOptions = Exclude<NonNullable<ComponentProps<typeof Stack.Screen>["options"]>, (...args: never[]) => unknown>;
 
@@ -45,15 +48,49 @@ function TabTitle({ title, tone, testID }: { title: string; tone?: "warning"; te
 
 /**
  * A tab's bar: its name at the top left. On an iPhone it is the bar's leading item without the glass a button gets;
- * elsewhere the title, aligned left. What scrolls under it is hidden by a hard edge, as in Chats: a soft one left rows
- * showing through a name this large. `shown` replaces the name on screen (the Board's "Perry is paused"), while the
+ * elsewhere the title, aligned left. What scrolls under it is hidden by the screen's own colour (BehindBar): iOS's blur
+ * leaves rows showing through a name this large. `shown` replaces the name on screen (the Board's "Perry is paused"), while the
  * tab keeps its name for Back and the system.
  */
 export function tabTitle(title: string, shown?: { title: string; tone?: "warning"; testID?: string }): ScreenOptions {
   const label = <TabTitle title={shown?.title ?? title} tone={shown?.tone} testID={shown?.testID} />;
   return Platform.OS === "ios"
-    ? { title, headerTitle: "", ...(NATIVE_LIQUID_GLASS_SUPPORTED ? { scrollEdgeEffects: { ...nativeHeaderScrollEdgeEffects(Platform.OS, Platform.Version), top: "hard" } } : {}), unstable_headerLeftItems: () => [{ type: "custom", element: label, hidesSharedBackground: true }] }
+    ? { title, headerTitle: "", ...(NATIVE_LIQUID_GLASS_SUPPORTED ? { scrollEdgeEffects: { ...nativeHeaderScrollEdgeEffects(Platform.OS, Platform.Version), top: "hidden" } } : {}), unstable_headerLeftItems: () => [{ type: "custom", element: label, hidesSharedBackground: true }] }
     : { title, headerTitleAlign: "left", headerTitle: () => label };
+}
+
+/** Why Perry is out of reach, in a bar's few words; null while it is there or being connected to. */
+export function awayWords(connection: Connection): string | null {
+  switch (connection.status) {
+    case "offline": return connection.cause === "phone" ? "You're offline" : "Can't reach Perry";
+    case "outdated":
+    case "unauthorized": return "Can't reach Perry";
+    case "restarting": return "Perry is restarting…";
+    default: return null;
+  }
+}
+
+/** A bar waits this long before it says so, so a quick reconnect doesn't flash it. */
+const AWAY_AFTER_MS = 800;
+
+/**
+ * What a tab's bar says in place of its name while Perry is out of reach, as Chats' does: the notice that says more is
+ * at the top of the list, which may be scrolled away. It stays while the next look connects.
+ */
+export function useAwayTitle(): { title: string; tone: "warning" } | undefined {
+  const { connection } = usePerry();
+  const words = awayWords(connection);
+  const [last, setLast] = useState(words);
+  if (words !== null && words !== last) setLast(words);
+  const shown = useSteady(words !== null || (connection.status === "connecting" && last !== null), AWAY_AFTER_MS);
+  if (connection.status === "online" && !shown && last !== null) setLast(null);
+  return shown && last ? { title: last, tone: "warning" } : undefined;
+}
+
+/** Under a tab's clear bar, over its list: the screen's own colour, so no row shows through the tab's name. Put it after the list. */
+export function BehindBar() {
+  const bar = useHeaderHeight();
+  return NATIVE_LIQUID_GLASS_SUPPORTED ? <View pointerEvents="none" className="absolute inset-x-0 top-0 z-10 bg-screen" style={{ height: bar }} /> : null;
 }
 
 /**

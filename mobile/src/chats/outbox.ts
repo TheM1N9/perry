@@ -23,7 +23,7 @@ import { BackendError, WriteOutcomeUnknownError, type BackendClient } from "@/cl
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { attachStorage } from "./contract";
-import { uploadFile, type LocalFile } from "./files";
+import { moved, uploadFile, type LocalFile } from "./files";
 import { clearKept, readKept, writeKept } from "./kept";
 import type { Picks } from "./picks";
 
@@ -57,6 +57,8 @@ const MAX_ENTRIES = 50;
 const UPLOAD_RETRIES_MS = [1_000, 3_000];
 /** A message cut off while the connection stands is tried again after this long, then twice that, and so on; after the last it shows as not sent, with why. */
 const RETRY_MS = 5_000;
+/** Whether Perry has a message is asked again this long after the connection cut the question off. */
+const ASK_AGAIN_MS = 2_000;
 const RETRIES = 4;
 const KEPT = "outbox";
 const INTERRUPTED = "The app closed before this was sent.";
@@ -74,18 +76,9 @@ export function newRequestId(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/** Waits until the change stream is connected again (the connection's own retries bring it back), or the signal aborts. */
-function connected(client: BackendClient, signal: AbortSignal) {
-  return new Promise<void>((resolve) => {
-    if (client.connectionSnapshot() === "connected" || signal.aborted) return resolve();
-    const done = () => { stop(); signal.removeEventListener("abort", done); resolve(); };
-    const stop = client.subscribeConnection(() => { if (client.connectionSnapshot() === "connected") done(); });
-    signal.addEventListener("abort", done);
-  });
-}
-
 function pause(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve();
     const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
     const timer = setTimeout(done, ms);
     signal.addEventListener("abort", done);
@@ -133,7 +126,7 @@ export class Outbox {
     this.unsent = new Map([...(Array.isArray(kept.unsent) ? kept.unsent : []), ...this.unsent]);
     const known = new Set(this.items.map((item) => item.requestId));
     const back = kept.items.filter((item) => !known.has(item.requestId) && item.stage !== "sent")
-      .map((item): Outgoing => ({ ...item, stage: "failed", error: item.stage === "failed" && item.error ? item.error : INTERRUPTED, transient: isWaiting(item), upload: undefined }));
+      .map((item): Outgoing => ({ ...item, files: item.files.map(moved), stage: "failed", error: item.stage === "failed" && item.error ? item.error : INTERRUPTED, transient: isWaiting(item), upload: undefined }));
     const all = [...back, ...this.items];
     // Too many: the oldest given up make room, never one that still goes.
     let over = all.length - MAX_ENTRIES;
@@ -151,15 +144,36 @@ export class Outbox {
     if (this.client.connectionSnapshot() === "connected") this.retryTransient();
   }
 
+  /** Asks Perry whether it has a message, until it answers, or the message is removed or sent again meanwhile. */
   private async confirm(requestId: string, chatId: Id<"conversations">) {
-    await connected(this.client, this.life.signal);
-    if (this.closed) return;
-    try {
-      const sent = await this.client.query(api.dashboard.sendReceipt, { key: this.key, id: chatId, requestId });
-      if (sent && this.get(requestId)?.stage === "failed" && !this.running.has(requestId)) this.reached(requestId, chatId);
-    } catch {
-      // Not known yet: it stays not sent, and Retry asks again (sendChat keeps one message per requestId).
+    for (;;) {
+      await this.connected(this.life.signal);
+      if (this.closed || this.get(requestId)?.stage !== "failed") return;
+      try {
+        const sent = await this.client.query(api.dashboard.sendReceipt, { key: this.key, id: chatId, requestId });
+        if (sent && this.get(requestId)?.stage === "failed" && !this.running.has(requestId)) this.reached(requestId, chatId);
+        return;
+      } catch (error) {
+        // Perry won't say: it stays not sent, and Retry asks again (sendChat keeps one message per requestId).
+        if (!transport(error)) return;
+        await pause(ASK_AGAIN_MS, this.life.signal);
+      }
     }
+  }
+
+  /** What waits for the connection, looked at again as it comes and as the client is replaced. */
+  private waking = new Set<() => void>();
+
+  /** Waits until the change stream is connected, over whichever client the session has by then, or the signal aborts. */
+  private connected(signal: AbortSignal) {
+    return new Promise<void>((resolve) => {
+      const there = () => this.client.connectionSnapshot() === "connected";
+      if (there() || signal.aborted) return resolve();
+      const done = () => { this.waking.delete(look); signal.removeEventListener("abort", done); resolve(); };
+      const look = () => { if (there()) done(); };
+      this.waking.add(look);
+      signal.addEventListener("abort", done);
+    });
   }
 
   /** Tell the screens, and keep what is not yet sent for the next launch. */
@@ -189,8 +203,11 @@ export class Outbox {
     this.client = client;
     // Back online: what failed only for want of a connection goes again, once.
     this.stopConnection = client.subscribeConnection(() => {
-      if (client.connectionSnapshot() === "connected") this.retryTransient();
+      if (client.connectionSnapshot() !== "connected") return;
+      for (const look of [...this.waking]) look();
+      this.retryTransient();
     });
+    for (const look of [...this.waking]) look();
     this.retryTransient();
   }
 
@@ -377,26 +394,26 @@ export class Outbox {
         this.set(requestId, { stage: "checking" });
         for (;;) {
           // The session's client may have changed meanwhile: asked over the one in use.
-          await connected(this.client, signal);
+          await this.connected(signal);
           signal.throwIfAborted();
           try {
             if (!await this.client.query(api.dashboard.sendReceipt, { key, id: chatId, requestId })) await this.client.mutation(api.dashboard.sendChat, args());
             break;
           } catch (again) {
             if (!transport(again)) throw again;
-            await new Promise((resolve) => setTimeout(resolve, 2_000));
+            await pause(ASK_AGAIN_MS, signal);
           }
         }
       }
       if (!signal.aborted) this.reached(requestId, chatId);
     } catch (error) {
       if (signal.aborted) return;
-      const moved = this.client !== client;
-      const cutOff = !moved && transport(error) && client.connectionSnapshot() === "connected";
+      const replaced = this.client !== client;
+      const cutOff = !replaced && transport(error) && client.connectionSnapshot() === "connected";
       const tries = (this.get(requestId)?.tries ?? 0) + (cutOff ? 1 : 0);
-      this.set(requestId, { stage: "failed", error: message(error), tries, transient: moved || (transport(error) && tries <= RETRIES) });
+      this.set(requestId, { stage: "failed", error: message(error), tries, transient: replaced || (transport(error) && tries <= RETRIES) });
       // Cut short by a client the session has replaced: straight on over the new one (from where it got to).
-      if (moved) queueMicrotask(() => this.retry(requestId));
+      if (replaced) queueMicrotask(() => this.retry(requestId));
       // Cut off while the connection stands (a gateway in front of Perry): no reconnect will come to send it, so it is tried again shortly.
       else if (cutOff && tries <= RETRIES) {
         void pause(RETRY_MS * 2 ** (tries - 1), this.life.signal).then(() => {
