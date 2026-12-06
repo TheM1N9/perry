@@ -42,8 +42,8 @@ class Phone {
   id = "";
   private child: ChildProcess;
   private dials = 0;
-  constructor(readonly perryId: string, readonly secret = randomBytes(32).toString("hex"), direct?: string) {
-    this.child = spawn("node", [join(REPO, "artifacts", "anywhere", "phone.mjs"), JSON.stringify({ key: secret, perry: perryId, direct })], { cwd: REPO, stdio: ["pipe", "pipe", "inherit"] });
+  constructor(readonly perryId: string, readonly secret = randomBytes(32).toString("hex"), direct?: string, from?: number) {
+    this.child = spawn("node", [join(REPO, "artifacts", "anywhere", "phone.mjs"), JSON.stringify({ key: secret, perry: perryId, direct, from })], { cwd: REPO, stdio: ["pipe", "pipe", "inherit"] });
     let rest = "";
     this.child.stdout!.on("data", (chunk) => { const lines = (rest + chunk).split("\n"); rest = lines.pop()!; for (const line of lines) this.heard.push({ ...JSON.parse(line), at: Date.now() }); });
     phones.push(this);
@@ -608,7 +608,7 @@ try {
   });
   await step("13 one phone has at most 4 of Perry's change streams", async () => {
     const streams = Array.from({ length: 12 }, () => watch(dan.port, "x"));
-    await until("the rest refused", () => streams.filter((stream) => /^HTTP\/1\.1 429/.test(stream.text)).length === 8, 15);
+    await until("the rest refused", () => streams.filter((stream) => stream.text.startsWith("HTTP/1.1 429")).length === 8, 15);
     assert.equal(open, 4);
     assert.match(streams.find((stream) => stream.text.includes(" 429 "))!.text, /retry-after: 5/i);
     streams.forEach((stream) => stream.end());
@@ -677,6 +677,26 @@ try {
     assert.ok((await Promise.all(going)).flat().every((one) => one.event === "no answer"));
     crowd.forEach((one) => one.end());
     return { strangers: 30, connectMs: back.ms };
+  });
+  await step("37 a phone calls again from an address another one had", async () => {
+    const port = 40_000 + Math.floor(Math.random() * 9000);
+    const secrets = [randomBytes(32).toString("hex"), randomBytes(32).toString("hex")];
+    const list: Array<[string, string]> = [[firstId, "dev1"]];
+    for (const [n, key] of secrets.entries()) {
+      const one = await new Phone(dan.perryId, key, undefined, port).ready();
+      list.push([one.id, `dev${n + 2}`]);
+      worker.send({ type: "phones", phones: list });
+      await sleep(500);
+      assert.equal((await one.dial()).event, "connected");
+      await one.hear("direct");
+      await sleep(1000);
+      assert.equal((await one.dial()).event, "connected");
+      await sleep(500);
+      assert.equal((await ask(one.port, "GET", "/api/version")).status, 200);
+      assert.equal(seen["x-perry-anywhere"], `the-mark.dev${n + 2}`);
+      one.end();
+      await sleep(1000);
+    }
   });
   await step("32 a phone taken off the list gets no answer at the address it had", async () => {
     const dialled = dan.heard.length;

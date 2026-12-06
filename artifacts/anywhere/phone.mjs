@@ -5,6 +5,7 @@
  *
  *   node phone.mjs '{"key":"<hex>","perry":"<endpoint id>"}'                 found as a phone finds Perry, by its key
  *   node phone.mjs '{"key":"…","perry":"…","direct":"127.0.0.1:1234"}'      knocking on that port, with no relay
+ *   node phone.mjs '{"key":"…","perry":"…","from":41234}'                   sending from that port of this computer
  *
  * Says one JSON line for each thing that happens. "dial <n>" and "end" on its input do those.
  */
@@ -12,7 +13,7 @@ import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { Endpoint, EndpointAddr, EndpointId, presetMinimal, RelayMode } from "@number0/iroh";
 
-const { key, perry, direct } = JSON.parse(process.argv[2]);
+const { key, perry, direct, from } = JSON.parse(process.argv[2]);
 const ALPN = [...Buffer.from("perry/phone/1")];
 const say = (event, more = {}) => console.log(JSON.stringify({ event, ...more }));
 
@@ -24,7 +25,7 @@ if (direct) {
   builder.relayMode(RelayMode.disabled());
   endpoint = await builder.bind();
 } else {
-  endpoint = await Endpoint.bind({ secretKey: [...Buffer.from(key, "hex")] });
+  endpoint = await Endpoint.bind({ secretKey: [...Buffer.from(key, "hex")], ...(from ? { bindAddr: `0.0.0.0:${from}` } : {}) });
   await endpoint.online();
 }
 let connection = null;

@@ -155,9 +155,12 @@ function callerOf(from) {
   if (from.kind === "ip") for (const phone of phones.values()) if (phone.addresses.has(from.addr)) return phone;
 }
 
-/** The direct addresses a phone's proven connection uses, newest last. */
+/** The direct addresses a phone's proven connection uses, newest last. Each is one phone's: a router gives it to another in time. */
 function remember(phone, paths) {
-  for (const path of paths) if (path.isIp) { phone.addresses.delete(path.remoteAddr); phone.addresses.add(path.remoteAddr); }
+  for (const path of paths) if (path.isIp) {
+    for (const any of phones.values()) any.addresses.delete(path.remoteAddr);
+    phone.addresses.add(path.remoteAddr);
+  }
   for (const oldest of phone.addresses) if (phone.addresses.size > ADDRESSES) phone.addresses.delete(oldest); else break;
 }
 
