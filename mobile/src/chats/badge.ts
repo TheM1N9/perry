@@ -12,6 +12,8 @@ import { CHAT_PAGE } from "./pages";
 const NAME = functionName(listChatsPage);
 /** A Perry from before `personal` refuses it: the badge then counts every chat, as it did before. */
 const REFUSED = /Unexpected argument personal/;
+/** The paired Perry that refused it, replaced when another is paired, so the refused page isn't asked again. */
+let refusedKey: string | null = null;
 
 /** A page of the list, live; nothing for no arguments. */
 function usePage(key: string, personal: boolean, wanted: boolean): { page?: ChatsPage; error?: Error } {
@@ -25,8 +27,10 @@ function usePage(key: string, personal: boolean, wanted: boolean): { page?: Chat
 }
 
 export function useUnseenBadge(key: string): string | undefined {
-  const own = usePage(key, true, true);
-  const refused = Boolean(own.error && REFUSED.test(own.error.message));
+  const known = refusedKey === key;
+  const own = usePage(key, true, !known);
+  if (!known && own.error && REFUSED.test(own.error.message)) refusedKey = key;
+  const refused = refusedKey === key;
   const all = usePage(key, false, refused);
   // An error leaves no badge rather than taking the tabs down: the list itself says what went wrong.
   const page = refused ? all.page : own.page;

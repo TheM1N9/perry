@@ -83,7 +83,7 @@ try {
   // --- The app and Perry on one origin, as a browser needs ---------------------------------------------
   let dropNextSend = 0;
   const sends: string[] = [];
-  const listCalls: Array<{ cursor: string | null; numItems: number; search?: string }> = [];
+  const listCalls: Array<{ cursor: string | null; numItems: number; search?: string; personal?: boolean }> = [];
   /** The chat pages the phone reads: one live query whose size grows by a page as older messages are asked for. */
   const messageCalls: Array<{ id: string; paginationOpts: { numItems: number; cursor: string | null } }> = [];
   let offline = false;

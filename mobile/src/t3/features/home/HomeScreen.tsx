@@ -103,7 +103,7 @@ export function HomeScreen(props: HomeScreenProps) {
     onScrollBeginDrag: handleScrollBeginDrag,
   });
   const { rows } = props;
-  // A one-line row: its padding (py-2.5), the title, the line under it (mt-0.5) and the divider.
+  // A one-line row: its padding (py-2.5), the title, the line under it (mt-1) and the divider.
   const screen = useWindowDimensions();
   const metrics = useThreadRowMetrics();
   const estimatedRowHeight = Math.round(20 + metrics.titleLineHeight + 4 + metrics.metadataLineHeight + 1);
