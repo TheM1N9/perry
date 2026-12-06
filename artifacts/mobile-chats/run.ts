@@ -74,12 +74,16 @@ try {
     await call("dashboard:sendChat", { key: KEY, id: longChat, text: `seed message ${i}` });
     await until(async () => { const last = (await app.messagesOf(longChat)).at(-1); return !(await app.getChat(longChat)).isRunning && last?.role === "assistant" && last.createdAt > before; }, `seed reply ${i}`, 60);
   }
+  // A schedule's chat: it belongs on the Board, so the phone's Chats, its search and its badge leave it out.
+  const job = await call<string>("jobs:saveFromDashboard", { key: KEY, name: "Evening digest", prompt: "Say hello in one line.", schedule: "0 21 * * *" });
+  await call("jobs:runNow", { key: KEY, id: job });
+  await until(() => rows("conversations").some((c: any) => c.jobId === job), "the schedule's chat", 60);
   const seeding = Promise.resolve();
 
   // --- The app and Perry on one origin, as a browser needs ---------------------------------------------
   let dropNextSend = 0;
   const sends: string[] = [];
-  const listCalls: Array<{ cursor: string | null; numItems: number; search?: string }> = [];
+  const listCalls: Array<{ cursor: string | null; numItems: number; search?: string; personal?: boolean }> = [];
   /** The chat pages the phone reads: one live query whose size grows by a page as older messages are asked for. */
   const messageCalls: Array<{ id: string; paginationOpts: { numItems: number; cursor: string | null } }> = [];
   let offline = false;
@@ -183,12 +187,24 @@ try {
   const titles = await js(`[...document.querySelectorAll('[data-testid="chat-row"]')].map(e => e.getAttribute("aria-label").split(",")[0])`) as string[];
   const cursors = [...new Set(listCalls.filter((c) => c.cursor && !c.search).map((c) => c.cursor))];
   check("listPagesInOnScrollWithoutGapsOrRepeats", cursors.length >= 2 && titles.includes("Seed chat 01") && new Set(titles).size === titles.length, { cursors: cursors.length, rendered: titles.length, last: titles.at(-1) });
+  check("scheduleChatsLeftOutOfChats", !titles.some((title) => title.includes("Evening digest")) && listCalls.length > 0 && listCalls.every((c) => c.personal === true), { titles: titles.filter((title) => title.includes("digest")), unasked: listCalls.filter((c) => c.personal !== true).length });
+  // Search sits behind the header's round magnifier, as T3's does; its field shows once it is pressed.
+  check("searchFieldHiddenUntilAsked", !(await visible('input[aria-label="Search chats"]')));
+  await tap('[role="button"][aria-label="Search chats"]');
+  await until(() => visible('input[aria-label="Search chats"]'), "the search field", 10);
   await type('input[aria-label="Search chats"]', "zebra");
   await until(async () => (await count('[data-testid="chat-row"]')) === 1, "search to narrow the list", 20);
   check("searchFindsByTitle", (await text()).includes("Zebra crossing plans"));
-  await type('input[aria-label="Search chats"]', "");
+  // The field's words are replaced, not added to (typing appends).
   await js(`(() => { const e = document.querySelector('input[aria-label="Search chats"]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(e, ""); e.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+  await type('input[aria-label="Search chats"]', "digest");
+  await until(async () => listCalls.some((c) => c.search === "digest"), "the search for the schedule's chat", 20);
+  await sleep(1500);
+  check("searchLeavesOutScheduleChats", (await count('[data-testid="chat-row"]')) === 0 && !(await text()).includes("Evening digest"));
+  // The magnifier, now Close search, clears the search and puts the field away.
+  await tap('[role="button"][aria-label="Close search"]');
   await until(async () => (await count('[data-testid="chat-row"]')) >= 20, "the list back", 20);
+  check("closeSearchPutsTheFieldAway", !(await visible('input[aria-label="Search chats"]')));
   await shot("1-list");
 
   // --- New chat, a reply streams in live, steer it, stop it ---------------------------------------------

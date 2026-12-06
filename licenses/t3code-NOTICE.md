@@ -107,6 +107,22 @@ up to two lines, without who wrote it, the longest word first) and a subset of `
 The route that feeds them,
 `mobile/src/app/(paired)/(tabs)/(chats)/index.tsx`, follows T3's `HomeRouteScreen.tsx`.
 
+The Chats home's header and the tab bar follow T3 Code's phone home. The row's line under the title is T3's metadata
+line (a small icon, then `text-xs` tertiary text), and its run status takes the time's place, as T3's does.
+Adapted, each naming Perry's edits at its top: `components/CompactBrandTitle.tsx` (Perry's app icon and name in
+place of T3's wordmark, "Code" and stage badge, put in the header's leading item, since Perry's
+react-native-screens lacks the editor navigation-item style T3's fork has), `features/home/WorkspaceConnectionTitle.tsx`
+(Perry's status in the brand's place, given as a prop), `native/glass-header-options.ts` (Expo Router's options
+type, without the navigation-item style) with `native/scrollEdgeEffects.ts` as is, and
+`features/layout/workspace/WorkspaceTabDock.ios.tsx` and `WorkspaceTabDock.tsx` (Perry's tabs, badges and New chat as
+props; the phone's floating placement only). The dock's native view is T3's, in a local Expo module,
+`mobile/modules/t3-native-controls/` (from T3's `apps/mobile/modules/t3-native-controls/`): `T3SidebarTabBarView.swift`
+(Perry's tabs as items with SF Symbols and badges, compose's label and disabled state, and the bar's height given
+to the tab bar controller beside it as bottom safe area, since Perry hides the system tab bar for it),
+`T3NativeControlsModule.swift` (only that view) and `T3NativeControls.podspec`, each naming Perry's edits at its top.
+Search behind a round magnifier follows T3's `WorkspaceToolbar.tsx`: on an iPhone, Expo Router's native search bar in
+T3's integrated-button placement, and its header items as Expo Router's native toolbar.
+
 The Board tab copies no further T3 files. It asks a task's question and a change to Brain in a sheet with the same
 `PendingUserInputCard` and `PendingApprovalCard` (`mobile/src/app/(paired)/ask/[id].tsx`), presented as a form sheet
 with detents and a grabber, and on Android as a modal, as T3 Code's route options present its sheets. Its lanes,
