@@ -164,7 +164,7 @@ const CURRENT_ADDRESS_GRACE_MS = 1_500;
  * Nothing but this keyless request goes to an address before it has answered
  * with the right server id. The rest are let go once one is taken.
  */
-export async function probeAddresses(urls: string[], options: { serverId?: string; signal?: AbortSignal; warm?: Set<string>; current?: string } = {}): Promise<AddressProbe> {
+export async function probeAddresses(urls: string[], options: { serverId?: string; signal?: AbortSignal; warm?: Set<string>; current?: string; paired?: boolean } = {}): Promise<AddressProbe> {
   const { serverId, signal, warm, current } = options;
   const controller = new AbortController();
   const stop = () => controller.abort();
@@ -261,7 +261,9 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
     tailnet: allTailnet,
     silent: failures.some(({ url, probe }) => url === current && probe.kind === "unreachable" && probe.silent),
     reason: allTailnet ? "Can't reach Perry over Tailscale. Turn on Tailscale on this phone."
-      : (urls.length === 1 ? failures[0]?.probe.reason ?? `Can't reach ${host(urls[0]!)}.`
+      // Once paired, the address says nothing to the owner; what to look at does.
+      : (urls.length === 1 && options.paired ? "No answer from your computer. Check that it's awake and Perry is running."
+        : urls.length === 1 ? failures[0]?.probe.reason ?? `Can't reach ${host(urls[0]!)}.`
         : "Can't reach Perry at any of its addresses. Check that your computer is on and Perry is running.") + awayHint + localHint,
   };
 }

@@ -133,7 +133,7 @@ export async function watchConnection(options: {
       const onNetwork = network().changedAt;
       const fresh = handed && handed.url === url && handed.version.serverId === serverId && handed.network === onNetwork
         && Date.now() - handed.at < FOUND_FRESH_MS;
-      const probe: AddressProbe = fresh ? { kind: "ok", url, version: handed.version } : await probeAddresses(urls, { serverId, signal, warm,
+      const probe: AddressProbe = fresh ? { kind: "ok", url, version: handed.version } : await probeAddresses(urls, { serverId, signal, warm, paired: true,
         // The address in use is only worth waiting for once it has been used.
         ...(seen.at > -Infinity ? { current: url } : {}) });
       if (signal.aborted) break;

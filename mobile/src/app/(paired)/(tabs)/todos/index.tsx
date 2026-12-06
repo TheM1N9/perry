@@ -172,7 +172,7 @@ export default function Todos() {
       <ScrollView ref={scroll} {...keepTop} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets onScrollBeginDrag={closeOpenRow}
         contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-28 pt-2">
         <ConnectionBanner />
-        {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">Can't reach Perry. This is your list as last seen, and nothing can be changed until Perry is back.</Text> : null}
+        {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">This is your list as last seen. Nothing can be changed until Perry is back.</Text> : null}
         {failed ? <Text accessibilityRole="alert" className="px-2 text-sm text-foreground-muted">Perry can't show your to-dos right now{shown ? ". This is your list as last seen." : "."}</Text> : null}
         <QuickAdd disabled={readOnly} zone={shown?.timezone} />
         {!sections ? checking ? <Text accessibilityLiveRegion="polite" className="px-2 text-sm text-foreground-muted">Loading your to-dos…</Text> : null : (

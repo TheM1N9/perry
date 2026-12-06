@@ -14,6 +14,7 @@ import { Platform, View } from "react-native";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { GLASS_HEADER_OPTIONS } from "~/t3/native/glass-header-options";
+import { nativeHeaderScrollEdgeEffects } from "~/t3/native/scrollEdgeEffects";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "~/t3/native/native-glass";
 import { font } from "~/theme";
 
@@ -44,13 +45,14 @@ function TabTitle({ title, tone, testID }: { title: string; tone?: "warning"; te
 
 /**
  * A tab's bar: its name at the top left. On an iPhone it is the bar's leading item without the glass a button gets;
- * elsewhere the title, aligned left. `shown` replaces the name on screen (the Board's "Perry is paused"), while the
+ * elsewhere the title, aligned left. What scrolls under it is hidden by a hard edge, as in Chats: a soft one left rows
+ * showing through a name this large. `shown` replaces the name on screen (the Board's "Perry is paused"), while the
  * tab keeps its name for Back and the system.
  */
 export function tabTitle(title: string, shown?: { title: string; tone?: "warning"; testID?: string }): ScreenOptions {
   const label = <TabTitle title={shown?.title ?? title} tone={shown?.tone} testID={shown?.testID} />;
   return Platform.OS === "ios"
-    ? { title, headerTitle: "", unstable_headerLeftItems: () => [{ type: "custom", element: label, hidesSharedBackground: true }] }
+    ? { title, headerTitle: "", ...(NATIVE_LIQUID_GLASS_SUPPORTED ? { scrollEdgeEffects: { ...nativeHeaderScrollEdgeEffects(Platform.OS, Platform.Version), top: "hard" } } : {}), unstable_headerLeftItems: () => [{ type: "custom", element: label, hidesSharedBackground: true }] }
     : { title, headerTitleAlign: "left", headerTitle: () => label };
 }
 

@@ -141,7 +141,7 @@ export function ChatFeed({ chatKey, entries, server, onRetry, onDiscard, header,
         maintainVisibleContentPosition
         data={entries}
         keyExtractor={(entry) => entry.key}
-        getItemType={(entry) => entry.kind === "message" ? `message:${entry.message.role}` : entry.kind}
+        getItemType={(entry) => entry.kind === "message" ? `message:${entry.message.role}` : entry.kind === "outgoing" ? "message:user" : entry.kind}
         renderItem={renderItem}
         drawDistance={500}
         keyboardShouldPersistTaps="always"
@@ -240,6 +240,10 @@ function shownOf(attachments: Attachment[]): Shown[] {
   return attachments.map((item) => ({ url: item.url, fileName: item.fileName, contentType: item.contentType, removed: item.removed }));
 }
 
+/** This phone's messages that came in on screen once already: the chat's own copy takes over without doing so again. The oldest go. */
+const cameIn = new Set<string>();
+const CAME_IN = 50;
+
 /** One message from the history, or one the server lists as on its way. */
 const MessageRow = memo(function MessageRow({ message, terminal, server, markdownStyles, userBubbleMaxWidth }: {
   message: ChatMessage; terminal: boolean; server: Server; markdownStyles: MarkdownStyleSets; userBubbleMaxWidth: number;
@@ -252,7 +256,7 @@ const MessageRow = memo(function MessageRow({ message, terminal, server, markdow
     const status = deliveryLabel(message.delivery, message.queued);
     const time = when(message.createdAt);
     return (
-      <UserMessageRow testID="message-user" text={message.text} createdAt={message.createdAt} metaLabel={status ? `${status} · ${time}` : time}
+      <UserMessageRow testID="message-user" still={Boolean(message.attachmentKey && cameIn.has(message.attachmentKey))} text={message.text} createdAt={message.createdAt} metaLabel={status ? `${status} · ${time}` : time}
         markdownStyles={markdownStyles.user} maxWidth={userBubbleMaxWidth}
         media={hasPhotos ? <Photos items={items} server={server} mine /> : undefined}
         attachments={hasFiles ? <Files items={items} mine /> : undefined} />
@@ -272,12 +276,18 @@ function OutgoingRow({ item, markdownStyles, userBubbleMaxWidth, onRetry, onDisc
   // Waiting for a connection is not a failure: it goes by itself, and can be taken back meanwhile.
   const waiting = isWaiting(item);
   const connected = useConnection() === "connected";
+  const { requestId } = item;
+  const [still] = useState(() => cameIn.has(requestId));
+  useEffect(() => {
+    cameIn.add(requestId);
+    if (cameIn.size > CAME_IN) cameIn.delete(cameIn.values().next().value!);
+  }, [requestId]);
   const failed = item.stage === "failed" && !waiting;
   const items: Shown[] = item.files.map((file) => ({ url: file.uri, fileName: file.name, contentType: file.mime, local: true, voice: file.voice }));
   const hasPhotos = items.some((file) => !file.voice && file.contentType.startsWith("image/"));
   const hasFiles = items.some((file) => file.voice || !file.contentType.startsWith("image/"));
   return (
-    <UserMessageRow testID="message-outgoing" text={item.text} createdAt={item.at} dimmed={failed}
+    <UserMessageRow testID="message-outgoing" still={still} text={item.text} createdAt={item.at} dimmed={failed}
       metaLabel={outgoingLabel(item, connected)} metaTone={failed ? "danger" : "default"}
       markdownStyles={markdownStyles.user} maxWidth={userBubbleMaxWidth}
       media={hasPhotos ? <Photos items={items} server={{ url: "", key: "" }} mine /> : undefined}

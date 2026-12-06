@@ -94,7 +94,7 @@ export default function Library() {
           <View className="w-full gap-3 self-center pt-2" style={{ maxWidth: MAX_WIDTH }}>
             <ConnectionBanner />
             <SegmentedControl options={PANES} selected={view} onSelect={(next) => { setView(next); router.setParams({ view: next }); }} role="tab" />
-            {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">Can't reach Perry. {view === "files" ? "These are your files" : "These are your meetings"} as last seen, and nothing can be changed until Perry is back.</Text> : null}
+            {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">{view === "files" ? "These are your files" : "These are your meetings"} as last seen. Nothing can be changed until Perry is back.</Text> : null}
           </View>
         );
         return view === "files"

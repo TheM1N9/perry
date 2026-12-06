@@ -136,7 +136,7 @@ export function HomeScreen(props: HomeScreenProps) {
       itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
       ref={listRef}
       onLoad={() => activateVisibleRows(rows)}
-      onTouchStart={(event) => trackListTouches(event, true)}
+      onTouchStart={(event) => { keepTop.onTouchStart(); trackListTouches(event, true); }}
       onTouchEnd={(event) => trackListTouches(event, false)}
       onTouchCancel={(event) => trackListTouches(event, false)}
       data={rows as HomeListRow[]}

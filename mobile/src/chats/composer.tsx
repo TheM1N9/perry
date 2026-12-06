@@ -13,6 +13,7 @@
  * chat (drafts.ts).
  */
 import * as Haptics from "expo-haptics";
+import { useIsFocused } from "expo-router";
 import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
 import { Linking, Platform, Pressable, Text as RNText, TextInput, useColorScheme, useWindowDimensions, View, type TextInputInstance } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
@@ -63,7 +64,9 @@ const SURFACE_PADDING = 3;
 const ROW = 44;
 const MAX_LINES = 6;
 /** Around the words once they are above the row. */
-const WRAPPED_PADDING = { top: 11, bottom: 3 };
+const WRAPPED_PADDING = { top: 3, bottom: 3 };
+/** Over them, also while they scroll. */
+const WRAPPED_MARGIN = 8;
 /** What the attached files take above the words. */
 const FILES_HEIGHT = 84;
 /** Beside the words while they are on one line: the logo with its arrow, and Send. Measured once drawn. */
@@ -118,6 +121,8 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
   const [attaching, setAttaching] = useState(false);
   const scheme = useColorScheme();
   const writing = useRef(false);
+  // Not from under a sheet over this screen.
+  const shows = useIsFocused();
   const focused = useRef(false);
   useEffect(() => {
     if (!focusFirst || disabled || focused.current) return;
@@ -154,7 +159,7 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
     if (wide > 0 && wide <= width - (ROW + 4) - (controlsWidth + 4) - FITS_WITH) setWrapped(false);
   };
   const lines = Math.max(1, Math.min(MAX_LINES, Math.floor(
-    (room - rowHeight - 2 * SURFACE_PADDING - COMPOSER_BOTTOM_GUTTER - 12 - WRAPPED_PADDING.top - WRAPPED_PADDING.bottom - (files.length ? FILES_HEIGHT : 0)) / line)));
+    (room - rowHeight - 2 * SURFACE_PADDING - COMPOSER_BOTTOM_GUTTER - 12 - WRAPPED_MARGIN - WRAPPED_PADDING.top - WRAPPED_PADDING.bottom - (files.length ? FILES_HEIGHT : 0)) / line)));
 
   // Each change is kept as it is typed, so leaving the chat keeps the draft. Nothing is written on unmount: unpairing
   // clears the drafts while this screen unmounts. The chat screen gives each chat its own composer (keyed on it).
@@ -212,6 +217,7 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
   const inline = Platform.OS !== "ios";
   const attachButton = (
     <Pressable
+      accessible={inline || attachDisabled}
       accessibilityLabel={attaching ? "Close attachments" : "Add photos or files"}
       accessibilityRole="button"
       accessibilityState={{ disabled: attachDisabled, ...(inline ? { expanded: attaching } : {}) }}
@@ -264,7 +270,7 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
               </View>
             ) : null}
             {/* iPhone leaves words already typed in the colour they were typed in: light and dark each have their own box. */}
-            <TextInput key={scheme} ref={input} defaultValue={text.current} autoFocus={writing.current} onFocus={() => { writing.current = true; }} onBlur={() => { writing.current = false; }} onChangeText={onChangeText} multiline
+            <TextInput key={scheme} ref={input} defaultValue={text.current} autoFocus={writing.current && shows} onFocus={() => { writing.current = true; }} onBlur={() => { writing.current = false; }} onChangeText={onChangeText} multiline
               onContentSizeChange={(event) => onContentSize(event.nativeEvent.contentSize.height)}
               placeholder={replying ? "Steer the reply…" : "Message Perry"} placeholderTextColor={theme["--color-foreground-muted"]} cursorColor={theme["--color-focus"]} selectionColor={theme["--color-focus"]}
               accessibilityLabel={replying ? "Message, to steer the reply" : "Message"} editable={!disabled} allowFontScaling={Platform.OS !== "ios"}
@@ -272,8 +278,8 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
                 fontFamily: fontFamilies.regular, fontSize: textRole.fontSize, lineHeight: textRole.lineHeight, color: theme["--color-foreground"], paddingHorizontal: 0, paddingTop: padding.top, paddingBottom: padding.bottom,
                 // Beside the controls there is room for a second line: an iPhone's box that can't grow doesn't say the words need one.
                 ...(wrapped
-                  ? { marginLeft: 13, marginRight: 13, marginBottom: rowHeight, minHeight: 0, maxHeight: line * lines + padding.top + padding.bottom }
-                  : { marginLeft: ROW + 4, marginRight: controlsWidth + 4, marginBottom: 0, minHeight: rowHeight, maxHeight: rowHeight + line }),
+                  ? { marginLeft: 13, marginRight: 13, marginTop: WRAPPED_MARGIN, marginBottom: rowHeight, minHeight: 0, maxHeight: line * lines + padding.top + padding.bottom }
+                  : { marginLeft: ROW + 4, marginRight: controlsWidth + 4, marginTop: 0, marginBottom: 0, minHeight: rowHeight, maxHeight: rowHeight + line }),
                 ...(Platform.OS === "web" ? { outlineStyle: "none", resize: "none", fieldSizing: "content" } as object : {}),
               }} />
             {/* The same row whether the words are beside it or above it. */}
