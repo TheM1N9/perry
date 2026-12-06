@@ -60,3 +60,6 @@ the worker (`server/anywhere-worker.mjs`) that answers it and passes its request
     `expo-` headers that choose the right one. Or what lets them through lets more through.
 34. A phone hides a second request in the body of a read (`GET`). Passed on without its framing, Perry reads it as a
     request of its own, from this computer and without the mark.
+35. While the worker stops or is replaced, requests it has already passed on are refused as if the phone had been removed,
+    and the app goes back to pairing.
+36. Perry answers before a phone has sent its whole upload (too large), and the phone sees a broken connection instead.

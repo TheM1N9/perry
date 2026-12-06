@@ -36,7 +36,7 @@ async function dial(n) {
     connection = made;
     say("connected", { n, ms: Math.round(performance.now() - started) });
     made.closed().then((why) => { if (connection === made) connection = null; say("closed", { why: String(why).slice(0, 120) }); });
-    // Which way it goes, and whether at Perry's own port; never an address.
+    // Said once it goes direct; never an address.
     for (let n = 0; n < 20 && connection === made; n++) {
       const used = made.paths().find((path) => path.isSelected);
       if (used?.isIp) { say("direct", { ms: Math.round(performance.now() - started) }); break; }

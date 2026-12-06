@@ -101,12 +101,13 @@ export function runAnywhere(runtime: Runtime, setMark: (mark: string | undefined
     const current = worker;
     if (!current) return;
     worker = null;
-    setMark(undefined);
     clearTimeout(current.healthy);
     if (current.child.connected) current.child.send({ type: "stop" }, () => {});
     const timer = setTimeout(() => current.child.kill("SIGKILL"), STOP_MS);
     await current.ended;
     clearTimeout(timer);
+    // Known until it has gone: what it passed on last is still its phones'.
+    setMark(undefined);
   }
 
   async function follow() {
@@ -126,7 +127,10 @@ export function runAnywhere(runtime: Runtime, setMark: (mark: string | undefined
       if (worker.connected && now.state !== "on") report({ state: "on" });
       return;
     }
-    if (!retry) start(key, now);
+    // Waiting to try again, unless the owner has set something since: then now.
+    if (retry && now.state === "problem") return;
+    if (retry) { clearTimeout(retry); retry = null; }
+    start(key, now);
   }
 
   /** Follow what is set now; asked again while it does, once more after. */

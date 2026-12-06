@@ -119,14 +119,17 @@ const http = createServer((incoming, outgoing) => {
   const headers = { host: "phone.perry.invalid", "x-forwarded-for": "0.0.0.0", [perry.header]: `${perry.mark}.${phone.device}` };
   for (const name of PASS) if (incoming.headers[name] !== undefined && !(incoming.method === "GET" && name === "content-length")) headers[name] = incoming.headers[name];
   if (UPDATES.test(path)) for (const [name, value] of Object.entries(incoming.headers)) if (name.startsWith("expo-")) headers[name] = value;
+  let answered = false;
   // A connection of its own each time: one kept open can be closed by Perry just as a request is written to it.
   const on = request({ host: perry.host, port: perry.port, method: incoming.method, path: incoming.url, headers, agent: false }, (reply) => {
+    answered = true;
     outgoing.writeHead(reply.statusCode, Object.fromEntries(Object.entries(reply.headers).filter(([name]) => !KEEP.has(name))));
     outgoing.flushHeaders(); // The change stream's first bytes may be a while.
     reply.on("error", () => outgoing.destroy());
     reply.pipe(outgoing);
   });
-  on.on("error", () => refuse(502, "Perry didn't answer. Try again."));
+  // Once he has answered, the answer's own end is what counts: he may refuse an upload before all of it was sent.
+  on.on("error", () => { if (!answered) refuse(502, "Perry didn't answer. Try again."); });
   outgoing.on("close", () => on.destroy());
   incoming.on("error", () => on.destroy());
   // A read has no body: Node would pass one on unframed, for Perry to take for another request, without the mark.

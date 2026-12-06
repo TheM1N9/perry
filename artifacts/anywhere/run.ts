@@ -95,6 +95,13 @@ function ask(port: number, method: string, path: string, headers: Record<string,
 }
 const call = (port: number, path: string, args: object, headers: Record<string, string> = {}) =>
   ask(port, "POST", "/api/backend/call", { "content-type": "application/json", ...headers }, JSON.stringify({ path, args }));
+/** Bytes written down a phone's stream, and all that came back. */
+const raw = (port: number, text: string) => new Promise<string>((done, fail) => {
+  let answer = "";
+  const socket = connect(port, "127.0.0.1", () => socket.write(text));
+  socket.setTimeout(30_000, () => { socket.destroy(); fail(new Error("no answer")); });
+  socket.on("data", (part) => { answer += part.toString("latin1"); }).on("error", () => {}).on("close", () => done(answer));
+});
 /** A change stream held open, and when it ended. */
 function watch(port: number, key: string, path = "/api/backend/events") {
   const socket = connect(port, "127.0.0.1", () => socket.write(`GET ${path} HTTP/1.1\r\nhost: perry\r\nauthorization: Bearer ${key}\r\n\r\n`));
@@ -406,6 +413,20 @@ try {
     for (const on of [false, true]) await desk.call("anywhere:set", { key: desk.KEY, on });
     await isOn(desk, 20);
   });
+  await step("35 phones asking while the worker is replaced are never told they were removed", async () => {
+    assert.equal((await ben!.dial()).event, "connected");
+    const statuses = new Set<number>();
+    let going = true;
+    const asking = Array.from({ length: 8 }, async () => { while (going) { const answer = await ask(ben!.port, "GET", `${paths.stored}`, { authorization: `Bearer ${b.key}`, range: "bytes=0-9" }).catch(() => null); if (answer) statuses.add(answer.status); else await sleep(20); } });
+    await sleep(500);
+    await desk.call("anywhere:setRelays", { key: desk.KEY, relays: ["http://127.0.0.1:9"] });
+    await sleep(2500);
+    going = false;
+    await Promise.all(asking);
+    await desk.call("anywhere:setRelays", { key: desk.KEY, relays: null });
+    await isOn(desk);
+    assert.deepEqual([...statuses], [206]);
+  });
   await step("8 one iroh key names one device", async () => {
     assert.equal((await ben!.dial()).event, "connected");
     const from = ben!.heard.length;
@@ -515,13 +536,14 @@ try {
     response.on("close", () => { open--; });
     if (request.url === "/api/backend/events" || request.url === "/api/backend/storage/held") { response.writeHead(200, { "content-type": "text/event-stream" }); response.write(":\n\n"); return; }
     if (request.url === "/api/backend/storage/big") { response.writeHead(200, { "content-type": "application/octet-stream" }); const block = Buffer.alloc(64 * 1024, 7); let sent = 0; const more = () => { while (sent < BIG) { sent += block.length; if (!response.write(block)) { response.once("drain", more); return; } } response.end(); }; more(); return; }
+    if (request.url!.endsWith("ticket=early")) { response.writeHead(413, { connection: "close" }); response.end("too large"); return; }
     request.resume().on("end", () => { response.writeHead(200, { "set-cookie": "perry_session=v1.1.x", "content-type": "application/json" }); response.end("{}"); });
   });
   await new Promise<void>((done) => standIn.listen(0, "127.0.0.1", done));
   const tap = createTcpServer((socket) => {
     const on = connect((standIn.address() as { port: number }).port, "127.0.0.1");
     socket.on("data", (part) => { if (wire.length < 4096) wire += part.toString("latin1"); });
-    for (const [one, other] of [[socket, on], [on, socket]] as const) one.on("error", () => {}).on("close", () => other.destroy()).pipe(other);
+    for (const [one, other] of [[socket, on], [on, socket]] as const) one.on("error", () => other.destroy()).on("close", () => { if (!one.readableEnded) other.destroy(); }).pipe(other);
   });
   await new Promise<void>((done) => tap.listen(0, "127.0.0.1", done));
   const said: Array<{ type: string; endpoint?: string; connected?: boolean }> = [];
@@ -552,21 +574,21 @@ try {
     const chunks = `${hidden.length.toString(16)}\r\n${hidden}\r\n0\r\n\r\n`;
     for (const framing of [`transfer-encoding: chunked\r\n\r\n${chunks}`, `content-length: ${hidden.length}\r\n\r\n${hidden}`]) {
       wire = "";
-      let answer = "";
-      await new Promise<void>((done) => {
-        const socket = connect(dan.port, "127.0.0.1", () => socket.write(`GET /api/version HTTP/1.1\r\nhost: perry\r\nconnection: close\r\n${framing}`));
-        socket.on("data", (part) => { answer += part; }).on("error", () => {}).on("close", () => done());
-      });
+      const answer = await raw(dan.port, `GET /api/version HTTP/1.1\r\nhost: perry\r\nconnection: close\r\n${framing}`);
       assert.match(answer, /^HTTP\/1\.1 200/);
       assert.ok(wire.startsWith("GET /api/version ") && !wire.includes("x-perry-key"), "a read's body was passed on");
     }
     // A write's body goes on, framed by its length or in chunks.
     for (const framing of [`transfer-encoding: chunked\r\n\r\n${chunks}`, `content-length: ${hidden.length}\r\n\r\n${hidden}`]) {
       wire = "";
-      await new Promise<void>((done) => { const socket = connect(dan.port, "127.0.0.1", () => socket.write(`POST /api/backend/call HTTP/1.1\r\nhost: perry\r\nconnection: close\r\n${framing}`)); socket.on("data", () => {}).on("error", () => {}).on("close", () => done()); });
+      await raw(dan.port, `POST /api/backend/call HTTP/1.1\r\nhost: perry\r\nconnection: close\r\n${framing}`);
       assert.match(wire.split("\r\n\r\n")[0]!, framing.startsWith("t") ? /transfer-encoding: chunked/i : new RegExp(`content-length: ${hidden.length}`, "i"));
       assert.ok(wire.includes(hidden));
     }
+  });
+  await step("36 an upload refused early: the phone hears why", async () => {
+    const answer = await ask(dan.port, "POST", "/api/backend/storage/upload?ticket=early", {}, Buffer.alloc(8 * 1024 * 1024, 1));
+    assert.deepEqual([answer.status, answer.body], [413, "too large"]);
   });
   await step("33 the app's updates get through, with Expo's headers, and nothing else does that way", async () => {
     const expo = { "expo-platform": "ios", "expo-runtime-version": "made-up", "expo-protocol-version": "1", "expo-expect-signature": "sig", accept: "multipart/mixed", cookie: "x=1", "x-perry-key": "k" };
@@ -653,7 +675,9 @@ try {
     return { strangers: 30, connectMs: back.ms };
   });
   await step("32 a phone taken off the list gets no answer at the address it had", async () => {
-    await dan.hear("direct");
+    const dialled = dan.heard.length;
+    assert.equal((await dan.dial()).event, "connected");
+    await dan.hear("direct", dialled);
     const from = dan.heard.length;
     worker.send({ type: "phones", phones: [] });
     await dan.hear("closed", from, 10);
