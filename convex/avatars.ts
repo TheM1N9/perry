@@ -136,18 +136,19 @@ export const refreshTelegram = internalAction({
  */
 export const editForDashboard = mutation({
   args: { key: v.string(), id: v.id("contacts"), change: v.union(v.literal("upload"), v.literal("shuffle"), v.literal("reset")), storageId: v.optional(v.id("_storage")) },
-  returns: v.null(),
+  // A refusal is answered, not thrown: a throw would roll back deleting the upload it refuses.
+  returns: v.union(v.null(), v.object({ error: v.string() })),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const contact = await ctx.db.get(args.id);
-    if (!contact) { await drop(ctx, args.storageId); throw new Error("That person is no longer here."); }
+    if (!contact) { await drop(ctx, args.storageId); return { error: "That person is no longer here." }; }
     const avatar = contact.avatar ?? {};
     if (args.change === "upload") {
       const stored = args.storageId ? await ctx.storage.getMetadata(args.storageId) : null;
-      if (!stored) throw new Error("The upload could not be found. Choose the picture again.");
+      if (!stored) return { error: "The upload could not be found. Choose the picture again." };
       if (stored.size > PHOTO_LIMIT || !UPLOAD_TYPES.has(stored.contentType ?? "")) {
         await drop(ctx, args.storageId);
-        throw new Error("Choose a JPEG, PNG or WebP picture under 1 MB.");
+        return { error: "Choose a JPEG, PNG or WebP picture under 1 MB." };
       }
       if (avatar.upload !== args.storageId) await drop(ctx, avatar.upload);
       await setAvatar(ctx, contact, { ...avatar, upload: args.storageId, show: "upload" });

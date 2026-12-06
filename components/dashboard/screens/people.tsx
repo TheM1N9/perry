@@ -41,9 +41,11 @@ export function People() {
   const remembered = useQuery(api.contacts.memoriesForDashboard, { key: dashboardKey });
   const now = useNow();
   const [query, setQuery] = useState("");
-  const needle = useDeferredValue(query.trim().toLocaleLowerCase());
   const others = remembered?.others ?? [];
   const searchable = (people?.length ?? 0) + others.length > SEARCH_FROM;
+  // The search box goes when the list gets short again; what was typed in it stops filtering then too.
+  const typed = useDeferredValue(query.trim().toLocaleLowerCase());
+  const needle = searchable ? typed : "";
   const matches = (text: string) => !needle || text.toLocaleLowerCase().includes(needle);
   const shown = people?.filter((person) => matches(`${person.name} ${person.handle ?? ""}`));
   const shownOthers = others.filter((person) => matches(person.name));
@@ -222,7 +224,11 @@ function AvatarEditor({ person }: { person: PersonView }) {
   const [busy, setBusy] = useState(false);
   const run = async (work: () => Promise<unknown>, done?: string) => {
     setBusy(true);
-    try { await work(); if (done) toast.success(done); }
+    try {
+      const answer = await work();
+      if (answer && typeof answer === "object" && "error" in answer) throw new Error(String(answer.error));
+      if (done) toast.success(done);
+    }
     catch (cause) { toast.error(errorText(cause)); }
     finally { setBusy(false); }
   };
@@ -231,7 +237,8 @@ function AvatarEditor({ person }: { person: PersonView }) {
     const response = await fetch(await uploadUrl({ key: dashboardKey }), { method: "POST", headers: { "content-type": picture.type }, body: picture });
     const answer = await response.json().catch(() => ({})) as { storageId?: Id<"_storage">; error?: string };
     if (!response.ok || !answer.storageId) throw new Error(answer.error ?? "The picture didn't upload. Try again.");
-    await edit({ key: dashboardKey, id: person.id, change: "upload", storageId: answer.storageId });
+    const refused = await edit({ key: dashboardKey, id: person.id, change: "upload", storageId: answer.storageId });
+    if (refused) throw new Error(refused.error);
   });
   const app = APPS[person.channel];
   return (
