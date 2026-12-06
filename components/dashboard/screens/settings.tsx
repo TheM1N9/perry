@@ -92,7 +92,10 @@ function EnginesSection() {
   const computers = useQuery(api.engines.list, { key: dashboardKey });
   const current = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
   const plans = usePlans();
-  if (computers === undefined || current === undefined || plans === undefined) return <Section title="Engines"><ListSkeleton rows={4} /></Section>;
+  if (computers === undefined || current === undefined || plans === undefined) {
+    // Not a Section: a search jump (?find=Engines) would mark this and lose it when the real one mounts.
+    return <div aria-busy><ListSkeleton rows={4} /></div>;
+  }
   return <><DefaultEngine /><Engines /><PerryShare /></>;
 }
 

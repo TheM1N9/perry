@@ -17,7 +17,7 @@ import { ActionButton, CopyButton, List, ListSkeleton, RelativeTime, Section, Se
 const PLATFORMS: Record<string, string> = { win32: "Windows", darwin: "macOS", linux: "Linux" };
 
 /**
- * Settings → Computers → Sync (convex/sync.ts, server/sync/engine.ts): Perry on
+ * Settings → Devices → Sync (convex/sync.ts, server/sync/engine.ts): Perry on
  * two or more of the owner's computers, each with the whole of it, kept the same
  * both ways. One computer shows a code; the other pastes it and takes that
  * computer's data (its own is backed up first). Then each lists the others, how
@@ -99,7 +99,7 @@ function PairButton({ view, label }: { view: SyncView; label: string }) {
         <CopyButton value={code.code} label="Copy sync code" />
       </div>
       <p className="mt-2 text-xs text-pretty text-muted-foreground">
-        On the other computer: Settings → Computers → Join with a code.
+        On the other computer: Settings → Devices → Join with a code.
         {view.addresses.length ? "" : " No network address here: connect this computer to your network or Tailscale."}
       </p>
       <Button variant="ghost" size="sm" className="mt-2" onClick={() => { setCode(null); void cancel({ key: dashboardKey }).catch(() => {}); }}>{left > 0 ? "Cancel" : "Close"}</Button>

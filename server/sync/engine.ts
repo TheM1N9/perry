@@ -453,7 +453,7 @@ export class SyncEngine implements SyncControl {
 
   private async serveJoin(from: string, body: Uint8Array): Promise<Response> {
     const pairing = await this.runtime.exclusive(() => this.runtime.sql.prepare("SELECT secret, expiresAt, misses FROM _sync_pairing WHERE id = 1").get() as { secret: string; expiresAt: number; misses: number } | undefined);
-    if (!pairing || pairing.expiresAt <= Date.now() || pairing.misses >= PAIRING_MISSES) return new Response("No pairing code is open on this computer. Make a new one in Settings → Computers.", { status: 403 });
+    if (!pairing || pairing.expiresAt <= Date.now() || pairing.misses >= PAIRING_MISSES) return new Response("No pairing code is open on this computer. Make a new one in Settings → Devices.", { status: 403 });
     const key = keyFrom(pairing.secret, "pair");
     let hello: Hello;
     try { hello = open<Hello>(key, body, `join|${from}|${this.device}`); }
@@ -482,7 +482,7 @@ export class SyncEngine implements SyncControl {
       this.peers.set(from, peer);
       return true;
     });
-    if (!joined) return new Response("That pairing code was just used or cancelled. Make a new one in Settings → Computers.", { status: 403 });
+    if (!joined) return new Response("That pairing code was just used or cancelled. Make a new one in Settings → Devices.", { status: 403 });
     await this.report(peer, "connecting", undefined, true);
     console.log(`[perry] sync: ${peer.name} joined`);
     return this.sealed(key, { device: this.device, name: this.name(), home: HOME, schema: this.schemaHash, link, credentialKey: process.env.PERRY_CREDENTIAL_KEY, at: Date.now() }, `join-reply|${this.device}|${from}`);
@@ -539,7 +539,7 @@ export class SyncEngine implements SyncControl {
 
   async join(code: string): Promise<{ name: string }> {
     if (this.joining) throw new ArgumentError("This computer is already joining.");
-    if (this.runtime.sync.enabled && this.peers.size) throw new ArgumentError("This computer already syncs. Leave its sync group first, in Settings → Computers.");
+    if (this.runtime.sync.enabled && this.peers.size) throw new ArgumentError("This computer already syncs. Leave its sync group first, in Settings → Devices.");
     // Joining replaces this computer's key file; a key set where Perry starts would override it at the next start.
     const settingsFile = envFile();
     const envText = existsSync(settingsFile) ? readFileSync(settingsFile, "utf8") : "";
@@ -558,7 +558,7 @@ export class SyncEngine implements SyncControl {
     if (otherKey || (!setupCopy && ((credentialKeyConfigured() && !this.clearedSetupCredentialKey) || envKey !== undefined))) {
       throw new ArgumentError(`PERRY_CREDENTIAL_KEY is set where Perry starts (${settingsFile} or the environment that launches it). Remove it (its key stays in ~/.perry/credential-key) and restart Perry before joining, since joining changes this computer's key.`);
     }
-    const invalidCode = () => new ArgumentError("That is not a Perry sync code. Copy the whole code from Settings → Computers on the other computer.");
+    const invalidCode = () => new ArgumentError("That is not a Perry sync code. Copy the whole code from Settings → Devices on the other computer.");
     const match = /^perry-sync-([A-Za-z0-9_-]+)$/.exec(code);
     if (!match) throw invalidCode();
     let payload: { v: number; h: string; n: string; a: string[]; s: string } | null;

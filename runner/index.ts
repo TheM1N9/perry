@@ -195,7 +195,7 @@ async function main() {
   // On the machine Perry is installed on, its server connects this runner as it starts (server/index.ts).
   if (!url || !token) {
     console.log(dim("  Waiting for Perry's server to connect this computer…"));
-    // Prebuilt there is no pnpm: another computer joins from its own Perry app (Settings → Computers).
+    // Prebuilt there is no pnpm: another computer joins from its own Perry app (Settings → Devices).
     if (!isPrebuilt()) console.log(dim(`  On another machine: ${bold("pnpm run connect -- --url <server url> --token <token>")}`));
     while (!url || !token) {
       await new Promise((resolve) => setTimeout(resolve, 2_000));
