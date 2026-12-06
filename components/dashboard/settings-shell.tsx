@@ -184,28 +184,33 @@ function SectionLink({ slug, label, current, className }: { slug: SettingsSectio
 function FindBlock() {
   const params = useSearchParams();
   const asked = params?.get("find");
+  // The mark outlives `asked`, which goes as soon as the address is cleaned.
+  const unmark = useRef<() => void>(undefined);
+  useEffect(() => () => unmark.current?.(), []);
   useEffect(() => {
     const moved = window.location.hash === "#usage";
     const find = asked ?? (moved ? "Engines" : null);
     if (!find) return;
     let tries = 0;
     let timer: number | undefined;
-    let unmark: number | undefined;
     const look = () => {
       // A block is a section, by its title, or one setting's row, by its name.
       const block = [...document.querySelectorAll<HTMLElement>("section[aria-label], [data-find]")].find((element) => (element.getAttribute("aria-label") ?? element.dataset.find) === find);
       if (!block) { if (++tries < 40) timer = window.setTimeout(look, 100); return; }
       const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       block.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
+      unmark.current?.();
       block.dataset.found = "";
-      unmark = window.setTimeout(() => { delete block.dataset.found; }, 1600);
+      const marked = window.setTimeout(() => unmark.current?.(), 1600);
+      unmark.current = () => { window.clearTimeout(marked); delete block.dataset.found; unmark.current = undefined; };
       const url = new URL(window.location.href);
       url.searchParams.delete("find");
       if (moved) url.hash = "";
-      window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+      // Not with history.state: Next then takes it as its own change and keeps `find`, so the same link again would do nothing.
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
     };
     look();
-    return () => { window.clearTimeout(timer); window.clearTimeout(unmark); };
+    return () => window.clearTimeout(timer);
   }, [asked]);
   return null;
 }

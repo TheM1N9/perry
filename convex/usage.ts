@@ -189,6 +189,10 @@ export type EngineOverview = {
   signedIn: boolean;
   plan?: string;
   usage?: EngineUsage;
+  /** The computer that read the limits shown (or failed to, or hit one): another may be signed in to another account. */
+  readOn?: Id<"runners">;
+  /** The computer the failed read was on, when it isn't `readOn`. */
+  unreadOn?: string;
   /** Perry's use of it: this week, and within each of its limit windows so far. */
   share: { week: { tokens: number; turns: number }; windows: Record<string, { tokens: number; turns: number; since: number }> };
 };
@@ -224,6 +228,10 @@ export const overview = query({
         windows[window.id] = { ...count(start), since: start };
       }
       const signedIn = found.find((status) => status.signedIn);
+      // What usageByEngine kept is the very reading of one of them.
+      const from = (part: keyof EngineUsage) => usage?.[part] && runners.find((runner) => runner.usage?.[kind]?.[part] === usage[part]);
+      const readOn = from("limits") ?? from("unread") ?? from("hit");
+      const unreadOn = from("unread");
       return [{
         kind,
         label: ENGINE_LABELS[kind],
@@ -234,6 +242,8 @@ export const overview = query({
         signedIn: Boolean(signedIn),
         plan: usage?.limits?.plan ?? signedIn?.auth.plan,
         usage,
+        ...(readOn ? { readOn: readOn._id } : {}),
+        ...(unreadOn && unreadOn !== readOn ? { unreadOn: unreadOn.name } : {}),
         share: { week: count(since), windows },
       }];
     });

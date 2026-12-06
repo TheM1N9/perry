@@ -72,7 +72,7 @@ export function PlanUsage({ engine, accountPlan, now }: { engine: EngineOverview
       {windows.map((window) => <WindowRow key={window.id} window={window} share={engine.share.windows[window.id]} now={now} />)}
       {reading && !windows.length && !unread && <p className="text-xs text-muted-foreground">Waiting for {engine.label} to report its limits…</p>}
       {reading && unread && (
-        <p className="text-xs text-pretty text-muted-foreground">Couldn&apos;t read its limits: “{unread.message.slice(0, 300)}” If it keeps happening, sign in again.</p>
+        <p className="text-xs text-pretty text-muted-foreground">Couldn&apos;t read its limits{engine.unreadOn && ` on ${engine.unreadOn}`}: “{unread.message.slice(0, 300)}” If it keeps happening, sign in again{engine.unreadOn && " there"}.</p>
       )}
       {hit && (
         <p className="text-sm text-pretty text-destructive" role="alert">

@@ -151,8 +151,8 @@ function DefaultEngine() {
  * Perry thinks with a coding agent on a connected computer, signed in with the
  * owner's own subscription: each computer's engines, signing them in and out,
  * and how much of each plan is used (convex/usage.ts). A plan is the account's,
- * not the computer's, so it shows once: under an online computer signed in to
- * it, or else the first that lists the engine, with its last reading. The Gemini API key, Antigravity's way in, is entered here too.
+ * not the computer's, so it shows once: under the computer that read it last, or
+ * else an online one signed in to it, or the first that lists the engine. The Gemini API key, Antigravity's way in, is entered here too.
  */
 function Engines() {
   const { dashboardKey } = useSession();
@@ -161,13 +161,13 @@ function Engines() {
   const now = useNow(30_000);
   // Both at once, so the plans don't push the rows down as they arrive (EnginesSection waits for them already).
   const loading = computers === undefined || (plans === undefined && !unavailable);
-  const planOn = new Map<EngineKind, Id<"runners">>();
-  for (const fits of [(online: boolean, signedIn: boolean) => online && signedIn, (_: boolean, signedIn: boolean) => signedIn, () => true]) {
-    for (const computer of computers ?? []) {
-      for (const engine of computer.engines) if (!planOn.has(engine.kind) && fits(computer.online, engine.signedIn)) planOn.set(engine.kind, computer.id);
-    }
+  const planOn = new Map<EngineKind, { plan: EngineOverview; computer: Id<"runners"> }>();
+  for (const plan of plans?.engines ?? []) {
+    const on = (computers ?? []).flatMap((computer) => computer.engines.filter((engine) => engine.kind === plan.kind).map((engine) => ({ id: computer.id, online: computer.online, signedIn: engine.signedIn })));
+    const shown = on.find((computer) => computer.id === plan.readOn) ?? on.find((computer) => computer.online && computer.signedIn) ?? on.find((computer) => computer.signedIn) ?? on[0];
+    if (shown) planOn.set(plan.kind, { plan, computer: shown.id });
   }
-  const planOf = (runnerId: Id<"runners">, kind: EngineKind) => planOn.get(kind) === runnerId ? plans?.engines.find((plan) => plan.kind === kind) : undefined;
+  const planOf = (runnerId: Id<"runners">, kind: EngineKind) => planOn.get(kind)?.computer === runnerId ? planOn.get(kind)?.plan : undefined;
 
   return (
     <Section title="Engines" tip={`Coding agents on your computers, signed in with your own subscriptions. Usage counts all your use of a plan; Perry warns from ${WARN_PERCENT}%.`}
