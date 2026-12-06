@@ -908,7 +908,7 @@ export default defineSchema({
      * while no turn has taken them: the next mention brings those along, and a line that drops off deletes its own.
      */
     recent: v.optional(v.array(v.object({ text: v.string(), from: v.string(), at: v.number(), files: v.optional(v.array(vStoredFile)) }))),
-    /** Their picture in People (contacts.ts, Avatars): kept in Perry's own storage, never linked to. */
+    /** Their picture in People (avatars.ts): kept in Perry's own storage, never linked to. */
     avatar: v.optional(v.object({
       /** Their own photo on WhatsApp or Telegram, as last fetched; none while they have none or hide it. */
       photo: v.optional(v.id("_storage")),

@@ -80,7 +80,7 @@ export type Socket = {
   /** Every group this account is in. */
   groupFetchAllParticipating?(): Promise<Record<string, { id: string; subject?: string }>>;
   phoneForLid?(jid: string): Promise<string | null>;
-  /** Someone's profile photo, or a group's: an address to fetch it from. Throws 401 when it is hidden from this account, 404 when there is none. */
+  /** Someone's profile photo, or a group's: an address to fetch it from, or undefined when WhatsApp did not answer in time. Refused, it throws with the code as `data`: 401 hidden from this account, 404 none. */
   profilePictureUrl?(jid: string, type?: "image" | "preview", timeoutMs?: number): Promise<string | undefined>;
   logout(): Promise<void>;
   end(error?: Error): void;
@@ -296,9 +296,9 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
         try {
           const url = await current.profilePictureUrl!(contact.externalId, "image", 15_000);
           const protocol = url ? new URL(url).protocol : "";
-          if (!url) outcome = "none";
-          else if (protocol !== "https:" && protocol !== "data:") throw new Error(`Unexpected photo address (${protocol}).`);
-          else {
+          // No address is Baileys' timeout, not an answer: the photo kept stays, and it is asked for again later.
+          if (url && protocol !== "https:" && protocol !== "data:") throw new Error(`Unexpected photo address (${protocol}).`);
+          if (url) {
             const response = await fetch(url, { signal: AbortSignal.any([stop.signal, AbortSignal.timeout(20_000)]) });
             if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(`The photo could not be fetched (${response.status}).`); }
             const bytes = await readCapped(response);
@@ -308,7 +308,8 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
           }
         } catch (error) {
           // Hidden from this account (401) or never set (404): no photo. Anything else is tried again later.
-          const code = (error as { output?: { statusCode?: number } } | null)?.output?.statusCode;
+          // WhatsApp's own code is the error's `data` (Baileys, assertNodeErrorFree); output.statusCode is 500 for any of them.
+          const code = (error as { data?: unknown } | null)?.data;
           if (code === 401 || code === 404) outcome = "none";
         }
         await runtime.runMutation("avatars:setPhoto", { id: contact.id, outcome, ...(storageId ? { storageId } : {}) }, internal);

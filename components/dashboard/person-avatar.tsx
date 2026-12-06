@@ -3,7 +3,7 @@
 import { useId, useMemo } from "react";
 import type { AvatarView } from "@/convex/avatars";
 import { cn } from "@/lib/utils";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Avatar, AvatarImage } from "@/components/ui/avatar";
 
 /**
  * Someone's picture in People: their photo (or one the owner uploaded) from Perry's storage, over a picture
@@ -15,8 +15,9 @@ export function PersonAvatar({ avatar, name, className }: { avatar: AvatarView; 
   const label = name ? { role: "img", "aria-label": name } : { "aria-hidden": true };
   return (
     <Avatar className={cn("size-10 overflow-hidden after:border-foreground/10", className)} {...label}>
-      {avatar.src && <AvatarImage src={avatar.src} alt="" decoding="async" className="animate-in fade-in duration-200 motion-reduce:animate-none" />}
-      <AvatarFallback className="bg-transparent"><GeneratedArt seed={avatar.seed} /></AvatarFallback>
+      {/* Not AvatarFallback, which goes as the photo arrives and leaves it fading in over nothing. */}
+      <span className="absolute inset-0"><GeneratedArt seed={avatar.seed} /></span>
+      {avatar.src && <AvatarImage src={avatar.src} alt="" decoding="async" className="relative animate-in fade-in duration-200 motion-reduce:animate-none" />}
     </Avatar>
   );
 }

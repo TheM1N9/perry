@@ -47,15 +47,14 @@ import { EngineChoice, useEngineChoices } from "../default-engine";
 import { dashboardAnalyticsAllowed, setDashboardAnalyticsConsent } from "@/lib/analytics";
 import { ActionButton, CodeDisplay, CommandLine, EmptyState, InfoTip, List, ListSkeleton, SecretInput, Section, SettingRow, SettingRows, StatusBadge, type Tone } from "../common";
 import { Internet } from "./internet";
-import { People } from "./people";
 import { ChatRetention } from "../chat-retention";
 
 /**
  * What each section of Settings holds (lib/settings.ts names them and puts
  * them in groups). Each key sits beside what it unlocks; the Composio key is
- * with the connectors, in Apps & skills.
+ * with the connectors, in Apps & skills. People has pages of its own (people.tsx).
  */
-const SECTIONS: Record<SettingsSection, () => ReactNode> = {
+const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
   general: () => <><YourAssistant /><Preferences /><Updates /></>,
   engines: () => <><UsageMoved /><DefaultEngine /><Engines /></>,
   usage: () => <Usage />,
@@ -67,7 +66,6 @@ const SECTIONS: Record<SettingsSection, () => ReactNode> = {
   telegram: () => <Telegram />,
   whatsapp: () => <WhatsApp />,
   "desktop-pet": () => <><DesktopPet /><Shortcuts /><MeetingSettings groqKey={<KeyRow name="GROQ_API_KEY" className="mt-3 border-t" />} /></>,
-  people: () => <People />,
   activity: () => <Activity />,
   internet: () => <Internet />,
   logins: () => <Logins />,
@@ -75,7 +73,7 @@ const SECTIONS: Record<SettingsSection, () => ReactNode> = {
 };
 
 /** One section of Settings, inside the page and its nav (settings-shell.tsx). */
-export function SettingsSectionScreen({ section }: { section: SettingsSection }) {
+export function SettingsSectionScreen({ section }: { section: keyof typeof SECTIONS }) {
   const Content = SECTIONS[section];
   return <Content />;
 }

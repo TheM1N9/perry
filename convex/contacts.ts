@@ -624,7 +624,8 @@ export type PersonView = PersonRow & {
 
 /**
  * One person's page in Settings → People (/settings/people/<id>): who they are, their picture, what Perry
- * remembers of them from both sides (as memoriesForDashboard tells them apart), their chat, and their brief.
+ * remembers of them, from the owner's chats and from theirs, their chat, and their brief. The two sides are shown
+ * together only here, to the owner; Perry never sees one where the other belongs (memories.seenFrom).
  * Null for an id that is not a contact's, so an old or mistyped address shows as gone.
  */
 export const personForDashboard = query({
@@ -641,57 +642,29 @@ export const personForDashboard = query({
         if (memory.conversationId === chat._id && !memory.supersededBy) memories.push(memoryItem(memory, "them"));
       }
     }
-    const page = (await ctx.db.query("notes").withIndex("by_kind", (q) => q.eq("kind", "person")).collect()).find((note) => note.contactId === contact._id);
-    if (page) memories.push(...await pageMemories(ctx, page));
+    const pages = (await ctx.db.query("notes").withIndex("by_kind", (q) => q.eq("kind", "person")).collect()).filter((note) => note.contactId === contact._id);
+    // A contact who changed their name can have two pages, and one can mention a line of the other.
+    for (const page of pages) for (const memory of await pageMemories(ctx, page)) if (!memories.some((item) => item.id === memory.id)) memories.push(memory);
     return {
       ...viewOf(contact), ...(chat ? { chatId: chat._id } : {}), updatedAt: contact.updatedAt, avatar: avatarView(contact),
       photo: Boolean(contact.avatar?.photo), ...(contact.avatar?.show ? { show: contact.avatar.show } : {}),
-      ...(page ? { pageId: page._id } : {}), memories,
+      ...(pages[0] ? { pageId: pages[0]._id } : {}), memories,
     };
   },
 });
 
 /**
- * What Perry remembers about each person, for Settings → People: from the
- * owner's chats, the memories about them (memories.about); from their own
- * chat, what was remembered there. The two are shown together here, to the
- * owner; Perry never sees one where the other belongs (memories.seenFrom).
- * People the owner has told Perry about who are not contacts come as others.
+ * People the owner has told Perry about who are not contacts, for Settings → People: their page in Brain, and
+ * how much it holds. What is remembered of a contact is on their own page (personForDashboard).
  */
-export const memoriesForDashboard = query({
+export const othersForDashboard = query({
   args: { key: v.string() },
-  handler: async (ctx, args): Promise<{
-    byContact: Record<string, PersonMemory[]>;
-    /** Each contact's page in Brain → People, when a page has their name (pages.ensurePeople). */
-    pages: Record<string, Id<"notes">>;
-    others: Array<{ name: string; pageId?: Id<"notes">; memories: PersonMemory[] }>;
-  }> => {
+  handler: async (ctx, args): Promise<Array<{ name: string; pageId: Id<"notes">; remembered: number }>> => {
     assertDashboardKey(args.key);
-    const contacts = (await ctx.db.query("contacts").collect()).filter((contact) => contact.status !== "known");
-    const shown = new Set<string>(contacts.map((contact) => contact._id));
-    const chatOf = new Map<string, Id<"contacts">>();
-    for (const contact of contacts) {
-      const chat = await ctx.db.query("conversations").withIndex("by_channel_external", (q) => q.eq("channel", contact.channel).eq("externalId", contact.externalId)).unique();
-      if (chat) chatOf.set(chat._id, contact._id);
-    }
-    const byContact: Record<string, PersonMemory[]> = {};
-    const pages: Record<string, Id<"notes">> = {};
-    const others: Array<{ name: string; pageId?: Id<"notes">; memories: PersonMemory[] }> = [];
-    // What they said in their own chat.
-    for (const memory of (await ctx.db.query("memories").withIndex("by_created").order("desc").collect())) {
-      const theirs = memory.conversationId ? chatOf.get(memory.conversationId) : undefined;
-      if (theirs && !memory.supersededBy) (byContact[theirs] ??= []).push(memoryItem(memory, "them"));
-    }
-    // What the owner's memories say about each person: their page in People, as Brain shows it.
-    const people = (await ctx.db.query("notes").withIndex("by_kind", (q) => q.eq("kind", "person")).collect()).sort((a, b) => a.title.localeCompare(b.title));
-    for (const page of people) {
-      const memories = await pageMemories(ctx, page);
-      if (page.contactId && shown.has(page.contactId)) {
-        pages[page.contactId] = page._id;
-        (byContact[page.contactId] ??= []).push(...memories);
-      } else others.push({ name: page.title, pageId: page._id, memories });
-    }
-    return { byContact, pages, others };
+    const shown = new Set<string>((await ctx.db.query("contacts").collect()).filter((contact) => contact.status !== "known").map((contact) => contact._id));
+    const pages = (await ctx.db.query("notes").withIndex("by_kind", (q) => q.eq("kind", "person")).collect())
+      .filter((page) => !page.contactId || !shown.has(page.contactId)).sort((a, b) => a.title.localeCompare(b.title));
+    return await Promise.all(pages.map(async (page) => ({ name: page.title, pageId: page._id, remembered: (await pageMemories(ctx, page)).length })));
   },
 });
 

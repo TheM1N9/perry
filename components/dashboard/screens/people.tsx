@@ -12,7 +12,6 @@ import type { PersonRow, PersonView } from "@/convex/contacts";
 import { noteHref } from "@/convex/lib/notes";
 import { ago, errorText, useNow } from "@/lib/format";
 import { useSession } from "@/lib/session";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -38,10 +37,10 @@ const handleOf = (person: Pick<PersonRow, "kind" | "handle" | "channel">) => per
 export function People() {
   const { dashboardKey } = useSession();
   const people = useQuery(api.contacts.listForDashboard, { key: dashboardKey });
-  const remembered = useQuery(api.contacts.memoriesForDashboard, { key: dashboardKey });
+  const told = useQuery(api.contacts.othersForDashboard, { key: dashboardKey });
   const now = useNow();
   const [query, setQuery] = useState("");
-  const others = remembered?.others ?? [];
+  const others = told ?? [];
   const searchable = (people?.length ?? 0) + others.length > SEARCH_FROM;
   // The search box goes when the list gets short again; what was typed in it stops filtering then too.
   const typed = useDeferredValue(query.trim().toLocaleLowerCase());
@@ -85,21 +84,16 @@ export function People() {
             <div className="mt-5">
               <h3 className="mb-1 text-xs font-medium text-muted-foreground">Others you&apos;ve told Perry about</h3>
               <List label="Others you've told Perry about" className="-mx-2 divide-y-0">
-                {shownOthers.map((person) => {
-                  const inner = (
-                    <>
-                      <PersonAvatar avatar={{ seed: `page:${person.pageId ?? person.name}` }} className="size-8" />
+                {shownOthers.map((person) => (
+                  <li key={person.pageId}>
+                    <Link href={noteHref(person.pageId)} className={ROW}>
+                      <PersonAvatar avatar={{ seed: `page:${person.pageId}` }} className="size-8" />
                       <span className="min-w-0 flex-1 truncate text-sm font-medium">{person.name}</span>
-                      {person.memories.length > 0 && <span className="shrink-0 text-xs text-muted-foreground nums">{person.memories.length} remembered</span>}
-                      {person.pageId && <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground/60" />}
-                    </>
-                  );
-                  return (
-                    <li key={person.pageId ?? person.name}>
-                      {person.pageId ? <Link href={noteHref(person.pageId)} className={ROW}>{inner}</Link> : <div className={cn(ROW, "hover:bg-transparent")}>{inner}</div>}
-                    </li>
-                  );
-                })}
+                      {person.remembered > 0 && <span className="nums shrink-0 text-xs text-muted-foreground">{person.remembered} remembered</span>}
+                      <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground/60" />
+                    </Link>
+                  </li>
+                ))}
               </List>
             </div>
           )}
@@ -119,6 +113,8 @@ const ROW = "flex min-h-14 items-center gap-3 rounded-lg px-2 py-2 outline-none 
 function useBackToList() {
   const router = useRouter();
   return (event: MouseEvent) => {
+    // A new tab or window, as asked for.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const navigation = (window as { navigation?: { currentEntry?: { index: number } | null; entries?: () => Array<{ url: string | null }> } }).navigation;
     const index = navigation?.currentEntry?.index ?? -1;
     const previous = index > 0 ? navigation?.entries?.()[index - 1]?.url : null;
@@ -148,7 +144,7 @@ export function PersonScreen() {
           <header className="flex items-center gap-4">
             <AvatarEditor person={person} />
             <div className="min-w-0 flex-1">
-              <h3 className="truncate text-lg font-semibold tracking-tight">{person.name}</h3>
+              <h2 className="truncate text-lg font-semibold tracking-tight">{person.name}</h2>
               <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
                 <ChannelIcon channel={person.channel} />
                 <span className="truncate">{[APPS[person.channel], person.kind === "group" ? "Group" : person.handle].filter(Boolean).join(" · ")}</span>

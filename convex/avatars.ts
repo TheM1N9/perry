@@ -8,7 +8,7 @@ import { downloadSmallFile, profilePhoto, TelegramError } from "./lib/telegram";
 
 /**
  * Pictures for People (Settings → People): each person's own photo on WhatsApp or Telegram when they have one
- * the app lets Perry see, else a picture generated from their id (components/dashboard/avatar.tsx). The owner
+ * the app lets Perry see, else a picture generated from their id (components/dashboard/person-avatar.tsx). The owner
  * can upload another, pick another generated one, or go back to theirs.
  *
  * A photo is copied into Perry's storage and shown from there, never linked to, so nobody's server learns when

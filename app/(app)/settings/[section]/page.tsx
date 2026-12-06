@@ -17,5 +17,5 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function SettingsSectionPage({ params }: Props) {
   const { section } = await params;
   // A section can read filters from the address (the activity log does), which only the browser has.
-  return <Suspense><SettingsSectionScreen section={section as SettingsSection} /></Suspense>;
+  return <Suspense><SettingsSectionScreen section={section as Exclude<SettingsSection, "people">} /></Suspense>;
 }
