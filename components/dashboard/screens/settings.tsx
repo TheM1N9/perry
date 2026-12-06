@@ -130,9 +130,9 @@ function Engines() {
     const shown = on.find((computer) => computer.online && computer.signedIn) ?? on.find((computer) => computer.signedIn) ?? on[0];
     if (shown) planOn.set(plan.kind, { plan, computer: shown.id });
   }
-  const connected = new Set((computers ?? []).flatMap((computer) => computer.engines.filter(isConnected).map((engine) => engine.kind)));
-  // A default that can't answer anywhere stays in sight, with the way to put it right.
-  const broken = current && !connected.has(current) ? current : undefined;
+  const none = !(computers ?? []).some((computer) => computer.engines.some(isConnected));
+  // A default that can't answer anywhere now stays in sight, with the way to put it right.
+  const broken = current && !(computers ?? []).some((computer) => computer.online && computer.engines.some((engine) => engine.kind === current && isConnected(engine))) ? current : undefined;
   const planOf = (runnerId: Id<"runners">, kind: EngineKind) => planOn.get(kind)?.computer === runnerId ? planOn.get(kind)?.plan : undefined;
 
   return (
@@ -150,7 +150,7 @@ function Engines() {
               </div>
               {!computer.online && <p className="mt-0.5 text-xs text-muted-foreground">Start Perry on it.</p>}
               {computer.online && computer.engines.length === 0 && <Waiting>Checking its engines…</Waiting>}
-              <ComputerEngines name={computer.name} engines={computer.engines} broken={broken} none={connected.size === 0}
+              <ComputerEngines name={computer.name} engines={computer.engines} broken={broken} none={none}
                 row={(engine) => <EngineRow runnerId={computer.id} computer={computer.name} online={computer.online} engine={engine} usage={planOf(computer.id, engine.kind)} now={now} />} />
             </div>
           ))}

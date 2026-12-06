@@ -6,7 +6,7 @@ import { useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { EngineView } from "@/convex/engines";
 import { ENGINE_LABELS, RUNNABLE_ENGINES, type EngineKind } from "@/convex/lib/engines";
-import { standing, usedNow } from "@/convex/lib/usage";
+import { standing, usedNow, type EngineUsage } from "@/convex/lib/usage";
 import type { EngineOverview } from "@/convex/usage";
 import { errorText, useNow } from "@/lib/format";
 import { useSession } from "@/lib/session";
@@ -43,11 +43,23 @@ type DefaultOption = {
 /** A reading older than this says nothing sure about what is left: the runner reads every five minutes. */
 const FRESH_MS = 30 * 60_000;
 
-function leftOf(plan: EngineOverview | undefined, now: number): string | undefined {
-  const limits = plan?.usage?.limits;
-  const { level, window } = standing(plan?.usage, now);
+function leftOf(usage: EngineUsage, now: number): string | undefined {
+  const { limits } = usage;
+  const { level, window } = standing(usage, now);
   if (level === "out") return "Used up";
   return limits && window && now - limits.at < FRESH_MS ? `${Math.max(0, 100 - Math.round(usedNow(window, now)))}% left` : undefined;
+}
+
+/** Of the computers an engine can't answer on, the one closest to it: what is in the way there, and its row further down. */
+function nearest(on: Array<{ computer: Computer; engine: EngineView }>): Pick<DefaultOption, "fix"> & { trouble: string } | undefined {
+  const first = [...on].sort((a, b) => distance(a.engine, a.computer.online) - distance(b.engine, b.computer.online))[0];
+  if (!first) return undefined;
+  const { computer, engine } = first;
+  const [trouble, way] = !computer.online ? [`${computer.name} offline`]
+    : !engine.installed ? ["Not installed", engine.installable && "Install"]
+    : engine.update?.need === "required" ? ["Update required", "Update"]
+    : ["Signed out", "Sign in"];
+  return { trouble, fix: way ? { label: way, href: settingsHref({ section: "engines", find: `${engine.label} on ${computer.name}` }) } : undefined };
 }
 
 /** The connected engines, by name, and the default wherever it stands: it is never swapped for another, nor left out. */
@@ -61,28 +73,25 @@ function defaultOptions(computers: Computer[], plans: EngineOverview[], current:
       const usable = online.length ? online : connected;
       const names = usable.map(({ computer }) => computer.name).join(", ");
       const accounts = new Set(usable.map(({ computer, engine }) => accountOf(computer, engine)));
-      // The reading may be of another account, on a computer that is off now: it says nothing of this one.
+      // A reading or a limit hit may be another account's, on a computer that is off now: it says nothing of this one.
       const read = plans.find((item) => item.kind === kind);
-      const ours = [read?.from.limits, read?.from.hit].every((from) => !from || connected.some(({ computer, engine }) => computer.id === from.id && accounts.has(accountOf(computer, engine))));
+      const ours = (part: "limits" | "hit") => connected.some(({ computer, engine }) => computer.id === read?.from[part]?.id && accounts.has(accountOf(computer, engine)));
+      const usage: EngineUsage = { limits: ours("limits") ? read?.usage?.limits : undefined, hit: ours("hit") ? read?.usage?.hit : undefined };
       const { label: account, plan, type } = usable[0].engine.auth;
       const named = accounts.size > 1 ? `${accounts.size} accounts` : account || type ? `${account ?? "Signed in"}${plan ? ` ${plan[0].toUpperCase()}${plan.slice(1)}` : ""}` : "Free models";
       return [{
         kind, label,
         detail: usable.length < computers.length ? `${named} · ${names}` : named,
         // What is left is one account's: with two there is no one number.
-        left: accounts.size === 1 && ours ? leftOf(read, now) : undefined,
+        left: accounts.size === 1 ? leftOf(usage, now) : undefined,
         trouble: online.length ? undefined : `${names} offline`,
+        // It can be made ready on a computer that is on.
+        fix: online.length || kind !== current ? undefined : nearest(on.filter(({ computer }) => computer.online))?.fix,
       }];
     }
     if (kind !== current) return [];
-    const nearest = on.sort((a, b) => distance(a.engine, a.computer.online) - distance(b.engine, b.computer.online))[0];
-    if (!nearest) return [{ kind, label, detail: "", trouble: "Not on a connected computer" }];
-    const { computer, engine } = nearest;
-    const [trouble, way] = !computer.online ? [`${computer.name} offline`]
-      : !engine.installed ? ["Not installed", engine.installable && "Install"]
-      : engine.update?.need === "required" ? ["Update required", "Update"]
-      : ["Signed out", "Sign in"];
-    return [{ kind, label, detail: "", trouble, fix: way ? { label: way, href: settingsHref({ section: "engines", find: `${label} on ${computer.name}` }) } : undefined }];
+    const found = nearest(on);
+    return [{ kind, label, detail: "", trouble: found?.trouble ?? "Not on a connected computer", fix: found?.fix }];
   }).sort((a, b) => a.label.localeCompare(b.label));
 }
 
@@ -107,7 +116,7 @@ export function DefaultEngine() {
   const chosen = options.find((option) => option.kind === current);
   // With nothing to choose, an engine signed in but too old for Perry is nearer than one to sign in to.
   const old = options.length ? undefined : computers.flatMap((computer) => computer.engines.map((engine) => ({ computer, engine })))
-    .find(({ engine }) => engine.installed && engine.signedIn && engine.update?.need === "required");
+    .find(({ computer, engine }) => computer.online && engine.installed && engine.signedIn && engine.update?.need === "required");
   const first = old ? { label: `Update ${old.engine.label}`, find: `${old.engine.label} on ${old.computer.name}` } : { label: "Sign in to an engine", find: "Engines" };
   const choose = (engine: EngineKind | null) => {
     if (!engine || engine === current) return;

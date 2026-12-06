@@ -340,19 +340,20 @@ async function dashboard() {
     const early = await a.call<string>("dashboard:createChat", { key: a.KEY });
     await a.call("dashboard:sendChat", { key: a.KEY, id: early, text: "Hello before choosing" });
     await a.until(async () => (await a.runsOf(early))[0]?.status === "error", "the message to be refused", 60);
-    type Job = { id: string; builtin?: string; chatId?: string };
+    type Job = { id: string; builtin?: string; chatId?: string; noEngine?: string };
     let heartbeat: Job | undefined;
     await a.until(async () => Boolean(heartbeat = (await a.call<Job[]>("jobs:list")).find((job) => job.builtin === "heartbeat")), "the built-in jobs", 90);
     if (heartbeat) await a.call("jobs:runNow", { key: a.KEY, id: heartbeat.id });
-    let heartbeatChat: string | undefined;
-    if (heartbeat) await a.until(async () => Boolean(heartbeatChat = (await a.call<Job[]>("jobs:list")).find((job) => job.id === heartbeat!.id)?.chatId), "the schedule's chat", 60);
-    if (heartbeatChat) await a.until(async () => (await a.runsOf(heartbeatChat!))[0]?.status === "error", "the schedule to be refused", 60);
+    // A built-in schedule waits, with no chat and no turn, and says why on the Board (jobs.noEngine).
+    const heartbeatNow = async () => (await a.call<Job[]>("jobs:list")).find((job) => job.id === heartbeat?.id);
+    if (heartbeat) await a.until(async () => Boolean((await heartbeatNow())?.noEngine), "the schedule to wait for an engine", 60);
+    const waiting = await heartbeatNow();
     const earlyRun = (await a.runsOf(early))[0] as { status: string; error?: string; model?: string };
     const turnsBefore = a.rows("codexTurns");
     check("noTurnWithoutChoice", earlyRun.error === NO_ENGINE && earlyRun.model === "no engine" && turnsBefore.every((turn) => turn.status === "error" && !turn.runnerId)
       && !logOf(runnerWorld.state).some((entry) => entry.method === "turn/start") && !logOf(runnerWorld.acp).some((entry) => entry.prompt !== undefined)
-      && Boolean(heartbeatChat) && (await a.runsOf(heartbeatChat!))[0]?.status === "error",
-      { earlyRun, turns: turnsBefore.length, heartbeatChat: heartbeatChat ? (await a.runsOf(heartbeatChat))[0] : null });
+      && Boolean(waiting?.noEngine) && !waiting?.chatId,
+      { earlyRun, turns: turnsBefore.length, heartbeat: waiting });
 
     // 10. The welcome page asks first.
     const browser = await a.openBrowser();
@@ -383,9 +384,9 @@ async function dashboard() {
     const cards = await browser.evaluate(`[...document.querySelectorAll('[role="radiogroup"][aria-label="Default engine"] [role="radio"]')].map((el) => ({ label: el.getAttribute("aria-label"), checked: el.getAttribute("aria-checked") === "true", text: el.innerText }))`) as Array<{ label: string; checked: boolean; text: string }>;
     const heading = await browser.evaluate(`document.querySelector("h1")?.innerText`) as string;
     await shoot(a, "onboarding-engine.png", "main");
-    check("welcomeAsksWithOneOffered", heading === "Start with something useful" && cards.map((card) => card.label).join(",") === "Grok Build,Antigravity,Claude Code,Codex,OpenCode"
+    check("welcomeAsksWithOneOffered", heading === "Start with something useful" && cards.map((card) => card.label).join(",") === ["Grok Build", ...RUNNABLE_ENGINES.filter((kind) => kind !== "grok").map((kind) => ENGINE_LABELS[kind]).sort((x, y) => x.localeCompare(y))].join(",")
       && cards.filter((card) => card.checked).map((card) => card.label).join(",") === "Grok Build"
-      && /Signed in with Grok account/.test(cards[0].text) && /not signed in/.test(cards[3].text), { heading, cards });
+      && /Signed in with Grok account/.test(cards[0].text) && /not signed in/.test(cards.find((card) => card.label === "Codex")?.text ?? ""), { heading, cards });
 
     // The owner picks Codex, which is not signed in, and signs in from here.
     await browser.evaluate(click('[role="radio"][aria-label="Codex"]'));
@@ -457,8 +458,10 @@ async function dashboard() {
     const later = await a.call<string>("dashboard:createChat", { key: a.KEY });
     const grokReply = await a.exchange(later, "Hello Grok by default");
     const earlyAgain = await a.exchange(early, "Still on Codex?");
+    let heartbeatChat = (await heartbeatNow())?.chatId;
     const runsBefore = heartbeatChat ? (await a.runsOf(heartbeatChat)).length : 0;
     if (heartbeat) await a.call("jobs:runNow", { key: a.KEY, id: heartbeat.id });
+    if (heartbeat) await a.until(async () => Boolean(heartbeatChat = (await heartbeatNow())?.chatId), "the schedule's chat", 60);
     if (heartbeatChat) await a.until(async () => (await a.runsOf(heartbeatChat!)).length > runsBefore && (await a.runsOf(heartbeatChat!))[0].status !== "running", "the schedule to run", 90);
     const heartbeatTurn = heartbeatChat ? a.turnsOf(heartbeatChat).at(-1) : undefined;
     const heartbeatRoute = a.rows("jobs").find(job => job._id === heartbeat?.id)?.route as { movedFrom?: { engine?: string; why?: string } } | undefined;
