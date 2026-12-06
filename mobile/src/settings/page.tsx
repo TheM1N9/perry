@@ -6,12 +6,10 @@ import type { ReactNode } from "react";
 import { ScrollView } from "react-native";
 import type { Connection } from "~/perry/connection";
 import type { PushStatus } from "~/push/push";
-import { useColors } from "~/theme";
 
 export function SettingsPage({ children, testID }: { children: ReactNode; testID?: string }) {
-  const colors = useColors();
   return (
-    <ScrollView testID={testID} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" style={{ flex: 1, backgroundColor: colors.background }}
+    <ScrollView testID={testID} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" className="flex-1 bg-screen"
       contentContainerClassName="w-full max-w-[640px] self-center gap-6 px-4 pb-10 pt-4">
       {children}
     </ScrollView>

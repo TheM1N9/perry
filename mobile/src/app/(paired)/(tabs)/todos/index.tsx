@@ -25,8 +25,8 @@ import { QuickAdd } from "~/todos/quick-add";
 import { Section, Streak, TodoRow, type RowActions } from "~/todos/rows";
 import { closeOpenRow } from "~/todos/swipe";
 import { sayTodo, TodoUndoNotice } from "~/todos/undo";
-import { useColors } from "~/theme";
 import { ConnectionBanner } from "~/ui";
+import { UnderBar } from "~/ui/header";
 import { ProgressLine } from "~/ui/progress-line";
 import { useSteady } from "~/ui/steady";
 
@@ -44,7 +44,6 @@ const CLOCK_MS = 30_000;
 export default function Todos() {
   const { session, connection } = usePerry();
   const { key, serverId } = session!.server;
-  const colors = useColors();
   const focused = useIsFocused();
   const params = useLocalSearchParams<{ todo?: string }>();
   const board = useOptionalQuery(api.todos.board, focused ? { key } : "skip");
@@ -117,11 +116,10 @@ export default function Todos() {
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <View className="flex-1 bg-screen">
       <Stack.Screen options={{ headerRight: shown?.streak ? () => <Streak days={shown.streak} bare={Platform.OS === "ios"} /> : undefined }} />
-      {lining ? <ProgressLine label="Updating your to-dos" /> : <View style={{ height: 2 }} />}
       <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets onScrollBeginDrag={closeOpenRow}
-        contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-28 pt-3">
+        contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-28 pt-2">
         <ConnectionBanner />
         {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">Can't reach Perry. This is your list as last seen, and nothing can be changed until Perry is back.</Text> : null}
         {failed ? <Text accessibilityRole="alert" className="px-2 text-sm text-foreground-muted">Perry can't show your to-dos right now{shown ? ". This is your list as last seen." : "."}</Text> : null}
@@ -131,11 +129,12 @@ export default function Todos() {
           <LayoutAnimationConfig skipEntering>
             {sections.today.length ? <Section id="today" title="Today" count={sections.today.length}>{sections.today.map(row)}</Section> : null}
             {sections.later.length ? <Section id="later" title="Later" count={sections.later.length}>{sections.later.map(row)}</Section> : null}
-            {!sections.today.length && !sections.later.length ? <View className="py-4"><EmptyState variant="plain" title="Nothing to do" detail="Add one above, or ask Perry in a chat." /></View> : null}
+            {!sections.today.length && !sections.later.length ? <View className="py-10"><EmptyState variant="plain" title="Nothing to do" detail="Add one above, or ask Perry in a chat." /></View> : null}
             {sections.done.length ? <Section id="done" title="Done today" count={sections.done.length}>{sections.done.map(row)}</Section> : null}
           </LayoutAnimationConfig>
         )}
       </ScrollView>
+      {lining ? <UnderBar><ProgressLine label="Updating your to-dos" /></UnderBar> : null}
       <TodoUndoNotice />
     </View>
   );

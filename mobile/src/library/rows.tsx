@@ -20,7 +20,7 @@ export function GroupHeader({ title, count }: { title: string; count: number }) 
   return (
     <View accessible accessibilityRole="header" accessibilityLabel={`${title}, ${count}`} className="flex-row items-center gap-2 px-2 pb-2 pt-5">
       <Text textRole="footnote" className="font-t3-medium text-foreground-muted">{title}</Text>
-      <Text textRole="footnote" className="tabular-nums text-foreground-muted">{count}</Text>
+      <Text textRole="footnote" className="tabular-nums text-foreground-tertiary">{count}</Text>
     </View>
   );
 }
@@ -70,7 +70,7 @@ export const FileTile = memo(function FileTile({ item, server, now, width, onOpe
   return (
     <Pressable testID="library-file" accessibilityRole="button" accessibilityLabel={`${item.name}, ${item.by === "perry" ? "made by Perry, " : ""}${date}`}
       onPress={() => onOpen(item)} style={{ width }} className="gap-1.5 active:opacity-70">
-      <View className="aspect-square overflow-hidden rounded-[16px] bg-grouped-card">
+      <View className="aspect-square overflow-hidden border-continuous rounded-[18px] bg-grouped-card">
         <Thumb item={item} server={server} />
       </View>
       <View className="gap-0.5 px-0.5">
@@ -91,18 +91,21 @@ export const MeetingRow = memo(function MeetingRow({ meeting, first, onOpen }: {
   const length = meeting.endedAt !== undefined ? lengthOf(meeting.endedAt - meeting.startedAt) : null;
   const time = timeOf(meeting.startedAt);
   return (
+    <>
+    {first ? null : <View className="bg-grouped-card"><View className="ml-4 h-px bg-border-subtle" /></View>}
     <Pressable testID="library-meeting" accessibilityRole="button"
       accessibilityLabel={[meeting.title, time, status ?? length].filter(Boolean).join(", ")}
       onPress={() => onOpen(meeting)}
-      className={cn("min-h-14 flex-row items-start gap-3 bg-grouped-card px-4 py-3 active:bg-row-hover", !first && "border-t border-separator")}>
+      className="min-h-16 flex-row items-start gap-3 bg-grouped-card px-4 py-3.5 active:bg-row-hover">
       <Text className="w-[62px] pt-0.5 text-sm tabular-nums text-foreground-muted">{time}</Text>
       <View className="min-w-0 flex-1 gap-0.5">
         <Text numberOfLines={2} className="font-t3-medium text-base text-foreground">{meeting.title}</Text>
-        {meeting.preview ? <Text numberOfLines={1} className="text-sm text-foreground-muted">{meeting.preview}</Text> : null}
+        {meeting.preview ? <Text numberOfLines={1} className="text-sm text-foreground-tertiary">{meeting.preview}</Text> : null}
       </View>
       {status ? (
         <Text className={cn("pt-0.5 text-sm", meeting.status === "failed" ? "font-t3-medium text-warning-foreground" : "text-primary-text")}>{status}</Text>
       ) : length ? <Text className="pt-0.5 text-sm tabular-nums text-foreground-muted">{length}</Text> : null}
     </Pressable>
+    </>
   );
 });

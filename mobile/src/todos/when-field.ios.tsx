@@ -2,14 +2,14 @@
  * On an iPhone: SwiftUI's own date and time wheels (@expo/ui), in the sheet itself, and No time to clear it. Not the
  * compact picker: the tap that closes its pop-up also lands on the row under it, which changed the repeat. A time
  * picked is set half a second after the last turn of the wheel, not at every step, or at once if the sheet closes.
+ * Its parts are rows of the sheet's grouped When section (T3's ListActionRow), the wheels between them.
  */
 import { DatePicker, Host } from "@expo/ui/swift-ui";
 import { datePickerStyle, disabled as disabledModifier } from "@expo/ui/swift-ui/modifiers";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { serverNow } from "~/perry/clock";
-import { Action } from "~/board/button";
-import { Button } from "~/t3/components/ui/Button";
+import { ListActionRow } from "~/t3/components/ui/ListActionRow";
 import { useColors } from "~/theme";
 import { firstTime, type WhenFieldProps } from "./when";
 
@@ -35,7 +35,7 @@ export function WhenField({ dueAt, disabled, onChange }: WhenFieldProps) {
   useEffect(() => { if (picked !== null && picked === dueAt) setPicked(null); }, [picked, dueAt]);
 
   if (dueAt === undefined && picked === null) {
-    return <View className="flex-row"><Action label="Add a time" disabled={disabled} onPress={() => onChange(firstTime(serverNow()))} /></View>;
+    return <ListActionRow icon="alarm" label="Add a time" disabled={disabled} onPress={() => onChange(firstTime(serverNow()))} />;
   }
   const pick = (date: Date) => {
     const at = date.getTime();
@@ -45,19 +45,20 @@ export function WhenField({ dueAt, disabled, onChange }: WhenFieldProps) {
     timer.current = setTimeout(settle, SETTLE_MS);
   };
   return (
-    <View className="items-center gap-1">
-      <Host matchContents seedColor={colors.primary}>
-        <DatePicker selection={new Date(picked ?? dueAt!)} displayedComponents={["date", "hourAndMinute"]} onDateChange={pick}
-          modifiers={[datePickerStyle("wheel"), disabledModifier(disabled)]} />
-      </Host>
-      <View className="flex-row justify-center">
-        <Button label="No time" tone="text" size="compact" disabled={disabled} onPress={() => {
-          if (timer.current) { clearTimeout(timer.current); timer.current = null; }
-          pending.current = null;
-          setPicked(null);
-          onChange(null);
-        }} />
+    <View>
+      <View className="items-center py-1">
+        <Host matchContents seedColor={colors.primary}>
+          <DatePicker selection={new Date(picked ?? dueAt!)} displayedComponents={["date", "hourAndMinute"]} onDateChange={pick}
+            modifiers={[datePickerStyle("wheel"), disabledModifier(disabled)]} />
+        </Host>
       </View>
+      <View className="ml-4 h-px bg-border-subtle" />
+      <ListActionRow icon="xmark.circle.fill" label="No time" disabled={disabled} onPress={() => {
+        if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+        pending.current = null;
+        setPicked(null);
+        onChange(null);
+      }} />
     </View>
   );
 }

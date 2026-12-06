@@ -6,7 +6,7 @@
  */
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { Platform, ScrollView, useWindowDimensions, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useConvex, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -22,7 +22,13 @@ import { TASK_REPLIES, useTaskAnswer, type TaskQuestionItem } from "~/needs-you/
 import { usePerry } from "~/perry/provider";
 import { usePush } from "~/push/push";
 import { AppText as Text, AppTextInput } from "~/t3/components/ui/AppText";
+import { ListRowLayout } from "~/t3/components/ui/ListRowLayout";
+import { ListSection } from "~/t3/components/ui/ListSection";
+import { RadioIndicator } from "~/t3/components/ui/RadioIndicator";
+import { RowPressable } from "~/t3/components/ui/RowPressable";
+import { SheetHeader } from "~/t3/components/ui/SheetHeader";
 import { cn } from "~/t3/lib/cn";
+import { MOBILE_SHAPE } from "~/t3/lib/designTokens";
 import { Loading } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
@@ -36,7 +42,7 @@ export default function AskSheet() {
   return (
     <KeyboardAvoidingView automaticOffset behavior="padding" collapsable={false} className={cn("bg-sheet-solid", !fits && "flex-1")}>
       <ScrollView keyboardShouldPersistTaps="handled" className="grow-0" style={{ maxHeight: height * 0.85 }}
-        contentContainerClassName="gap-4 px-5 pb-8 pt-4">
+        contentContainerClassName="gap-4 px-4 pb-8">
         {id.startsWith("question:") ? <TaskQuestion taskId={raw} />
           : id.startsWith("approval:") ? <Approval approvalId={raw} />
             : <Gone>There's nothing to answer here.</Gone>}
@@ -45,18 +51,13 @@ export default function AskSheet() {
   );
 }
 
-/** The sheet's top line: what it is about, and Close. */
+/** The sheet's top: T3's sheet header, Close and what kind of thing it is, then what it is about in large type. */
 function Header({ kicker, title }: { kicker: string; title: string }) {
   return (
-    <View className="flex-row items-start gap-3">
-      <View className="min-w-0 flex-1 gap-0.5">
-        <Text className="text-xs font-t3-medium uppercase tracking-wide text-warning-foreground">{kicker}</Text>
-        <Text accessibilityRole="header" className="font-t3-semibold text-lg text-foreground">{title}</Text>
-      </View>
-      <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => router.back()} hitSlop={8} className="min-h-[44px] justify-center active:opacity-60">
-        <Text className="font-t3-medium text-base text-primary-text">Close</Text>
-      </Pressable>
-    </View>
+    <>
+      <View className="-mx-4"><SheetHeader title={kicker} onClose={() => router.back()} /></View>
+      <Text accessibilityRole="header" className="-mt-2 font-t3-bold text-xl text-foreground">{title}</Text>
+    </>
   );
 }
 
@@ -131,21 +132,29 @@ function TaskForm({ item, onAnswering }: { item: TaskQuestionItem; onAnswering: 
       <Text selectable className="text-base text-foreground">{task.need.question}</Text>
       {task.need.details ? <Text selectable className="text-sm text-foreground-secondary">{task.need.details}</Text> : null}
       {options.length ? (
-        <View accessibilityRole="radiogroup" className="flex-row flex-wrap gap-2">
-          {options.map((label) => {
-            const on = !own.trim() && choice === label;
-            return (
-              <Pressable key={label} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={label}
-                onPress={() => { setOwn(""); setChoice(label); }}
-                className={cn("min-h-[44px] justify-center rounded-full border px-5 active:opacity-70", on ? "border-primary bg-primary/12" : "border-control-border bg-control")}>
-                <Text className={cn("font-t3-medium text-base", on ? "text-primary-text" : "text-secondary-foreground")}>{label}</Text>
-              </Pressable>
-            );
-          })}
+        // T3's single choice: rows of an inset list, the chosen one ticked.
+        <View accessibilityRole="radiogroup">
+          <ListSection>
+            {options.map((label, i) => {
+              const on = !own.trim() && choice === label;
+              return (
+                <View key={label}>
+                  {i ? <View className="ml-4 h-px bg-border-subtle" /> : null}
+                  <RowPressable accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={label}
+                    onPress={() => { setOwn(""); setChoice(label); }}>
+                    <ListRowLayout label={label} accessory={<RadioIndicator selected={on} />} />
+                  </RowPressable>
+                </View>
+              );
+            })}
+          </ListSection>
         </View>
       ) : null}
-      <AppTextInput accessibilityLabel={`Your answer to ${task.title}`} placeholder={options.length ? "Or say it in your words" : "Your answer"}
-        value={own} onChangeText={(text) => { setChoice(null); setOwn(text); }} multiline maxLength={4000} editable={!sending} className="max-h-40 border-control-border" />
+      <View className="overflow-hidden border-continuous bg-grouped-card" style={{ borderRadius: MOBILE_SHAPE.group.ios }}>
+        <AppTextInput accessibilityLabel={`Your answer to ${task.title}`} placeholder={options.length ? "Or say it in your words" : "Your answer"}
+          value={own} onChangeText={(text) => { setChoice(null); setOwn(text); }} multiline maxLength={4000} editable={!sending}
+          className="max-h-40 min-h-[52px] rounded-none border-0 bg-transparent px-4 py-3.5" />
+      </View>
       {task.error ? <Text accessibilityRole="alert" className="text-sm text-danger-foreground">{task.error}</Text> : null}
       {offline ? <Text className="text-sm text-foreground-muted">You can answer once Perry is connected.</Text> : null}
       <Action fullWidth tone="primary" label={sending ? "Sending…" : "Continue"} accessibilityLabel="Continue" disabled={!ready} loading={sending} onPress={() => void send()} />
