@@ -12,6 +12,7 @@ import { EMBED_MODEL } from "../convex/lib/embed";
 import { modules } from "./modules";
 import { Runtime } from "./runtime";
 import { finishCredentialKeySwap, initializeCredentialEncryption } from "./credential-encryption";
+import { runAnywhere } from "./anywhere";
 import { SyncEngine } from "./sync/engine";
 import { releaseWhatsAppAuth } from "./whatsapp-auth";
 import { pollTelegram } from "./telegram";
@@ -30,7 +31,7 @@ export const PORT = Number(process.env.PERRY_PORT ?? process.env.PORT ?? 7377);
 /** This server as the runner on this machine reaches it. */
 export const LOCAL_URL = `http://127.0.0.1:${PORT}`;
 
-type Global = { __perry?: { runtime: Runtime; started: boolean; sync?: SyncEngine; stopDuties?: () => Promise<void>; shutdown?: AbortSignal } };
+type Global = { __perry?: { runtime: Runtime; started: boolean; sync?: SyncEngine; stopDuties?: () => Promise<void>; shutdown?: AbortSignal; anywhereMark?: string } };
 const box = globalThis as Global;
 
 export function dashboardShutdownSignal(): AbortSignal | undefined {
@@ -288,6 +289,9 @@ export async function startBackend() {
   // The sentence model is not loaded here: it costs hundreds of MB, so it loads with the first search or line to
   // embed (convex/lib/embed.ts), and that first search waits the few seconds it takes (memories.byMeaning).
   box.__perry!.stopDuties = superviseDuties(runtime, engine);
+  // On every computer that has it on, main or not: a phone dials the computer it paired with. Its worker goes with this process.
+  const stopAnywhere = runAnywhere(runtime, (mark) => { box.__perry!.anywhereMark = mark; });
+  box.__perry!.shutdown?.addEventListener("abort", () => void stopAnywhere(), { once: true });
   console.log(`[perry] backend ready: ${runtime.functions().length} functions, data in ${HOME}${runtime.sync.enabled ? `, syncing as ${engine.device}` : ""}`);
 }
 

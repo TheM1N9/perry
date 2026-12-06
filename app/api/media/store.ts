@@ -6,7 +6,8 @@ import type { NextRequest } from "next/server";
 import { ensureHome } from "@/runner/home";
 import { isInlineMedia } from "@/lib/media-content";
 import { DEVICE_KEY_PREFIX } from "@/convex/lib/devices";
-import { deviceSessionToken, ownerKey } from "@/server/session";
+import { asDevice, bearerOf, keyIsTheirs } from "@/server/devices";
+import { cameFromAnywhere, deviceSessionToken, ownerKey } from "@/server/session";
 
 /**
  * Local media: chat files that stay on this machine.
@@ -28,7 +29,9 @@ export const MAX_BYTES = 50 * 1024 * 1024;
  */
 export const MEDIA_COOKIE = "perry_media";
 
-export function dashboardKey(request: NextRequest): string | null {
+export async function dashboardKey(request: NextRequest): Promise<string | null> {
+  // From anywhere, the phone's own key or none: never a cookie.
+  if (cameFromAnywhere(request)) { const key = deviceKey(request); return key && await keyIsTheirs(request, key) ? key : null; }
   // A phone's or desktop app's dashboard view has a device session instead, checked and scoped like its key (server/devices.ts).
   return ownerKey(request) ?? deviceSessionToken(request) ?? deviceKey(request) ?? (request.cookies.get(MEDIA_COOKIE)?.value || null);
 }
@@ -38,14 +41,13 @@ export function dashboardKey(request: NextRequest): string | null {
  * shape is checked here: query() lets it in, or refuses it, through asDevice like any of its other calls.
  */
 function deviceKey(request: NextRequest): string | null {
-  const bearer = request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
+  const bearer = bearerOf(request);
   return bearer?.startsWith(DEVICE_KEY_PREFIX) ? bearer : null;
 }
 
 /** Call a public backend function, as the browser would, in this same process; a paired device, with its own key or session, too (server/devices.ts). */
 export async function query<T>(path: string, args: Record<string, unknown>): Promise<T> {
   const { backend } = await import("@/server/live");
-  const { asDevice } = await import("@/server/devices");
   return (await backend().runQuery(path, await asDevice(path, args))).value as T;
 }
 

@@ -1,5 +1,5 @@
 import { backend, dashboardShutdownSignal } from "@/server/live";
-import { authorizeDeviceKey } from "@/server/devices";
+import { authorizeDeviceKey, bearerOf, keyIsTheirs } from "@/server/devices";
 import { requestOriginAllowed } from "@/server/request-limits";
 import { deviceSessionToken, ownerKey } from "@/server/session";
 import type { Runtime } from "@/server/runtime";
@@ -48,8 +48,8 @@ async function mayWatch(request: Request): Promise<boolean> {
   if (ownerKey(request)) return true;
   const session = deviceSessionToken(request);
   if (session && await authorizeDeviceKey(session)) return true;
-  const key = request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
-  if (!key) return false;
+  const key = bearerOf(request);
+  if (!key || !await keyIsTheirs(request, key)) return false;
   const device = await authorizeDeviceKey(key);
   // A device's key decides alone: a removed device's (null) is not tried as a runner's token.
   if (device !== undefined) return Boolean(device);
