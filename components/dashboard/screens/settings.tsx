@@ -139,7 +139,7 @@ function Engines() {
                 <h2 className="text-base font-semibold">{computer.name}</h2>
                 {!computer.online && <StatusBadge>Off</StatusBadge>}
               </div>
-              {plans && <div className="flex items-center gap-4">{index === 0 && paced && <EvenPaceKey />}<PlansRead overview={plans} runnerId={computer.id} refresh={index === 0} now={now} /></div>}
+              {plans && <div className="flex items-center gap-4">{index === 0 && paced && <EvenPaceKey />}<PlansRead overview={plans} runnerId={computer.id} signedIn={computer.engines.filter((engine) => engine.signedIn).map((engine) => engine.kind)} refresh={index === 0} now={now} /></div>}
             </div>
             {computer.online && computer.engines.length === 0 && <Waiting>Checking its engines…</Waiting>}
             <ComputerEngines name={computer.name} engines={computer.engines} broken={broken} none={none}

@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { ENGINE_LABELS } from "@/convex/lib/engines";
+import { ENGINE_LABELS, type EngineKind } from "@/convex/lib/engines";
 import { evenLeft, FRESH_MS, standing, usedNow, WARN_PERCENT, type EngineUsage, type PlanWindow } from "@/convex/lib/usage";
 import type { EngineOverview, ShareItem, UsageOverview as UsageView } from "@/convex/usage";
 import { ago, plural, timeOf, useNow } from "@/lib/format";
@@ -40,11 +40,11 @@ const resetTime = (at: number, now: number) => new Date(at).toDateString() === n
 const agoInWords = (at: number, now: number) => ago(at, now).replace(/^now$/, "just now");
 
 /** When this computer last read its plans, and on the first one, having every computer read them again. */
-export function PlansRead({ overview, runnerId, refresh, now }: { overview: UsageView; runnerId: Id<"runners">; refresh: boolean; now: number }) {
+export function PlansRead({ overview, runnerId, signedIn, refresh, now }: { overview: UsageView; runnerId: Id<"runners">; signedIn: EngineKind[]; refresh: boolean; now: number }) {
   const { dashboardKey } = useSession();
   const request = useMutation(api.usage.requestRefresh);
   // The newest reading that came through: `overview.readAt` counts the failed ones too.
-  const readAt = Math.max(0, ...overview.engines.map((engine) => engine.readings[runnerId]?.limits?.at ?? 0));
+  const readAt = Math.max(0, ...overview.engines.map((engine) => signedIn.includes(engine.kind) && engine.readings[runnerId]?.limits?.at || 0));
   const { refreshAt } = overview;
   // Reading: asked for within the last half minute and no computer has read since; then it stops spinning either way.
   const reading = Boolean(refreshAt && Math.max(0, ...Object.values(overview.readAt)) < refreshAt && Date.now() - refreshAt < 30_000);
@@ -74,7 +74,7 @@ export function Note({ tone, children }: { tone: "warning" | "danger"; children:
 export function planNote(engine: EngineOverview, usage: EngineUsage | undefined, online: boolean, now: number): ReactNode {
   const { hit } = standing(usage, now);
   if (hit) return <Note tone="danger">Hit its limit {new Date(hit.at).toDateString() === new Date(now).toDateString() ? "at " : ""}{resetTime(hit.at, now)}<InfoTip>{`“${hit.message.slice(0, 300)}”`}</InfoTip></Note>;
-  if (usage?.unread) return <Note tone="warning">Couldn&apos;t read its limits{usage.limits && `, last read ${agoInWords(usage.limits.at, now)}`}<InfoTip>{`“${usage.unread.message.slice(0, 300)}” If it keeps happening, sign out and in again.`}</InfoTip></Note>;
+  if (usage?.unread) return <Note tone="warning">Couldn&apos;t read its limits{usage.limits && `, last read ${agoInWords(usage.limits.at, now)}`}<InfoTip>{`“${usage.unread.message.slice(0, 300)}”${engine.kind === "claude" ? "" : " If it keeps happening, sign out and in again."}`}</InfoTip></Note>;
   if (!engine.reportsLimits) return "Doesn't report its limits";
   // A computer that is off reads nothing until it is back.
   if (!usage?.limits) return online ? "Reading its limits…" : null;

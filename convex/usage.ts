@@ -33,7 +33,9 @@ export const report = mutation({
     const before: EngineUsage = runner.usage?.[args.engine] ?? {};
     const limits = args.limits ?? before.limits;
     // null: a turn went through, so the last hit is over.
-    const hit = args.hit === null ? undefined : args.hit ? { at: args.hit.at, message: args.hit.message.slice(0, 500) } : before.hit;
+    // So is one of a plan, once the sign-in is one without (an API key).
+    const planGone = Boolean(args.limits && !args.limits.windows.length && before.limits?.windows.length);
+    const hit = args.hit ? { at: args.hit.at, message: args.hit.message.slice(0, 500) } : args.hit === null || planGone ? undefined : before.hit;
     // Until a read succeeds, Settings → Engines says why the last one failed rather than waiting for it.
     const unread = args.limits ? undefined : args.unread ? { at: args.unread.at, message: args.unread.message.slice(0, 500) } : before.unread;
     const next: EngineUsage = { ...(limits ? { limits } : {}), ...(hit ? { hit } : {}), ...(unread ? { unread } : {}) };
@@ -173,7 +175,7 @@ export type EngineOverview = {
   readings: Record<Id<"runners">, EngineUsage>;
   /** Perry's use of it in the last 7 days, on every computer. */
   week: { tokens: number; turns: number };
-  /** The computers whose chats it answered in those days. */
+  /** The computers whose chats it answered in those days and still does: a chat moved to another computer may have changed engine there. */
   ranOn: Id<"runners">[];
 };
 
@@ -194,7 +196,7 @@ export const overview = query({
       note: USAGE_REPORTS[kind].note,
       readings: Object.fromEntries(runners.flatMap((runner) => runner.usage?.[kind] ? [[runner._id, newestUsage([runner.usage[kind]])]] : [])),
       week: total(runs.filter((item) => item.engine === kind)),
-      ranOn: [...new Set(runs.flatMap((item) => item.engine === kind && item.chat?.codexRunnerId ? [item.chat.codexRunnerId] : []))],
+      ranOn: [...new Set(runs.flatMap(({ engine, chat }) => engine === kind && chat?.codexRunnerId && (chat.engine ?? kind) === kind ? [chat.codexRunnerId] : []))],
     }));
 
     const byChat = new Map<Id<"conversations">, { chat: Doc<"conversations"> | null; engines: Set<EngineKind>; tokens: number; turns: number; lastAt: number }>();

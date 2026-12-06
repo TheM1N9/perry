@@ -72,7 +72,8 @@ export function evenLeft(window: PlanWindow, now: number): number | undefined {
 /** Several computers' readings of one engine as one: the newest of each part. */
 export function newestUsage(readings: EngineUsage[]): EngineUsage {
   const newest = <T extends { at: number }>(parts: Array<T | undefined>) => parts.reduce((best, part) => part && part.at >= (best?.at ?? 0) ? part : best, undefined);
-  const limits = newest(readings.map((reading) => reading.limits));
+  // A computer signed in without plan limits (an API key) says nothing about another's plan.
+  const limits = newest(readings.map((reading) => reading.limits?.windows.length ? reading.limits : undefined)) ?? newest(readings.map((reading) => reading.limits));
   const hit = newest(readings.map((reading) => reading.hit));
   const unread = newest(readings.map((reading) => reading.unread));
   // A failed read on one computer is moot once any computer has read the limits since.
