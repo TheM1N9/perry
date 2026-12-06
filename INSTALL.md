@@ -373,7 +373,7 @@ both.
 - **Signing in.** Perry never signs Claude Code in and never reads, copies or
   stores its credentials. Install Claude Code, then run `claude auth login` in a
   terminal on that computer; Settings → Engines shows what it says (for example "Claude
-  Max · you@example.com") and the command to run while it is signed out. Perry
+  Max", with the account's email in its menu) and the command to run while it is signed out. Perry
   doesn't sign it out either, since that would sign you out of Claude Code in
   your terminal too: run `claude auth logout` for that.
 - **Models.** Claude Code's own list for your account, as its last session

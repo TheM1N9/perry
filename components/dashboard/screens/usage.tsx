@@ -31,9 +31,10 @@ export function usePlans() {
   return useOptionalQuery(api.usage.overview, { key: dashboardKey });
 }
 
-/** "Wed 09:00", or the time alone today. */
+const DAY_MS = 24 * 60 * 60_000;
+/** The time alone today, "Wed 09:00" within the week, and "Dec 27" beyond it, where a weekday would read as this week's. */
 const resetTime = (at: number, now: number) => new Date(at).toDateString() === new Date(now).toDateString() ? timeOf(at)
-  : new Date(at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+  : new Date(at).toLocaleString(undefined, Math.abs(at - now) < 6 * DAY_MS ? { weekday: "short", hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric" });
 
 /** When this computer last read its plans, and on the first one, having every computer read them again. */
 export function PlansRead({ overview, runnerId, refresh, now }: { overview: UsageView; runnerId: Id<"runners">; refresh: boolean; now: number }) {
@@ -66,12 +67,13 @@ export function Note({ tone, children }: { tone: "warning" | "danger"; children:
 }
 
 /** What to say beside an engine's account about its limits, when there is something: the read failed, it refused a reply, or it reports none. */
-export function planNote(engine: EngineOverview, usage: EngineUsage | undefined, now: number): ReactNode {
+export function planNote(engine: EngineOverview, usage: EngineUsage | undefined, online: boolean, now: number): ReactNode {
   const { hit } = standing(usage, now);
   if (hit) return <Note tone="danger">Hit its limit {new Date(hit.at).toDateString() === new Date(now).toDateString() ? "at " : ""}{resetTime(hit.at, now)}<InfoTip>{`“${hit.message.slice(0, 300)}”`}</InfoTip></Note>;
-  if (usage?.unread) return <Note tone="warning">Couldn&apos;t read its limits<InfoTip>{`“${usage.unread.message.slice(0, 300)}” If it keeps happening, sign out and in again.`}</InfoTip></Note>;
+  if (usage?.unread) return <Note tone="warning">Couldn&apos;t read its limits{usage.limits && `, last read ${ago(usage.limits.at, now)}`}<InfoTip>{`“${usage.unread.message.slice(0, 300)}” If it keeps happening, sign out and in again.`}</InfoTip></Note>;
   if (!engine.reportsLimits) return "Doesn't report its limits";
-  if (!usage?.limits) return "Reading its limits…";
+  // A computer that is off reads nothing until it is back.
+  if (!usage?.limits) return online ? "Reading its limits…" : null;
   return now - usage.limits.at > FRESH_MS ? `Read ${ago(usage.limits.at, now)}` : null;
 }
 
@@ -91,9 +93,10 @@ export function PlanLeft({ engine, usage, now }: { engine: EngineOverview; usage
 function WindowLeft({ window, old, now }: { window: PlanWindow; old: boolean; now: number }) {
   const name = <span className="text-xs text-muted-foreground">{window.label}</span>;
   if (window.resetsAt && window.resetsAt <= now) return <>{name}<p className="mt-1 text-sm text-muted-foreground">Has reset since</p></>;
-  const used = Math.round(usedNow(window, now));
-  const left = Math.max(0, 100 - used);
+  const used = usedNow(window, now);
   const out = used >= 100;
+  // The last of it still shows as 1%: only what is gone reads as none.
+  const left = out ? 0 : Math.max(1, Math.round(100 - used));
   const low = !out && used >= WARN_PERCENT;
   const even = old ? undefined : evenLeft(window, now);
   const pace = even === undefined ? `${left}% left` : `${left}% left. An even pace would leave ${Math.round(even)}%.`;

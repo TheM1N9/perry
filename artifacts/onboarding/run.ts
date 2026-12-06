@@ -230,7 +230,7 @@ try {
 
   // 5. Grok Build: not on this computer, installed with a button into Perry's folder, signed in with a button.
   await app.page<boolean>(`(document.querySelector('[role="radio"][aria-label="Grok Build"]') ?? document.querySelector('[aria-label="Grok Build"]')).click(), true`);
-  const button = (label: string) => `[...document.querySelectorAll("button")].find((b) => b.innerText.trim() === ${JSON.stringify(label)})`;
+  const button = (label: string) => `[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`;
   await until(async () => app!.page<boolean>(`Boolean(${button("Install Grok Build")})`), "the Install button", 60);
   await shot("06-install-button.png");
   texts.push(await text());

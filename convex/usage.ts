@@ -168,12 +168,13 @@ export type ShareItem = {
 export type EngineOverview = {
   kind: EngineKind;
   reportsLimits: boolean;
-  tokens: "all" | "most" | "none";
   note: string;
   /** What each computer last read, by its id. */
   readings: Record<Id<"runners">, EngineUsage>;
   /** Perry's use of it in the last 7 days, on every computer. */
   week: { tokens: number; turns: number };
+  /** The computers whose chats it answered in those days. */
+  ranOn: Id<"runners">[];
 };
 
 /** `readAt`: when each computer last read its plans. `refreshAt`: when the owner last asked for that. `week`: all of Perry's use, `items` what used the most of it. */
@@ -190,10 +191,10 @@ export const overview = query({
     const engines = RUNNABLE_ENGINES.map((kind): EngineOverview => ({
       kind,
       reportsLimits: USAGE_REPORTS[kind].limits,
-      tokens: USAGE_REPORTS[kind].tokens,
       note: USAGE_REPORTS[kind].note,
       readings: Object.fromEntries(runners.flatMap((runner) => runner.usage?.[kind] ? [[runner._id, newestUsage([runner.usage[kind]])]] : [])),
       week: total(runs.filter((item) => item.engine === kind)),
+      ranOn: [...new Set(runs.flatMap((item) => item.engine === kind && item.chat?.codexRunnerId ? [item.chat.codexRunnerId] : []))],
     }));
 
     const byChat = new Map<Id<"conversations">, { chat: Doc<"conversations"> | null; engines: Set<EngineKind>; tokens: number; turns: number; lastAt: number }>();

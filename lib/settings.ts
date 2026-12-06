@@ -52,7 +52,7 @@ export const SETTINGS_ITEMS: ReadonlyArray<{ section: SettingsSection; find: str
   { section: "engines", find: "Default engine", words: "model claude codex grok gemini antigravity default" },
   { section: "engines", find: "Engines", words: "sign in log in subscription chatgpt claude codex grok gemini install update" },
   { section: "engines", find: "Engines", label: "Usage and limits", words: "your plans quota spend reset left percent engines" },
-  { section: "engines", find: "What Perry used this week", words: "Perry's share usage tokens replies spend what used the most" },
+  { section: "engines", find: "What Perry used this week", words: "perry's share usage tokens replies spend what used the most" },
   { section: "devices", find: "Paired devices", words: "pair phone qr code desktop app iphone android remove" },
   { section: "devices", find: "Connected computers", words: "computers runner machine connect revoke" },
   { section: "devices", find: "Sync", words: "sync computers copy main computer" },

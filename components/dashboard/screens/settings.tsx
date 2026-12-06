@@ -124,7 +124,8 @@ function Engines() {
   const none = !computers.some((computer) => computer.engines.some(isConnected));
   // A default that can't answer anywhere now stays in sight, with the way to put it right.
   const broken = current && !computers.some((computer) => computer.online && computer.engines.some((engine) => engine.kind === current && isConnected(engine))) ? current : undefined;
-  const readings = (plans?.engines ?? []).flatMap((plan) => Object.values(plan.readings));
+  // Only the limits on show: a reading outlives signing its engine out.
+  const readings = computers.flatMap((computer) => computer.engines.filter((engine) => engine.signedIn).flatMap((engine) => plans?.engines.find((plan) => plan.kind === engine.kind)?.readings[computer.id] ?? []));
   const paced = readings.some(({ limits }) => limits && now - limits.at < FRESH_MS && limits.windows.some((window) => evenLeft(window, now) !== undefined));
 
   return (
@@ -205,22 +206,24 @@ export function EngineRow({ runnerId, computer, online, engine, plan, now }: {
   const updating = engine.updating;
   const updatingNow = updating?.status === "queued" || updating?.status === "waiting" || updating?.status === "running";
   const pending = request?.status === "queued" || request?.status === "running";
-  // Not on that computer: Perry installs it there himself, into his own folder (runner/versions.ts, installPlan).
-  const installable = online && !engine.installed && Boolean(engine.installable);
   const installFailed = installable && updating?.install && updating.status === "error";
   // Too old for Perry: it is updated before it is signed in.
   const outdated = engine.update?.need === "required";
+  // Not on that computer: Perry installs it there himself, into his own folder (runner/versions.ts, installPlan). One too old to start is there, and is updated.
+  const installable = online && !engine.installed && !outdated && Boolean(engine.installable);
   // A provider account or key is connected. OpenCode's free models answer without one.
   const connected = Boolean(engine.auth.type || engine.auth.label);
   const ready = online && engine.installed && !pending;
   const usage = plan?.readings[runnerId];
   // It was in use here: its plan has been read, or Perry ran on it.
-  const known = Boolean(usage || plan?.week.turns);
+  const known = Boolean(usage || plan?.ranOn.includes(runnerId));
   const account = engine.signedIn && connected ? `${engine.auth.label ?? "Signed in"}${engine.auth.plan ? ` ${engine.auth.plan[0].toUpperCase()}${engine.auth.plan.slice(1)}` : ""}`
     : engine.signedIn ? "Free models" : engine.auth.type ? `Using ${engine.auth.label ?? engine.auth.type}` : undefined;
-  const trouble = !engine.installed ? installable ? "Not installed" : online ? "Can't start on this computer" : undefined
-    : outdated ? "Update required" : !engine.signedIn && known ? "Signed out" : undefined;
-  const limits = plan && now !== undefined && engine.signedIn && connected ? planNote(plan, usage, now) : null;
+  // In Settings the computer's own heading says it is off; the welcome page, which passes no time, has none.
+  const trouble = !online && now === undefined ? `${computer} is off` : outdated ? "Update required"
+    : !engine.installed ? installable ? "Not installed" : online ? "Can't start on this computer" : undefined
+    : !engine.signedIn && known ? "Signed out" : undefined;
+  const limits = plan && now !== undefined && engine.signedIn && (connected || usage?.hit) ? planNote(plan, usage, online, now) : null;
   const interaction = request?.status === "running" ? request.interaction : undefined;
   const ask = (kind: "login" | "logout", method?: string) => requestAuth({ key: dashboardKey, runnerId, engine: engine.kind, kind, ...(method ? { method } : {}) });
   // Antigravity is experimental: a Gemini API key is the way in, and Google's own sign-in comes with Google's warning.
@@ -308,6 +311,8 @@ function EngineMenu({ label, computer, facts, signIn, signOut }: {
 }) {
   const [asking, setAsking] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  // Signed out meanwhile, the question is over: it doesn't come back by itself with the next sign-in.
+  if (asking && !signOut) setAsking(false);
   return (
     <>
       <DropdownMenu>
