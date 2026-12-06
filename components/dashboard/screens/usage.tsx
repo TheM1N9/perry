@@ -43,13 +43,14 @@ const agoInWords = (at: number, now: number) => ago(at, now).replace(/^now$/, "j
 export function PlansRead({ overview, runnerId, refresh, now }: { overview: UsageView; runnerId: Id<"runners">; refresh: boolean; now: number }) {
   const { dashboardKey } = useSession();
   const request = useMutation(api.usage.requestRefresh);
-  const readAt = overview.readAt[runnerId];
+  // The newest reading that came through: `overview.readAt` counts the failed ones too.
+  const readAt = Math.max(0, ...overview.engines.map((engine) => engine.readings[runnerId]?.limits?.at ?? 0));
   const { refreshAt } = overview;
   // Reading: asked for within the last half minute and no computer has read since; then it stops spinning either way.
   const reading = Boolean(refreshAt && Math.max(0, ...Object.values(overview.readAt)) < refreshAt && Date.now() - refreshAt < 30_000);
   return (
     <span className="flex items-center gap-1 text-xs text-muted-foreground">
-      {readAt && <span>Read {agoInWords(readAt, now)}</span>}
+      {readAt > 0 && <span>Read {agoInWords(readAt, now)}</span>}
       {refresh && (
         <Tooltip>
           <TooltipTrigger render={<Button variant="ghost" size="icon-sm" className="relative touch-manipulation before:absolute before:-inset-1.5" aria-label="Read usage again" aria-busy={reading || undefined} aria-disabled={reading || undefined}
@@ -77,6 +78,7 @@ export function planNote(engine: EngineOverview, usage: EngineUsage | undefined,
   if (!engine.reportsLimits) return "Doesn't report its limits";
   // A computer that is off reads nothing until it is back.
   if (!usage?.limits) return online ? "Reading its limits…" : null;
+  if (!usage.limits.windows.length) return "No plan limits";
   return now - usage.limits.at > FRESH_MS ? `Read ${ago(usage.limits.at, now)}` : null;
 }
 
@@ -142,7 +144,7 @@ export function PerryUsed() {
                     : <Link href={`/chat/${item.id}`} className="block truncate text-sm font-medium hover:underline">{item.title}</Link>}
                   <p className="truncate text-xs text-muted-foreground">{KINDS[item.kind]}, {item.engines.map((kind) => ENGINE_LABELS[kind]).join(", ")}</p>
                 </div>
-                <TextTip tip={`${usedText(item)}. Last used ${ago(item.lastAt, now)}.`} className="flex items-center gap-2 text-sm nums">
+                <TextTip tip={`${usedText(item)}. Last used ${agoInWords(item.lastAt, now)}.`} className="flex items-center gap-2 text-sm nums">
                   {item.tokens > 0
                     ? <><span aria-hidden className="h-3 min-w-0.5 rounded-r-sm bg-primary" style={{ width: `calc((100% - 4rem) * ${item.tokens / most})` }} />{compact.format(item.tokens)}<span className="sr-only"> tokens</span></>
                     : <span className="text-xs text-muted-foreground">{plural(item.turns, "reply", "replies")}</span>}

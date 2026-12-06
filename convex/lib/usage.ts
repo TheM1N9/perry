@@ -21,7 +21,7 @@ export type PlanWindow = {
   minutes?: number;
 };
 
-/** An engine's limits, as it last reported them. */
+/** An engine's limits, as it last reported them. No windows: this sign-in has none (an API key). */
 export type PlanLimits = { windows: PlanWindow[]; plan?: string; at: number };
 
 /** The engine refused a turn because a limit was hit ("You've hit your usage limit…"): when, and what it said. */
@@ -93,7 +93,7 @@ export function standing(usage: EngineUsage | undefined, now: number): { level: 
   const used = fullest ? usedNow(fullest, now) : 0;
   // A hit is past once the limits read after it show every window with room again.
   const resetPassed = usage?.hit && windows.some(window => window.usedPercent >= 100 && window.resetsAt !== undefined && window.resetsAt <= now && window.resetsAt >= usage.hit!.at);
-  const hit = usage?.hit && !resetPassed && !(usage.limits && usage.limits.at > usage.hit.at && used < 100) ? usage.hit : undefined;
+  const hit = usage?.hit && !resetPassed && !(usage.limits && usage.limits.at > usage.hit.at && windows.length && used < 100) ? usage.hit : undefined;
   if (used >= 100 || hit) return { level: "out", window: used >= 100 ? fullest : undefined, hit };
   if (used >= WARN_PERCENT) return { level: "low", window: fullest };
   return { level: "ok", window: fullest };
@@ -172,6 +172,8 @@ export function describeUsage(
     }
   } else if (!USAGE_REPORTS[engine].limits) {
     lines.push(`${label} doesn't report its plan's limits, so there is no balance to show.`);
+  } else if (limits) {
+    lines.push(`This ${label} account has no plan limits.`);
   } else {
     lines.push(`No reading of ${label}'s limits yet. Perry reads them every few minutes while its runner is online and ${label} is signed in; try again shortly.`);
   }
@@ -187,68 +189,67 @@ export function describeUsage(
 
 /**
  * What each engine can tell about its plan, said in a line on Settings → Engines.
- * `limits`: it reports its plan's windows; `hits`: it only says when a limit
- * is hit; `tokens` whether its turns report the tokens they use.
+ * `limits`: it reports its plan's windows; without, it only says when one is hit.
  */
-export const USAGE_REPORTS: Record<EngineKind, { limits: boolean; tokens: "all" | "most" | "none"; note: string }> = {
+export const USAGE_REPORTS: Record<EngineKind, { limits: boolean; note: string }> = {
   codex: {
-    limits: true, tokens: "all",
-    note: "Counts all your Codex use, not only Perry's.",
+    limits: true,
+    note: "The limits count all your Codex use, not only Perry's.",
   },
   claude: {
-    limits: true, tokens: "most",
-    note: "Counts all your Claude use. Subagents' tokens aren't in Perry's share.",
+    limits: true,
+    note: "The limits count all your Claude use, not only Perry's. Perry's own count leaves out subagents.",
   },
   grok: {
-    limits: false, tokens: "all",
+    limits: false,
     note: "Grok Build doesn't report its limits. Perry says so here when it refuses a reply for one.",
   },
   antigravity: {
-    limits: false, tokens: "none",
+    limits: false,
     note: "Antigravity reports neither limits nor tokens. Perry says so here when it refuses a reply for one.",
   },
   cursor: {
-    limits: false, tokens: "none",
+    limits: false,
     note: "Cursor reports neither limits nor tokens. Perry says so here when it refuses a reply for one.",
   },
   opencode: {
-    limits: false, tokens: "none",
+    limits: false,
     note: "OpenCode reports neither limits nor tokens. Perry says so here when it refuses a reply for one.",
   },
   fx: {
-    limits: false, tokens: "most",
+    limits: false,
     note: "fx reports the tokens of Perry's turns, not its plan's limits. Perry says so here when it refuses a reply for one.",
   },
   kiro: {
-    limits: false, tokens: "none",
+    limits: false,
     note: "Kiro reports neither limits nor tokens. Perry says so here when it refuses a reply for one.",
   },
   muse: {
-    limits: false, tokens: "most",
+    limits: false,
     note: "Muse Code reports the tokens of Perry's turns, not its plan's limits. Perry says so here when it refuses a reply for one.",
   },
   pi: {
-    limits: false, tokens: "most",
+    limits: false,
     note: "Pi reports the tokens of Perry's turns, not its plan's limits. Perry says so here when it refuses a reply for one.",
   },
   copilot: {
-    limits: false, tokens: "most",
+    limits: false,
     note: "GitHub Copilot reports the tokens of Perry's turns, not its plan's limits. Perry says so here when it refuses a reply for one.",
   },
   droid: {
-    limits: false, tokens: "most",
+    limits: false,
     note: "Factory Droid reports the tokens of Perry's turns, not its plan's limits. Perry says so here when it refuses a reply for one.",
   },
   kimi: {
-    limits: false, tokens: "most",
+    limits: false,
     note: "Kimi Code reports the tokens of Perry's turns, not its plan's limits. Perry says so here when it refuses a reply for one.",
   },
   devin: {
-    limits: false, tokens: "most",
+    limits: false,
     note: "Devin reports the tokens of Perry's turns, not its plan's limits. Perry says so here when it refuses a reply for one.",
   },
   gemini: {
-    limits: false, tokens: "most",
+    limits: false,
     note: "Gemini CLI reports the tokens of Perry's turns, not its plan's limits. Perry says so here when it refuses a reply for one.",
   },
 };

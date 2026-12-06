@@ -264,7 +264,8 @@ export function EngineRow({ runnerId, computer, online, engine, plan, now }: {
           {engine.installed && (engine.signedIn || facts.length > 0) && (
             <EngineMenu label={engine.label} computer={computer} facts={facts}
               signIn={ready && !outdated && engine.signedIn && !connected ? methods.map((method) => ({ label: method.label, run: () => ask("login", method.id) })) : []}
-              signOut={engine.signedIn && connected ? { disabled: !ready, run: () => ask("logout") } : undefined} />
+              // Signing Claude Code out would sign the owner out in their terminal too, so the runner refuses to (runner/engines/claude.ts).
+              signOut={engine.signedIn && connected && engine.kind !== "claude" ? { disabled: !ready, run: () => ask("logout") } : undefined} />
           )}
         </div>
       </div>

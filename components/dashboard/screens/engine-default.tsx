@@ -51,7 +51,7 @@ function leftOf(usage: EngineUsage, now: number): string | undefined {
 /** Of the computers an engine can't answer on, the one closest to it: what is in the way there, and its row further down. */
 function nearest(on: Array<{ computer: Computer; engine: EngineView }>): Pick<DefaultOption, "fix"> & { trouble: string } | undefined {
   // An update comes before an install, and an install before a computer it can't be installed on from here.
-  const far = ({ computer, engine }: (typeof on)[number]) => distance(engine, computer.online) + (engine.installed || engine.update ? 0 : engine.installable ? 0.25 : 0.5);
+  const far = ({ computer, engine }: (typeof on)[number]) => distance(engine, computer.online) + (engine.installed || engine.update?.need === "required" ? 0 : engine.installable ? 0.25 : 0.5);
   const first = [...on].sort((a, b) => far(a) - far(b))[0];
   if (!first) return undefined;
   const { computer, engine } = first;

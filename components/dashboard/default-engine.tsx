@@ -31,7 +31,8 @@ export function distance(engine: EngineView, online: boolean): number {
 function describe(engine: EngineView, computer: string, online: boolean, several: boolean): string {
   const where = several ? ` on ${computer}` : "";
   if (!online) return `On ${computer}, which is offline.`;
-  if (!engine.installed) return `Not installed${where}.`;
+  // One too old to start counts as not installed, but is there: it is updated.
+  if (!engine.installed && engine.update?.need !== "required") return `Not installed${where}.`;
   // Antigravity is Google's server, downloaded when it is turned on: until then there is nothing to sign in to.
   if (engine.kind === "antigravity" && !engine.signedIn) return `Experimental. Not turned on${where} yet; Settings → Engines turns it on.`;
   if (engine.update?.need === "required") return `${engine.update.version}${where} is too old for Perry; it needs ${engine.update.minimum} or newer.`;
