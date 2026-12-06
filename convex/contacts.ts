@@ -313,7 +313,10 @@ export const decided = internalMutation({
     }
     // Nobody answered: they are asked about again when they next write.
     if (args.expired) return null;
-    if (args.kind === "contact") await ctx.db.patch(contact._id, { status: "blocked", waiting: undefined, updatedAt: Date.now() });
+    if (args.kind === "contact") {
+      await ctx.db.patch(contact._id, { status: "blocked", waiting: undefined, updatedAt: Date.now() });
+      await dropOutgoing(ctx, contact);
+    }
     return null;
   },
 });
