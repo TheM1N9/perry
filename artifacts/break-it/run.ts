@@ -849,6 +849,9 @@ try {
       await sleep(1500);
     }
     const rowsShown = await p.count('[data-testid="chat-row"]');
+    // Search sits behind the header's round magnifier.
+    await p.tap('[role="button"][aria-label="Search chats"]');
+    await until(() => p.visible('input[aria-label="Search chats"]'), "the search field", 10);
     await setDraft('input[aria-label="Search chats"]', "Bulk chat 0007");
     await until(async () => (await text()).includes("Bulk chat 0007"), "the search result", 30);
     return { firstPageMs: firstMs, rowsAfterScrolling: rowsShown };

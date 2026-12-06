@@ -19,7 +19,7 @@ export type ChatListItem = ChatSummary & {
 export type ChatsPage = { page: ChatListItem[]; isDone: boolean; continueCursor: string };
 
 /** C7: the chat list a page at a time, newest first (pinned on top), optionally only the chats a search finds. */
-export const listChatsPage = makeFunctionReference<"query", { key: string; cursor: string | null; numItems: number; search?: string; settled?: boolean; preview?: boolean }, ChatsPage>("dashboard:listChatsPage");
+export const listChatsPage = makeFunctionReference<"query", { key: string; cursor: string | null; numItems: number; search?: string; settled?: boolean; personal?: boolean; preview?: boolean }, ChatsPage>("dashboard:listChatsPage");
 
 /** C8: a file uploaded to generateUploadUrl's address, attached to the message sent with this messageKey. */
 export const attachStorage = makeFunctionReference<"mutation", {
