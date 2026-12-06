@@ -44,7 +44,10 @@ const check = (name, ok, saw) => {
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 // Electron's ready waits for the main module to finish: no top-level await before it.
-app.whenReady().then(main);
+app.whenReady().then(main).catch((error) => {
+  console.error(error);
+  app.exit(1);
+});
 
 async function main() {
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
