@@ -26,9 +26,11 @@ export type { Work };
 export type Turn = Work & { runIds: Id<"runs">[] };
 
 /** A turn saves its reply just before it ends its runs (codex.ts, markFinalized); this is room to spare. */
-export const SAVED_BEFORE_END_MS = 1_000;
+const SAVED_BEFORE_END_MS = 1_000;
 /** How long a run that ended stays up waiting for its reply to reach the page; one that never comes (a quiet job) goes then. */
 export const LANDING_MS = 5_000;
+/** How long a message waits in Perry's queue before the chat says it is waiting for a free slot, not working. */
+export const SLOT_NOTICE_MS = 1_500;
 
 /**
  * Runs that went as one turn: one, from the first start to the last end, with
@@ -52,6 +54,42 @@ export function together(runs: Work[]): Turn | undefined {
     summary: stepped.length === 1 ? stepped[0]!.summary : undefined,
     stopped: runs.some((run) => run.stopped) ? true : undefined,
   };
+}
+
+/**
+ * A chat's runs beside the replies they wrote: the work above each reply, what is still going (or just ended, its reply
+ * on its way to the page), and what failed with no reply. It reads the clock, so it is worked out again at LANDING_MS.
+ */
+export function pairWork(runs: Work[], messages: Array<{ id: string; role: string; createdAt: number; runId?: string; pending?: boolean }>) {
+  const now = Date.now();
+  const replies = messages.filter((message) => message.role === "assistant" && !message.pending);
+  // Each message is a run of its own, and one sent while a reply works joins that reply's turn: several runs
+  // can go with one reply. A turn saves its reply before it ends its runs, so a finished run goes with the
+  // last reply saved while it ran; a message that waited for a turn of its own then gets that turn's reply.
+  const groups = new Map<string, Work[]>();
+  for (const run of runs) {
+    // Prefer the saved run id; older messages fall back to the time they were saved.
+    if (run.status === "running" || run.finishedAt === undefined) continue;
+    const reply = [...replies].reverse().find((message) => message.runId === run.runId) ?? [...replies].reverse().find((message) => message.createdAt >= run.startedAt && message.createdAt <= run.finishedAt! + SAVED_BEFORE_END_MS);
+    if (reply) groups.set(reply.id, [...groups.get(reply.id) ?? [], run]);
+  }
+  const workOf = new Map<string, Turn>();
+  for (const [id, group] of groups) {
+    const merged = together(group);
+    if (merged) workOf.set(id, merged);
+  }
+  // A run that ended well and whose reply is not in the chat yet stays up until it is: the two come
+  // from different reads, a moment apart, and the steps would blink out in between.
+  const paired = new Set([...groups.values()].flat());
+  const landing = runs.filter((run) => run.status === "ok" && !run.compact && !paired.has(run) && now - (run.finishedAt ?? 0) < LANDING_MS);
+  // A turn that failed before it could reply has no reply to sit above: its steps stay where its reply would have been.
+  const lastReply = replies.at(-1)?.createdAt ?? 0;
+  const failed = runs.filter((run) => run.status !== "ok" && run.status !== "running" && !paired.has(run) && run.startedAt > lastReply);
+  // A /compact is not a reply: the end of the timeline says it is going on (nowLines).
+  const running = runs.filter((run) => run.status === "running" && !run.compact);
+  // The latest /compact, said at the end of the timeline while it runs, and after until a reply comes.
+  const compaction = [...runs].reverse().find((run) => run.compact);
+  return { workOf, liveWork: together([...running, ...landing]), failedWork: together(failed), compaction, lastReply };
 }
 
 /** How long something took, the way a step says it: "<1s", "12s", "1m 5s". */

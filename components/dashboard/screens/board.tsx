@@ -34,7 +34,7 @@ import { TaskSteering } from "../task-steering";
 import { BoardPause } from "../pause";
 import { ChannelActions, MarkUpdateRead, noticeThread, ThreadActions, type Notice } from "./board-actions";
 import { DoneToggle, GoalProgress, HealthLine, QuickActions, RECENT_DONE_MS, RETRY, useDoneFold, WaitingAge } from "./board-needs";
-import { attempt } from "../common";
+import { attempt, Clamp } from "../common";
 import { groupUpdates, type UpdateGroup } from "@/convex/lib/updates";
 import { plainReason } from "@/convex/lib/plain";
 import { StatusRing } from "./board-status";
@@ -1206,18 +1206,4 @@ function Plan({ steps, running }: { steps: NonNullable<BoardViewPlan>; running: 
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return <><dt className="text-muted-foreground">{label}</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{children}</dd></>;
-}
-
-/** Long text, a few lines with the rest a click away. */
-function Clamp({ children, lines = false }: { children: ReactNode; lines?: boolean }) {
-  const [open, setOpen] = useState(false);
-  const [long, setLong] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => { const node = box.current; if (node) setLong(node.scrollHeight > node.clientHeight + 2); }, [children]);
-  return (
-    <div>
-      <div ref={box} className={cn(!open && (lines ? "max-h-[7.5rem]" : "max-h-40"), "overflow-hidden")}>{children}</div>
-      {(long || open) && <button type="button" className="mt-0.5 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "show less" : "show all"}</button>}
-    </div>
-  );
 }

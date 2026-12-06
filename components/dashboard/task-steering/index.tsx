@@ -2,11 +2,12 @@
 
 import { randomUUID } from "@/lib/uuid";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Doc } from "@/convex/_generated/dataModel";
 import { useSession } from "@/lib/session";
+import { draftKey, readDraft, readDraftJson, useDraft, writeDraftJson } from "@/components/dashboard/chat/chat-store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
@@ -22,6 +23,9 @@ const LABELS: Record<string, string> = {
   missing: "Delivery record unavailable",
 };
 
+const sentRequest = (value: unknown): { text: string; id: string } | null =>
+  value && typeof value === "object" && "text" in value && "id" in value && typeof value.text === "string" && typeof value.id === "string" ? { text: value.text, id: value.id } : null;
+
 /** Lives beside the plan so an agent's later set_plan cannot erase the owner's updates. */
 /** `compact`: the input alone, as a thread's composer (the Board), where the updates already show in its conversation. */
 export function TaskSteering({ task, compact = false }: { task: Doc<"tasks">; compact?: boolean }) {
@@ -29,11 +33,22 @@ export function TaskSteering({ task, compact = false }: { task: Doc<"tasks">; co
   const inputId = useId();
   const send = useMutation(api.tasks.steerFromDashboard);
   const updates = useQuery(api.tasks.steeringFromDashboard, { key: dashboardKey, id: task._id });
-  const [text, setText] = useState("");
+  const scope = `task.${task._id}.update`;
+  const [text, setText] = useDraft(scope);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const request = useRef<{ text: string; id: string } | null>(null);
+  // Kept beside the words until the task has them, so a box closed mid-send and opened again never sends them twice.
+  const requestKey = `${draftKey(scope)}.request`;
+  const request = useRef<{ text: string; id: string } | null | undefined>(undefined);
+  if (request.current === undefined) request.current = sentRequest(readDraftJson(requestKey));
+  const keep = (next: { text: string; id: string } | null) => { request.current = next; writeDraftJson(requestKey, next); };
   const busy = useRef(false);
+  useEffect(() => {
+    const sent = request.current;
+    if (!sent || busy.current || !task.steering?.some((update) => update.requestId === sent.id)) return;
+    keep(null);
+    if (text.trim() === sent.text) setText("");
+  }, [task.steering]);
   const canSteer = task.status === "running" && Boolean(task.conversationId && task.turns);
 
   return (
@@ -49,14 +64,16 @@ export function TaskSteering({ task, compact = false }: { task: Doc<"tasks">; co
         const value = text.trim();
         if (!value || busy.current) return;
         // Retain the id after an ambiguous response; edits represent a different request.
-        if (request.current?.text !== value) request.current = { text: value, id: randomUUID() };
+        const asked = request.current?.text === value ? request.current : { text: value, id: randomUUID() };
+        keep(asked);
         busy.current = true;
         setSending(true);
         setError("");
         try {
-          await send({ key: dashboardKey, id: task._id, text: value, requestId: request.current.id });
-          request.current = null;
-          setText("");
+          await send({ key: dashboardKey, id: task._id, text: value, requestId: asked.id });
+          // Closed meanwhile and opened again, the box may hold newer words: only what was sent goes.
+          if ((sentRequest(readDraftJson(requestKey)) ?? asked).id === asked.id) keep(null);
+          if ((readDraft(draftKey(scope)).trim() || value) === value) setText("");
         } catch (cause) {
           setError(cause instanceof Error ? cause.message : "The update could not be sent. Retry it.");
         } finally {
