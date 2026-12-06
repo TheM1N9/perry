@@ -423,8 +423,12 @@ export const listChatsPage = query({
  * A chat's newest message in a line: its words, markdown marks and code blocks left out, cut at about 120 characters.
  * One read of the newest few saved messages by the thread's index (a tool or system message is passed over); while
  * the chat works, what was just sent and is not saved yet (its outbox, its queued or running turns and the follow-ups
- * that joined them, as getChatMessages shows them) is newer, and stands. A task chat's brief is passed over.
+ * that joined them, as getChatMessages shows them) is newer, and stands. A task chat's brief is passed over. An
+ * agent's chat is its reply, which Perry keeps on the chat (`providerAgent.text`), as getChatMessages shows it.
  */
+/** How many of a chat's newest saved records a preview looks through for one with words. */
+const PREVIEW_SCAN = 100;
+
 async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolean): Promise<string | undefined> {
   const line = (text: string) => {
     const words = text.replace(/```[\s\S]*?(```|$)/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
@@ -436,6 +440,7 @@ async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolea
   };
   // The words alone, as getChatMessages shows them: no attachments or cited-memories marker, a question's answer as its words.
   const words = (text: string) => line(questionAnswerText(text.replace(ATTACHMENTS_MARKER, "").replace(MEMORIES_MARKER, "").trimEnd()));
+  if (chat.providerAgent) return chat.providerAgent.text ? words(chat.providerAgent.text) || undefined : undefined;
   const sent = (chat.outbox ?? []).filter((item) => item.at > Date.now() - OUTBOX_TTL_MS).map((item) => ({ text: item.text, at: item.at }));
   if (busy) {
     const turns: Doc<"codexTurns">[] = [];
@@ -444,9 +449,15 @@ async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolea
     for (const steer of await steersOf(ctx, turns)) if (!steer.hidden) sent.push({ text: steer.prompt, at: steer.createdAt });
   }
   const threadId = ctx.db.normalizeId("agentThreads", chat.threadId);
-  const recent = threadId ? await ctx.db.query("agentMessages").withIndex("by_thread_order", (q) => q.eq("threadId", threadId)).order("desc").take(3) : [];
-  const saved = recent.find((message) => (message.message.role === "user" || message.message.role === "assistant")
-    && !taskBrief(chat, message.message.role, message.text) && words(message.text));
+  // Newest first up to the first message the chat shows: tool records after the last reply are passed over, not
+  // counted against it. Bounded, so a run of a hundred tool calls with no words after them reads no further.
+  const recent: Doc<"agentMessages">[] = [];
+  let saved: Doc<"agentMessages"> | undefined;
+  if (threadId) for await (const message of ctx.db.query("agentMessages").withIndex("by_thread_order", (q) => q.eq("threadId", threadId)).order("desc")) {
+    recent.push(message);
+    if ((message.message.role === "user" || message.message.role === "assistant") && !taskBrief(chat, message.message.role, message.text) && words(message.text)) { saved = message; break; }
+    if (recent.length >= PREVIEW_SCAN) break;
+  }
   // What is not saved yet is newest, as getChatMessages shows it after the history, whatever its time says. One whose
   // saved copy is already here (an outbox entry left behind) is passed over, as getChatMessages drops it.
   const copied = (item: { text: string; at: number }) => recent.some((message) => message.message.role === "user"

@@ -1,20 +1,29 @@
 /**
  * The chat list as last seen, kept on the phone, so a cold start paints it at
  * once and one with no connection still shows it, read only (E49). Titles,
- * times and each chat's last message in a line, for the server it came from.
+ * times, kinds and New reply, for the server it came from: never a message's
+ * words, which Perry's vault can redact after the phone kept them.
  */
 import { clearKept, readKept, writeKept } from "./kept";
 
 /** A chat as the offline list keeps it. */
-export type CachedChat = { id: string; title: string; lastMessageAt: number; label?: string; unseen?: boolean; preview?: string };
+export type CachedChat = { id: string; title: string; lastMessageAt: number; label?: string; unseen?: boolean };
+
+/** Only the fields above: an earlier build kept each chat's last message too. */
+const rowOf = ({ id, title, lastMessageAt, label, unseen }: CachedChat): CachedChat =>
+  ({ id, title, lastMessageAt, ...(label ? { label } : {}), ...(unseen ? { unseen: true } : {}) });
 
 export async function readCachedChats(serverId: string): Promise<CachedChat[] | null> {
   const saved = await readKept<{ serverId?: string; chats?: CachedChat[] }>("chats");
-  return saved?.serverId === serverId && Array.isArray(saved.chats) ? saved.chats : null;
+  if (!saved || !Array.isArray(saved.chats)) return null;
+  const chats = saved.chats.map(rowOf);
+  // A copy an earlier build saved with messages in it is saved again without them, whichever Perry it came from.
+  if (saved.chats.some((chat) => "preview" in chat)) writeKept("chats", { serverId: saved.serverId, chats });
+  return saved.serverId === serverId ? chats : null;
 }
 
 export async function writeCachedChats(serverId: string, chats: CachedChat[]) {
-  writeKept("chats", { serverId, chats });
+  writeKept("chats", { serverId, chats: chats.map(rowOf) });
 }
 
 export async function clearCachedChats() {
