@@ -1,7 +1,8 @@
 // From T3 Code's apps/mobile/src/components/ui/SearchField.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
-// Perry's edit: on iOS the text keeps no line height of its own, which set it below the icons' centre in Perry's font.
+// Perry's edits: the outline takes the control border, which shows in the dark too, and the typed text has no line
+// height, which put it below the icons' middle on an iPhone.
 import { useState, type RefObject } from "react";
-import { Platform, Pressable, TextInput, type TextInputInstance, View } from "react-native";
+import { Pressable, TextInput, type TextInputInstance, View } from "react-native";
 
 import { SymbolView } from "./AppSymbol";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
@@ -43,7 +44,7 @@ export function SearchField({
   };
   return (
     <View
-      className="min-w-0 flex-1 flex-row items-center rounded-full border border-input-border bg-input"
+      className="min-w-0 flex-1 flex-row items-center rounded-full border border-control-border bg-input"
       style={{
         minHeight: Math.max(48, 42 * scale),
         gap: 7 * scale,
@@ -67,8 +68,8 @@ export function SearchField({
         selectionColorClassName="accent-focus/32"
         cursorColorClassName="accent-focus"
         selectionHandleColorClassName="accent-focus"
-        className="min-w-0 flex-1 font-sans text-base text-foreground"
-        style={{ minHeight: Math.max(48, 42 * scale), paddingVertical: 7 * scale, ...(Platform.OS === "ios" ? { lineHeight: undefined } : null) }}
+        className="min-w-0 flex-1 font-sans text-foreground"
+        style={{ minHeight: Math.max(48, 42 * scale), paddingVertical: 7 * scale, fontSize: 16 }}
         value={field.text}
         onChangeText={changeText}
       />

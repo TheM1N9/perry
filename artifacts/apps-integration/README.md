@@ -34,8 +34,9 @@ owner.
   export and passes `/api/*` on to Perry, so the address in the QR code is the
   app's own origin, as a browser needs. It answers only this computer. Chrome is
   told to treat that http address as secure, for the microphone.
-- **The web view.** On a phone the Dashboard tab is a native web view. The web
-  build has none and the dashboard refuses frames, so its tab
+- **The web view.** On a phone the dashboard's page (opened from Settings) is a
+  native web view. The web build has none and the dashboard refuses frames, so
+  its page
   (`mobile/src/dashboard/view.web.tsx`) has a button that opens the dashboard in
   a new tab. The check records the address that button opens (the dashboard with
   the device key in the fragment, `mobile/src/dashboard/page.ts`, as the native
@@ -59,7 +60,8 @@ owner.
 4. `attachAPhoto`: through `generateUploadUrl` and `dashboard:attachStorage` (C8).
 5. `voiceNoteTranscribed`: hold the mic, "Transcribing…", the transcript in
    the message and in the turn (C9).
-6. `dashboardTabSignedInAsThePhone`: the web build's tab opens the dashboard
+6. `dashboardTabSignedInAsThePhone`: Settings → Dashboard
+   (`[data-testid="settings-dashboard"]`) opens `/dashboard`, whose web build opens the dashboard
    in a new tab, at the phone's sign-in address and never with the owner key;
    the key traded for a device session (C4),
    the fragment scrubbed, a denied function answering "Not available on this
@@ -123,20 +125,51 @@ owner.
     `todosUndoTheFirstDeleteAfterARelaunch`: a reload paints the list kept on
     the phone first; a full swipe left on "Buy milk" deletes it, and Undo at
     once brings it back.
-14. `notificationSwitchSavedWithSetPrefs`, `pauseAndResume` (from Settings).
-15. `desktopLocalOwnerMode`: signed in with the owner key from `.env.local`;
+14. The Library tab (`libraryFileMadeByPerry` and the steps after it), each
+    ending in a screenshot (`30-` to `41-`). `libraryFileMadeByPerry`: the
+    fake agent shows a file in its reply (`TOOL share_file {"path": …}`),
+    which `library:list` has as made by Perry, from that chat; its tile
+    (`[data-testid="library-file"]`) shows under Files and, with the Made by
+    Perry chip, without the photo the owner sent; it opens its page
+    (`/file/<id>`) with the picture, fetched with the phone's key
+    (`[data-testid="library-picture"]`), and the chat it came from
+    (`[data-testid="library-file-source"]`).
+    `libraryFileSharedAndOpensItsChat`: Share, which on the web downloads it
+    (the clicked link is recorded instead of followed), hands over the whole
+    file as `perry-chart.png` (the copy the page fetched for the picture, from
+    `/api/media/library/<id>` with `Authorization: Bearer <the phone's key>`);
+    its source opens that chat.
+    `libraryDeleteConfirmed`: Delete asks in an action sheet, and the file
+    leaves `library:list` and the grid. `libraryMeetingNotesAndAsk`: a meeting
+    started, transcribed, finished and written up as the pet and a runner would
+    (`meetings:start`, `appendSegments`, `finish`, `claimNotes`, `finishNotes`
+    with an action item) sends Meeting notes ready to the stand-in Expo; under
+    Meetings (the segmented control's `[role="tab"]`) its row
+    (`[data-testid="library-meeting"]`) opens `/meeting/<id>` with its summary
+    and action item and who (`[data-testid="meeting-summary"]`,
+    `meeting-actions`), its notes and transcript kept on the phone
+    (`perry.library-meeting-pages`); Add to to-dos puts it on `todos:board`; Transcript opens
+    `/meeting/<id>/transcript` with what was said; "Ask about this meeting"
+    opens a new chat that starts "“Phone sync” (<when>):" with the
+    question and ends with "(Meeting id: <id>)", and the fake engine answers there. `meetingNotificationOpensItsPage`: the
+    meeting's notification, opened from the Chats tab, lands on
+    `/meeting/<id>`; Rename (in the header, `[data-testid="meeting-menu"]`, on
+    the web) renames it in place (`meetings:get` reads it back), and Delete,
+    asked first, deletes it.
+15. `notificationSwitchSavedWithSetPrefs`, `pauseAndResume` (from Settings).
+16. `desktopLocalOwnerMode`: signed in with the owner key from `.env.local`;
     the tray's Needs you count and a notification follow an approval; the click
     opens its chat.
-16. `desktopPairedAsADesktopDevice`: no `.env.local`, so it pairs by code as a
+17. `desktopPairedAsADesktopDevice`: no `.env.local`, so it pairs by code as a
     desktop; Perry lists a phone and a desktop; its tray and notifications work
     on the device key; an approval answered in its chat is recorded as the
     desktop's, and Settings → Access & approvals says who answered each.
-17. `revokeThePhone`: `devices:remove`, as Settings → Devices does. The app is
+18. `revokeThePhone`: `devices:remove`, as Settings → Devices does. The app is
     back at pairing saying why; its key, its dashboard session and its event
     stream are refused, its push tokens deleted (E6, E72, E77); the paired
     desktop stays connected. `revokeTheDesktop`: heard with its window
     closed; opened, it is back at pairing, saying why, its address filled in.
-18. `noUncaughtPageErrors`, `noKeyInLogs`.
+19. `noUncaughtPageErrors`, `noKeyInLogs`.
 
 Not checked here: a real camera scanning the QR, real push delivery through
 Apple or Google, a notification shown by a phone, the native web view, hold to

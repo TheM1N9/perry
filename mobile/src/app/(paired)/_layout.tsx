@@ -1,7 +1,7 @@
 /**
  * Everything behind a pairing: the backend and push for the session, the tabs, and the screens that open over
- * them. A chat and a piece of the Board's work open here rather than inside their tabs, so the tab bar is not under
- * a composer; a task's question or a change to Brain opens as a sheet.
+ * them. A chat, a piece of the Board's work and a meeting open here rather than inside their tabs, so the tab bar is
+ * not under a composer or the meeting's Ask field; a task's question or a change to Brain opens as a sheet.
  */
 import { Stack } from "expo-router";
 import { Platform } from "react-native";
@@ -9,6 +9,8 @@ import { useEffect } from "react";
 import { BackendProvider, useConvex } from "@/client/react";
 import { clearCachedBoard } from "~/board/cache";
 import { clearCachedChats } from "~/chats/cache";
+import { clearKeptLibrary } from "~/library/cache";
+import { clearFiles } from "~/library/files";
 import { clearDrafts } from "~/chats/composer";
 import { outboxFor } from "~/chats/outbox";
 import { usePerry } from "~/perry/provider";
@@ -41,13 +43,16 @@ function Outbox() {
   const outbox = outboxFor(server, client);
   // The session swaps its client when the phone moves to another of the server's addresses: messages on their way go on over it.
   useEffect(() => outbox.attach(client), [outbox, client]);
-  // Unpairing ends the session: so do the messages being sent, the drafts, and the chat list, Board and to-dos kept for offline.
+  // Unpairing ends the session: so do the messages being sent, the drafts, the chat list, Board, to-dos and Library kept
+  // for offline, and the Library's downloads.
   useEffect(() => () => {
     outbox.close();
     clearDrafts();
     void clearCachedChats();
     clearCachedBoard();
     clearCachedTodos();
+    clearKeptLibrary();
+    clearFiles();
   }, [outbox]);
   return null;
 }
@@ -76,6 +81,12 @@ function Screens() {
       <Stack.Screen name="todo/[id]" options={Platform.OS === "android" ? { presentation: "modal", headerShown: false }
         : { presentation: "formSheet", sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true, sheetCornerRadius: 24, headerShown: false,
           contentStyle: { backgroundColor: theme["--color-sheet-solid"] } }} />
+      {/* A Library file and a meeting's notes and transcript, over the Library tab. */}
+      <Stack.Screen name="file/[id]" options={{ headerBackTitle: "Library", title: "" }} />
+      <Stack.Screen name="meeting/[id]/index" options={{ headerBackTitle: "Library", title: "" }} />
+      <Stack.Screen name="meeting/[id]/transcript" options={{ headerBackTitle: "Meeting", title: "Transcript" }} />
+      {/* The full dashboard, from Settings. */}
+      <Stack.Screen name="dashboard" options={{ title: "Dashboard", headerBackTitle: "Settings" }} />
       <Stack.Screen name="approval/[id]" options={{ headerShown: false, animation: "none" }} />
       <Stack.Screen name="needs-you" options={{ headerShown: false, animation: "none" }} />
     </Stack>

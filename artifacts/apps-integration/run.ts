@@ -335,7 +335,11 @@ try {
     // The web build's tab (src/dashboard/view.web.tsx): no web view and no frame, a button that opens the
     // dashboard in a tab of its own, at the address the native view loads (src/dashboard/page.ts).
     await p.js(`(() => { window.__opened = []; window.open = (url, target, features) => { window.__opened.push([String(url), target, features]); return null; }; return true; })()`);
-    await tab("Dashboard", "/dashboard");
+    // A page of its own, from Settings: the tab bar holds five.
+    await tab("Settings", "/settings");
+    await until(() => p.visible('[data-testid="settings-dashboard"]'), "Dashboard in Settings", 20);
+    await p.tap('[data-testid="settings-dashboard"]');
+    await until(async () => (await p.js(`location.pathname`)) === "/dashboard", "the dashboard's page", 20);
     await onScreen("The dashboard opens in its own tab");
     assert.doesNotMatch(await p.text(), /does not support this platform/);
     await p.tapText("Open the dashboard");
@@ -841,6 +845,166 @@ try {
     await until(async () => !(await p.visible('[data-testid="todo-undo"]')), "the notice gone", 10);
     await p.shot("30-todos-undo-after-relaunch");
     await call("todos:remove", { key: KEY, id: (await todoNamed(title))?.id ?? id }).catch(() => {});
+  });
+
+  // --- The Library tab: a file Perry made, its page, Share and Delete; a meeting's notes, Ask, and its notification ---
+  type LibraryRow = { id: string; name: string; by: string; size: number; source: { label: string; href?: string } };
+  const libraryList = async (by?: string) => (await call<{ items: LibraryRow[] }>("library:list", { key: KEY, ...(by ? { by } : {}) })).items;
+  const MADE_FILE = "perry-chart.png";
+  const MEETING_TITLE = "Phone sync";
+  const MEETING_ACTION = "Send the release notes";
+  let madeFile: LibraryRow | undefined;
+  let meetingId = "";
+  let meetingPush: Pushed | undefined;
+
+  await step("libraryFileMadeByPerry", async () => {
+    // Perry shows a file in its reply (share_file, as an engine does), which puts it in the Library as made by Perry.
+    const path = join(fixtures, MADE_FILE);
+    writeFileSync(path, readFileSync(join(fixtures, "photo.png")));
+    await call("dashboard:sendChat", { key: KEY, id: chatId, text: `TOOL share_file ${JSON.stringify({ path })}` });
+    await until(async () => Boolean(madeFile = (await libraryList("perry")).find((item) => item.name === MADE_FILE)), "the file in the Library as made by Perry", 90);
+    await until(async () => !(await app.getChat(chatId)).isRunning, "the reply that shared it", 60);
+    const chatTitle = (await app.getChat(chatId)).title;
+    assert.equal(madeFile!.source.href, `/chat/${chatId}`, "not from its chat");
+    await tab("Library", "/library");
+    await until(() => p.visible('[data-testid="library-files"]'), "the Library's files", 30);
+    await until(() => mark('[data-testid="library-file"]', MADE_FILE), "the file's tile under Files", 30);
+    await p.shot("30-library-files");
+    // Made by Perry keeps it, and leaves out the photo the owner sent.
+    await p.tap('[aria-label="Made by Perry"]');
+    await until(async () => !(await mark('[data-testid="library-file"]', "photo.png")), "the owner's photo filtered out", 10);
+    assert.ok(await mark('[data-testid="library-file"]', MADE_FILE), "the file is not under Made by Perry");
+    await p.shot("31-library-made-by-perry");
+    await p.tap('[data-e2e="row"]');
+    await until(async () => decodeURIComponent(await p.js(`location.pathname`) as string) === `/file/${madeFile!.id}`, "the file's page", 20);
+    await until(async () => (await inPage<string>(`function () { return document.querySelector('[data-testid="library-file-source"]')?.innerText ?? ""; }`)).includes(chatTitle), "where it came from", 20);
+    // The picture, fetched with the phone's key (a browser's Image can't send it).
+    await until(() => inPage<boolean>(`function () { const e = document.querySelector('[data-testid="library-picture"] img'); return Boolean(e && e.complete && e.naturalWidth > 0 && e.src.startsWith("blob:")); }`), "the picture shown", 20);
+    await p.shot("32-library-file-page");
+    return { id: madeFile!.id, from: chatTitle };
+  });
+
+  await step("libraryFileSharedAndOpensItsChat", async () => {
+    assert.ok(madeFile, "no file Perry made");
+    const server = (await stored())!;
+    // The web build downloads it, as a browser does: the link it clicks is recorded instead of followed.
+    await inPage<boolean>(`function () { window.__shared = []; HTMLAnchorElement.prototype.click = function () { window.__shared.push({ href: this.href, download: this.download }); }; return true; }`);
+    await p.tap('[aria-label="Share"]');
+    await until(async () => (await inPage<number>(`function () { return window.__shared.length; }`)) === 1, "the file handed over", 20);
+    const [shared] = await inPage<Array<{ href: string; download: string }>>(`function () { return window.__shared; }`);
+    assert.equal(shared.download, MADE_FILE);
+    assert.match(shared.href, /^blob:/);
+    const bytes = await inPage<number>(`function (href) { return fetch(href).then((r) => r.blob()).then((b) => b.size); }`, shared.href);
+    assert.equal(bytes, readFileSync(join(fixtures, MADE_FILE)).length, "not the whole file");
+    // Fetched with the phone's key (by the picture, and kept for Share). The grid's thumbnail asks too, without it: a
+    // browser's Image can't send headers.
+    const asks = sent.filter((s) => s.path === `/api/media/library/${madeFile!.id}`);
+    assert.ok(asks.length, "the file was not fetched from Perry");
+    const asked = asks.find((s) => s.headers.authorization === `Bearer ${server.key}`);
+    // Which key each carried, never the key itself.
+    assert.ok(asked, `not with the phone's own key: ${asks.map((s) => s.headers.authorization === undefined ? "none" : s.headers.authorization === `Bearer ${server.key}` ? "the phone's" : "another").join(", ")}`);
+    await p.shot("33-library-shared");
+    // Where it came from opens that chat.
+    await p.tap('[data-testid="library-file-source"]');
+    await until(async () => (await p.js(`location.pathname`)) === `/chat/${chatId}`, "the chat it came from", 20);
+    await p.js(`history.back(), true`);
+    await until(async () => decodeURIComponent(await p.js(`location.pathname`) as string) === `/file/${madeFile!.id}`, "back on the file's page", 20);
+    return { bytes, status: asked.status };
+  });
+
+  await step("libraryDeleteConfirmed", async () => {
+    assert.ok(madeFile, "no file to delete");
+    await until(() => pressable('[role="button"]', "Delete"), "Delete on the file's page", 20);
+    await p.tap('[aria-label="Delete"]');
+    await until(() => p.visible('[data-testid="action-sheet"]'), "Delete asks first", 10);
+    assert.ok((await inPage<string>(`function () { return document.querySelector('[data-testid="action-sheet"]').innerText; }`)).includes(`Delete ${MADE_FILE}?`), "not the file's name in the question");
+    await p.shot("34-library-delete-asks");
+    await p.tap('[data-testid="action-sheet"] [aria-label="Delete"]');
+    await until(async () => !(await libraryList()).some((item) => item.id === madeFile!.id), "gone from library:list", 20);
+    await until(async () => (await p.js(`location.pathname`) as string).startsWith("/library"), "back on the Library", 20);
+    await until(async () => !(await mark('[data-testid="library-file"]', MADE_FILE)), "its tile gone", 20);
+    await p.shot("35-library-deleted");
+  });
+
+  await step("libraryMeetingNotesAndAsk", async () => {
+    // A call the desktop pet took notes of, written up as a runner would (as artifacts/apps-push does).
+    const from = pushed.length;
+    const started = await call<string | { id: string }>("meetings:start", { key: KEY, title: MEETING_TITLE });
+    meetingId = typeof started === "string" ? started : started.id;
+    await call("meetings:appendSegments", { key: KEY, id: meetingId, segments: [
+      { seq: 0, source: "you", startMs: 0, endMs: 4000, text: "Can we ship the Library tab on Friday?" },
+      { seq: 1, source: "them", startMs: 4000, endMs: 9000, text: "Yes, Friday works. Sam sends the release notes." },
+    ] });
+    await call("meetings:finish", { key: KEY, id: meetingId });
+    const token = String(rows("runners")[0]?.token ?? "");
+    const claim = await call<{ claim: string } | null>("meetings:claimNotes", { token, id: meetingId });
+    assert.ok(claim, "the notes could not be claimed");
+    await call("meetings:finishNotes", { token, id: meetingId, claim: claim.claim, title: MEETING_TITLE, markdown: "## Summary\n\nWe agreed to ship the Library tab on Friday.", actions: [{ text: MEETING_ACTION, owner: "Sam" }] });
+    await until(() => Boolean(meetingPush = pushed.slice(from).find((m) => m.data.meetingId === meetingId)), "Meeting notes ready at the stand-in Expo", 30);
+    assert.equal(meetingPush!.data.kind, "meeting");
+    await tab("Library", "/library");
+    await p.tap('[role="tab"][aria-label="Meetings"]');
+    await until(() => mark('[data-testid="library-meeting"]', MEETING_TITLE), "the meeting under Meetings", 30);
+    await p.shot("36-library-meetings");
+    await p.tap('[data-e2e="row"]');
+    await until(async () => (await p.js(`location.pathname`)) === `/meeting/${meetingId}`, "the meeting's page", 20);
+    await until(async () => (await inPage<string>(`function () { return document.querySelector('[data-testid="meeting-summary"]')?.innerText ?? ""; }`)).includes("ship the Library tab on Friday"), "its summary", 20);
+    // Its notes and transcript kept on the phone, for the next look and for offline.
+    await until(() => inPage<boolean>(`function (id) { const kept = localStorage.getItem("perry.library-meeting-pages") ?? ""; return kept.includes(id) && kept.includes("ship the Library tab") && kept.includes("Sam sends the release notes."); }`, meetingId), "the meeting's notes and transcript kept on the phone", 20);
+    const actions = await inPage<string>(`function () { return document.querySelector('[data-testid="meeting-actions"]')?.innerText ?? ""; }`);
+    assert.ok(actions.includes(MEETING_ACTION) && actions.includes("Sam"), `not its action item with who: ${actions}`);
+    await p.tap(`[aria-label="Add to to-dos: ${MEETING_ACTION}"]`);
+    await until(async () => Boolean(await todoNamed(MEETING_ACTION)), "the action item on the to-do list", 20);
+    await until(() => p.visible(`[aria-label="Added to to-dos: ${MEETING_ACTION}"]`), "Added", 20);
+    await p.shot("37-meeting-notes");
+    // The transcript, on a page of its own.
+    await p.tap('[data-testid="meeting-transcript"]');
+    await until(async () => (await p.js(`location.pathname`)) === `/meeting/${meetingId}/transcript`, "the transcript's page", 20);
+    await onScreen("Sam sends the release notes.");
+    await p.shot("38-meeting-transcript");
+    await p.js(`history.back(), true`);
+    await until(async () => (await p.js(`location.pathname`)) === `/meeting/${meetingId}`, "back on the meeting", 20);
+    // Ask about this meeting: a new chat that has Perry read it first, which opens with the answer.
+    await until(() => p.visible('input[aria-label="Ask about this meeting"]'), "the Ask field", 20);
+    await p.type('input[aria-label="Ask about this meeting"]', "What did we agree?");
+    await p.tap('[aria-label="Ask"]');
+    await until(async () => /^\/chat\/[\w-]+$/.test(await p.js(`location.pathname`) as string), "the chat with the question", 30);
+    const asked = (await p.js(`location.pathname`) as string).split("/").pop()!;
+    assert.notEqual(asked, chatId);
+    const question = (await app.messagesOf(asked)).find((m) => m.role === "user")?.text ?? "";
+    assert.ok(question.startsWith(`“${MEETING_TITLE}” (`) && question.includes("What did we agree?"), `not the meeting's question: ${question}`);
+    // Its id last, for Perry to open it by (read_meeting_transcript), after what the owner reads.
+    assert.ok(question.trimEnd().endsWith(`(Meeting id: ${meetingId})`), `not the meeting's id at the end: ${question}`);
+    await until(async () => !(await app.getChat(asked)).isRunning && (await app.lastReply(asked)).length > 0, "Perry's answer", 90);
+    const answer = await app.lastReply(asked);
+    await onScreen(answer.slice(0, 20));
+    await p.shot("39-meeting-asked");
+    await call("todos:remove", { key: KEY, id: (await todoNamed(MEETING_ACTION))!.id }).catch(() => {});
+    await call("dashboard:deleteChat", { key: KEY, id: asked }).catch(() => {});
+    return { asked, answer: answer.slice(0, 60) };
+  });
+
+  await step("meetingNotificationOpensItsPage", async () => {
+    assert.ok(meetingPush, "no Meeting notes ready push");
+    await tab("Chats", "/");
+    await until(() => p.visible('[aria-label="New chat"]'), "the chat list", 20);
+    assert.equal(await openNotification("push-meeting", meetingPush!.data), true, "the app does not listen for taps");
+    await until(async () => (await p.js(`location.pathname`)) === `/meeting/${meetingId}`, "the meeting's page from its notification", 30);
+    await until(() => p.visible('[data-testid="meeting-summary"]'), "its notes", 20);
+    await p.shot("40-meeting-from-notification");
+    // Renamed in place from the header, then deleted, asked first.
+    await p.tap('[data-testid="meeting-menu"] [aria-label="Rename"]');
+    await inPage<boolean>(`function () { const e = document.querySelector('input[aria-label="Meeting title"]'); e.focus(); e.select(); return true; }`);
+    await p.send("Input.insertText", { text: "Phone sync, renamed" });
+    await inPage<boolean>(`function () { document.querySelector('input[aria-label="Meeting title"]').blur(); return true; }`);
+    await until(async () => (await call<{ title: string } | null>("meetings:get", { key: KEY, id: meetingId }))?.title === "Phone sync, renamed", "the new title at Perry", 20);
+    await p.tap('[data-testid="meeting-menu"] [aria-label="Delete"]');
+    await until(() => p.visible('[data-testid="action-sheet"]'), "Delete asks first", 10);
+    await p.shot("41-meeting-delete-asks");
+    await p.tap('[data-testid="action-sheet"] [aria-label="Delete"]');
+    await until(async () => (await call<unknown>("meetings:get", { key: KEY, id: meetingId })) === null, "the meeting deleted", 20);
+    await until(async () => !(await p.js(`location.pathname`) as string).startsWith("/meeting/"), "off the deleted meeting's page", 20);
+    return { route: `/meeting/${meetingId}` };
   });
 
   await step("notificationSwitchSavedWithSetPrefs", async () => {

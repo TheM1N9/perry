@@ -34,9 +34,10 @@ function Tabs({ chatKey, serverId }: { chatKey: string; serverId: string }) {
         <NativeTabs.Trigger.Label>To-dos</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Badge hidden={!todos}>{todos}</NativeTabs.Trigger.Badge>
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="dashboard">
-        <NativeTabs.Trigger.Icon sf="square.grid.2x2" md="dashboard" />
-        <NativeTabs.Trigger.Label>Dashboard</NativeTabs.Trigger.Label>
+      {/* A phone's tab bar holds five: the dashboard is a page opened from Settings ((paired)/dashboard.tsx). */}
+      <NativeTabs.Trigger name="library">
+        <NativeTabs.Trigger.Icon sf="books.vertical" md="folder_open" />
+        <NativeTabs.Trigger.Label>Library</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="settings">
         <NativeTabs.Trigger.Icon sf="gearshape" md="settings" />

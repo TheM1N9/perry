@@ -51,7 +51,8 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | P-approvals | done | `board/rows.tsx` (`ApprovalRow`: details, allow once, decline, always allow), `app/(paired)/ask/[id].tsx` (a change to Brain), `needs-you/decide.ts` ✓ AI approvalOnTheBoardAfterADroppedAnswer, approveFromTheNotification, oldNeedsYouLinkLandsOnTheBoard (Allow once on the Board) |
 | P-questions | done | `chats/dock.tsx` (a chat's question docked in its chat, a task's in the Board's sheet), `needs-you/questions.tsx` ✓ AI questionDockedInItsChat, boardAnswersATaskFromItsSheet |
 | P-todos | done | The To-dos tab: `app/(paired)/(tabs)/todos/index.tsx`, `todos/` (quick add, rows, swipe, Undo, the edit sheet `app/(paired)/todo/[id].tsx`) ✓ todosTabQuickAddReadsTheTime, todosTickThenUndo, todosSwipeToTomorrowThenUndo, todosEditSheetRenamesAndRepeats, todosDeleteConfirmedThenUndo, todoNotificationOpensTheTab |
-| P-push-kinds | done (delivery: needs real device) | `push/payload.ts:15,27-55`, `convex/notify.ts:606-683` ✓ AI approvalPushReachesExpo (approvals only) |
+| P-library | done | The Library tab: `app/(paired)/(tabs)/library/index.tsx`, `library/` (lists, rows, the kept copy, downloads, share), a file's page `app/(paired)/file/[id].tsx`, a meeting's `app/(paired)/meeting/[id]/index.tsx` and its transcript ✓ libraryFileMadeByPerry, libraryFileSharedAndOpensItsChat, libraryDeleteConfirmed, libraryMeetingNotesAndAsk, meetingNotificationOpensItsPage. On a device only: the grid's thumbnails (a browser's Image sends no key), pinch to zoom, Quick Look and the share sheet |
+| P-push-kinds | done (delivery: needs real device) | `push/payload.ts:15,27-55`, `convex/notify.ts:606-683` ✓ AI approvalPushReachesExpo (an approval), libraryMeetingNotesAndAsk (Meeting notes ready); its tap: todoNotificationOpensTheTab, meetingNotificationOpensItsPage |
 | P-push-tap | done | `push/push.tsx:152-161`, `push/device.ts:69-81` ✓ AI approveFromTheNotification (the web stand-in) |
 | P-push-actions | done (native buttons: needs real device) | `push/device.ts:22-25`, `push/push.tsx:165-180` ✓ AI approveFromTheNotification (Approve only; Deny not checked) |
 | P-dashboard | done (native web view: needs real device) | `dashboard/view.tsx`, `dashboard/page.ts:16-18` ✓ AI dashboardTabSignedInAsThePhone (the web build's link) |
@@ -104,7 +105,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | C8 | done | `convex/dashboard.ts:1109-1128` ✓ AI attachAPhoto; MC photoAndFileAttachedFromStorage |
 | C9 | done | `lib/voice-note.ts`, `convex/brain.ts:660-673`, `convex/speech.ts`, `server/whatsapp-voice.ts` ✓ AI voiceNoteTranscribed; MC voiceNoteTranscribedThenTurn |
 | C10 | done | `convex/schema.ts:594-605`, `convex/push.ts`, `server/push.ts` ✓ AI pairByCode, approvalPushReachesExpo; K goneTokenDeletedFromReceipts. Not checked: batches of more than 100 |
-| C11 | done | `convex/approvals.ts:547`, `convex/questions.ts:87`, `convex/codex.ts:1508-1513`, `convex/notify.ts:80-83,606-735`, `convex/meetings.ts:570` ✓ AI approvalPushReachesExpo; K replyAndTodoPushed (with previews off). Not checked: meeting pushes, or push standing in for Telegram and WhatsApp |
+| C11 | done | `convex/approvals.ts:547`, `convex/questions.ts:87`, `convex/codex.ts:1508-1513`, `convex/notify.ts:80-83,606-735`, `convex/meetings.ts:570` ✓ AI approvalPushReachesExpo, libraryMeetingNotesAndAsk (Meeting notes ready); K replyAndTodoPushed (with previews off). Not checked: push standing in for Telegram and WhatsApp |
 | C12 | done | `scripts/remote.ts`, `scripts/perry.ts:856-857`, `convex/lib/devices.ts:128-157` ✓ K perryRemoteOnAndOff (a stand-in `tailscale`) |
 | F-devices-ui | done | `components/dashboard/devices.tsx`, mounted at `components/dashboard/screens/settings.tsx:63` — no check of the page itself |
 
@@ -136,7 +137,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | E15 | partial | `ui/index.tsx:68-70`, `chats/outbox.ts:85-98`, `chats/rows.tsx:103-108`. While the app is not online, "connecting" included, the composer is disabled (`[id].tsx:104,164`): a new message can't be written and left to wait |
 | E16 | done | `client/backend.ts:205-250,464-475`, `chats/outbox.ts:192-210`, `convex/dashboard.ts:1148-1157,1217-1224` ✓ MC lostAnswerSendsOnceByRequestId |
 | E17 | done | `server/request-limits.ts:25-34`, `perry/connection.ts:129,155-165`, `client/backend.ts:189-213`, `pet/desktop/live.js:125` — |
-| E18 | partial | `app/api/backend/events/route.ts:40-44`, `perry/provider.tsx:112-151`. The Dashboard tab's web view keeps its own live connection, open for up to 5 minutes while the tab is out of sight (`dashboard/view.tsx:23,56-61`) and not closed in the background: two streams per app |
+| E18 | partial | `app/api/backend/events/route.ts:40-44`, `perry/provider.tsx:112-151`. The dashboard page's web view keeps its own live connection, open for up to 5 minutes while out of sight (`dashboard/view.tsx:23,56-61`) and not closed in the background: two streams per app |
 | E19 | done | `perry/server.ts:81-102`, `perry/connection.ts:130-131` — |
 | E20 | done | `perry/server.ts:12,132` — |
 | E21 | done (iOS's local network prompt: needs real device) | `mobile/app.json`, `perry/server.ts:41-45,148-149`, `app/pair.tsx:99` — |

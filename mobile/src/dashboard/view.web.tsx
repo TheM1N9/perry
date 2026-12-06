@@ -1,7 +1,7 @@
 /**
- * The Dashboard tab in a browser, the app's web build. A browser has no web
+ * The dashboard's page in a browser, the app's web build. A browser has no web
  * view, and the dashboard's pages refuse to be framed (frame-ancestors 'none'
- * in proxy.ts and next.config.mjs), so the tab opens the dashboard in a tab of
+ * in proxy.ts and next.config.mjs), so the page opens the dashboard in a tab of
  * its own, signed in as this phone the same way the native view is (page.ts):
  * the phone's own key in the fragment, traded for a device session and scrubbed
  * from the address. Never the owner key.

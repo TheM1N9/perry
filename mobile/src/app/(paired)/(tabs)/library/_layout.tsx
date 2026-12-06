@@ -1,5 +1,5 @@
 import { TabStack } from "~/ui/tab-stack";
 
 export default function Layout() {
-  return <TabStack title="Dashboard" />;
+  return <TabStack title="Library" />;
 }

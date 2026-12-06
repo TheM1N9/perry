@@ -113,7 +113,7 @@ export function DashboardView() {
     router.setParams({ meeting: undefined });
   }, [meeting]);
 
-  // Android's back goes back in the dashboard first, only while this tab is the one shown.
+  // Android's back goes back in the dashboard first, only while this page is the one shown.
   useFocusEffect(useCallback(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       if (!canGoBack.current || !web.current) return false;
