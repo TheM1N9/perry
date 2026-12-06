@@ -9,7 +9,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { EngineUpdating, EngineView } from "@/convex/engines";
 import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, type Access } from "@/convex/lib/commands";
-import { ENGINE_LABELS, SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteraction } from "@/convex/lib/engines";
+import { SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteraction } from "@/convex/lib/engines";
 import type { PetTheme } from "@/convex/pet";
 import type { SecretName } from "@/convex/secrets";
 import type { SettingsSection } from "@/lib/settings";
@@ -46,7 +46,7 @@ import { PerryShare, PlanUsage, planState, RefreshPlans, usePlans } from "./usag
 import { WARN_PERCENT } from "@/convex/lib/usage";
 import type { EngineOverview } from "@/convex/usage";
 import { ProviderIcon } from "../provider-icon";
-import { DefaultEngine, isConnected } from "./engine-default";
+import { accountOf, DefaultEngine, isConnected } from "./engine-default";
 import { dashboardAnalyticsAllowed, setDashboardAnalyticsConsent } from "@/lib/analytics";
 import { ActionButton, CodeDisplay, CommandLine, EmptyState, InfoTip, List, ListSkeleton, SecretInput, Section, SettingRow, SettingRows, StatusBadge, type Tone } from "../common";
 import { Internet } from "./internet";
@@ -123,9 +123,8 @@ function Engines() {
   const planOn = new Map<EngineKind, { plan: EngineOverview; computer: Id<"runners"> }>();
   for (const plan of plans?.engines ?? []) {
     const all = (computers ?? []).flatMap((computer) => computer.engines.filter((engine) => engine.kind === plan.kind)
-      .map((engine) => ({ id: computer.id, online: computer.online, signedIn: engine.signedIn, account: engine.auth.email ? `${engine.auth.label ?? ""} ${engine.auth.email}` : computer.id })));
+      .map((engine) => ({ id: computer.id, online: computer.online, signedIn: engine.signedIn, account: accountOf(computer, engine) })));
     // By account, not by which computer read it last: two on one account take turns, and the plan would move between them.
-    // One with no email could be any account, so it stands alone.
     const reader = all.find((computer) => computer.id === (plan.from.limits ?? plan.from.unread ?? plan.from.hit)?.id);
     const on = !reader ? all : reader.signedIn ? all.filter((computer) => computer.account === reader.account) : [reader];
     const shown = on.find((computer) => computer.online && computer.signedIn) ?? on.find((computer) => computer.signedIn) ?? on[0];
@@ -175,20 +174,20 @@ function ComputerEngines({ name, engines, broken, none, row }: {
   name: string; engines: EngineView[]; broken?: EngineKind; none: boolean; row: (engine: EngineView) => ReactNode;
 }) {
   // Settled once its engines are known, so signing the first one in doesn't fold the others.
-  const [open, setOpen] = useState<boolean>();
+  const [open, setOpen] = useState<boolean | "whole">();
   const [first, setFirst] = useState<EngineKind[]>([]);
-  if (engines.length && open === undefined) setOpen(none);
+  if (engines.length && open === undefined) setOpen(none && "whole");
   const joining = engines.filter((engine) => !first.includes(engine.kind) && (engine.signedIn || engine.kind === broken || inProgress(engine))).map((engine) => engine.kind);
   if (joining.length && !open) setFirst([...first, ...joining]);
   const top = engines.filter((engine) => first.includes(engine.kind));
   const rest = engines.filter((engine) => !first.includes(engine.kind));
   const list = (shown: EngineView[], label: string) => <List label={label} className="mt-1">{shown.map((engine) => <li key={engine.kind} className="py-4">{row(engine)}</li>)}</List>;
-  if (!top.length && open) return list(rest, `Engines on ${name}`);
+  if (!top.length && open === "whole") return list(rest, `Engines on ${name}`);
   return (
     <>
       {top.length > 0 && list(top, `Engines on ${name}`)}
       {rest.length > 0 && (
-        <Collapsible open={open ?? false} onOpenChange={setOpen} className={cn(top.length > 0 && "border-t")}>
+        <Collapsible open={Boolean(open)} onOpenChange={setOpen} className={cn(top.length > 0 && "border-t")}>
           <CollapsibleTrigger className="group flex min-h-11 w-full cursor-pointer items-center gap-1.5 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
             <ChevronRightIcon className="size-4 transition-transform group-data-panel-open:rotate-90" aria-hidden />
             {open ? "Show fewer engines" : `Show ${rest.length} ${top.length ? "more " : ""}${rest.length === 1 ? "engine" : "engines"}`}

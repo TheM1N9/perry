@@ -23,6 +23,9 @@ type Computer = { id: string; name: string; online: boolean; engines: EngineView
 /** Installed and signed in on that computer, and not too old for Perry: it can be the default, though its computer may be off now. */
 export const isConnected = (engine: EngineView) => engine.installed && engine.signedIn && engine.update?.need !== "required";
 
+/** The account an engine is signed in to there. One with no email could be any account, so it stands alone. */
+export const accountOf = (computer: { id: string }, engine: EngineView) => engine.auth.email ? `${engine.auth.label ?? ""} ${engine.auth.email}` : computer.id;
+
 /** An engine in the default's dropdown: a connected one, or the default itself, with what keeps it from answering. */
 type DefaultOption = {
   kind: EngineKind;
@@ -57,15 +60,17 @@ function defaultOptions(computers: Computer[], plans: EngineOverview[], current:
       const online = connected.filter(({ computer }) => computer.online);
       const usable = online.length ? online : connected;
       const names = usable.map(({ computer }) => computer.name).join(", ");
-      // One with no email could be any account, so it stands alone.
-      const accounts = new Set(usable.map(({ computer, engine }) => engine.auth.email ? `${engine.auth.label ?? ""} ${engine.auth.email}` : computer.id)).size;
+      const accounts = new Set(usable.map(({ computer, engine }) => accountOf(computer, engine)));
+      // The reading may be of another account, on a computer that is off now: it says nothing of this one.
+      const read = plans.find((item) => item.kind === kind);
+      const ours = [read?.from.limits, read?.from.hit].every((from) => !from || connected.some(({ computer, engine }) => computer.id === from.id && accounts.has(accountOf(computer, engine))));
       const { label: account, plan, type } = usable[0].engine.auth;
-      const named = accounts > 1 ? `${accounts} accounts` : account || type ? `${account ?? "Signed in"}${plan ? ` ${plan[0].toUpperCase()}${plan.slice(1)}` : ""}` : "Free models";
+      const named = accounts.size > 1 ? `${accounts.size} accounts` : account || type ? `${account ?? "Signed in"}${plan ? ` ${plan[0].toUpperCase()}${plan.slice(1)}` : ""}` : "Free models";
       return [{
         kind, label,
         detail: usable.length < computers.length ? `${named} · ${names}` : named,
         // What is left is one account's: with two there is no one number.
-        left: accounts === 1 ? leftOf(plans.find((item) => item.kind === kind), now) : undefined,
+        left: accounts.size === 1 && ours ? leftOf(read, now) : undefined,
         trouble: online.length ? undefined : `${names} offline`,
       }];
     }
@@ -100,16 +105,20 @@ export function DefaultEngine() {
   if (current === undefined || computers === undefined) return null;
   const options = defaultOptions(computers, plans?.engines ?? [], current, now);
   const chosen = options.find((option) => option.kind === current);
+  // With nothing to choose, an engine signed in but too old for Perry is nearer than one to sign in to.
+  const old = options.length ? undefined : computers.flatMap((computer) => computer.engines.map((engine) => ({ computer, engine })))
+    .find(({ engine }) => engine.installed && engine.signedIn && engine.update?.need === "required");
+  const first = old ? { label: `Update ${old.engine.label}`, find: `${old.engine.label} on ${old.computer.name}` } : { label: "Sign in to an engine", find: "Engines" };
   const choose = (engine: EngineKind | null) => {
     if (!engine || engine === current) return;
     void setDefault({ key: dashboardKey, engine })
       .then(() => toast.success(`Perry now uses ${ENGINE_LABELS[engine]} by default.`), (cause) => toast.error(`Couldn't change the default engine. ${errorText(cause)}`));
   };
   return (
-    <section aria-label="Default engine">
+    <section aria-label="Default engine" className="scroll-mt-16 rounded-sm outline-offset-8 outline-primary/50 data-found:outline-2">
       <SettingRows>
         <SettingRow label="Default engine" tip="For new chats, phone messages, schedules and tasks. Chats already started keep theirs."
-          description={!options.length ? "No engine is signed in." : !current ? "Choose one to start chatting." : undefined}
+          description={old ? `${old.engine.label} is too old for Perry.` : !options.length ? "No engine is signed in." : !current ? "Choose one to start chatting." : undefined}
           control={options.length ? (
             <>
               {chosen?.trouble && <StatusBadge tone="warning">{chosen.trouble}</StatusBadge>}
@@ -132,7 +141,7 @@ export function DefaultEngine() {
               </Select>
             </>
           ) : computers.length ? (
-            <Button size="sm" nativeButton={false} render={<Link href={settingsHref({ section: "engines", find: "Engines" })} />}>Sign in to an engine</Button>
+            <Button size="sm" nativeButton={false} render={<Link href={settingsHref({ section: "engines", find: first.find })} />}>{first.label}</Button>
           ) : undefined} />
       </SettingRows>
     </section>
