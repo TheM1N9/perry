@@ -57,6 +57,7 @@ function Screens() {
     }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="chat/[id]" options={{ headerBackTitle: "Chats" }} />
+      <Stack.Screen name="approval/[id]" options={{ headerShown: false, animation: "none" }} />
     </Stack>
   );
 }

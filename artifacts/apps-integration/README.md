@@ -74,20 +74,31 @@ owner.
 9. `approveFromTheNotification`: the Approve button resolves it, the reply
    goes on, the notification is dismissed (E46); pressed again it says it was
    already answered on your phone (E45), and Perry records it as the phone's.
-10. `notificationSwitchSavedWithSetPrefs`, `pauseAndResume`.
-11. `desktopLocalOwnerMode`: signed in with the owner key from `.env.local`;
+10. `approvalDockedInItsChat`: another approval in the same chat; its
+    notification, opened, goes to the chat, where T3's approval card waits
+    above the composer (`[data-testid="approval-dock"]`) with the command, the
+    composer still under it. Its Allow once is
+    recorded as the phone's, the card goes and the reply goes on.
+11. `questionDockedInItsChat`: the fake agent asks nothing itself, so the
+    runner asks two questions in a running `QUIET` turn (`questions:request`,
+    as `apps-push` does). Its notification, opened from Needs you, goes to the
+    chat, where T3's question card (`[data-testid="question-dock"]`) takes the
+    composer's place; a choice (Teal) and words of its own (`Your answer to
+    Size`) go with Continue, and Perry has both answers.
+12. `notificationSwitchSavedWithSetPrefs`, `pauseAndResume`.
+13. `desktopLocalOwnerMode`: signed in with the owner key from `.env.local`;
     the tray's Needs you count and a notification follow an approval; the click
     opens its chat.
-12. `desktopPairedAsADesktopDevice`: no `.env.local`, so it pairs by code as a
+14. `desktopPairedAsADesktopDevice`: no `.env.local`, so it pairs by code as a
     desktop; Perry lists a phone and a desktop; its tray and notifications work
     on the device key; an approval answered in its chat is recorded as the
     desktop's, and Settings → Access & approvals says who answered each.
-13. `revokeThePhone`: `devices:remove`, as Settings → Devices does. The app is
+15. `revokeThePhone`: `devices:remove`, as Settings → Devices does. The app is
     back at pairing saying why; its key, its dashboard session and its event
     stream are refused, its push tokens deleted (E6, E72, E77); the paired
     desktop stays connected. `revokeTheDesktop`: heard with its window
     closed; opened, it is back at pairing, saying why, its address filled in.
-14. `noUncaughtPageErrors`, `noKeyInLogs`.
+16. `noUncaughtPageErrors`, `noKeyInLogs`.
 
 Not checked here: a real camera scanning the QR, real push delivery through
 Apple or Google, a notification shown by a phone, the native web view, hold to

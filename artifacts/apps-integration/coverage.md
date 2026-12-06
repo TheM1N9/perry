@@ -195,7 +195,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | E49 | done | `(chats)/index.tsx:30-81`, `chats/cache.ts:13-30` ✓ MC offlineColdStartShowsLastList |
 | E50 | missing | The outbox lives in memory only (`chats/outbox.ts:73`). If the app is killed during an upload, the message is gone, and the next launch shows nothing failed |
 | E51 | partial | `theme.ts:39` (44 pt), `ui/index.tsx:138`. See P-dynamic-type and P-voiceover |
-| E52 | done | `app/approval/[id].tsx:4-7`, the `/chat/[id]` route, `scheme: perry` in `mobile/app.json` — |
+| E52 | done | `app/(paired)/approval/[id].tsx`, the `/chat/[id]` route, `scheme: perry` in `mobile/app.json` — |
 | E53 | partial | `[id].tsx:124,157`, `dashboard/view.tsx:213`, `ui/index.tsx:81-90`, `supportsTablet: false`. The iOS keyboard offset is fixed at 90 (`[id].tsx:124`) whatever the header's height, Android sets no `behavior`, and the jump pill is fixed at `bottom:110` |
 | E54 | done | `perry/server.ts:7-8,84,93-94`, `perry/connection.ts:121-123`, `app/pair.tsx:69-81`, `ui/index.tsx:73-74` — |
 
