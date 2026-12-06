@@ -445,6 +445,7 @@ try {
     }, "the can't-reach banner", 20);
     const seconds = (Date.now() - from) / 1000;
     assert.deepEqual(said, [], "a sleeping computer was called restarting");
+    assert.ok(seconds < 12, `said only after ${seconds} s`);
     assert.match(await p.text(), /Restart e2e/, "the chat list went away");
     await p.shot("e15-asleep");
     setMode("ok", phoneApp, alt);

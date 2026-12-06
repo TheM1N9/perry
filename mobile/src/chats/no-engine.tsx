@@ -1,4 +1,4 @@
-import { useQuery } from "@/client/react";
+import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { isRunnable } from "@/convex/lib/engines";
 import { Notice as T3Notice } from "~/t3/components/ui/Notice";
@@ -9,7 +9,8 @@ import { Notice as T3Notice } from "~/t3/components/ui/Notice";
  * says where that is done: the Perry app on the computer, whose Settings → Engines does it with buttons.
  */
 export function NoEngineNotice({ serverKey }: { serverKey: string }) {
-  const computers = useQuery(api.engines.list, { key: serverKey });
+  // Not known, nothing is said: the chat goes on without it.
+  const computers = useOptionalQuery(api.engines.list, { key: serverKey }, { missingOk: true }).value;
   if (!computers) return null;
   const ready = computers.some((computer) => computer.online && computer.engines.some((engine) => isRunnable(engine.kind) && engine.installed && engine.signedIn && engine.update?.need !== "required"));
   if (ready) return null;

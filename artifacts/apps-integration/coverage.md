@@ -195,7 +195,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | id | status | where |
 |---|---|---|
 | E49 | done | `(chats)/index.tsx:30-81`, `chats/cache.ts:13-30` ✓ MC offlineColdStartShowsLastList |
-| E50 | done | `chats/outbox.ts` (`changed`, `restore`): what isn't sent is kept on the phone. Killed during an upload, the message shows as not sent with Retry at the next launch, and one that did reach Perry isn't offered again |
+| E50 | done | `chats/outbox.ts` (`changed`, `restore`): what isn't sent is kept on the phone. Killed during an upload, the message shows as not sent with Retry at the next launch, and one that did reach Perry isn't offered again ✓ apps-chats killedUploadFailedWithRetry, closedBeforeAnswerShownOnceNotUnsent |
 | E51 | partial | `theme.ts:39` (44 pt), `ui/index.tsx:138`. See P-dynamic-type and P-voiceover |
 | E52 | done | `app/(paired)/approval/[id].tsx`, the `/chat/[id]` route, `scheme: perry` in `mobile/app.json` — |
 | E53 | partial | `[id].tsx:124,157`, `ui/index.tsx:81-90`, `supportsTablet: false`. The iOS keyboard offset is fixed at 90 (`[id].tsx:124`) whatever the header's height, Android sets no `behavior`, and the jump pill is fixed at `bottom:110` |

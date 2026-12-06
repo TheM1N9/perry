@@ -32,6 +32,9 @@ export function readDraft(serverId: string, chat: string): Draft {
   return { text: draft?.text ?? "", files: draft?.files.filter((file) => onPhone(file.uri)) ?? [] };
 }
 
+/** The draft as it is held now, the same object until it changes. */
+export const heldDraft = (serverId: string, chat: string) => held?.serverId === serverId ? held.drafts.get(chat) : undefined;
+
 export function keepDraft(serverId: string, chat: string, draft: Draft) {
   const drafts = draftsOf(serverId);
   drafts.delete(chat);
@@ -56,6 +59,8 @@ export function openBox(chat: string, add: (files: LocalFile[]) => void): () => 
 
 /** Files picked for a chat: into the composer open on it, or its draft when it was left meanwhile. */
 export function addToDraft(serverId: string, chat: string, files: LocalFile[], most: number) {
+  // Unpaired, or paired with another Perry, while they were picked: there is no draft to add to.
+  if (held?.serverId !== serverId) return;
   const box = boxes.get(chat)?.at(-1);
   if (box) return box(files);
   const draft = readDraft(serverId, chat);

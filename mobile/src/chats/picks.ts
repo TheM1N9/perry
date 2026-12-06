@@ -47,10 +47,13 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 /** A new chat was sent: its model and thinking are the last chat's now; access and the computer were for that chat alone. */
 export const sentNewChat = (serverId: string) => setNewPicks(serverId, {});
 
-/** The owner takes a message back. What a chat not made yet was picked with is there for the next new one; a chat that was made keeps its own (outbox.ts). */
-export function takeBack(serverId: string, outbox: Outbox, requestId: string) {
+/**
+ * The owner takes a message back. What a chat not made yet was picked with is there for the next new one (its access only
+ * on the same screen, `here`); a chat that was made keeps its own (outbox.ts).
+ */
+export function takeBack(serverId: string, outbox: Outbox, requestId: string, here: boolean) {
   const item = outbox.snapshot().find((one) => one.requestId === requestId);
-  if (item?.picks && !item.chatId && Object.values(newPicks(serverId)).every((pick) => pick === undefined)) setNewPicks(serverId, item.picks);
+  if (item?.picks && !item.chatId && Object.values(newPicks(serverId)).every((pick) => pick === undefined)) setNewPicks(serverId, here ? item.picks : { ...item.picks, access: undefined });
   outbox.discard(requestId);
 }
 
@@ -179,10 +182,8 @@ export function useChatPicks(server: { key: string; serverId: string }, id: Id<"
   const setAccess = useMutation(api.dashboard.setChatAccess);
   const select = useMutation(api.computers.select);
   /** Of a chat that exists: what its first message was picked with no longer counts, unless Perry doesn't take the change. */
-  const instead = useCallback(async (names: Array<keyof Picks>, change: () => Promise<unknown>) => {
-    const putBack = outboxFor({ serverId, key }, client).dropPicks(id!, names);
-    try { await change(); } catch (error) { putBack(); throw error; }
-  }, [id, key, serverId, client]);
+  const instead = useCallback((names: Array<keyof Picks>, change: () => Promise<unknown>) =>
+    outboxFor({ serverId, key }, client).insteadOfPicks(id!, names, change), [id, key, serverId, client]);
   const pickModel = useCallback(async (next: ModelOption) => {
     if (!id) return setNewPicks(serverId, { ...newPicks(serverId), engine: next.engine, model: next.id });
     await instead(["engine", "model"], () => setModel.withOptimisticUpdate((store, args) => {

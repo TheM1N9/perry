@@ -27,9 +27,10 @@ export { ScreenError as ErrorBoundary } from "~/ui";
 
 /** An engine with more models than this shows the first few, and the rest when asked. */
 const FEW = 5;
-/** Names longer than this, or more choices than fit side by side, go in a list. */
-const SEGMENT_CHARS = 14;
+/** Side by side, the choices share the sheet's width, less its sides; a name takes about this much of it per letter. */
 const MAX_SEGMENTS = 5;
+const SIDES = 32;
+const LETTER = 6.4;
 const ANY = "any";
 
 export default function ChatSettings() {
@@ -53,7 +54,7 @@ export default function ChatSettings() {
   const place = computer?.id ?? ANY;
 
   return (
-    <View testID="chat-settings" collapsable={false} className="bg-sheet-solid">
+    <View testID="chat-settings" collapsable={false} className={Platform.OS === "android" ? "flex-1 bg-sheet-solid" : "bg-sheet-solid"}>
       {/* Over the list, so Close stays in reach however long it is. */}
       <View className="flex-row items-center justify-between px-4 pb-[14px] pl-5" style={{ paddingTop: 14 + (Platform.OS === "android" ? insets.top : 0) }}>
         <Text accessibilityRole="header" className="font-t3-bold text-lg text-foreground">Chat settings</Text>
@@ -131,8 +132,9 @@ function EngineModels({ engine, models, picked, disabled, onPick }: { engine: En
 
 /** One of a few: side by side while they fit, else a list with a tick. */
 function Choices<Value extends string>({ title, options, selected, disabled, onSelect }: { title: string; options: Array<{ value: Value; label: string }>; selected?: Value; disabled: boolean; onSelect: (value: Value) => void }) {
-  const { fontScale } = useWindowDimensions();
-  const fits = options.length <= MAX_SEGMENTS && fontScale < 1.35 && options.every((option) => option.label.length <= SEGMENT_CHARS);
+  const { width, fontScale } = useWindowDimensions();
+  const longest = Math.max(...options.map((option) => option.label.length));
+  const fits = options.length <= MAX_SEGMENTS && fontScale < 1.35 && longest * LETTER * Math.max(1, fontScale) <= (Math.min(width, 560) - SIDES) / options.length;
   if (!fits || options.length < 2) {
     return (
       <ListSection title={title}>

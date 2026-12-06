@@ -7,7 +7,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { Image, Keyboard, Platform, Pressable, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
-import { useOptionalQuery, useQuery } from "@/client/react";
+import { useConnection, useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { ChatMessage, Work } from "@/convex/dashboard";
@@ -271,13 +271,14 @@ function OutgoingRow({ item, markdownStyles, userBubbleMaxWidth, onRetry, onDisc
 }) {
   // Waiting for a connection is not a failure: it goes by itself, and can be taken back meanwhile.
   const waiting = isWaiting(item);
+  const connected = useConnection() === "connected";
   const failed = item.stage === "failed" && !waiting;
   const items: Shown[] = item.files.map((file) => ({ url: file.uri, fileName: file.name, contentType: file.mime, local: true, voice: file.voice }));
   const hasPhotos = items.some((file) => !file.voice && file.contentType.startsWith("image/"));
   const hasFiles = items.some((file) => file.voice || !file.contentType.startsWith("image/"));
   return (
     <UserMessageRow testID="message-outgoing" text={item.text} createdAt={item.at} dimmed={failed}
-      metaLabel={outgoingLabel(item)} metaTone={failed ? "danger" : "default"}
+      metaLabel={outgoingLabel(item, connected)} metaTone={failed ? "danger" : "default"}
       markdownStyles={markdownStyles.user} maxWidth={userBubbleMaxWidth}
       media={hasPhotos ? <Photos items={items} server={{ url: "", key: "" }} mine /> : undefined}
       attachments={hasFiles ? <Files items={items} mine /> : undefined}

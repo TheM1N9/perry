@@ -26,14 +26,14 @@ export function deliveryLabel(delivery: MessageDelivery | undefined, queued?: Ch
   }
 }
 
-export function outgoingLabel(item: Outgoing): string {
+export function outgoingLabel(item: Outgoing, connected: boolean): string {
   switch (item.stage) {
     case "uploading": return item.upload ? `Uploading ${item.upload.index} of ${item.upload.total}` : "Uploading";
     case "creating":
     case "sending": return "Sending…";
     case "checking": return "Checking…";
     case "sent": return item.files.some((file) => file.voice) ? "Transcribing…" : "Sent";
-    case "failed": return isWaiting(item) ? item.behind ? "Waiting to send" : "Waiting for a connection" : `Not sent${item.error ? `: ${item.error}` : ""}`;
+    case "failed": return isWaiting(item) ? connected ? "Waiting to send" : "Waiting for a connection" : `Not sent${item.error ? `: ${item.error}` : ""}`;
   }
 }
 

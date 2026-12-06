@@ -12,7 +12,7 @@ import { NATIVE_LIQUID_GLASS_SUPPORTED } from "~/t3/native/native-glass";
 /**
  * Give the list the `props`; `scrollTo` moves it to an offset at once, also past its ends (scrollToOverflowEnabled), as
  * the top is while the header's room is forgotten. `elsewhere`: one of its rows is about to be shown, so it isn't moved
- * meanwhile; call `moved` when that scrolls it.
+ * meanwhile: call `settle` before looking where the row is, and `moved` when that scrolls the list.
  */
 export function useKeepTop(scrollTo: (y: number) => void, elsewhere = false) {
   const top = -useHeaderHeight();
@@ -21,7 +21,8 @@ export function useKeepTop(scrollTo: (y: number) => void, elsewhere = false) {
   // Where the owner left it: only their own scrolling moves it from the top.
   const atTop = useRef(true);
   const shown = useRef(false);
-  const put = useCallback(() => { if (atTop.current && !latest.current.elsewhere) latest.current.scrollTo(latest.current.top); }, []);
+  const settle = useCallback(() => { if (NATIVE_LIQUID_GLASS_SUPPORTED && atTop.current) latest.current.scrollTo(latest.current.top); }, []);
+  const put = useCallback(() => { if (!latest.current.elsewhere) settle(); }, [settle]);
   useFocusEffect(useCallback(() => {
     if (!NATIVE_LIQUID_GLASS_SUPPORTED) return;
     // The first time there is nothing to put back.
@@ -39,6 +40,7 @@ export function useKeepTop(scrollTo: (y: number) => void, elsewhere = false) {
     return {
       props: { scrollToOverflowEnabled: true, onScrollEndDrag: ended, onMomentumScrollEnd: ended, onScrollToTop: () => { atTop.current = true; } },
       moved: () => { atTop.current = false; },
+      settle,
     };
-  }, []);
+  }, [settle]);
 }

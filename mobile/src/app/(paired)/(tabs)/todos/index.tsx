@@ -97,7 +97,7 @@ export default function Todos() {
   const sayTodo = useSayTodo();
   const viewport = useRef<ComponentRef<typeof View>>(null);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  const { props: keepTop, moved } = useKeepTop((y) => scroll.current?.scrollTo({ y, animated: false }), Boolean(params.todo));
+  const { props: keepTop, moved, settle } = useKeepTop((y) => scroll.current?.scrollTo({ y, animated: false }), Boolean(params.todo));
   const targetRow = useRef<ComponentRef<typeof View>>(null);
   const headerHeight = useHeaderHeight();
   const insets = useSafeAreaInsets();
@@ -118,7 +118,7 @@ export default function Todos() {
         setLit({ id: target });
         router.setParams({ todo: undefined });
       };
-      const frame = requestAnimationFrame(() => viewport.current?.measureInWindow((_x, top, _width, height) => {
+      const look = () => viewport.current?.measureInWindow((_x, top, _width, height) => {
         if (!current) return;
         const row = targetRow.current;
         const view = scroll.current;
@@ -142,7 +142,9 @@ export default function Todos() {
             highlight();
           }), highlight);
         });
-      }));
+      });
+      // The rows are where they stay once the list is back at its top, if that is where it was.
+      let frame = requestAnimationFrame(() => { settle(); frame = requestAnimationFrame(look); });
       return () => { current = false; cancelAnimationFrame(frame); };
     }
     if (!loaded) return;
@@ -152,7 +154,7 @@ export default function Todos() {
       router.setParams({ todo: undefined });
     }, GONE_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [focused, target, hasTarget, loaded, topInset, bottomInset, sayTodo, moved]);
+  }, [focused, target, hasTarget, loaded, topInset, bottomInset, sayTodo, moved, settle]);
   useEffect(() => {
     if (!lit) return;
     const timer = setTimeout(() => setLit(null), LIT_MS);

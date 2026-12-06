@@ -332,6 +332,7 @@ try {
 
   // --- Light and dark, and 44-point targets (E51) ----------------------------------------------------------
   const backgrounds = () => js(`[...new Set([...document.querySelectorAll("div")].filter(e => e.getBoundingClientRect().height > 400).map(e => getComputedStyle(e).backgroundColor))]`) as Promise<string[]>;
+  await until(() => visible('[aria-label="Send"]'), "the page to hear the reply ended", 20);
   const targets = await js(`["[aria-label='Add photos or files']", "[aria-label='Send']", "[aria-label^='Chat settings:']", "textarea[aria-label='Message']"].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return Math.round(Math.min(r.width, r.height)); })`) as number[];
   const light = await backgrounds();
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });

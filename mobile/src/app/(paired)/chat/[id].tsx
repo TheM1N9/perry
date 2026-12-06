@@ -23,7 +23,7 @@ import { Composer, type ComposerModel } from "~/chats/composer";
 import { ApprovalDock, QuestionDock, useChatRequests, useUserInputMotion } from "~/chats/dock";
 import { ChatFeed, type Entry, type Server } from "~/chats/feed";
 import { COMPOSER_OVERLAYS, ComposerDock, useScrollToEnd, type FeedListRef } from "~/chats/feed-list";
-import { keepDraft, readDraft } from "~/chats/drafts";
+import { heldDraft, keepDraft, readDraft, type Draft } from "~/chats/drafts";
 import { ComposerLine, NewChatHeader, Question, QUESTION_GAP, WhereItRuns } from "~/chats/new-chat";
 import { NoEngineNotice } from "~/chats/no-engine";
 import { outboxFor, useOutbox } from "~/chats/outbox";
@@ -290,7 +290,8 @@ export default function Thread() {
   const offersModels = settings.models.length > 0 && (fresh || Boolean(chat));
   const composerModel = useMemo((): ComposerModel | null => offersModels ? { ...(engine ? { engine } : {}), name: shownModel ?? "Choose a model", ...(shownLevel ? { level: shownLevel } : {}) } : null, [offersModels, engine, shownModel, shownLevel]);
   // Perry never picks an engine for the owner: without one, sending asks for a model first.
-  const needsModel = fresh && offersModels && !engine;
+  // So does one picked before whose engine has signed out since.
+  const needsModel = fresh && offersModels && !(engine && model);
   const latestPicks = useRef(picks);
   useEffect(() => { latestPicks.current = picks; });
 
@@ -304,7 +305,7 @@ export default function Thread() {
   }, [fresh, id, needsModel, openSettings, outbox, replying, serverId, scrollMessageToEnd, freeze, reduceMotion]);
   // Removing a new chat's failed first message (it never became a chat) frees the composer to try again.
   const discard = useCallback((requestId: string) => {
-    takeBack(serverId, outbox, requestId);
+    takeBack(serverId, outbox, requestId, true);
     setMade((current) => current?.requestId === requestId ? null : current);
   }, [outbox, serverId]);
   // A starter goes in the box, under what is there, to be finished with the keyboard up: the composer opens again on it.
@@ -314,6 +315,15 @@ export default function Thread() {
     keepDraft(serverId, "new", { ...draft, text: draft.text.trim() ? `${draft.text.trimEnd()}\n${text}` : text });
     setStarted((count) => count + 1);
   }, [serverId]);
+  // This chat opened again over itself has the same draft: back here, the composer opens again on what became of it.
+  const draftKey = id ?? "new";
+  const [again, setAgain] = useState(0);
+  const left = useRef<{ key: string; draft: Draft | undefined } | null>(null);
+  useEffect(() => {
+    if (!focused) return;
+    if (left.current?.key === draftKey && left.current.draft !== heldDraft(serverId, draftKey)) setAgain((count) => count + 1);
+    return () => { left.current = { key: draftKey, draft: heldDraft(serverId, draftKey) }; };
+  }, [focused, serverId, draftKey]);
   const stop = useCallback(() => { if (id) void stopChat({ key, id }).catch(() => {}); }, [id, key, stopChat]);
 
   // Out of reach stays said while the next look connects, so the composer doesn't move twice.
@@ -324,7 +334,8 @@ export default function Thread() {
 
   // The composer keeps its row of controls above the keyboard however little room there is; the question goes first.
   const keyboardHeight = useKeyboardState((state) => state.height);
-  const composerRoom = screenAreaHeight - Math.max(keyboardHeight, composerBottomInset);
+  const [abovePx, setAbovePx] = useState(0);
+  const composerRoom = screenAreaHeight - Math.max(keyboardHeight, composerBottomInset) - abovePx;
   const [composerPx, setComposerPx] = useState(0);
   const [questionPx, setQuestionPx] = useState(0);
   const asking = fresh && !made;
@@ -408,9 +419,9 @@ export default function Thread() {
         // A question takes the composer's place; kept mounted, so what was typed stays (T3).
         <View style={asked ? { display: "none" } : undefined} onLayout={(event) => { composerHeight.set(event.nativeEvent.layout.height); if (fresh) setComposerPx(Math.round(event.nativeEvent.layout.height)); }}>
           {/* Its lines go over it here, not in it: it isn't drawn again for each word of a reply. */}
-          <View className="w-full bg-screen"><View className="w-full self-center px-[12px]" style={{ maxWidth: CONTENT_MAX_WIDTH + 24 }}>{above}</View></View>
-          <Composer key={`${id ?? param}:${started}`} serverId={serverId} draftKey={id ?? "new"} busy={busy} replying={replying} bottomInset={composerBottomInset} room={composerRoom}
-            focusFirst={fresh && (!opening || started > 0)} model={composerModel} onModel={openSettings}
+          <View className="w-full bg-screen" onLayout={(event) => setAbovePx(Math.round(event.nativeEvent.layout.height))}><View className="w-full self-center px-[12px]" style={{ maxWidth: CONTENT_MAX_WIDTH + 24 }}>{above}</View></View>
+          <Composer key={`${id ?? param}:${started}:${again}`} serverId={serverId} draftKey={draftKey} busy={busy} replying={replying} bottomInset={composerBottomInset} room={composerRoom}
+            focusFirst={fresh && !again && (!opening || started > 0)} model={composerModel} onModel={openSettings}
             disabled={!writable} onSend={send} onStop={stop} />
         </View>
       )}

@@ -594,8 +594,12 @@ try {
   const offeredModels = await js(`[...document.querySelectorAll('[data-testid="chat-settings"] [role="radio"]')].map((e) => [e.getAttribute("aria-label"), e.getAttribute("aria-checked")])`) as Array<[string, string]>;
   const realModels = (await call<{ models: Array<{ name: string; engine: string }> }>("models:options", { key: KEY })).models;
   await shot("23-chat-settings");
+  const tapModel = async (name: string) => {
+    await inPage(`function (name) { for (const e of document.querySelectorAll('[data-testid="chat-settings"] [role="radio"]')) e.toggleAttribute("data-e2e", e.getAttribute("aria-label") === name); return true; }`, name);
+    await tap('[data-testid="chat-settings"] [data-e2e]');
+  };
   const heavy = offeredModels.find(([name]) => /heavy/i.test(name))?.[0] ?? "";
-  await tap(`[data-testid="chat-settings"] [role="radio"][aria-label=${sel(heavy)}]`);
+  await tapModel(heavy);
   await tap('[data-testid="chat-settings"] [aria-label="Thinking: High"]');
   await tap('[data-testid="chat-settings"] [aria-label="Access: Full access"]');
   await sleep(300);
@@ -635,7 +639,7 @@ try {
 
   // --- A refused first message taken back: its chat keeps what it was picked with, for the next one, once -----------
   await openSettings();
-  await tap(`[data-testid="chat-settings"] [role="radio"][aria-label=${sel(heavy)}]`);
+  await tapModel(heavy);
   await tap('[data-testid="chat-settings"] [aria-label="Thinking: High"]');
   await tap('[data-testid="chat-settings"] [aria-label="Access: Full access"]');
   await closeSettings();
@@ -730,6 +734,8 @@ try {
   offline = false;
   cutStream(false);
   await until(async () => (await userMessages(olderChat)).length === 3, "both messages at Perry", 90).catch(() => undefined);
+  // A second copy of the last one would land after it.
+  await sleep(3000);
   const order = (await userMessages(olderChat)).map((m: any) => m.text);
   check("offlineMessagesWaitAndGoInOrder", waitingLine && marked >= 2 && keptWaiting && landedWhileAway === 1 && order.join("|") === "hello from an older Perry|written offline one|written offline two", { waitingLine, marked, keptWaiting, landedWhileAway, order });
   await until(async () => !(await app.getChat(olderChat)).isRunning, "their replies", 90);

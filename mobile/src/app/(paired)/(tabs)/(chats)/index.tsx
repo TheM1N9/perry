@@ -94,7 +94,7 @@ function unreachable(connection: Connection, kept: boolean): { lead: string; mes
   // The box's own words when they name something to do (a Wi-Fi sign-in, Tailscale), not an address that didn't answer.
   const why = connection.status === "restarting" ? "Perry is restarting and reconnects on its own."
     : connection.cause === "network" || connection.cause === "tailscale" ? connection.reason
-    : connection.cause === "server" ? "Check that Perry is running on your computer." : "";
+    : connection.cause === "server" ? "Check that your computer is awake and Perry is running." : "";
   return { lead, message: `${lead}${list}${why ? `\n${why}` : ""}`, why, retry: !phone };
 }
 
@@ -334,7 +334,7 @@ export default function Chats() {
         {orphans.map((item) => (
           <Notice key={item.requestId} tone={isWaiting(item) ? "quiet" : "warning"} message={`${isWaiting(item) ? "A new chat is waiting for a connection." : `A new chat's first message wasn't sent${item.error ? `: ${item.error}` : "."}`} “${(item.text || item.files.map((file) => file.voice ? "Voice note" : file.name).join(", ")).slice(0, 80)}”`}>
             <View className="flex-row gap-2">
-              <Button variant="secondary" label="Remove" onPress={() => takeBack(serverId, outbox, item.requestId)} />
+              <Button variant="secondary" label="Remove" onPress={() => takeBack(serverId, outbox, item.requestId, false)} />
               {isWaiting(item) ? null : <Button label="Retry" disabled={offline} onPress={() => outbox.retry(item.requestId)} />}
             </View>
           </Notice>

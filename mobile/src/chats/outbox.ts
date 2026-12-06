@@ -47,8 +47,6 @@ export type Outgoing = {
   transient?: boolean;
   /** How often it was cut off while the connection stood. */
   tries?: number;
-  /** It waits for the one before it in its chat, not for a connection. */
-  behind?: boolean;
   /** Was sent while a reply ran, so it steers that reply (or waits its turn). */
   duringReply: boolean;
   at: number;
@@ -111,6 +109,10 @@ export class Outbox {
    * also when an earlier one was refused or removed. The oldest go past MAX_ENTRIES.
    */
   private unsent = new Map<Id<"conversations">, Picks>();
+  /** Chats with a message the app was closed in the middle of sending, until Perry says whether it has it, and with it what the chat was picked with: the rest wait for that. */
+  private unsure = new Set<string>();
+  /** Settings being changed in Perry, by chat and name, with what to put back should it refuse: the newest change of each. */
+  private changing = new Map<string, { was: unknown }>();
   private listeners = new Set<() => void>();
   private running = new Map<string, AbortController>();
   private stopConnection = () => {};
@@ -137,7 +139,14 @@ export class Outbox {
     let over = all.length - MAX_ENTRIES;
     this.items = all.filter((item) => isPending(item) || over-- <= 0);
     this.changed();
-    for (const item of back) if (item.chatId && !item.transient) void this.confirm(item.requestId, item.chatId);
+    const interrupted = back.filter((item) => item.chatId && !item.transient);
+    for (const chatId of new Set(interrupted.map((item) => item.chatId!))) {
+      this.unsure.add(chatId);
+      void Promise.all(interrupted.filter((item) => item.chatId === chatId).map((item) => this.confirm(item.requestId, chatId))).then(() => {
+        this.unsure.delete(chatId);
+        if (!this.closed && this.client.connectionSnapshot() === "connected") this.retryTransient(chatId);
+      });
+    }
     // The connection may have come before what was kept was read.
     if (this.client.connectionSnapshot() === "connected") this.retryTransient();
   }
@@ -193,7 +202,7 @@ export class Outbox {
     for (const chat of new Set(this.items.filter(isWaiting).map(chatOf))) {
       if (only !== undefined && chat !== only) continue;
       // One of it is on its way: the rest go once that is settled (deliver).
-      if (this.rounds.has(chat) || this.items.some((item) => chatOf(item) === chat && this.running.has(item.requestId))) continue;
+      if (this.unsure.has(chat) || this.rounds.has(chat) || this.items.some((item) => chatOf(item) === chat && this.running.has(item.requestId))) continue;
       this.rounds.add(chat);
       void (async () => {
         try {
@@ -227,8 +236,8 @@ export class Outbox {
     };
     // Without a connection it waits; behind others of its chat it waits its turn, so it can't overtake them.
     const online = this.client.connectionSnapshot() === "connected";
-    const waits = !online || this.items.some((other) => entry.chatId !== null && other.chatId === entry.chatId && isPending(other));
-    if (waits) Object.assign(item, { stage: "failed", transient: true, behind: online } satisfies Partial<Outgoing>);
+    const waits = !online || (entry.chatId !== null && this.unsure.has(entry.chatId)) || this.items.some((other) => entry.chatId !== null && other.chatId === entry.chatId && isPending(other));
+    if (waits) Object.assign(item, { stage: "failed", transient: true } satisfies Partial<Outgoing>);
     // Too many: the oldest sent one makes room, else the oldest given up; never one that still goes.
     const idle = this.items.length < MAX_ENTRIES ? undefined : this.items.find((other) => other.stage === "sent") ?? this.items.find((other) => !isPending(other));
     this.items = [...this.items.filter((other) => other !== idle), item];
@@ -244,26 +253,42 @@ export class Outbox {
   }
 
   /**
-   * The owner changed these settings of a chat Perry doesn't have the picks of yet: theirs stand, not what it was picked
-   * with. Returns how to put them back, when Perry didn't take the change.
+   * The owner changes these settings of a chat in Perry. Where Perry doesn't have yet what the chat was picked with, the
+   * change stands and not the picks; refused, they are put back, unless a newer change took their place meanwhile.
    */
-  dropPicks(chatId: Id<"conversations">, names: ReadonlyArray<keyof Picks>): () => void {
+  async insteadOfPicks(chatId: Id<"conversations">, names: ReadonlyArray<keyof Picks>, change: () => Promise<unknown>): Promise<void> {
     const had = this.picksOf(chatId);
-    if (!had) return () => {};
-    const change = (next: (picks: Picks) => Picks) => {
+    if (!had) { await change(); return; }
+    const edit = (next: (picks: Picks) => Picks) => {
       const picks = this.unsent.get(chatId);
       if (picks) this.unsent.set(chatId, next(picks));
       this.items = this.items.map((item) => item.chatId === chatId && item.picks ? { ...item, picks: next(item.picks) } : item);
       this.changed();
     };
-    change((picks) => Object.fromEntries(Object.entries(picks).filter(([name]) => !names.includes(name as keyof Picks))));
-    return () => change((picks) => ({ ...Object.fromEntries(names.flatMap((name) => had[name] === undefined ? [] : [[name, had[name]]])), ...picks }));
+    const mine = names.map((name) => {
+      const at = `${chatId}:${name}`;
+      const entry = { was: had[name] ?? this.changing.get(at)?.was };
+      this.changing.set(at, entry);
+      return { name, at, entry };
+    });
+    edit((picks) => Object.fromEntries(Object.entries(picks).filter(([name]) => !names.includes(name as keyof Picks))));
+    try {
+      await change();
+      // Perry has this one: a newer change it refuses goes back to it, not to the picks.
+      for (const { at, entry } of mine) { const newest = this.changing.get(at); if (newest && newest !== entry) newest.was = undefined; }
+    } catch (error) {
+      const back = mine.filter(({ at, entry }) => this.changing.get(at) === entry && entry.was !== undefined);
+      if (back.length) edit((picks) => ({ ...Object.fromEntries(back.map(({ name, entry }) => [name, entry.was])), ...picks }));
+      throw error;
+    } finally {
+      for (const { at, entry } of mine) if (this.changing.get(at) === entry) this.changing.delete(at);
+    }
   }
 
   private async again(requestId: string) {
     const item = this.get(requestId);
     if (this.closed || !item || this.running.has(requestId) || item.stage !== "failed") return;
-    this.set(requestId, { error: undefined, transient: false, behind: false, stage: "sending" });
+    this.set(requestId, { error: undefined, transient: false, stage: "sending" });
     await this.deliver(requestId);
   }
 
@@ -342,7 +367,7 @@ export class Outbox {
       signal.throwIfAborted();
       this.set(requestId, { stage: "sending", upload: undefined });
       const attachmentIds = item.uploads.map((upload) => upload.attachmentId!).filter(Boolean);
-      // The picks are read for each try: the chat's settings can be changed meanwhile (dropPicks).
+      // The picks are read for each try: the chat's settings can be changed meanwhile (insteadOfPicks).
       const args = () => ({ key, id: chatId, text: item.text, requestId, messageKey: requestId, mode: "auto" as const, ...this.unsent.get(chatId), attachmentIds });
       try {
         await client.mutation(api.dashboard.sendChat, args());
@@ -382,9 +407,9 @@ export class Outbox {
       }
     } finally {
       if (this.running.get(requestId) === controller) this.running.delete(requestId);
-      // Settled, one way or the other: what was written after it in its chat goes now.
+      // Settled, one way or the other: what was written after it in its chat goes now. Gone, discard saw to that.
       const after = this.get(requestId);
-      if (!this.closed && !(after && isPending(after)) && this.client.connectionSnapshot() === "connected") queueMicrotask(() => this.retryTransient(after && chatOf(after)));
+      if (!this.closed && after && !isPending(after) && this.client.connectionSnapshot() === "connected") queueMicrotask(() => this.retryTransient(chatOf(after)));
     }
   }
 

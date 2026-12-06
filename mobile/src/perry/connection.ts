@@ -32,7 +32,7 @@ export type Connection =
 /** E14: 1, 2, 5, 10, then 30 s, with jitter. */
 const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
 const OUTDATED_RECHECK_MS = 60_000;
-/** For this long after Perry was last seen, an address that stops answering on an unchanged network counts as restarting. */
+/** For this long after Perry was last seen, an address that refuses on an unchanged network counts as restarting. One that says nothing at all doesn't: the computer sleeps. */
 const RESTART_GRACE_MS = 60_000;
 /** A proxy (tailscale serve) answering 502 for longer than this means Perry is not running rather than restarting. */
 const RESTART_LIMIT_MS = 3 * 60_000;
@@ -158,7 +158,7 @@ export async function watchConnection(options: {
         if (!network().connected) report({ status: "offline", reason: PHONE_OFFLINE, cause: "phone" });
         else if (justSeen() && !probe.silent) report({ status: "restarting" });
         // Tailscale got through on this same network, so the computer sleeping is as likely as Tailscale off here.
-        else if (probe.tailnet && probe.silent && network().changedAt <= seen.at) report({ status: "offline", cause: "server", reason: "No answer from your computer. Check that it's awake and that this phone's Tailscale is on." });
+        else if (probe.tailnet && probe.silent && network().changedAt <= seen.at) report({ status: "offline", cause: "tailscale", reason: "No answer from your computer. Check that it's awake and that this phone's Tailscale is on." });
         else report({ status: "offline", cause: probe.tailnet ? "tailscale" : "server", reason: probe.reason });
       } else {
         gate.calls = true;
