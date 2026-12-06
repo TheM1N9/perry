@@ -16,7 +16,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { perry, REPO, sleep } from "../engine-acp/harness";
+import { perry, redact, REPO, sleep } from "../engine-acp/harness";
 
 const OUT = resolve(process.argv[2] ?? join(REPO, "node_modules", ".cache", "anywhere"));
 const WORKER = join(REPO, "server", "anywhere-worker.mjs");
@@ -34,13 +34,14 @@ const until = async (what: string, test: () => unknown, seconds = 30) => {
 
 // --- Phones -------------------------------------------------------------------------------------------------------
 
-type Heard = { event: string; at: number; port?: number; id?: string; ms?: number; why?: string; opened?: number };
+type Heard = { event: string; at: number; port?: number; id?: string; ms?: number; why?: string; n?: number };
 const phones: Phone[] = [];
 class Phone {
   heard: Heard[] = [];
   port = 0;
   id = "";
   private child: ChildProcess;
+  private dials = 0;
   constructor(readonly perryId: string, readonly secret = randomBytes(32).toString("hex"), direct?: string) {
     this.child = spawn("node", [join(REPO, "artifacts", "anywhere", "phone.mjs"), JSON.stringify({ key: secret, perry: perryId, direct })], { cwd: REPO, stdio: ["pipe", "pipe", "inherit"] });
     let rest = "";
@@ -48,14 +49,19 @@ class Phone {
     phones.push(this);
   }
   async ready() { const { port, id } = await this.hear("ready", 0, 60); this.port = port!; this.id = id!; return this; }
-  do(what: string) { this.child.stdin!.write(`${what}\n`); }
   async hear(event: string | string[], from = 0, seconds = 45): Promise<Heard> {
     const found = () => this.heard.slice(from).find((one) => [event].flat().includes(one.event));
     await until(`a phone hears ${event}`, () => Boolean(found()), seconds);
     return found()!;
   }
   /** Dials and says how it went: "connected", or "no answer". */
-  async dial() { const from = this.heard.length; this.do("dial"); return await this.hear(["connected", "no answer"], from, 90); }
+  async dial(): Promise<Heard> {
+    const n = ++this.dials;
+    this.child.stdin!.write(`dial ${n}\n`);
+    const went = () => this.heard.find((one) => one.n === n);
+    await until("a phone's dial ends", () => Boolean(went()), 90);
+    return went()!;
+  }
   end() { this.child.kill(); }
 }
 
@@ -90,8 +96,8 @@ function ask(port: number, method: string, path: string, headers: Record<string,
 const call = (port: number, path: string, args: object, headers: Record<string, string> = {}) =>
   ask(port, "POST", "/api/backend/call", { "content-type": "application/json", ...headers }, JSON.stringify({ path, args }));
 /** A change stream held open, and when it ended. */
-function watch(port: number, key: string) {
-  const socket = connect(port, "127.0.0.1", () => socket.write(`GET /api/backend/events HTTP/1.1\r\nhost: perry\r\nauthorization: Bearer ${key}\r\n\r\n`));
+function watch(port: number, key: string, path = "/api/backend/events") {
+  const socket = connect(port, "127.0.0.1", () => socket.write(`GET ${path} HTTP/1.1\r\nhost: perry\r\nauthorization: Bearer ${key}\r\n\r\n`));
   const stream = { text: "", endedAt: 0, end: () => socket.destroy() };
   socket.on("data", (part) => { stream.text += part; }).on("error", () => {}).on("close", () => { stream.endedAt = Date.now(); });
   return stream;
@@ -177,7 +183,7 @@ try {
     await assert.rejects(call(stranger!.port, "devices:checkIn", { key: unbound.key }));
   });
   await step("2 knocking on this computer's port gets no answer", async () => {
-    // Ann went direct, so the port is open to this computer; the knocker even holds Ann's own key.
+    // Ann went direct, so the port is open to this computer. The knocker even holds Ann's own key, but not her address.
     await ann!.hear("direct", 0, 20);
     const found = spawnSync("lsof", ["-nP", "-a", "-p", String(workerOf(deskServer)[0]), "-iUDP"], { encoding: "utf8" }).stdout;
     const udp = [...found.matchAll(/UDP \*:(\d+)|UDP 0\.0\.0\.0:(\d+)/g)].map((one) => one[1] ?? one[2]);
@@ -394,6 +400,11 @@ try {
     await desk.call("anywhere:setRelays", { key: desk.KEY, relays: null });
     await isOn(desk);
     assert.equal(row(desk)!.endpoint, perryId, "the same Perry");
+    // Saved again unchanged, and off and on at once: it ends up on, not "Connecting…" for good.
+    await desk.call("anywhere:setRelays", { key: desk.KEY, relays: null });
+    await isOn(desk, 20);
+    await Promise.all([desk.call("anywhere:set", { key: desk.KEY, on: false }), desk.call("anywhere:set", { key: desk.KEY, on: true })]);
+    await isOn(desk, 20);
   });
   await step("8 one iroh key names one device", async () => {
     assert.equal((await ben!.dial()).event, "connected");
@@ -492,13 +503,14 @@ try {
   });
 
   // --- The worker alone, before a stand-in for Perry that shows what reaches him ----------------------------------------------------
+  const BIG = 160 * 1024 * 1024;
   let seen: IncomingHttpHeaders = {};
   let open = 0, most = 0, total = 0;
   const standIn = createServer((request, response) => {
     seen = request.headers; open++; total++; most = Math.max(most, open);
     response.on("close", () => { open--; });
-    if (request.url === "/api/backend/events") { response.writeHead(200, { "content-type": "text/event-stream" }); response.write(":\n\n"); return; }
-    if (request.url === "/api/backend/storage/big") { response.writeHead(200, { "content-type": "application/octet-stream" }); const block = Buffer.alloc(64 * 1024, 7); let sent = 0; const more = () => { while (sent < 48 * 1024 * 1024) { sent += block.length; if (!response.write(block)) { response.once("drain", more); return; } } response.end(); }; more(); return; }
+    if (request.url === "/api/backend/events" || request.url === "/api/backend/storage/held") { response.writeHead(200, { "content-type": "text/event-stream" }); response.write(":\n\n"); return; }
+    if (request.url === "/api/backend/storage/big") { response.writeHead(200, { "content-type": "application/octet-stream" }); const block = Buffer.alloc(64 * 1024, 7); let sent = 0; const more = () => { while (sent < BIG) { sent += block.length; if (!response.write(block)) { response.once("drain", more); return; } } response.end(); }; more(); return; }
     request.resume().on("end", () => { response.writeHead(200, { "set-cookie": "perry_session=v1.1.x", "content-type": "application/json" }); response.end("{}"); });
   });
   await new Promise<void>((done) => standIn.listen(0, "127.0.0.1", done));
@@ -525,8 +537,32 @@ try {
     assert.equal(answer.headers["set-cookie"], undefined);
     assert.deepEqual({ ...seen, connection: undefined }, { host: "phone.perry.invalid", "x-forwarded-for": "0.0.0.0", "x-perry-anywhere": "the-mark.dev1", "content-type": "application/json", "content-length": "2", authorization: "Bearer dev_x", accept: "application/json", connection: undefined });
   });
+  await step("33 the app's updates get through, with Expo's headers, and nothing else does that way", async () => {
+    const expo = { "expo-platform": "ios", "expo-runtime-version": "made-up", "expo-protocol-version": "1", "expo-expect-signature": "sig", accept: "multipart/mixed", cookie: "x=1", "x-perry-key": "k" };
+    for (const path of ["/api/phone-app", "/api/phone-app?platform=ios", "/api/phone-app/assets/0a1b.hbc", "/api/phone-app/ios/made-up/manifest"]) {
+      assert.equal((await ask(dan.port, "GET", path, expo)).status, 200, path);
+      assert.deepEqual(Object.keys(seen).filter((name) => name !== "connection").sort(), ["accept", "expo-expect-signature", "expo-platform", "expo-protocol-version", "expo-runtime-version", "host", "x-forwarded-for", "x-perry-anywhere"]);
+    }
+    for (const [method, path] of [["POST", "/api/phone-app"], ["GET", "/api/phone-apps"], ["GET", "/api/phone-app/../session"], ["GET", "/api/phone-app/.env"], ["GET", "/api/phone-app/%2e%2e/session"], ["GET", "/api/phone-app//x"]] as const) {
+      assert.equal((await ask(dan.port, method, path, expo)).status, 404, path);
+    }
+    await ask(dan.port, "GET", "/api/version", expo);
+    assert.ok(!Object.keys(seen).some((name) => name.startsWith("expo-")));
+  });
+  await step("13 one phone has at most 4 of Perry's change streams", async () => {
+    const streams = Array.from({ length: 12 }, () => watch(dan.port, "x"));
+    await until("the rest refused", () => streams.filter((stream) => /^HTTP\/1\.1 429/.test(stream.text)).length === 8, 15);
+    assert.equal(open, 4);
+    assert.match(streams.find((stream) => stream.text.includes(" 429 "))!.text, /retry-after: 5/i);
+    streams.forEach((stream) => stream.end());
+    await until("all let go", () => open === 0, 15);
+    const again = watch(dan.port, "x");
+    await until("one more", () => again.text.includes(" 200 "), 10);
+    again.end();
+    await until("let go", () => open === 0, 15);
+  });
   await step("13 one phone has at most 32 requests open", async () => {
-    const streams = Array.from({ length: 60 }, () => watch(dan.port, "x"));
+    const streams = Array.from({ length: 60 }, () => watch(dan.port, "x", "/api/backend/storage/held"));
     await sleep(4000);
     const held = open;
     streams.forEach((stream) => stream.end());
@@ -543,21 +579,25 @@ try {
     const socket = connect(dan.port, "127.0.0.1", () => socket.write("GET /api/backend/storage/big HTTP/1.1\r\nhost: perry\r\nconnection: close\r\n\r\n"));
     const timer = setInterval(() => { peak = Math.max(peak, rss()); }, 200);
     socket.on("data", (part) => { got += part.length; if (got < 1024 * 1024) { socket.pause(); setTimeout(() => socket.resume(), 100); } });
-    await new Promise((done) => socket.on("close", done));
+    await new Promise((done) => socket.on("error", () => {}).on("close", done));
     clearInterval(timer);
-    assert.ok(got > 48 * 1024 * 1024, `${got}`);
+    assert.ok(got > BIG, `${got}`);
+    assert.ok(peak - before < 100, `${Math.round(before)} MB, then ${Math.round(peak)}`);
     return { beforeMb: Math.round(before), peakMb: Math.round(peak) };
   });
-  await step("14 connecting again replaces the old connection; over and over, it is made to wait", async () => {
+  await step("14, 31 redialling while a direct path is up connects at once and replaces the old connection; over and over, it waits", async () => {
     const from = dan.heard.length;
-    assert.equal((await dan.dial()).event, "connected");
+    const redialled = await dan.dial();
+    assert.equal(redialled.event, "connected");
     assert.match((await dan.hear("closed", from, 20)).why!, /replaced/);
     assert.equal((await ask(dan.port, "GET", "/api/version")).status, 200);
-    let connected = 2;
+    // A minute of its own, so the count starts at none.
+    await sleep(61_000);
+    let connected = 0;
     const started = Date.now();
-    while (connected < 70 && (await dan.dial()).event === "connected") connected++;
-    assert.ok(connected <= 60, `${connected} connections in a minute`);
-    return { connected, seconds: Math.round((Date.now() - started) / 1000) };
+    while (connected < 70 && Date.now() - started < 55_000 && (await dan.dial()).event === "connected") connected++;
+    assert.equal(connected, 60);
+    return { redialMs: redialled.ms, connected, seconds: Math.round((Date.now() - started) / 1000) };
   });
   await step("13 one phone asks at most 1,500 times a minute", async () => {
     await sleep(60_000);
@@ -580,6 +620,13 @@ try {
     crowd.forEach((one) => one.end());
     return { strangers: 30, connectMs: back.ms };
   });
+  await step("32 a phone taken off the list gets no answer at the address it had", async () => {
+    await dan.hear("direct");
+    const from = dan.heard.length;
+    worker.send({ type: "phones", phones: [] });
+    await dan.hear("closed", from, 10);
+    assert.equal((await dan.dial()).event, "no answer");
+  });
   worker.disconnect();
   await until("the worker ends with whoever started it", () => worker.exitCode !== null || worker.signalCode !== null, 10);
   standIn.closeAllConnections();
@@ -594,7 +641,7 @@ try {
   await laptop.finish();
   rmSync(scratch, { recursive: true, force: true });
   const passed = Object.values(checks).every(Boolean);
-  writeFileSync(join(OUT, "result.json"), `${JSON.stringify({ ranAt: new Date().toISOString(), platform: `${process.platform}-${process.arch}`, passed, checks, notes }, null, 2)}\n`);
+  writeFileSync(join(OUT, "result.json"), `${redact(JSON.stringify({ ranAt: new Date().toISOString(), platform: `${process.platform}-${process.arch}`, passed, checks, notes }, null, 2))}\n`);
   console.log(`${passed ? "PASSED" : "FAILED"}: ${Object.values(checks).filter(Boolean).length} of ${Object.keys(checks).length}`);
   process.exit(passed ? 0 : 1);
 }

@@ -97,7 +97,7 @@ export const follow = internalQuery({
   handler: async (ctx) => {
     const row = await ctx.db.query("anywhere").first();
     const phones = (await ctx.db.query("petDevices").collect()).flatMap((device): Array<[string, string]> => device.endpoint ? [[device.endpoint, device._id]] : []);
-    return { on: row?.on === true, relays: row?.relays ?? null, key: row?.key ?? null, phones };
+    return { on: row?.on === true, relays: row?.relays ?? null, key: row?.key ?? null, state: row?.state ?? null, phones };
   },
 });
 

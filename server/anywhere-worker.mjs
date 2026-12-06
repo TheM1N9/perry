@@ -24,9 +24,13 @@ const CHUNK = 64 * 1024;
 /** Requests one phone has open at once, and requests and connections it may start in a minute. */
 const STREAMS = 32;
 const PER_MINUTE = 1500;
+/** Change streams of those: Perry has 32 for everyone, the dashboard among them. */
+const CHANGE_STREAMS = 4;
 const CONNECTIONS_PER_MINUTE = 60;
 /** Connections one phone may have half made. */
 const HANDSHAKES = 4;
+/** Direct addresses remembered for one phone: those its last few networks gave it. */
+const ADDRESSES = 8;
 
 const ID = "[A-Za-z0-9_-]{1,128}";
 /** What the phone app asks Perry for (mobile/src), and nothing else. */
@@ -37,7 +41,11 @@ const ROUTES = [
   ["POST", /^\/api\/backend\/storage\/upload$/],
   ["GET", new RegExp(`^/api/backend/storage/${ID}$`)],
   ["GET", new RegExp(`^/api/media/(library/|workspace/)?${ID}$`)],
+  // The app's own updates: signed code, public, asked for by Expo's library before any of the app's runs.
+  ["GET", /^\/api\/phone-app(\/(?!\.)[A-Za-z0-9._-]{1,200}){0,6}$/],
 ];
+/** Headers Expo's library chooses an update by, passed on for those alone. */
+const UPDATES = /^\/api\/phone-app(\/|$)/;
 /** The only headers passed on, so nothing a phone sends can pose as the dashboard or as this computer. */
 const PASS = ["accept", "authorization", "content-type", "content-length", "range", "if-none-match"];
 /** Headers of Perry's answer that stay here: a session is never given out, and Node frames the answer itself. */
@@ -46,7 +54,7 @@ const KEEP = new Set(["set-cookie", "connection", "keep-alive", "transfer-encodi
 const reason = (text) => [...Buffer.from(text)];
 const say = (message) => { if (process.connected) process.send(message, () => { /* the server is going: "disconnect" follows */ }); };
 
-/** The phones let in, by endpoint id: { device, connection, handshakes, window, requests, connections }. Replaced whole with each list. */
+/** The phones let in, by endpoint id: { device, connection, addresses, changes, handshakes, window, requests, connections }. Replaced whole with each list. */
 let phones = new Map();
 let perry = null;
 let endpoint = null;
@@ -57,7 +65,7 @@ function letIn(list) {
   for (const [id, device] of list) {
     const known = phones.get(id);
     // The same phone keeps its connection and its counts; as another device, it connects again.
-    next.set(id, known?.device === device ? known : { device, connection: null, handshakes: 0, window: 0, requests: 0, connections: 0 });
+    next.set(id, known?.device === device ? known : { device, connection: null, addresses: known?.addresses ?? new Set(), changes: 0, handshakes: 0, window: 0, requests: 0, connections: 0 });
   }
   const before = phones;
   phones = next;
@@ -91,18 +99,26 @@ function duplexOf({ send, recv }) {
 
 const http = createServer((incoming, outgoing) => {
   const { phone } = incoming.socket;
-  const refuse = (status, error) => {
+  const refuse = (status, error, headers) => {
     if (outgoing.headersSent) { outgoing.destroy(); return; }
-    outgoing.writeHead(status, { "content-type": "application/json", connection: "close" });
+    outgoing.writeHead(status, { "content-type": "application/json", connection: "close", ...headers });
     outgoing.end(JSON.stringify({ error }));
   };
-  if (!spend(phone, "requests", PER_MINUTE)) return refuse(429, "Too many requests. Try again in a minute.");
+  // As Perry says it himself (server/request-limits.ts), so the app waits as it does for him.
+  const tooMany = (seconds, limit) => refuse(429, "Perry is handling too many requests. Try again shortly.", { "retry-after": String(seconds), "x-perry-admission": limit });
+  if (!spend(phone, "requests", PER_MINUTE)) return tooMany(Math.max(1, Math.ceil((phone.window + 60_000 - Date.now()) / 1000)), "minute");
   // Matched as it was sent: an address written any other way (.., %2e, a whole URL) matches nothing.
   const path = incoming.url.split("?", 1)[0];
   if (!ROUTES.some(([method, route]) => method === incoming.method && route.test(path))) return refuse(404, "Not found.");
+  if (path === "/api/backend/events") {
+    if (phone.changes >= CHANGE_STREAMS) return tooMany(5, "concurrent");
+    phone.changes++;
+    outgoing.once("close", () => { phone.changes--; });
+  }
   // Named and forwarded as no address of this computer, beside the mark (server/session.ts cameFromAnywhere).
   const headers = { host: "phone.perry.invalid", "x-forwarded-for": "0.0.0.0", [perry.header]: `${perry.mark}.${phone.device}` };
   for (const name of PASS) if (incoming.headers[name] !== undefined) headers[name] = incoming.headers[name];
+  if (UPDATES.test(path)) for (const [name, value] of Object.entries(incoming.headers)) if (name.startsWith("expo-")) headers[name] = value;
   // A connection of its own each time: one kept open can be closed by Perry just as a request is written to it.
   const on = request({ host: perry.host, port: perry.port, method: incoming.method, path: incoming.url, headers, agent: false }, (reply) => {
     outgoing.writeHead(reply.statusCode, Object.fromEntries(Object.entries(reply.headers).filter(([name]) => !KEEP.has(name))));
@@ -116,23 +132,37 @@ const http = createServer((incoming, outgoing) => {
   incoming.pipe(on);
 });
 
+/**
+ * The phone a call is from, before anything is said back; undefined for a stranger, who gets no answer at all and
+ * can't tell that Perry is here. A phone's first call comes through a relay, which names its key: the public record of
+ * Perry's key holds a relay, never this computer's address. Calling again while it still has a direct path, it comes
+ * straight from the address and port it had there. Either way the handshake then has to prove the key.
+ */
+function callerOf(from) {
+  if (from.kind === "relay") return phones.get(from.endpointId);
+  if (from.kind === "ip") for (const phone of phones.values()) if (phone.addresses.has(from.addr)) return phone;
+}
+
+/** The direct addresses a phone's proven connection uses, newest last. */
+function remember(phone, paths) {
+  for (const path of paths) if (path.isIp) { phone.addresses.delete(path.remoteAddr); phone.addresses.add(path.remoteAddr); }
+  for (const oldest of phone.addresses) if (phone.addresses.size > ADDRESSES) phone.addresses.delete(oldest); else break;
+}
+
 async function serve(incoming) {
-  // Only what comes through a relay names its caller before the handshake, and every phone's first packet does: the
-  // public record of Perry's key holds a relay, never this computer's address. So a stranger, or anyone knocking on
-  // this computer's port, gets no answer at all. A phone let in moves to a direct path by itself.
-  const from = await incoming.remoteAddr();
-  const phone = from.kind === "relay" ? phones.get(from.endpointId) : undefined;
+  const phone = callerOf(await incoming.remoteAddr());
   if (!phone || phone.handshakes >= HANDSHAKES || !spend(phone, "connections", CONNECTIONS_PER_MINUTE)) return await incoming.ignore();
   phone.handshakes++;
   let connection;
   // The whole handshake, before anything is read: no early data (0-RTT), which could be replayed.
   try { connection = await (await incoming.accept()).connect(); } finally { phone.handshakes--; }
-  // The handshake proved the key the relay only named, and the phone may have been removed meanwhile.
+  // Now its key is proven, not only named; and the phone may have been removed meanwhile.
   if (phones.get(connection.remoteId().toString()) !== phone) { connection.close(1n, reason("not paired")); return; }
   connection.setMaxConcurrentBiStreams(BigInt(STREAMS));
   connection.setMaxConcurrentUniStreams(0n);
   phone.connection?.close(2n, reason("replaced"));
   phone.connection = connection;
+  const pathWatch = connection.watchPaths((error, paths) => { if (!error) remember(phone, paths); });
   let streams = 0;
   try {
     for (;;) {
@@ -145,6 +175,7 @@ async function serve(incoming) {
       http.emit("connection", stream);
     }
   } catch { /* closed, by either end */ } finally {
+    void pathWatch.stop().catch(() => {});
     if (phone.connection === connection) phone.connection = null;
   }
 }

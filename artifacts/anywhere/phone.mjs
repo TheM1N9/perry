@@ -6,7 +6,7 @@
  *   node phone.mjs '{"key":"<hex>","perry":"<endpoint id>"}'                 found as a phone finds Perry, by its key
  *   node phone.mjs '{"key":"…","perry":"…","direct":"127.0.0.1:1234"}'      knocking on that port, with no relay
  *
- * Says one JSON line for each thing that happens. "dial", "open <n>" and "end" on its input do those.
+ * Says one JSON line for each thing that happens. "dial <n>" and "end" on its input do those.
  */
 import { createServer } from "node:net";
 import { createInterface } from "node:readline";
@@ -29,12 +29,12 @@ if (direct) {
 }
 let connection = null;
 
-async function dial() {
+async function dial(n) {
   const started = performance.now();
   try {
     const made = await endpoint.connect(new EndpointAddr(EndpointId.fromString(perry), null, direct ? [direct] : null), ALPN);
     connection = made;
-    say("connected", { ms: Math.round(performance.now() - started) });
+    say("connected", { n, ms: Math.round(performance.now() - started) });
     made.closed().then((why) => { if (connection === made) connection = null; say("closed", { why: String(why).slice(0, 120) }); });
     // Which way it goes, and whether at Perry's own port; never an address.
     for (let n = 0; n < 20 && connection === made; n++) {
@@ -42,7 +42,7 @@ async function dial() {
       if (used?.isIp) { say("direct", { ms: Math.round(performance.now() - started) }); break; }
       await new Promise((done) => setTimeout(done, 250));
     }
-  } catch { say("no answer", { ms: Math.round(performance.now() - started) }); }
+  } catch { say("no answer", { n, ms: Math.round(performance.now() - started) }); }
 }
 
 const proxy = createServer({ allowHalfOpen: true }, async (socket) => {
@@ -59,13 +59,7 @@ const proxy = createServer({ allowHalfOpen: true }, async (socket) => {
 }).listen(0, "127.0.0.1", () => say("ready", { port: proxy.address().port, id: endpoint.id().toString() }));
 
 createInterface({ input: process.stdin }).on("line", async (line) => {
-  const [what, count] = line.split(" ");
-  if (what === "dial") void dial();
+  const [what, number] = line.split(" ");
+  if (what === "dial") void dial(Number(number));
   else if (what === "end") process.exit(0);
-  else if (what === "open") {
-    // Streams opened and never finished: how many Perry lets this phone have.
-    let opened = 0;
-    for (let n = 0; n < Number(count); n++) connection?.openBi().then((stream) => stream.send.writeAll([71])).then(() => { opened++; }, () => {});
-    setTimeout(() => say("opened", { opened }), 3000);
-  }
 }).on("close", () => process.exit(0));

@@ -17,9 +17,9 @@ import { ANYWHERE_HEADER } from "./session";
  * whatever fails is said in Settings and tried again.
  */
 
-type Follow = { on: boolean; relays: string[] | null; key: string | null; phones: Array<[string, string]> };
+type Follow = { on: boolean; relays: string[] | null; key: string | null; state: "on" | "problem" | null; phones: Array<[string, string]> };
 type Message = { type: "endpoint"; endpoint: string } | { type: "relay"; connected: boolean } | { type: "failed"; why: "load" | "bind" };
-type Worker = { child: ChildProcess; settings: string; phones: string; failed?: "load" | "bind"; healthy?: ReturnType<typeof setTimeout>; ended: Promise<void> };
+type Worker = { child: ChildProcess; phones: string; connected: boolean; failed?: "load" | "bind"; healthy?: ReturnType<typeof setTimeout>; ended: Promise<void> };
 
 const FIRST_RETRY_MS = 1_000;
 const LAST_RETRY_MS = 5 * 60_000;
@@ -56,14 +56,14 @@ export function runAnywhere(runtime: Runtime, setMark: (mark: string | undefined
     return null;
   }
 
-  function start(settings: string, key: string, now: Follow) {
+  function start(key: string, now: Follow) {
     const mark = randomBytes(32).toString("hex");
     const host = process.env.PERRY_HOST?.trim() || "127.0.0.1";
     const child = fork(/*turbopackIgnore: true*/ process.env.PERRY_ANYWHERE_WORKER ?? resolve("server/anywhere-worker.mjs"), [], {
       windowsHide: true, execArgv: [], stdio: ["ignore", "ignore", "ignore", "ipc"], serialization: "json",
       env: Object.fromEntries(ENV.flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]]])) as NodeJS.ProcessEnv,
     });
-    const current: Worker = { child, settings, phones: JSON.stringify(now.phones), ended: new Promise((done) => { child.once("exit", () => done()); child.once("error", () => { if (child.pid === undefined) done(); }); }) };
+    const current: Worker = { child, phones: JSON.stringify(now.phones), connected: false, ended: new Promise((done) => { child.once("exit", () => done()); child.once("error", () => { if (child.pid === undefined) done(); }); }) };
     worker = current;
     setMark(mark);
     child.on("message", (message: Message) => {
@@ -72,6 +72,7 @@ export function runAnywhere(runtime: Runtime, setMark: (mark: string | undefined
       else if (message.type === "failed") current.failed = message.why;
       else {
         clearTimeout(current.healthy);
+        current.connected = message.connected;
         if (message.connected) current.healthy = setTimeout(() => { failures = 0; }, HEALTHY_MS);
         report({ state: message.connected ? "on" : "starting" });
       }
@@ -87,6 +88,7 @@ export function runAnywhere(runtime: Runtime, setMark: (mark: string | undefined
       const wait = Math.min(LAST_RETRY_MS, FIRST_RETRY_MS * 2 ** failures++);
       console.error(`[perry] anywhere: the worker ${current.failed ? `could not start (${current.failed})` : `ended (${child.signalCode ?? child.exitCode})`}; starting it again in ${wait / 1000} s.`);
       report({ state: "problem", problem: PROBLEMS[current.failed ?? "ended"] });
+      if (retry) clearTimeout(retry);
       retry = setTimeout(() => { retry = null; look(); }, wait);
     });
     // To the worker alone: not its command line or environment, which other programs can read.
@@ -119,9 +121,11 @@ export function runAnywhere(runtime: Runtime, setMark: (mark: string | undefined
     if (worker) {
       const phones = JSON.stringify(now.phones);
       if (phones !== worker.phones) { worker.phones = phones; worker.child.send({ type: "phones", phones: now.phones }, () => {}); }
+      // Set again as it was, or off and on before this looked: the same worker goes on, and Settings is told so.
+      if (worker.connected && now.state !== "on") report({ state: "on" });
       return;
     }
-    if (!retry) start(settings, key, now);
+    if (!retry) start(key, now);
   }
 
   /** Follow what is set now; asked again while it does, once more after. */
