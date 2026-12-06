@@ -37,6 +37,17 @@ check reads attachments from Perry's tables instead.
   for 30), `listPagesInOnScrollWithoutGapsOrRepeats` (71 chats, the oldest at
   the end, no title twice), `searchFindsByTitle`.
 - A reply only shows when it is finished → `replyStreamsLive`.
+- Opening a chat waits on Perry although the phone could have it ready, or a chat
+  opened again loads all over → `prefetchedChatOpensWithItsMessages` (the top of
+  the list is made ready in memory; the proxy holds the chat's own reads eight
+  seconds, and its messages are visible, not only there at opacity 0, within 1.5 s
+  with no loading line or Loading/Opening spinner), `chatOpenedAgainPaintsAtOnce`
+  (back and in again, still held).
+- A word the vault hides still shows from memory → `vaultChangeEmptiesWhatMemoryHeld`
+  (a chat held in memory, a value saved from it with Perry's reads held back: it
+  opens without the word, then shows Perry's answer with it hidden),
+  `streamBackAfterMissedChangeEmptiesWhatMemoryHeld` (the change stream cut at the
+  proxy while the vault hides another word, then let back: the same).
 - A message sent during a reply waits silently, or starts a new turn →
   `sendingWhileReplyingSteers` (it joins the running reply).
 - Stop doesn't stop, or leaves the live reply on screen → `stopEndsTheReply`.
@@ -77,5 +88,7 @@ check reads attachments from Perry's tables instead.
   hidden screens in the page keep their own).
 - A message's words stay on the phone after Perry's vault redacted them →
   `keptListHoldsNoMessageWords` (the kept list has no previews, and a copy an older
-  build kept with them shows none and is saved again without them).
+  build kept with them shows none and is saved again without them), and
+  `noSavedMessageWordsOnTheDisk` (none of the chats' saved words, theirs or
+  Perry's, anywhere in the phone's kept storage after chats were made ready and opened).
 - Any uncaught error in the page → `noUncaughtPageErrors`.

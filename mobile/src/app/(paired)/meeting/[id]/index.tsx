@@ -42,7 +42,7 @@ import { useMarkdownStyles } from "~/t3/features/threads/ThreadFeed";
 import { MobileEnrichedMarkdownText } from "~/t3/native/EnrichedMarkdownText";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { font } from "~/theme";
-import { ConnectionBanner, Empty, Loading } from "~/ui";
+import { ConnectionBanner, Empty } from "~/ui";
 import { useSteady } from "~/ui/steady";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
@@ -73,7 +73,6 @@ export default function MeetingPage() {
   useEffect(() => { if (settled && transcript.value) keepMeetingPage(serverId, id, { transcript: transcript.value }); }, [settled, transcript.value, serverId, id]);
   useEffect(() => { if (fresh === null) forgetMeetingPage(serverId, id); }, [fresh, serverId, id]);
   const meeting = fresh ?? (fresh === null ? undefined : kept?.page?.meeting);
-  const opening = useSteady(fresh === undefined && !meeting && !kept?.summary && !offline);
 
   if (meeting) return <MeetingDetail key={meeting.id} meeting={meeting} serverKey={key} serverId={serverId} offline={offline} asSeen={!fresh} unreachable={offline || view.unavailable} />;
   return (
@@ -86,11 +85,11 @@ export default function MeetingPage() {
             <View className="gap-1.5">
               <Text className="font-t3-bold text-xl text-foreground">{kept.summary.title}</Text>
               <Text className="text-sm text-foreground-muted">{meetingWhen(kept.summary)}</Text>
-              {offline || view.unavailable ? <Text className="pt-3 text-sm text-foreground-muted">Can't reach Perry. The notes show here once Perry is back.</Text> : <Loading label="Opening the notes" />}
+              {offline || view.unavailable ? <Text className="pt-3 text-sm text-foreground-muted">Can't reach Perry. The notes show here once Perry is back.</Text> : null}
             </View>
           )
             : kept && !kept.summary && (offline || view.unavailable) ? <Empty title="Can't open this meeting" message="Can't reach Perry, and this meeting isn't in the list kept on this phone." />
-              : opening ? <Loading label="Opening" /> : null}
+              : null}
       </ScrollView>
     </View>
   );

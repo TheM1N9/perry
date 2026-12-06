@@ -152,7 +152,9 @@ export function ChatFeed({ chatKey, entries, server, onRetry, onDiscard, header,
         estimatedItemSize={180}
         alignItemsAtEnd
         initialScrollAtEnd
-        onStartReached={() => { if (!latest.current.settling) onStartReached(); }}
+        // None while settling: a start reported then would count as handled, and the list would not report it again
+        // when scrolled up to it straight from the end (a chat held in memory has its messages at once, warm.ts).
+        onStartReached={settling ? undefined : () => onStartReached()}
         onStartReachedThreshold={0.5}
         onReady={() => {
           setReadyKey(chatKey);
