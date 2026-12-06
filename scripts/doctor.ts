@@ -55,12 +55,13 @@ const installedHere = new Set<EngineKind>();
 async function checkMachine() {
   note("machine", `${platform()} ${release()}`);
   ok("bun", process.versions.bun ?? process.version);
-  // Perry's server runs on Node, and keeps its data with Node's built-in SQLite (22.13 and later).
+  // Perry's server runs on Node, and keeps its data with Node's built-in SQLite, which has full-text search from 22.16
+  // on, but in no 23.
   const node = await run(nodePath(), ["-p", "process.versions.node"]);
   const [major = 0, minor = 0] = node.output.trim().split(".").map(Number);
-  if (node.code !== 0) bad("node", `not found on PATH. Perry's server needs Node.js 22.13 or newer`);
-  else if (major > 22 || (major === 22 && minor >= 13)) ok("node", node.output.trim());
-  else bad("node", `${node.output.trim()} is too old: Perry's server needs 22.13 or newer, for its built-in SQLite`);
+  if (node.code !== 0) bad("node", `not found on PATH. Perry's server needs Node.js 22.16 or newer (not 23)`);
+  else if (major > 23 || (major === 22 && minor >= 16)) ok("node", node.output.trim());
+  else bad("node", `${node.output.trim()} can't run Perry's server, which needs 22.16 or newer (not 23), for its built-in SQLite`);
 
   // Each engine's newest release, looked up at once while the rest is checked; offline, what was found last.
   const latest = { codex: latestVersionNow("codex"), claude: latestVersionNow("claude"), grok: latestVersionNow("grok") };

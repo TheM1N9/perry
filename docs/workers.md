@@ -72,7 +72,7 @@ authenticated by `x-perry-key`. `POST /api/workers/notify` accepts `name`,
 or `Authorization: Bearer <scoped token>`. CLI traffic uses loopback HTTP;
 `--port` selects a nondefault local port.
 
-Repeat the regression with Node 22.15+ and Bun installed:
+Repeat the regression with Node 22.16 or newer (not 23) and Bun installed:
 
 ```powershell
 pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/worker-webhook/run.mjs <disposable-output-directory>

@@ -40,7 +40,7 @@ command.
 From source instead, for a checkout of Perry you can change: `sh -s -- --source`
 on macOS and Linux, `Set-Item Env:PERRY_SOURCE 1` before the installer on
 Windows. Then it adds what is missing: Git (Windows, through winget), Node.js
-22.13 or newer (winget on Windows; on macOS and Linux, Node's own build in
+22.16 or newer, but not 23 (winget on Windows; on macOS and Linux, Node's own build in
 `~/.perry/node`, checked against its published checksum), pnpm and Bun. It
 clones Perry into `~/perry` (`PERRY_DIR` changes that), installs the packages,
 and runs `perry setup`, which also builds the dashboard; `perry update` updates
