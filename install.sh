@@ -223,6 +223,8 @@ install_release() {
   versions="$PERRY_HOME/runtime/versions"
   current="$PERRY_HOME/runtime/current"
   mkdir -p "$versions" "$PERRY_HOME/bin"
+  # Only for you. A folder that can't be changed is left as it is.
+  chmod 700 "$PERRY_HOME" 2>/dev/null || true
   previous=""
   if [ -L "$current" ]; then previous=$(readlink "$current"); fi
   if [ -x "$versions/$version/bin/perry" ]; then

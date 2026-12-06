@@ -141,7 +141,7 @@ export class Runtime {
     sql.exec(`CREATE INDEX IF NOT EXISTS _file_deletions_by_time ON _file_deletions (createdAt)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS _uploads (ticket TEXT PRIMARY KEY, expiresAt REAL NOT NULL)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS _kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
-    mkdirSync(options.storageDir, { recursive: true });
+    mkdirSync(options.storageDir, { recursive: true, mode: 0o700 });
     this.collectDeletedFiles();
     for (const [module, exports] of Object.entries(modules)) {
       for (const [name, value] of Object.entries(exports)) {

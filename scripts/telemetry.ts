@@ -13,7 +13,7 @@ export async function trackInstallation(event: Milestone): Promise<void> {
   if (process.env.PERRY_TELEMETRY_ENABLED !== "1" || process.env.PERRY_TELEMETRY_DISABLED === "1" || process.env.NEXT_PUBLIC_POSTHOG_ENABLED === "false") return;
   try {
     const file = join(HOME, "analytics.json");
-    mkdirSync(HOME, { recursive: true });
+    mkdirSync(HOME, { recursive: true, mode: 0o700 });
     const ledger: Ledger = existsSync(file)
       ? JSON.parse(readFileSync(file, "utf8"))
       : { installationId: randomUUID(), events: {} };

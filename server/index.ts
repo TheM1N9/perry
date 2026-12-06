@@ -6,7 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import crons from "../convex/crons";
 import http from "../convex/http";
 import schema from "../convex/schema";
-import { HOME, PATHS, readRunnerConfig, writeRunnerConfig } from "../runner/home";
+import { keepHomePrivate, keepPrivate } from "../pet/private.js";
+import { envFile, HOME, PATHS, readRunnerConfig, writeRunnerConfig } from "../runner/home";
 import { backupBeforeModelChange, moveVectorsOut } from "./brainIndex";
 import { EMBED_MODEL } from "../convex/lib/embed";
 import { modules } from "./modules";
@@ -39,8 +40,16 @@ export function dashboardShutdownSignal(): AbortSignal | undefined {
 
 export function backend(): Runtime {
   if (!box.__perry) {
-    mkdirSync(HOME, { recursive: true });
+    mkdirSync(HOME, { recursive: true, mode: 0o700 });
+    if (!keepHomePrivate(HOME)) console.warn(`[perry] other users of this computer may be able to open ${HOME}: its permissions could not be changed`);
+    // A checkout keeps its settings outside Perry's home.
+    keepPrivate(envFile());
     const sql = new DatabaseSync(process.env.PERRY_DB ?? join(HOME, "perry.sqlite"));
+    // PERRY_DB may be outside it too. A new database is still empty here, and SQLite gives -wal and -shm its mode.
+    const { file: database } = sql.prepare("PRAGMA database_list").get() as { file: string };
+    if (database) for (const file of [database, `${database}-wal`, `${database}-shm`]) {
+      if (!keepPrivate(file)) console.warn(`[perry] other users of this computer may be able to read ${file}: its permissions could not be changed`);
+    }
     try {
       // A credential key taken while joining a sync group, finished if a crash came between its steps.
       finishCredentialKeySwap(sql, HOME);
