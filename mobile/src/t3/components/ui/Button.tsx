@@ -1,6 +1,6 @@
 // From T3 Code's apps/mobile/src/components/ui/Button.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 // Perry's edits: an outline tone, drawn as the Board's Action draws its secondary choice (src/board/button.tsx) in the
-// control colours, since T3's secondary fill barely shows on a light screen.
+// control colours, since T3's secondary fill barely shows on a light screen, and still outlined when disabled.
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { Pressable } from "react-native";
 import { AppActivityIndicator } from "./AppActivityIndicator";
@@ -44,7 +44,7 @@ export function Button(props: ButtonProps) {
         "flex-row items-center justify-center gap-2 rounded-full active:opacity-70",
         props.size === "compact" ? "min-h-10 px-5" : "min-h-[44px] px-6 android:min-h-[48px]",
         props.fullWidth ? "w-full" : "self-start",
-        disabled ? "bg-subtle-strong" : containerClassName,
+        disabled ? (props.tone === "outline" ? "border border-control-border bg-transparent" : "bg-subtle-strong") : containerClassName,
       )}
     >
       {props.loading ? (

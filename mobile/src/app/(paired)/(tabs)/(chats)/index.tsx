@@ -2,20 +2,23 @@
  * The Chats tab: T3 Code's home list (src/t3/features/home/HomeScreen.tsx) over Perry's chats, as T3's
  * HomeRouteScreen feeds its HomeScreen. Pages and search (pages.ts), the list as last seen painted at once and kept
  * for offline (cache.ts), settling with Undo (settle.tsx), states in words with what waits on the owner (status.tsx),
- * unsent messages (outbox.ts); what needs the owner in a banner on top, Perry's status in place of the title when
- * something is wrong; a new chat from the pencil in the header on iPhone and from T3's floating button on Android.
+ * unsent messages (outbox.ts); what needs the owner in a banner on top. Only the owner's own chats: a schedule's are
+ * on the Board. T3's header: Perry's name at the leading edge (Perry's status in its place when something is wrong),
+ * search behind a round magnifier and the Settings gear at the trailing edge; on iPhone they are native bar items
+ * over T3's glass header and search opens in the bar, as T3's does. A new chat from the round pencil beside T3's tab
+ * bar on iOS 26 (the tab layout's), from the header before it, and from T3's floating button on Android.
  */
-import IconEdit from "@tabler/icons-react-native/IconEdit";
 import { Stack, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, View, type TextInputInstance } from "react-native";
+import type { SearchBarCommands } from "react-native-screens";
 import { useConvex, useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { isRunnable } from "@/convex/lib/engines";
 import { whyNotSettle } from "@/lib/settled";
 import { readCachedChats, writeCachedChats, type CachedChat } from "~/chats/cache";
 import type { ChatListItem } from "~/chats/contract";
-import { chatLabel, when } from "~/chats/labels";
+import { chatLabel, chatLabelIcon, when } from "~/chats/labels";
 import { outboxFor, useOutbox } from "~/chats/outbox";
 import { useChatPages } from "~/chats/pages";
 import { settledCountName, useLiveMaybe, useSettleChat } from "~/chats/settle";
@@ -24,6 +27,8 @@ import { APPROVAL_ASKS } from "~/needs-you/approvals";
 import type { Connection } from "~/perry/connection";
 import { usePerry } from "~/perry/provider";
 import { useWarmUp } from "~/perry/warm-up";
+import { HeaderRoundButton, SettingsButton } from "~/settings/button";
+import { CompactBrandTitle } from "~/t3/components/CompactBrandTitle";
 import { AppActivityIndicator } from "~/t3/components/ui/AppActivityIndicator";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText } from "~/t3/components/ui/AppText";
@@ -35,8 +40,10 @@ import { deriveHomeEmptyState } from "~/t3/features/home/home-empty-state";
 import { HomeScreen, type HomeListRow } from "~/t3/features/home/HomeScreen";
 import { withThreadDismissal } from "~/t3/features/home/thread-dismissal";
 import { ThreadUndoNotice } from "~/t3/features/home/ThreadUndoNotice";
+import { WorkspaceConnectionTitle } from "~/t3/features/home/WorkspaceConnectionTitle";
 import { ThreadListV2SectionLink, type ThreadRowSwipeAction } from "~/t3/features/threads/thread-list-v2-items";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
+import { NATIVE_LIQUID_GLASS_SUPPORTED } from "~/t3/native/native-glass";
 import { Button, ConnectionBanner, Notice } from "~/ui";
 import { ProgressLine } from "~/ui/progress-line";
 import { useSteady } from "~/ui/steady";
@@ -51,6 +58,12 @@ const HEADER_STATUS_DELAY_MS = 800;
 const UPDATING_AFTER_MS = 1500;
 /** What the empty list calls the button that starts a chat. */
 const NEW_CHAT_BUTTON = Platform.OS === "android" ? "New chat" : "the pencil";
+/** iPhone's bar items and search are native; Android and the web draw round buttons and search in the list. */
+const NATIVE_BAR = Platform.OS === "ios";
+/** On iOS 26 New chat is beside the tab bar; before it, in the header, and on the web too. */
+const NEW_CHAT_IN_HEADER = Platform.OS === "web" || (Platform.OS === "ios" && !NATIVE_LIQUID_GLASS_SUPPORTED);
+/** Kept lists from before the list left out a schedule's chats still hold them: they stay out of it. */
+const JOB_LABELS = new Set(["Perry job", "Scheduled job"]);
 
 /** The paired Perry this launch has reached: until then a connection is "Connecting…", after it "Reconnecting…". */
 let reached: string | null = null;
@@ -96,18 +109,6 @@ function NoEngineNotice({ serverKey }: { serverKey: string }) {
   return <T3Notice icon="exclamationmark.triangle" message="Perry can't answer yet: no engine is installed and signed in on your computer. Open Perry on that computer and choose Settings → Engines to install and sign in to one." />;
 }
 
-/** T3's new-task button in the header (iPhone and the web; Android has the floating one). */
-function NewChatButton({ disabled, onPress }: { disabled: boolean; onPress: () => void }) {
-  // The web has no SF Symbols: Tabler's pencil, as Android's symbol table draws square.and.pencil.
-  const color = useUniwindTheme()["--color-primary"];
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel="New chat" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} hitSlop={8}
-      className="min-h-[44px] min-w-[44px] items-center justify-center" style={({ pressed }) => ({ opacity: disabled ? 0.4 : pressed ? 0.6 : 1 })}>
-      <SymbolView name="square.and.pencil" size={20} tintColorClassName="accent-primary" fallback={<IconEdit size={22} color={color} strokeWidth={2} />} />
-    </Pressable>
-  );
-}
-
 /** The Chats home's one notice without Perry, in T3's notice: what shows, why, and Try again. */
 function UnreachableNotice({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
@@ -146,15 +147,23 @@ export default function Chats() {
   const router = useRouter();
   const theme = useUniwindTheme();
   const searchRef = useRef<TextInputInstance>(null);
+  const nativeSearchRef = useRef<SearchBarCommands>(null);
   const [typed, setTyped] = useState("");
+  // Android and the web: the field shows while the magnifier has it open, or while it holds words.
+  const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState("");
   useEffect(() => {
     const timer = setTimeout(() => setSearch(typed.trim()), SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
   }, [typed]);
-  // Settled chats fold into their own screen; a search looks through them too (settle.tsx).
-  const { chats, loadingFirst, loadingMore, error, loadMore, settledKnown } = useChatPages(key, search, search ? undefined : false);
-  const settledCount = useLiveMaybe<number>(settledCountName, settledKnown ? { key } : null);
+  // Settled chats fold into their own screen; a search looks through them too (settle.tsx). Only the owner's own
+  // chats, here, in search and on Settled: a schedule's are on the Board.
+  const { chats, loadingFirst, loadingMore, error, loadMore, settledKnown } = useChatPages(key, search, search ? undefined : false, true);
+  const ownSettled = useLiveMaybe<number>(settledCountName, settledKnown ? { key, personal: true } : null);
+  // A Perry from before `personal` counts every settled chat, as it did.
+  const ownRefused = Boolean(ownSettled.error?.message.includes("personal"));
+  const allSettled = useLiveMaybe<number>(settledCountName, settledKnown && ownRefused ? { key } : null);
+  const settledCount = ownRefused ? allSettled : ownSettled;
   const { settle, unsettle, undo, dismiss } = useSettleChat(key);
   // Messages that did not get to Perry, the app closed mid-send among them (E50): their chats say so.
   const outbox = outboxFor(session!.server, useConvex());
@@ -197,7 +206,7 @@ export default function Chats() {
   const [cached, setCached] = useState<CachedChat[] | null>(null);
   useEffect(() => {
     let current = true;
-    void readCachedChats(serverId).then((saved) => { if (current) setCached((shown) => shown ?? saved); });
+    void readCachedChats(serverId).then((saved) => { if (current) setCached((shown) => shown ?? saved?.filter((chat) => !chat.label || !JOB_LABELS.has(chat.label)) ?? null); });
     return () => { current = false; };
   }, [serverId]);
   // A first page that failed keeps what was kept: its empty list isn't Perry's.
@@ -285,6 +294,7 @@ export default function Chats() {
       status: state ? { kind: state.kind, word: stateLabel(state), ...(state.kind === "working" ? { since: state.since } : {}) } : null,
       timeLabel: time,
       label: line,
+      labelIcon: line === label ? chatLabelIcon(label) : undefined,
       preview,
       pinned: full?.pinned,
       snippet: full?.snippet,
@@ -300,6 +310,20 @@ export default function Chats() {
     };
   });
 
+  // T3's title: Perry's name, or Perry's status in its place while something is wrong.
+  // A connection on its way shows T3's spinner; a pause its symbol; out of reach (a restart too), T3's crossed-out
+  // Wi-Fi, since without a connection nothing spins.
+  const status = wrongShown && lastWrong ? { label: lastWrong, showsProgress: lastWrong === "Connecting…" || lastWrong === "Reconnecting…", icon: lastWrong === "Perry is paused" ? "pause" as const : undefined } : null;
+  const brand = <WorkspaceConnectionTitle brand={<CompactBrandTitle allowFontScaling={Platform.OS === "ios"} accessibilityLabel="Perry, Chats" />} status={status} />;
+  // The magnifier opens the field (it takes the keyboard as it shows), and closes it and its search again.
+  const toggleSearch = () => {
+    if (searchOpen || typed) {
+      setSearchOpen(false);
+      setTyped("");
+      setSearch("");
+    } else if (!readOnly) setSearchOpen(true);
+  };
+
   const away = unreachable(seen, rows.length > 0);
   const emptyState = deriveHomeEmptyState({ offline, phoneOffline: connection.status === "offline" && connection.cause === "phone", loading: loadingShown, search, settledCount: settledCount.value ?? 0, newChatButton: NEW_CHAT_BUTTON });
   const header = (
@@ -311,10 +335,10 @@ export default function Chats() {
         {connection.status === "outdated" || connection.status === "unauthorized" ? <ConnectionBanner /> : null}
         {offline ? null : <NoEngineNotice serverKey={key} />}
         {waitingCount > 0 && !search ? <NeedsYouBanner count={waitingCount} onPress={() => router.navigate("/board")} /> : null}
-        {/* A search typed before Perry went out of reach keeps its field, so it can still be cleared. */}
-        {readOnly && !typed ? null : (
+        {/* Android and the web: the magnifier's field. A search typed before Perry went out of reach keeps it, so it can still be cleared. */}
+        {NATIVE_BAR || !(searchOpen || typed) || (readOnly && !typed) ? null : (
           <View className="flex-row">
-            <SearchField inputRef={searchRef} autoFocus={false} accessibilityLabel="Search chats" clearAccessibilityLabel="Clear search" placeholder="Search" value={typed} onChangeText={setTyped} />
+            <SearchField inputRef={searchRef} autoFocus accessibilityLabel="Search chats" clearAccessibilityLabel="Clear search" placeholder="Search" value={typed} onChangeText={setTyped} />
           </View>
         )}
         {away && rows.length > 0 ? <UnreachableNotice message={away.message} onRetry={away.retry ? retry : undefined} /> : null}
@@ -362,10 +386,40 @@ export default function Chats() {
   return (
     <AndroidHomeFabLayout label="New chat" disabled={newChatDisabled} onStartNewTask={() => router.push("/chat/new")}>
       <Stack.Screen options={{
-        title: wrongShown && lastWrong ? lastWrong : "Chats",
-        headerStyle: { backgroundColor: theme["--color-screen"] },
-        headerRight: Platform.OS === "android" ? undefined : () => <NewChatButton disabled={newChatDisabled} onPress={() => router.push("/chat/new")} />,
+        title: "Chats",
+        headerTitle: "",
+        // Without Liquid Glass the bar is solid, in the list's own colour so no seam shows.
+        ...(NATIVE_LIQUID_GLASS_SUPPORTED ? {} : { headerStyle: { backgroundColor: theme["--color-screen"] } }),
+        // Android and the web: Perry's name at the leading edge, and round buttons at the trailing one.
+        ...(NATIVE_BAR ? {} : {
+          // A browser's header puts its leading item at the very edge.
+          headerLeft: () => Platform.OS === "web" ? <View className="pl-4">{brand}</View> : brand,
+          headerRight: () => (
+            <View className="flex-row items-center gap-2">
+              {/* Without Perry there is nothing to search, unless a search typed before still shows. */}
+              <HeaderRoundButton icon="magnifyingglass" accessibilityLabel={searchOpen || typed ? "Close search" : "Search chats"} disabled={readOnly && !typed} onPress={toggleSearch} />
+              <SettingsButton />
+              {NEW_CHAT_IN_HEADER ? <HeaderRoundButton icon="square.and.pencil" accessibilityLabel="New chat" disabled={newChatDisabled} onPress={() => router.push("/chat/new")} /> : null}
+            </View>
+          ),
+        }),
       }} />
+      {NATIVE_BAR ? (
+        <>
+          {/* T3's leading title: Perry's name, with no glass behind it, as the bar's title has none. */}
+          <Stack.Toolbar placement="left">
+            <Stack.Toolbar.View hidesSharedBackground>{brand}</Stack.Toolbar.View>
+          </Stack.Toolbar>
+          <Stack.Toolbar placement="right">
+            {NEW_CHAT_IN_HEADER ? <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel="New chat" disabled={newChatDisabled} onPress={() => router.push("/chat/new")} /> : null}
+            <Stack.Toolbar.Button icon="gearshape" accessibilityLabel="Settings" onPress={() => router.push("/settings")} />
+          </Stack.Toolbar>
+          {/* T3's search on iPhone: a round magnifier that opens the field in the bar, kept out of the bottom toolbar;
+              before iOS 26, a field under the title, as T3's is. */}
+          <Stack.SearchBar ref={nativeSearchRef} placement={NATIVE_LIQUID_GLASS_SUPPORTED ? "integratedButton" : "stacked"} allowToolbarIntegration={false} placeholder="Search" autoCapitalize="none" hideWhenScrolling={false} obscureBackground={false} hideNavigationBar={false}
+            onChangeText={(event) => setTyped(event.nativeEvent.text)} onCancelButtonPress={() => setTyped("")} onSearchButtonPress={() => nativeSearchRef.current?.blur()} />
+        </>
+      ) : null}
       <HomeScreen rows={rows} header={header} footer={footer} empty={empty} onEndReached={() => { if (!showCached) loadMore(); }}>
         <ThreadUndoNotice notice={undo} onUndo={() => {
           if (!undo) return;

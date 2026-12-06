@@ -16,7 +16,6 @@ import { readKeptMeetingPage } from "~/library/cache";
 import { usePerry } from "~/perry/provider";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { EmptyState } from "~/t3/components/ui/EmptyState";
-import { useColors } from "~/theme";
 import { ConnectionBanner } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
@@ -25,7 +24,6 @@ export default function Transcript() {
   const { id = "" } = useLocalSearchParams<{ id: string }>();
   const { session, connection } = usePerry();
   const { key, serverId } = session!.server;
-  const colors = useColors();
   const offline = connection.status !== "online";
   const segments = useOptionalQuery(api.meetings.transcript, { key, id });
   const [kept, setKept] = useState<MeetingSegment[] | undefined>(undefined);
@@ -38,7 +36,7 @@ export default function Transcript() {
   // The kept transcript, shown because Perry can't answer: said so, as the notes page says it.
   const asSeen = segments.value === undefined && kept !== undefined && (offline || segments.unavailable);
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <View className="flex-1 bg-screen">
       <Stack.Screen options={{ title: "Transcript" }} />
       <FlatList
         testID="meeting-transcript-page"
@@ -56,8 +54,8 @@ export default function Transcript() {
         renderItem={({ item: segment }) => (
           <View className="gap-1">
             <View className="flex-row items-baseline gap-2">
-              <Text className="font-t3-medium text-sm text-foreground">{segment.source === "you" ? "You" : "Others"}</Text>
-              <Text className="text-xs tabular-nums text-foreground-muted">{clockOf(segment.startMs)}</Text>
+              <Text className="font-t3-semibold text-sm text-foreground">{segment.source === "you" ? "You" : "Others"}</Text>
+              <Text className="text-xs tabular-nums text-foreground-tertiary">{clockOf(segment.startMs)}</Text>
             </View>
             <Text selectable className="text-base leading-6 text-foreground">{segment.text}</Text>
           </View>

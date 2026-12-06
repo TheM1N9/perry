@@ -16,6 +16,7 @@ import { FADE_IN, haptic } from "~/board/motion";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { cn } from "~/t3/lib/cn";
+import { MOBILE_SHAPE } from "~/t3/lib/designTokens";
 import { isPending } from "./actions";
 import { RowButton, TodoSwipe } from "./swipe";
 
@@ -23,11 +24,11 @@ import { RowButton, TodoSwipe } from "./swipe";
 export function Section({ id, title, count, children }: { id: string; title: string; count: number; children: ReactNode }) {
   return (
     <View testID={`todos-${id}`} className="gap-2">
-      <View accessible accessibilityRole="header" accessibilityLabel={`${title}, ${count}`} className="flex-row items-center gap-2 px-2">
+      <View accessible accessibilityRole="header" accessibilityLabel={`${title}, ${count}`} className="flex-row items-center gap-2 px-2 android:px-4">
         <Text textRole="footnote" className="font-t3-medium text-foreground-muted">{title}</Text>
-        <Text textRole="footnote" className="tabular-nums text-foreground-muted">{count}</Text>
+        <Text textRole="footnote" className="tabular-nums text-foreground-tertiary">{count}</Text>
       </View>
-      <View className="overflow-hidden rounded-[20px] bg-grouped-card">{children}</View>
+      <View className="overflow-hidden border-continuous bg-grouped-card" style={{ borderRadius: MOBILE_SHAPE.group.ios }}>{children}</View>
     </View>
   );
 }
@@ -91,7 +92,9 @@ export const TodoRow = memo(function TodoRow({ todo, now, first, readOnly, offli
   };
 
   return (
-    <Animated.View entering={FADE_IN} className={cn(!first && "border-t border-separator")}>
+    <Animated.View entering={FADE_IN}>
+      {/* T3's hairline, inset past the tick, over the row's own colour so a swipe doesn't show through it. */}
+      {first ? null : <View className="bg-grouped-card"><View className="ml-[49px] h-px bg-border-subtle" /></View>}
       <TodoSwipe enabled={!locked}
         left={done ? undefined : { label: "Tomorrow", icon: "calendar.badge.clock", tone: "primary", onCommit: () => actions.tomorrow(todo) }}
         right={{ label: "Delete", icon: "trash", tone: "danger", onCommit: () => actions.remove(todo) }}>

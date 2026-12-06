@@ -1,59 +1,52 @@
-/** The few building blocks the screens share. Text scales with Dynamic Type; touch targets are at least 44. */
-import { useRouter, type ErrorBoundaryProps } from "expo-router";
+/**
+ * The few building blocks the screens share, each T3 Code's own piece (src/t3) under the name the screens already use:
+ * text in T3's roles, T3's Button and Notice, its empty state and spinner, and the connection's banner and a route's
+ * error screen built from them. Text scales with Dynamic Type; touch targets are at least 44.
+ */
+import { useIsFocused, useRouter, type ErrorBoundaryProps } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, View, type TextInputProps, type TextProps } from "react-native";
+import { ScrollView, View, type TextProps } from "react-native";
 import { usePerry } from "~/perry/provider";
+import { AppActivityIndicator } from "~/t3/components/ui/AppActivityIndicator";
+import { AppText } from "~/t3/components/ui/AppText";
+import { Button as T3Button } from "~/t3/components/ui/Button";
 import { EmptyState } from "~/t3/components/ui/EmptyState";
-import { font, radius, size, space, TARGET, useColors } from "~/theme";
+import { Notice as T3Notice } from "~/t3/components/ui/Notice";
+import { cn } from "~/t3/lib/cn";
 
 type Variant = "title" | "heading" | "body" | "muted" | "mono" | "error";
 
-export function Text({ variant = "body", style, ...props }: TextProps & { variant?: Variant }) {
-  const colors = useColors();
-  const styles = {
-    title: { ...font("semibold"), fontSize: size.xl, color: colors.foreground },
-    heading: { ...font("semibold"), fontSize: size.base, color: colors.foreground },
-    body: { ...font("regular"), fontSize: size.base, color: colors.foreground },
-    muted: { ...font("regular"), fontSize: size.sm, color: colors.mutedForeground },
-    mono: { ...font("mono"), fontSize: size.sm, color: colors.foreground },
-    error: { ...font("medium"), fontSize: size.sm, color: colors.destructive },
-  } as const;
-  return <NativeText accessibilityRole={variant === "title" || variant === "heading" ? "header" : undefined} {...props} style={[styles[variant], style]} />;
+const TEXT: Record<Variant, string> = {
+  title: "font-t3-bold text-xl text-foreground",
+  heading: "font-t3-semibold text-base text-foreground",
+  body: "text-base text-foreground",
+  muted: "text-sm text-foreground-muted",
+  mono: "font-mono text-sm text-foreground",
+  error: "font-t3-medium text-sm text-danger-foreground",
+};
+
+/** T3's AppText in one of the few roles the screens use. */
+export function Text({ variant = "body", className, ...props }: TextProps & { variant?: Variant; className?: string }) {
+  return <AppText accessibilityRole={variant === "title" || variant === "heading" ? "header" : undefined} {...props} className={cn(TEXT[variant], className)} />;
 }
 
+/** T3's Button: primary filled, secondary outlined, destructive in the danger colours. */
 export function Button({ label, onPress, variant = "primary", busy = false, disabled = false }: {
   label: string; onPress: () => void; variant?: "primary" | "secondary" | "destructive"; busy?: boolean; disabled?: boolean;
 }) {
-  const colors = useColors();
-  const background = variant === "primary" ? colors.primary : colors.secondary;
-  const color = variant === "primary" ? colors.primaryForeground : variant === "destructive" ? colors.destructive : colors.foreground;
-  const off = busy || disabled;
-  return (
-    <Pressable accessibilityRole="button" accessibilityState={{ disabled: off, busy }} disabled={off} onPress={onPress}
-      style={({ pressed }) => [styles.button, { backgroundColor: background, opacity: off ? 0.5 : pressed ? 0.8 : 1 }]}>
-      {busy ? <ActivityIndicator color={color} /> : null}
-      <NativeText style={[font("medium"), { fontSize: size.md, color }]}>{label}</NativeText>
-    </Pressable>
-  );
+  return <T3Button label={label} onPress={onPress} loading={busy} disabled={disabled} tone={variant === "primary" ? "primary" : variant === "destructive" ? "danger" : "outline"} />;
 }
 
-export function Field({ label, ...props }: TextInputProps & { label: string }) {
-  const colors = useColors();
-  return (
-    <View style={{ gap: space[2] }}>
-      <Text variant="muted">{label}</Text>
-      <TextInput accessibilityLabel={label} placeholderTextColor={colors.mutedForeground} autoCapitalize="none" autoCorrect={false} {...props}
-        style={[styles.input, font("regular"), { color: colors.foreground, borderColor: colors.input, backgroundColor: colors.card }]} />
-    </View>
-  );
-}
-
+/**
+ * T3's Notice, with what can be done about it under it. Read out by VoiceOver only on the screen in front: the tabs
+ * kept behind it each hold the same connection banner.
+ */
 export function Notice({ tone = "warning", message, children }: { tone?: "warning" | "quiet"; message: string; children?: ReactNode }) {
-  const colors = useColors();
+  const focused = useIsFocused();
   return (
-    <View accessibilityRole="alert" style={[styles.notice, { backgroundColor: tone === "warning" ? colors.warningSoft : colors.muted }]}>
-      <Text style={{ color: tone === "warning" ? colors.warning : colors.foreground }}>{message}</Text>
-      {children}
+    <View accessibilityRole="alert" className="gap-2.5">
+      <T3Notice message={message} announce={focused} icon={tone === "warning" ? "exclamationmark.triangle" : "info.circle"} />
+      {children ? <View className="flex-row flex-wrap gap-2 px-1">{children}</View> : null}
     </View>
   );
 }
@@ -99,38 +92,26 @@ export function ConnectionBanner() {
 
 /** A scrolling screen under a native header, with the connection banner on top. */
 export function Screen({ children, banner = true }: { children: ReactNode; banner?: boolean }) {
-  const colors = useColors();
   return (
     <ScrollView contentInsetAdjustmentBehavior="automatic" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
-      style={{ backgroundColor: colors.background }} contentContainerStyle={styles.screen}>
+      className="flex-1 bg-screen" contentContainerClassName="w-full max-w-[640px] grow gap-4 self-center px-4 pb-10 pt-3">
       {banner ? <ConnectionBanner /> : null}
       {children}
     </ScrollView>
   );
 }
 
-/** Nothing to show yet: T3 Code's empty state (src/t3), what to do about it below. */
+/** Nothing to show yet: T3 Code's empty state, what to do about it below. */
 export function Empty({ title, message, children }: { title: string; message: string; children?: ReactNode }) {
-  return <View style={styles.empty}><EmptyState variant="plain" title={title} detail={message} action={children ? <View style={styles.actions}>{children}</View> : undefined} /></View>;
+  return <View className="grow items-center justify-center py-12"><EmptyState variant="plain" title={title} detail={message} action={children ? <View className="items-center gap-2">{children}</View> : undefined} /></View>;
 }
 
+/** Waiting on something with nothing to show yet: T3's spinner, and what it waits for, muted. */
 export function Loading({ label }: { label: string }) {
-  const colors = useColors();
   return (
-    <View accessible accessibilityRole="progressbar" accessibilityLabel={label} style={styles.empty}>
-      <ActivityIndicator color={colors.primary} />
-      <Text variant="muted">{label}</Text>
-    </View>
-  );
-}
-
-/** A titled line in a list. */
-export function Row({ title, detail }: { title: string; detail?: string }) {
-  const colors = useColors();
-  return (
-    <View accessible style={[styles.row, { borderBottomColor: colors.border }]}>
-      <Text numberOfLines={2}>{title}</Text>
-      {detail ? <Text variant="muted" selectable>{detail}</Text> : null}
+    <View accessible accessibilityRole="progressbar" accessibilityLabel={label} className="grow items-center justify-center gap-3 py-12">
+      <AppActivityIndicator colorClassName="accent-icon-muted" />
+      <AppText className="text-sm text-foreground-muted">{label}</AppText>
     </View>
   );
 }
@@ -142,20 +123,9 @@ export function ScreenError({ error, retry }: ErrorBoundaryProps) {
   return (
     <Screen>
       <Empty title="Something went wrong" message={error.message}>
-        <Button label="Try again" busy={retrying} onPress={() => { setRetrying(true); void retry().finally(() => setRetrying(false)); }} />
-        {router.canGoBack() ? <Button variant="secondary" label="Back" onPress={() => router.back()} /> : null}
+        <T3Button label="Try again" tone="primary" loading={retrying} onPress={() => { setRetrying(true); void retry().finally(() => setRetrying(false)); }} />
+        {router.canGoBack() ? <T3Button label="Back" tone="outline" onPress={() => router.back()} /> : null}
       </Empty>
     </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  button: { minHeight: TARGET, minWidth: TARGET, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[2], paddingHorizontal: space[4], paddingVertical: space[2], borderRadius: radius.lg },
-  input: { minHeight: TARGET, borderWidth: 1, borderRadius: radius.lg, paddingHorizontal: space[3], paddingVertical: space[2], fontSize: size.base },
-  notice: { padding: space[3], gap: space[2], borderRadius: radius.lg },
-  // Wide screens (an iPad running the phone app, the web check) keep a phone's measure.
-  screen: { flexGrow: 1, width: "100%", maxWidth: 640, alignSelf: "center", padding: space[4], gap: space[4] },
-  empty: { flexGrow: 1, alignItems: "center", justifyContent: "center", gap: space[2], paddingVertical: space[8] },
-  actions: { gap: space[2] },
-  row: { minHeight: TARGET, justifyContent: "center", gap: space[1], paddingVertical: space[3], borderBottomWidth: StyleSheet.hairlineWidth },
-});

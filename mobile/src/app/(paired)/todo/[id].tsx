@@ -3,12 +3,13 @@
  * how it repeats (the desktop's choices, lib/when.ts REPEATS), and Delete, asked first in a native action sheet.
  * A new time or repeat is set at once; a new title when the title is left or the sheet closes, however it closes.
  *
- * The sheet holds one scroll view with Done at its top, as iOS's form sheet wants (at most a header and a scroll view
- * under it, which it lays out itself); the root isn't flattened away, so the scroll view stays its only child.
+ * The sheet holds one scroll view with T3's sheet header at its top (its title and a round Done), as iOS's form sheet
+ * wants (at most a header and a scroll view under it, which it lays out itself); the root isn't flattened away, so the
+ * scroll view stays its only child. Below it, T3's grouped sections: the title's field, When, Repeat and Delete.
  */
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { Platform, ScrollView, View } from "react-native";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Board, TodoView } from "@/convex/todos";
@@ -23,6 +24,8 @@ import { ListRowLayout } from "~/t3/components/ui/ListRowLayout";
 import { ListSection } from "~/t3/components/ui/ListSection";
 import { RadioIndicator } from "~/t3/components/ui/RadioIndicator";
 import { RowPressable } from "~/t3/components/ui/RowPressable";
+import { SheetHeader } from "~/t3/components/ui/SheetHeader";
+import { MOBILE_SHAPE } from "~/t3/lib/designTokens";
 import { isPending, useTodoActions } from "~/todos/actions";
 import { readCachedTodos } from "~/todos/cache";
 import { findTodo } from "~/todos/list";
@@ -47,14 +50,10 @@ export default function TodoSheet() {
   const todo = findTodo(shown, id);
   return (
     <View testID="todo-sheet" collapsable={false} className="flex-1 bg-sheet-solid">
-      <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={{ flexGrow: 1 }} contentContainerClassName="gap-5 px-4 pb-10 pt-2">
-        <View className="-mb-3 flex-row items-center justify-end">
-          <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={() => router.back()} hitSlop={8} className="min-h-[44px] justify-center px-2 active:opacity-60">
-            <Text className="font-t3-semibold text-base text-primary-text">Done</Text>
-          </Pressable>
-        </View>
+      <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={{ flexGrow: 1 }} contentContainerClassName="gap-6 px-4 pb-10 pt-2">
+        <View className="-mx-4 -mb-3"><SheetHeader title="To-do" confirm={{ label: "Done", onPress: () => router.back() }} /></View>
         {shown === undefined || (!todo && board.value === undefined) ? null
-          : !todo ? <View className="flex-1 items-center justify-center px-6"><Text className="text-center text-base text-foreground-muted">That to-do is gone.</Text></View>
+          : !todo ? <View className="flex-1 items-center justify-center px-6"><Text textRole="body" className="text-center text-foreground-muted">That to-do is gone.</Text></View>
             : <Editor key={todo.id} todo={todo} zone={shown.timezone} readOnly={connection.status !== "online" || board.value === undefined || isPending(todo)} />}
       </ScrollView>
     </View>
@@ -104,27 +103,31 @@ function Editor({ todo, zone, readOnly }: { todo: TodoView; zone: string; readOn
 
   return (
     <>
-      <AppTextInput testID="todo-title" className="border-control-border" accessibilityLabel="Title" value={words} editable={!readOnly} maxLength={200} multiline={false}
-        autoCapitalize="sentences" autoCorrect returnKeyType="done" submitBehavior="blurAndSubmit"
-        onChangeText={(value) => { setWords(value); setProblem(""); }} onSubmitEditing={save} onBlur={save} />
-      {todo.by === "assistant" ? (
-        <View className="-mt-3 flex-row items-center gap-1.5 px-1">
-          <SymbolView name="sparkles" size={12} tintColorClassName="accent-primary-text" type="monochrome" />
-          <Text className="text-xs text-foreground-muted">Perry added this</Text>
-        </View>
-      ) : null}
-
       <View className="gap-2">
-        <Text textRole="footnote" className="px-2 font-t3-medium text-foreground-muted">When</Text>
-        <WhenField dueAt={todo.dueAt} disabled={readOnly || done} onChange={(dueAt) => { setProblem(""); void actions.moveTo(todo, dueAt).catch(failed("Couldn't change the time")); }} />
+        {/* The title in its own grouped row, as T3's pairing form draws a field: no box of its own. */}
+        <View className="overflow-hidden border-continuous bg-grouped-card" style={{ borderRadius: MOBILE_SHAPE.group.ios }}>
+          <AppTextInput testID="todo-title" className={`min-h-[56px] rounded-none border-0 bg-transparent px-4 py-4 text-lg font-t3-medium ${readOnly ? "opacity-60" : ""}`} accessibilityLabel="Title" value={words} editable={!readOnly} maxLength={200} multiline={false}
+            autoCapitalize="sentences" autoCorrect returnKeyType="done" submitBehavior="blurAndSubmit"
+            onChangeText={(value) => { setWords(value); setProblem(""); }} onSubmitEditing={save} onBlur={save} />
+        </View>
+        {todo.by === "assistant" ? (
+          <View className="flex-row items-center gap-1.5 px-4">
+            <SymbolView name="sparkles" size={12} tintColorClassName="accent-primary-text" type="monochrome" />
+            <Text textRole="footnote" className="text-foreground-muted">Perry added this</Text>
+          </View>
+        ) : null}
       </View>
+
+      <ListSection title="When">
+        <WhenField dueAt={todo.dueAt} disabled={readOnly || done} onChange={(dueAt) => { setProblem(""); void actions.moveTo(todo, dueAt).catch(failed("Couldn't change the time")); }} />
+      </ListSection>
 
       <ListSection title="Repeat">
         <Choice label="Doesn’t repeat" selected={!todo.repeat} disabled={readOnly || done} onPress={() => choose(null)} />
         {REPEATS.map((repeat) => <Choice key={repeat} label={REPEAT_NAMES[repeat]} selected={current === repeat} disabled={readOnly || done} onPress={() => choose(repeat)} />)}
         {other ? <Choice label={other} selected disabled onPress={() => {}} /> : null}
       </ListSection>
-      {problem ? <Text accessibilityRole="alert" className="px-2 text-sm text-danger-foreground">{problem}</Text> : null}
+      {problem ? <Text accessibilityRole="alert" className="-mt-3 px-4 text-sm text-danger-foreground">{problem}</Text> : null}
 
       <ListSection>
         <ListActionRow icon="trash" label="Delete" tone="danger" disabled={readOnly} onPress={remove} />

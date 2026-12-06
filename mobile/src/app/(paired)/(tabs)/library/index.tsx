@@ -10,7 +10,7 @@
  * Meetings.
  */
 import { router, useIsFocused, useLocalSearchParams } from "expo-router";
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SectionList, View, type TextInputInstance } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { functionName } from "@/client/backend";
@@ -33,8 +33,9 @@ import { Chip } from "~/t3/components/ui/Chip";
 import { EmptyState } from "~/t3/components/ui/EmptyState";
 import { SearchField } from "~/t3/components/ui/SearchField";
 import { SegmentedControl } from "~/t3/components/ui/SegmentedControl";
-import { useColors } from "~/theme";
+import { MOBILE_SHAPE } from "~/t3/lib/designTokens";
 import { ConnectionBanner } from "~/ui";
+import { UnderBar } from "~/ui/header";
 import { ProgressLine } from "~/ui/progress-line";
 import { useSteady } from "~/ui/steady";
 
@@ -56,7 +57,6 @@ export default function Library() {
   const { session, connection } = usePerry();
   const { key, url, serverId } = session!.server;
   const server = useMemo<Server>(() => ({ url, key }), [url, key]);
-  const colors = useColors();
   const focused = useIsFocused();
   const params = useLocalSearchParams<{ view?: string }>();
   const [view, setView] = useState<Pane>(params.view === "meetings" ? "meetings" : "files");
@@ -85,26 +85,29 @@ export default function Library() {
   const checking = useSteady(updating && shown === null);
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
-      {lining ? <ProgressLine label={view === "files" ? "Updating your files" : "Updating your meetings"} /> : <View style={{ height: 2 }} />}
-      {/* The list's own sides (16), not px-4, which is 14 at Perry's rem: the switch lines up with the search and grid. */}
-      <View className="w-full gap-3 self-center pt-3" style={{ maxWidth: MAX_WIDTH, paddingHorizontal: 16 }}>
-        <ConnectionBanner />
-        <SegmentedControl options={PANES} selected={view} onSelect={(next) => { setView(next); router.setParams({ view: next }); }} role="tab" />
-        {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">Can't reach Perry. {view === "files" ? "These are your files" : "These are your meetings"} as last seen, and nothing can be changed until Perry is back.</Text> : null}
-      </View>
-      <Animated.View key={view} entering={FadeIn.duration(160)} style={{ flex: 1 }}>
-        {view === "files"
-          ? <Files items={shownFiles} total={files.value?.total} server={server} now={now} checking={checking} unavailable={unavailable && !shownFiles} />
-          : <Meetings meetings={shownMeetings} now={now} checking={checking} unavailable={unavailable && !shownMeetings} />}
-      </Animated.View>
+    <View className="flex-1 bg-screen">
+      {/* The switch heads the list, so it scrolls under T3's clear bar with the rest. The list's own sides (16), not
+          px-4, which is 14 at Perry's rem: the switch lines up with the search and grid. */}
+      {(() => {
+        const top = (
+          <View className="w-full gap-3 self-center pt-2" style={{ maxWidth: MAX_WIDTH }}>
+            <ConnectionBanner />
+            <SegmentedControl options={PANES} selected={view} onSelect={(next) => { setView(next); router.setParams({ view: next }); }} role="tab" />
+            {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">Can't reach Perry. {view === "files" ? "These are your files" : "These are your meetings"} as last seen, and nothing can be changed until Perry is back.</Text> : null}
+          </View>
+        );
+        return view === "files"
+          ? <Files key="files" top={top} items={shownFiles} total={files.value?.total} server={server} now={now} checking={checking} unavailable={unavailable && !shownFiles} />
+          : <Meetings key="meetings" top={top} meetings={shownMeetings} now={now} checking={checking} unavailable={unavailable && !shownMeetings} />;
+      })()}
+      {lining ? <UnderBar><ProgressLine label={view === "files" ? "Updating your files" : "Updating your meetings"} /></UnderBar> : null}
       <LibraryNotice />
     </View>
   );
 }
 
-function Files({ items, total, server, now, checking, unavailable }: {
-  items: LibraryItem[] | null; total: number | undefined; server: Server; now: number; checking: boolean; unavailable: boolean;
+function Files({ top, items, total, server, now, checking, unavailable }: {
+  top: ReactNode; items: LibraryItem[] | null; total: number | undefined; server: Server; now: number; checking: boolean; unavailable: boolean;
 }) {
   const [who, setWho] = useState<Who>("all");
   const [typed, setTyped] = useState("");
@@ -127,9 +130,10 @@ function Files({ items, total, server, now, checking, unavailable }: {
   const clear = () => { setWho("all"); setTyped(""); };
 
   return (
-    <View style={{ flex: 1 }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+    <Animated.View entering={FadeIn.duration(160)} style={{ flex: 1 }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
       <SectionList
         testID="library-files"
+        contentInsetAdjustmentBehavior="automatic"
         sections={width ? sections : []}
         keyExtractor={(row) => row[0]!.id}
         stickySectionHeadersEnabled={false}
@@ -138,7 +142,8 @@ function Files({ items, total, server, now, checking, unavailable }: {
         initialNumToRender={6}
         contentContainerStyle={{ width: "100%", maxWidth: MAX_WIDTH, alignSelf: "center", paddingHorizontal: 16, paddingBottom: 112 }}
         ListHeaderComponent={
-          <View className="gap-3 pt-3">
+          <View className="gap-3">
+            {top}
             <View className="flex-row">
               <SearchField inputRef={input} autoFocus={false} accessibilityLabel="Search your files" clearAccessibilityLabel="Clear search" placeholder="Search by name" value={typed} onChangeText={setTyped} />
             </View>
@@ -161,11 +166,11 @@ function Files({ items, total, server, now, checking, unavailable }: {
                   : undefined
         }
       />
-    </View>
+    </Animated.View>
   );
 }
 
-function Meetings({ meetings, now, checking, unavailable }: { meetings: MeetingSummary[] | null; now: number; checking: boolean; unavailable: boolean }) {
+function Meetings({ top, meetings, now, checking, unavailable }: { top: ReactNode; meetings: MeetingSummary[] | null; now: number; checking: boolean; unavailable: boolean }) {
   const [typed, setTyped] = useState("");
   const search = useDeferredValue(typed.trim().toLowerCase());
   const input = useRef<TextInputInstance>(null);
@@ -176,22 +181,29 @@ function Meetings({ meetings, now, checking, unavailable }: { meetings: MeetingS
   }, [meetings, now, search]);
   const open = useCallback((meeting: MeetingSummary) => router.push({ pathname: "/meeting/[id]", params: { id: meeting.id } }), []);
   return (
+    <Animated.View entering={FadeIn.duration(160)} style={{ flex: 1 }}>
     <SectionList
       testID="library-meetings"
+      contentInsetAdjustmentBehavior="automatic"
       sections={days}
       keyExtractor={(group) => group[0]!.id}
       stickySectionHeadersEnabled={false}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       contentContainerStyle={{ width: "100%", maxWidth: MAX_WIDTH, alignSelf: "center", paddingHorizontal: 16, paddingBottom: 112 }}
-      ListHeaderComponent={meetings?.length ? (
-        <View className="flex-row pt-3">
-          <SearchField inputRef={input} autoFocus={false} accessibilityLabel="Search your meetings" clearAccessibilityLabel="Clear search" placeholder="Search by title" value={typed} onChangeText={setTyped} />
+      ListHeaderComponent={
+        <View className="gap-3">
+          {top}
+          {meetings?.length ? (
+            <View className="flex-row">
+              <SearchField inputRef={input} autoFocus={false} accessibilityLabel="Search your meetings" clearAccessibilityLabel="Clear search" placeholder="Search by title" value={typed} onChangeText={setTyped} />
+            </View>
+          ) : null}
         </View>
-      ) : undefined}
+      }
       renderSectionHeader={({ section }) => <GroupHeader title={section.title} count={section.count} />}
       renderItem={({ item: group }) => (
-        <View className="overflow-hidden rounded-[20px] bg-grouped-card">
+        <View className="overflow-hidden border-continuous bg-grouped-card" style={{ borderRadius: MOBILE_SHAPE.group.ios }}>
           {group.map((meeting, index) => <MeetingRow key={meeting.id} meeting={meeting} first={index === 0} onOpen={open} />)}
         </View>
       )}
@@ -202,6 +214,7 @@ function Meetings({ meetings, now, checking, unavailable }: { meetings: MeetingS
               : <EmptyState variant="plain" title="No meetings yet" detail="The desktop pet takes notes when you record a call." />
       }
     />
+    </Animated.View>
   );
 }
 

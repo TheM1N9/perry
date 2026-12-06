@@ -15,7 +15,6 @@ import { useConvex, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { PendingApproval } from "@/convex/approvals";
 import { usePerry } from "~/perry/provider";
-import { useColors } from "~/theme";
 
 const PENDING = functionName(api.approvals.pending);
 
@@ -28,7 +27,6 @@ export default function ApprovalLink() {
   // says why and shows the approval once Perry answers; a spinner here would wait without a word.
   const unreachable = connection.status === "offline" || connection.status === "unauthorized" || connection.status === "outdated";
   const client = useConvex();
-  const colors = useColors();
   const key = session!.server.key;
   const active = useQuery(api.approvals.active, unreachable ? "skip" : { key, id });
   // What waits, as Chats and the Board keep it live: its chat is known at once when the app was open.
@@ -39,6 +37,6 @@ export default function ApprovalLink() {
   }, [toBoard, id]);
   if (toBoard) return null;
   // Still asking (a cold start from a notification): the screen's colour, no spinner, until its chat opens.
-  if (approval === undefined) return <View style={{ flex: 1, backgroundColor: colors.background }} />;
+  if (approval === undefined) return <View className="flex-1 bg-screen" />;
   return <Redirect href={{ pathname: "/chat/[id]", params: { id: approval.chat!.id, approval: id } }} />;
 }

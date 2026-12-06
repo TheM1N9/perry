@@ -23,6 +23,8 @@
   --font-sans: "InterTight_400Regular";
   --font-medium: "InterTight_500Medium";
   --font-bold: "InterTight_600SemiBold";
+  /* T3's bold and extrabold titles (its headers' 800), in Inter Tight's bold. */
+  --font-heavy: "InterTight_700Bold";
 
   /* Kept the same as src/t3/lib/typography.ts, for text sized in code. */
   --text-3xs: 11px;
@@ -58,11 +60,11 @@
 }
 
 @utility font-t3-bold {
-  font-family: var(--font-bold);
+  font-family: var(--font-heavy);
   font-weight: 700;
 }
 
 @utility font-t3-extrabold {
-  font-family: var(--font-bold);
+  font-family: var(--font-heavy);
   font-weight: 800;
 }

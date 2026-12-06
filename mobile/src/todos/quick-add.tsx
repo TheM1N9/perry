@@ -1,17 +1,17 @@
 /**
  * "Add a to-do": typed the way it would be said, with Perry's reading of it under the field before it is added
  * ("Today, 2:00 PM · “call Sam”"), by the desktop's own reader (lib/when.ts), on Perry's clock. Added on return or
- * the button; it shows on the list at once, and what was typed comes back if Perry refuses it.
+ * the button; it shows on the list at once, and what was typed comes back if Perry refuses it. It is drawn as T3's
+ * composer is (src/t3/components/ComposerSurface.tsx): one rounded field with its round send button inside.
  */
 import { useRef, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { errorText } from "@/lib/format";
 import { readTodo } from "@/lib/when";
 import { serverNow } from "~/perry/clock";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "~/t3/components/ui/AppText";
 import { cn } from "~/t3/lib/cn";
-import { Action } from "~/board/button";
 import { Button } from "~/t3/components/ui/Button";
 import { useTodoActions } from "./actions";
 import { endOfDay } from "./list";
@@ -57,13 +57,17 @@ export function QuickAdd({ disabled, zone }: { disabled: boolean; zone: string |
 
   return (
     <View className="gap-1.5">
-      <View className="flex-row items-center gap-2">
-        <AppTextInput testID="todo-add" className={cn("flex-1 border-control-border", disabled && "opacity-40")} accessibilityLabel="Add a to-do" placeholder="Add a to-do: “call Sam 2pm”"
+      <View className={cn("min-h-[52px] flex-row items-center gap-2.5 rounded-[26px] border border-composer-border bg-composer-surface pl-4 pr-1.5", disabled && "opacity-50")}>
+        <SymbolView name="plus" size={18} tintColorClassName="accent-icon-muted" type="monochrome" weight="semibold" />
+        <AppTextInput testID="todo-add" className="min-h-[50px] flex-1 self-stretch rounded-none border-0 bg-transparent p-0 text-base" accessibilityLabel="Add a to-do" placeholder="Add a to-do: “call Sam 2pm”"
           value={draft.text} editable={!disabled} autoCapitalize="sentences" autoCorrect returnKeyType="done" submitBehavior="submit"
           onChangeText={(value) => { setDraft({ text: value, literal: false }); setError(""); }} onSubmitEditing={() => void submit()} />
-        <View><Action label="Add" accessibilityLabel="Add to-do" disabled={!read || disabled} onPress={() => void submit()} /></View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Add to-do" accessibilityState={{ disabled: !read || disabled }} disabled={!read || disabled} onPress={() => void submit()}
+          hitSlop={4} className={cn("size-10 items-center justify-center rounded-full active:opacity-70", !read || disabled ? "bg-subtle-strong" : "bg-primary")}>
+          <SymbolView name="arrow.up" size={17} weight="bold" type="monochrome" tintColorClassName={!read || disabled ? "accent-icon-subtle" : "accent-primary-foreground"} />
+        </Pressable>
       </View>
-      <View accessibilityLiveRegion="polite" className="min-h-5 flex-row flex-wrap items-center gap-x-1.5 gap-y-1 px-1">
+      <View accessibilityLiveRegion="polite" className="min-h-5 flex-row flex-wrap items-center gap-x-1.5 gap-y-1 px-3">
         {read ? (
           <>
             {read.dueAt !== undefined || read.repeatName ? (
@@ -77,7 +81,7 @@ export function QuickAdd({ disabled, zone }: { disabled: boolean; zone: string |
           </>
         ) : null}
       </View>
-      {error ? <Text accessibilityRole="alert" className="px-1 text-sm text-danger-foreground">{error}</Text> : null}
+      {error ? <Text accessibilityRole="alert" className="px-3 text-sm text-danger-foreground">{error}</Text> : null}
     </View>
   );
 }
