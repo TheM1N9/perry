@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
  *   app/            Perry's own files, when an earlier desktop app set him up
  *   settings.env    Perry's settings when he runs prebuilt (the release archive or the desktop app); a checkout keeps
  *                   them in its .env.local (envFile)
+ *   phone-app/      the iPhone app's updates a checkout got from the nightly, one folder a commit (server/phone-app.ts)
  *   engines/        engines' CLIs Perry installed from Settings, one npm folder each (versions.ts, installPlan)
  *
  * PERRY_HOME moves the whole thing.
@@ -54,6 +55,7 @@ export const PATHS = {
   engineChoice: join(HOME, "default-engine.json"),
   runtime: join(HOME, "runtime"),
   engines: join(HOME, "engines"),
+  phoneApp: join(HOME, "phone-app"),
 };
 
 /**
