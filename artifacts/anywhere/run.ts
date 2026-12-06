@@ -536,7 +536,7 @@ try {
   let seen: IncomingHttpHeaders = {};
   /** The first of what the worker last sent the stand-in, byte for byte. */
   let wire = "";
-  let open = 0, most = 0, total = 0, uploaded = 0;
+  let open = 0, most = 0, total = 0, taken = 0;
   const standIn = createServer((request, response) => {
     seen = request.headers; open++; total++; most = Math.max(most, open);
     response.on("close", () => { open--; });
@@ -544,7 +544,7 @@ try {
     if (request.url === "/api/backend/storage/big") { response.writeHead(200, { "content-type": "application/octet-stream" }); const block = Buffer.alloc(64 * 1024, 7); let sent = 0; const more = () => { while (sent < BIG) { sent += block.length; if (!response.write(block)) { response.once("drain", more); return; } } response.end(); }; more(); return; }
     if (request.url!.endsWith("ticket=early")) { response.writeHead(413); response.end("too large"); return; }
     // Taken only after a while: what isn't taken must wait at the phone.
-    if (request.url!.endsWith("ticket=slow")) { uploaded = 0; setTimeout(() => request.on("data", (part) => { uploaded += part.length; }).on("end", () => response.end("{}")), 5000); return; }
+    if (request.url!.endsWith("ticket=slow")) { taken = 0; setTimeout(() => request.on("data", (part) => { taken += part.length; }).on("end", () => response.end("{}")), 5000); return; }
     request.resume().on("end", () => { response.writeHead(200, { "set-cookie": "perry_session=v1.1.x", "content-type": "application/json" }); response.end("{}"); });
   });
   await new Promise<void>((done) => standIn.listen(0, "127.0.0.1", done));
@@ -682,7 +682,7 @@ try {
     let peak = before;
     const timer = setInterval(() => { peak = Math.max(peak, rss()); }, 200);
     try { assert.equal((await ask(dan.port, "POST", "/api/backend/storage/upload?ticket=slow", {}, Buffer.alloc(BIG, 1))).status, 200); } finally { clearInterval(timer); }
-    assert.equal(uploaded, BIG);
+    assert.equal(taken, BIG);
     assert.ok(peak - before < 100, `${Math.round(before)} MB, then ${Math.round(peak)}`);
     return { beforeMb: Math.round(before), peakMb: Math.round(peak) };
   });
