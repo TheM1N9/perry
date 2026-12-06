@@ -234,7 +234,9 @@ try {
         let loading = false;
         const frame = () => {
           const t = performance.now() - window.__opened;
-          if (/Loading the conversation/.test(document.body.innerText)) loading = true;
+          // Any loading or opening state shown on the way, as words or as a spinner's label (a reply working, or the list behind loading more, is not one).
+          if (/Loading the conversation/.test(document.body.innerText) || [...document.querySelectorAll('[role="progressbar"]')]
+            .some((e) => /^(Loading|Opening)(?! (more|settled) chats)/.test(e.getAttribute("aria-label") ?? "") && e.checkVisibility({ opacityProperty: true, visibilityProperty: true }))) loading = true;
           if (document.querySelectorAll('[data-testid^="message-"]').length > 0) return done({ ms: Math.round(t), loading });
           if (t > 6000) return done({ ms: -1, loading });
           requestAnimationFrame(frame);
