@@ -35,10 +35,10 @@ export const report = mutation({
     const limits = args.limits ?? before.limits;
     // null: a turn went through, so the last hit is over.
     const hit = args.hit === null ? undefined : args.hit ? { at: args.hit.at, message: args.hit.message.slice(0, 500) } : before.hit;
-    // Until a read succeeds, the Usage page says why the last one failed rather than waiting for it.
+    // Until a read succeeds, Settings → Engines says why the last one failed rather than waiting for it.
     const unread = args.limits ? undefined : args.unread ? { at: args.unread.at, message: args.unread.message.slice(0, 500) } : before.unread;
     const next: EngineUsage = { ...(limits ? { limits } : {}), ...(hit ? { hit } : {}), ...(unread ? { unread } : {}) };
-    // A fresh reading, or a failed one, counts as read even when nothing changed: the Usage page's refresh waits for it.
+    // A fresh reading, or a failed one, counts as read even when nothing changed: Settings → Engines's refresh waits for it.
     const read = args.limits || args.unread ? { usageReadAt: Date.now() } : {};
     if (JSON.stringify(next) === JSON.stringify(before)) {
       if (args.limits || args.unread) await ctx.db.patch(runner._id, read);
@@ -52,7 +52,7 @@ export const report = mutation({
 /** A refresh asked again within this is the same one: the runner is already reading. */
 const REFRESH_GAP_MS = 10_000;
 
-/** From the Usage page: read every signed-in engine's plan limits now, not at the next five minutes. */
+/** From Settings → Engines: read every signed-in engine's plan limits now, not at the next five minutes. */
 export const requestRefresh = mutation({
   args: { key: v.string() },
   returns: v.number(),

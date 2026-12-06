@@ -279,7 +279,7 @@ export type PetDeviceView = {
   running: boolean;
   /** Of those running, the one the owner touched last: where the screen is looked at. */
   current: boolean;
-  /** The pet of another synced computer itself (Settings → Computers): it has no key to take away. */
+  /** The pet of another synced computer itself (Settings → Devices): it has no key to take away. */
   synced?: boolean;
 };
 
@@ -387,7 +387,7 @@ export const removeDevice = mutation({
     const device = await ctx.db.get(args.id);
     if (!device) return null;
     // Once this computer no longer syncs, another computer's pet is an ordinary leftover, removed like any other.
-    if (device.host && sync()) throw new ArgumentError("That is the pet of a computer you sync with. Remove that computer in Settings → Computers instead.");
+    if (device.host && sync()) throw new ArgumentError("That is the pet of a computer you sync with. Remove that computer in Settings → Devices instead.");
     await forgetDevice(ctx, args.id, "That computer was removed from Perry.");
     return null;
   },
