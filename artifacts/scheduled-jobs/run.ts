@@ -304,6 +304,10 @@ try {
   check("duplicates_nothingWaitsForARetiredCopy", spare.length === 4 && spare.every((row) => !row.waiting && !row.recovery && !row.lastError), spare.map((row) => ({ name: row.name, lastError: row.lastError ?? null, waiting: row.waiting ?? null, recovery: row.recovery ?? null })));
   const refusals = await Promise.all([call("jobs:runNow", { key: KEY, id: copies.consolidate }), call("jobs:setEnabled", { key: KEY, id: copies.consolidate, enabled: true })].map((asked) => asked.then(() => null, (error) => String(error).slice(0, 300))));
   check("duplicates_runAndResumeSayWhyNot", refusals.every((said) => /spare copy of a built-in job/.test(said ?? "")) && !job(copies.consolidate).enabled, refusals);
+  // The retired heartbeat's chat read mail and pages from outside: the owner writing there still gets a locked-down turn.
+  if (heartbeatChat) await p.exchange(heartbeatChat, "What did you last find?").catch((error) => { notes.retiredHeartbeatChat = String(error).slice(0, 300); });
+  const lockedTurn = heartbeatChat ? p.turnsOf(heartbeatChat).at(-1) : undefined;
+  check("duplicates_retiredHeartbeatStaysLockedDown", lockedTurn?.status === "done" && /last find/.test(lockedTurn.prompt) && lockedTurn.preparation === true, { status: lockedTurn?.status ?? null, preparation: lockedTurn?.preparation ?? null });
 
   notes.serverSaid = logs.server.split("\n").filter((line) => /retired a duplicate|no longer offers|no session|caught up/i.test(line)).slice(0, 20);
   notes.runnerSaid = logs.runner.split("\n").filter((line) => /no longer offers|no session/i.test(line)).slice(0, 20);

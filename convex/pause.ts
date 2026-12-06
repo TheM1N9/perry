@@ -83,7 +83,8 @@ async function pause(ctx: MutationCtx, by: Source): Promise<{ changed: boolean; 
     stopped += count;
     const chat = count ? await ctx.db.get(id) : null;
     const job = chat?.jobId ? await ctx.db.get(chat.jobId) : null;
-    if (job) await ctx.db.patch(job._id, missedPatch(job, { stopped: true }));
+    // A retired copy of a built-in job never runs again (jobs.oneOfEach), so it misses nothing.
+    if (job && !job.duplicateOf) await ctx.db.patch(job._id, missedPatch(job, { stopped: true }));
   }
   // Tasks between turns too (their next turn already scheduled), not just those whose turn was stopped.
   for (const task of await ctx.db.query("tasks").withIndex("by_status", (q) => q.eq("status", "running")).collect()) {

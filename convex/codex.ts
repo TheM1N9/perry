@@ -25,7 +25,7 @@ import { authenticate } from "./runner";
 import { recordTurnHeartbeat } from "./lib/turn-health";
 import { ABSOLUTE_PATH, describePath, stepsKey } from "./media";
 import { index as indexInLibrary, isLocalAttachment, localRunnerId } from "./library";
-import { QUIET } from "./jobs";
+import { isHeartbeat, QUIET } from "./jobs";
 import { HIDDEN, hide, savedValues } from "./vault";
 import { takeFromOutbox } from "./conversations";
 import { assertQueueRoom, byQueuePosition, queuePosition, steerable, waitingCount, MAX_QUEUED_PER_CHAT, QUEUE_FULL } from "./queue";
@@ -165,7 +165,7 @@ export async function pickRunner(ctx: MutationCtx, conversation: Doc<"conversati
   // Synced, a new chat starts on the computer it was started from (failure-cases.md, 32); a built-in job's on the main one.
   const here = (roams ? mainDevice() : undefined) ?? thisDevice();
   const runner = (await ctx.db.query("runners").order("desc").take(20))
-    .filter((item) => online(item) && (!conversation.codexRunnerId || roams || sameComputer(item)))
+    .filter((item) => online(item) && (!conversation.codexRunnerId || roams || sameComputer(item)) && (!isHeartbeat(job) || engineLockable(item, engine)))
     .sort((a, b) => Number(sameComputer(b)) - Number(sameComputer(a))
       || Number(Boolean(here) && b.device === here) - Number(Boolean(here) && a.device === here) || (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))[0];
   if (!runner) return null;
@@ -359,7 +359,7 @@ export const enqueueTurn = internalMutation({
       // Every turn in a chat with someone else is one, whoever queued it.
       ...(args.guest || conversation.contactId ? { guest: true } : {}),
       ...(conversation.contactId && args.guestMessage ? { guestMessage: args.guestMessage } : {}),
-      preparation: Boolean(task?.initiative && !task.initiative.ownerDirectedAt) || job?.builtin === "heartbeat",
+      preparation: Boolean(task?.initiative && !task.initiative.ownerDirectedAt) || isHeartbeat(job),
       requestedModel: args.model,
       requestedEffort: args.effort,
       access: args.access,
@@ -1905,7 +1905,7 @@ export const mcpAccess = internalQuery({
       threadId: conversation.threadId,
       fromJob: Boolean(conversation.jobId),
       ...(job.preparation && task?.initiative ? { initiativeTaskId: task._id } : {}),
-      ...(schedule?.builtin === "heartbeat" ? { heartbeat: true } : {}),
+      ...(isHeartbeat(schedule) ? { heartbeat: true } : {}),
       conversationId: conversation._id,
       guest: Boolean(conversation.contactId),
     };

@@ -1618,6 +1618,8 @@ export default defineSchema({
     builtin: v.optional(v.union(v.literal("heartbeat"), v.literal("daily-summary"), v.literal("consolidate"), v.literal("brain-review"))),
     /** A second copy of a built-in job, retired: the one kept (jobs.oneOfEach). Its chat and history stay. */
     duplicateOf: v.optional(v.id("jobs")),
+    /** Which built-in job a retired copy was: a heartbeat's chat holds text from outside, so it keeps the heartbeat's limits (jobs.isHeartbeat). */
+    duplicateKind: v.optional(v.union(v.literal("heartbeat"), v.literal("daily-summary"), v.literal("consolidate"), v.literal("brain-review"))),
     /** The model its runs use, picked on the Work page. Unset means the account's default. */
     model: v.optional(v.string()),
     /** The engine `model` is one of, set with it. */

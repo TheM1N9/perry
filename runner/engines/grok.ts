@@ -126,7 +126,8 @@ export class GrokEngine extends AcpEngine {
       const offered = learned.size ? models.filter((model) => learned.has(model.id)) : models;
       const merged = (offered.length ? offered : models).map((model) => {
         const seen = learned.get(model.id);
-        return { ...model, efforts: seen?.efforts ?? EFFORTS, ...(seen?.defaultEffort ? { defaultEffort: seen.defaultEffort } : {}) };
+        // The default is the session's word too: the one `grok models` marks may be the one dropped.
+        return { ...model, ...(seen && [...learned.values()].some((item) => item.isDefault) ? { isDefault: seen.isDefault } : {}), efforts: seen?.efforts ?? EFFORTS, ...(seen?.defaultEffort ? { defaultEffort: seen.defaultEffort } : {}) };
       });
       return {
         ...base, installed: true, version, signedIn,

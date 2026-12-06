@@ -220,6 +220,9 @@ async function insertJob(ctx: MutationCtx, job: { name: string; schedule?: strin
   });
 }
 
+/** The heartbeat, or a retired copy of it (oneOfEach): what its chat read came from outside, so its turns stay locked down. */
+export const isHeartbeat = (job: Pick<Doc<"jobs">, "builtin" | "duplicateKind"> | null | undefined) => job?.builtin === "heartbeat" || job?.duplicateKind === "heartbeat";
+
 /** A job a broken copy is weighed by: one that ran into trouble last time. */
 const troubled = (job: Doc<"jobs">) => Boolean(job.lastError || job.noEngine || job.waiting || job.recovery);
 
@@ -260,7 +263,7 @@ async function oneOfEach(ctx: MutationCtx, jobs: Doc<"jobs">[]): Promise<Doc<"jo
     for (const job of extra) {
       const name = `${job.name} (duplicate)`.slice(0, 80);
       await ctx.db.patch(job._id, {
-        builtin: undefined, duplicateOf: kept._id, name, enabled: false, nextRunAt: NEVER,
+        builtin: undefined, duplicateOf: kept._id, duplicateKind: builtin, name, enabled: false, nextRunAt: NEVER,
         waiting: undefined, noEngine: undefined, recovery: undefined, missed: undefined, lastError: undefined,
       });
       const chat = job.conversationId ? await ctx.db.get(job.conversationId) : null;
@@ -668,7 +671,7 @@ export const finished = internalMutation({
       await queueFolder(ctx, (await ctx.db.get(job._id))!);
     }
     if (result && result !== QUIET) {
-      if (job.builtin === "heartbeat") {
+      if (isHeartbeat(job)) {
         const alerts = await ctx.runQuery(internal.memories.alertsSince, { since: Date.now() - 86_400_000 });
         const normalized = result.replace(/\s+/g, " ");
         // Alert memory keeps 600 characters; a shared prefix cannot establish a duplicate.
@@ -679,7 +682,7 @@ export const finished = internalMutation({
       if (job.noteId && !args.error && !kept) await ctx.db.patch(job._id, { noteId: undefined });
       const noted = kept ? `\n\n_Added to your note “${kept.title}”._` : "";
       // Back to the chat it was set up in; the heartbeat and the others to the messaging channel (channels.ts).
-      await ctx.scheduler.runAfter(0, internal.notify.deliver, { text: `⏰ **${job.name}**\n\n${report}${noted}`, ...(job.origin ? { origin: job.origin } : {}), from: { kind: "job", id: job._id, name: job.name }, ...(args.turnId ? { jobTurnId: args.turnId } : {}), ...(files.length ? { attachmentIds: files.map(file => file._id) } : {}), ...(job.builtin === "heartbeat" ? { heartbeatAlert: result } : {}) });
+      await ctx.scheduler.runAfter(0, internal.notify.deliver, { text: `⏰ **${job.name}**\n\n${report}${noted}`, ...(job.origin ? { origin: job.origin } : {}), from: { kind: "job", id: job._id, name: job.name }, ...(args.turnId ? { jobTurnId: args.turnId } : {}), ...(files.length ? { attachmentIds: files.map(file => file._id) } : {}), ...(isHeartbeat(job) ? { heartbeatAlert: result } : {}) });
     }
     return null;
   },

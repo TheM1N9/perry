@@ -2,7 +2,7 @@
 /**
  * A stand-in `claude` (Claude Code's CLI) for Perry's end-to-end runs, as far as Perry and the Claude Agent SDK
  * use it: `--version`, `auth status --json`, and the stream-json session the SDK drives (control requests answered,
- * each user message answered with system init, one assistant message and a result). Nothing is sent anywhere.
+ * system init once, each user message answered with one assistant message and a result). Nothing is sent anywhere.
  *
  * Sessions are files under FAKE_CLAUDE_HOME/sessions, as Claude Code keeps them on the computer that ran them:
  * `--session-id <id>` makes one, `--resume <id>` needs one, and without it answers as Claude Code does
