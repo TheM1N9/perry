@@ -195,7 +195,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | id | status | where |
 |---|---|---|
 | E49 | done | `(chats)/index.tsx:30-81`, `chats/cache.ts:13-30` ✓ MC offlineColdStartShowsLastList |
-| E50 | missing | The outbox lives in memory only (`chats/outbox.ts:73`). If the app is killed during an upload, the message is gone, and the next launch shows nothing failed |
+| E50 | done | `chats/outbox.ts` (`changed`, `restore`): what isn't sent is kept on the phone. Killed during an upload, the message shows as not sent with Retry at the next launch, and one that did reach Perry isn't offered again |
 | E51 | partial | `theme.ts:39` (44 pt), `ui/index.tsx:138`. See P-dynamic-type and P-voiceover |
 | E52 | done | `app/(paired)/approval/[id].tsx`, the `/chat/[id]` route, `scheme: perry` in `mobile/app.json` — |
 | E53 | partial | `[id].tsx:124,157`, `ui/index.tsx:81-90`, `supportsTablet: false`. The iOS keyboard offset is fixed at 90 (`[id].tsx:124`) whatever the header's height, Android sets no `behavior`, and the jump pill is fixed at `bottom:110` |
@@ -255,13 +255,13 @@ S1–S5 are the plan's latency streams, not the apps. They are listed so the tab
 | Phone features (29) | 25 | 2 | 0 | 1 | 0 | 1 |
 | Desktop features (22) | 20 | 0 | 0 | 0 | 2 | 0 |
 | Contract (13) | 13 | 0 | 0 | 0 | 0 | 0 |
-| Edge cases (78) | 65 | 8 | 1 | 1 | 2 | 1 |
+| Edge cases (78) | 66 | 8 | 0 | 1 | 2 | 1 |
 
 Rows marked "done (… needs real device)" are counted as done; only the part named in brackets waits for a device. The
 partial or missing items, grouped by the agent that owns each area in the current split of the work:
 
-- **Pairing and network (E1–E22):** E2, E3, E5, E18.
-- **Replies, sending and voice (E23–E39, E49–E54):** E32, E50, E51, E53, P-dynamic-type, P-voiceover.
+- **Pairing and network (E1–E22):** E2, E3, E5.
+- **Replies, sending and voice (E23–E39, E49–E54):** E32, E51, E53, P-dynamic-type, P-voiceover.
 - **Push and Needs you (E40–E48):** E45, E48.
 - **Dashboard view and security (E55–E58, E70–E78):** none left. E56 and E57 (desktop side) were fixed after the audit.
 - **Desktop and contract (E59–E69, C1–C12):** none left. E67, E69, D-notify-question, D-signing-notes and C2 were fixed

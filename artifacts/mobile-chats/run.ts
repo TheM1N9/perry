@@ -633,6 +633,37 @@ try {
   await closeSettings();
   check("fullAccessIsNotCarriedOver", !nextIsFull && /asks you before anything beyond it/.test(accessNext) && !/never asks/.test(accessNext) && !(await text()).includes("Full access"), { accessNext });
 
+  // --- A refused first message taken back: its chat keeps what it was picked with, for the next one, once -----------
+  await openSettings();
+  await tap(`[data-testid="chat-settings"] [role="radio"][aria-label=${sel(heavy)}]`);
+  await tap('[data-testid="chat-settings"] [aria-label="Thinking: High"]');
+  await tap('[data-testid="chat-settings"] [aria-label="Access: Full access"]');
+  await closeSettings();
+  await call("pause:set", { key: KEY, paused: true });
+  await type(box, "refused while paused");
+  await tap('[aria-label="Send"]');
+  await until(async () => /^\/chat\/(?!new)/.test(await path()), "the chat of the refused message", 30);
+  const refusedChat = (await path()).split("/").pop()!;
+  await until(() => visible('[aria-label="Remove"]'), "Remove on the refused message", 30);
+  await tap('[aria-label="Remove"]');
+  await call("pause:set", { key: KEY, paused: false });
+  await sleep(500);
+  const stillWarned = (await text()).includes("Full access");
+  await type(box, "the next one in that chat");
+  await tap('[aria-label="Send"]');
+  await until(async () => (await userMessages(refusedChat)).length > 0, "the next message at Perry", 30);
+  const withPicks = rows("conversations").find((c: any) => c._id === refusedChat);
+  await until(async () => !(await app.getChat(refusedChat)).isRunning, "its reply", 60);
+  // Changed on the computer since: the message after it doesn't bring the picks back.
+  await call("dashboard:setChatAccess", { key: KEY, id: refusedChat, access: "supervised" });
+  await type(box, "and one after it");
+  await tap('[aria-label="Send"]');
+  await until(async () => (await userMessages(refusedChat)).length > 1, "the message after it at Perry", 30);
+  const afterChange = rows("conversations").find((c: any) => c._id === refusedChat)?.access;
+  await until(async () => !(await app.getChat(refusedChat)).isRunning, "its reply", 60);
+  check("takenBackFirstMessageLeavesItsPicks", stillWarned && withPicks?.access === "full" && withPicks?.effort === "high" && /heavy/i.test(withPicks?.model ?? "") && (await userMessages(refusedChat)).length === 2 && afterChange === "supervised",
+    { stillWarned, withPicks: withPicks && { model: withPicks.model, effort: withPicks.effort, access: withPicks.access }, afterChange });
+
   // --- Two computers: each one's own models, only of engines that can answer there ---------------------------------
   // The second is a row like the runner's own, with a Codex that works and a Claude Code too old for Perry.
   const { _id: firstId, ...first } = rows("runners")[0] as Record<string, any>;
@@ -640,22 +671,32 @@ try {
   const status = (kind: string, version: string, name: string) => ({ kind, version, installed: true, signedIn: true, models: [{ id: name.toLowerCase().replaceAll(" ", "-"), name, efforts: ["low", "high"], defaultEffort: "high", isDefault: true }], updatedAt: Date.now() });
   const columns = app.sql(`SELECT * FROM "doc_runners" LIMIT 1`)[0] as Record<string, unknown>;
   const second = { ...columns, _id: secondId, doc: JSON.stringify({ ...first, name: "Home PC", token: `e2e-${Date.now()}`, hostname: "home-pc", engines: [status("codex", "99.0.0", "GPT Test"), status("claude", "1.0.0", "Claude Test")], lastSeenAt: Date.now() + 10 * 60_000 }) };
+  // Both names short enough for the buttons side by side: this computer's own could be any length.
+  app.sql(`UPDATE "doc_runners" SET doc = json_set(doc, '$.name', ?) WHERE _id = ?`, ["Desk", firstId]);
   app.sql(`INSERT INTO "doc_runners" (${Object.keys(second).map((name) => `"${name}"`).join(",")}) VALUES (${Object.keys(second).map(() => "?").join(",")})`, Object.values(second) as any[]);
+  app.sql(`INSERT INTO "_ids" (id, tbl) VALUES (?, 'runners')`, [secondId]);
   const offeredNow = () => js(`[...document.querySelectorAll('[data-testid="chat-settings"] [role="radio"]')].map((e) => e.getAttribute("aria-label"))`) as Promise<string[]>;
   await launch(16);
   await openSettings();
   await until(() => visible('[data-testid="chat-settings"] [aria-label="Runs on: Home PC"]'), "the choice of computers", 20);
   await tap('[data-testid="chat-settings"] [aria-label="Runs on: Home PC"]');
-  const homePcOffers = await until(async () => { const names = await offeredNow(); return names.includes("GPT Test") && !names.some((name) => /grok/i.test(name)) && names; }, "Home PC's models", 20).catch(() => offeredNow()) as string[];
+  await until(async () => { const names = await offeredNow(); return names.includes("GPT Test") && !names.some((name) => /grok/i.test(name)); }, "Home PC's models", 20).catch(() => {});
+  const homePcOffers = await offeredNow();
   await shot("25-two-computers");
   // The other computer has nothing to answer with for a moment: the one picked is still said, with the way back to any.
   const enginesOfFirst = (engines: unknown) => app.sql(`UPDATE "doc_runners" SET doc = json_set(doc, '$.engines', json(?)) WHERE _id = ?`, [JSON.stringify(engines), firstId]);
   enginesOfFirst([]);
-  const stays = await (async () => { await closeSettings(); await openSettings(); await sleep(1500); return visible('[data-testid="chat-settings"] [aria-label="Runs on: Any"]'); })();
+  // Opened afresh, as nothing tells the app of a row changed here.
+  await closeSettings();
+  await launch(16);
+  await openSettings();
+  await sleep(1500);
+  const stays = await visible('[data-testid="chat-settings"] [aria-label="Runs on: Any"]');
   enginesOfFirst(first.engines);
   await tap('[data-testid="chat-settings"] [aria-label="Runs on: Any"]');
   await closeSettings();
   app.sql(`DELETE FROM "doc_runners" WHERE _id = ?`, [secondId]);
+  app.sql(`DELETE FROM "_ids" WHERE id = ?`, [secondId]);
   check("computerOffersOnlyWhatAnswersThere", homePcOffers.join("|") === "GPT Test" && stays, { homePcOffers, stays });
 
   // --- An older Perry: the control it can't serve is left out, and messages still go ----------------------------

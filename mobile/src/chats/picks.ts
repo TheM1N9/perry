@@ -16,7 +16,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { chatModel, currentModel, effortUnused, type Access, type ModelOption } from "@/convex/lib/commands";
 import type { EngineKind } from "@/convex/lib/engines";
 import { clearKept, readKeptNow, writeKept } from "./kept";
-import { outboxFor } from "./outbox";
+import { outboxFor, type Outbox } from "./outbox";
 
 export type Picks = { engine?: EngineKind; model?: string; effort?: string; access?: Access; runnerId?: Id<"runners"> };
 export type Computer = { id: Id<"runners">; name: string; online: boolean; engines: EngineKind[] };
@@ -47,9 +47,11 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 /** A new chat was sent: its model and thinking are the last chat's now; access and the computer were for that chat alone. */
 export const sentNewChat = (serverId: string) => setNewPicks(serverId, {});
 
-/** Its first message was taken back before Perry had it: what was picked for it is there for the next try. */
-export function unsentNewChat(serverId: string, picks: Picks | undefined) {
-  if (picks && !Object.keys(newPicks(serverId)).length) setNewPicks(serverId, picks);
+/** The owner takes a message back. What a chat not made yet was picked with is there for the next new one; a chat that was made keeps its own (outbox.ts). */
+export function takeBack(serverId: string, outbox: Outbox, requestId: string) {
+  const item = outbox.snapshot().find((one) => one.requestId === requestId);
+  if (item?.picks && !item.chatId && !Object.keys(newPicks(serverId)).length) setNewPicks(serverId, item.picks);
+  outbox.discard(requestId);
 }
 
 /** New chat opened afresh: Full access picked for one that was never sent is not still on. */
@@ -166,7 +168,8 @@ export function useChatPicks(server: { key: string; serverId: string }, id: Id<"
   const choice = usable.length > 1 || Boolean(target) || Boolean(current && usable.length && !usable.includes(current));
   // A computer may list models of an engine that can't answer there yet (too old for Perry): not a choice. The one this
   // chat already uses stays, so its settings still say what they are.
-  const runs = (id ? current : target)?.engines;
+  // With no computer picked, a new chat can go to any that answers.
+  const runs = useMemo(() => id ? current?.engines : target?.engines ?? usable.flatMap((item) => item.engines), [id, current, target, usable]);
   const offers = useMemo(() => runs?.length ? models.filter((option) => runs.includes(option.engine) || (set && option.engine === engine)) : models, [models, runs, set, engine]);
   const computers = useMemo(() => !choice ? [] : current && !usable.includes(current) ? [current, ...usable] : usable, [choice, current, usable]);
 

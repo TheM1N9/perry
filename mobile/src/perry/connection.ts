@@ -157,6 +157,8 @@ export async function watchConnection(options: {
       } else if (probe.kind === "unreachable") {
         if (!network().connected) report({ status: "offline", reason: PHONE_OFFLINE, cause: "phone" });
         else if (justSeen() && !probe.silent) report({ status: "restarting" });
+        // Tailscale got through on this same network, so the computer sleeping is as likely as Tailscale off here.
+        else if (probe.tailnet && probe.silent && network().changedAt <= seen.at) report({ status: "offline", cause: "server", reason: "No answer from your computer. Check that it's awake and that this phone's Tailscale is on." });
         else report({ status: "offline", cause: probe.tailnet ? "tailscale" : "server", reason: probe.reason });
       } else {
         gate.calls = true;

@@ -35,7 +35,7 @@ export type Outgoing = {
   chatId: Id<"conversations"> | null;
   createId?: string;
   text: string;
-  /** A new chat's model, thinking, access and computer, as picked before it was made (picks.ts). */
+  /** What it takes along for a new chat: its model, thinking, access and computer (picks.ts). Once the chat is made they are the chat's (`unsent`). */
   picks?: Picks;
   files: LocalFile[];
   /** Per file: its upload address (kept for a retry), then its attachment once attached. */
@@ -62,7 +62,7 @@ const RETRY_MS = 5_000;
 const RETRIES = 4;
 const KEPT = "outbox";
 const INTERRUPTED = "The app closed before this was sent.";
-type Kept = { serverId: string; items: Outgoing[] };
+type Kept = { serverId: string; items: Outgoing[]; unsent?: Array<[Id<"conversations">, Picks]> };
 
 export function newRequestId(): string {
   const c = globalThis.crypto as Crypto | undefined;
@@ -106,6 +106,11 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 
 export class Outbox {
   private items: Outgoing[] = [];
+  /**
+   * What chats made here were picked with and Perry doesn't have yet: it goes with the first message that reaches each,
+   * also when an earlier one was refused or removed. The oldest go past MAX_ENTRIES.
+   */
+  private unsent = new Map<Id<"conversations">, Picks>();
   private listeners = new Set<() => void>();
   private running = new Map<string, AbortController>();
   private stopConnection = () => {};
@@ -123,11 +128,14 @@ export class Outbox {
   private async restore() {
     const kept = await readKept<Kept>(KEPT);
     if (this.closed || kept?.serverId !== this.serverId || !Array.isArray(kept.items)) return;
+    this.unsent = new Map([...(Array.isArray(kept.unsent) ? kept.unsent : []), ...this.unsent]);
     const known = new Set(this.items.map((item) => item.requestId));
     const back = kept.items.filter((item) => !known.has(item.requestId) && item.stage !== "sent")
       .map((item): Outgoing => ({ ...item, stage: "failed", error: item.stage === "failed" && item.error ? item.error : INTERRUPTED, transient: isWaiting(item), upload: undefined }));
-    if (!back.length) return;
-    this.items = [...back, ...this.items].slice(-MAX_ENTRIES);
+    const all = [...back, ...this.items];
+    // Too many: the oldest given up make room, never one that still goes.
+    let over = all.length - MAX_ENTRIES;
+    this.items = all.filter((item) => isPending(item) || over-- <= 0);
     this.changed();
     for (const item of back) if (item.chatId && !item.transient) void this.confirm(item.requestId, item.chatId);
     // The connection may have come before what was kept was read.
@@ -139,7 +147,7 @@ export class Outbox {
     if (this.closed) return;
     try {
       const sent = await this.client.query(api.dashboard.sendReceipt, { key: this.key, id: chatId, requestId });
-      if (sent && this.get(requestId)?.stage === "failed" && !this.running.has(requestId)) this.set(requestId, { stage: "sent", error: undefined });
+      if (sent && this.get(requestId)?.stage === "failed" && !this.running.has(requestId)) this.reached(requestId, chatId);
     } catch {
       // Not known yet: it stays not sent, and Retry asks again (sendChat keeps one message per requestId).
     }
@@ -150,7 +158,19 @@ export class Outbox {
     for (const listener of this.listeners) listener();
     if (this.closed) return;
     const items = this.items.filter((item) => item.stage !== "sent");
-    writeKept(KEPT, { serverId: this.serverId, items } satisfies Kept);
+    writeKept(KEPT, { serverId: this.serverId, items, unsent: [...this.unsent] } satisfies Kept);
+  }
+
+  /** Perry has it, and with it what its chat was picked with: shown from here until the chat lists the message, sent with no other. */
+  private reached(requestId: string, chatId: Id<"conversations">) {
+    const picks = this.unsent.get(chatId);
+    this.unsent.delete(chatId);
+    this.set(requestId, { stage: "sent", error: undefined, ...(picks ? { picks } : {}) });
+  }
+
+  /** What a chat was picked with, until Perry shows it. */
+  picksOf(chatId: Id<"conversations">): Picks | undefined {
+    return this.unsent.get(chatId) ?? this.items.find((item) => item.chatId === chatId && item.picks)?.picks;
   }
 
   /** The session's client now. Sends cut short by the old one, and those that failed for want of a connection, go again over it. */
@@ -224,20 +244,20 @@ export class Outbox {
   }
 
   /**
-   * The owner changed these settings of a chat whose first message is still here: theirs stand, not what it was picked
+   * The owner changed these settings of a chat Perry doesn't have the picks of yet: theirs stand, not what it was picked
    * with. Returns how to put them back, when Perry didn't take the change.
    */
   dropPicks(chatId: Id<"conversations">, names: ReadonlyArray<keyof Picks>): () => void {
-    const item = this.items.find((one) => one.chatId === chatId && one.picks);
-    if (!item) return () => {};
-    const had = item.picks!;
-    const picks = { ...had };
-    for (const name of names) delete picks[name];
-    this.set(item.requestId, { picks });
-    return () => {
-      const now = this.get(item.requestId);
-      if (now) this.set(item.requestId, { picks: { ...Object.fromEntries(names.flatMap((name) => had[name] === undefined ? [] : [[name, had[name]]])), ...now.picks } });
+    const had = this.picksOf(chatId);
+    if (!had) return () => {};
+    const change = (next: (picks: Picks) => Picks) => {
+      const picks = this.unsent.get(chatId);
+      if (picks) this.unsent.set(chatId, next(picks));
+      this.items = this.items.map((item) => item.chatId === chatId && item.picks ? { ...item, picks: next(item.picks) } : item);
+      this.changed();
     };
+    change((picks) => Object.fromEntries(Object.entries(picks).filter(([name]) => !names.includes(name as keyof Picks))));
+    return () => change((picks) => ({ ...Object.fromEntries(names.flatMap((name) => had[name] === undefined ? [] : [[name, had[name]]])), ...picks }));
   }
 
   private async again(requestId: string) {
@@ -247,12 +267,22 @@ export class Outbox {
     await this.deliver(requestId);
   }
 
-  /** Remove a message: one not sent, or one the chat now lists. */
+  /** The chat lists it: Perry has it, and its own copy here goes. */
+  listed(requestId: string) {
+    const chatId = this.get(requestId)?.chatId;
+    // Sent, its picks went with it already; any there now would be another's.
+    if (chatId && this.get(requestId)?.stage !== "sent") this.unsent.delete(chatId);
+    this.discard(requestId);
+  }
+
+  /** Remove a message. What its chat was picked with stays for the next one, and those that waited behind it go. */
   discard(requestId: string) {
+    const item = this.get(requestId);
     this.running.get(requestId)?.abort();
     this.running.delete(requestId);
-    this.items = this.items.filter((item) => item.requestId !== requestId);
+    this.items = this.items.filter((other) => other !== item);
     this.changed();
+    if (item && !this.closed && this.client.connectionSnapshot() === "connected") this.retryTransient(chatOf(item));
   }
 
   /** The session ended (unpairing, or another server): nothing more is sent, and nothing kept for the next launch. */
@@ -279,7 +309,11 @@ export class Outbox {
         this.set(requestId, { stage: "creating" });
         const chatId = await client.mutation(api.dashboard.createChat, { key, requestId: item.createId });
         signal.throwIfAborted();
-        this.set(requestId, { chatId });
+        if (item.picks) {
+          this.unsent.set(chatId, item.picks);
+          if (this.unsent.size > MAX_ENTRIES) this.unsent.delete(this.unsent.keys().next().value!);
+        }
+        this.set(requestId, { chatId, picks: undefined });
         item = this.get(requestId)!;
       }
       const chatId = item.chatId!;
@@ -308,10 +342,8 @@ export class Outbox {
       signal.throwIfAborted();
       this.set(requestId, { stage: "sending", upload: undefined });
       const attachmentIds = item.uploads.map((upload) => upload.attachmentId!).filter(Boolean);
-      // What a new chat was picked with goes with the first message that reaches it: its own, or the next when that one
-      // couldn't go. Read for each try: the chat's settings can be changed meanwhile (dropPicks).
-      const picks = () => this.items.find((one) => one.chatId === chatId && one.picks && (one.requestId === requestId || one.stage !== "sent"))?.picks;
-      const args = () => ({ key, id: chatId, text: item.text, requestId, messageKey: requestId, mode: "auto" as const, ...picks(), attachmentIds });
+      // The picks are read for each try: the chat's settings can be changed meanwhile (dropPicks).
+      const args = () => ({ key, id: chatId, text: item.text, requestId, messageKey: requestId, mode: "auto" as const, ...this.unsent.get(chatId), attachmentIds });
       try {
         await client.mutation(api.dashboard.sendChat, args());
       } catch (error) {
@@ -331,7 +363,7 @@ export class Outbox {
           }
         }
       }
-      if (!signal.aborted) this.set(requestId, { stage: "sent" });
+      if (!signal.aborted) this.reached(requestId, chatId);
     } catch (error) {
       if (signal.aborted) return;
       const moved = this.client !== client;

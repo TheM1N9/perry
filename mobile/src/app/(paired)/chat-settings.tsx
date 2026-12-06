@@ -38,8 +38,9 @@ export default function ChatSettings() {
   const { session, connection } = usePerry();
   const { key } = session!.server;
   const chat = useOptionalQuery(api.dashboard.getChat, id ? { key, id } : "skip").value;
-  const outgoing = useOutbox(outboxFor(session!.server, useConvex()));
-  const settings = useChatPicks(session!.server, id, chat, id && outgoing.find((item) => item.chatId === id && item.picks)?.picks);
+  const outbox = outboxFor(session!.server, useConvex());
+  useOutbox(outbox);
+  const settings = useChatPicks(session!.server, id, chat, id && outbox.picksOf(id));
   const [problem, setProblem] = useState("");
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();

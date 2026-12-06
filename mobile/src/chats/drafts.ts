@@ -41,18 +41,22 @@ export function keepDraft(serverId: string, chat: string, draft: Draft) {
   timer = setTimeout(flushDrafts, WRITE_AFTER_MS);
 }
 
-/** The composer open on each chat's draft, so a photo picked before it opened reaches it. */
-const boxes = new Map<string, (files: LocalFile[]) => void>();
+/** The composers open on each chat's draft, the newest last, so a photo picked before one opened reaches it. A chat can be open twice, one over another. */
+const boxes = new Map<string, Array<(files: LocalFile[]) => void>>();
 
 /** Called by a chat's composer while it shows; returns how to stop. */
 export function openBox(chat: string, add: (files: LocalFile[]) => void): () => void {
-  boxes.set(chat, add);
-  return () => { if (boxes.get(chat) === add) boxes.delete(chat); };
+  boxes.set(chat, [...boxes.get(chat) ?? [], add]);
+  return () => {
+    const left = boxes.get(chat)?.filter((box) => box !== add);
+    if (left?.length) boxes.set(chat, left);
+    else boxes.delete(chat);
+  };
 }
 
 /** Files picked for a chat: into the composer open on it, or its draft when it was left meanwhile. */
 export function addToDraft(serverId: string, chat: string, files: LocalFile[], most: number) {
-  const box = boxes.get(chat);
+  const box = boxes.get(chat)?.at(-1);
   if (box) return box(files);
   const draft = readDraft(serverId, chat);
   keepDraft(serverId, chat, { ...draft, files: [...draft.files, ...files].slice(0, most) });

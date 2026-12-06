@@ -104,7 +104,7 @@ export function HomeScreen(props: HomeScreenProps) {
     onScrollBeginDrag: handleScrollBeginDrag,
   });
   // Perry: a list at its top comes back at its top (~/ui/keep-top).
-  const keepTop = useKeepTop((y) => listRef.current?.getNativeScrollRef()?.scrollTo({ y, animated: false }));
+  const { props: keepTop } = useKeepTop((y) => listRef.current?.getNativeScrollRef()?.scrollTo({ y, animated: false }));
   const { rows } = props;
   // A one-line row: its padding (py-2.5), the title, the line under it (mt-1) and the divider.
   const screen = useWindowDimensions();

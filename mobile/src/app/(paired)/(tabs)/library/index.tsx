@@ -131,7 +131,7 @@ function Files({ top, items, total, server, now, checking, unavailable }: {
   const clear = () => { setWho("all"); setTyped(""); };
 
   const scrollTo = useRef<(y: number) => void>(undefined);
-  const keepTop = useKeepTop((y) => scrollTo.current?.(y));
+  const { props: keepTop } = useKeepTop((y) => scrollTo.current?.(y));
   return (
     <Animated.View entering={FadeIn.duration(160)} style={{ flex: 1 }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
       <SectionList
@@ -184,7 +184,7 @@ function Meetings({ top, meetings, now, checking, unavailable }: { top: ReactNod
   }, [meetings, now, search]);
   const open = useCallback((meeting: MeetingSummary) => router.push({ pathname: "/meeting/[id]", params: { id: meeting.id } }), []);
   const scrollTo = useRef<(y: number) => void>(undefined);
-  const keepTop = useKeepTop((y) => scrollTo.current?.(y));
+  const { props: keepTop } = useKeepTop((y) => scrollTo.current?.(y));
   return (
     <Animated.View entering={FadeIn.duration(160)} style={{ flex: 1 }}>
     <SectionList

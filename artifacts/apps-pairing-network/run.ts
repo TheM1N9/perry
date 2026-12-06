@@ -431,7 +431,8 @@ try {
     await tab("Chats", "/");
     await onScreen("Restart e2e");
     const from = Date.now();
-    setMode("asleep", phoneApp, alt);
+    // The other Perry among its addresses sleeps too: while it answers, the app says that instead.
+    setMode("asleep", phoneApp, alt, other);
     dropStreams(phoneApp, alt);
     const said: string[] = [];
     await until(async () => {
@@ -444,6 +445,7 @@ try {
     assert.match(await p.text(), /Restart e2e/, "the chat list went away");
     await p.shot("e15-asleep");
     setMode("ok", phoneApp, alt);
+    setMode("impostor", other);
     await p.tapText("Try again");
     await until(async () => !/No answer from|Can't reach/.test(await p.text()), "the banner gone", 40);
     return { seconds };
@@ -469,17 +471,22 @@ try {
   });
 
   await step("lostAnswerCheckedBeforeSendingAgain", async () => {
-    // E16: Perry takes the message but its answer never arrives: the app asks sendReceipt, and does not send it twice.
+    // E16: Perry takes the message but its answer never arrives: the app asks sendReceipt, unless the chat lists the
+    // message first, and does not send it twice.
     const from = Date.now();
     phoneApp.cut = "dashboard:sendChat";
     await p.type('textarea[aria-label="Message"]', "answer lost on the way");
     await p.tap('[aria-label="Send"]');
-    await until(() => fromPhone([phoneApp, alt]).some((s) => s.at > from && s.path === "dashboard:sendReceipt"), "sendReceipt asked", 60);
+    await until(async () => fromPhone([phoneApp, alt]).some((s) => s.at > from && s.path === "dashboard:sendReceipt")
+      || (await p.text()).includes("Fake grok reply to: answer lost on the way"), "sendReceipt asked, or the message in the chat", 60);
     await sleep(3000);
     const after = fromPhone([phoneApp, alt]).filter((s) => s.at > from).map((s) => s.path);
     assert.equal(after.filter((path) => path === "dashboard:sendChat").length, 1, `sent again: ${after}`);
     assert.equal((await app.messagesOf(chatId)).filter((m) => m.text === "answer lost on the way").length, 1);
     await until(async () => !(await app.getChat(chatId)).isRunning, "its reply", 90);
+    const page = await p.text();
+    assert.equal(page.split("\n").filter((line) => line === "answer lost on the way").length, 1, "not shown once");
+    assert.ok(!/Checking…|Not sent/.test(page), "still said to be on its way");
     return { order: after.filter((path) => /send/.test(path)) };
   });
 

@@ -74,6 +74,9 @@ check reads attachments from Perry's tables instead.
   (the chat's model, thinking and access in Perry's tables); an open chat's settings
   change nothing → `openChatsSettingsChangeThatChat`.
 - Full access stays on for the next new chat → `fullAccessIsNotCarriedOver`.
+- A first message Perry refused is taken back, and the next one in that chat goes without
+  what was picked; or every later one brings the picks back over a change made since →
+  `takenBackFirstMessageLeavesItsPicks`.
 - With two computers, one's models include an engine that can't answer there, so a tap
   on them does nothing; or the choice of computer goes away with the other computer →
   `computerOffersOnlyWhatAnswersThere`.

@@ -27,7 +27,7 @@ import { keepDraft, readDraft } from "~/chats/drafts";
 import { ComposerLine, NewChatHeader, Question, QUESTION_GAP, WhereItRuns } from "~/chats/new-chat";
 import { NoEngineNotice } from "~/chats/no-engine";
 import { outboxFor, useOutbox } from "~/chats/outbox";
-import { levelName, modelName, sentNewChat, unsentNewChat, useChatPicks } from "~/chats/picks";
+import { levelName, modelName, sentNewChat, takeBack, useChatPicks } from "~/chats/picks";
 import { SettleControl, SettledLine } from "~/chats/settle";
 import { holdChat, knownTitle, releaseChat } from "~/chats/warm";
 import { hasFold, took, useSecondClock } from "~/chats/work";
@@ -93,12 +93,13 @@ export default function Thread() {
     // `opening`: without sliding in, as it is the same chat.
     if (fresh && focused && madeId) router.replace({ pathname: "/chat/[id]", params: { id: madeId, opening: "1" } });
   }, [fresh, focused, madeId, router]);
-  // Once it stands, going back slides as from any chat. Not at once: the screen comes in as it is told by then.
+  // Once it stands, going back slides as from any chat. Not at once: the screen comes in as it is told by then. Only
+  // while it is what shows: the parameters set are those of the screen in front.
   useEffect(() => {
-    if (fresh || !opening) return;
+    if (fresh || !opening || !focused) return;
     const timer = setTimeout(() => router.setParams({ opening: undefined }), SETTLED_MS);
     return () => clearTimeout(timer);
-  }, [fresh, opening, router]);
+  }, [fresh, opening, focused, router]);
 
   // Held in memory once opened (warm.ts), so coming back to it shows it at once; the top of Chats is held already.
   useEffect(() => { if (id) holdChat(client, key, id); }, [client, key, id]);
@@ -131,7 +132,7 @@ export default function Thread() {
   const mine = outgoing.filter((item) => fresh ? item.requestId === made?.requestId : item.chatId === id);
   // Once the chat lists a message this phone sent, its own copy goes: shown once, never twice (E23).
   useEffect(() => {
-    for (const item of mine) if (listed.has(item.requestId)) outbox.discard(item.requestId);
+    for (const item of mine) if (listed.has(item.requestId)) outbox.listed(item.requestId);
   }, [mine, listed, outbox]);
 
   // An open chat is seen, and each reply that lands while it is open and on screen: not while another chat covers
@@ -279,7 +280,7 @@ export default function Thread() {
   const offline = connection.status !== "online";
 
   // --- The model, thinking, access and computer, and what New chat shows --------------------------------------------
-  const settings = useChatPicks(session!.server, id, chat, mine.find((item) => item.picks)?.picks);
+  const settings = useChatPicks(session!.server, id, chat, id ? outbox.picksOf(id) : mine[0]?.picks);
   // While a new chat is being made its settings are on their way with its message.
   const making = fresh && made !== null;
   const openSettings = useCallback(() => router.push({ pathname: "/chat-settings", params: { chat: id ?? "new" } }), [router, id]);
@@ -303,9 +304,7 @@ export default function Thread() {
   }, [fresh, id, needsModel, openSettings, outbox, replying, serverId, scrollMessageToEnd, freeze, reduceMotion]);
   // Removing a new chat's failed first message (it never became a chat) frees the composer to try again.
   const discard = useCallback((requestId: string) => {
-    const item = outbox.snapshot().find((one) => one.requestId === requestId);
-    if (item && !item.chatId) unsentNewChat(serverId, item.picks);
-    outbox.discard(requestId);
+    takeBack(serverId, outbox, requestId);
     setMade((current) => current?.requestId === requestId ? null : current);
   }, [outbox, serverId]);
   // A starter goes in the box, under what is there, to be finished with the keyboard up: the composer opens again on it.
@@ -334,7 +333,7 @@ export default function Thread() {
   const above = (
     <>
       {tight && settings.computers.length ? <ComposerLine><WhereItRuns chat={settings} onOpen={openSettings} /></ComposerLine> : null}
-      {down ? (
+      {down && (fresh || writable) ? (
         <ComposerLine>
           <View accessibilityRole="alert" testID="waiting-line" className="flex-row items-center gap-2 px-2">
             <SymbolView name="wifi.slash" size={15} tintColorClassName="accent-icon-muted" type="monochrome" />
@@ -427,8 +426,8 @@ export default function Thread() {
         ...(id && chat ? { headerRight: () => <SettleControl id={id} title={title} settled={chat.settledAt !== undefined} running={chat.isRunning} offline={offline} /> } : {}),
       }} />}
       <View className="px-4">
-        {/* What the line over the composer says is enough, unless there is something to do about it. */}
-        {connection.status === "outdated" || connection.status === "unauthorized" || (connection.status === "offline" && (connection.cause === "network" || connection.cause === "tailscale")) ? <ConnectionBanner /> : null}
+        {/* What the line over the composer says is enough, unless there is something to do about it, or nothing to write in. */}
+        {readOnly || !(fresh || writable) || connection.status === "outdated" || connection.status === "unauthorized" || (connection.status === "offline" && (connection.cause === "network" || connection.cause === "tailscale")) ? <ConnectionBanner /> : null}
         {asking && connection.status === "online" ? <NoEngineNotice serverKey={key} /> : null}
         {id && chat?.settledAt !== undefined ? <SettledLine id={id} title={title} settledAt={chat.settledAt} deletesAt={chat.deletesAt} offline={offline} /> : null}
       </View>

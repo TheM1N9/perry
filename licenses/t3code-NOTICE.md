@@ -139,7 +139,7 @@ click after a drag swallowed. Its Undo notice uses T3's `Toast`, placed above th
 calls follow Perry's desktop to-dos (`components/todos/todos.tsx`, `components/pet/pet.tsx`).
 
 The Library tab ports T3 Code's segmented control: `components/ui/SegmentedControl.shared.tsx` and
-`SegmentedControl.types.ts` as is, and `segmentedControlColors.ts` with the theme id a plain string (Perry has one
+`SegmentedControl.types.ts` with `disabled` added, and `segmentedControlColors.ts` with the theme id a plain string (Perry has one
 theme). `SegmentedControl.tsx` and `SegmentedControl.ios.tsx` name Perry's edits at their top: T3's own native control
 isn't in Perry's build, so Android and the web show T3's flat control, and an iPhone SwiftUI's segmented picker
 (`@expo/ui`). The theme stand-in gains T3's

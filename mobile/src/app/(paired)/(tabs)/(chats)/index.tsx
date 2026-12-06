@@ -12,7 +12,7 @@ import { Stack, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, View, type TextInputInstance } from "react-native";
 import type { SearchBarCommands } from "react-native-screens";
-import { useConvex, useOptionalQuery, useQuery } from "@/client/react";
+import { useConvex, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { whyNotSettle } from "@/lib/settled";
 import { NoEngineNotice } from "~/chats/no-engine";
@@ -20,6 +20,7 @@ import { readCachedChats, writeCachedChats, type CachedChat } from "~/chats/cach
 import type { ChatListItem } from "~/chats/contract";
 import { chatLabel, chatLabelIcon, when } from "~/chats/labels";
 import { isWaiting, outboxFor, useOutbox } from "~/chats/outbox";
+import { takeBack } from "~/chats/picks";
 import { useChatPages } from "~/chats/pages";
 import { settledCountName, useLiveMaybe, useSettleChat } from "~/chats/settle";
 import { chatState, stateLabel, stateWords, type Waiting } from "~/chats/status";
@@ -333,7 +334,7 @@ export default function Chats() {
         {orphans.map((item) => (
           <Notice key={item.requestId} tone={isWaiting(item) ? "quiet" : "warning"} message={`${isWaiting(item) ? "A new chat is waiting for a connection." : `A new chat's first message wasn't sent${item.error ? `: ${item.error}` : "."}`} “${(item.text || item.files.map((file) => file.voice ? "Voice note" : file.name).join(", ")).slice(0, 80)}”`}>
             <View className="flex-row gap-2">
-              <Button variant="secondary" label="Remove" onPress={() => outbox.discard(item.requestId)} />
+              <Button variant="secondary" label="Remove" onPress={() => takeBack(serverId, outbox, item.requestId)} />
               {isWaiting(item) ? null : <Button label="Retry" disabled={offline} onPress={() => outbox.retry(item.requestId)} />}
             </View>
           </Notice>

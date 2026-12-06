@@ -168,7 +168,7 @@ export default function Board() {
   const empty = lanes !== null && !shownApproval && !needs.length && !lanes.working.length && !lanes.next.length && !lanes.done.length && !lanes.failed.length;
 
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
-  const keepTop = useKeepTop((y) => list.current?.scrollTo({ y, animated: false }));
+  const { props: keepTop } = useKeepTop((y) => list.current?.scrollTo({ y, animated: false }));
 
   return (
     <View className="flex-1 bg-screen">
