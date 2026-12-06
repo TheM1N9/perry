@@ -11,6 +11,7 @@ import { callName, readPersona } from "./persona";
 import { linesOf, mentionsOf } from "./pages";
 import { vGuestMessage, vStoredFile, vTelegramMedia } from "./schema";
 import { pausedAt } from "./pause";
+import { avatarView, type AvatarView } from "./avatars";
 
 /**
  * Perry talking with people other than the owner, on Telegram and WhatsApp:
@@ -562,14 +563,20 @@ export const update = internalMutation({
 
 // --- Settings → People ------------------------------------------------------------------------------------------
 
+export type PersonRow = ContactView & { chatId?: Id<"conversations">; updatedAt: number; avatar: AvatarView };
+
+async function chatOfContact(ctx: QueryCtx, contact: Contact) {
+  return await ctx.db.query("conversations").withIndex("by_channel_external", (q) => q.eq("channel", contact.channel).eq("externalId", contact.externalId)).unique();
+}
+
 export const listForDashboard = query({
   args: { key: v.string() },
-  handler: async (ctx, args): Promise<Array<ContactView & { chatId?: Id<"conversations">; updatedAt: number }>> => {
+  handler: async (ctx, args): Promise<PersonRow[]> => {
     assertDashboardKey(args.key);
     const rows = (await ctx.db.query("contacts").collect()).filter((contact) => contact.status !== "known");
     return await Promise.all(rows.sort((a, b) => b.updatedAt - a.updatedAt).map(async (contact) => {
-      const chat = await ctx.db.query("conversations").withIndex("by_channel_external", (q) => q.eq("channel", contact.channel).eq("externalId", contact.externalId)).unique();
-      return { ...viewOf(contact), ...(chat ? { chatId: chat._id } : {}), updatedAt: contact.updatedAt };
+      const chat = await chatOfContact(ctx, contact);
+      return { ...viewOf(contact), ...(chat ? { chatId: chat._id } : {}), updatedAt: contact.updatedAt, avatar: avatarView(contact) };
     }));
   },
 });
@@ -598,6 +605,52 @@ export const theySaid = internalQuery({
 
 export type PersonMemory = { id: Id<"memories">; text: string; from: "you" | "them"; createdAt: number };
 
+const memoryItem = (memory: { _id: Id<"memories">; text: string; createdAt: number }, from: "you" | "them"): PersonMemory => ({ id: memory._id, text: memory.text, from, createdAt: memory.createdAt });
+
+/** What the owner's memories say about someone with a page in Brain → People: its own lines, then mentions elsewhere. */
+async function pageMemories(ctx: QueryCtx, page: Doc<"notes">): Promise<PersonMemory[]> {
+  const own = (await linesOf(ctx, page._id)).map((line) => ({ _id: line._id, text: line.text, createdAt: line.createdAt }));
+  const elsewhere = (await mentionsOf(ctx, page)).map((mention) => ({ _id: mention.id, text: mention.text, createdAt: 0 }));
+  return [...own, ...elsewhere].map((memory) => memoryItem(memory, "you"));
+}
+
+export type PersonView = PersonRow & {
+  /** Their own photo is kept, and what the owner chose to show instead, if anything. */
+  photo: boolean;
+  show?: "upload" | "generated";
+  pageId?: Id<"notes">;
+  memories: PersonMemory[];
+};
+
+/**
+ * One person's page in Settings → People (/settings/people/<id>): who they are, their picture, what Perry
+ * remembers of them from both sides (as memoriesForDashboard tells them apart), their chat, and their brief.
+ * Null for an id that is not a contact's, so an old or mistyped address shows as gone.
+ */
+export const personForDashboard = query({
+  args: { key: v.string(), id: v.string() },
+  handler: async (ctx, args): Promise<PersonView | null> => {
+    assertDashboardKey(args.key);
+    const id = ctx.db.normalizeId("contacts", args.id);
+    const contact = id ? await ctx.db.get(id) : null;
+    if (!contact) return null;
+    const chat = await chatOfContact(ctx, contact);
+    const memories: PersonMemory[] = [];
+    if (chat) {
+      for (const memory of await ctx.db.query("memories").withIndex("by_created").order("desc").collect()) {
+        if (memory.conversationId === chat._id && !memory.supersededBy) memories.push(memoryItem(memory, "them"));
+      }
+    }
+    const page = (await ctx.db.query("notes").withIndex("by_kind", (q) => q.eq("kind", "person")).collect()).find((note) => note.contactId === contact._id);
+    if (page) memories.push(...await pageMemories(ctx, page));
+    return {
+      ...viewOf(contact), ...(chat ? { chatId: chat._id } : {}), updatedAt: contact.updatedAt, avatar: avatarView(contact),
+      photo: Boolean(contact.avatar?.photo), ...(contact.avatar?.show ? { show: contact.avatar.show } : {}),
+      ...(page ? { pageId: page._id } : {}), memories,
+    };
+  },
+});
+
 /**
  * What Perry remembers about each person, for Settings → People: from the
  * owner's chats, the memories about them (memories.about); from their own
@@ -624,18 +677,15 @@ export const memoriesForDashboard = query({
     const byContact: Record<string, PersonMemory[]> = {};
     const pages: Record<string, Id<"notes">> = {};
     const others: Array<{ name: string; pageId?: Id<"notes">; memories: PersonMemory[] }> = [];
-    const item = (memory: { _id: Id<"memories">; text: string; createdAt: number }, from: "you" | "them"): PersonMemory => ({ id: memory._id, text: memory.text, from, createdAt: memory.createdAt });
     // What they said in their own chat.
     for (const memory of (await ctx.db.query("memories").withIndex("by_created").order("desc").collect())) {
       const theirs = memory.conversationId ? chatOf.get(memory.conversationId) : undefined;
-      if (theirs && !memory.supersededBy) (byContact[theirs] ??= []).push(item(memory, "them"));
+      if (theirs && !memory.supersededBy) (byContact[theirs] ??= []).push(memoryItem(memory, "them"));
     }
     // What the owner's memories say about each person: their page in People, as Brain shows it.
     const people = (await ctx.db.query("notes").withIndex("by_kind", (q) => q.eq("kind", "person")).collect()).sort((a, b) => a.title.localeCompare(b.title));
     for (const page of people) {
-      const own = (await linesOf(ctx, page._id)).map((line) => ({ _id: line._id, text: line.text, createdAt: line.createdAt }));
-      const elsewhere = (await mentionsOf(ctx, page)).map((mention) => ({ _id: mention.id, text: mention.text, createdAt: 0 }));
-      const memories = [...own, ...elsewhere].map((memory) => item(memory, "you"));
+      const memories = await pageMemories(ctx, page);
       if (page.contactId && shown.has(page.contactId)) {
         pages[page.contactId] = page._id;
         (byContact[page.contactId] ??= []).push(...memories);

@@ -5,9 +5,9 @@ import { SETTINGS_SECTIONS, type SettingsSection } from "@/lib/settings";
 
 type Props = { params: Promise<{ section: string }> };
 
-// Only the sections there are; any other address is a 404.
+// Only the sections there are; any other address is a 404. People has pages of its own (settings/people/).
 export const dynamicParams = false;
-export const generateStaticParams = () => SETTINGS_SECTIONS.map((section) => ({ section: section.slug }));
+export const generateStaticParams = () => SETTINGS_SECTIONS.filter((section) => section.slug !== "people").map((section) => ({ section: section.slug }));
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { section } = await params;

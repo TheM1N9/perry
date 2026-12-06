@@ -6,7 +6,6 @@ import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode }
 import { toast } from "sonner";
 import { useAction, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
-import { noteHref } from "@/convex/lib/notes";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { EngineUpdating, EngineView } from "@/convex/engines";
 import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, type Access } from "@/convex/lib/commands";
@@ -29,7 +28,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import Link from "next/link";
 import { TimePicker } from "@/components/ui/time-picker";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -45,11 +43,11 @@ import { ApprovalRules, Computers, RecentRequests } from "./computer";
 import { SyncDevices } from "../sync-devices";
 import { YourAssistant } from "./memory";
 import { Usage, UsageMoved } from "./usage";
-import { SaveStatus, useAutosave } from "../autosave";
 import { EngineChoice, useEngineChoices } from "../default-engine";
 import { dashboardAnalyticsAllowed, setDashboardAnalyticsConsent } from "@/lib/analytics";
 import { ActionButton, CodeDisplay, CommandLine, EmptyState, InfoTip, List, ListSkeleton, SecretInput, Section, SettingRow, SettingRows, StatusBadge, type Tone } from "../common";
 import { Internet } from "./internet";
+import { People } from "./people";
 import { ChatRetention } from "../chat-retention";
 
 /**
@@ -830,120 +828,6 @@ function Logins() {
         </div>
       </form>
     </Section>
-  );
-}
-
-/** What Perry remembers about one person: from the owner's chats, and from theirs, each forgettable. */
-function Remembered({ items }: { items?: Array<{ id: Id<"memories">; text: string; from: "you" | "them" }> }) {
-  const { dashboardKey } = useSession();
-  const forget = useMutation(api.dashboard.deleteMemory);
-  if (!items?.length) return null;
-  return (
-    <ul className="mt-2 grid gap-1 border-l pl-3">
-      {items.map((item) => (
-        <li key={item.id} className="group flex items-start justify-between gap-2 text-sm">
-          <p className="min-w-0 text-pretty">
-            <span className="text-foreground">{item.text}</span>
-            <span className="ml-1.5 text-xs text-muted-foreground">{item.from === "you" ? "from your chats" : "from their chat"}</span>
-          </p>
-          <ActionButton variant="ghost" size="sm" className="h-6 shrink-0 px-2 text-xs text-muted-foreground opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100"
-            action={() => forget({ key: dashboardKey, id: item.id })} success="Forgotten.">Forget</ActionButton>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-const PEOPLE_STATUS = { allowed: { label: "Talks with Perry", tone: "success" }, pending: { label: "Waiting for you", tone: "warning" }, blocked: { label: "Blocked", tone: "neutral" }, known: { label: "Not yet", tone: "neutral" } } as const;
-
-/**
- * Who Perry talks with besides the owner, on WhatsApp and Telegram
- * (convex/contacts.ts): allowed once, by the owner, then both ways. Each chat
- * is sealed off from everything of the owner's; its brief is all Perry knows
- * of the owner there.
- */
-function People() {
-  const { dashboardKey } = useSession();
-  const people = useQuery(api.contacts.listForDashboard, { key: dashboardKey });
-  const remembered = useQuery(api.contacts.memoriesForDashboard, { key: dashboardKey });
-  const set = useMutation(api.contacts.setForDashboard);
-  const now = useNow();
-  const [editing, setEditing] = useState<Id<"contacts"> | null>(null);
-
-  return (
-    <Section title="Contacts" tip="What Perry learns about someone in your chats stays in yours, and from theirs in theirs. You're asked before Perry first talks with anyone.">
-      {people === undefined ? <ListSkeleton /> : people.length === 0 && !remembered?.others.length ? <EmptyState title="Nobody yet" /> : (
-        <List label="People">
-          {people.map((person) => (
-            <li key={person.id} className="py-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="truncate text-sm font-medium">{person.name}</p>
-                    <StatusBadge tone={PEOPLE_STATUS[person.status].tone}>{PEOPLE_STATUS[person.status].label}</StatusBadge>
-                  </div>
-                  <p className="truncate text-sm text-muted-foreground">
-                    {[person.kind === "group" ? "Group" : person.handle, person.channel === "whatsapp" ? "WhatsApp" : "Telegram"].filter(Boolean).join(" · ")} · {ago(person.updatedAt, now)}
-                  </p>
-                  {editing !== person.id && (
-                    <p className="mt-1 text-sm text-pretty text-muted-foreground">
-                      {person.brief ? <>May share: <span className="text-foreground">{person.brief}</span></> : "Shares nothing about you."}
-                    </p>
-                  )}
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  {person.chatId && <Button variant="ghost" size="sm" render={<Link href={`/chat/${person.chatId}`} />}>Open chat</Button>}
-                  {remembered?.pages[person.id] && <Button variant="ghost" size="sm" render={<Link href={noteHref(remembered.pages[person.id])} />}>Page</Button>}
-                  {editing !== person.id && <Button variant="ghost" size="sm" onClick={() => setEditing(person.id)}>Brief</Button>}
-                  {person.status === "blocked"
-                    ? <ActionButton variant="ghost" size="sm" action={() => set({ key: dashboardKey, id: person.id, status: "allowed" })} success={`Perry talks with ${person.name} again.`}>Allow</ActionButton>
-                    : <ActionButton variant="ghost" size="sm" className="text-destructive" action={() => set({ key: dashboardKey, id: person.id, status: "blocked" })} success={`${person.name} is blocked.`}
-                        confirm={{ title: `Block ${person.name}?`, body: "Perry stops answering them and will not write to them. You can allow them again here.", label: "Block" }}>Block</ActionButton>}
-                </div>
-              </div>
-              <Remembered items={remembered?.byContact[person.id]} />
-              {editing === person.id && (
-                <Brief key={person.id} id={person.id} name={person.name} brief={person.brief ?? ""} onDone={() => setEditing(null)}
-                  save={(brief) => set({ key: dashboardKey, id: person.id, brief })} />
-              )}
-            </li>
-          ))}
-        </List>
-      )}
-      {remembered && remembered.others.length > 0 && (
-        <div className="mt-4">
-          <h3 className="mb-2 text-sm font-medium">Others you&apos;ve told Perry about</h3>
-          <List label="Others you've told Perry about">
-            {remembered.others.map((person) => (
-              <li key={person.pageId ?? person.name} className="py-3">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-sm font-medium">{person.name}</p>
-                  {person.pageId && <Button variant="ghost" size="sm" render={<Link href={noteHref(person.pageId)} />}>Page</Button>}
-                </div>
-                <Remembered items={person.memories} />
-              </li>
-            ))}
-          </List>
-        </div>
-      )}
-    </Section>
-  );
-}
-
-/** What Perry may share with one person, saved as you type; Done or Esc puts it away once it is saved. */
-function Brief({ id, name, brief, save, onDone }: { id: string; name: string; brief: string; save: (brief: string) => Promise<unknown>; onDone: () => void }) {
-  const text = useAutosave({ draftKey: `contact.${id}`, saved: brief, save });
-  const done = () => void text.flush().then((ok) => { if (ok) onDone(); });
-  return (
-    <div className="mt-2 grid gap-2">
-      <Textarea value={text.value} rows={3} autoFocus aria-label={`What Perry may share with ${name}`} placeholder={`What Perry may share with ${name}, like “my gym times”`} {...text.field}
-        onChange={(event) => text.change(event.target.value)}
-        onKeyDown={(event) => { if (event.key === "Escape" || (event.key === "Enter" && (event.metaKey || event.ctrlKey))) { event.preventDefault(); done(); } }} />
-      <div className="flex items-center justify-end gap-3">
-        <SaveStatus state={text.state} onRetry={() => void text.flush()} className="flex-1" />
-        <Button variant="ghost" size="sm" onClick={done}>Done</Button>
-      </div>
-    </div>
   );
 }
 

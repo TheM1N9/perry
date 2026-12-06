@@ -51,4 +51,8 @@ crons.interval("read the calendar for meetings", { minutes: 5 }, internal.meetin
 // Settled chats (settle.ts): settle chats idle past the owner's days, and delete settled ones kept past theirs.
 crons.interval("settle idle chats", { hours: 1 }, internal.settle.sweep, {});
 
+// People's Telegram photos, kept in Perry's storage and asked for again now and then (avatars.ts). WhatsApp's come
+// over its own connection (server/whatsapp.ts).
+crons.interval("refresh people's photos", { minutes: 5 }, internal.avatars.refreshTelegram, {});
+
 export default crons;

@@ -30,15 +30,17 @@ const ELSEWHERE = { label: "Memory and apps", pages: [
  */
 export function SettingsShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const selected = SETTINGS_SECTIONS.find((section) => pathname === `/settings/${section.slug}`);
+  const selected = SETTINGS_SECTIONS.find((section) => pathname === `/settings/${section.slug}` || pathname?.startsWith(`/settings/${section.slug}/`));
   const current = selected?.slug;
+  // A page inside a section (one person in People) heads itself, with its way back.
+  const inside = Boolean(selected && pathname !== `/settings/${selected.slug}`);
   return (
     <Page title="Settings" wide>
       <div className="lg:grid lg:grid-cols-[12rem_minmax(0,1fr)] lg:gap-8 xl:gap-10">
         <SectionNav current={current} />
         <SectionSwitcher current={current} />
         <div className="min-w-0 max-w-2xl text-sm [&_input]:text-base [&_textarea]:text-base md:pointer-fine:[&_input]:text-sm md:pointer-fine:[&_textarea]:text-sm">
-          <h2 className="mb-6 hidden text-xl font-semibold tracking-tight lg:block">{selected?.label}</h2>
+          {!inside && <h2 className="mb-6 hidden text-xl font-semibold tracking-tight lg:block">{selected?.label}</h2>}
           <PageInPage variant="settings" title={selected?.label}>{children}</PageInPage>
           <Suspense><FindBlock /></Suspense>
         </div>
