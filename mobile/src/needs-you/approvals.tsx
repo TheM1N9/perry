@@ -8,7 +8,8 @@ import type { PendingApproval } from "@/convex/approvals";
 import { space } from "~/theme";
 import { Text } from "~/ui";
 
-export const KIND = { command: "run a command", file: "change files", write: "write a file", browser: "do this in its browser", contact: "talk with someone new", message: "message someone", brain: "change Brain", tool: "confirm a tool request", permission: "use additional computer access" } as const;
+/** What an approval asks to do, after "wants to"; the Chats list says it too ("Perry wants to run a command"). */
+export const APPROVAL_ASKS = { command: "run a command", file: "change files", write: "write a file", browser: "do this in its browser", contact: "talk with someone new", message: "message someone", brain: "change Brain", tool: "confirm a tool request", permission: "use additional computer access" } as const;
 
 /** The lines a change to Brain would turn into other lines, or move. */
 export function Proposal({ approval }: { approval: PendingApproval & { proposal: NonNullable<PendingApproval["proposal"]> } }) {

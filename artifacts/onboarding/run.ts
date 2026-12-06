@@ -1,17 +1,18 @@
 /**
  * First run on a computer that has nothing, end to end: see README.md.
- *   TMPDIR=<a folder on disk> bun artifacts/onboarding/run.ts <outDir>
+ *   bun artifacts/onboarding/run.ts <outDir> <release-dir>
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { FAKE_AGENT, REPO, redact, sleep } from "../engine-acp/harness";
 import { desktopApps, freePort, openRoom, type DesktopApp } from "../desktop-app/room";
 
 const outDir = resolve(process.argv[2] ?? "");
-if (!process.argv[2]) throw new Error("usage: bun artifacts/onboarding/run.ts <outDir>");
+const release = resolve(process.argv[3] ?? "");
+if (!process.argv[2] || !process.argv[3]) throw new Error("usage: bun artifacts/onboarding/run.ts <outDir> <release-dir>");
 if (process.platform !== "linux") throw new Error("This check is Linux only (see README.md).");
 mkdirSync(outDir, { recursive: true });
 
@@ -35,20 +36,13 @@ async function until(test: () => boolean | Promise<boolean>, what: string, secon
   throw new Error(`timed out waiting for ${what}${last ? ` (${String((last as Error)?.message ?? last).slice(0, 200)})` : ""}`);
 }
 
-// --- This computer's own tools, to stand in for the downloads (read before the room takes HOME) -----
+// --- The release the app downloads: the perry command's for this computer, as the release workflow packs it ---------
 
-const which = (name: string) => spawnSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).stdout.trim();
-const own = {
-  node: realpathSync(which("node")),
-  bun: process.execPath,
-  pnpm: realpathSync(which("pnpm")),
-  store: dirname(spawnSync("pnpm", ["store", "path"], { cwd: REPO, encoding: "utf8" }).stdout.trim()),
-};
-const versionOf = (program: string) => spawnSync(program, ["--version"], { encoding: "utf8" }).stdout.trim().replace(/^v/, "");
-const versions = { node: versionOf(own.node), bun: versionOf(own.bun), pnpm: versionOf(own.pnpm) };
-const npmDir = join(dirname(dirname(own.node)), "lib", "node_modules", "npm");
-if (!existsSync(join(npmDir, "bin", "npm-cli.js"))) throw new Error(`No npm beside ${own.node}`);
-if (!/^10\./.test(versions.pnpm)) throw new Error(`Perry's lockfile is pnpm 10's; this computer's pnpm is ${versions.pnpm}.`);
+if (basename(release) !== "perry" || !existsSync(join(release, "node", "bin", "node")) || !existsSync(join(release, "bin", "perry"))) {
+  throw new Error(`${release} is not a release of the perry command for Linux (a folder named perry, with node/ and bin/perry)`);
+}
+const version: string = JSON.parse(readFileSync(join(release, "perry-artifact.json"), "utf8")).version;
+const ARCHIVE = "perry-linux-x64.tar.gz";
 
 const desktopRoom = await openRoom();
 const { room, dirs } = desktopRoom;
@@ -62,40 +56,25 @@ const tar = (args: string[], cwd = fixtures) => {
 };
 const digest = (file: string, algorithm: "sha256" | "sha512" | "sha1", encoding: "hex" | "base64") => createHash(algorithm).update(readFileSync(file)).digest(encoding);
 
-// Node.js as nodejs.org ships it: node-v<version>-linux-x64/{bin/node, bin/npm -> ../lib/node_modules/npm/bin/npm-cli.js}.
-const nodeName = `node-v${versions.node}-linux-x64`;
-mkdirSync(join(fixtures, "node", nodeName, "bin"), { recursive: true });
-copyFileSync(own.node, join(fixtures, "node", nodeName, "bin", "node"));
-chmodSync(join(fixtures, "node", nodeName, "bin", "node"), 0o755);
-cpSync(npmDir, join(fixtures, "node", nodeName, "lib", "node_modules", "npm"), { recursive: true, dereference: true });
-symlinkSync("../lib/node_modules/npm/bin/npm-cli.js", join(fixtures, "node", nodeName, "bin", "npm"));
-symlinkSync("../lib/node_modules/npm/bin/npx-cli.js", join(fixtures, "node", nodeName, "bin", "npx"));
-tar(["-czf", "node.tar.gz", "-C", join(fixtures, "node"), nodeName]);
-// Bun and pnpm as their npm packages for this system: package/bin/bun, package/pnpm.
-mkdirSync(join(fixtures, "bun", "package", "bin"), { recursive: true });
-copyFileSync(own.bun, join(fixtures, "bun", "package", "bin", "bun"));
-chmodSync(join(fixtures, "bun", "package", "bin", "bun"), 0o755);
-tar(["-czf", "bun.tgz", "-C", join(fixtures, "bun"), "package"]);
-mkdirSync(join(fixtures, "pnpm", "package"), { recursive: true });
-copyFileSync(own.pnpm, join(fixtures, "pnpm", "package", "pnpm"));
-chmodSync(join(fixtures, "pnpm", "package", "pnpm"), 0o755);
-tar(["-czf", "pnpm.tgz", "-C", join(fixtures, "pnpm"), "package"]);
-// Perry's source as GitHub's archive of a commit has it, from this checkout as it is (changes not committed included).
-const listed = spawnSync("git", ["ls-files", "-co", "--exclude-standard", "-z"], { cwd: REPO, encoding: "utf8" }).stdout.split("\0").filter((name) => name && existsSync(join(REPO, name)));
-writeFileSync(join(fixtures, "files.txt"), `${listed.join("\0")}\0`);
-tar(["-czf", join(fixtures, "perry.tar.gz"), "--null", "-T", join(fixtures, "files.txt"), "--transform", "s,^,perry-e2e/,"], REPO);
-// Grok Build's npm package, its `grok` the fake agent run by the Bun Perry downloaded.
+tar(["-czf", join(fixtures, ARCHIVE), "-C", dirname(release), "perry"]);
+writeFileSync(join(fixtures, "release.json"), `${JSON.stringify({ version, commit: "e2e", channel: "nightly" })}\n`);
+// The first run gets a checksum that doesn't match: setup must refuse the download, say so, and get it again after Try again.
+const writeSums = (sum: string) => writeFileSync(join(fixtures, "SHA256SUMS"), `${sum}  ${ARCHIVE}\n`);
+writeSums(createHash("sha256").update("not perry").digest("hex"));
+// Grok Build's npm package, its `grok` the fake agent run by this test's own Bun.
 const fakeAgentHome = join(room, "fake-grok");
 mkdirSync(join(fixtures, "grok", "package", "bin"), { recursive: true });
 writeFileSync(join(fixtures, "grok", "package", "package.json"), JSON.stringify({ name: "@xai-official/grok", version: "1.0.42", bin: { grok: "bin/grok" } }));
-writeFileSync(join(fixtures, "grok", "package", "bin", "grok"), `#!/bin/sh\nFAKE_ACP_HOME="${fakeAgentHome}" exec "${join(PERRY, "runtime", "bun", "bin", "bun")}" "${FAKE_AGENT}" --profile grok "$@"\n`, { mode: 0o755 });
+writeFileSync(join(fixtures, "grok", "package", "bin", "grok"), `#!/bin/sh\nFAKE_ACP_HOME="${fakeAgentHome}" exec "${process.execPath}" "${FAKE_AGENT}" --profile grok "$@"\n`, { mode: 0o755 });
 tar(["-czf", "grok.tgz", "-C", join(fixtures, "grok"), "package"]);
 
-// --- The downloads, and npm's registry, from a server of its own --------------------------------
+// --- The release, and npm's registry, from a server of its own: PERRY_RELEASES, as GitHub's releases are laid out -----
 
 const served: string[] = [];
-const files: Record<string, string> = { "/node.tar.gz": "node.tar.gz", "/bun.tgz": "bun.tgz", "/pnpm.tgz": "pnpm.tgz", "/perry.tar.gz": "perry.tar.gz", "/registry/grok.tgz": "grok.tgz" };
+const NIGHTLY = "/download/nightly";
+const files: Record<string, string> = { [`${NIGHTLY}/release.json`]: "release.json", [`${NIGHTLY}/SHA256SUMS`]: "SHA256SUMS", [`${NIGHTLY}/${ARCHIVE}`]: ARCHIVE, "/registry/grok.tgz": "grok.tgz" };
 const PORTS = { files: await freePort(), perry: await freePort() };
+if (PORTS.perry === 7377 || PORTS.files === 7377) throw new Error("A test never uses the owner's port, 7377.");
 const FILES = `http://127.0.0.1:${PORTS.files}`;
 const grokTgz = join(fixtures, "grok.tgz");
 const packument = {
@@ -120,16 +99,6 @@ const server = createServer((request, response) => {
   response.end(JSON.stringify({ error: "Not found" }));
 }).listen(PORTS.files, "127.0.0.1");
 
-const manifestFile = join(room, "manifest.json");
-const writeManifest = (bunChecksum: string) => writeFileSync(manifestFile, JSON.stringify({
-  node: { version: versions.node, files: { "linux-x64": { url: `${FILES}/node.tar.gz`, sha256: digest(join(fixtures, "node.tar.gz"), "sha256", "hex") } } },
-  bun: { version: versions.bun, files: { "linux-x64": { url: `${FILES}/bun.tgz`, sha512: bunChecksum } } },
-  pnpm: { version: versions.pnpm, files: { "linux-x64": { url: `${FILES}/pnpm.tgz`, sha512: digest(join(fixtures, "pnpm.tgz"), "sha512", "base64") } } },
-  source: { ref: "e2e", url: `${FILES}/perry.tar.gz`, sha256: digest(join(fixtures, "perry.tar.gz"), "sha256", "hex") },
-}, null, 2));
-// The first run gets Bun with the wrong checksum: setup must refuse it, say so, and go on from there after Try again.
-writeManifest(createHash("sha512").update("not bun").digest("base64"));
-
 // --- A computer with nothing on it: no Node, Bun, pnpm, git or engine on PATH -----------------------
 
 const BLOCKED = new Set(["node", "nodejs", "npm", "npx", "pnpm", "pnpx", "bun", "bunx", "corepack", "yarn", "deno", "git", "codex", "claude", "grok", "opencode", "cursor-agent", "brew"]);
@@ -150,8 +119,6 @@ for (const name of ["systemctl", "journalctl"]) symlinkSync(join(REPO, "artifact
 const PATH = `${shims}:${bare}`;
 const missing = ["node", "npm", "pnpm", "bun", "git", "grok"].filter((name) => spawnSync("sh", ["-c", `command -v ${name}`], { env: { PATH } }).status === 0);
 check("cleanMachine", missing.length === 0, missing.length ? { found: missing } : { blocked: [...BLOCKED] });
-// pnpm takes Perry's packages from this computer's store (nothing big from the network); npm's registry is the one above.
-writeFileSync(join(HOME, ".npmrc"), `store-dir=${own.store}\nprefer-offline=true\n`);
 
 // --- The desktop app, as installed: its own folder, nowhere near a Perry checkout -------------------
 
@@ -164,7 +131,8 @@ symlinkSync(join(REPO, "pet", "node_modules"), join(appRoot, "pet", "node_module
 
 const BASE = `http://127.0.0.1:${PORTS.perry}`;
 const apps = desktopApps(desktopRoom, { BASE, home: PERRY, until }, outDir);
-const env = { PATH, PERRY_SETUP_MANIFEST: manifestFile, PERRY_NPM_REGISTRY: `${FILES}/registry`, FAKE_ACP_LOGIN_MS: "2000" };
+// Perry's port is the test's own: his settings take PERRY_PORT from the environment `perry setup` runs in.
+const env = { PATH, PERRY_RELEASES: FILES, PERRY_CHANNEL: "nightly", PERRY_PORT: String(PORTS.perry), PERRY_NPM_REGISTRY: `${FILES}/registry`, FAKE_ACP_LOGIN_MS: "2000" };
 const timeline: Array<{ at: number; step: string; state: string; detail: string }> = [];
 const started = Date.now();
 const texts: string[] = [];
@@ -192,7 +160,7 @@ try {
   check("firstScreenOffersSetup", first.includes("Set up Perry on this computer") && first.includes("Pair with your Perry"), redact(first).slice(0, 600));
   if (!checks.firstScreenOffersSetup) throw new Error("no setup on the first screen");
 
-  // 2. Set up: the checklist runs; Bun's download doesn't match its checksum, which stops it with words and Try again.
+  // 2. Set up: the checklist runs; Perry's download doesn't match its checksum, which stops it with words and Try again.
   const watch = async (until_: (state: Setup) => boolean, what: string, seconds: number) => {
     let shotAt = 0;
     let last: Setup | null = null;
@@ -221,28 +189,35 @@ try {
   await shot("03-checksum-refused.png");
   const refusedText = await text();
   texts.push(refusedText);
-  check("badChecksumRefused", refused.steps[0].state === "failed" && /checksum/.test(refused.error?.message ?? "") && refusedText.includes("Try again")
-    && !existsSync(join(PERRY, "runtime", "bun")) && existsSync(join(PERRY, "runtime", "node", ".install-complete.json")), { error: refused.error?.message, steps: refused.steps.map((step) => `${step.id}:${step.state}`) });
+  const runtimeLeft = existsSync(join(PERRY, "runtime")) ? readdirSync(join(PERRY, "runtime")) : [];
+  const versionsLeft = existsSync(join(PERRY, "runtime", "versions")) ? readdirSync(join(PERRY, "runtime", "versions")) : [];
+  check("badChecksumRefused", refused.steps[0].id === "perry" && refused.steps[0].state === "failed" && /didn't check out/.test(refused.error?.message ?? "")
+    && /checksum/.test(refused.error?.details ?? "") && refusedText.includes("Try again")
+    && versionsLeft.length === 0 && !runtimeLeft.some((entry) => entry.startsWith(".update-")) && !existsSync(join(PERRY, "runtime", "current")),
+    { error: refused.error, steps: refused.steps.map((step) => `${step.id}:${step.state}`), runtime: runtimeLeft, versions: versionsLeft });
 
-  // 3. Try again, with the right checksum: everything from Node.js to Perry running in the background.
-  writeManifest(digest(join(fixtures, "bun.tgz"), "sha512", "base64"));
+  // 3. Try again, with the right checksum: the release downloaded, and Perry running from it in the background.
+  writeSums(digest(join(fixtures, ARCHIVE), "sha256", "hex"));
   await app.page<boolean>(`document.getElementById("setup-retry").click(), true`);
-  const finished = await watch((state) => !state.running && (state.done || Boolean(state.error)), "setup to finish", 30 * 60);
+  const finished = await watch((state) => !state.running && (state.done || Boolean(state.error)), "setup to finish", 15 * 60);
   if (!finished.done) {
     await shot("04-setup-stopped.png");
     check("setupFinished", false, { error: finished.error, steps: finished.steps });
     throw new Error("setup stopped");
   }
   check("setupFinished", finished.steps.every((step) => step.state === "done"), finished.steps.map((step) => `${step.id}: ${step.detail.replaceAll(HOME, "~")}`));
-  const record = (tool: string) => { try { return JSON.parse(readFileSync(join(PERRY, "runtime", tool, ".install-complete.json"), "utf8")).version; } catch { return null; } };
   const downloads = (path: string) => served.filter((item) => item === path).length;
-  check("toolsInPerrysFolder", record("node") === versions.node && record("bun") === versions.bun && record("pnpm") === versions.pnpm
-    && downloads("/node.tar.gz") === 1 && downloads("/bun.tgz") === 2 && downloads("/pnpm.tgz") === 1 && downloads("/perry.tar.gz") === 1,
-    { versions: { node: record("node"), bun: record("bun"), pnpm: record("pnpm") }, downloads: Object.fromEntries(Object.keys(files).map((path) => [path, downloads(path)])) });
+  const current = (() => { try { return readlinkSync(join(PERRY, "runtime", "current")); } catch { return null; } })();
+  const installed = (() => { try { return JSON.parse(readFileSync(join(PERRY, "runtime", "versions", version, "perry-artifact.json"), "utf8")).version; } catch { return null; } })();
+  const leftovers = ["node", "bun", "pnpm"].filter((tool) => existsSync(join(PERRY, "runtime", tool))).concat(existsSync(join(PERRY, "app")) ? ["app"] : []);
+  check("releaseInPerrysFolder", current !== null && resolve(join(PERRY, "runtime"), current) === join(PERRY, "runtime", "versions", version) && installed === version
+    && leftovers.length === 0 && downloads(`${NIGHTLY}/${ARCHIVE}`) === 2,
+    { current, installed, leftovers, downloads: Object.fromEntries(Object.keys(files).map((path) => [path, downloads(path)])) });
   const unit = readFileSync(join(dirs.config, "systemd", "user", "perry-runner.service"), "utf8");
   const launcher = readFileSync(join(PERRY, "bin", "perry"), "utf8");
-  check("perryRunsInTheBackground", unit.includes(join(PERRY, "runtime", "bun", "bin", "bun")) && unit.includes(join(PERRY, "app")) && launcher.includes(join(PERRY, "runtime", "node", "bin"))
-    && (await fetch(`${BASE}/api/backend/http/health`, { signal: AbortSignal.timeout(20_000) }).then((r) => r.json(), () => null))?.ok === true, { unitExecStart: unit.split("\n").find((line) => line.startsWith("ExecStart="))?.replaceAll(HOME, "~") });
+  check("perryRunsInTheBackground", unit.includes(join(PERRY, "runtime", "current", "node", "bin", "node")) && launcher.includes(join(PERRY, "runtime", "current", "bin"))
+    && (await fetch(`${BASE}/api/backend/http/health`, { signal: AbortSignal.timeout(20_000) }).then((r) => r.json(), () => null))?.ok === true,
+    { unitExecStart: unit.split("\n").find((line) => line.startsWith("ExecStart="))?.replaceAll(HOME, "~"), launcher: launcher.replaceAll(HOME, "~") });
 
   // 4. The app finds Perry by himself and opens the dashboard, signed in, on its first page.
   await until(() => app!.signedIn(BASE), "the dashboard, signed in", 180);
@@ -302,7 +277,7 @@ try {
     seconds: Math.round((Date.now() - started) / 1000),
     checks, notes, timeline,
     downloads: served.filter((path) => path !== "/registry/@xai-official/grok"),
-    versions,
+    version,
   }, null, 2)}\n`);
   const serviceLog = join(dirs.run, "fake-systemd", "perry-runner.service.log");
   if (existsSync(serviceLog)) writeFileSync(join(outDir, "perry.log"), redact(readFileSync(serviceLog, "utf8").replaceAll(HOME, "~")).slice(-200_000));

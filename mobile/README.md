@@ -96,6 +96,26 @@ to-dos, the Library's lists and downloads), and asks Perry to forget its push
 token (`push:unregister`) when Perry can be reached. The device stays listed in
 Perry's Settings → Devices, without a push token, until it is removed there.
 
+## Chats
+
+The Chats tab lists chats as T3 Code's home list does: a chat's title, the time of
+its last message, and where it stands in words, status first in T3's order: Approval
+(with what Perry wants, "Perry wants to run a command"), Question, Working with its
+time ticking each second by Perry's clock ("Working · 0:08"), Failed, Not sent, and New
+reply for a reply not yet seen; under the title, the chat's last message (Perry sends
+it with the list when asked, `preview`); a guest or group chat is marked read only. A banner on top, "Needs you · 2 things are waiting", opens the
+Board while approvals or questions wait. When something is wrong, Perry's status takes
+the title's place after 0.8 s ("Connecting…", "Reconnecting…", "Can't reach Perry",
+"Perry is paused"), and one notice says why, with Try again; loading lines and spinners wait 0.4 s and then stay at least 0.4 s
+(`src/ui/steady.ts`). Search looks through titles and messages. Swiping a chat left
+past the middle settles it, with a light haptic as it arms and Undo in the notice at
+the foot for 5 s; a shorter swipe shows the Settle button. Settled chats wait under
+Settled, a shelf with its count at the end of the list, each a swipe from coming
+back. New chat is the pencil in the header on iPhone and the floating button on
+Android. A cold start paints the list as last seen at once, with a thin line under
+the header while Perry's comes (`src/ui/progress-line.tsx`); without Perry that list
+stays, read only, and says it can't reach Perry; with nothing kept, the tab says so.
+
 ## The Board
 
 The Board tab, in the desktop Board's lanes (`src/board/lanes.ts`), shows what
@@ -303,7 +323,8 @@ share sheet need a simulator or a phone.
 | `src/t3/` | T3 Code's mobile components, ported with its file layout; `src/t3/lib/gt.tsx` and the appearance and layout stand-ins replace T3-only modules |
 | `src/perry/` | `usePerry()`, pairing, a pairing link opened while paired (`pair-link.ts`, `pair-link-sheet.tsx`), finding the server's address, the connection, where the key is kept |
 | `src/settings/` | The Settings gear, the page frame and its words, and the Notifications and Chats pages' parts |
-| `src/chats/` | The Chats tab's parts: list pages, the outbox that sends each message once, uploads, voice notes, settling, and the chat screen's message list (`feed.tsx`, on Legend List: `feed-list.tsx` on the phone, `feed-list.web.tsx` in a browser), run folds (`work.tsx`), composer, and the approvals and questions docked above it (`dock.tsx`) |
+| `src/chats/` | The Chats tab's parts: list pages and search (`pages.ts`), the list as last seen, painted at once and kept for offline (`cache.ts`), the outbox that sends each message once, uploads, voice notes, settling and its Undo (`settle.tsx`), states in words with what waits on the owner (`status.tsx`), and the chat screen's message list (`feed.tsx`, on Legend List: `feed-list.tsx` on the phone, `feed-list.web.tsx` in a browser), run folds (`work.tsx`), composer, and the approvals and questions docked above it (`dock.tsx`) |
+| `src/t3/features/home/` | The Chats list, T3 Code's home list: the list (`HomeScreen.tsx`, on Legend List), swipe to settle (`thread-swipe-actions.tsx`), the Undo notice, the empty states and Android's New chat button; its rows are `src/t3/features/threads/thread-list-v2-items.tsx` |
 | `src/board/` | The Board's parts: lanes from Perry's Board (`lanes.ts`), rows, the kept copy, the badge's count, Pause, the shared one-second tick, motion, and the action sheet (`ask.tsx`, drawn in the page on the web) |
 | `src/needs-you/` | The answering the Board and a chat's docked cards share (`decide.ts`, `useQuestionAnswers`, `useTaskAnswer`) |
 | `src/todos/` | The To-dos tab's parts: sections and the badge's count (`list.ts`), days and repeats on Perry's clock, the owner's timezone (`zone.ts`), the calls with their Undo (`actions.ts`, `undo.tsx`), quick add, rows and their swipe, the kept copy, and the sheet's date and time picker (`when-field.tsx`, `.ios.tsx`, `.android.tsx`) |
