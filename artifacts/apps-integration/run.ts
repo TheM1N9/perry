@@ -90,6 +90,9 @@ type Sent = { via: "phone" | "dashboard"; path: string; status?: number; body: s
 const sent: Sent[] = [];
 /** The next call to this function gets its headers (200), then the connection closes: no body. */
 let cutAfterHeaders: string | null = null;
+let rejectRename = false;
+/** While set, the phone's read of the to-do list fails. */
+let failTodos = false;
 const cuts: string[] = [];
 const streams = new Set<ServerResponse>();
 const localPeers = new Set(["127.0.0.1", "::1", ...own]);
@@ -106,6 +109,19 @@ const handler = (via: Sent["via"]) => (req: IncomingMessage, res: ServerResponse
     if (url.pathname === "/api/backend/call") try { path = String(JSON.parse(raw.toString()).path); } catch { /* not JSON: kept under its address */ }
     const row: Sent = { via, path, body: raw.toString(), headers: req.headers };
     sent.push(row);
+    if (via === "phone" && path === "todos:edit" && rejectRename) {
+      rejectRename = false;
+      row.status = 503;
+      res.writeHead(503, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "Could not save the rename" }));
+      return;
+    }
+    if (via === "phone" && path === "todos:board" && failTodos) {
+      row.status = 503;
+      res.writeHead(503, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "Could not read the to-dos" }));
+      return;
+    }
     const cut = cutAfterHeaders !== null && path === cutAfterHeaders;
     if (cut) { cutAfterHeaders = null; cuts.push(path); }
     const onward = forward({ host: "127.0.0.1", port: PORT, path: req.url, method: req.method, headers: { ...req.headers, "accept-encoding": "identity" } }, (answer) => {
@@ -696,7 +712,10 @@ try {
     // "2pm" is always forward: today's while it is still to come on the owner's clock, else tomorrow's.
     const today = onOwnersClock(Date.now(), timezone);
     const tomorrow = today.hour >= 14;
-    const reading = `${tomorrow ? "Tomorrow" : "Today"}, 2:00 PM`;
+    const clock = await inPage<string>(`function () {
+      return new Date(2026, 0, 1, 14).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    }`);
+    const reading = `${tomorrow ? "Tomorrow" : "Today"}, ${clock}`;
     await p.type('[data-testid="todo-add"]', TODO_TYPED);
     await until(async () => (await inPage<string>(`function () { return document.querySelector('[data-testid="todo-reading"]')?.innerText ?? ""; }`)) === reading, `the reading "${reading}"`, 10);
     await p.shot("18-todos-reading");
@@ -773,6 +792,15 @@ try {
     await until(() => p.visible('[data-testid="todo-title"]'), "the title in the sheet", 20);
     await inPage<boolean>(`function () { const e = document.querySelector('[data-testid="todo-title"]'); e.focus(); e.select(); return true; }`);
     await p.send("Input.insertText", { text: TODO_RENAMED });
+    rejectRename = true;
+    try {
+      await inPage(`function () { document.querySelector('[data-testid="todo-title"]').blur(); }`);
+      await onScreen("Couldn't rename the to-do", 10);
+      assert.equal(await inPage<string>(`function () { return document.querySelector('[data-testid="todo-title"]').value; }`), TODO_RENAMED);
+      assert.ok(await todoNamed(TODO_TITLE), "the rejected rename changed Perry's title");
+    } finally {
+      rejectRename = false;
+    }
     await p.tapText("Every day", "radio");
     await until(async () => /^\d+ \d+ \* \* \*$/.test((await todoNamed(TODO_TITLE) ?? await todoNamed(TODO_RENAMED))?.repeat ?? ""), "a daily repeat on Perry's list", 20);
     await p.shot("24-todos-sheet");
@@ -811,23 +839,31 @@ try {
 
   await step("todoNotificationOpensTheTab", async () => {
     assert.ok(todoId, "no to-do to be reminded of");
-    await tab("Chats", "/");
-    await until(() => p.visible('[aria-label="New chat"]'), "the chat list", 20);
-    assert.equal(await openNotification("push-todo", { kind: "todo", todoId }), true, "the app does not listen for taps");
-    await until(async () => (await p.js(`location.pathname`) as string).startsWith("/todos"), "the To-dos tab from the notification", 30);
-    await onScreen(TODO_RENAMED);
-    await until(() => rowOpens(TODO_RENAMED), "its row, restored", 20);
-    // Lit for a moment: its row's colour now, and once it has faded.
-    assert.ok(await mark('[data-testid="todo-row"]', TODO_RENAMED), "the to-do's row");
-    const colour = () => inPage<string>(`function () { const e = document.querySelector('[data-e2e="row"]'); return e ? getComputedStyle(e).backgroundColor : ""; }`);
-    const lit = await colour();
-    await p.shot("29-todos-from-notification");
-    await sleep(3200);
-    assert.ok(await mark('[data-testid="todo-row"]', TODO_RENAMED), "the to-do's row");
-    const after = await colour();
-    assert.notEqual(lit, after, "the row was not lit");
-    await call("todos:remove", { key: KEY, id: todoId }).catch(() => {});
-    return { lit, after };
+    const earlier: string[] = [];
+    try {
+      for (let i = 0; i < 18; i++) {
+        earlier.push(await call<string>("todos:add", { key: KEY, title: `Earlier to-do ${i + 1}`, dueAt: todoDue - 86_400_000 }));
+      }
+      const row = () => inPage<{ color: string; visible: boolean; below: boolean } | null>(`function (title) {
+        const el = [...document.querySelectorAll('[data-testid="todo-row"]')].find((row) => row.innerText.includes(title));
+        if (!el) return null;
+        const { top, bottom } = el.getBoundingClientRect();
+        return { color: getComputedStyle(el).backgroundColor, visible: top >= 0 && bottom <= innerHeight, below: top >= innerHeight };
+      }`, TODO_RENAMED);
+      await until(async () => (await row())?.below === true, "the target below the viewport", 20);
+      const before = (await row())!.color;
+      await tab("Chats", "/");
+      await until(() => p.visible('[aria-label="New chat"]'), "the chat list", 20);
+      assert.equal(await openNotification("push-todo", { kind: "todo", todoId }), true, "the app does not listen for taps");
+      await until(async () => (await p.js(`location.pathname`) as string).startsWith("/todos"), "the To-dos tab from the notification", 30);
+      await until(async () => { const target = await row(); return !!target?.visible && target.color !== before; }, "the target visible and lit", 10);
+      const lit = (await row())!.color;
+      await p.shot("29-todos-from-notification");
+      await until(async () => (await row())?.color === before, "the highlight gone", 10);
+      return { lit, after: before };
+    } finally {
+      await Promise.allSettled([...earlier, todoId].map((id) => call("todos:remove", { key: KEY, id })));
+    }
   });
 
   // A relaunch paints the list kept on the phone first; the first delete then, by a full swipe, Undone at once.
@@ -836,6 +872,8 @@ try {
     const id = await call("todos:add", { key: KEY, title }) as string;
     await tab("To-dos", "/todos");
     await onScreen(title);
+    await tab("Chats", "/");
+    await until(async () => (await p.js(`location.pathname`)) === "/", "away from To-dos", 10);
     await until(() => inPage<boolean>(`function (title) { return Object.keys(localStorage).some((k) => (localStorage.getItem(k) ?? "").includes(title)); }`, title), "the list kept on the phone", 20);
     await p.send("Page.navigate", { url: `${ORIGIN}/todos` });
     await until(() => inSection("later", title), "the kept list after the relaunch", 30);
@@ -850,6 +888,45 @@ try {
     await until(async () => !(await p.visible('[data-testid="todo-undo"]')), "the notice gone", 10);
     await p.shot("30-todos-undo-after-relaunch");
     await call("todos:remove", { key: KEY, id: (await todoNamed(title))?.id ?? id }).catch(() => {});
+  });
+
+  // Perry's list can't be read: the sheet says so, over the copy kept on the phone, read only, or alone without one.
+  await step("todoSheetSaysItsReadFailed", async () => {
+    const title = "Water the plants";
+    const id = await call("todos:add", { key: KEY, title }) as string;
+    const field = () => inPage<{ title: string; readOnly: boolean } | null>(`function () {
+      const e = document.querySelector('[data-testid="todo-title"]');
+      return e ? { title: e.value, readOnly: e.readOnly || e.disabled } : null;
+    }`);
+    const failed = () => inPage<boolean>(`function () {
+      return [...document.querySelectorAll('[data-testid="todo-sheet"] [role="alert"]')].some((e) => e.innerText.includes("Perry can't show this to-do right now."));
+    }`);
+    const loading = () => inPage<number>(`function () { return document.querySelectorAll('[data-testid="todo-sheet"] [role="progressbar"]').length; }`);
+    try {
+      await tab("To-dos", "/todos");
+      await onScreen(title);
+      await until(() => inPage<boolean>(`function (title) { return Object.keys(localStorage).some((k) => (localStorage.getItem(k) ?? "").includes(title)); }`, title), "the list kept on the phone", 20);
+      failTodos = true;
+      await p.send("Page.navigate", { url: `${ORIGIN}/todo/${id}` });
+      await until(async () => await failed() && (await field())?.title === title, "the message over the kept to-do", 40);
+      assert.equal((await field())!.readOnly, true, "the kept to-do can be edited");
+      assert.equal(await loading(), 0, "a spinner in the sheet");
+      await p.shot("30b-todo-sheet-read-failed");
+      failTodos = false;
+      // A change on Perry's list asks it again.
+      await call("todos:edit", { key: KEY, id, title: `${title} today` });
+      await until(async () => { const now = await field(); return now?.title === `${title} today` && !now.readOnly && !(await failed()); }, "Perry's to-do, to edit", 40);
+      failTodos = true;
+      await inPage(`function () { localStorage.removeItem("perry.todos"); }`);
+      await p.send("Page.navigate", { url: `${ORIGIN}/todo/${id}?again=1` });
+      await until(async () => await failed() && (await field()) === null, "the message alone", 40);
+      assert.equal(await loading(), 0, "a spinner in the sheet");
+    } finally {
+      failTodos = false;
+      await call("todos:remove", { key: KEY, id }).catch(() => {});
+      await p.send("Page.navigate", { url: `${ORIGIN}/todos` });
+      await until(() => p.visible('[data-testid="todo-add"]'), "back on the To-dos tab", 30);
+    }
   });
 
   // --- The Library tab: a file Perry made, its page, Share and Delete; a meeting's notes, Ask, and its notification ---

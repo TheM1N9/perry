@@ -16,7 +16,7 @@ import { repeatOf, type Repeat } from "@/lib/when";
 import { serverNow } from "~/perry/clock";
 import { usePerry } from "~/perry/provider";
 import { findTodo, tomorrowOf, withoutTodo, withTodo } from "./list";
-import { sayTodo } from "./undo";
+import { useSayTodo } from "./undo";
 import { cronIn, dayAtIn, weekdayIn } from "./zone";
 
 /** A to-do shown before Perry has it, which can't be changed until it has. */
@@ -37,6 +37,7 @@ const change = (store: Store, key: string, edit: (board: Board) => Board | undef
 
 export function useTodoActions(zone: string | undefined) {
   const { key } = usePerry().session!.server;
+  const sayTodo = useSayTodo();
   const failed = (what: string) => (cause: unknown) => sayTodo({ message: `${what}: ${errorText(cause)}`, failed: true });
 
   const add = useMutation(api.todos.add);

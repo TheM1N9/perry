@@ -1,4 +1,5 @@
 /** The edit sheet's date and time control, its three platform forms sharing these (when-field*.tsx). */
+import type { Ref } from "react";
 import { readTodo } from "@/lib/when";
 import { endOfDay } from "./list";
 
@@ -7,6 +8,8 @@ export type WhenFieldProps = {
   readonly disabled: boolean;
   /** A new time, or null for none. */
   readonly onChange: (dueAt: number | null) => void;
+  /** Flush a pending wheel edit before deriving the repeat's time. */
+  readonly flushRef?: Ref<() => number | undefined>;
 };
 
 /** A time given to a to-do that had none: the next whole hour today, or 9 tomorrow morning once it is late evening. */

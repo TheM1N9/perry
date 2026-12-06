@@ -7,7 +7,7 @@
  * A row's circle ticks it off: it fills in 150 ms, then the row moves to Done today. Swiped right it moves to
  * tomorrow, left it is deleted; a screen reader gets the same three as actions. A tap anywhere else opens its sheet.
  */
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ComponentRef, type ReactNode, type Ref } from "react";
 import { View, type AccessibilityActionEvent } from "react-native";
 import Animated, { Easing, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import type { TodoView } from "@/convex/todos";
@@ -51,8 +51,9 @@ export function Streak({ days, bare = false }: { days: number; bare?: boolean })
 export type RowActions = { done: (todo: TodoView) => void; undone: (todo: TodoView) => void; tomorrow: (todo: TodoView) => void; remove: (todo: TodoView) => void; open: (todo: TodoView) => void };
 
 /** One row's place in a section: it takes its place at once and fades in, as the Board's rows do (src/board/motion.tsx). */
-export const TodoRow = memo(function TodoRow({ todo, now, first, readOnly, offline, highlighted, actions }: {
-  todo: TodoView; now: number; first: boolean; readOnly: boolean; offline: boolean; highlighted: boolean; actions: RowActions;
+export const TodoRow = memo(function TodoRow({ todo, now, first, readOnly, offline, highlighted, measureRef, actions }: {
+  todo: TodoView; now: number; first: boolean; readOnly: boolean; offline: boolean; highlighted: boolean;
+  measureRef?: Ref<ComponentRef<typeof View>>; actions: RowActions;
 }) {
   const done = Boolean(todo.doneAt);
   const pending = isPending(todo);
@@ -86,6 +87,7 @@ export const TodoRow = memo(function TodoRow({ todo, now, first, readOnly, offli
     { name: "delete", label: "Delete" },
   ];
   const onAccessibilityAction = ({ nativeEvent }: AccessibilityActionEvent) => {
+    if (locked) return;
     if (nativeEvent.actionName === "tick") tick();
     else if (nativeEvent.actionName === "tomorrow") actions.tomorrow(todo);
     else if (nativeEvent.actionName === "delete") actions.remove(todo);
@@ -98,7 +100,7 @@ export const TodoRow = memo(function TodoRow({ todo, now, first, readOnly, offli
       <TodoSwipe enabled={!locked}
         left={done ? undefined : { label: "Tomorrow", icon: "calendar.badge.clock", tone: "primary", onCommit: () => actions.tomorrow(todo) }}
         right={{ label: "Delete", icon: "trash", tone: "danger", onCommit: () => actions.remove(todo) }}>
-        <View testID="todo-row" className={cn("min-h-14 flex-row items-center bg-grouped-card", highlighted && "bg-update")}>
+        <View ref={measureRef} collapsable={false} testID="todo-row" className={cn("min-h-14 flex-row items-center bg-grouped-card", highlighted && "bg-update")}>
           {/* Offline it can't be changed, and looks it, as the Board's rows do (src/board/rows.tsx). */}
           <View className={cn("min-w-0 flex-1 flex-row items-center", offline && "opacity-60")}>
             <Check done={done || ticking} disabled={locked} title={todo.title} onPress={tick} />

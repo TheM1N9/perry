@@ -19,6 +19,7 @@ import { PairLinkWhilePaired } from "~/perry/pair-link-sheet";
 import { usePerry } from "~/perry/provider";
 import { forgetKeptRetention } from "~/settings/chats";
 import { clearCachedTodos } from "~/todos/cache";
+import { TodoNotices } from "~/todos/undo";
 import { PushProvider } from "~/push/push";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { font, useColors } from "~/theme";
@@ -37,7 +38,7 @@ export default function PairedLayout() {
         <Switched />
         <Outbox />
         <PairLinkWhilePaired />
-        <Screens />
+        <TodoNotices key={session.server.key}><Screens /></TodoNotices>
       </PushProvider>
     </BackendProvider>
   );

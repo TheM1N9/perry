@@ -29,7 +29,7 @@ import { MOBILE_SHAPE } from "~/t3/lib/designTokens";
 import { isPending, useTodoActions } from "~/todos/actions";
 import { readCachedTodos } from "~/todos/cache";
 import { findTodo } from "~/todos/list";
-import { sayTodo } from "~/todos/undo";
+import { useSayTodo } from "~/todos/undo";
 import { WhenField } from "~/todos/when-field";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
@@ -48,13 +48,16 @@ export default function TodoSheet() {
   }, [serverId]);
   const shown = board.value ?? kept ?? undefined;
   const todo = findTodo(shown, id);
+  const failedRead = board.value === undefined && (board.unavailable || connection.status === "offline");
   return (
     <View testID="todo-sheet" collapsable={false} className="flex-1 bg-sheet-solid">
       <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={{ flexGrow: 1 }} contentContainerClassName="gap-6 px-4 pb-10 pt-2">
         <View className="-mx-4 -mb-3"><SheetHeader title="To-do" confirm={{ label: "Done", onPress: () => router.back() }} /></View>
-        {shown === undefined || (!todo && board.value === undefined) ? null
-          : !todo ? <View className="flex-1 items-center justify-center px-6"><Text textRole="body" className="text-center text-foreground-muted">That to-do is gone.</Text></View>
-            : <Editor key={todo.id} todo={todo} zone={shown.timezone} readOnly={connection.status !== "online" || board.value === undefined || isPending(todo)} />}
+        {/* Said whenever Perry's read failed, also over the copy kept on the phone. */}
+        {failedRead ? <View className={todo ? "px-4" : "flex-1 items-center justify-center px-6"}><Text accessibilityRole="alert" textRole="body" className="text-center text-foreground-muted">Perry can't show this to-do right now.</Text></View> : null}
+        {todo && shown ? <Editor key={todo.id} todo={todo} zone={shown.timezone} readOnly={connection.status !== "online" || board.value === undefined || isPending(todo)} />
+          : board.value !== undefined ? <View className="flex-1 items-center justify-center px-6"><Text textRole="body" className="text-center text-foreground-muted">That to-do is gone.</Text></View>
+            : null}
       </ScrollView>
     </View>
   );
@@ -62,25 +65,48 @@ export default function TodoSheet() {
 
 function Editor({ todo, zone, readOnly }: { todo: TodoView; zone: string; readOnly: boolean }) {
   const actions = useTodoActions(zone);
+  const sayTodo = useSayTodo();
   const [ask, askSheet] = useAsk();
-  const [words, setWords] = useState(todo.title);
-  // The title the field started from, so only the owner's own edit renames it. Renamed elsewhere while it is open and
-  // left alone here, the field takes the new title.
-  const [from, setFrom] = useState(todo.title);
-  if (todo.title !== from && (words === from || words === todo.title)) {
-    setFrom(todo.title);
-    if (words === from) setWords(todo.title);
-  }
+  // Keep edits separate from the list's optimistic title, including if the write rolls back.
+  const [draft, setDraft] = useState<string | null>(null);
+  const saving = useRef<{ title: string; request: Promise<unknown> } | null>(null);
   const [problem, setProblem] = useState("");
   const done = Boolean(todo.doneAt);
-  const failed = (what: string) => (cause: unknown) => setProblem(`${what}: ${errorText(cause)}`);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const failed = (what: string) => (cause: unknown) => {
+    const message = `${what}: ${errorText(cause)}`;
+    if (mounted.current) setProblem(message);
+    sayTodo({ message, failed: true });
+  };
 
   // Deleted from here: nothing left to rename as it closes.
   const deleted = useRef(false);
   const save = () => {
-    const next = words.replace(/\s+/g, " ").trim();
-    if (readOnly || deleted.current || !next || next === from || next === todo.title) return;
-    void actions.rename(todo, next).catch((cause) => sayTodo({ message: `Couldn't rename “${todo.title}”: ${errorText(cause)}`, failed: true }));
+    const title = draft?.replace(/\s+/g, " ").trim();
+    const previous = saving.current;
+    if (readOnly || deleted.current || !title || title === previous?.title) return;
+    if (!previous && title === todo.title) {
+      if (mounted.current) setDraft(null);
+      return;
+    }
+    // Blur and submit can both fire. Send each new edit after the previous attempt, in order.
+    const rename = () => actions.rename(todo, title);
+    const request = previous ? previous.request.then(rename, rename) : rename();
+    saving.current = { title, request };
+    if (mounted.current) setProblem("");
+    void request.then(() => {
+      if (saving.current?.request !== request) return;
+      saving.current = null;
+      if (mounted.current) setDraft((current) => current === draft ? null : current);
+    }, (cause) => {
+      if (saving.current?.request !== request) return;
+      saving.current = null;
+      failed("Couldn't rename the to-do")(cause);
+    });
   };
   // A title typed and not yet left is saved as the sheet goes: Done, a swipe down or Android's back.
   const latestSave = useRef(save);
@@ -89,10 +115,12 @@ function Editor({ todo, zone, readOnly }: { todo: TodoView; zone: string; readOn
 
   const current = repeatOf(todo.repeat);
   const other = todo.repeat && !current ? describeSchedule(todo.repeat) ?? todo.repeat : null;
+  const flushTime = useRef<(() => number | undefined) | null>(null);
   const choose = (repeat: Repeat | null) => {
     setProblem("");
     if (repeat === current && (repeat !== null || !todo.repeat)) return;
-    void actions.repeat(todo, repeat).catch(failed("Couldn't change the repeat"));
+    const dueAt = flushTime.current?.() ?? todo.dueAt;
+    void actions.repeat({ ...todo, dueAt }, repeat).catch(failed("Couldn't change the repeat"));
   };
   const remove = () => ask({
     title: `Delete “${todo.title}”?`,
@@ -106,9 +134,9 @@ function Editor({ todo, zone, readOnly }: { todo: TodoView; zone: string; readOn
       <View className="gap-2">
         {/* The title in its own grouped row, as T3's pairing form draws a field: no box of its own. */}
         <View className="overflow-hidden border-continuous bg-grouped-card" style={{ borderRadius: MOBILE_SHAPE.group.ios }}>
-          <AppTextInput testID="todo-title" className={`min-h-[56px] rounded-none border-0 bg-transparent px-4 py-4 text-lg font-t3-medium ${readOnly ? "opacity-60" : ""}`} accessibilityLabel="Title" value={words} editable={!readOnly} maxLength={200} multiline={false}
+          <AppTextInput testID="todo-title" className={`min-h-[56px] rounded-none border-0 bg-transparent px-4 py-4 text-lg font-t3-medium ${readOnly ? "opacity-60" : ""}`} accessibilityLabel="Title" value={draft ?? todo.title} editable={!readOnly} maxLength={200} multiline={false}
             autoCapitalize="sentences" autoCorrect returnKeyType="done" submitBehavior="blurAndSubmit"
-            onChangeText={(value) => { setWords(value); setProblem(""); }} onSubmitEditing={save} onBlur={save} />
+            onChangeText={(value) => { setDraft(value); setProblem(""); }} onSubmitEditing={save} onBlur={save} />
         </View>
         {todo.by === "assistant" ? (
           <View className="flex-row items-center gap-1.5 px-4">
@@ -119,7 +147,11 @@ function Editor({ todo, zone, readOnly }: { todo: TodoView; zone: string; readOn
       </View>
 
       <ListSection title="When">
-        <WhenField dueAt={todo.dueAt} disabled={readOnly || done} onChange={(dueAt) => { setProblem(""); void actions.moveTo(todo, dueAt).catch(failed("Couldn't change the time")); }} />
+        <WhenField dueAt={todo.dueAt} disabled={readOnly || done} flushRef={flushTime} onChange={(dueAt) => {
+          if (readOnly || done || deleted.current) return;
+          if (mounted.current) setProblem("");
+          void actions.moveTo(todo, dueAt).catch(failed("Couldn't change the time"));
+        }} />
       </ListSection>
 
       <ListSection title="Repeat">
