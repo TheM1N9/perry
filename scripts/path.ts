@@ -108,8 +108,10 @@ export async function useOwnersPath(own: string[]): Promise<void> {
   const lasting = (dir: string) => { try { return dir.includes("/fnm_multishells/") ? realpathSync(dir) : dir; } catch { return dir; } };
   const split = (path: string) => path.split(":").filter((dir) => isAbsolute(dir) && !(mount && `${dir}/`.startsWith(`${mount}/`))).map(lasting);
   const inherited = split(process.env.PATH ?? "");
-  const written = split(writtenPath()).filter((dir) => existsSync(dir));
-  const service = written.some((dir) => !SYSTEM.has(dir) && !own.includes(dir)) ? written : [];
+  // Folders that aren't there stay where they are: the terminal may name them (macOS has a few), and one left out here
+  // would come back further on, and the service be written again for it.
+  const written = split(writtenPath());
+  const service = written.some((dir) => !SYSTEM.has(dir) && !own.includes(dir) && existsSync(dir)) ? written : [];
   const given = inherited.filter((dir) => !SYSTEM.has(dir) && !service.includes(dir));
   process.env.PATH = [...new Set([...own, ...given, ...service, ...split(await shellPath()), ...usualBins(), ...inherited])].join(":");
 }
