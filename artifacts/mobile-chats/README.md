@@ -65,8 +65,9 @@ check reads attachments from Perry's tables instead.
   (`RUN <command>` with supervised access; its row says "Approval" and "Perry wants
   to run a command" first, screenshot `12-approval-first`).
 - What waits on the owner is a tab away, or the banner stays when nothing does →
-  `needsYouBannerCountsAndOpensNeedsYou` ("Needs you · 1 thing is waiting" opens
-  Needs you), `needsYouBannerHiddenWhenNothingWaits`.
+  `needsYouBannerCountsAndOpensTheBoard` ("Needs you · 1 thing is waiting" opens
+  the Board, screenshot `13-board-from-banner`), `needsYouBannerHiddenWhenNothingWaits`
+  (back through the Chats tab).
 - A cold start shows a spinner although the list is kept → `coldStartPaintsKeptListBeforeLiveOne`
   (the proxy holds Perry's list pages four seconds; the kept rows and the thin line
   show before any page is answered, with no spinner).
@@ -74,4 +75,7 @@ check reads attachments from Perry's tables instead.
   `offlineColdStartShowsLastList` (the kept list and "Can't reach");
   `offlineWithoutKeptListShowsNoSpinner` with nothing kept (visible spinners only:
   hidden screens in the page keep their own).
+- A message's words stay on the phone after Perry's vault redacted them →
+  `keptListHoldsNoMessageWords` (the kept list has no previews, and a copy an older
+  build kept with them shows none and is saved again without them).
 - Any uncaught error in the page → `noUncaughtPageErrors`.

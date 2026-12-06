@@ -168,8 +168,8 @@ its last message, and where it stands in words, status first in T3's order: Appr
 (with what Perry wants, "Perry wants to run a command"), Question, Working with its
 time ticking each second by Perry's clock ("Working · 0:08"), Failed, Not sent, and New
 reply for a reply not yet seen; under the title, the chat's last message (Perry sends
-it with the list when asked, `preview`); a guest or group chat is marked read only. A banner on top, "Needs you · 2 things are waiting", opens Needs
-you while approvals or questions wait. When something is wrong, Perry's status takes
+it with the list when asked, `preview`); a guest or group chat is marked read only. A banner on top, "Needs you · 2 things are waiting", opens the
+Board while approvals or questions wait. When something is wrong, Perry's status takes
 the title's place after 0.8 s ("Connecting…", "Reconnecting…", "Can't reach Perry",
 "Perry is paused"), and one notice says why, with Try again; loading lines and spinners wait 0.4 s and then stay at least 0.4 s
 (`src/ui/steady.ts`). Search looks through titles and messages. Swiping a chat left
