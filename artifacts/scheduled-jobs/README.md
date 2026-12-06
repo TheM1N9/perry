@@ -5,8 +5,8 @@ different ways at once. Each one is reproduced here end to end, with fake engine
 
 | # | What failed | Cause | Fix |
 |---|---|---|---|
-| 1 | Two copies of each built-in job, each with its own chat | A computer that **joins** sync empties its data and catches up over the next exchanges (minutes on a real install). It was still main while that happened, so a minute cron's `jobs.tick` found no jobs, made all four again, and synced them back to both computers. | `server/sync/engine.ts`: a computer that joined does no main duties (crons, long scheduled calls) until its first full catch-up. This is kept across restarts. `convex/jobs.ts` (`oneOfEach`): built-ins are unique by key. On every tick, extra copies are retired: they are no longer built-in, are paused and named "(duplicate)", and nothing waits on them. Their chats and history stay. The copy that runs and worked last is kept, and every computer picks the same one. |
-| 2 | "The runner for this chat is offline." | `pickRunner` moved a chat only to a runner with the same hostname. | `convex/codex.ts`: a job's chat (outside a project) whose computer is offline, revoked or gone moves to an online computer, main first. It starts a new session there, seeded with the chat so far. The owner's own chats stay pinned. |
+| 1 | Two copies of each built-in job, each with its own chat | A computer that **joins** sync empties its data and catches up over the next exchanges (minutes on a real install). It was still main while that happened, so a minute cron's `jobs.tick` found no jobs, made all four again, and synced them back to both computers. | `server/sync/engine.ts`: a computer that joined does no main duties (crons, long scheduled calls) until its first full catch-up. This is kept across restarts. If the other computer never comes back, **Stop syncing this computer** (Settings → Computers → Sync) works without it, and this one runs on its own again. `convex/jobs.ts` (`oneOfEach`): built-ins are unique by key. On every tick, extra copies are retired: they are no longer built-in, are paused and named "(duplicate)", and nothing waits on them. Their chats and history stay. The copy that runs and worked last is kept, and every computer picks the same one. |
+| 2 | "The runner for this chat is offline." | `pickRunner` moved a chat only to a runner with the same hostname. | `convex/codex.ts`: a **built-in** job's chat whose computer is offline, revoked or gone moves to an online computer, main first. It starts a new session there, seeded with the chat so far. Jobs the owner or Perry made, and the owner's own chats, stay on their computer and fail with the same message, since they may need its files, apps or browser. Once that computer is removed from Perry, a made job moves, as before, except one that watches a folder: it never moves, and says why (`convex/runner.ts`). |
 | 3 | "No conversation found with session ID …" (Claude) at every run | Claude Code keeps sessions as files on the computer that ran them, and nothing handled a missing one. | `runner/engines/claude.ts` detects it and starts a new session that takes over from the old one, seeded with the chat history, as Codex and the ACP agents already did. `convex/codex.ts` (`finishTurn`) also lets go of such a session when an older runner reports the error. |
 | 4 | "Grok Build no longer offers the model grok-4.7" | `grok models` still listed a model the agent had dropped, and routing picked it. | `runner/engines/grok.ts`: once a session has said which models it offers, only those are reported. `runner/engines/acp.ts`: a model that routing picked (not the owner) and that the session doesn't offer falls back to the engine's own model instead of failing (`modelFallback`, set in `claimTurn`). |
 | 5 | The Heartbeat waited days ("No engine has room") | Past the 90% background cap on every engine that can run it, all background work waits for the reset. | `convex/lib/routing.ts`: essential, cheap jobs (the Heartbeat and one-time reminders: quick tier, fastest model, low effort) may run up to 97% (`ESSENTIAL_CAP`) when nothing has room under 90%. The last 3% stays for the owner's chats. `jobs.tick` lets go of a Heartbeat wait made before this. |
@@ -26,13 +26,13 @@ Both use `../engine-acp/harness.ts`: a fresh Perry from the production build, on
   stream-json, keeps sessions as files, answers a missing `--resume` exactly as Claude Code 2.1 does, and reports
   plan limits from `usage.json`. Grok Build is `../engine-acp/fake-agent.ts`, with `grok-retired-model` naming a model
   its CLI lists but its sessions don't offer. Codex gets an empty home. The run stops if any real engine is signed in.
-  A second runner ("Old PC") is only reported, then made to look offline (last seen ten minutes ago). About ten
-  minutes.
+  A second runner ("Old PC") is only reported, then made to look offline (last seen ten minutes ago), then
+  removed. About ten minutes.
 - `join.ts` runs two servers ("Desk" and "Laptop") and no runner. The laptop joins the desk, and the desk is frozen
-  with SIGSTOP for 80 seconds, so the laptop sits mid-catch-up across at least one minute cron. About five minutes.
+  with SIGSTOP for 80 seconds, so the laptop sits mid-catch-up across at least one minute cron. Then it joins again, the
+  desk stays frozen, and the laptop stops syncing. About eight minutes.
 
 `result-before.json` and `join-result-before.json` are the same runs against `main` before these fixes (with this
-folder and the fake agent copied in). `result.json` and `join-result.json` are the runs after. Two small review fixes
-came after `result.json`: the 97% cap applies only to work that stays on the quick tier (no model, level or tier picked
-for it), and `/compact` on a job chat that has just moved says there is nothing to compact. Neither changes a path these
-runs take.
+folder and the fake agent copied in). `result.json` and `join-result.json` are the runs after. The runs
+before were made without the checks added since, which are not about these failures: `offlineComputer_owners*JobStaysPinned`,
+`removedComputer_*` and `stranded_*`.

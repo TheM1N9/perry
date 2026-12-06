@@ -11,6 +11,9 @@
  * Here the desk has some 1,200 rows ahead of its jobs, and is frozen (SIGSTOP) as soon as the laptop has joined,
  * for longer than a minute, so the laptop sits mid-catch-up across at least one minute cron; then the desk goes on.
  *
+ * Then the laptop leaves, joins again, and loses the desk for good before it has caught up: it does no main duties,
+ * and Stop syncing this computer (Settings → Computers → Sync), with the desk unreachable, has it run on its own again.
+ *
  *   pnpm build && bun artifacts/scheduled-jobs/join.ts /tmp/perry-scheduled-jobs-join
  */
 import { spawnSync } from "node:child_process";
@@ -32,7 +35,7 @@ const builtins = (p: P) => p.rows("jobs").filter((row) => row.builtin);
 const perKind = (p: P) => Object.fromEntries(KINDS.map((kind) => [kind, builtins(p).filter((row) => row.builtin === kind).length]));
 /** A process and everything it started, so a frozen server answers nothing at all. */
 const tree = (pid: number): number[] => {
-  const children = spawnSync("ps", ["-o", "pid=", "--ppid", String(pid)], { encoding: "utf8" }).stdout.split("\n").map((line) => Number(line.trim())).filter(Boolean);
+  const children = spawnSync("pgrep", ["-P", String(pid)], { encoding: "utf8" }).stdout.split("\n").map((line) => Number(line.trim())).filter(Boolean);
   return [pid, ...children.flatMap(tree)];
 };
 const signal = (pid: number, name: NodeJS.Signals) => { for (const each of tree(pid)) { try { process.kill(each, name); } catch { /* gone */ } } };
@@ -50,22 +53,26 @@ try {
   for (let i = 0; i < 1200; i++) await A.call("todos:add", { key: A.KEY, title: `Desk to-do ${i}` });
   for (const row of builtins(A)) await A.call("jobs:update", { id: row._id, schedule: row.schedule });
 
-  const pairing = await A.call<{ code: string }>("sync:pair", { key: A.KEY });
-  // Both are on this machine: the code's addresses are this machine's, reached here as 127.0.0.1.
-  const payload = JSON.parse(Buffer.from(pairing.code.slice("perry-sync-".length), "base64url").toString("utf8"));
-  payload.a = [A.BASE];
-  await B.call("sync:join", { key: B.KEY, code: `perry-sync-${Buffer.from(JSON.stringify(payload)).toString("base64url")}` });
-  signal(desk.pid!, "SIGSTOP");
-  frozen = desk.pid!;
-  const frozenAt = Date.now();
-  let most = 0;
-  const seen: number[] = [];
-  while (Date.now() - frozenAt < 80_000) {
-    const count = builtins(B).length;
-    most = Math.max(most, count);
-    if (seen.at(-1) !== count) seen.push(count);
-    await sleep(1000);
-  }
+  /** The laptop joins the desk, which freezes at once, for 80 seconds: the built-in jobs the laptop had meanwhile. */
+  const joinThenFreeze = async () => {
+    const pairing = await A.call<{ code: string }>("sync:pair", { key: A.KEY });
+    // Both are on this machine: the code's addresses are this machine's, reached here as 127.0.0.1.
+    const payload = JSON.parse(Buffer.from(pairing.code.slice("perry-sync-".length), "base64url").toString("utf8"));
+    payload.a = [A.BASE];
+    await B.call("sync:join", { key: B.KEY, code: `perry-sync-${Buffer.from(JSON.stringify(payload)).toString("base64url")}` });
+    signal(desk.pid!, "SIGSTOP");
+    frozen = desk.pid!;
+    const frozenAt = Date.now();
+    const seen: number[] = [];
+    while (Date.now() - frozenAt < 80_000) {
+      const count = builtins(B).length;
+      if (seen.at(-1) !== count) seen.push(count);
+      await sleep(1000);
+    }
+    return seen;
+  };
+  const seen = await joinThenFreeze();
+  const most = Math.max(...seen);
   A.notes.laptopWhileDeskFrozen = { builtinJobs: seen, rowsArrived: B.rows("todos").length };
   signal(desk.pid!, "SIGCONT");
   frozen = null;
@@ -78,6 +85,19 @@ try {
   A.check("join_laptopMakesNoJobsWhileCatchingUp", most === 0, { mostBuiltinJobsOnTheLaptopWhileCatchingUp: most });
   A.check("join_oneOfEachOnTheDesk", KINDS.every((kind) => perKind(A)[kind] === 1), perKind(A));
   A.check("join_oneOfEachOnTheLaptop", KINDS.every((kind) => perKind(B)[kind] === 1), perKind(B));
+
+  // Joined again, and the desk never comes back: the laptop has part of the group's data and leaves main duties alone,
+  // until the owner stops syncing it, which needs no answer from the desk.
+  type View = { enabled: boolean; devices: Array<{ name: string; here: boolean; link: { state: string } | null }> };
+  const view = () => B.call<View>("sync:status", { key: B.KEY });
+  await B.call("sync:leave", { key: B.KEY });
+  const stranded = await joinThenFreeze();
+  const during = await view();
+  await B.call("sync:leave", { key: B.KEY });
+  const left = await view();
+  const ownAgain = await B.until(() => KINDS.every((kind) => perKind(B)[kind] === 1), "the laptop's own cron to make its jobs", 130).then(() => true, () => false);
+  A.check("stranded_noMainDutiesWhileBehind", Math.max(...stranded) === 0 && during.enabled, { builtinJobs: stranded, syncOn: during.enabled, links: during.devices.filter((device) => !device.here).map((device) => device.link?.state ?? null) });
+  A.check("stranded_stopSyncingRunsOnItsOwnAgain", !left.enabled && ownAgain, { syncOn: left.enabled, builtinJobs: perKind(B) });
   A.notes.laptopLog = B.logs.server.split("\n").filter((line) => /sync: (this computer|caught up)|retired a duplicate/.test(line)).slice(0, 20);
   A.notes.deskLog = A.logs.server.split("\n").filter((line) => /sync: (this computer|caught up)|retired a duplicate/.test(line)).slice(0, 20);
 } catch (error) {

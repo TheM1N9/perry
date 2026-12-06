@@ -123,11 +123,14 @@ const SESSION_GONE = /No conversation found with session ID/i;
  * computer connected again under a new token (runner.json rewritten, so the
  * server paired it afresh) is still it: the chat moves to the new runner,
  * since its engine sessions are on that disk. A chat with someone else goes
- * only to a runner that can lock its engine down for it. A job's chat outside a
- * project is Perry's own scheduled work, routed afresh each run: when its
- * computer is offline, revoked or gone, or can't run the engine now, it moves
- * to an online computer that can, main first, and starts a new session there
- * with the chat so far, rather than fail until its computer comes back.
+ * only to a runner that can lock its engine down for it. A built-in job's chat
+ * is Perry's own upkeep, which needs no one computer: when its computer is
+ * offline, revoked or gone, or can't run the engine now, it moves to an online
+ * computer that can, main first, and starts a new session there with the chat
+ * so far, rather than fail until its computer comes back. A job the owner or
+ * Perry made stays, since it may need that computer's files, apps or browser:
+ * offline, it fails and says so. Removing the computer lets its chat go, except
+ * a folder job's, which never moves (runner.revokeRunner).
  */
 export async function pickRunner(ctx: MutationCtx, conversation: Doc<"conversations">, engine: EngineKind): Promise<Id<"runners"> | null> {
   let project = conversation.projectId ? await ctx.db.get(conversation.projectId) : null;
@@ -157,8 +160,9 @@ export async function pickRunner(ctx: MutationCtx, conversation: Doc<"conversati
   const online = (item: Doc<"runners">) => isOnline(item) && engineUsable(item, engine) && (!conversation.contactId || engineLockable(item, engine));
   if (pinned && online(pinned)) { if (project) await ctx.db.patch(project._id, { runnerId: pinned._id }); return pinned._id; }
   const sameComputer = (item: Doc<"runners">) => !!pinned?.hostname && item.hostname === pinned.hostname && item.platform === pinned.platform;
-  const roams = Boolean(conversation.jobId) && !project;
-  // Synced, a new chat starts on the computer it was started from (failure-cases.md, 32); a job's on the main one.
+  const job = conversation.jobId ? await ctx.db.get(conversation.jobId) : null;
+  const roams = Boolean(job?.builtin) && !project;
+  // Synced, a new chat starts on the computer it was started from (failure-cases.md, 32); a built-in job's on the main one.
   const here = (roams ? mainDevice() : undefined) ?? thisDevice();
   const runner = (await ctx.db.query("runners").order("desc").take(20))
     .filter((item) => online(item) && (!conversation.codexRunnerId || roams || sameComputer(item)))
@@ -392,6 +396,10 @@ async function noRunnerFailure(ctx: MutationCtx, conversation: Doc<"conversation
   if (pinned && isOnline(pinned)) {
     const detail = old(pinned);
     return detail ? { errorCode: "engine_old", detail } : { errorCode: "engine_failed", detail: `${ENGINE_LABELS[engine]} isn't signed in on ${pinned.name}. Sign in to it in Settings → Engines, or pick a model from another engine.` };
+  }
+  // A folder job keeps to its computer even once that is removed (runner.revokeRunner): starting Perry there won't help.
+  if (pinned?.revoked && conversation.jobId && (await ctx.db.get(conversation.jobId))?.trigger?.kind === "folder") {
+    return { errorCode: "offline", detail: `This job watches a folder on ${pinned.name}, which was removed from Perry, and it doesn't run on another computer. Connect ${pinned.name} again, or delete this job and make a new one.` };
   }
   if (!conversation.codexRunnerId) {
     const outdated = (await ctx.db.query("runners").order("desc").take(20)).filter(isOnline).map(old).find(Boolean);
@@ -635,7 +643,7 @@ export const requestCompact = internalMutation({
       const failure = await noRunnerFailure(ctx, conversation, engine);
       throw new ConvexError(failure);
     }
-    // A job's chat whose computer is gone moved to another one, and let go of the session it held: nothing to compact.
+    // A built-in job's chat whose computer is offline moved to another one, and let go of the session it held: nothing to compact.
     const moved = await ctx.db.get(conversation._id);
     if (!moved || !resumeOf(moved, engine)) return null;
     const runId = await ctx.db.insert("runs", { conversationId: conversation._id, prompt: "/compact", status: "running", startedAt: Date.now() });

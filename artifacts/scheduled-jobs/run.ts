@@ -4,7 +4,9 @@
  * Grok Build by ../engine-acp/fake-agent.ts. Codex gets an empty home. Nothing touches the owner's Perry.
  *
  *   1. deadSession_*        a Claude job chat whose session is gone ("No conversation found with session ID")
- *   2. offlineComputer_*    a job chat pinned to a computer that is offline; an owner's chat stays pinned
+ *   2. offlineComputer_*    a built-in job's chat pinned to a computer that is offline moves; a job the owner made
+ *                           and an owner's chat stay pinned
+ *      removedComputer_*    that computer removed from Perry: the owner's job moves, one that watches a folder never does
  *   3. heartbeatPastCap_*   Claude past the 90% background cap and nothing else able to run the heartbeat,
  *                           and a heartbeat already waiting days for the reset
  *   4. retiredModel_*       a job routed to Grok Build with a model its model list still names but its agent dropped
@@ -135,9 +137,9 @@ try {
   check("deadSession_nextRunResumesTheNewOne", again.turn?.status === "done" && chat(dailyChat)?.resume?.cursor === after && claudeLog().filter((entry) => entry.missing).length === 1,
     { status: again.turn?.status, cursor: chat(dailyChat)?.resume?.cursor ?? null });
 
-  // 2. The daily summary's chat pinned to a computer that is offline (last heard from ten minutes ago; one removed
-  //    from Perry already lets its chats go): it runs on the computer that is online, starting a session there. An
-  //    owner's own chat pinned the same way stays on its computer.
+  // 2. The daily summary's chat pinned to a computer that is offline (last heard from ten minutes ago): it runs on the
+  //    computer that is online, starting a session there. A job the owner made and an owner's own chat, pinned the same
+  //    way, stay on their computer.
   const OLD = `old-pc-${Date.now()}`;
   const old = await call<string>("runner:createToken", { name: "Old PC", token: OLD });
   await call("runner:checkIn", { token: OLD, platform: "linux", hostname: "old-pc" });
@@ -150,6 +152,36 @@ try {
     { status: moved.turn?.status ?? null, error: moved.turn?.error ?? moved.job.lastError ?? null, ranOn: moved.turn?.runnerId === realRunner()._id ? "the online runner" : moved.turn?.runnerId ?? null });
   check("offlineComputer_chatMovesAndStartsASession", chat(dailyChat)?.codexRunnerId === realRunner()._id && chat(dailyChat)?.resume?.cursor !== before,
     { pinnedToOnline: chat(dailyChat)?.codexRunnerId === realRunner()._id, sessionBefore: before, sessionAfter: chat(dailyChat)?.resume?.cursor ?? null });
+  // Two jobs the owner made, one on a schedule and one that watches a folder; each has run once, so has a session.
+  const drop = join(p.home, "drop");
+  mkdirSync(drop, { recursive: true });
+  const ask = { key: KEY, prompt: "Look over the files in the reports folder and say what is new." };
+  const made = {
+    scheduled: await call<string>("jobs:saveFromDashboard", { ...ask, name: "Owner's report check", schedule: "0 9 * * *" }),
+    folder: await call<string>("jobs:saveFromDashboard", { ...ask, name: "Owner's folder check", folder: drop }),
+  };
+  const madeChats: Record<string, string> = {};
+  for (const [kind, id] of Object.entries(made)) {
+    const ran = await runJob(id);
+    if (ran.turn?.status !== "done") throw new Error(`the owner's ${kind} job did not run on its own computer: ${ran.job.lastError}`);
+    madeChats[kind] = ran.job.conversationId;
+    sql(`UPDATE "doc_conversations" SET doc = json_set(doc, '$.codexRunnerId', ?) WHERE _id = ?`, [old, ran.job.conversationId]);
+  }
+  /** Run an owner's job pinned to Old PC, and what became of it. */
+  const runMade = async (kind: "scheduled" | "folder") => {
+    const session = chat(madeChats[kind])?.resume?.cursor ?? null;
+    const ran = await runJob(made[kind]);
+    const now = chat(madeChats[kind]);
+    return {
+      status: ran.turn?.status ?? null, error: (ran.turn?.error ?? ran.job.lastError ?? null) as string | null,
+      pinnedTo: now?.codexRunnerId === old ? "Old PC" : now?.codexRunnerId === realRunner()._id ? "the online runner" : null,
+      sessionKept: Boolean(session) && now?.resume?.cursor === session,
+    };
+  };
+  for (const kind of ["scheduled", "folder"] as const) {
+    const stayed = await runMade(kind);
+    check(`offlineComputer_owners${kind === "folder" ? "Folder" : ""}JobStaysPinned`, stayed.pinnedTo === "Old PC" && stayed.sessionKept && stayed.status !== "done" && /runner for this chat is offline/.test(stayed.error ?? ""), stayed);
+  }
   const own = await call<string>("dashboard:createChat", { key: KEY });
   sql(`UPDATE "doc_conversations" SET doc = json_set(doc, '$.codexRunnerId', ?, '$.engine', 'claude') WHERE _id = ?`, [old, own]);
   await call("dashboard:sendChat", { key: KEY, id: own, text: "SAY hello" }).catch((error) => { notes.ownerChatSend = String(error); });
@@ -158,6 +190,13 @@ try {
   const ownChat = await p.getChat(own);
   check("offlineComputer_ownersChatStaysPinned", chat(own)?.codexRunnerId === old && /offline/i.test(`${ownChat.lastError ?? ""} ${notes.ownerChatSend ?? ""}`),
     { runs: ownRuns.map((run) => run.status), lastError: ownChat.lastError ?? notes.ownerChatSend ?? null });
+  // 2b. Old PC removed for good (Settings → Computers): the scheduled job goes on elsewhere, as before these fixes; the
+  //     one that watches a folder there does not, and says why.
+  await call("dashboard:revokeRunner", { key: KEY, runnerId: old });
+  const released = await runMade("scheduled");
+  check("removedComputer_ownersJobMoves", released.status === "done" && !released.error && released.pinnedTo === "the online runner", released);
+  const folderJob = await runMade("folder");
+  check("removedComputer_folderJobNeverMoves", folderJob.pinnedTo === "Old PC" && folderJob.status !== "done" && /watches a folder on Old PC, which was removed/.test(folderJob.error ?? ""), folderJob);
 
   // 3. Claude Code at 95% of its week, Codex not signed in, Grok Build unable to work without native tools: before,
   //    the heartbeat waited three days for Claude's reset. It is essential and cheap, so it runs within 97%.
