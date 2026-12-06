@@ -13,6 +13,7 @@
  *   scripts/perry.mjs …         the perry command and the scripts it runs (setup, service, doctor, pair)
  *   server/*-worker.mjs         the dashboard's model workers, started from its folder
  *   skills/                     the skills Perry ships with
+ *   phone-app/                  the iPhone app's update from the same commit, signed, when there is one
  *   perry-artifact.json         which Perry this is, and what it was built for
  *
  * Perry's own code is bundled; every package stays a package, loaded from node_modules the way it was written to be.
@@ -175,6 +176,9 @@ console.log(`  ${added} files added to node_modules`);
 for (const entry of ENTRIES) cpSync(join(STAGE, entry.replace(/\.ts$/, ".mjs")), join(OUT, entry.replace(/\.ts$/, ".mjs")));
 rmSync(STAGE, { recursive: true, force: true });
 for (const path of AS_IS) cpSync(join(ROOT, path), join(OUT, path), { recursive: true });
+
+// The iPhone app's update (desktop.yml's phone jobs), which this Perry serves as it is (server/phone-app.ts).
+if (process.env.PERRY_PHONE_APP) cpSync(process.env.PERRY_PHONE_APP, join(OUT, "phone-app"), { recursive: true });
 
 // --- This system only -------------------------------------------------------------
 
