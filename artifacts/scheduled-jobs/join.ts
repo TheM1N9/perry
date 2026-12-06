@@ -85,6 +85,9 @@ try {
   A.check("join_laptopMakesNoJobsWhileCatchingUp", most === 0, { mostBuiltinJobsOnTheLaptopWhileCatchingUp: most });
   A.check("join_oneOfEachOnTheDesk", KINDS.every((kind) => perKind(A)[kind] === 1), perKind(A));
   A.check("join_oneOfEachOnTheLaptop", KINDS.every((kind) => perKind(B)[kind] === 1), perKind(B));
+  // Telegram, event triggers and wake timers are the desk's: none may start on the laptop, not even for the moment it catches up.
+  const sinceJoin = B.logs.server.slice(B.logs.server.indexOf("sync: joined")).split("\n").filter((line) => /: running on this computer|: left to the main computer|sync: caught up/.test(line));
+  A.check("join_laptopStartsNoMainDuties", sinceJoin.some((line) => /caught up/.test(line)) && !sinceJoin.some((line) => /running on this computer/.test(line)), sinceJoin);
 
   // Joined again, and the desk never comes back: the laptop has part of the group's data and leaves main duties alone,
   // until the owner stops syncing it, which needs no answer from the desk.

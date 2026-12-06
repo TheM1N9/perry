@@ -809,6 +809,10 @@ export class SyncEngine implements SyncControl {
         peer.exchangedAt = Date.now();
         await this.persist(peer);
         if (peer.behind && !reply.more) {
+          // Who is main, read from the data that just arrived, before this computer may act on it: until now it still
+          // counted itself main, as it was on its own.
+          await this.evaluateRole();
+          if (loop.stop.signal.aborted || this.stopped) return;
           peer.behind = false;
           await this.runtime.exclusive(() => this.runtime.sync.setState(BEHIND(peer.device), null));
           console.log(`[perry] sync: caught up with ${peer.name}`);

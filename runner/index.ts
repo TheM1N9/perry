@@ -1154,7 +1154,11 @@ ${text}` } : asked;
           // Until when the engine waits to try the turn again (onRetry): the watchdog lets it, as it does take_longer.
           let retryingUntil = 0;
           const sink: TurnSink = {
-            onHistory: async () => (await client.query(api.codex.sessionHistory, { token, id: job._id })) ?? undefined,
+            // Defused for someone else's turn, like the history it is sent with (below).
+            onHistory: async () => {
+              const history = (await client.query(api.codex.sessionHistory, { token, id: job._id })) ?? undefined;
+              return job.guest && history ? defuse(history) : history;
+            },
             onSession: (cursor, replaces) => client.mutation(api.codex.setResume, { token, id: job._id, cursor, ...(replaces ? { replaces } : {}) }),
             onAgents: (agents) => {
               void client.mutation(api.codex.agentProgress, { token, id: job._id, agents })

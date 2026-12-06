@@ -812,7 +812,8 @@ export class ClaudeEngine implements Engine {
 
     // The chat's session is gone: a new one takes over from it, seeded with the chat so far as a chat's first
     // session is, instead of the same missing one being asked for at every turn (as Codex and ACP agents do).
-    if (resumeCursor && !turn.interrupted && !turn.progressed && !turn.replies.length
+    // Not for /compact, which has nothing to do in a new one: it fails, and the chat lets go of the session (codex.finishTurn).
+    if (resumeCursor && prompt !== COMPACT && !turn.interrupted && !turn.progressed && !turn.replies.length
       && [...turn.failures, live.error ?? "", live.stderr].some((text) => SESSION_GONE.test(text))) {
       this.close(live);
       this.warn(`Claude Code has no session ${resumeCursor} for this chat any more; starting a new one with the chat so far.`);

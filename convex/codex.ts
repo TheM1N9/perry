@@ -179,6 +179,21 @@ export async function pickRunner(ctx: MutationCtx, conversation: Doc<"conversati
   return runner._id;
 }
 
+/**
+ * A built-in job's chat, on the computer its next turn runs on: moved before the turn is prepared (brain.ts), so
+ * what goes with it (About me, what is pinned) is for the new session, not what the old one had yet to see.
+ */
+export const placeJobChat = internalMutation({
+  args: { id: v.id("conversations"), engine: vEngine },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const conversation = await ctx.db.get(args.id);
+    const job = conversation?.jobId ? await ctx.db.get(conversation.jobId) : null;
+    if (conversation?.codexRunnerId && job?.builtin) await pickRunner(ctx, conversation, args.engine);
+    return null;
+  },
+});
+
 // Adapted from vercel/eve (Apache-2.0): packages/eve/src/execution/session/input-queue.ts
 /**
  * Whether a new message joins the running turn instead of waiting behind it:

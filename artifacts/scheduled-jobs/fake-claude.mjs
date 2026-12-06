@@ -88,7 +88,7 @@ lines.on("line", (line) => {
   const history = /Earlier chat history \(context, not a new user request\)/.test(text);
   session.messages.push(text.slice(0, 4000));
   save();
-  log({ message: { session: sessionId, resumed: Boolean(resume), history, chars: text.length, seen: session.messages.length } });
+  log({ message: { session: sessionId, resumed: Boolean(resume), history, about: /^# About the owner/m.test(text), chars: text.length, seen: session.messages.length } });
   if (!initialized) {
     initialized = true;
     out({ type: "system", subtype: "init", session_id: sessionId, cwd: process.cwd(), tools: [], mcp_servers: [], model: flag("--model") ?? "default", permissionMode: "default", apiKeySource: "none", slash_commands: [], output_style: "default", uuid: randomUUID() });

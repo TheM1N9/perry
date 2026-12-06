@@ -287,8 +287,9 @@ export function route(input: RouteInput): Choice | null {
   // Cheap means it stays on the quick tier's model and level: a reminder picked a deeper tier, a model or a level
   // (by the owner or Perry) waits like other background work.
   const cheap = tier === "quick" && owner?.model === undefined && owner?.effort === undefined && !perry?.model && !perry?.effort;
-  if (!input.attended && cheap && isEssential(work)) {
-    const spare = (engine: EngineKind) => roomOf(engine, usage[engine], now, ESSENTIAL_CAP, timeZone);
+  const essential = !input.attended && cheap && isEssential(work);
+  const spare = (engine: EngineKind) => roomOf(engine, usage[engine], now, ESSENTIAL_CAP, timeZone);
+  if (essential) {
     const to = usable.filter((engine) => spare(engine).state === "room")
       .sort((a, b) => Number(b === home) - Number(a === home) || first(a) - first(b) || (spare(a).used ?? 50) - (spare(b).used ?? 50) || ENGINES.indexOf(a) - ENGINES.indexOf(b))[0];
     if (to) {
@@ -298,10 +299,11 @@ export function route(input: RouteInput): Choice | null {
       return choose(to, `Moved from ${ENGINE_LABELS[home]} to ${ENGINE_LABELS[to]}: ${moved.why}. ${past}.`, moved);
     }
   }
-  // Other work waits for the first engine to have room again: one that just refused it, after the hour a refusal holds.
+  // Other work waits for the first engine to have room again, by the cap it runs within: one that just refused it, after the hour a refusal holds.
+  const held = essential ? spare : room;
   const soonest = eligible.map((engine) => ({
     engine,
-    until: avoid.has(engine) && room(engine).state === "room" ? now + HIT_HOLD_MS : room(engine).until ?? now + HIT_HOLD_MS,
+    until: avoid.has(engine) && held(engine).state === "room" ? now + HIT_HOLD_MS : held(engine).until ?? now + HIT_HOLD_MS,
   })).sort((a, b) => a.until - b.until)[0];
   const until = Math.max(now, soonest.until) + RESET_MARGIN_MS;
   const choice = choose(soonest.engine, `Waited for ${ENGINE_LABELS[soonest.engine]}.`);

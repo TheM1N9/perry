@@ -260,11 +260,23 @@ async function oneOfEach(ctx: MutationCtx, jobs: Doc<"jobs">[]): Promise<Doc<"jo
   return retired.size ? (await ctx.db.query("jobs").collect()) : jobs;
 }
 
+/** Where the job would run now. Null when nothing can take it, the heartbeat with no engine to lock down included: one job's trouble must not stop the tick for the others. */
+async function chooseJob(ctx: MutationCtx, job: Doc<"jobs">, avoid?: EngineKind[]): Promise<Choice | null> {
+  const ask = await jobAsk(ctx, job, avoid);
+  try { return await choose(ctx, ask); } catch (error) {
+    if (error instanceof ArgumentError) return null;
+    throw error;
+  }
+}
+
 /** Whether routing would start the job now rather than have it wait for a reset. */
 async function runsNow(ctx: MutationCtx, job: Doc<"jobs">): Promise<boolean> {
-  const choice = await choose(ctx, await jobAsk(ctx, job));
+  const choice = await chooseJob(ctx, job);
   return Boolean(choice && !choice.wait);
 }
+
+/** Why a retired copy of a built-in job (oneOfEach) is not run or resumed. */
+const DUPLICATE = "This is a spare copy of a built-in job, kept for its chat. The built-in job runs instead; delete this one when you no longer need its chat.";
 
 /**
  * Every minute: start whatever is due, and make sure the built-in jobs exist,
@@ -583,10 +595,12 @@ async function tellOnce(ctx: MutationCtx, job: Doc<"jobs">, text: string, tries 
  * been reported yet (codex.finishTurn, runner/index.ts).
  */
 export async function recoverJob(ctx: MutationCtx, job: Doc<"jobs">): Promise<boolean> {
+  // A retired copy of a built-in job never runs again (oneOfEach), whatever its last run ran into.
+  if (job.duplicateOf) return false;
   const tries = job.recovery?.tries ?? 0;
   if (tries >= MAX_RECOVERIES) return false;
   const refused = job.route?.engine;
-  const choice = await choose(ctx, await jobAsk(ctx, job, refused ? [refused] : undefined));
+  const choice = await chooseJob(ctx, job, refused ? [refused] : undefined);
   if (!choice) return false;
   const what = `${refused ? ENGINE_LABELS[refused] : "Its engine"} refused it for its plan's limit`;
   if (choice.wait) {
@@ -772,6 +786,8 @@ export const update = internalMutation({
     if (job.builtin && (args.name || args.prompt || args.at)) {
       return { updated: false, error: "A built-in job can only be put on another cron schedule, paused or resumed." };
     }
+    // Thrown, not returned: the dashboard's Resume reads no answer.
+    if (job.duplicateOf && (args.enabled || args.schedule || args.at)) throw new ArgumentError(DUPLICATE);
     if (job.trigger && (args.schedule || args.at)) {
       return { updated: false, error: "A job an event starts keeps its event. To run it on a time instead, delete it and make a new one." };
     }
@@ -952,7 +968,9 @@ export const trigger = internalMutation({
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const id = ctx.db.normalizeId("jobs", args.id);
-    if (!id || !(await ctx.db.get(id))) return false;
+    const job = id ? await ctx.db.get(id) : null;
+    if (!id || !job) return false;
+    if (job.duplicateOf) throw new ArgumentError(DUPLICATE);
     await assertRunning(ctx);
     await ctx.db.patch(id, { lastRunAt: Date.now(), lastResult: undefined, lastError: undefined });
     await ctx.scheduler.runAfter(0, internal.jobs.run, { id });

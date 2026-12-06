@@ -32,7 +32,5 @@ Both use `../engine-acp/harness.ts`: a fresh Perry from the production build, on
   with SIGSTOP for 80 seconds, so the laptop sits mid-catch-up across at least one minute cron. Then it joins again, the
   desk stays frozen, and the laptop stops syncing. About eight minutes.
 
-`result-before.json` and `join-result-before.json` are the same runs against `main` before these fixes (with this
-folder and the fake agent copied in). `result.json` and `join-result.json` are the runs after. The runs
-before were made without the checks added since, which are not about these failures: `offlineComputer_owners*JobStaysPinned`,
-`removedComputer_*` and `stranded_*`.
+`result-before.json` and `join-result-before.json` are the same scripts run against `main` before these fixes (7ebd6cdf,
+with this folder and the fake agent copied in). `result.json` and `join-result.json` are the runs after.

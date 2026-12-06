@@ -84,8 +84,8 @@ async function runJob(id: string, seconds = 150): Promise<{ job: Row; turn?: Row
 
 /** What a runner's report of an engine's limits says, once it has reached the server. */
 const claudeWeekly = () => realRunner()?.usage?.claude?.limits?.windows?.find((window: Row) => window.id === "seven_day")?.usedPercent;
-async function claudeUsage(weekly: number) {
-  writeFileSync(join(claudeHome, "usage.json"), JSON.stringify({ five_hour: 10, seven_day: weekly, resetsInHours: 72 }));
+async function claudeUsage(weekly: number, fiveHour = 10) {
+  writeFileSync(join(claudeHome, "usage.json"), JSON.stringify({ five_hour: fiveHour, seven_day: weekly, resetsInHours: 72 }));
   // A refresh asked within ten seconds of the last is that one (usage.requestRefresh): asked again until it reads.
   let asked = 0;
   await until(async () => {
@@ -107,6 +107,8 @@ try {
   p.start("server");
   await until(() => fetch(`${BASE}/api/backend/http/health`).then((r) => r.ok, () => false), "the server to start", 120);
   await call("jobs:tick");
+  // A made-up owner: what each new session is told about them, and an old one is not told again.
+  await call("dashboard:saveUserMd", { key: KEY, text: "# About me\n\nI am a made-up person who designs lamps and likes short replies." });
   await startRunner();
   const real = (await computers()).flatMap((item) => item.engines).filter((engine) => !["claude", "grok"].includes(engine.kind) && engine.signedIn);
   if (real.length) throw new Error(`a real engine is signed in (${real.map((engine) => engine.kind).join(", ")}): stopped before anything ran`);
@@ -152,6 +154,9 @@ try {
     { status: moved.turn?.status ?? null, error: moved.turn?.error ?? moved.job.lastError ?? null, ranOn: moved.turn?.runnerId === realRunner()._id ? "the online runner" : moved.turn?.runnerId ?? null });
   check("offlineComputer_chatMovesAndStartsASession", chat(dailyChat)?.codexRunnerId === realRunner()._id && chat(dailyChat)?.resume?.cursor !== before,
     { pinnedToOnline: chat(dailyChat)?.codexRunnerId === realRunner()._id, sessionBefore: before, sessionAfter: chat(dailyChat)?.resume?.cursor ?? null });
+  const toldAbout = (session?: string) => claudeLog().filter((entry) => entry.message?.session === session).map((entry) => entry.message.about);
+  check("offlineComputer_newSessionIsToldAboutTheOwner", toldAbout(chat(dailyChat)?.resume?.cursor)[0] === true && toldAbout(before).at(-1) === false,
+    { newSession: toldAbout(chat(dailyChat)?.resume?.cursor), oldSession: toldAbout(before) });
   // Two jobs the owner made, one on a schedule and one that watches a folder; each has run once, so has a session.
   const drop = join(p.home, "drop");
   mkdirSync(drop, { recursive: true });
@@ -232,6 +237,22 @@ try {
     .then(() => check("heartbeatPastCap_earlierWaitLetGo", true, { waiting: job(heartbeat).waiting ?? null }),
       () => check("heartbeatPastCap_earlierWaitLetGo", false, { waiting: job(heartbeat).waiting ?? null, turns: p.turnsOf(heldChat).filter((row) => row.createdAt >= waitedSince).map((row) => row.status) }));
   await call("jobs:update", { id: heartbeat, schedule: "*/30 8-22 * * *" });
+  // 3d. The five-hour window full and the week at 92%, within its 97%: it waits the hour, not for the week's reset.
+  await claudeUsage(92, 98);
+  const hour = await runJob(heartbeat);
+  const waitsMinutes = hour.job.waiting ? Math.round((hour.job.waiting.until - Date.now()) / 60_000) : null;
+  check("heartbeatPastCap_waitsOnlyForTheFullWindow", waitsMinutes !== null && waitsMinutes < 120, { waitsMinutes });
+  // 3e. That waiting heartbeat comes due while no engine that can run it is signed in: the tick still starts the rest.
+  const engines = realRunner().engines as Row[];
+  const setEngines = (list: Row[]) => sql(`UPDATE "doc_runners" SET doc = json_set(doc, '$.engines', json(?)) WHERE _id = ?`, [JSON.stringify(list), realRunner()._id]);
+  setEngines(engines.filter((engine) => engine.kind === "grok"));
+  const due = Date.now();
+  for (const id of [heartbeat, made.scheduled]) sql(`UPDATE "doc_jobs" SET doc = json_set(doc, '$.nextRunAt', ?) WHERE _id = ?`, [due - 1000, id]);
+  const ticked = await call("jobs:tick").then(() => null, (error) => String(error).slice(0, 300));
+  setEngines(engines);
+  check("heartbeatNoEngine_otherJobsStillStart", ticked === null && job(made.scheduled).lastRunAt >= due && job(heartbeat).nextRunAt > due && Boolean(job(heartbeat).waiting),
+    { tickError: ticked, otherJobStarted: job(made.scheduled).lastRunAt >= due, heartbeatWaits: Boolean(job(heartbeat).waiting) });
+  await until(() => job(made.scheduled).lastResult !== undefined || job(made.scheduled).lastError !== undefined || Boolean(job(made.scheduled).waiting), "the owner's job to settle", 120);
   await claudeUsage(20);
 
   // 5. Two copies of each built-in job, each with its own chat where it has run, as a computer joining sync left them
@@ -244,6 +265,8 @@ try {
     copies[kind] = made.id;
   }
   sql(`UPDATE "doc_jobs" SET doc = json_set(doc, '$.lastError', 'The runner for this chat is offline.') WHERE _id = ?`, [originals.heartbeat._id]);
+  // A copy whose last run hit a plan's limit: retired, it must not be picked up as a run to make good.
+  sql(`UPDATE "doc_jobs" SET doc = json_set(doc, '$.lastError', 'You have hit your usage limit.', '$.lastRunAt', ?) WHERE _id = ?`, [Date.now(), copies.consolidate]);
   const heartbeatChat = originals.heartbeat.conversationId as string | undefined;
   const kept = await history(heartbeatChat);
   notes.duplicates_before = jobs().filter((row) => row.builtin).map((row) => ({ builtin: row.builtin, id: row._id, chat: Boolean(row.conversationId), lastError: row.lastError ?? null }));
@@ -262,6 +285,11 @@ try {
   { retired: retired.length, name: retiredHeartbeat.name, enabled: retiredHeartbeat.enabled, chatTitle: heartbeatChat ? chat(heartbeatChat)?.title ?? null : null, before: kept, after: historyAfter });
   await call("jobs:tick");
   check("duplicates_stayDone", jobs().filter((row) => row.builtin).length === 4 && jobs().filter((row) => row.duplicateOf).length === 4, { builtins: jobs().filter((row) => row.builtin).length });
+
+  const spare = jobs().filter((row) => row.duplicateOf);
+  check("duplicates_nothingWaitsForARetiredCopy", spare.length === 4 && spare.every((row) => !row.waiting && !row.recovery), spare.map((row) => ({ name: row.name, waiting: row.waiting ?? null, recovery: row.recovery ?? null })));
+  const refusals = await Promise.all([call("jobs:runNow", { key: KEY, id: copies.consolidate }), call("jobs:setEnabled", { key: KEY, id: copies.consolidate, enabled: true })].map((asked) => asked.then(() => null, (error) => String(error).slice(0, 300))));
+  check("duplicates_runAndResumeSayWhyNot", refusals.every((said) => /spare copy of a built-in job/.test(said ?? "")) && !job(copies.consolidate).enabled, refusals);
 
   notes.serverSaid = logs.server.split("\n").filter((line) => /retired a duplicate|no longer offers|no session|caught up/i.test(line)).slice(0, 20);
   notes.runnerSaid = logs.runner.split("\n").filter((line) => /no longer offers|no session/i.test(line)).slice(0, 20);
