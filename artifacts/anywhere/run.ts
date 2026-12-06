@@ -225,6 +225,13 @@ try {
     assert.equal(part.status, 206);
     assert.ok(Buffer.from(part.body, "latin1").equals(content.subarray(100, 200)));
   });
+  await step("33 Perry's own address for the app's updates answers a phone", async () => {
+    const builds = await ask(ann!.port, "GET", "/api/phone-app/builds");
+    assert.deepEqual([builds.status, Array.isArray(JSON.parse(builds.body).ios)], [200, true]);
+    const none = await ask(ann!.port, "GET", "/api/phone-app/manifest", { "expo-platform": "ios", "expo-runtime-version": "made-up", "expo-protocol-version": "1" });
+    assert.deepEqual([none.status, none.headers["expo-protocol-version"]], [204, "1"]);
+    assert.equal((await ask(ann!.port, "GET", `/api/phone-app/files/${"0".repeat(64)}`)).status, 404);
+  });
   await step("3 another paired phone's key opens nothing", async () => {
     const own: Record<string, number> = {}, others: Record<string, number> = {};
     for (const [name, path] of Object.entries(paths)) {
