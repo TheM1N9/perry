@@ -356,7 +356,7 @@ export const tick = internalAction({
       const failed = (error: string) => ctx.runMutation(internal.updates.finished, { result: { id: requested.id, by: requested.by, at: now, ok: false, error } });
       if (waiting && now - requested.at > PICKUP_MS) {
         rmSync(/*turbopackIgnore: true*/ PATHS.updateRequest, { force: true });
-        await failed("The update didn't start. Choose Update Perry in the Perry app's menu.");
+        await failed("The update didn't start. In the Perry app's menu, choose Troubleshooting, then Restart Perry. Then try again.");
       } else if (!waiting && now - requested.at > LOST_MS) {
         await failed("The update never said how it ended; Perry may have been stopped partway through. If anything looks wrong, choose Update Perry in the Perry app's menu.");
       }

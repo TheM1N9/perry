@@ -312,7 +312,7 @@ async function whileUpdating<T>(work: () => Promise<T>): Promise<T> {
 /** What the `perry run` running now says of itself, or null: none runs, or the file is an earlier one's. */
 function saidStatus() {
   try {
-    const status = z.object({ pid: z.number(), state: z.string(), since: z.number().optional(), failures: z.number().default(0) }).parse(JSON.parse(readFileSync(PATHS.status, "utf8")));
+    const status = z.object({ pid: z.number(), at: z.number().default(0), state: z.string(), since: z.number().optional(), failures: z.number().default(0) }).parse(JSON.parse(readFileSync(PATHS.status, "utf8")));
     return status.pid === parseInt(readFileSync(join(HOME, "perry.pid"), "utf8"), 10) ? status : null;
   } catch {
     // Neither file, or a half-written one: nothing is said.
@@ -442,10 +442,12 @@ async function runForeground(background = false) {
   }
   // Quit from his app, he stays off: not at the next login, nor when the service manager starts again what Quit had to
   // force. `perry start` and opening the app clear this first; `perry run` in a terminal is the owner's own word.
-  if (stoppedBy() === "quit" && !process.stdin.isTTY && !process.stdout.isTTY) {
+  const leaveOff = () => {
+    if (stoppedBy() !== "quit" || process.stdin.isTTY || process.stdout.isTTY) return;
     say("Perry was quit, and stays off until he is opened again.");
     process.exit(0);
-  }
+  };
+  leaveOff();
   // One supervisor per home, including foreground/debug launches. Never stop another instance implicitly.
   mkdirSync(HOME, { recursive: true });
   const lock = join(HOME, "perry.pid");
@@ -471,6 +473,8 @@ async function runForeground(background = false) {
       rmSync(lock, { force: true });
     }
   }
+  // Quit while this one started.
+  leaveOff();
   rmSync(PATHS.stopped, { force: true });
   const config = readRunnerConfig();
   if (config.token && runnerHeldBy(config.token)) {
@@ -691,6 +695,7 @@ async function runForeground(background = false) {
         }
         dashboardWasUp = true;
         missedDashboardChecks = 0;
+        if (Date.now() - dashboard.startedAt > 60_000) dashboard.failures = 0;
       } else if (!dashboard.ending && proc?.pid && proc.exitCode === null && proc.signalCode === null
         && (dashboardWasUp || Date.now() - dashboard.startedAt >= 90_000) && ++missedDashboardChecks >= 3) {
         report("failed", "Dashboard failed 3 health checks; restarting it");
@@ -1191,15 +1196,19 @@ const portTaken = () => new Promise<boolean>((resolveTaken) => {
   probe.listen(PORT, HOST, () => probe.close(() => resolveTaken(false)));
 });
 
-async function start({ pet = true } = {}): Promise<boolean> {
+/** `unlessStopped`: an update's start, which leaves one the owner stopped or quit meanwhile so. */
+async function start({ pet = true, unlessStopped = false } = {}): Promise<boolean> {
+  const began = Date.now();
   const { install, serviceState, serviceContext, servicePlan, runSteps, serviceCurrent } = await import("./service");
   if (!readEnvFile().DASHBOARD_KEY) {
     say(`\n${red("Perry is not set up yet.")} Run ${bold("perry setup")} first.\n`);
     return false;
   }
-  // Opened again right after a Quit, which has its last seconds to finish.
-  if (stoppedBy() === "quit") await waitFor(async () => !perryProcessAlive(PATHS.stopped), 30);
-  rmSync(PATHS.stopped, { force: true });
+  if (!unlessStopped) {
+    // Opened again right after a Quit, which has its last seconds to finish.
+    if (stoppedBy() === "quit") await waitFor(async () => !perryProcessAlive(PATHS.stopped), 30);
+    rmSync(PATHS.stopped, { force: true });
+  } else if (stoppedBy()) return false;
   const ctx = serviceContext();
   const state = serviceState(ctx);
   const failed = state.running && await stuck();
@@ -1229,11 +1238,15 @@ async function start({ pet = true } = {}): Promise<boolean> {
   step("ready");
   const waiting = await spinner("Starting Perry…");
   // One that dies each time it starts won't be ready in the rest of the time either.
-  const dying = () => (saidStatus()?.failures ?? 0) >= 4;
+  const dying = async () => {
+    const status = saidStatus();
+    // What one before this start left isn't about this one.
+    return status !== null && status.at >= began && status.failures >= 4 && !(await dashboardUp());
+  };
   // Nor one who was stopped meanwhile.
   const stopped = () => stoppedBy() !== null;
   let up = false;
-  await waitFor(async () => stopped() || (up = await runnerReady()) || dying(), 90);
+  await waitFor(async () => stopped() || (up = await runnerReady()) || await dying(), 90);
   up &&= !stopped();
   if (!up && stopped()) {
     waiting.fail(yellow("Perry was stopped while he was starting."));
@@ -1335,8 +1348,6 @@ async function quit(): Promise<boolean> {
     // One run in a terminal.
     const pid = servicePid(ctx, lock, true);
     if (pid) killTree(pid);
-    // Nothing is due that this computer should wake for.
-    await (await import("../server/wake")).setWakeTimer(null);
   } else for (const { pid } of supervisor.length ? supervisor : roots) killTree(pid);
   const until = Date.now() + QUIT_MS;
   while (left().length && Date.now() < until) await new Promise((next) => setTimeout(next, 200));
@@ -1344,6 +1355,8 @@ async function quit(): Promise<boolean> {
     for (const pid of left()) try { process.kill(pid, "SIGKILL"); } catch { /* it ended just now */ }
     await new Promise((next) => setTimeout(next, 200));
   }
+  // Nothing is due that this computer should wake for (a task on Windows, set from WSL too).
+  await (await import("../server/wake")).setWakeTimer(null);
   return !left().length;
 }
 
@@ -1457,7 +1470,7 @@ require("node:child_process").spawn(program, args, { detached: true, stdio: "inh
 /** `perry start` of the release in `dir`, on its own Node: its code, not this one's, writes the service for it. */
 function startRelease(dir: string): boolean {
   const { program, env } = releaseProgram(dir);
-  const ran = spawnSync(program, [join(dir, "scripts", "perry.mjs"), "start", "--keep-pet"], { cwd: dir, env: { ...process.env, ...env }, stdio: "inherit", windowsHide: true });
+  const ran = spawnSync(program, [join(dir, "scripts", "perry.mjs"), "start", "--keep-pet", "--unless-stopped"], { cwd: dir, env: { ...process.env, ...env }, stdio: "inherit", windowsHide: true });
   return ran.status === 0;
 }
 
@@ -1638,7 +1651,7 @@ async function main() {
   switch (command) {
     case "setup": return setup(rest);
     // --keep-pet: the desktop app stops and starts Perry from its menu, and is the pet's own process.
-    case "start": return process.exit((await start({ pet: !rest.includes("--keep-pet") })) ? 0 : 1);
+    case "start": return process.exit((await start({ pet: !rest.includes("--keep-pet"), unlessStopped: rest.includes("--unless-stopped") })) ? 0 : 1);
     // --quit: the app's own Quit (quit, above).
     case "stop":
       if (rest.includes("--quit")) return process.exit((await quit()) ? 0 : 1);

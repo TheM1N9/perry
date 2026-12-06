@@ -214,6 +214,8 @@ export function createDesktop(host) {
       return showScreen("down", { reason: `Nothing answers at ${new URL(connection.base).host}.` });
     }
     if (found.state !== "ok") return showScreen(found.state, found.reason ? { reason: found.reason } : {});
+    // His dashboard opens: a setup that stopped partway is left, and he is kept up again.
+    if (connection.mode === "local") leaveSetup();
     // No title bar of its own when this Perry's dashboard makes room for the window's buttons (an older one does
     // not). Window-only, its menu is in the title bar, which keeps it.
     const own = hasTray !== false && (await serverVersion(fetch, connection.base))?.desktopFrame === 1;
@@ -248,6 +250,13 @@ export function createDesktop(host) {
       // ERR_ABORTED: a newer navigation. Anything else is shown by did-fail-load.
       if (error?.code === undefined) reportError("Could not load the dashboard", error);
     }
+  }
+
+  /** A setup that isn't running, given up: what it got so far stays. Until then, onAway leaves Perry to it. */
+  function leaveSetup() {
+    if (!setup || setup.state().running) return;
+    setup.dispose();
+    setup = null;
   }
 
   const showDock = (visible) => {
@@ -667,20 +676,26 @@ export function createDesktop(host) {
 
   // --- Quit ----------------------------------------------------------------------
 
-  /** How many chats and jobs a Quit would cut off: as Perry says, or, if he doesn't in time, as was last heard. */
+  /**
+   * What a Quit would cut off: "update", or how many chats and jobs, as Perry says, or, if he doesn't in time, as was
+   * last heard.
+   */
   async function working() {
+    if (chore?.what === "updating" || keeper.state() === "updating") return "update";
     if (["stopped", "failed"].includes(keeper.state())) return 0;
     try {
       const { value } = await call(fetch, connection, "updates:working", {}, AbortSignal.timeout(WORKING_MS));
       if (Number.isInteger(value)) return value;
     } catch { /* hung, or from before he could say */ }
-    return (snapshot.chats ?? []).filter((chat) => chat.status === "running").length;
+    // An update has him stopped from its first seconds, before the keeper knows.
+    if ((await standing(AbortSignal.timeout(WORKING_MS))).updating) return "update";
+    return (snapshot.chats ?? []).filter((chat) => chat.status === "running" || chat.status === "needs-approval").length;
   }
 
   async function sureToQuit(count) {
     const options = {
-      type: "warning", title: "Quit Perry", message: "Quit while Perry is working?",
-      detail: `Perry is in the middle of ${count === 1 ? "a reply or job. It stops" : `${count} replies or jobs. They stop`} if you quit now. What's done so far is kept, but you'll have to ask again for the rest.`,
+      type: "warning", title: "Quit Perry", message: count === "update" ? "Quit while Perry is updating?" : "Quit while Perry is working?",
+      detail: count === "update" ? "Quitting now can leave the update half done." : `Perry is in the middle of ${count === 1 ? "a reply or job. It stops" : `${count} replies or jobs. They stop`} if you quit now. What's done so far is kept, but you'll have to ask again for the rest.`,
       buttons: ["Quit", "Cancel"], defaultId: 1, cancelId: 1, noLink: true,
     };
     app.focus({ steal: true });
@@ -982,7 +997,10 @@ export function createDesktop(host) {
     "desktop:setup-back": () => {
       if (setup?.state().running) return;
       if (connection.mode === "unpaired") showScreen("pair");
-      else if (connection.mode === "local") void load(wantedRoute);
+      else if (connection.mode === "local") {
+        leaveSetup();
+        void load(wantedRoute);
+      }
     },
     /** A command from the setup's checklist, for the owner to paste (Linux build tools). */
     "desktop:copy": (text) => { if (typeof text === "string" && text.length <= 500) clipboard.writeText(text); },
@@ -1031,7 +1049,7 @@ export function createDesktop(host) {
       onChange: (next) => {
         if (!enabled) return;
         if (screenState?.view === "setup" || next.running) showScreen("setup", { setup: next });
-        // Start, Restart, Stop and Update are held while it runs (unchanged, the menu is left as it is).
+        // Restart and Update are held while it runs (unchanged, the menu is left as it is).
         refreshMenu();
       },
     });
@@ -1040,7 +1058,7 @@ export function createDesktop(host) {
     showScreen("setup", { setup: setup.state() });
     const ok = await setup.run();
     if (!ok || !enabled) return;
-    setup.dispose();
+    setup?.dispose();
     setup = null;
     wantedRoute = "/";
     readAgain();
@@ -1100,6 +1118,8 @@ export function createDesktop(host) {
       },
       onCrashed: (reason) => {
         reportError(`Desktop window renderer exited (${reason})`);
+        // The dead page is blank, and Perry may be away too.
+        if (onDashboard()) showScreen("loading");
         clearTimeout(crashTimer);
         crashTimer = setTimeout(() => void load(wantedRoute, { again: true }), 1000);
       },

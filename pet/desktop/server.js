@@ -391,6 +391,9 @@ export function quitPerry({ repo, home }) {
     .on("error", () => { /* the app is going; Perry is left running */ }).unref();
 }
 
+/** What `perry start` said this computer lacks (Node, a free port), or undefined. */
+export const lacks = (said) => /^\s*(Perry needs .+)$/m.exec(said)?.[1];
+
 /**
  * One of Perry's own commands run for the owner, from the tray (start, stop, update, doctor, logs), so nobody
  * opens a terminal. Resolves with how it went and the last `lines` of what it said, with `needs` when it said what this
@@ -399,7 +402,10 @@ export function quitPerry({ repo, home }) {
  */
 export function runPerry({ repo, home, signal, args = ["start"], timeoutMs = START_TIMEOUT_MS, lines = 6, kept = OUTPUT_KEPT }) {
   const command = perryCommand({ repo, home, args });
-  if (!command) return Promise.resolve({ ok: false, output: "", needs: "Some of Perry's files are missing from this computer. Install Perry again, then try again." });
+  if (!command) {
+    const needs = "Some of Perry's files are missing from this computer. Install Perry again, then try again.";
+    return Promise.resolve({ ok: false, output: needs, needs });
+  }
   return new Promise((resolve) => {
     let output = "";
     let done = false;
@@ -419,7 +425,7 @@ export function runPerry({ repo, home, signal, args = ["start"], timeoutMs = STA
       child.unref();
       // eslint-disable-next-line no-control-regex
       const said = output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim();
-      resolve({ ok, output: said.split(/\r?\n/).slice(-lines).join("\n"), needs: ok ? undefined : /^\s*(Perry needs .+)$/m.exec(said)?.[1] });
+      resolve({ ok, output: said.split(/\r?\n/).slice(-lines).join("\n"), needs: ok ? undefined : lacks(said) });
     };
     const stop = () => { endTree(child); finish(false); };
     const timer = setTimeout(stop, timeoutMs);

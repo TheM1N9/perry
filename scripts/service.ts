@@ -515,6 +515,7 @@ async function main() {
 
   // As `perry start` and `perry stop` do: one who was quit starts again, and an open app leaves a stopped one so.
   if (!dryRun && (command === "install" || command === "start")) rmSync(PATHS.stopped, { force: true });
+  const before = existsSync(PATHS.stopped) ? readFileSync(PATHS.stopped, "utf8") : null;
   if (!dryRun && (command === "uninstall" || command === "stop")) noteStopped("stop");
 
   if (command === "install" || command === "uninstall") {
@@ -525,6 +526,11 @@ async function main() {
   if (command === "start" || command === "stop") {
     const ok = runSteps(plan[command], dryRun);
     if (command === "stop" && !dryRun && ctx.platform === "win32") endServiceProcess();
+    // Not stopped after all: as it was.
+    if (command === "stop" && !dryRun && !ok) {
+      if (before === null) rmSync(PATHS.stopped, { force: true });
+      else writeFileSync(PATHS.stopped, before);
+    }
     process.exit(ok ? 0 : 1);
   }
   if (command === "status") {

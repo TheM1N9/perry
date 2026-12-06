@@ -28,7 +28,7 @@ export function Computers() {
   const revoked = compute?.runners.filter((runner) => runner.revoked) ?? [];
 
   return (
-    <Section title="Connected computers" tip="Add one by installing the Perry app there and opening it. Each computer dials out, so none is open to the internet.">
+    <Section title="Connected computers" tip="The computers Perry can work on. Each one dials out, so none is open to the internet.">
       {compute === undefined ? <ListSkeleton rows={2} /> : active.length === 0
         ? <EmptyState title={compute.runners.length ? "Every computer here was revoked" : "No computer connected"}>In the Perry app’s menu, choose Troubleshooting, then Restart Perry.</EmptyState>
         : <List label="Computers">{[...active, ...(showRevoked ? revoked : [])].map((runner) => <RunnerRow key={runner.id} runner={runner} />)}</List>}

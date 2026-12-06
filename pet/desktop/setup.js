@@ -39,7 +39,7 @@ import { chmod, copyFile, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { carriedNewer, copyRelease, currentDir, downloadRelease, newestRelease, releaseProgram, useRelease } from "./release.js";
 import { appDir, runProgram, SetupError, toolDir, toolPath, TOOLS, withTools } from "./runtime.js";
-import { launcherCheckout } from "./server.js";
+import { lacks, launcherCheckout } from "./server.js";
 import { archiveName, channelBase, channelFor } from "./version.js";
 
 /** `perry setup --from-app` gets this long. */
@@ -352,7 +352,7 @@ export function setupFlow({ fetch, home, bundled = null, execPath = process.exec
       if (ran.code !== 0) {
         const details = ran.output.slice(-3000);
         if (!marked) throw new SetupError(`${UNMARKED_FAILED} ${lastLine(ran.output) || "Try again."}`, { details });
-        throw new SetupError(at < phases.length ? PHASE_FAILED[phases[at]] : FINISH_FAILED, { details });
+        throw new SetupError(at < phases.length ? lacks(ran.output) ?? PHASE_FAILED[phases[at]] : FINISH_FAILED, { details });
       }
       finished = true;
       for (const phase of phases.slice(1)) set(phase, { state: "done", detail: "" });
