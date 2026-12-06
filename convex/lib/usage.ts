@@ -167,7 +167,7 @@ export function describeUsage(
 }
 
 /**
- * What each engine can tell about its plan, said in a line on Settings → Usage.
+ * What each engine can tell about its plan, said in a line on Settings → Engines.
  * `limits`: it reports its plan's windows; `hits`: it only says when a limit
  * is hit; `tokens` whether its turns report the tokens they use.
  */

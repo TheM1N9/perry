@@ -35,10 +35,10 @@ export const report = mutation({
     const limits = args.limits ?? before.limits;
     // null: a turn went through, so the last hit is over.
     const hit = args.hit === null ? undefined : args.hit ? { at: args.hit.at, message: args.hit.message.slice(0, 500) } : before.hit;
-    // Until a read succeeds, the Usage page says why the last one failed rather than waiting for it.
+    // Until a read succeeds, Settings → Engines says why the last one failed rather than waiting for it.
     const unread = args.limits ? undefined : args.unread ? { at: args.unread.at, message: args.unread.message.slice(0, 500) } : before.unread;
     const next: EngineUsage = { ...(limits ? { limits } : {}), ...(hit ? { hit } : {}), ...(unread ? { unread } : {}) };
-    // A fresh reading, or a failed one, counts as read even when nothing changed: the Usage page's refresh waits for it.
+    // A fresh reading, or a failed one, counts as read even when nothing changed: Settings → Engines's refresh waits for it.
     const read = args.limits || args.unread ? { usageReadAt: Date.now() } : {};
     if (JSON.stringify(next) === JSON.stringify(before)) {
       if (args.limits || args.unread) await ctx.db.patch(runner._id, read);
@@ -52,7 +52,7 @@ export const report = mutation({
 /** A refresh asked again within this is the same one: the runner is already reading. */
 const REFRESH_GAP_MS = 10_000;
 
-/** From the Usage page: read every signed-in engine's plan limits now, not at the next five minutes. */
+/** From Settings → Engines: read every signed-in engine's plan limits now, not at the next five minutes. */
 export const requestRefresh = mutation({
   args: { key: v.string() },
   returns: v.number(),
@@ -189,14 +189,18 @@ export type EngineOverview = {
   signedIn: boolean;
   plan?: string;
   usage?: EngineUsage;
+  /** The computers the parts of `usage` came from: another may be signed in to another account. */
+  from: Partial<Record<keyof EngineUsage, { id: Id<"runners">; name: string }>>;
   /** Perry's use of it: this week, and within each of its limit windows so far. */
   share: { week: { tokens: number; turns: number }; windows: Record<string, { tokens: number; turns: number; since: number }> };
 };
 
-/** Settings → Usage: each engine's limits beside Perry's share of them, and what used the most this week. */
+export type UsageOverview = { engines: EngineOverview[]; items: ShareItem[]; since: number; computers: number; readAt?: number; refreshAt?: number };
+
+/** Settings → Engines: each engine's limits beside Perry's share of them, and what used the most this week. */
 export const overview = query({
   args: { key: v.string() },
-  handler: async (ctx, args): Promise<{ engines: EngineOverview[]; items: ShareItem[]; since: number; computers: number; readAt?: number; refreshAt?: number }> => {
+  handler: async (ctx, args): Promise<UsageOverview> => {
     assertDashboardKey(args.key);
     const now = Date.now();
     const runners = await liveRunners(ctx);
@@ -222,6 +226,12 @@ export const overview = query({
         windows[window.id] = { ...count(start), since: start };
       }
       const signedIn = found.find((status) => status.signedIn);
+      // What usageByEngine kept is the very reading of one of them.
+      const from: EngineOverview["from"] = {};
+      for (const part of ["limits", "hit", "unread"] as const) {
+        const runner = usage?.[part] && runners.find((each) => each.usage?.[kind]?.[part] === usage[part]);
+        if (runner) from[part] = { id: runner._id, name: runner.name };
+      }
       return [{
         kind,
         label: ENGINE_LABELS[kind],
@@ -232,6 +242,7 @@ export const overview = query({
         signedIn: Boolean(signedIn),
         plan: usage?.limits?.plan ?? signedIn?.auth.plan,
         usage,
+        from,
         share: { week: count(since), windows },
       }];
     });

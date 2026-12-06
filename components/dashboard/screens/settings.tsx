@@ -42,7 +42,10 @@ import { Activity } from "./activity";
 import { ApprovalRules, Computers, RecentRequests } from "./computer";
 import { SyncDevices } from "../sync-devices";
 import { YourAssistant } from "./memory";
-import { Usage, UsageMoved } from "./usage";
+import { PerryShare, PlanUsage, planState, RefreshPlans, usePlans } from "./usage";
+import { WARN_PERCENT } from "@/convex/lib/usage";
+import type { EngineOverview } from "@/convex/usage";
+import { ProviderIcon } from "../provider-icon";
 import { EngineChoice, useEngineChoices } from "../default-engine";
 import { dashboardAnalyticsAllowed, setDashboardAnalyticsConsent } from "@/lib/analytics";
 import { ActionButton, CodeDisplay, CommandLine, EmptyState, InfoTip, List, ListSkeleton, SecretInput, Section, SettingRow, SettingRows, StatusBadge, type Tone } from "../common";
@@ -56,10 +59,8 @@ import { ChatRetention } from "../chat-retention";
  */
 const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
   general: () => <><YourAssistant /><Preferences /><Updates /></>,
-  engines: () => <><UsageMoved /><DefaultEngine /><Engines /></>,
-  usage: () => <Usage />,
-  computers: () => <><SyncDevices /><Computers /></>,
-  devices: () => <Devices />,
+  engines: () => <EnginesSection />,
+  devices: () => <DevicesSection />,
   access: () => <><NewChatAccess /><ApprovalRules /><RecentRequests /></>,
   chats: () => <ChatRetention />,
   notifications: () => <Manners />,
@@ -76,6 +77,32 @@ const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
 export function SettingsSectionScreen({ section }: { section: keyof typeof SECTIONS }) {
   const Content = SECTIONS[section];
   return <Content />;
+}
+
+/**
+ * Settings → Engines: the default, each engine with its plan, and Perry's share. Shown once all of it is in (the
+ * client keeps each answer, so the parts read it at once): each part arriving on its own would push the next down.
+ */
+function EnginesSection() {
+  const { dashboardKey } = useSession();
+  const computers = useQuery(api.engines.list, { key: dashboardKey });
+  const current = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
+  const { value: plans, unavailable } = usePlans();
+  if (computers === undefined || current === undefined || (plans === undefined && !unavailable)) {
+    // Not a Section: a search jump (?find=Engines) would mark this and lose it when the real one mounts.
+    return <div aria-busy data-section-loading><ListSkeleton rows={4} /></div>;
+  }
+  return <><DefaultEngine /><Engines /><PerryShare /></>;
+}
+
+/** Settings → Devices: what is paired, the computers Perry works on, and sync. Shown together, as Engines is, so a jump to Sync lands on it. */
+function DevicesSection() {
+  const { dashboardKey } = useSession();
+  const devices = useQuery(api.devices.list, { key: dashboardKey });
+  const compute = useQuery(api.dashboard.getCompute, { key: dashboardKey });
+  const sync = useQuery(api.sync.status, { key: dashboardKey });
+  if (devices === undefined || compute === undefined || sync === undefined) return <div aria-busy data-section-loading><ListSkeleton rows={4} /></div>;
+  return <><Devices /><Computers /><SyncDevices /></>;
 }
 
 /**
@@ -118,18 +145,37 @@ function DefaultEngine() {
 
 /**
  * Perry thinks with a coding agent on a connected computer, signed in with the
- * owner's own subscription: each computer's engines, and signing them in and out.
- * The Gemini API key, Antigravity's way in, is entered here too.
+ * owner's own subscription: each computer's engines, signing them in and out,
+ * and how much of each plan is used (convex/usage.ts). A plan is the account's,
+ * not the computer's, so it shows once: of the computers on the account last
+ * read, under one online and signed in, or else the first. The Gemini API key, Antigravity's way in, is entered here too.
  */
 function Engines() {
   const { dashboardKey } = useSession();
   const computers = useQuery(api.engines.list, { key: dashboardKey });
+  const { value: plans, unavailable } = usePlans();
+  const now = useNow(30_000);
+  // Both at once, so the plans don't push the rows down as they arrive (EnginesSection waits for them already).
+  const loading = computers === undefined || (plans === undefined && !unavailable);
+  const planOn = new Map<EngineKind, { plan: EngineOverview; computer: Id<"runners"> }>();
+  for (const plan of plans?.engines ?? []) {
+    const all = (computers ?? []).flatMap((computer) => computer.engines.filter((engine) => engine.kind === plan.kind)
+      .map((engine) => ({ id: computer.id, online: computer.online, signedIn: engine.signedIn, account: engine.auth.email ? `${engine.auth.label ?? ""} ${engine.auth.email}` : computer.id })));
+    // By account, not by which computer read it last: two on one account take turns, and the plan would move between them.
+    // One with no email could be any account, so it stands alone.
+    const reader = all.find((computer) => computer.id === (plan.from.limits ?? plan.from.unread ?? plan.from.hit)?.id);
+    const on = !reader ? all : reader.signedIn ? all.filter((computer) => computer.account === reader.account) : [reader];
+    const shown = on.find((computer) => computer.online && computer.signedIn) ?? on.find((computer) => computer.signedIn) ?? on[0];
+    if (shown) planOn.set(plan.kind, { plan, computer: shown.id });
+  }
+  const planOf = (runnerId: Id<"runners">, kind: EngineKind) => planOn.get(kind)?.computer === runnerId ? planOn.get(kind)?.plan : undefined;
 
   return (
-    <Section title="Engines" tip="Coding agents on your computers, signed in with your own subscriptions. Each sign-in stays on its computer.">
-      {computers === undefined && <ListSkeleton rows={1} />}
-      {computers?.length === 0 && <EmptyState title="No computer connected">In the Perry app’s menu, choose Start Perry, or Restart Perry if it says he’s running.</EmptyState>}
-      {computers && computers.length > 0 && (
+    <Section title="Engines" tip={`Coding agents on your computers, signed in with your own subscriptions. Usage counts all your use of a plan; Perry warns from ${WARN_PERCENT}%.`}
+      actions={plans && computers?.length ? <RefreshPlans overview={plans} now={now} /> : undefined}>
+      {loading && <ListSkeleton rows={2} />}
+      {!loading && computers.length === 0 && <EmptyState title="No computer connected">In the Perry app’s menu, choose Start Perry, or Restart Perry if it says he’s running.</EmptyState>}
+      {!loading && computers.length > 0 && (
         <div className="space-y-6">
           {computers.map((computer) => (
             <div key={computer.id} aria-label={computer.name} role="group">
@@ -140,7 +186,7 @@ function Engines() {
               {!computer.online && <p className="mt-0.5 text-xs text-muted-foreground">Start Perry on it.</p>}
               {computer.online && computer.engines.length === 0 && <Waiting>Checking its engines…</Waiting>}
               <List label={`Engines on ${computer.name}`} className="mt-1">
-                {computer.engines.map((engine) => <li key={engine.kind} className="py-4"><EngineRow runnerId={computer.id} computer={computer.name} online={computer.online} engine={engine} /></li>)}
+                {computer.engines.map((engine) => <li key={engine.kind} className="py-4"><EngineRow runnerId={computer.id} computer={computer.name} online={computer.online} engine={engine} usage={planOf(computer.id, engine.kind)} now={now} /></li>)}
               </List>
             </div>
           ))}
@@ -151,8 +197,13 @@ function Engines() {
   );
 }
 
-/** One engine on one computer: whether it is there and signed in, and signing it in or out. The welcome page shows it too. */
-export function EngineRow({ runnerId, computer, online, engine }: { runnerId: Id<"runners">; computer: string; online: boolean; engine: EngineView }) {
+/**
+ * One engine on one computer, by its logo: whether it is there and signed in, signing it in or out, and in Settings
+ * how much of its plan is used. The welcome page shows it too.
+ */
+export function EngineRow({ runnerId, computer, online, engine, usage, now }: {
+  runnerId: Id<"runners">; computer: string; online: boolean; engine: EngineView; usage?: EngineOverview; now?: number;
+}) {
   const { dashboardKey } = useSession();
   const requestAuth = useMutation(api.engines.requestAuth);
   const requestUpdate = useMutation(api.engineUpdates.request);
@@ -177,8 +228,9 @@ export function EngineRow({ runnerId, computer, online, engine }: { runnerId: Id
   const update: { tone: Tone; label: string } | null = online && engine.update
     ? engine.update.need === "required" ? { tone: "danger", label: "Update required" } : { tone: "info", label: "Update available" }
     : null;
+  const running = usage && now !== undefined ? planState(usage, now) : null;
   // One pill at most, for what needs you first; everything else is said in words beside it.
-  const pill = update?.tone === "danger" ? update : state.tone === "danger" || state.tone === "warning" ? state : null;
+  const pill = update?.tone === "danger" ? update : state.tone === "danger" || state.tone === "warning" ? state : running;
   const plan = engine.auth.plan ? ` ${engine.auth.plan[0].toUpperCase()}${engine.auth.plan.slice(1)}` : "";
   const account = engine.signedIn
     ? connected
@@ -190,74 +242,81 @@ export function EngineRow({ runnerId, computer, online, engine }: { runnerId: Id
   // Antigravity is experimental: a Gemini API key is the way in, and Google's own sign-in comes with Google's warning.
   const experimental = engine.kind === "antigravity";
   return (
-    <div aria-label={`${engine.label} on ${computer}`}>
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="text-sm font-medium">{engine.label}</span>
-            {pill && <StatusBadge tone={pill.tone}>{pill.label}</StatusBadge>}
-            <span className="text-xs text-muted-foreground">
-              {[experimental && "Experimental", pill !== state && state.label, update && pill !== update && update.label, engine.version].filter(Boolean).join(" · ")}
-            </span>
-          </div>
-          <p className="mt-0.5 text-sm text-muted-foreground">{account}{unavailable && ` · ${unavailable}`}</p>
-          {engine.message && !installable && <p className="mt-0.5 text-sm text-pretty text-muted-foreground">{engine.message}</p>}
-        </div>
-        {engine.signedIn && connected
-          ? <ActionButton variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" disabled={Boolean(unavailable) || pending}
-              action={() => ask("logout")}
-              confirm={{ title: `Sign out of ${engine.label} on ${computer}?`, body: `Perry can't use ${engine.label} on this computer until you sign in again.`, label: "Sign out" }}>Sign out</ActionButton>
-          : installable && !updatingNow
-            ? <ActionButton size="sm" action={() => requestInstall({ key: dashboardKey, runnerId, engine: engine.kind })}>{installFailed ? "Try again" : `Install ${engine.label}`}</ActionButton>
-          // Signing in shows only when it can happen: offline, missing or too old, the line above says why instead.
-          : unavailable || pending || outdated ? null
-          : experimental
-            ? (
-              <div className="flex flex-wrap gap-2">
-                <ActionButton size="sm" action={() => ask("login", "gemini-api-key")}>Use Gemini API key</ActionButton>
-                <ActionButton variant="outline" size="sm" action={() => ask("login", "oauth-personal")}
-                  confirm={{ title: "Sign in with Google? (Experimental)", body: <GoogleWarning />, label: "Sign in anyway" }}>{SIGN_IN_LABELS[engine.kind]}</ActionButton>
-              </div>
-            )
-          : engine.methods?.length
-            ? (
-              <div className="flex flex-wrap gap-2">
-                {engine.methods.map((method, index) => (
-                  <ActionButton key={method.id} variant={index ? "outline" : "default"} size="sm" action={() => ask("login", method.id)}>{method.label}</ActionButton>
-                ))}
-              </div>
-            )
-            : <ActionButton size="sm" action={() => ask("login")}>{SIGN_IN_LABELS[engine.kind]}</ActionButton>}
-      </div>
-      {experimental && !engine.signedIn && (
-        <p className="mt-2 text-xs text-pretty text-muted-foreground">
-          Google may suspend accounts that sign in this way. A Gemini API key is safer. <a className="link" href="https://antigravity.google/docs/faq/" target="_blank" rel="noopener noreferrer">Google&apos;s FAQ</a>
-        </p>
-      )}
-      {updatingNow
-        ? <UpdateProgress engine={engine.label} computer={computer} updating={updating} />
-        : installFailed
-          ? (
-            <div className="mt-3 border-l-2 border-destructive pl-3" role="alert" data-engine-update="error">
-              <p className="text-sm font-medium text-destructive">{engine.label} didn&apos;t install</p>
-              <p className="mt-0.5 text-xs text-pretty text-muted-foreground">Check the computer&apos;s internet, then try again.</p>
-              {(updating.error || updating.output) && <Folded label="Technical details"><Printed output={[updating.error, updating.output].filter(Boolean).join("\n\n")} /></Folded>}
+    <div aria-label={`${engine.label} on ${computer}`} className="flex gap-3">
+      <span className="grid size-8 shrink-0 place-items-center rounded-md border bg-background" aria-hidden>
+        <ProviderIcon engine={engine.kind} className="size-[18px]" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="text-sm font-medium">{engine.label}</span>
+              {usage && <InfoTip>{usage.note}</InfoTip>}
+              {pill && <StatusBadge tone={pill.tone}>{pill.label}</StatusBadge>}
+              <span className="text-xs text-muted-foreground">
+                {[experimental && "Experimental", pill !== state && state.label, update && pill !== update && update.label, running && pill !== running && running.label, engine.version].filter(Boolean).join(" · ")}
+              </span>
             </div>
-          )
-        : online && engine.update && (
-          <UpdateSteps engine={engine.label} computer={computer} update={engine.update} last={updating}
-            onUpdate={() => requestUpdate({ key: dashboardKey, runnerId, engine: engine.kind })} />
+            <p className="mt-0.5 text-sm text-muted-foreground">{account}{unavailable && ` · ${unavailable}`}</p>
+            {engine.message && !installable && <p className="mt-0.5 text-sm text-pretty text-muted-foreground">{engine.message}</p>}
+          </div>
+          {engine.signedIn && connected
+            ? <ActionButton variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" disabled={Boolean(unavailable) || pending}
+                action={() => ask("logout")}
+                confirm={{ title: `Sign out of ${engine.label} on ${computer}?`, body: `Perry can't use ${engine.label} on this computer until you sign in again.`, label: "Sign out" }}>Sign out</ActionButton>
+            : installable && !updatingNow
+              ? <ActionButton size="sm" action={() => requestInstall({ key: dashboardKey, runnerId, engine: engine.kind })}>{installFailed ? "Try again" : `Install ${engine.label}`}</ActionButton>
+            // Signing in shows only when it can happen: offline, missing or too old, the line above says why instead.
+            : unavailable || pending || outdated ? null
+            : experimental
+              ? (
+                <div className="flex flex-wrap gap-2">
+                  <ActionButton size="sm" action={() => ask("login", "gemini-api-key")}>Use Gemini API key</ActionButton>
+                  <ActionButton variant="outline" size="sm" action={() => ask("login", "oauth-personal")}
+                    confirm={{ title: "Sign in with Google? (Experimental)", body: <GoogleWarning />, label: "Sign in anyway" }}>{SIGN_IN_LABELS[engine.kind]}</ActionButton>
+                </div>
+              )
+            : engine.methods?.length
+              ? (
+                <div className="flex flex-wrap gap-2">
+                  {engine.methods.map((method, index) => (
+                    <ActionButton key={method.id} variant={index ? "outline" : "default"} size="sm" action={() => ask("login", method.id)}>{method.label}</ActionButton>
+                  ))}
+                </div>
+              )
+              : <ActionButton size="sm" action={() => ask("login")}>{SIGN_IN_LABELS[engine.kind]}</ActionButton>}
+        </div>
+        {experimental && !engine.signedIn && (
+          <p className="mt-2 text-xs text-pretty text-muted-foreground">
+            Google may suspend accounts that sign in this way. A Gemini API key is safer. <a className="link" href="https://antigravity.google/docs/faq/" target="_blank" rel="noopener noreferrer">Google&apos;s FAQ</a>
+          </p>
         )}
-      {updating?.status === "done" && <Updated engine={engine.label} updating={updating} />}
-      {/* Not installed, its CLI's own "not found" says nothing the Install button doesn't. */}
-      {engine.error && !installable && <p className="mt-2 text-sm text-destructive">{engine.error}</p>}
-      {request?.status === "queued" && <Waiting>Waiting for the computer to pick this up…</Waiting>}
-      {request?.status === "running" && request.kind === "logout" && <Waiting>Signing out…</Waiting>}
-      {request?.status === "running" && request.kind === "login" && !interaction && <Waiting>Starting sign-in…</Waiting>}
-      {interaction && <LoginSteps engine={engine.label} interaction={interaction} />}
-      {request?.status === "error" && request.error && (request.kind === "logout"
-        ? <p className="mt-2 text-sm text-pretty text-destructive">Sign-out didn&apos;t finish: {request.error}.</p>
-        : <p className="mt-2 text-sm text-pretty text-destructive">Didn&apos;t finish: {request.error?.replace(/\.+$/, "")}. Try again.</p>)}
+        {updatingNow
+          ? <UpdateProgress engine={engine.label} computer={computer} updating={updating} />
+          : installFailed
+            ? (
+              <div className="mt-3 border-l-2 border-destructive pl-3" role="alert" data-engine-update="error">
+                <p className="text-sm font-medium text-destructive">{engine.label} didn&apos;t install</p>
+                <p className="mt-0.5 text-xs text-pretty text-muted-foreground">Check the computer&apos;s internet, then try again.</p>
+                {(updating.error || updating.output) && <Folded label="Technical details"><Printed output={[updating.error, updating.output].filter(Boolean).join("\n\n")} /></Folded>}
+              </div>
+            )
+          : online && engine.update && (
+            <UpdateSteps engine={engine.label} computer={computer} update={engine.update} last={updating}
+              onUpdate={() => requestUpdate({ key: dashboardKey, runnerId, engine: engine.kind })} />
+          )}
+        {updating?.status === "done" && <Updated engine={engine.label} updating={updating} />}
+        {/* Not installed, its CLI's own "not found" says nothing the Install button doesn't. */}
+        {engine.error && !installable && <p className="mt-2 text-sm text-destructive">{engine.error}</p>}
+        {request?.status === "queued" && <Waiting>Waiting for the computer to pick this up…</Waiting>}
+        {request?.status === "running" && request.kind === "logout" && <Waiting>Signing out…</Waiting>}
+        {request?.status === "running" && request.kind === "login" && !interaction && <Waiting>Starting sign-in…</Waiting>}
+        {interaction && <LoginSteps engine={engine.label} interaction={interaction} />}
+        {request?.status === "error" && request.error && (request.kind === "logout"
+          ? <p className="mt-2 text-sm text-pretty text-destructive">Sign-out didn&apos;t finish: {request.error}.</p>
+          : <p className="mt-2 text-sm text-pretty text-destructive">Didn&apos;t finish: {request.error?.replace(/\.+$/, "")}. Try again.</p>)}
+        {usage && now !== undefined && <PlanUsage engine={usage} runnerId={runnerId} accountPlan={engine.auth.plan} now={now} />}
+      </div>
     </div>
   );
 }

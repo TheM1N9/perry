@@ -195,7 +195,7 @@ async function main() {
   // On the machine Perry is installed on, its server connects this runner as it starts (server/index.ts).
   if (!url || !token) {
     console.log(dim("  Waiting for Perry's server to connect this computer…"));
-    // Prebuilt there is no pnpm: another computer joins from its own Perry app (Settings → Computers).
+    // Prebuilt there is no pnpm: another computer joins from its own Perry app (Settings → Devices).
     if (!isPrebuilt()) console.log(dim(`  On another machine: ${bold("pnpm run connect -- --url <server url> --token <token>")}`));
     while (!url || !token) {
       await new Promise((resolve) => setTimeout(resolve, 2_000));
@@ -387,7 +387,7 @@ async function main() {
           limits = await engine.limits!(fresh);
         } catch (error) {
           console.log(dim(`  could not read ${engine.label}'s plan limits: ${message(error)}`));
-          // Said on the Usage page too, which would otherwise wait for limits that are not coming (an expired sign-in).
+          // Said on Settings → Engines too, which would otherwise wait for limits that are not coming (an expired sign-in).
           await client.mutation(api.usage.report, { token, engine: engine.kind, unread: { at: Date.now(), message: message(error) } }).catch(() => {});
           return;
         }
@@ -411,7 +411,7 @@ async function main() {
     }, wait));
   };
   const readAllLimits = () => { for (const engine of engines.values()) void readLimits(engine); };
-  /** The Usage page's refresh: every engine read now. The first answer is where things stand at start, not a request. */
+  /** Settings → Engines' refresh: every engine read now. The first answer is where things stand at start, not a request. */
   let refreshSeen: number | null | undefined;
   watch(api.usage.refreshAt, { token }, (at) => {
     if (refreshSeen !== undefined && at && at !== refreshSeen) for (const engine of engines.values()) void readLimits(engine, true);

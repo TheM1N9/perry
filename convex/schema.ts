@@ -225,7 +225,7 @@ export default defineSchema({
    * owner, and the owner is whoever answered the code first.
    */
   installation: defineTable({
-    /** When the owner last asked from the Usage page for every plan's limits to be read again (usage.requestRefresh). */
+    /** When the owner last asked from Settings → Engines for every plan's limits to be read again (usage.requestRefresh). */
     usageRefreshAt: v.optional(v.number()),
     /**
      * Settled chats (settle.ts): after how many idle days a chat settles by itself (unset: 7, T3 Code's default; null: never),
@@ -775,7 +775,7 @@ export default defineSchema({
     engineAuth: v.optional(v.record(v.string(), vEngineAuth)),
     /** How much of each engine's plan is used, by engine, as this computer last read it (usage.ts). */
     usage: v.optional(v.record(v.string(), v.object({ limits: v.optional(vPlanLimits), hit: v.optional(vLimitHit), unread: v.optional(vLimitHit) }))),
-    /** When this computer last read any engine's plan limits (usage.ts report), for the Usage page's refresh. */
+    /** When this computer last read any engine's plan limits (usage.ts report), for Settings → Engines's refresh. */
     usageReadAt: v.optional(v.number()),
     /**
      * Codex's state from before engines. Still written from Codex's entry in

@@ -272,7 +272,7 @@ requests fit the machine.
 The way above has one Perry, which other machines work for. To have Perry itself on
 two or more computers, each with all of your chats, memory, notes, to-dos and
 files and each working on its own, install Perry on each and pair them in
-**Settings → Computers → Sync**: show a code on the computer whose Perry you keep,
+**Settings → Devices → Sync**: show a code on the computer whose Perry you keep,
 and join with it on the other. The joining computer takes that computer's data
 (its own is backed up to `~/.perry/sync-backups` first). Changes then go both ways
 whenever the two can reach each other, over your network or Tailscale, encrypted
@@ -446,12 +446,12 @@ your projects and your chats. Board brings together work, schedules and
 decisions that need you. Open Brain and Apps & skills from your account menu
 or Settings. At the bottom are the desktop pet and your account menu, which
 also opens Usage, the theme, Settings and Sign out. Settings
-puts everything else in sections down its left: General, Engines, Usage,
-Computers, Access & approvals, Notifications, Telegram, WhatsApp, Desktop pet,
+puts everything else in sections down its left: General, Engines, Devices,
+Access & approvals, Notifications, Telegram, WhatsApp, Desktop pet,
 People, Logins & secrets, Dashboard key, Internet and Activity log. Each key is entered
 beside what it unlocks: the Telegram bot token in Telegram, the Gemini API key
 in Engines, and the Composio key in Apps & skills. Engines shows the default engine,
-and each engine's account on each connected machine; the activity log lists every run with session filters,
+and each engine's account on each connected machine with how much of its plan is used; Devices holds paired phones and desktop apps, connected computers and sync; the activity log lists every run with session filters,
 tools, tokens, errors, and a link back to each web chat.
 
 The key is a bearer token for one person, not a login system. Localhost does
