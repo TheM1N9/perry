@@ -59,7 +59,7 @@ function SettingsSearch() {
   const hits = searchSettings(query);
   return (
     <Autocomplete.Root items={hits} mode="none" autoHighlight="always" value={query} itemToStringValue={(hit: Hit) => hit.label}
-      onValueChange={(value, details) => setQuery(details.reason === "item-press" ? "" : value)}
+      onValueChange={setQuery}
       onOpenChange={(open, details) => { if (!open && details.reason === "escape-key") setQuery(""); }}>
       <div className="relative w-40 sm:w-64">
         <SearchIcon aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -74,7 +74,7 @@ function SettingsSearch() {
                 {(hit: Hit) => {
                   const Icon = SECTION_ICONS[hit.section];
                   return (
-                    <Autocomplete.Item key={`${hit.section}:${hit.find ?? ""}`} value={hit} render={<Link href={settingsHref(hit)} />}
+                    <Autocomplete.Item key={`${hit.section}:${hit.find ?? ""}`} value={hit} render={<Link href={settingsHref(hit)} />} onClick={() => setQuery("")}
                       className="flex min-h-10 items-center gap-2.5 rounded-md px-2 py-1.5 font-medium text-muted-foreground outline-none data-highlighted:bg-muted [@media(pointer:coarse)]:min-h-11">
                       <Icon aria-hidden className="size-4 shrink-0 stroke-[1.75]" />
                       <span className="grid min-w-0">

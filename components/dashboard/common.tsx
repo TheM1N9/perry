@@ -172,7 +172,7 @@ export function Page({ title, description, actions, children, wide }: {
       <TopBar />
       <main id="content" tabIndex={-1} className="flex-1 outline-none">
         <div className={cn("mx-auto w-full px-4 pb-24 pt-4 sm:px-8 sm:pt-8", wide === "full" ? "max-w-none" : wide === "settings" ? "max-w-[46rem] lg:max-w-[60.5rem]" : wide ? "max-w-5xl" : "max-w-3xl")}>
-          <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+          <div className={cn("mb-8 flex flex-wrap justify-between gap-4", wide === "settings" ? "items-center" : "items-end")}>
             <div className="min-w-0">
               <h1 className="text-2xl font-semibold tracking-[-0.02em] text-balance">{title}</h1>
               {description && <p className="mt-1.5 max-w-prose text-md text-pretty text-muted-foreground">{description}</p>}
