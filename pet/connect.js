@@ -25,6 +25,7 @@ import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { installMacPetLauncher } from "./macos-app.js";
+import { keepHomePrivate } from "./private.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HOME = process.env.PERRY_HOME ?? join(homedir(), ".perry");
@@ -148,8 +149,9 @@ async function pair(typed, code) {
   }
   const paired = answer?.value;
   if (!paired?.key) fail(paired?.error ?? answer?.error ?? "Perry did not pair this computer.");
-  mkdirSync(HOME, { recursive: true });
-  writeFileSync(STATE, `${JSON.stringify({ ...readState(), server, token: paired.key }, null, 2)}\n`);
+  mkdirSync(HOME, { recursive: true, mode: 0o700 });
+  keepHomePrivate(HOME);
+  writeFileSync(STATE, `${JSON.stringify({ ...readState(), server, token: paired.key }, null, 2)}\n`, { mode: 0o600 });
   say(`  Paired, as ${paired.name}. Perry lists this computer in Settings → Desktop pet, where it can be removed.`);
 
   const program = electron();
