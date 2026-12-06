@@ -92,6 +92,15 @@ const key = (contents, keyCode, modifiers) => {
   contents.sendInputEvent({ type: "keyDown", keyCode, modifiers });
   contents.sendInputEvent({ type: "keyUp", keyCode, modifiers });
 };
+/** A window that has only just opened drops the keys sent to it: Shift, which means nothing here, until one arrives. */
+const hearsKeys = async (contents) => {
+  await run(contents, "hearShift");
+  return until(async () => {
+    key(contents, "Shift", []);
+    await sleep(100);
+    return run(contents, "shiftHeard");
+  }, 15_000);
+};
 /** A real press of the mouse's side button, through the renderer's input (DevTools' Input domain). */
 const sideButton = async (contents, button) => {
   if (!contents.debugger.isAttached()) contents.debugger.attach("1.3");
@@ -118,13 +127,7 @@ try {
   win.focus();
   win.webContents.focus();
   await until(async () => win.webContents.isFocused());
-  // A window that has only just opened drops the keys sent to it: Shift, which means nothing here, until one arrives.
-  await run(win.webContents, "hearShift");
-  check("keysReachThePage", await until(async () => {
-    key(win.webContents, "Shift", []);
-    await sleep(100);
-    return run(win.webContents, "shiftHeard");
-  }, 15_000), null);
+  check("keysReachThePage", await hearsKeys(win.webContents), null);
   check("routerStepsAreHistory", now.path === "/three" && now.back === true && now.forward === false, now);
 
   // The keys of this system, from /three: back and back again, then forward to /three.
@@ -217,6 +220,7 @@ try {
   await until(async () => (await state(child.webContents)).marked);
   now = await state(child.webContents);
   check("childMarked", now.marked === true && now.back === false && child.webContents.session === win.webContents.session, { ...now, sameSession: child.webContents.session === win.webContents.session });
+  check("keysReachTheChild", await hearsKeys(child.webContents), null);
   await run(child.webContents, "one");
   await until(async () => (await run(child.webContents, "path")) === "/one");
   key(child.webContents, mac ? "[" : "Left", mac ? ["meta"] : ["alt"]);

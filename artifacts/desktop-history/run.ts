@@ -63,6 +63,11 @@ from gi.repository import Gdk
 x, y, width, height = map(int, sys.argv[1:5])
 Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), x, y, width, height).savev(sys.argv[5], "png", [], [])`;
 
+const titleBarShot = (at: { x: number; y: number }, name: string) => {
+  const run = spawnSync("python3", ["-I", "-c", X_SHOT, String(at.x), String(at.y), "720", "160", join(outDir, name)], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+};
+
 type Seen = { path: string; back: boolean | null; forward: boolean | null; shown: boolean; canGoBack: boolean; canGoForward: boolean; marked: boolean };
 /** Constant scripts only (nothing built from a value): what each window's page says, and the links clicked. */
 const SEEN = `(() => {
@@ -153,13 +158,13 @@ try {
 
   // The title bar as it is now, Back on and Forward off, for the pull request.
   const bounds = await one.main<{ x: number; y: number }>(`return d.window().getContentBounds();`);
-  spawnSync("python3", ["-I", "-c", X_SHOT, String(bounds.x), String(bounds.y), "720", "160", join(outDir, "title-bar.png")]);
+  titleBarShot(bounds, "title-bar.png");
 
   // The same page laid out as on a Mac, where the traffic lights take the row's first 78 points (app/globals.css).
   await step("fitsBesideTheTrafficLights", async () => {
     const at = await run(AS_ON_A_MAC) as { left: number; right: number; middle: number; name: boolean; sidebar: number };
     await sleep(500);
-    spawnSync("python3", ["-I", "-c", X_SHOT, String(bounds.x), String(bounds.y), "720", "160", join(outDir, "title-bar-mac.png")]);
+    titleBarShot(bounds, "title-bar-mac.png");
     await run(AS_ON_LINUX);
     assert.ok(at.left >= 78 && at.right <= at.sidebar && Math.abs(at.middle - 24) <= 1 && at.name, JSON.stringify(at));
     return at;
