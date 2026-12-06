@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Autocomplete } from "@base-ui/react/autocomplete";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronRightIcon, SearchIcon, ActivityIcon, BellIcon, BlocksIcon, BrainIcon, CpuIcon, GlobeIcon, KeyRoundIcon, LockKeyholeIcon, MessageCircleIcon, MessagesSquareIcon, MonitorSmartphoneIcon, PawPrintIcon, SendIcon, Settings2Icon, ShieldCheckIcon, UsersIcon } from "lucide-react";
@@ -33,17 +34,62 @@ export function SettingsShell({ children }: { children: ReactNode }) {
   const selected = SETTINGS_SECTIONS.find((section) => pathname === `/settings/${section.slug}`);
   const current = selected?.slug;
   return (
-    <Page title="Settings" wide>
-      <div className="lg:grid lg:grid-cols-[12rem_minmax(0,1fr)] lg:gap-8 xl:gap-10">
+    <Page title="Settings" wide="settings" actions={<SettingsSearch />}>
+      <div className="lg:grid lg:grid-cols-[12rem_minmax(0,1fr)] lg:gap-10">
         <SectionNav current={current} />
         <SectionSwitcher current={current} />
-        <div className="min-w-0 max-w-2xl text-sm [&_input]:text-base [&_textarea]:text-base md:pointer-fine:[&_input]:text-sm md:pointer-fine:[&_textarea]:text-sm">
+        <div className="min-w-0 text-sm [&_input]:text-base [&_textarea]:text-base md:pointer-fine:[&_input]:text-sm md:pointer-fine:[&_textarea]:text-sm">
           <h2 className="mb-6 hidden text-xl font-semibold tracking-tight lg:block">{selected?.label}</h2>
           <PageInPage variant="settings" title={selected?.label}>{children}</PageInPage>
           <Suspense><FindBlock /></Suspense>
         </div>
       </div>
     </Page>
+  );
+}
+
+type Hit = ReturnType<typeof searchSettings>[number];
+
+/**
+ * Search, level with the page's title: what matches drops down under it, the best one ready for Enter. The arrow
+ * keys move along them, Esc clears, and picking one opens its section at that setting (FindBlock).
+ */
+function SettingsSearch() {
+  const [query, setQuery] = useState("");
+  const hits = searchSettings(query);
+  return (
+    <Autocomplete.Root items={hits} mode="none" autoHighlight="always" value={query} itemToStringValue={(hit: Hit) => hit.label}
+      onValueChange={(value, details) => setQuery(details.reason === "item-press" ? "" : value)}
+      onOpenChange={(open, details) => { if (!open && details.reason === "escape-key") setQuery(""); }}>
+      <div className="relative w-40 sm:w-64">
+        <SearchIcon aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Autocomplete.Input render={<Input type="search" />} data-settings-search aria-label="Search settings" placeholder="Search settings" className="pl-8 [@media(pointer:coarse)]:h-11" />
+      </div>
+      {query.trim() && (
+        <Autocomplete.Portal>
+          <Autocomplete.Positioner align="end" sideOffset={4} collisionPadding={16} className="isolate z-50">
+            <Autocomplete.Popup data-settings-results className="popup-motion max-h-[min(24rem,var(--available-height))] w-72 max-w-(--available-width) origin-(--transform-origin) overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden">
+              <Autocomplete.Empty><p className="px-2 py-2 text-muted-foreground">Nothing matches. Try other words, or ⌘K to search everything.</p></Autocomplete.Empty>
+              <Autocomplete.List aria-label="Matching settings">
+                {(hit: Hit) => {
+                  const Icon = SECTION_ICONS[hit.section];
+                  return (
+                    <Autocomplete.Item key={`${hit.section}:${hit.find ?? ""}`} value={hit} render={<Link href={settingsHref(hit)} />}
+                      className="flex min-h-10 items-center gap-2.5 rounded-md px-2 py-1.5 font-medium text-muted-foreground outline-none data-highlighted:bg-muted [@media(pointer:coarse)]:min-h-11">
+                      <Icon aria-hidden className="size-4 shrink-0 stroke-[1.75]" />
+                      <span className="grid min-w-0">
+                        <span className="truncate text-foreground">{hit.label}</span>
+                        <span className="truncate text-xs font-normal">{hit.group}</span>
+                      </span>
+                    </Autocomplete.Item>
+                  );
+                }}
+              </Autocomplete.List>
+            </Autocomplete.Popup>
+          </Autocomplete.Positioner>
+        </Autocomplete.Portal>
+      )}
+    </Autocomplete.Root>
   );
 }
 
@@ -54,14 +100,11 @@ export function SettingsShell({ children }: { children: ReactNode }) {
  */
 function SectionNav({ current }: { current?: string }) {
   const nav = useRef<HTMLElement>(null);
-  const router = useRouter();
-  const [query, setQuery] = useState("");
-  const hits = searchSettings(query);
   const advancedHere = current !== undefined && ADVANCED_SECTIONS.has(current as SettingsSection);
   const [advanced, setAdvanced] = useState(advancedHere);
   useEffect(() => { if (advancedHere) setAdvanced(true); }, [advancedHere]);
   const move = (event: KeyboardEvent) => {
-    const links = [...(nav.current?.querySelectorAll<HTMLElement>("a, [data-settings-search]") ?? [])];
+    const links = [...(nav.current?.querySelectorAll<HTMLElement>("a") ?? [])];
     const at = links.indexOf(document.activeElement as HTMLElement);
     const to = event.key === "ArrowDown" ? at + 1 : event.key === "ArrowUp" ? at - 1 : event.key === "Home" && at > 0 ? 0 : event.key === "End" && at > 0 ? links.length - 1 : null;
     if (to === null || at < 0) return;
@@ -71,34 +114,6 @@ function SectionNav({ current }: { current?: string }) {
   const link = "flex min-h-10 items-center gap-2.5 rounded-md px-2 text-sm font-medium text-muted-foreground outline-none transition-colors duration-150 hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11";
   return (
     <nav ref={nav} aria-label="Settings" className="max-lg:hidden" onKeyDown={move}>
-      <div className="relative mb-4">
-        <SearchIcon aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input type="search" data-settings-search aria-label="Search settings" placeholder="Search settings" value={query} className="pl-8"
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && hits[0]) { event.preventDefault(); router.push(settingsHref(hits[0])); setQuery(""); }
-            if (event.key === "Escape" && query) { event.preventDefault(); event.stopPropagation(); setQuery(""); }
-          }} />
-      </div>
-      {query.trim() ? (
-        <ul aria-label="Matching settings" className="grid gap-0.5" data-settings-results>
-          {hits.length === 0 && <li className="px-2 py-2 text-sm text-muted-foreground">Nothing matches. Try other words, or ⌘K to search everything.</li>}
-          {hits.map((hit) => {
-            const Icon = SECTION_ICONS[hit.section];
-            return (
-              <li key={`${hit.section}:${hit.find ?? ""}`}>
-                <Link href={settingsHref(hit)} onClick={() => setQuery("")} className={cn(link, "h-auto py-1.5")}>
-                  <Icon aria-hidden className="size-4 shrink-0 stroke-[1.75]" />
-                  <span className="grid min-w-0">
-                    <span className="truncate text-foreground">{hit.label}</span>
-                    <span className="truncate text-xs font-normal">{hit.group}</span>
-                  </span>
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
       <div className="grid gap-4">
         {SETTINGS_GROUPS.map((group, index) => {
           const id = `settings-group-${group.label.toLowerCase().replace(/\W+/g, "-")}`;
@@ -145,7 +160,6 @@ function SectionNav({ current }: { current?: string }) {
           )}
         </div>
       </div>
-      )}
     </nav>
   );
 }

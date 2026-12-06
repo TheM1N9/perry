@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ChannelIcon, EmptyState, InfoTip, List, ListSkeleton, Section, type Tone } from "../common";
+import { ChannelIcon, EmptyState, List, ListSkeleton, Section, type Tone } from "../common";
 
 const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 /** "1.2M tokens", "840 tokens". */
@@ -54,18 +54,22 @@ export function planState(engine: EngineOverview, now: number): { tone: Tone; la
 
 /**
  * One engine's plan, under its row in Settings → Engines: each of its windows, how full, when it resets, and
- * Perry's part of it. All of the owner's use counts, not only Perry's.
+ * Perry's part of it. All of the owner's use counts, not only Perry's. The last reading stays while its computer is
+ * offline or the engine is signed out; with nothing to tell, there is nothing here.
  */
 export function PlanUsage({ engine, now }: { engine: EngineOverview; now: number }) {
   const limits = engine.usage?.limits;
   const unread = engine.usage?.unread;
   const { hit } = standing(engine.usage, now);
   const week = engine.share.week;
+  const windows = engine.reportsLimits ? limits?.windows ?? [] : [];
+  const reading = engine.reportsLimits && engine.signedIn;
+  if (!windows.length && !reading && !hit && !week.turns) return null;
   return (
     <div className="mt-3 grid gap-2.5" data-plan={engine.kind}>
-      {engine.reportsLimits && limits && limits.windows.length > 0 && limits.windows.map((window) => <WindowRow key={window.id} window={window} share={engine.share.windows[window.id]} now={now} />)}
-      {engine.reportsLimits && !limits?.windows.length && !unread && <p className="text-xs text-muted-foreground">Waiting for {engine.label} to report its limits…</p>}
-      {engine.reportsLimits && unread && (
+      {windows.map((window) => <WindowRow key={window.id} window={window} share={engine.share.windows[window.id]} now={now} />)}
+      {reading && !windows.length && !unread && <p className="text-xs text-muted-foreground">Waiting for {engine.label} to report its limits…</p>}
+      {reading && unread && (
         <p className="text-xs text-pretty text-muted-foreground">Couldn&apos;t read its limits: “{unread.message.slice(0, 300)}” If it keeps happening, sign in again.</p>
       )}
       {hit && (
@@ -73,14 +77,11 @@ export function PlanUsage({ engine, now }: { engine: EngineOverview; now: number
           {engine.label} refused a reply for your plan&apos;s limit at {new Date(hit.at).toDateString() === new Date(now).toDateString() ? timeOf(hit.at) : fullDate(hit.at)}: “{hit.message.slice(0, 300)}”
         </p>
       )}
-      <p className="flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
-        <span>
-          {week.turns > 0
-            ? `Perry this week: ${engine.tokens === "none" ? plural(week.turns, "reply", "replies") : `${tokens(week.tokens)} over ${plural(week.turns, "reply", "replies")}`}`
-            : "Perry this week: nothing yet"}
-          {limits && ` · read ${ago(limits.at, now)}`}
-        </span>
-        <InfoTip>{engine.note}</InfoTip>
+      <p className="text-xs text-muted-foreground">
+        {week.turns > 0
+          ? `Perry this week: ${engine.tokens === "none" ? plural(week.turns, "reply", "replies") : `${tokens(week.tokens)} over ${plural(week.turns, "reply", "replies")}`}`
+          : "Perry this week: nothing yet"}
+        {limits && ` · read ${ago(limits.at, now)}`}
       </p>
     </div>
   );

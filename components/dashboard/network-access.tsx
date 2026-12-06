@@ -29,7 +29,7 @@ type Problem = { problem: string; fix?: string; detail?: string; command?: strin
  * "Let other devices reach Perry", a switch that has Perry listen on the
  * network and start himself again there, and "Reach Perry from anywhere",
  * Tailscale serving him over https. Settings → Devices shows it whole;
- * `compact` (adding a pet or a synced computer) only the switch.
+ * `compact` (adding a pet) only the switch.
  */
 export function NetworkAccess({ compact = false, onChange }: { compact?: boolean; onChange?: (network: boolean) => void }) {
   const { dashboardKey } = useSession();

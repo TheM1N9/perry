@@ -141,8 +141,8 @@ function DefaultEngine() {
  * Perry thinks with a coding agent on a connected computer, signed in with the
  * owner's own subscription: each computer's engines, signing them in and out,
  * and how much of each plan is used (convex/usage.ts). A plan is the account's,
- * not the computer's, so it shows once, under the first online computer signed
- * in to it. The Gemini API key, Antigravity's way in, is entered here too.
+ * not the computer's, so it shows once: under an online computer signed in to
+ * it, or else the first that lists the engine, with its last reading. The Gemini API key, Antigravity's way in, is entered here too.
  * #usage, the old address of usage, lands here.
  */
 function Engines() {
@@ -153,9 +153,10 @@ function Engines() {
   // Both at once, so the plans don't push the rows down as they arrive (EnginesSection waits for them already).
   const loading = computers === undefined || plans === undefined;
   const planOn = new Map<EngineKind, Id<"runners">>();
-  for (const computer of computers ?? []) {
-    if (!computer.online) continue;
-    for (const engine of computer.engines) if (engine.signedIn && !planOn.has(engine.kind)) planOn.set(engine.kind, computer.id);
+  for (const fits of [(online: boolean, signedIn: boolean) => online && signedIn, (_: boolean, signedIn: boolean) => signedIn, () => true]) {
+    for (const computer of computers ?? []) {
+      for (const engine of computer.engines) if (!planOn.has(engine.kind) && fits(computer.online, engine.signedIn)) planOn.set(engine.kind, computer.id);
+    }
   }
   const planOf = (runnerId: Id<"runners">, kind: EngineKind) => planOn.get(kind) === runnerId ? plans?.engines.find((plan) => plan.kind === kind) : undefined;
 
@@ -220,7 +221,8 @@ export function EngineRow({ runnerId, computer, online, engine, usage, now }: {
   const running = usage && now !== undefined ? planState(usage, now) : null;
   // One pill at most, for what needs you first; everything else is said in words beside it.
   const pill = update?.tone === "danger" ? update : state.tone === "danger" || state.tone === "warning" ? state : running;
-  const plan = engine.auth.plan ? ` ${engine.auth.plan[0].toUpperCase()}${engine.auth.plan.slice(1)}` : "";
+  const planName = usage?.plan ?? engine.auth.plan;
+  const plan = planName ? ` ${planName[0].toUpperCase()}${planName.slice(1)}` : "";
   const account = engine.signedIn
     ? connected
       ? `${engine.auth.label ?? "Signed in"}${plan}${engine.auth.email ? ` · ${engine.auth.email}` : ""}`
@@ -240,6 +242,7 @@ export function EngineRow({ runnerId, computer, online, engine, usage, now }: {
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="text-sm font-medium">{engine.label}</span>
+              {usage && <InfoTip>{usage.note}</InfoTip>}
               {pill && <StatusBadge tone={pill.tone}>{pill.label}</StatusBadge>}
               <span className="text-xs text-muted-foreground">
                 {[experimental && "Experimental", pill !== state && state.label, update && pill !== update && update.label, running && pill !== running && running.label, engine.version].filter(Boolean).join(" · ")}
