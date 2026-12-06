@@ -352,9 +352,10 @@ export function version(): string | null {
  */
 function findNode(): string | null {
   if (PREBUILT) return process.execPath;
-  const found = exec(process.platform === "win32" ? ["where", "node"] : ["which", "-a", "node"], { quiet: true });
-  const files = found.code === 0 ? [...new Set(found.output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))] : [];
-  return files.find((file) => {
+  const name = process.platform === "win32" ? "node.exe" : "node";
+  const files = new Set((process.env.PATH ?? "").split(delimiter).filter(isAbsolute).map((dir) => join(dir, name)));
+  return [...files].find((file) => {
+    if (!existsSync(file)) return false;
     const [, major, minor] = /^v(\d+)\.(\d+)\./m.exec(exec([file, "--version"], { quiet: true }).output) ?? [];
     return Number(major) > 22 || (Number(major) === 22 && Number(minor) >= 13);
   }) ?? null;
@@ -635,6 +636,8 @@ async function runForeground(background = false) {
         movedAt = 0;
         report("ready", "Dashboard and local runner connected");
       } else if (movedAt && Date.now() - movedAt < MOVE_GRACE_MS) report("starting", MOVING);
+      // Started again after it died: it gets the time a first start does before it counts as failed.
+      else if (!dashboardWasUp && proc?.exitCode === null && proc.signalCode === null && Date.now() - dashboard.startedAt < 90_000) report("starting", "Waiting for the dashboard and local runner");
       else if (lastState.startsWith("ready:") || lastState.startsWith("failed:") || Date.now() - startedAt > 90_000) report("failed", "Dashboard or local runner is unavailable; open logs for diagnostics");
       else report("starting", "Waiting for the dashboard and local runner");
     } finally { checking = false; }
@@ -1122,6 +1125,8 @@ async function start({ pet = true } = {}): Promise<boolean> {
   if ((!state.running || failed) && !hasNode()) return false;
   if (!existsSync(BUILD_ID) && !(await build())) return false;
   step("service");
+  // Gone before he is started again: launchctl bootout doesn't wait for him, and bootstrap fails while he is there.
+  if (failed) await stop({ quiet: true, pet: false });
   // Replace the old PowerShell launcher when an existing Windows install is next started/updated.
   const legacy = ctx.platform === "win32" && !existsSync(join(HOME, "service", "runner.exe"));
   // A stopped service another Perry wrote (an earlier desktop setup's checkout on Bun) is written again for this one,

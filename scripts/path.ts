@@ -19,7 +19,7 @@
 
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { HOME } from "../runner/home";
@@ -70,7 +70,12 @@ function shellPath(): Promise<string> {
       detached: true,
     });
     let output = "";
+    // An interactive shell ignores SIGTERM.
+    const end = () => { try { process.kill(-child.pid!, "SIGKILL"); } catch { child.kill("SIGKILL"); } };
+    // In a session of its own, it would outlive this command, ended meanwhile (the app quitting).
+    const ended = (signal: NodeJS.Signals) => { end(); process.exit(signal === "SIGINT" ? 130 : 143); };
     const finish = (path: string) => {
+      process.off("SIGTERM", ended).off("SIGINT", ended);
       clearTimeout(timer);
       child.stdout.off("data", read);
       // A program the startup files left running may hold it open.
@@ -79,14 +84,14 @@ function shellPath(): Promise<string> {
       resolve(path);
     };
     const timer = setTimeout(() => {
-      // An interactive shell ignores SIGTERM.
-      try { process.kill(-child.pid!, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+      end();
       finish("");
     }, SHELL_MS);
+    process.on("SIGTERM", ended).on("SIGINT", ended);
     const read = (chunk: Buffer) => {
       output = `${output}${chunk}`.slice(-SHELL_KEPT);
-      const [, path, end] = output.split(mark);
-      if (end !== undefined) finish(path);
+      const [, path, rest] = output.split(mark);
+      if (rest !== undefined) finish(path);
     };
     child.stdout.on("data", read);
     child.once("error", () => finish(""));
@@ -99,7 +104,9 @@ export async function useOwnersPath(own: string[]): Promise<void> {
   if (process.platform === "win32" || process.stdin.isTTY || process.stdout.isTTY || process.stderr.isTTY) return;
   // An AppImage puts its mount on PATH, which goes when the app quits.
   const mount = process.env.APPDIR;
-  const split = (path: string) => path.split(":").filter((dir) => isAbsolute(dir) && !(mount && `${dir}/`.startsWith(`${mount}/`)));
+  // fnm gives each shell a link of its own to its Node, gone after a while: the folder it leads to stays.
+  const lasting = (dir: string) => { try { return dir.includes("/fnm_multishells/") ? realpathSync(dir) : dir; } catch { return dir; } };
+  const split = (path: string) => path.split(":").filter((dir) => isAbsolute(dir) && !(mount && `${dir}/`.startsWith(`${mount}/`))).map(lasting);
   const inherited = split(process.env.PATH ?? "");
   const written = split(writtenPath()).filter((dir) => existsSync(dir));
   const service = written.some((dir) => !SYSTEM.has(dir) && !own.includes(dir)) ? written : [];
