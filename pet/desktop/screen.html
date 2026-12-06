@@ -140,7 +140,7 @@
     const [title, text] = {
       loading: ["Opening Perry…", ""],
       down: paired ? ["Can't reach Perry", `Your Perry at ${host(state.address)} didn't answer. Check that its computer is on, and that this one is on the same network.`]
-        : state.canStart ? ["Perry isn't running", "Start it to open your dashboard."]
+        : state.canStart ? ["Perry isn't running", state.needs ?? "Start it to open your dashboard."]
         : ["Perry isn't running", "Start Perry on this computer, then try again."],
       starting: ["Starting Perry…", "This usually takes under a minute."],
       updating: ["Updating Perry…", "Perry opens again by itself when it's done. This can take a few minutes."],

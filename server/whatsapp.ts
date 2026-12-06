@@ -308,8 +308,8 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
             if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(`The photo could not be fetched (${response.status}).`); }
             const bytes = await readCapped(response);
             const type = photoType(bytes);
-            if (!type) outcome = "none";
-            else { storageId = await runtime.storeFile(new Blob([bytes as BlobPart], { type })); outcome = "photo"; }
+            // Not a picture: no answer about the photo either, so the one kept stays.
+            if (type) { storageId = await runtime.storeFile(new Blob([bytes as BlobPart], { type })); outcome = "photo"; }
           }
         } catch (error) {
           // Hidden from this account (401) or never set (404): no photo. Anything else is tried again later.
@@ -317,7 +317,12 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
           const code = (error as { data?: unknown } | null)?.data;
           if (code === 401 || code === 404) outcome = "none";
         }
-        await runtime.runMutation("avatars:setPhoto", { id: contact.id, outcome, ...(storageId ? { storageId } : {}) }, internal);
+        try {
+          await runtime.runMutation("avatars:setPhoto", { id: contact.id, outcome, ...(storageId ? { storageId } : {}) }, internal);
+        } catch (error) {
+          console.error(`[perry] WhatsApp photos: ${String(error)}`);
+          if (storageId) await runtime.runMutation("avatars:discardPhoto", { id: contact.id, storageId }, internal);
+        }
         await sleep(PACE_MS, stop.signal);
       }
     })().catch((error) => console.error(`[perry] WhatsApp photos: ${String(error)}`)).finally(() => { fetchingPhotos = null; });
