@@ -545,14 +545,14 @@ const FOOTER_LINKS = [
 /**
  * The footer is one row, as T3 Code's is: the owner's avatar (it opens the account menu), Perry's destinations as
  * quiet icons, and the update control at the far right. Folded to icons there is no room for the row, so the
- * destinations move into the avatar's menu and the update control stays under it.
+ * destinations move into the avatar's menu and the update control stacks above it, so the avatar keeps its place at the bottom.
  */
 function AccountMenu() {
   const { dashboardKey, lock } = useSession();
   const router = useRouter();
   const pathname = usePathname()!;
   const { theme, setTheme } = useTheme();
-  const { isMobile } = useSidebar();
+  const { isMobile, setOpenMobile } = useSidebar();
   const folded = useSidebarFolded();
   const status = useQuery(api.dashboard.getStatus, { key: dashboardKey });
   const engines = useSignedIn();
@@ -563,14 +563,14 @@ function AccountMenu() {
   const line = status === undefined || engines === undefined ? " " : paused ? "Perry is paused" : pairing ? "Telegram not paired"
     : first ? (first.account ? `${first.account} · ${first.label}` : first.label) : "No engine signed in";
   const go = (href: string) => router.push(href);
-  // The menu keeps the layout it opened in: opening it moves focus off the sidebar, which ends a peek and would change its items under the pointer.
+  // The menu keeps the layout it opened in, through its fade-out too: opening it moves focus off the sidebar, which ends a peek and would change its items under the pointer.
   const [openedFolded, setOpenedFolded] = useState<boolean | null>(null);
   const menuFolded = openedFolded ?? folded;
 
   return (
     <SidebarMenu>
       <SidebarMenuItem className="flex min-h-8 items-center gap-0.5 group-data-[collapsible=icon]:flex-col-reverse group-data-[collapsible=icon]:gap-1 group-data-peek:flex-row" data-account-row>
-        <DropdownMenu onOpenChange={(open) => setOpenedFolded(open ? folded : null)}>
+        <DropdownMenu onOpenChange={(open) => { if (open) setOpenedFolded(folded); }}>
           <Tooltip>
             <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="Account options" data-account-menu
               className="shrink-0 touch-manipulation rounded-full data-popup-open:bg-sidebar-accent max-md:size-9 pointer-coarse:min-w-0!" />} />}>
@@ -613,7 +613,7 @@ function AccountMenu() {
           return (
             <Tooltip key={id}>
               <TooltipTrigger render={<SidebarMenuButton size="icon" isActive={active} aria-label={label} aria-current={active ? "page" : undefined}
-                render={<WarmLink href={href} />} className="shrink-0 touch-manipulation text-muted-foreground pointer-coarse:min-w-0! data-active:text-sidebar-accent-foreground" {...{ [hook]: "" }} />}>
+                render={<WarmLink href={href} onClick={() => setOpenMobile(false)} />} className="shrink-0 touch-manipulation text-muted-foreground pointer-coarse:min-w-0! data-active:text-sidebar-accent-foreground" {...{ [hook]: "" }} />}>
                 <Icon />
               </TooltipTrigger>
               <TooltipContent side="top">{label}</TooltipContent>
