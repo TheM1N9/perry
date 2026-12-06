@@ -434,16 +434,26 @@ async function dashboard() {
 
     // 12. Settings changes it: new chats and schedules follow, chats already started keep theirs.
     await browser.send("Page.navigate", { url: `${a.BASE}/settings/engines` });
-    await a.until(() => browser.evaluate(`Boolean(document.querySelector('section[aria-label="Default engine"] [role="radio"][aria-label="Codex"]'))`), "Settings' default engine", 30);
+    await a.until(() => browser.evaluate(`Boolean(document.querySelector('section[aria-label="Default engine"] [role="combobox"]'))`), "Settings' default engine", 30);
     await sleep(500);
-    const marked = await browser.evaluate(`document.querySelector('section[aria-label="Default engine"] [role="radio"][aria-checked="true"]')?.innerText ?? ""`) as string;
+    const marked = await browser.evaluate(`document.querySelector('section[aria-label="Default engine"] [role="combobox"]')?.innerText ?? ""`) as string;
     await shoot(a, "settings-default-engine.png", 'section[aria-label="Default engine"]');
-    await browser.evaluate(click('section[aria-label="Default engine"] [role="radio"][aria-label="Grok Build"]'));
+    // By keyboard, as the owner may: open it, type the engine's name, Enter.
+    const press = async (key: string, code: number, text?: string) => {
+      await browser.send("Input.dispatchKeyEvent", { type: "keyDown", key, windowsVirtualKeyCode: code, ...(text ? { text } : {}) });
+      await browser.send("Input.dispatchKeyEvent", { type: "keyUp", key, windowsVirtualKeyCode: code });
+    };
+    await browser.evaluate(`document.querySelector('section[aria-label="Default engine"] [role="combobox"]').focus()`);
+    await press("ArrowDown", 40);
+    await a.until(() => browser.evaluate(`document.querySelectorAll('[role="listbox"] [role="option"]').length > 0`), "the connected engines", 10);
+    await sleep(300);
+    for (const letter of "grok") await press(letter, letter.toUpperCase().charCodeAt(0), letter);
+    await press("Enter", 13, "\r");
     await a.until(async () => (await a.call<string | null>("dashboard:getDefaultEngine", { key: a.KEY })) === "grok", "Grok Build to be the default", 30);
     await a.until(() => browser.evaluate(`document.body.innerText.includes("Perry now uses Grok Build by default.")`), "the toast", 15);
     await sleep(500);
     await shoot(a, "settings-default-engine-changed.png", 'section[aria-label="Default engine"]');
-    check("settingsShowsDefault", marked.startsWith("Codex") && marked.includes("Default"), marked);
+    check("settingsShowsDefault", marked.trim() === "Codex", marked);
     const later = await a.call<string>("dashboard:createChat", { key: a.KEY });
     const grokReply = await a.exchange(later, "Hello Grok by default");
     const earlyAgain = await a.exchange(early, "Still on Codex?");

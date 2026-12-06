@@ -22,7 +22,7 @@ export type EngineChoiceItem = {
 };
 
 /** How far an engine is from answering on a computer: 0 ready, then signed out, then missing or too old, then offline. */
-function distance(engine: EngineView, online: boolean): number {
+export function distance(engine: EngineView, online: boolean): number {
   if (!online) return 4;
   if (!engine.installed || engine.update?.need === "required") return 3;
   return engine.signedIn ? 0 : 1;
@@ -66,7 +66,7 @@ export function useEngineChoices(): EngineChoiceItem[] | undefined {
   }, [computers]);
 }
 
-/** Choosing Perry's default engine, as cards, each saying how that engine stands. */
+/** Choosing Perry's default engine on the welcome page, as cards, each saying how that engine stands. */
 export function EngineChoice({ engines, value, onChange, disabled, current }: {
   engines: EngineChoiceItem[];
   value: EngineKind | undefined;
