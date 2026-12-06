@@ -43,7 +43,7 @@ function usualBins(): string[] {
   let nodes: string[] = [];
   try { nodes = readdirSync(nvm).sort((a, b) => b.localeCompare(a, "en", { numeric: true })).map((version) => join(nvm, version, "bin")); } catch { /* no nvm */ }
   return [
-    "/opt/homebrew/bin", "/home/linuxbrew/.linuxbrew/bin", at(".local", "bin"), at(".bun", "bin"), at(".volta", "bin"), at(".asdf", "shims"),
+    "/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin", at(".local", "bin"), at(".bun", "bin"), at(".volta", "bin"), at(".asdf", "shims"),
     at(".local", "share", "mise", "shims"), at(".local", "share", "pnpm"), at("Library", "pnpm"),
     at(".local", "share", "fnm", "aliases", "default", "bin"), at("Library", "Application Support", "fnm", "aliases", "default", "bin"),
     ...nodes, at(".npm-global", "bin"), at(".opencode", "bin"), join(HOME, "npm", "bin"),

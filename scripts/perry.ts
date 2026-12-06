@@ -483,8 +483,11 @@ async function runForeground(background = false) {
   const statusFile = join(HOME, "service", "status.json");
   mkdirSync(dirname(statusFile), { recursive: true });
   let lastState = "";
+  /** When the state last said began. */
+  let since = Date.now();
   const report = (state: "starting" | "ready" | "failed" | "stopped", detail: string) => {
-    writeFileSync(statusFile, JSON.stringify({ pid: process.pid, at: Date.now(), state, detail }));
+    if (!lastState.startsWith(`${state}:`)) since = Date.now();
+    writeFileSync(statusFile, JSON.stringify({ pid: process.pid, at: Date.now(), since, state, detail }));
     if (`${state}: ${detail}` !== lastState) process.stdout.write(`${stamp()} [perry] ${state}: ${detail}\n`);
     lastState = `${state}: ${detail}`;
   };
@@ -637,7 +640,7 @@ async function runForeground(background = false) {
         report("ready", "Dashboard and local runner connected");
       } else if (movedAt && Date.now() - movedAt < MOVE_GRACE_MS) report("starting", MOVING);
       // Started again after it died: it gets the time a first start does before it counts as failed.
-      else if (!dashboardWasUp && proc?.exitCode === null && proc.signalCode === null && Date.now() - dashboard.startedAt < 90_000) report("starting", "Waiting for the dashboard and local runner");
+      else if (!dashboardWasUp && proc?.pid && proc.exitCode === null && proc.signalCode === null && Date.now() - dashboard.startedAt < 90_000) report("starting", "Waiting for the dashboard and local runner");
       else if (lastState.startsWith("ready:") || lastState.startsWith("failed:") || Date.now() - startedAt > 90_000) report("failed", "Dashboard or local runner is unavailable; open logs for diagnostics");
       else report("starting", "Waiting for the dashboard and local runner");
     } finally { checking = false; }
@@ -1098,19 +1101,29 @@ function step(phase: "settings" | "build" | "service" | "ready" | "finish") {
   if (process.argv.includes("--from-app")) say(`[perry-step] ${phase}`);
 }
 
-/**
- * Whether the `perry run` running now has failed, by its own word (status.json), and its dashboard doesn't answer: it
- * waits minutes between tries, and gives up after ten. One still starting, or a file an earlier one left, doesn't count.
- */
-async function stuck(): Promise<boolean> {
+/** Since when the `perry run` running now says it has failed (status.json), or null. A file an earlier one left doesn't count. */
+function failedSince(): number | null {
   try {
-    const status = z.object({ pid: z.number(), state: z.string() }).parse(JSON.parse(readFileSync(join(HOME, "service", "status.json"), "utf8")));
-    if (status.state !== "failed" || status.pid !== parseInt(readFileSync(join(HOME, "perry.pid"), "utf8"), 10)) return false;
+    const status = z.object({ pid: z.number(), state: z.string(), since: z.number().optional() }).parse(JSON.parse(readFileSync(join(HOME, "service", "status.json"), "utf8")));
+    if (status.state !== "failed" || status.pid !== parseInt(readFileSync(join(HOME, "perry.pid"), "utf8"), 10)) return null;
+    return status.since ?? Date.now();
   } catch {
     // Neither file, or a half-written one: nothing says it failed.
-    return false;
+    return null;
   }
-  return !(await dashboardUp());
+}
+
+/** A dashboard that misses a check or two, or is started again by `perry run`, is back within this. */
+const STUCK_MS = 15_000;
+
+/**
+ * Whether the `perry run` running now has failed, and its dashboard doesn't answer, for long enough that it won't come
+ * right by itself soon: it waits minutes between tries, and gives up after ten.
+ */
+async function stuck(): Promise<boolean> {
+  const since = failedSince();
+  if (since === null || await dashboardUp()) return false;
+  return !(await waitFor(async () => failedSince() === null || await dashboardUp(), (since + STUCK_MS - Date.now()) / 1000));
 }
 
 async function start({ pet = true } = {}): Promise<boolean> {
