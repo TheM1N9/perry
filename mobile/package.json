@@ -81,7 +81,8 @@
     ],
     "patchedDependencies": {
       "@legendapp/list@3.9.0": "patches/@legendapp__list@3.9.0.patch",
-      "@react-native-menu/menu@2.0.0": "patches/@react-native-menu__menu@2.0.0.patch"
+      "@react-native-menu/menu@2.0.0": "patches/@react-native-menu__menu@2.0.0.patch",
+      "react-native-screens@4.30.1": "patches/react-native-screens@4.30.1.patch"
     },
     "onlyBuiltDependencies": [
       "react-native-enriched-markdown"
