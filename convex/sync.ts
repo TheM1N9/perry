@@ -8,7 +8,7 @@ import { listensOnNetwork, networkAccessHint, reachableAddresses } from "./lib/d
 import { control, handle } from "./lib/sync";
 
 /**
- * Settings → Computers → Sync: two-way sync between the owner's computers
+ * Settings → Devices → Sync: two-way sync between the owner's computers
  * (server/sync/engine.ts does the work; docs/multi-device-sync.md says how).
  * Each computer keeps a full copy and works on its own; changes flow both ways
  * whenever they can reach each other.

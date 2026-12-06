@@ -409,6 +409,14 @@ const RETRY_BUDGET_MS = Number(process.env.PERRY_CLAUDE_RETRY_BUDGET_MS) || 30 *
 const RETRY_LOGS_KEPT = 10;
 /** What Claude Code says when it couldn't connect, as the result's text; its `api_error` says so too, where it is set. */
 const CONNECTION_FAILED = /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|Connection error/;
+/**
+ * Claude Code has no session by the chat's id (`--resume` of one it never had or no longer has): its sessions are
+ * files on the computer that ran them, so a chat moved to another computer, or a cleared Claude config, finds none.
+ * It says so at once and does nothing else ("No conversation found with session ID: …", startup_failure_reason
+ * resume_target_not_found), and would again at every turn.
+ */
+const SESSION_GONE = /No conversation found with session ID|resume_target_not_found/i;
+
 /** A truncating resume Claude Code refused; per the SDK it always will be, so it is never sent again. */
 const RESUME_REJECTED = "Resume rejected by --resume-drops-turn:";
 /** What a retry sends when the owner's message is already in the session, unanswered. */
@@ -800,6 +808,17 @@ export class ClaudeEngine implements Engine {
       sent = randomUUID();
       turn = this.begin(live, sink, { ...await userMessage(prompt, attachments, { recalled, history }), uuid: sent });
       await turn.finished;
+    }
+
+    // The chat's session is gone: a new one takes over from it, seeded with the chat so far as a chat's first
+    // session is, instead of the same missing one being asked for at every turn (as Codex and ACP agents do).
+    // Not for /compact, which has nothing to do in a new one: it fails, and the chat lets go of the session (codex.finishTurn).
+    if (resumeCursor && prompt !== COMPACT && !turn.interrupted && !turn.progressed && !turn.replies.length
+      && [...turn.failures, live.error ?? "", live.stderr].some((text) => SESSION_GONE.test(text))) {
+      this.close(live);
+      this.warn(`Claude Code has no session ${resumeCursor} for this chat any more; starting a new one with the chat so far.`);
+      const earlier = await sink.onHistory?.() ?? history;
+      return this.runTurn({ ...input, resumeCursor: undefined, ...(earlier ? { history: earlier } : {}) }, { ...sink, onSession: (next) => sink.onSession(next, resumeCursor) });
     }
 
     /**

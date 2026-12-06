@@ -225,7 +225,7 @@ export default defineSchema({
    * owner, and the owner is whoever answered the code first.
    */
   installation: defineTable({
-    /** When the owner last asked from the Usage page for every plan's limits to be read again (usage.requestRefresh). */
+    /** When the owner last asked from Settings → Engines for every plan's limits to be read again (usage.requestRefresh). */
     usageRefreshAt: v.optional(v.number()),
     /**
      * Settled chats (settle.ts): after how many idle days a chat settles by itself (unset: 7, T3 Code's default; null: never),
@@ -775,7 +775,7 @@ export default defineSchema({
     engineAuth: v.optional(v.record(v.string(), vEngineAuth)),
     /** How much of each engine's plan is used, by engine, as this computer last read it (usage.ts). */
     usage: v.optional(v.record(v.string(), v.object({ limits: v.optional(vPlanLimits), hit: v.optional(vLimitHit), unread: v.optional(vLimitHit) }))),
-    /** When this computer last read any engine's plan limits (usage.ts report), for the Usage page's refresh. */
+    /** When this computer last read any engine's plan limits (usage.ts report), for Settings → Engines's refresh. */
     usageReadAt: v.optional(v.number()),
     /**
      * Codex's state from before engines. Still written from Codex's entry in
@@ -908,6 +908,19 @@ export default defineSchema({
      * while no turn has taken them: the next mention brings those along, and a line that drops off deletes its own.
      */
     recent: v.optional(v.array(v.object({ text: v.string(), from: v.string(), at: v.number(), files: v.optional(v.array(vStoredFile)) }))),
+    /** Their picture in People (avatars.ts): kept in Perry's own storage, never linked to. */
+    avatar: v.optional(v.object({
+      /** Their own photo on WhatsApp or Telegram, as last fetched; none while they have none or hide it. */
+      photo: v.optional(v.id("_storage")),
+      /** When to ask the app for their photo again. */
+      nextCheck: v.optional(v.number()),
+      /** A picture the owner uploaded. */
+      upload: v.optional(v.id("_storage")),
+      /** Which generated picture, once the owner picked another. */
+      seed: v.optional(v.number()),
+      /** What shows. Unset: their photo when there is one, else the generated picture. */
+      show: v.optional(v.union(v.literal("upload"), v.literal("generated"))),
+    })),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
@@ -1616,6 +1629,10 @@ export default defineSchema({
     prompt: v.string(),
     enabled: v.boolean(),
     builtin: v.optional(v.union(v.literal("heartbeat"), v.literal("daily-summary"), v.literal("consolidate"), v.literal("brain-review"))),
+    /** A second copy of a built-in job, retired: the one kept (jobs.oneOfEach). Its chat and history stay. */
+    duplicateOf: v.optional(v.id("jobs")),
+    /** Which built-in job a retired copy was: a heartbeat's chat holds text from outside, so it keeps the heartbeat's limits (jobs.isHeartbeat). */
+    duplicateKind: v.optional(v.union(v.literal("heartbeat"), v.literal("daily-summary"), v.literal("consolidate"), v.literal("brain-review"))),
     /** The model its runs use, picked on the Work page. Unset means the account's default. */
     model: v.optional(v.string()),
     /** The engine `model` is one of, set with it. */

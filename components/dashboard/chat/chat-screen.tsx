@@ -43,6 +43,7 @@ import { ApprovalCard } from "../approval-card";
 import { DeleteDialog, RenameDialog } from "../app-sidebar";
 import { useChatSummary } from "../chat-list";
 import { APPS, ChannelIcon, EmptyState, TopBar } from "../common";
+import { PersonAvatar } from "../person-avatar";
 import { MoveToProject, NewProjectDialog } from "../projects";
 import { useSkills } from "../screens/skills";
 import { StatusIndicator } from "../status-indicator";
@@ -1275,12 +1276,15 @@ export function ChatScreen() {
 
 
           return chat?.contact ? (
-            <div className="px-1 pb-1 text-sm text-muted-foreground" role="note">
-              <p className="font-medium text-foreground">{assistant}&apos;s chat with {chat.contact.name}{chat.contact.group ? " (a group)" : ""}</p>
-              <p className="mt-1 text-pretty">
-                Read only: what you write would reach them. Ask in your own chat to tell them something.
-                {" "}<Link href="/settings/people" className="link">What {assistant} may share</Link>
-              </p>
+            <div className="flex items-start gap-3 px-1 pb-1 text-sm text-muted-foreground" role="note">
+              {chat.contact.avatar && <PersonAvatar avatar={chat.contact.avatar} className="size-8" />}
+              <div className="min-w-0">
+                <p className="font-medium text-foreground">{assistant}&apos;s chat with {chat.contact.name}{chat.contact.group ? " (a group)" : ""}</p>
+                <p className="mt-1 text-pretty">
+                  Read only: what you write would reach them. Ask in your own chat to tell them something.
+                  {" "}<Link href={`/settings/people/${chat.contact.id}`} className="link">What {assistant} may share</Link>
+                </p>
+              </div>
             </div>
           ) : (<>
           <Composer
@@ -1330,7 +1334,7 @@ export function ChatScreen() {
               {limit && limitSeen !== limitMark && (
                 <ComposerNote tone={limit.level === "out" ? "error" : "warning"} onDismiss={() => setLimitSeen(limitMark)}>
                   <span className="font-medium">{limit.title}.</span> {limit.detail}{" "}
-                  <Link href="/settings/usage" className="link">See usage</Link>
+                  <Link href="/settings/engines?find=Engines" className="link">See usage</Link>
                 </ComposerNote>
               )}
               {/* Last, so the queued messages sit on the box they were typed in. Keyed per chat: its "show all" and drag reset. */}

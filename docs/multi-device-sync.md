@@ -12,10 +12,10 @@ Every way this could go wrong, and what holds against it, is listed in
 
 ## Setting it up
 
-1. On the computer whose Perry you want to keep, open **Settings → Computers →
+1. On the computer whose Perry you want to keep, open **Settings → Devices →
    Sync** and choose **Show a code for another computer**. The code works once,
    for ten minutes.
-2. On the other computer, install Perry as usual, then in **Settings → Computers →
+2. On the other computer, install Perry as usual, then in **Settings → Devices →
    Sync** choose **Join with a code** and paste it.
 
 The joining computer **takes the other computer's data**. Whatever Perry had there

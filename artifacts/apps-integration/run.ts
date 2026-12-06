@@ -1161,7 +1161,7 @@ try {
   // --- Settings, from the gear on Chats, and what stays on the computer -------------------------------------------------
   // A step that failed midway above can leave Perry paused.
   if ((await call<{ paused?: boolean }>("pause:status", { key: KEY }).catch(() => ({ paused: false }))).paused) await call("pause:set", { key: KEY, paused: false });
-  const DESKTOP_AREAS = ["Riff", "Brain", "Projects", "Apps & skills", "Engines", "Usage", "Computers", "Devices", "Desktop pet", "Telegram", "WhatsApp", "People",
+  const DESKTOP_AREAS = ["Riff", "Brain", "Projects", "Apps & skills", "Engines", "Devices", "Desktop pet", "Telegram", "WhatsApp", "People",
     "Access & approvals", "Logins & secrets", "Dashboard key", "Internet", "Activity log", "Updates", "General", "Notifications"];
 
   await step("settingsAndOnYourComputer_gearOpensSettings", async () => {

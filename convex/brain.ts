@@ -703,6 +703,10 @@ export const handleTurn = internalAction({
         if (owners && route && !conversation.engine && conversation.moved) await ctx.runMutation(internal.routing.clearMoved, { id: conversation._id });
         conversation = await onEngine(ctx, conversation, settings, !guest && Boolean(args.model));
       }
+      if (conversation.jobId && settings.engine) {
+        await ctx.runMutation(internal.codex.placeJobChat, { id: conversation._id, engine: settings.engine });
+        conversation = (await ctx.runQuery(internal.conversations.getById, { id: conversation._id })) ?? conversation;
+      }
       const runId: Id<"runs"> = preparing?.runId ?? await ctx.runMutation(internal.runs.start, {
         conversationId: conversation._id,
         prompt: args.label ?? args.text,

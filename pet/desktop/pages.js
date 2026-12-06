@@ -15,6 +15,7 @@
 import { app, BrowserWindow, Notification, shell } from "electron";
 import { existsSync, mkdirSync } from "node:fs";
 import { extname, join } from "node:path";
+import { historyGestures, openedWindowOptions } from "./window.js";
 
 /** Download notifications kept clickable; the oldest is taken down for a newer one. */
 const NOTES_KEPT = 5;
@@ -50,9 +51,10 @@ export function dashboardPages({ base, icon, onError }) {
     if (disposed) return void child.destroy();
     children.add(child);
     child.once("closed", () => children.delete(child));
+    historyGestures(child);
     const contents = child.webContents;
     contents.setWindowOpenHandler(({ url }) => {
-      if (origin(url) === origin(base())) return { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true, icon } };
+      if (origin(url) === origin(base())) return { action: "allow", overrideBrowserWindowOptions: openedWindowOptions(icon) };
       external(url);
       return { action: "deny" };
     });

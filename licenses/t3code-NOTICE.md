@@ -4,8 +4,8 @@ under the included [MIT license](t3code-LICENSE).
 
 Sources: `apps/web/src/components/chat/WorkLog.tsx`,
 `apps/web/src/components/chat/TimelineWorkGroupRows.tsx`,
-`apps/web/src/components/Icons.tsx`, and the Grok, Cursor and OpenCode provider
-client icons in `packages/provider-*/src/client.ts`.
+`apps/web/src/components/Icons.tsx`, and the Grok, Cursor, OpenCode, fx, Muse
+Code and Pi provider client icons in `packages/provider-*/src/client.ts`.
 
 Perry supplies its existing activity data, styling tokens, tool details and
 provider identities. Provider names and marks identify their respective products.

@@ -9,6 +9,7 @@ import type { NetworkView } from "@/convex/network";
 import type { RemoteOff, RemoteResult, RemoteState } from "@/lib/tailscale-serve";
 import { errorText } from "@/lib/format";
 import { useSession } from "@/lib/session";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
@@ -29,7 +30,7 @@ type Problem = { problem: string; fix?: string; detail?: string; command?: strin
  * "Let other devices reach Perry", a switch that has Perry listen on the
  * network and start himself again there, and "Reach Perry from anywhere",
  * Tailscale serving him over https. Settings → Devices shows it whole;
- * `compact` (adding a pet or a synced computer) only the switch.
+ * `compact` (adding a pet) only the switch.
  */
 export function NetworkAccess({ compact = false, onChange }: { compact?: boolean; onChange?: (network: boolean) => void }) {
   const { dashboardKey } = useSession();
@@ -85,7 +86,8 @@ export function NetworkAccess({ compact = false, onChange }: { compact?: boolean
     }
   };
 
-  if (!view) return <div className="flex items-center gap-2 text-sm text-muted-foreground" data-network-access="loading"><Spinner />Checking access…</div>;
+  // As tall as what comes, so the sections under it stay put.
+  if (!view) return <div className={cn("flex items-start gap-2 text-sm text-muted-foreground", !compact && "min-h-28")} data-network-access="loading"><Spinner />Checking access…</div>;
   const on = wanted ? wanted.on : view.network;
   return (
     <div className="grid gap-4" data-network-access={view.network ? "network" : "local"}>

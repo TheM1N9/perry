@@ -20,7 +20,7 @@ const beforeAt = args.indexOf("--before");
 const beforeFile = beforeAt >= 0 ? (args.splice(beforeAt, 2)[1] ?? "") : undefined;
 const output = resolve(args[0] ?? "node_modules/.cache/settings-declutter");
 
-const SECTIONS = ["general", "engines", "usage", "computers", "devices", "chats", "notifications", "desktop-pet",
+const SECTIONS = ["general", "engines", "devices", "chats", "notifications", "desktop-pet",
   "telegram", "whatsapp", "people", "access", "logins", "security", "internet", "activity"] as const;
 type Viewport = "desktop" | "phone";
 const VIEWPORTS: Record<Viewport, { width: number; height: number; mobile: boolean }> = {

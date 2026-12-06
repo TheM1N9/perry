@@ -14,7 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { ActionButton, EmptyState, List, ListSkeleton, RelativeTime, Section, StatusBadge, TextTip, type Tone } from "../common";
 
 /**
- * Settings → Computers: the computers Perry works on. Each one runs an engine
+ * Settings → Devices: the computers Perry works on. Each one runs an engine
  * for Perry's turns and asks before it acts, as the chat's access says.
  * Nothing here listens on a port: every runner dials out, so none can be
  * reached from the internet. What one asks and waits on is in Needs you; its

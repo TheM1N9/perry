@@ -9,6 +9,7 @@ import { isRunnable, type EngineKind } from "@/convex/lib/engines";
 import { useSession } from "@/lib/session";
 import { RadioGroup, RadioGroupCard } from "@/components/ui/radio-group";
 import { StatusBadge } from "./common";
+import { ProviderIcon } from "./provider-icon";
 
 /** An engine as the owner chooses among them: how it stands on the computers that report it. */
 export type EngineChoiceItem = {
@@ -80,6 +81,7 @@ export function EngineChoice({ engines, value, onChange, disabled, current }: {
         <RadioGroupCard key={engine.kind} value={engine.kind} aria-label={engine.label}>
           <span className="grid min-w-0 gap-0.5">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <ProviderIcon engine={engine.kind} aria-hidden />
               <span className="text-sm font-medium">{engine.label}</span>
               {engine.kind === current && <StatusBadge>Default</StatusBadge>}
               {!engine.ready && <StatusBadge tone="warning">Not ready</StatusBadge>}

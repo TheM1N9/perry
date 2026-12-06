@@ -5,9 +5,9 @@ import { SETTINGS_SECTIONS, type SettingsSection } from "@/lib/settings";
 
 type Props = { params: Promise<{ section: string }> };
 
-// Only the sections there are; any other address is a 404.
+// Only the sections there are; any other address is a 404. People has pages of its own (settings/people/).
 export const dynamicParams = false;
-export const generateStaticParams = () => SETTINGS_SECTIONS.map((section) => ({ section: section.slug }));
+export const generateStaticParams = () => SETTINGS_SECTIONS.filter((section) => section.slug !== "people").map((section) => ({ section: section.slug }));
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { section } = await params;
@@ -17,5 +17,5 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function SettingsSectionPage({ params }: Props) {
   const { section } = await params;
   // A section can read filters from the address (the activity log does), which only the browser has.
-  return <Suspense><SettingsSectionScreen section={section as SettingsSection} /></Suspense>;
+  return <Suspense><SettingsSectionScreen section={section as Exclude<SettingsSection, "people">} /></Suspense>;
 }
