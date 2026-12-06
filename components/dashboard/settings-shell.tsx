@@ -69,12 +69,12 @@ function SettingsSearch() {
         <Autocomplete.Portal>
           <Autocomplete.Positioner align="end" sideOffset={4} collisionPadding={16} className="isolate z-50">
             <Autocomplete.Popup data-settings-results className="popup-motion max-h-[min(24rem,var(--available-height))] w-72 max-w-(--available-width) origin-(--transform-origin) overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden">
-              <Autocomplete.Empty><p className="px-2 py-2 text-muted-foreground">Nothing matches. Try other words, or ⌘K to search everything.</p></Autocomplete.Empty>
+              <Autocomplete.Empty><p className="px-2 py-2 text-muted-foreground">Nothing matches. Try other words<span className="pointer-coarse:hidden">, or ⌘K to search everything</span>.</p></Autocomplete.Empty>
               <Autocomplete.List aria-label="Matching settings">
                 {(hit: Hit) => {
                   const Icon = SECTION_ICONS[hit.section];
                   return (
-                    <Autocomplete.Item key={`${hit.section}:${hit.find ?? ""}`} value={hit} render={<Link href={settingsHref(hit)} />} onClick={() => setQuery("")}
+                    <Autocomplete.Item key={`${hit.section}:${hit.label}:${hit.find ?? ""}`} value={hit} render={<Link href={settingsHref(hit)} />} onClick={() => setQuery("")}
                       className="flex min-h-10 items-center gap-2.5 rounded-md px-2 py-1.5 font-medium text-muted-foreground outline-none data-highlighted:bg-muted [@media(pointer:coarse)]:min-h-11">
                       <Icon aria-hidden className="size-4 shrink-0 stroke-[1.75]" />
                       <span className="grid min-w-0">
@@ -179,11 +179,14 @@ function SectionLink({ slug, label, current, className }: { slug: SettingsSectio
 /**
  * A link from search (here or ⌘K) names the block it is for, ?find=<its title or setting's name>: it is scrolled to and marked for
  * a moment once it has rendered, then the address is left clean, so reloading does not do it again.
+ * /settings/engines#usage, an old address of usage, is the same as ?find=Engines.
  */
 function FindBlock() {
   const params = useSearchParams();
-  const find = params?.get("find");
+  const asked = params?.get("find");
   useEffect(() => {
+    const moved = window.location.hash === "#usage";
+    const find = asked ?? (moved ? "Engines" : null);
     if (!find) return;
     let tries = 0;
     let timer: number | undefined;
@@ -198,11 +201,12 @@ function FindBlock() {
       unmark = window.setTimeout(() => { delete block.dataset.found; }, 1600);
       const url = new URL(window.location.href);
       url.searchParams.delete("find");
+      if (moved) url.hash = "";
       window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
     };
     look();
     return () => { window.clearTimeout(timer); window.clearTimeout(unmark); };
-  }, [find]);
+  }, [asked]);
   return null;
 }
 

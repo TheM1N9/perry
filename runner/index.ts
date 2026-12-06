@@ -411,7 +411,7 @@ async function main() {
     }, wait));
   };
   const readAllLimits = () => { for (const engine of engines.values()) void readLimits(engine); };
-  /** The Usage page's refresh: every engine read now. The first answer is where things stand at start, not a request. */
+  /** Settings → Engines' refresh: every engine read now. The first answer is where things stand at start, not a request. */
   let refreshSeen: number | null | undefined;
   watch(api.usage.refreshAt, { token }, (at) => {
     if (refreshSeen !== undefined && at && at !== refreshSeen) for (const engine of engines.values()) void readLimits(engine, true);

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { RefreshCwIcon } from "lucide-react";
 import { toast } from "sonner";
-import { useMutation, useQuery } from "@/client/react";
+import { useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { ENGINE_LABELS } from "@/convex/lib/engines";
 import { resetsText, standing, usedNow, WARN_PERCENT, type PlanWindow } from "@/convex/lib/usage";
@@ -22,10 +22,10 @@ export const tokens = (count: number) => `${compact.format(count)} ${count === 1
 
 const KINDS: Record<ShareItem["kind"], string> = { chat: "Chat", contact: "With someone", job: "Schedule", task: "Background task" };
 
-/** Settings → Engines' plans: each engine's limits as it reports them, and Perry's share of them. The account menu's Usage opens it. */
+/** Settings → Engines' plans: each engine's limits as it reports them, and Perry's share of them. Unreadable, the engines still show. */
 export function usePlans() {
   const { dashboardKey } = useSession();
-  return useQuery(api.usage.overview, { key: dashboardKey });
+  return useOptionalQuery(api.usage.overview, { key: dashboardKey });
 }
 
 /** Asks the computers to read every plan again, spinning while they do. */
@@ -55,13 +55,15 @@ export function planState(engine: EngineOverview, now: number): { tone: Tone; la
 /**
  * One engine's plan, under its row in Settings → Engines: each of its windows, how full, when it resets, and
  * Perry's part of it. All of the owner's use counts, not only Perry's. The last reading stays while its computer is
- * offline or the engine is signed out; with nothing to tell, there is nothing here.
+ * offline or the engine is signed out; with nothing to tell, there is nothing here. The reading's plan is named when
+ * it isn't `accountPlan`, the one the row says: another computer's account, or one since signed out.
  */
-export function PlanUsage({ engine, now }: { engine: EngineOverview; now: number }) {
+export function PlanUsage({ engine, accountPlan, now }: { engine: EngineOverview; accountPlan?: string; now: number }) {
   const limits = engine.usage?.limits;
   const unread = engine.usage?.unread;
   const { hit } = standing(engine.usage, now);
   const week = engine.share.week;
+  const plan = limits?.plan && limits.plan.toLowerCase() !== accountPlan?.toLowerCase() ? limits.plan : undefined;
   const windows = engine.reportsLimits ? limits?.windows ?? [] : [];
   const reading = engine.reportsLimits && engine.signedIn;
   if (!windows.length && !reading && !hit && !week.turns) return null;
@@ -81,7 +83,7 @@ export function PlanUsage({ engine, now }: { engine: EngineOverview; now: number
         {week.turns > 0
           ? `Perry this week: ${engine.tokens === "none" ? plural(week.turns, "reply", "replies") : `${tokens(week.tokens)} over ${plural(week.turns, "reply", "replies")}`}`
           : "Perry this week: nothing yet"}
-        {limits && ` · read ${ago(limits.at, now)}`}
+        {limits && ` · ${plan ? `${plan[0].toUpperCase()}${plan.slice(1)} plan, ` : ""}read ${ago(limits.at, now)}`}
       </p>
     </div>
   );
@@ -151,11 +153,12 @@ function Share({ engines, items, now }: { engines: EngineOverview[]; items: Shar
 
 /** Settings → Engines, last: what Perry's chats, schedules and background tasks used in the last 7 days. */
 export function PerryShare() {
-  const overview = usePlans();
+  const { value: overview, unavailable } = usePlans();
   const now = useNow(30_000);
   return (
     <Section title="Perry's share this week" tip="What Perry's chats, schedules and background tasks used in the last 7 days, as each engine reported it.">
-      {overview === undefined ? <ListSkeleton rows={3} /> : <Share engines={overview.engines} items={overview.items} now={now} />}
+      {overview ? <Share engines={overview.engines} items={overview.items} now={now} />
+        : unavailable ? <EmptyState title="Couldn't read usage" /> : <ListSkeleton rows={3} />}
     </Section>
   );
 }

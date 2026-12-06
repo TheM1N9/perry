@@ -63,7 +63,7 @@ import { ChatRetention } from "../chat-retention";
 const SECTIONS: Record<SettingsSection, () => ReactNode> = {
   general: () => <><YourAssistant /><Preferences /><Updates /></>,
   engines: () => <EnginesSection />,
-  devices: () => <><Devices /><Computers /><SyncDevices /></>,
+  devices: () => <DevicesSection />,
   access: () => <><NewChatAccess /><ApprovalRules /><RecentRequests /></>,
   chats: () => <ChatRetention />,
   notifications: () => <Manners />,
@@ -91,12 +91,22 @@ function EnginesSection() {
   const { dashboardKey } = useSession();
   const computers = useQuery(api.engines.list, { key: dashboardKey });
   const current = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
-  const plans = usePlans();
-  if (computers === undefined || current === undefined || plans === undefined) {
+  const { value: plans, unavailable } = usePlans();
+  if (computers === undefined || current === undefined || (plans === undefined && !unavailable)) {
     // Not a Section: a search jump (?find=Engines) would mark this and lose it when the real one mounts.
     return <div aria-busy><ListSkeleton rows={4} /></div>;
   }
   return <><DefaultEngine /><Engines /><PerryShare /></>;
+}
+
+/** Settings → Devices: what is paired, the computers Perry works on, and sync. Shown together, as Engines is, so a jump to Sync lands on it. */
+function DevicesSection() {
+  const { dashboardKey } = useSession();
+  const devices = useQuery(api.devices.list, { key: dashboardKey });
+  const compute = useQuery(api.dashboard.getCompute, { key: dashboardKey });
+  const sync = useQuery(api.sync.status, { key: dashboardKey });
+  if (devices === undefined || compute === undefined || sync === undefined) return <div aria-busy><ListSkeleton rows={4} /></div>;
+  return <><Devices /><Computers /><SyncDevices /></>;
 }
 
 /**
@@ -143,15 +153,14 @@ function DefaultEngine() {
  * and how much of each plan is used (convex/usage.ts). A plan is the account's,
  * not the computer's, so it shows once: under an online computer signed in to
  * it, or else the first that lists the engine, with its last reading. The Gemini API key, Antigravity's way in, is entered here too.
- * #usage, the old address of usage, lands here.
  */
 function Engines() {
   const { dashboardKey } = useSession();
   const computers = useQuery(api.engines.list, { key: dashboardKey });
-  const plans = usePlans();
+  const { value: plans, unavailable } = usePlans();
   const now = useNow(30_000);
   // Both at once, so the plans don't push the rows down as they arrive (EnginesSection waits for them already).
-  const loading = computers === undefined || plans === undefined;
+  const loading = computers === undefined || (plans === undefined && !unavailable);
   const planOn = new Map<EngineKind, Id<"runners">>();
   for (const fits of [(online: boolean, signedIn: boolean) => online && signedIn, (_: boolean, signedIn: boolean) => signedIn, () => true]) {
     for (const computer of computers ?? []) {
@@ -161,7 +170,7 @@ function Engines() {
   const planOf = (runnerId: Id<"runners">, kind: EngineKind) => planOn.get(kind) === runnerId ? plans?.engines.find((plan) => plan.kind === kind) : undefined;
 
   return (
-    <Section title="Engines" id="usage" tip={`Coding agents on your computers, signed in with your own subscriptions. Usage counts all your use of a plan; Perry warns from ${WARN_PERCENT}%.`}
+    <Section title="Engines" tip={`Coding agents on your computers, signed in with your own subscriptions. Usage counts all your use of a plan; Perry warns from ${WARN_PERCENT}%.`}
       actions={plans && computers?.length ? <RefreshPlans overview={plans} now={now} /> : undefined}>
       {loading && <ListSkeleton rows={2} />}
       {!loading && computers.length === 0 && <EmptyState title="No computer connected">In the Perry app’s menu, choose Start Perry, or Restart Perry if it says he’s running.</EmptyState>}
@@ -221,8 +230,7 @@ export function EngineRow({ runnerId, computer, online, engine, usage, now }: {
   const running = usage && now !== undefined ? planState(usage, now) : null;
   // One pill at most, for what needs you first; everything else is said in words beside it.
   const pill = update?.tone === "danger" ? update : state.tone === "danger" || state.tone === "warning" ? state : running;
-  const planName = usage?.plan ?? engine.auth.plan;
-  const plan = planName ? ` ${planName[0].toUpperCase()}${planName.slice(1)}` : "";
+  const plan = engine.auth.plan ? ` ${engine.auth.plan[0].toUpperCase()}${engine.auth.plan.slice(1)}` : "";
   const account = engine.signedIn
     ? connected
       ? `${engine.auth.label ?? "Signed in"}${plan}${engine.auth.email ? ` · ${engine.auth.email}` : ""}`
@@ -306,7 +314,7 @@ export function EngineRow({ runnerId, computer, online, engine, usage, now }: {
         {request?.status === "error" && request.error && (request.kind === "logout"
           ? <p className="mt-2 text-sm text-pretty text-destructive">Sign-out didn&apos;t finish: {request.error}.</p>
           : <p className="mt-2 text-sm text-pretty text-destructive">Didn&apos;t finish: {request.error?.replace(/\.+$/, "")}. Try again.</p>)}
-        {usage && now !== undefined && <PlanUsage engine={usage} now={now} />}
+        {usage && now !== undefined && <PlanUsage engine={usage} accountPlan={engine.auth.plan} now={now} />}
       </div>
     </div>
   );

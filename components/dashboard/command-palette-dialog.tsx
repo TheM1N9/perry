@@ -228,7 +228,7 @@ export function CommandPaletteDialog({ open, onOpenChange }: { open: boolean; on
           {settingHits.length > 0 && (
             <CommandGroup heading="Settings">
               {settingHits.map((hit) => (
-                <CommandItem key={`${hit.section}:${hit.find}`} value={`setting-${hit.section}-${hit.find}`} data-setting={hit.find} onSelect={() => run(() => router.push(settingsHref(hit)))}>
+                <CommandItem key={`${hit.section}:${hit.label}`} value={`setting-${hit.section}-${hit.label}`} data-setting={hit.find} onSelect={() => run(() => router.push(settingsHref(hit)))}>
                   <SettingsIcon />
                   <span className="grid min-w-0">
                     <span className="truncate">{hit.label}</span>

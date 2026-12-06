@@ -83,7 +83,7 @@ export function Devices() {
           ) : !pairing && <EmptyState title="No devices yet" />}
         </>
       )}
-      <div className="mt-6 border-t pt-6" id="reach">
+      <div className="mt-6 scroll-mt-16 border-t pt-6" id="reach">
         <NetworkAccess />
       </div>
     </Section>
