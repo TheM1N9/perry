@@ -58,11 +58,12 @@ type Hit = ReturnType<typeof searchSettings>[number];
  */
 function SettingsSearch() {
   const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
   const hits = searchSettings(query);
   return (
-    <Autocomplete.Root items={hits} mode="none" autoHighlight="always" openOnInputClick={Boolean(query.trim())} value={query} itemToStringValue={(hit: Hit) => hit.label}
+    <Autocomplete.Root items={hits} mode="none" autoHighlight="always" openOnInputClick={Boolean(query.trim())} open={open && Boolean(query.trim())} value={query} itemToStringValue={(hit: Hit) => hit.label}
       onValueChange={setQuery}
-      onOpenChange={(open, details) => { if (!open && details.reason === "escape-key") setQuery(""); }}>
+      onOpenChange={(next, details) => { setOpen(next); if (!next && details.reason === "escape-key") setQuery(""); }}>
       <div className="relative w-40 sm:w-64">
         <SearchIcon aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
         <Autocomplete.Input render={<Input type="search" />} data-settings-search aria-label="Search settings" placeholder="Search settings" className="pl-8 [@media(pointer:coarse)]:h-11" />
@@ -76,7 +77,7 @@ function SettingsSearch() {
                 {(hit: Hit) => {
                   const Icon = SECTION_ICONS[hit.section];
                   return (
-                    <Autocomplete.Item key={`${hit.section}:${hit.label}:${hit.find ?? ""}`} value={hit} render={<Link href={settingsHref(hit)} />} onClick={() => setQuery("")}
+                    <Autocomplete.Item key={`${hit.section}:${hit.label}:${hit.find ?? ""}`} value={hit} render={<Link href={settingsHref(hit)} />} onClick={() => { setQuery(""); setOpen(false); }}
                       className="flex min-h-10 items-center gap-2.5 rounded-md px-2 py-1.5 font-medium text-muted-foreground outline-none data-highlighted:bg-muted [@media(pointer:coarse)]:min-h-11">
                       <Icon aria-hidden className="size-4 shrink-0 stroke-[1.75]" />
                       <span className="grid min-w-0">

@@ -160,8 +160,9 @@ function Engines() {
   const planOn = new Map<EngineKind, { plan: EngineOverview; computer: Id<"runners"> }>();
   for (const plan of plans?.engines ?? []) {
     const all = (computers ?? []).flatMap((computer) => computer.engines.filter((engine) => engine.kind === plan.kind)
-      .map((engine) => ({ id: computer.id, online: computer.online, signedIn: engine.signedIn, account: `${engine.auth.label ?? ""} ${engine.auth.email ?? ""}` })));
+      .map((engine) => ({ id: computer.id, online: computer.online, signedIn: engine.signedIn, account: engine.auth.email ? `${engine.auth.label ?? ""} ${engine.auth.email}` : computer.id })));
     // By account, not by which computer read it last: two on one account take turns, and the plan would move between them.
+    // One with no email could be any account, so it stands alone.
     const reader = all.find((computer) => computer.id === (plan.from.limits ?? plan.from.unread ?? plan.from.hit)?.id);
     const on = !reader ? all : reader.signedIn ? all.filter((computer) => computer.account === reader.account) : [reader];
     const shown = on.find((computer) => computer.online && computer.signedIn) ?? on.find((computer) => computer.signedIn) ?? on[0];
