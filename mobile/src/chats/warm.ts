@@ -4,7 +4,7 @@
  * messages, its replies' work), kept current by Perry's change stream, a moment after what is on screen, so a message
  * Perry's vault redacts goes from here too, at once (client/backend.ts, refresh). Never written to disk.
  */
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { functionName, type BackendClient } from "@/client/backend";
 import { CHAT_PAGE_SIZE } from "@/client/recent-chat";
 import { useConvex } from "@/client/react";
@@ -75,17 +75,29 @@ export function rememberTitles(client: BackendClient, chats: ReadonlyArray<{ id:
 
 export const knownTitle = (client: BackendClient, id: string) => warmth.get(client)?.titles.get(id);
 
+/** Let go of a chat held here: it is gone (deleted), and its reads would only fail again on every change. */
+export function releaseChat(client: BackendClient, id: string) {
+  const held = warmth.get(client)?.held;
+  const release = held?.get(id);
+  if (!release) return;
+  held!.delete(id);
+  release();
+}
+
 /**
  * Once the list is known and Perry is online, its top few chats are made ready, one after another, quietly. Their
- * titles are remembered for the header.
+ * titles are remembered for the header. True once they are ready (at once with none to make ready), so what comes
+ * next waits for them.
  */
-export function useWarmChats(key: string, chats: ReadonlyArray<{ id: string; title: string }>, online: boolean) {
+export function useWarmChats(key: string, chats: ReadonlyArray<{ id: string; title: string }>, online: boolean): boolean {
   const client = useConvex();
   const top = chats.slice(0, TOP).map((chat) => chat.id).join("\n");
   const titled = JSON.stringify(chats.slice(0, 50).map(({ id, title }) => [id, title]));
   useEffect(() => {
     rememberTitles(client, (JSON.parse(titled) as [string, string][]).map(([id, title]) => ({ id, title })));
   }, [client, titled]);
+  const [readyFor, setReadyFor] = useState<string | null>(null);
+  const run = `${key}\n${top}`;
   useEffect(() => {
     if (!online || !top) return;
     let cancelled = false;
@@ -99,7 +111,7 @@ export function useWarmChats(key: string, chats: ReadonlyArray<{ id: string; tit
       if (cancelled) return;
       const id = queue.shift();
       // The top chat first, and in the end the most recently held, so it is the last let go.
-      if (id === undefined) { for (const each of [...ids].reverse()) holdChat(client, key, each); return; }
+      if (id === undefined) { for (const each of [...ids].reverse()) holdChat(client, key, each); setReadyFor(run); return; }
       holdChat(client, key, id);
       const args = firstPage(key, id);
       const ready = () => client.snapshot(MESSAGES, args).loaded;
@@ -111,5 +123,6 @@ export function useWarmChats(key: string, chats: ReadonlyArray<{ id: string; tit
     };
     next();
     return () => { cancelled = true; clearTimeout(timer); unlisten(); };
-  }, [client, key, top, online]);
+  }, [client, key, top, online, run]);
+  return !top || readyFor === run;
 }

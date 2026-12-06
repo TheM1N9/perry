@@ -11,6 +11,7 @@ import { usePrefetch } from "./prefetch";
 const AHEAD = [api.board.get, api.library.list, api.settle.getRetention, api.meetings.list].map((query) => functionName(query));
 
 export function useWarmUp(key: string, chats: ReadonlyArray<{ id: string; title: string }>, online: boolean) {
-  useWarmChats(key, chats, online);
-  usePrefetch(AHEAD.map((name) => ({ name, args: { key } })), online && chats.length > 0);
+  // After the chats, so a screen opened meanwhile waits behind as little as can be.
+  const chatsReady = useWarmChats(key, chats, online);
+  usePrefetch(AHEAD.map((name) => ({ name, args: { key } })), online && chatsReady);
 }

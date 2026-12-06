@@ -21,7 +21,7 @@ import { ChatFeed, type Entry, type Server } from "~/chats/feed";
 import { COMPOSER_OVERLAYS, ComposerDock, useScrollToEnd, type FeedListRef } from "~/chats/feed-list";
 import { outboxFor, useOutbox } from "~/chats/outbox";
 import { SettleControl, SettledLine } from "~/chats/settle";
-import { holdChat, knownTitle } from "~/chats/warm";
+import { holdChat, knownTitle, releaseChat } from "~/chats/warm";
 import { hasFold, took, useSecondClock } from "~/chats/work";
 import type { Outcome } from "~/needs-you/decide";
 import { usePerry } from "~/perry/provider";
@@ -71,6 +71,8 @@ export default function Thread() {
   useEffect(() => { if (id) holdChat(client, key, id); }, [client, key, id]);
   const args = id ? { key, id } : "skip" as const;
   const chat = useQuery(api.dashboard.getChat, args);
+  // A deleted chat is let go of, not kept asking.
+  useEffect(() => { if (id && chat === null) releaseChat(client, id); }, [client, id, chat]);
   const { results, status, loadMore } = usePaginatedQuery(api.dashboard.getChatMessages, id ? { key, id } : "skip", { initialNumItems: PAGE });
   // Asked beside the chat, not after it. A chat that isn't there makes this read fail, which shows nothing more: the
   // hook has run before anything throws, so catching keeps the hooks' order (as board/count.ts does).

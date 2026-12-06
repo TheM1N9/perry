@@ -465,6 +465,15 @@ export class BackendClient {
     }
   }
 
+  /** Every answer no screen shows: any may hold words the vault now hides (a Board item's replies, say). */
+  private discardIdle() {
+    for (const [key, sub] of this.subscriptions) {
+      if (sub.listeners.size) continue;
+      clearTimeout(sub.expiry);
+      this.subscriptions.delete(key);
+    }
+  }
+
   private discardIdleHistory() {
     for (const [key, sub] of this.subscriptions) {
       if (!isChatHistory(sub.name) || sub.listeners.size) continue;
@@ -518,6 +527,7 @@ export class BackendClient {
       else this.notify(sub);
     }
     for (const sub of optimistic) if (!isChatPayload(sub.name)) this.notify(sub);
+    this.discardIdle();
   }
 
   /** Like Convex's onUpdate: call back with every new result until unsubscribed. */
@@ -643,7 +653,8 @@ export class BackendClient {
   adopt(from: BackendClient) {
     if (this.closed) return;
     for (const [key, sub] of from.subscriptions) {
-      if (!sub.loaded || sub.error || sub.override || this.subscriptions.has(key)) continue;
+      // A chat's payload is never kept unshown (keepIdle); its history is, by its own rules.
+      if (!sub.loaded || sub.error || sub.override || this.subscriptions.has(key) || (isChatPayload(sub.name) && !isChatHistory(sub.name))) continue;
       const copy: Subscription = {
         name: sub.name, args: sub.args, value: sub.value, reads: sub.reads, loaded: true, listeners: new Set(), inFlight: null, again: false,
         revision: 0, retainedBytes: sub.retainedBytes, etag: sub.etag, text: sub.text, at: sub.at, idleAt: Date.now(),
@@ -703,7 +714,10 @@ export class BackendClient {
     // rewound or newly redacted message; active ordinary updates keep their paint.
     const sensitive = wanted?.has("vault") || wanted?.has("secrets");
     const optimistic = sensitive ? this.discardOptimisticUpdates() : [];
-    if (sensitive) this.chatCacheGeneration++;
+    if (sensitive) {
+      this.chatCacheGeneration++;
+      this.discardIdle();
+    }
     for (const [key, sub] of this.subscriptions) {
       if (!(isChatHistory(sub.name) || (sensitive && isChatPayload(sub.name))) || (wanted && sub.reads !== null && !readsChanged(sub.reads, wanted) && !sensitive)) continue;
       if (!sub.listeners.size) {
