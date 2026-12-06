@@ -83,6 +83,11 @@ try {
   /** The chat pages the phone reads: one live query whose size grows by a page as older messages are asked for. */
   const messageCalls: Array<{ id: string; paginationOpts: { numItems: number; cursor: string | null } }> = [];
   let offline = false;
+  /** While set, Perry's chat list pages are held this long, so a cold start's kept list shows before the live one. */
+  let holdListMs = 0;
+  /** Chat list pages answered for requests made since listCountFrom (a page that unloads takes its held ones along). */
+  let listAnswers = 0;
+  let listCountFrom = Infinity;
   proxy = createServer((req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://x");
     if (url.pathname === "/api/version") {
@@ -103,8 +108,10 @@ try {
       req.on("end", () => {
         const body = Buffer.concat(chunks);
         let drop = false;
+        let listPage = false;
+        const startedAt = Date.now();
         if (url.pathname === "/api/backend/call") {
-          try { const parsed = JSON.parse(body.toString()); if (parsed.path === "dashboard:listChatsPage") listCalls.push(parsed.args);
+          try { const parsed = JSON.parse(body.toString()); if (parsed.path === "dashboard:listChatsPage") { listCalls.push(parsed.args); listPage = true; }
           if (parsed.path === "dashboard:getChatMessages") messageCalls.push(parsed.args);
           if (parsed.path === "dashboard:sendChat") { sends.push(parsed.args.requestId); if (dropNextSend > 0) { dropNextSend--; drop = true; } } } catch {}
         }
@@ -119,11 +126,15 @@ try {
           // Headers, then the connection cut mid-answer: a browser retries a POST whose socket closed before any byte, never this.
           if (drop) { answer.resume(); res.writeHead(200, { "content-type": "application/json", "content-length": "1000" }); res.write("{"); setTimeout(() => res.destroy(), 50); return; }
           res.writeHead(answer.statusCode ?? 502, answer.headers);
+          // Only a page Perry gave counts: a failed answer isn't Perry's list.
+          const gave = (answer.statusCode ?? 502) >= 200 && (answer.statusCode ?? 502) < 300;
+          if (listPage && gave) answer.on("end", () => { if (startedAt >= listCountFrom) listAnswers++; });
           answer.pipe(res);
         });
         upstream.on("error", () => { try { res.writeHead(502); res.end(); } catch {} });
         res.on("close", () => { if (!drop) upstream.destroy(); });
-        upstream.end(body);
+        if (listPage && holdListMs) setTimeout(() => upstream.end(body), holdListMs);
+        else upstream.end(body);
       });
       return;
     }
@@ -158,10 +169,15 @@ try {
   check("pairedAsAPhoneWithItsOwnKey", phones.length === 1 && Boolean(stored.deviceId) && stored.key !== KEY, { phones: phones.length, deviceId: Boolean(stored.deviceId) });
 
   // --- Chat list: pages of 30, more on scrolling, search (C7) -----------------------------------------
-  // The web FlatList renders only the rows near the screen, so pages are read at the proxy.
+  // Each row says its chat's title and state to a screen reader, never its test id (the simulator found "chat-row").
+  const firstRowLabel = await js(`document.querySelector('[data-testid="chat-row"]')?.getAttribute("aria-label") ?? null`) as string | null;
+  check("rowAccessibilityLabelIsTheChatsTitle", Boolean(firstRowLabel) && firstRowLabel !== "chat-row" && /^(Seed chat \d\d|Zebra crossing plans|Long chat), /.test(firstRowLabel ?? ""), { firstRowLabel });
+  await shot("1-row-label");
+  // Legend List draws only the rows near the screen and reuses their views, so pages are read at the proxy, and the
+  // list is scrolled by its own scroller.
   check("listFirstPageIs30", listCalls[0]?.cursor === null && listCalls[0]?.numItems === 30, listCalls[0]);
   for (let i = 0; i < 8 && !(await text()).includes("Seed chat 01"); i++) {
-    await js(`(() => { const rows = document.querySelectorAll('[data-testid="chat-row"]'); rows[rows.length - 1].scrollIntoView(); return true; })()`);
+    await js(`(() => { const e = [...document.querySelectorAll('div')].filter(e => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.querySelector('[data-testid="chat-row"]')).pop(); e.scrollTop = e.scrollHeight; return true; })()`);
     await sleep(1500);
   }
   const titles = await js(`[...document.querySelectorAll('[data-testid="chat-row"]')].map(e => e.getAttribute("aria-label").split(",")[0])`) as string[];
@@ -172,7 +188,7 @@ try {
   check("searchFindsByTitle", (await text()).includes("Zebra crossing plans"));
   await type('input[aria-label="Search chats"]', "");
   await js(`(() => { const e = document.querySelector('input[aria-label="Search chats"]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(e, ""); e.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
-  await until(async () => (await count('[data-testid="chat-row"]')) >= 30, "the list back", 20);
+  await until(async () => (await count('[data-testid="chat-row"]')) >= 20, "the list back", 20);
   await shot("1-list");
 
   // --- New chat, a reply streams in live, steer it, stop it ---------------------------------------------
@@ -334,12 +350,79 @@ try {
   check("jumpToLatestShownWhenScrolledUp", jump && atLatest, { jump, atLatest });
   await shot("9-long-chat");
 
-  // --- Cold start without Perry: the last list, read only (E49) ----------------------------------------
+  // --- A chat waiting on an approval says "Approval" first, with what Perry wants; the banner counts it ----------
+  const accessBefore = rows("installation")[0]?.defaultAccess ?? "supervised";
+  await call("installation:setDefaultAccess", { access: "supervised" });
+  const approvalChat = await call<string>("dashboard:createChat", { key: KEY });
+  await call("dashboard:renameChat", { key: KEY, id: approvalChat, title: "Approval wanted" });
+  await call("dashboard:sendChat", { key: KEY, id: approvalChat, text: "RUN echo mobile-chats-approval" });
+  let approval: { id: string } | undefined;
+  await until(async () => Boolean(approval = (await call<Array<{ id: string; chat?: { id: string } }>>("approvals:pending", { key: KEY })).find((a) => a.chat?.id === approvalChat)), "the approval", 60);
+  await go("/");
+  const approvalRow = `[...document.querySelectorAll('[data-testid="chat-row"]')].find(e => e.getAttribute("aria-label").startsWith("Approval wanted,"))`;
+  // The row says what Perry wants once the list's read of the approvals has come, and the banner counts it then too.
+  await until(async () => Boolean(await js(`(() => { const row = ${approvalRow}; return Boolean(row && row.querySelector('[data-testid="chat-state-approval"]') && row.getAttribute("aria-label").includes("Perry wants to run a command") && document.querySelector('[data-testid="needs-you-banner"]')); })()`)), "the approval in the list, with what Perry wants", 40).catch(() => undefined);
+  const approvalSeen = await js(`(() => { const row = ${approvalRow}; return { aria: row.getAttribute("aria-label"), status: row.querySelector('[data-testid^="chat-state-"]').innerText.trim(), text: row.innerText }; })()`) as { aria: string; status: string; text: string };
+  check("approvalChatShowsApprovalFirst", approvalSeen.aria.startsWith("Approval wanted, Approval, Perry wants to run a command") && approvalSeen.status === "Approval" && approvalSeen.text.includes("Perry wants to run a command"), approvalSeen);
+  await shot("12-approval-first");
+  const banner = await js(`(() => { const e = document.querySelector('[data-testid="needs-you-banner"]'); return e ? { aria: e.getAttribute("aria-label"), text: e.innerText } : null; })()`) as { aria: string; text: string } | null;
+  await tap('[data-testid="needs-you-banner"]');
+  const openedNeedsYou = await until(async () => (await js(`location.pathname`) as string).startsWith("/needs-you"), "Needs you from the banner", 20).then(() => true, () => false);
+  check("needsYouBannerCountsAndOpensNeedsYou", banner?.aria === "Needs you, 1 thing is waiting" && /Needs you · 1 thing is waiting/.test(banner.text) && openedNeedsYou, { banner, openedNeedsYou });
+  await shot("13-needs-you-from-banner");
+  // Back on the list, which stayed open with its reads live, the banner goes when nothing waits any more: no reload,
+  // whose banner would be missing only because the reads hadn't come yet.
+  await js(`history.back(), true`);
+  const bannerBack = await until(() => visible('[data-testid="needs-you-banner"]'), "the banner on the list again", 20).then(() => true, () => false);
+  await call("approvals:decide", { key: KEY, id: approval!.id, approved: false });
+  const bannerGone = await until(async () => (await count('[data-testid="chat-row"]')) >= 20 && !(await visible('[data-testid="needs-you-banner"]')), "the list without the banner", 40).then(() => true, () => false);
+  check("needsYouBannerHiddenWhenNothingWaits", bannerBack && bannerGone, { bannerBack, bannerGone });
+  await until(async () => !(await app.getChat(approvalChat)).isRunning, "the declined reply to end", 60);
+  await call("installation:setDefaultAccess", { access: accessBefore });
+
+  // --- Cold start with Perry: the kept list at once, a thin line while Perry's list comes ---------------------
+  holdListMs = 4000;
+  listAnswers = 0;
+  listCountFrom = Date.now();
+  // The old page shows rows until the new one replaces it: wait for the new one.
+  await js(`(() => { window.beforeColdStart = true; return true; })()`);
+  await go("/");
+  await until(async () => !(await js(`Boolean(window.beforeColdStart)`)), "the reload", 20);
+  const keptFirst = await until(async () => (await count('[data-testid="chat-row"]')) >= 20 && listAnswers === 0, "the kept list before Perry's", 4).then(() => true, () => false);
+  const lineShown = await until(async () => (await visible('[data-testid="progress-line"]')) && listAnswers === 0, "the progress line", 3).then(() => true, () => false);
+  const spinnerWithCache = await js(`[...document.querySelectorAll('[role="progressbar"]')].filter(e => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getAttribute("data-testid") !== "progress-line").length`) as number;
+  await shot("14-cold-start-kept-list");
+  holdListMs = 0;
+  await until(async () => listAnswers > 0 && !(await visible('[data-testid="progress-line"]')), "Perry's list in place of the kept one", 30);
+  listCountFrom = Infinity;
+  check("coldStartPaintsKeptListBeforeLiveOne", keptFirst && lineShown && spinnerWithCache === 0, { keptFirst, lineShown, spinnerWithCache });
+
+  // --- Cold start without Perry: the last list, read only, and "Can't reach" (E49) --------------------------
   offline = true;
   await go("/");
   await until(async () => (await text()).includes("as last seen"), "the offline list", 60);
-  check("offlineColdStartShowsLastList", (await count('[data-testid="chat-row"]')) >= 20);
+  const offlineList = await text();
+  check("offlineColdStartShowsLastList", (await count('[data-testid="chat-row"]')) >= 20 && offlineList.includes("Can't reach"), { text: offlineList.slice(0, 300) });
   await shot("10-offline");
+  // The kept list holds no message words: Perry's vault can redact a message after the phone kept it.
+  const keptHasNoWords = await js(`(() => { const kept = JSON.parse(localStorage.getItem("perry.chats") ?? "null"); return Boolean(kept?.chats?.length) && kept.chats.every((chat) => !("preview" in chat)); })()`) as boolean;
+  // A copy an older build kept with each chat's last message: shown without it, and saved again without it.
+  await js(`(() => { const kept = JSON.parse(localStorage.getItem("perry.chats")); kept.chats[0].preview = "OLD-KEPT-WORDS"; localStorage.setItem("perry.chats", JSON.stringify(kept)); return true; })()`);
+  await go("/");
+  await until(async () => (await text()).includes("as last seen"), "the offline list again", 60);
+  const oldWords = { shown: (await text()).includes("OLD-KEPT-WORDS"), kept: await js(`(localStorage.getItem("perry.chats") ?? "").includes("OLD-KEPT-WORDS")`) as boolean };
+  check("keptListHoldsNoMessageWords", keptHasNoWords && !oldWords.shown && !oldWords.kept, { keptHasNoWords, ...oldWords });
+
+  // --- Cold start without Perry and nothing kept: a plain offline state, never an endless "Loading chats" -------
+  await js(`(() => { localStorage.removeItem("perry.chats"); return true; })()`);
+  await go("/");
+  await until(async () => (await text()).includes("Your chats show here once Perry is back"), "the offline state without a kept list", 60);
+  await sleep(3000);
+  // Only what shows: screens the page keeps hidden (the other tabs) can hold spinners of their own.
+  const offlineSpinners = await js(`[...document.querySelectorAll('[role="progressbar"]')].filter(e => e.checkVisibility({ opacityProperty: true, visibilityProperty: true })).length`) as number;
+  const offlineText = await text();
+  check("offlineWithoutKeptListShowsNoSpinner", offlineSpinners === 0 && !offlineText.includes("Loading chats") && (await count('[data-testid="chat-row"]')) === 0, { offlineSpinners, text: offlineText.slice(0, 300) });
+  await shot("11-offline-nothing-kept");
   offline = false;
 
   notes.pageErrors = pageErrors.slice(0, 20);

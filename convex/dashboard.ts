@@ -386,9 +386,10 @@ export const listChatsPage = query({
    * `personal`: only the owner's own chats, without a schedule's, counted before the page is cut (the pet's chat menu).
    * `newest`: the most recently active, pinned or not, rather than pinned first: what to look in for new replies
    * (the pet, the desktop tray). The first page only.
+   * `preview`: each chat's last message, trimmed (previewOf), for a list that shows it under the title (the phone).
    */
-  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()), settled: v.optional(v.boolean()), personal: v.optional(v.boolean()), newest: v.optional(v.boolean()) },
-  handler: async (ctx, args): Promise<{ page: Array<ChatSummary & { snippet?: string }>; isDone: boolean; continueCursor: string }> => {
+  args: { key: vKey, cursor: v.union(v.string(), v.null()), numItems: v.number(), search: v.optional(v.string()), settled: v.optional(v.boolean()), personal: v.optional(v.boolean()), newest: v.optional(v.boolean()), preview: v.optional(v.boolean()) },
+  handler: async (ctx, args): Promise<{ page: Array<ChatSummary & { snippet?: string; preview?: string }>; isDone: boolean; continueCursor: string }> => {
     assertDashboardKey(args.key);
     if (!Number.isInteger(args.numItems) || args.numItems < 1 || args.numItems > 100) throw new ArgumentError("Ask for 1 to 100 chats at a time.");
     if (args.newest && (args.cursor || args.search)) throw new ArgumentError("The newest chats come as one page, without search.");
@@ -398,23 +399,79 @@ export const listChatsPage = query({
       after = [Number(pinnedAt), Number(lastMessageAt), id ?? ""];
       if (!id || !Number.isFinite(after[0]) || !Number.isFinite(after[1])) throw new ArgumentError("This list moved on. Load it again from the start.");
     }
+    const withPreviews = async <T extends ChatSummary>(page: T[], shown: Doc<"conversations">[]) => !args.preview ? page
+      : await Promise.all(page.map(async (chat, index) => { const preview = await previewOf(ctx, shown[index]!, chat.status === "running"); return preview ? { ...chat, preview } : chat; }));
     const wanted = (chat: Doc<"conversations">) => (args.settled === undefined || isSettled(chat) === args.settled) && (!args.personal || !chat.jobId);
     const search = args.search?.trim().slice(0, 200) ?? "";
     if (!search) {
       // One more than asked says whether another page follows.
       const found = await listedPage(ctx, after, args.numItems + 1, wanted, args.newest === true);
       const shown = found.slice(0, args.numItems);
-      return { page: await chatSummaries(ctx, shown), isDone: found.length <= args.numItems, continueCursor: shown.length ? placeOf(shown[shown.length - 1]).join(":") : args.cursor ?? "" };
+      return { page: await withPreviews(await chatSummaries(ctx, shown), shown), isDone: found.length <= args.numItems, continueCursor: shown.length ? placeOf(shown[shown.length - 1]).join(":") : args.cursor ?? "" };
     }
     // Search looks through every chat's title and messages, so it starts from all of them.
     const { chats, snippets } = await matching((query) => ctx.runQuery(internal.agentStore.searchThreads, query),
       (await listedChats(ctx)).filter(wanted).sort((a, b) => byPlace(placeOf(a), placeOf(b))), search);
     const rest = after ? chats.filter((chat) => byPlace(placeOf(chat), after) > 0) : chats;
     const shown = rest.slice(0, args.numItems);
-    const page = (await chatSummaries(ctx, shown)).map((chat) => snippets.has(chat.id) ? { ...chat, snippet: snippets.get(chat.id) } : chat);
+    const page = await withPreviews((await chatSummaries(ctx, shown)).map((chat) => snippets.has(chat.id) ? { ...chat, snippet: snippets.get(chat.id) } : chat), shown);
     return { page, isDone: shown.length === rest.length, continueCursor: shown.length ? placeOf(shown[shown.length - 1]).join(":") : args.cursor ?? "" };
   },
 });
+
+/** How many of a chat's newest saved records a preview looks through for one with words. */
+const PREVIEW_SCAN = 100;
+
+/**
+ * A chat's newest message in a line: its words, markdown marks and code blocks left out, cut at about 120 characters.
+ * One read of the newest saved records by the thread's index, up to PREVIEW_SCAN, until one has words (a tool or
+ * system message is passed over); while
+ * the chat works, what was just sent and is not saved yet (its outbox, its queued or running turns and the follow-ups
+ * that joined them, as getChatMessages shows them) is newer, and stands. A task chat's brief is passed over. An
+ * agent's chat is its reply, which Perry keeps on the chat (`providerAgent.text`), as getChatMessages shows it.
+ */
+async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolean): Promise<string | undefined> {
+  const line = (text: string) => {
+    const words = text.replace(/```[\s\S]*?(```|$)/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      // A heading's or a quote's mark at a line's start, emphasis and code marks, and underscores only at a word's
+      // edge, so src/my_file.ts keeps its own.
+      .replace(/^[ \t]*(#{1,6}|>+)[ \t]*/gm, "").replace(/[*`~|]+/g, "").replace(/(^|[^\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}])/gu, "$1")
+      .replace(/\s+/g, " ").trim();
+    return words.length > 120 ? `${words.slice(0, 119).trimEnd()}…` : words;
+  };
+  // The words alone, as getChatMessages shows them: no attachments or cited-memories marker, a question's answer as its words.
+  const words = (text: string) => line(questionAnswerText(text.replace(ATTACHMENTS_MARKER, "").replace(MEMORIES_MARKER, "").trimEnd()));
+  if (chat.providerAgent) return chat.providerAgent.text ? words(chat.providerAgent.text) || undefined : undefined;
+  const sent = (chat.outbox ?? []).filter((item) => item.at > Date.now() - OUTBOX_TTL_MS).map((item) => ({ text: item.text, at: item.at }));
+  if (busy) {
+    const turns: Doc<"codexTurns">[] = [];
+    for (const status of ["running", "queued"] as const) turns.push(...await ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", chat._id).eq("status", status)).collect());
+    for (const turn of turns) if (turn.savedAt === undefined && turn.kind !== "compact" && !turn.flush && !turn.checkpoint && !turn.hidden) sent.push({ text: turn.prompt, at: turn.createdAt });
+    for (const steer of await steersOf(ctx, turns)) if (!steer.hidden) sent.push({ text: steer.prompt, at: steer.createdAt });
+  }
+  const threadId = ctx.db.normalizeId("agentThreads", chat.threadId);
+  // Newest first up to the first message the chat shows: tool records after the last reply are passed over, not
+  // counted against it. Bounded, so a run of a hundred tool calls with no words after them reads no further.
+  const recent: Doc<"agentMessages">[] = [];
+  let saved: Doc<"agentMessages"> | undefined;
+  if (threadId) for await (const message of ctx.db.query("agentMessages").withIndex("by_thread_order", (q) => q.eq("threadId", threadId)).order("desc")) {
+    recent.push(message);
+    if ((message.message.role === "user" || message.message.role === "assistant") && !taskBrief(chat, message.message.role, message.text) && words(message.text)) { saved = message; break; }
+    if (recent.length >= PREVIEW_SCAN) break;
+  }
+  // What is not saved yet is newest, as getChatMessages shows it after the history, whatever its time says. One whose
+  // saved copy is already here (an outbox entry left behind) is passed over, as getChatMessages drops it.
+  const copied = (item: { text: string; at: number }) => recent.some((message) => message.message.role === "user"
+    && message._creationTime >= item.at && words(message.text) === words(item.text));
+  const newest = sent.filter((item) => words(item.text) && !copied(item)).sort((a, b) => b.at - a.at)[0];
+  if (newest) return words(newest.text);
+  return saved ? words(saved.text) : undefined;
+}
+
+/** A task chat's brief, the prompt its background task was started with: kept out of what the chat shows. */
+function taskBrief(chat: Doc<"conversations">, role: string | undefined, text: string) {
+  return Boolean(chat.taskId) && role === "user" && text.startsWith("\u{1F9E9}");
+}
 
 /** One chat as the list shows it (its status above all), for a window that has it open without reading the list. */
 export const chatSummary = query({
@@ -1071,7 +1128,7 @@ export const getChatMessages = query({
               : doc.message?.role === "assistant" ? assistantMedia(raw) : [],
         };
       }).filter((message) => (message.text.trim().length > 0 || message.attachments.length > 0)
-        && !(conversation.taskId && message.role === "user" && message.text.startsWith("\u{1F9E9}")));
+        && !taskBrief(conversation, message.role, message.text));
     // The newest page also carries what was sent and is not in the history yet, from the same read, so
     // a message never shows twice or blinks out between the outbox, its turn and the history.
     const activeOutput = new Set<string>();

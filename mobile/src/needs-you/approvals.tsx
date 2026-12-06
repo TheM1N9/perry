@@ -12,7 +12,8 @@ import { Button, Loading, Text } from "~/ui";
 import { decide, describeSettled } from "./decide";
 import { Card, OpenChat } from "./parts";
 
-export const KIND = { command: "run a command", file: "change files", write: "write a file", browser: "do this in its browser", contact: "talk with someone new", message: "message someone", brain: "change Brain", tool: "confirm a tool request", permission: "use additional computer access" } as const;
+/** What an approval asks to do, after "wants to"; the Chats list says it too ("Perry wants to run a command"). */
+export const APPROVAL_ASKS = { command: "run a command", file: "change files", write: "write a file", browser: "do this in its browser", contact: "talk with someone new", message: "message someone", brain: "change Brain", tool: "confirm a tool request", permission: "use additional computer access" } as const;
 
 type Choice = "approve" | "decline" | "always";
 
@@ -56,9 +57,9 @@ export function ApprovalCard({ approval, focused }: { approval: PendingApproval;
   };
 
   return (
-    <Card focused={focused} label={`${approval.runner} wants to ${KIND[approval.kind]}`}>
+    <Card focused={focused} label={`${approval.runner} wants to ${APPROVAL_ASKS[approval.kind]}`}>
       <View>
-        <Text variant="heading">{approval.runner} wants to {KIND[approval.kind]}</Text>
+        <Text variant="heading">{approval.runner} wants to {APPROVAL_ASKS[approval.kind]}</Text>
         {approval.chat ? <Text variant="muted">in {approval.chat.title}</Text> : null}
         {approval.chat ? <OpenChat id={approval.chat.id} /> : null}
         {/* The server's time, not a countdown on the phone's clock (E22). */}

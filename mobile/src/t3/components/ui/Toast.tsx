@@ -1,4 +1,5 @@
 // From T3 Code's apps/mobile/src/components/ui/Toast.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
+// Perry's edit: `opaque` fills the glass with the card colour, for a toast over a list whose text would show through.
 import { useGT } from "../../lib/gt";
 import { cn } from "../../lib/cn";
 import { MOBILE_MOTION, MOBILE_SHAPE } from "../../lib/designTokens";
@@ -46,6 +47,8 @@ export type ToastProps = {
   readonly onExpandedChange?: (expanded: boolean) => void;
   /** The toast's height without its details, which stays put while they animate open. */
   readonly onCollapsedHeightChange?: (height: number) => void;
+  /** Fills the glass with the card colour, so what is under it doesn't show through. */
+  readonly opaque?: boolean;
 } & (
   | { readonly dismissMode: "swipe"; readonly onDismiss: () => void }
   | { readonly dismissMode?: "button"; readonly onDismiss?: () => void }
@@ -90,6 +93,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
       className={Platform.OS === "ios" ? "bg-transparent p-2" : "p-3"}
       style={{ borderRadius }}
     >
+      {props.opaque ? <View pointerEvents="none" className="absolute inset-0 bg-card" /> : null}
       <View
         onLayout={
           onCollapsedHeightChange &&

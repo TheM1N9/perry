@@ -207,13 +207,14 @@ try {
   const phoneOpenText = await p.text();
   check("phoneListLeavesSettledOut", !phoneOpenText.includes("Trip plan") && /Settled/.test(phoneOpenText), phoneOpenText.slice(0, 400));
 
-  // Swipe "Packing list" left: it settles, and the bar's Undo brings it back.
+  // Swipe "Packing list" left past the full-swipe mark (T3's: 58% of the row): it settles, and the notice's Undo
+  // brings it back.
   const rowSelector = await p.js(`(() => { const row = [...document.querySelectorAll('[data-testid="swipe-row"]')].find(e => e.innerText.includes("Packing list")); row.setAttribute("data-e2e", "swipe"); return '[data-e2e="swipe"]'; })()`) as string;
   const box = await p.center(rowSelector);
-  await p.mouse("mouseMoved", box.x + 120, box.y);
-  await p.mouse("mousePressed", box.x + 120, box.y);
-  for (let dx = 10; dx <= 200; dx += 15) { await p.mouse("mouseMoved", box.x + 120 - dx, box.y); await sleep(16); }
-  await p.mouse("mouseReleased", box.x - 80, box.y);
+  await p.mouse("mouseMoved", box.x + 150, box.y);
+  await p.mouse("mousePressed", box.x + 150, box.y);
+  for (let dx = 10; dx <= 300; dx += 15) { await p.mouse("mouseMoved", box.x + 150 - dx, box.y); await sleep(16); }
+  await p.mouse("mouseReleased", box.x - 150, box.y);
   await until(() => settled(older), "the swipe to settle", 20).then(() => true, () => false);
   const swiped = settled(older) && chat(older)!.settledBy?.device !== undefined;
   // The swipe's own click must not open the chat, and the row leaves the list.
