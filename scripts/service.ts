@@ -26,7 +26,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join, posix, win32 } from "node:path";
-import { HOME, PATHS, perryFile, steady } from "../runner/home";
+import { HOME, noteStopped, PATHS, perryFile, steady } from "../runner/home";
 import { bold, dim, green, isEntry, red, yellow } from "./lib";
 
 export const LABEL = "com.perry.runner";
@@ -512,6 +512,10 @@ async function main() {
   const dryRun = args.includes("--dry-run");
   const ctx = serviceContext();
   const plan = servicePlan(ctx);
+
+  // As `perry start` and `perry stop` do: one who was quit starts again, and an open app leaves a stopped one so.
+  if (!dryRun && (command === "install" || command === "start")) rmSync(PATHS.stopped, { force: true });
+  if (!dryRun && (command === "uninstall" || command === "stop")) noteStopped("stop");
 
   if (command === "install" || command === "uninstall") {
     const ok = command === "install" ? install({ dryRun }) : uninstall({ dryRun });

@@ -187,7 +187,7 @@ export function createDesktop(host) {
     // What this app's setup left before it carried Perry (his source, on Bun), or an older release than the one it
     // carries now, moves onto that release, his data, settings and engines kept: on the first look of each launch,
     // rather than started as he was.
-    if (!setup && !moveAsked && !chore && !comingUp() && connection.mode === "local" && movable()) {
+    if (!setup && !moveAsked && !chore && keeper.state() !== "updating" && connection.mode === "local" && movable()) {
       moveAsked = true;
       return void setUp();
     }
@@ -202,6 +202,8 @@ export function createDesktop(host) {
     if (ask !== loads || window.isDestroyed()) return;
     if (found.state === "ok" && found.base !== connection.base) return moved(found.base);
     if (found.state === "down" && connection.mode === "local") {
+      // A setup that stopped partway says why, and goes on from there.
+      if (setup) return showScreen("setup", { setup: setup.state() });
       // The app is Perry: opening it starts what it needs, whatever stopped that. Run from a checkout (development),
       // his server is someone's to start, and only Try again does.
       if (runsPerry() && again) {
@@ -265,6 +267,11 @@ export function createDesktop(host) {
     if (existing) {
       win.reveal();
       if (process.platform === "darwin") app.focus({ steal: true });
+      // Opening Perry starts one who was stopped, or couldn't start, also with his window still there.
+      if (runsPerry() && ["stopped", "failed"].includes(keeper.state())) {
+        if (onDashboard()) keeper.ask();
+        else bringBack();
+      }
     }
     if (!existing) {
       pages.watch(window);
@@ -454,7 +461,7 @@ export function createDesktop(host) {
       return;
     }
     signedIn = false;
-    void load(currentRoute());
+    void load(currentRoute(), { again: true });
   }
 
   function onData(next) {
@@ -484,7 +491,8 @@ export function createDesktop(host) {
   const tellHost = () => host.perryChanged?.({ ...snapshot, connected: status === "connected" });
 
   function onAway() {
-    if (!runsPerry()) return;
+    // Setup starts him itself, and one that stopped partway is the owner's to go on with.
+    if (!runsPerry() || setup) return;
     if (looked) keeper.down();
     else keeper.ask();
   }
@@ -542,7 +550,7 @@ export function createDesktop(host) {
     else if (samePlace && !reload) void signInAgain();
     else {
       signedIn = false;
-      void load(route);
+      void load(route, { again: true });
     }
   }
 
@@ -661,7 +669,7 @@ export function createDesktop(host) {
 
   /** How many chats and jobs a Quit would cut off: as Perry says, or, if he doesn't in time, as was last heard. */
   async function working() {
-    if (status !== "connected") return 0;
+    if (["stopped", "failed"].includes(keeper.state())) return 0;
     try {
       const { value } = await call(fetch, connection, "updates:working", {}, AbortSignal.timeout(WORKING_MS));
       if (Number.isInteger(value)) return value;
@@ -1027,6 +1035,8 @@ export function createDesktop(host) {
         refreshMenu();
       },
     });
+    // It stops whatever runs, and starts Perry once he is in place.
+    keeper.rest();
     showScreen("setup", { setup: setup.state() });
     const ok = await setup.run();
     if (!ok || !enabled) return;

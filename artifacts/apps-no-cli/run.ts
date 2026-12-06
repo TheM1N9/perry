@@ -67,7 +67,7 @@ cd "${REPO}"
 case "$1" in
   running)
     up=false; [ -f "${pidFile}" ] && kill -0 "$(cat "${pidFile}")" 2>/dev/null && up=true
-    stopped=false; [ -f "${stoppedFile}" ] && stopped=true
+    stopped=null; [ -f "${stoppedFile}" ] && stopped='"stop"'
     echo '{"supervisor":'$up',"service":false,"failed":false,"stopped":'$stopped',"updating":false}' ;;
   start)
     rm -f "${stoppedFile}"
@@ -319,12 +319,14 @@ try {
   notes.asked = asked();
   notes.supervisorLog = log().split("\n").filter((line) => line.includes("[perry]")).slice(-30);
   notes.notifications = room.notes.map((note) => ({ event: note.event, title: note.title }));
+  // Read first: the installed app's Quit stops Perry too, and takes the file.
+  const supervisor = supervisorPid();
   await desktop?.quit().catch(() => {});
   for (const child of desktops.running) child.kill("SIGKILL");
   // The supervisor, and everything it started.
-  if (supervisorPid()) {
-    try { process.kill(supervisorPid(), "SIGTERM"); } catch { /* already gone */ }
-    for (let i = 0; i < 40 && (() => { try { process.kill(supervisorPid(), 0); return true; } catch { return false; } })(); i++) await sleep(500);
+  if (supervisor) {
+    try { process.kill(supervisor, "SIGTERM"); } catch { /* already gone */ }
+    for (let i = 0; i < 40 && (() => { try { process.kill(supervisor, 0); return true; } catch { return false; } })(); i++) await sleep(500);
   }
   notes.leftRunning = spawnSync("pgrep", ["-fa", app.home], { encoding: "utf8" }).stdout.trim();
   if (existsSync(ENV_FILE) && readFileSync(ENV_FILE, "utf8").includes(MARK)) rmSync(ENV_FILE);

@@ -75,7 +75,8 @@ export function keepPerry({ answers, standing, busy, start, onChange, onError })
         if (over()) return null;
         const atWork = busy() || now.updating;
         if (!atWork) {
-          if (now.stopped && !mine.asked) return ["stopped"];
+          // Not "quit": the app was opened since, and found him still there.
+          if (now.stopped === "stop" && !mine.asked) return ["stopped"];
           failedSince = now.failed ? failedSince || Date.now() : 0;
           // His supervisor, or, with none, the service manager about to start one.
           const another = now.supervisor ? !failedSince || Date.now() - failedSince < FAILED_MS : now.service;

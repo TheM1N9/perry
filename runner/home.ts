@@ -156,3 +156,9 @@ export function writeRunnerConfig(config: RunnerConfig) {
   mkdirSync(HOME, { recursive: true });
   writeFileSync(PATHS.runnerConfig, JSON.stringify(config, null, 2), { encoding: "utf8", mode: 0o600 });
 }
+
+/** Noted before the owner stops Perry: whatever would start him again (the service manager, an update, the app) sees it. */
+export function noteStopped(how: "stop" | "quit") {
+  mkdirSync(dirname(PATHS.stopped), { recursive: true });
+  writeFileSync(PATHS.stopped, `${process.pid}\n${how}\n`);
+}

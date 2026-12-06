@@ -576,9 +576,9 @@ them. Check `perry logs` and **Settings → Activity log** for details.
 you. Choose one in Settings → Engines, or pick a model for that chat,
 and send the message again.
 
-**"The runner for this chat is offline" in chat.** Every reply comes from an
-engine on a connected machine. Start Perry with `perry start` (or the runner on
-the other machine) and check the engine's account in Settings → Engines.
+**"This chat's computer is offline" in chat.** Every reply comes from an engine
+on a connected machine. Open Perry on that computer (or run `perry start` there,
+where he runs without the app) and check the engine's account in Settings → Engines.
 
 **Codex's commands all fail on Linux.** Its sandbox needs user namespaces; see
 "Codex's sandbox" above, and run `pnpm run doctor -- --machine`.

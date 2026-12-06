@@ -25,7 +25,7 @@ checkout with a `.env.local`, and writes a throwaway one while it runs.
   scripts/perry.ts run` in the background and `stop` stops it, as the service
   would; `running` says which; `logs` shows that supervisor's output; `doctor` is the real `perry
   doctor --machine`. `update` only says it is current: a real one would move
-  this checkout. Every call is noted, and checked.
+  this checkout. Every call but `running` is noted, and checked.
 - **Tailscale.** A fake `tailscale` (`fake-tailscale.ts`) is first on PATH for
   Perry, so nothing reaches the real tailnet. It is signed in with HTTPS
   certificates and keeps what `serve` sets in a file.

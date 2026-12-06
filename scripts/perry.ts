@@ -45,7 +45,7 @@ import { z } from "zod";
 import { releaseFeed, standing, type UpdateRequest, type UpdateResult } from "../convex/lib/checkout";
 import { downloadRelease, releaseInUse, releaseProgram, releasesDir, releaseVersion, useRelease } from "../pet/desktop/release.js";
 import { listensOnNetwork, networkAccessHint, reachableAddresses } from "../convex/lib/devices";
-import { HOME, isPrebuilt, PATHS, perryFile, readRunnerConfig, runtimeBins, steady, writeRunnerConfig } from "../runner/home";
+import { HOME, isPrebuilt, noteStopped, PATHS, perryFile, readRunnerConfig, runtimeBins, steady, writeRunnerConfig } from "../runner/home";
 import { bold, dim, done, green, isEntry, red, run, spinner, tail, yellow } from "./lib";
 
 export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -296,12 +296,6 @@ function stoppedBy(): "stop" | "quit" | null {
   try { return readFileSync(PATHS.stopped, "utf8").split("\n")[1] === "quit" ? "quit" : "stop"; } catch { return null; }
 }
 
-/** Noted before he is stopped: whatever would start him again (the service manager, an update, the app) sees it. */
-function noteStopped(how: "stop" | "quit") {
-  mkdirSync(dirname(PATHS.stopped), { recursive: true });
-  writeFileSync(PATHS.stopped, `${process.pid}\n${how}\n`);
-}
-
 /** An update that stops Perry and starts him again: the desktop app leaves him to it. */
 async function whileUpdating<T>(work: () => Promise<T>): Promise<T> {
   const clear = () => { try { if (readFileSync(PATHS.updating, "utf8") === String(process.pid)) rmSync(PATHS.updating); } catch { /* already gone */ } };
@@ -340,7 +334,7 @@ const supervisorAlive = () => perryProcessAlive(join(HOME, "perry.pid")) || (pro
  * only once the one before has stopped (pet/desktop/setup.js), and it brings back a Perry nobody else does (keeper.js).
  * `supervisor` is whether a `perry run` holds this home's lock, or the Windows task's runner is there, and `failed` that
  * it says it failed; `service`, whether the service manager (launchd, systemd, the task) runs Perry, will start him again
- * by itself, or is still stopping him; `stopped`, that the owner ended him; `updating`, that an update has him stopped.
+ * by itself, or is still stopping him; `stopped`, how the owner ended him, or null; `updating`, that an update has him stopped.
  */
 async function running() {
   const supervisor = supervisorAlive();
@@ -348,7 +342,7 @@ async function running() {
   const state = serviceState();
   console.log(JSON.stringify({
     supervisor, service: state.held, detail: state.detail,
-    failed: supervisor && saidStatus()?.state === "failed", stopped: stoppedBy() !== null, updating: perryProcessAlive(PATHS.updating),
+    failed: supervisor && saidStatus()?.state === "failed", stopped: stoppedBy(), updating: perryProcessAlive(PATHS.updating),
   }));
 }
 
@@ -542,9 +536,12 @@ async function runForeground(background = false) {
   let lastState = "";
   /** When the state last said began. */
   let since = Date.now();
-  /** `failures`: how often in a row one of the two died soon after it started. `children`: the two, should they outlive this (Quit, start). */
+  /**
+   * `failures`: how often in a row the dashboard died soon after it started (the runner dies without it, so its own say
+   * nothing). `children`: the two, should they outlive this (Quit, start).
+   */
   const writeStatus = (state: string, detail: string) => writeFileSync(PATHS.status, JSON.stringify({
-    pid: process.pid, at: Date.now(), since, state, detail, failures: Math.max(...children.map((child) => child.failures)),
+    pid: process.pid, at: Date.now(), since, state, detail, failures: dashboard.failures,
     children: children.flatMap(({ proc, startedAt }) => proc?.pid ? [{ pid: proc.pid, at: startedAt }] : []),
   }));
   const report = (state: "starting" | "ready" | "failed" | "stopped", detail: string) => {
@@ -1033,6 +1030,8 @@ async function uninstall(args: string[]): Promise<boolean> {
   }
 
   const { uninstall: removeService } = await import("./service");
+  // An open app would bring him back, and his service with him.
+  noteStopped("stop");
   removeService();
   const pet = await import("./pet");
   if (pet.installed()) await pet.off();
@@ -1233,7 +1232,9 @@ async function start({ pet = true } = {}): Promise<boolean> {
   const dying = () => (saidStatus()?.failures ?? 0) >= 4;
   // Nor one who was stopped meanwhile.
   const stopped = () => stoppedBy() !== null;
-  const up = await waitFor(async () => stopped() || dying() || await runnerReady(), 90) && !stopped() && !dying();
+  let up = false;
+  await waitFor(async () => stopped() || (up = await runnerReady()) || dying(), 90);
+  up &&= !stopped();
   if (!up && stopped()) {
     waiting.fail(yellow("Perry was stopped while he was starting."));
     return false;
@@ -1505,7 +1506,7 @@ async function finishRelease({ target, record = () => {}, tell = say }: { target
   await stop({ quiet: true, pet: false });
   await waitFor(async () => !serviceState().held && !supervisorAlive(), 60);
   await useRelease({ home: HOME, target: previous, previous: target, platform: process.platform });
-  const back = startRelease(previous);
+  const back = ended() || startRelease(previous);
   record({ ok: false, from, to, title, error: back ? `${title} didn't start, so Perry went back to the version he was on.` : `${title} didn't start, and going back didn't start Perry either. Restart this computer, then try again.` });
   return false;
 }
