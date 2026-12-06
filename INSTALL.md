@@ -396,7 +396,8 @@ both.
 ## Perry's folder on your machine
 
 Perry's server and the runner create `~/.perry`, the way Claude Code has `~/.claude`
-and Codex has `~/.codex`. Set `PERRY_HOME` to put it somewhere else.
+and Codex has `~/.codex`. Set `PERRY_HOME` to put it somewhere else. On macOS and
+Linux only your own user can open it.
 
 ```
 ~/.perry/

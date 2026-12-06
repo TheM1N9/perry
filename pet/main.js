@@ -44,6 +44,7 @@ import { appDuties } from "./duties.js";
 import { desktopState, reachable, readSettings, settingsFile } from "./desktop/server.js";
 import { watchPath } from "./desktop/watch.js";
 import { clearHolder, holderOf, recordHolder, recordInstalled } from "./holder.js";
+import { keepHomePrivate } from "./private.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..");
@@ -61,7 +62,7 @@ function reportPetError(operation, error) {
     const name = error instanceof Error && /^[A-Za-z0-9_]{1,40}$/.test(error.name) ? ` (${error.name})` : "";
     const frames = error instanceof Error && typeof error.stack === "string" ? error.stack.split("\n").slice(1).filter(line => /^\s+at /.test(line)).slice(0, 8)
       .map(line => line.replace(/https?:\/\/[^\s)]+/gi, "[url]").slice(0, 300)) : [];
-    mkdirSync(LOG_DIR, { recursive: true });
+    mkdirSync(LOG_DIR, { recursive: true, mode: 0o700 });
     const size = statSync(ERROR_LOG, { throwIfNoEntry: false })?.size ?? 0;
     writeFileSync(ERROR_LOG, [`${new Date().toISOString()} ${operation}${name}`, ...frames, ""].join("\n"), { flag: size < 256 * 1024 ? "a" : "w", mode: 0o600 });
   } catch { /* Reporting must never interrupt the pet. */ }
@@ -158,8 +159,8 @@ const whoAnswers = async (signal) => SERVER_ID
 
 function saveState(patch) {
   try {
-    mkdirSync(HOME, { recursive: true });
-    writeFileSync(STATE, JSON.stringify({ ...readState(), ...patch }, null, 2));
+    mkdirSync(HOME, { recursive: true, mode: 0o700 });
+    writeFileSync(STATE, JSON.stringify({ ...readState(), ...patch }, null, 2), { mode: 0o600 });
   } catch (error) {
     console.error(`could not save where the pet is: ${error}`);
   }
@@ -208,6 +209,8 @@ function startingPlace() {
 }
 
 if (process.platform === "linux") app.commandLine.appendSwitch("enable-transparent-visuals");
+// It holds this computer's key, with or without a Perry running here.
+keepHomePrivate(HOME);
 // One pet per Perry: a Perry with its own PERRY_HOME (another checkout, or a test) keeps his lock (one of him at
 // a time) and his page's storage there, so its pet never answers for, or quits, the one in ~/.perry.
 // Preserve Chromium's profile across the product name change.
@@ -677,7 +680,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       ...openPerry,
       { label: "Open logs", click: async () => {
         try {
-          mkdirSync(LOG_DIR, { recursive: true });
+          mkdirSync(LOG_DIR, { recursive: true, mode: 0o700 });
           if (await shell.openPath(LOG_DIR)) reportPetError("Could not open the log folder");
         } catch (error) { reportPetError("Could not open the log folder", error); }
       } },

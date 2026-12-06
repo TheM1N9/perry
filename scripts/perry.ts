@@ -449,7 +449,7 @@ async function runForeground(background = false) {
   };
   leaveOff();
   // One supervisor per home, including foreground/debug launches. Never stop another instance implicitly.
-  mkdirSync(HOME, { recursive: true });
+  mkdirSync(HOME, { recursive: true, mode: 0o700 });
   const lock = join(HOME, "perry.pid");
   const windows = process.platform === "win32" ? await import("./service") : null;
   const record = windows ? windows.supervisorIdentity(process.pid, windows.serviceContext(), false) : String(process.pid);
