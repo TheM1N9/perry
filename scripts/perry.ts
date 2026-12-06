@@ -299,7 +299,7 @@ function stoppedBy(): "stop" | "quit" | null {
 /** An update that stops Perry and starts him again: the desktop app leaves him to it. */
 async function whileUpdating<T>(work: () => Promise<T>): Promise<T> {
   const clear = () => { try { if (readFileSync(PATHS.updating, "utf8") === String(process.pid)) rmSync(PATHS.updating); } catch { /* already gone */ } };
-  mkdirSync(dirname(PATHS.updating), { recursive: true });
+  mkdirSync(dirname(PATHS.updating), { recursive: true, mode: 0o700 });
   writeFileSync(PATHS.updating, String(process.pid));
   // A step that fails exits from where it is.
   process.once("exit", clear);

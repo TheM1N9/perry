@@ -163,6 +163,6 @@ export function writeRunnerConfig(config: RunnerConfig) {
 
 /** Noted before the owner stops Perry: whatever would start him again (the service manager, an update, the app) sees it. */
 export function noteStopped(how: "stop" | "quit") {
-  mkdirSync(dirname(PATHS.stopped), { recursive: true });
+  mkdirSync(dirname(PATHS.stopped), { recursive: true, mode: 0o700 });
   writeFileSync(PATHS.stopped, `${process.pid}\n${how}\n`);
 }
