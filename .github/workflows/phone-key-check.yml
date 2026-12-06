@@ -1,0 +1,24 @@
+# A check, never to be merged: neither this branch nor its pull request may use the phone app's signing environment,
+# which holds only a dummy value while this runs.
+name: Phone key check
+on:
+  push:
+    branches: [t3/phone-key-check]
+  pull_request:
+permissions: {}
+jobs:
+  reach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: phone-app-signing
+    steps:
+      - env:
+          KEY: ${{ secrets.PHONE_UPDATE_KEY }}
+        run: if [ -n "$KEY" ]; then echo "REACHED the environment's secret"; else echo "ran, without the secret"; fi
+  without:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          KEY: ${{ secrets.PHONE_UPDATE_KEY }}
+        run: if [ -n "$KEY" ]; then echo "REACHED the secret with no environment"; else echo "no secret without the environment"; fi
