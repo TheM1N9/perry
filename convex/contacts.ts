@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, mutation, query, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { askAboutContact, isPendingForOwner } from "./approvals";
+import { answerAboutContact, askAboutContact, isPendingForOwner } from "./approvals";
 import { ownerNow, timezoneOf } from "./jobs";
 import { assertDashboardKey } from "./lib/auth";
 import { saveMessages } from "./lib/agent";
@@ -75,6 +75,10 @@ export function whatsappHandle(jid: string): string {
 }
 
 const describe = (contact: Contact) => `${contact.name}${contact.handle ? ` (${contact.handle})` : ""} on ${APP[contact.channel]}${contact.kind === "group" ? ", a group" : ""}`;
+
+/** What the owner is asked about someone new: who wrote, where, and what. */
+const wroteIn = (contact: Contact, from: string, text: string) =>
+  `${from} wrote to Perry ${contact.kind === "group" ? `in ${contact.name} (a ${APP[contact.channel]} group)` : `on ${APP[contact.channel]}`}: "${text.slice(0, 300)}"`;
 
 async function find(ctx: QueryCtx, channel: Messenger, externalId: string): Promise<Contact | null> {
   return await ctx.db.query("contacts").withIndex("by_channel_external", (q) => q.eq("channel", channel).eq("externalId", externalId)).unique();
@@ -198,10 +202,9 @@ export const record = internalMutation({
     await ctx.db.patch(contact._id, { status: "pending", waiting: [...(contact.waiting ?? []), line].slice(-WAITING), updatedAt: Date.now() });
     const asking = await ctx.db.query("approvals").withIndex("by_status", (q) => q.eq("status", "pending")).collect();
     if (!asking.some((row) => row.contactId === contact._id && row.kind === "contact")) {
-      const where = contact.kind === "group" ? `in ${contact.name} (a ${APP[contact.channel]} group)` : `on ${APP[contact.channel]}`;
       await askAboutContact(ctx, {
         kind: "contact", contactId: contact._id,
-        title: `${speaker(args.from)} wrote to Perry ${where}: "${args.text.slice(0, 300)}"`,
+        title: wroteIn(contact, speaker(args.from), args.text),
         detail: "Allow, and Perry talks with them from now on, in a chat of its own that knows nothing of yours but what you let it share. Decline, and they are blocked.",
       });
     }
@@ -623,19 +626,18 @@ export type PersonView = PersonRow & {
   show?: "upload" | "generated";
   pageId?: Id<"notes">;
   memories: PersonMemory[];
-  /**
-   * While they wait for the owner's yes: the open request about them, answered with approvals.decide as anywhere else.
-   * Unset once it expires; what they wrote stays held, and the owner is asked again when they next write (record).
-   */
-  request?: { id: Id<"approvals">; title: string };
+  /** While they wait for the owner's answer (answerForDashboard): what they wrote. */
+  wrote?: string;
 };
 
-async function openRequest(ctx: QueryCtx, contact: Contact): Promise<PersonView["request"]> {
+/** What someone who waits wrote, as the open request says it; once that has expired, the first of what is still held. */
+async function wroteOf(ctx: QueryCtx, contact: Contact): Promise<string | undefined> {
   if (contact.status !== "pending") return undefined;
   for (const row of await ctx.db.query("approvals").withIndex("by_status", (q) => q.eq("status", "pending")).collect()) {
-    if (row.kind === "contact" && row.contactId === contact._id && await isPendingForOwner(ctx, row)) return { id: row._id, title: row.title };
+    if (row.kind === "contact" && row.contactId === contact._id && await isPendingForOwner(ctx, row)) return row.title;
   }
-  return undefined;
+  const held = contact.waiting?.[0];
+  return held && wroteIn(contact, held.from, held.text);
 }
 
 /**
@@ -659,13 +661,13 @@ export const personForDashboard = query({
       }
     }
     const pages = (await ctx.db.query("notes").withIndex("by_kind", (q) => q.eq("kind", "person")).collect()).filter((note) => note.contactId === contact._id);
-    const request = await openRequest(ctx, contact);
+    const wrote = await wroteOf(ctx, contact);
     // A contact who changed their name can have two pages, and one can mention a line of the other.
     for (const page of pages) for (const memory of await pageMemories(ctx, page)) if (!memories.some((item) => item.id === memory.id)) memories.push(memory);
     return {
       ...viewOf(contact), ...(chat ? { chatId: chat._id } : {}), updatedAt: contact.updatedAt, avatar: avatarView(contact),
       photo: Boolean(contact.avatar?.photo), ...(contact.avatar?.show ? { show: contact.avatar.show } : {}),
-      ...(pages[0] ? { pageId: pages[0]._id } : {}), memories, ...(request ? { request } : {}),
+      ...(pages[0] ? { pageId: pages[0]._id } : {}), memories, ...(wrote ? { wrote } : {}),
     };
   },
 });
@@ -682,6 +684,23 @@ export const othersForDashboard = query({
     const pages = (await ctx.db.query("notes").withIndex("by_kind", (q) => q.eq("kind", "person")).collect())
       .filter((page) => !page.contactId || !shown.has(page.contactId)).sort((a, b) => a.title.localeCompare(b.title));
     return await Promise.all(pages.map(async (page) => ({ name: page.title, pageId: page._id, remembered: (await pageMemories(ctx, page)).length })));
+  },
+});
+
+/**
+ * The owner's answer about someone who waits, on their page. The same answer as to the request about them, which may
+ * have expired since the page was drawn, or been asked anew (approvals.answerAboutContact). False when they were
+ * answered the other way first, on Telegram say: that answer stands.
+ */
+export const answerForDashboard = mutation({
+  args: { key: v.string(), id: v.id("contacts"), approved: v.boolean(), device: v.optional(v.id("petDevices")) },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const contact = await ctx.db.get(args.id);
+    if (contact?.status !== "pending") return contact?.status === (args.approved ? "allowed" : "blocked");
+    await answerAboutContact(ctx, { contactId: contact._id, title: await wroteOf(ctx, contact) ?? `Talk with ${describe(contact)}`, approved: args.approved, device: args.device });
+    return true;
   },
 });
 

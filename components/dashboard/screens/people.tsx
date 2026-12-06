@@ -130,10 +130,10 @@ export function PersonScreen() {
   const { id } = useParams<{ id: string }>()!;
   const person = useQuery(api.contacts.personForDashboard, { key: dashboardKey, id });
   const set = useMutation(api.contacts.setForDashboard);
-  const decide = useMutation(api.approvals.decide);
+  const answer = useMutation(api.contacts.answerForDashboard);
   const back = useBackToList();
-  const answer = (id: Id<"approvals">, approved: boolean) => async () => {
-    if (!await decide({ key: dashboardKey, id, approved })) throw new Error("That request was already answered, or it expired.");
+  const say = (id: Id<"contacts">, approved: boolean) => async () => {
+    if (!await answer({ key: dashboardKey, id, approved })) throw new Error("That was already answered.");
   };
 
   return (
@@ -170,11 +170,11 @@ export function PersonScreen() {
 
           <Section title="Permission">
             <SettingRow className="py-0" label={PEOPLE_STATUS[person.status].label}
-              description={person.request && <span className="[overflow-wrap:anywhere]">{person.request.title}</span>}
-              control={person.request ? (
+              description={person.wrote && <span className="[overflow-wrap:anywhere]">{person.wrote}</span>}
+              control={person.status === "pending" ? (
                 <>
-                  <ActionButton variant="outline" size="sm" action={answer(person.request.id, false)} success={`${person.name} is blocked.`}>Decline</ActionButton>
-                  <ActionButton size="sm" action={answer(person.request.id, true)} success={`Perry talks with ${person.name} now.`}>Allow</ActionButton>
+                  <ActionButton variant="outline" size="sm" action={say(person.id, false)} success={`${person.name} is blocked.`}>Decline</ActionButton>
+                  <ActionButton size="sm" action={say(person.id, true)} success={`Perry talks with ${person.name} now.`}>Allow</ActionButton>
                 </>
               ) : person.status === "blocked"
                 ? <ActionButton variant="outline" size="sm" action={() => set({ key: dashboardKey, id: person.id, status: "allowed" })} success={`Perry talks with ${person.name} again.`}>Allow</ActionButton>
