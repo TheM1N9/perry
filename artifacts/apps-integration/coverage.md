@@ -47,7 +47,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | P-files | done | `chats/pick.ts:58-62` ✓ MC photoAndFileAttachedFromStorage |
 | P-copy | done | `chats/rows.tsx:22-37,73` — (on iOS, check on a device that text selection does not take the long press) |
 | P-turn-error | done | `chats/rows.tsx:114-125`, `lib/turn-errors.ts` ✓ MC turnErrorShownWithCopy |
-| P-voice | done | `chats/voice.ts:35-163`, `chats/composer.tsx:109-114` ✓ MC voiceNoteShowsTranscribing, voiceNoteTranscribedThenTurn, slideLeftCancelsVoiceNote; AI voiceNoteTranscribed (web/webm only; recording m4a natively needs a real device) |
+| P-voice | set aside | A chat has no mic: recording (`chats/voice.ts`, `chats/voice-note.tsx`) is kept for Riff. A voice note attached as a file is still transcribed ✓ MC noMicInAChat, voiceNoteShowsTranscribing, voiceNoteTranscribedThenTurn; AI voiceNoteTranscribed |
 | P-approvals | done | `board/rows.tsx` (`ApprovalRow`: details, allow once, decline, always allow), `app/(paired)/ask/[id].tsx` (a change to Brain), `needs-you/decide.ts` ✓ AI approvalOnTheBoardAfterADroppedAnswer, approveFromTheNotification, oldNeedsYouLinkLandsOnTheBoard (Allow once on the Board) |
 | P-questions | done | `chats/dock.tsx` (a chat's question docked in its chat, a task's in the Board's sheet), `needs-you/questions.tsx` ✓ AI questionDockedInItsChat, boardAnswersATaskFromItsSheet |
 | P-todos | done | The To-dos tab: `app/(paired)/(tabs)/todos/index.tsx`, `todos/` (quick add, rows, swipe, Undo, the edit sheet `app/(paired)/todo/[id].tsx`) ✓ todosTabQuickAddReadsTheTime, todosTickThenUndo, todosSwipeToTomorrowThenUndo, todosEditSheetRenamesAndRepeats, todosDeleteConfirmedThenUndo, todoNotificationOpensTheTab |
@@ -172,7 +172,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | E35 | done | `chats/outbox.ts:166-217`, `chats/rows.tsx:100-108` — |
 | E36 | done | `server/devices.ts:159-163`, `chats/outbox.ts:172-184` ✓ MC photoAndFileAttachedFromStorage; AI attachAPhoto |
 | E37 | done | `chats/files.ts:13-21`, `chats/pick.ts:43` — |
-| E38 | done (a call interrupting: needs real device) | `chats/voice.ts:80-83`, `chats/composer.tsx:14,59,87,101-107,146-149` ✓ MC slideLeftCancelsVoiceNote |
+| E38 | set aside | With the mic (P-voice): `chats/voice.ts` |
 | E39 | done | `lib/voice-note.ts:14-17`, `convex/speech.ts:44-46`, `convex/brain.ts:665-673`, `chats/labels.ts:16,34` ✓ MC voiceNoteShowsTranscribing (the failure path is not checked) |
 
 ### Push

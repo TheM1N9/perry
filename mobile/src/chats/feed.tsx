@@ -25,7 +25,7 @@ import { MobileEnrichedMarkdownText } from "~/t3/native/EnrichedMarkdownText";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { FeedList, type FeedListRef } from "./feed-list";
 import { deliveryLabel, outgoingLabel, useThrottled, when } from "./labels";
-import type { Outgoing } from "./outbox";
+import { isWaiting, type Outgoing } from "./outbox";
 import { took, useSecondClock, useWorkRowSizing, WorkFold } from "./work";
 
 /** The server's live text stops growing here (convex/lib/turn-stream.ts, STREAM_LIMIT). */
@@ -269,20 +269,22 @@ const MessageRow = memo(function MessageRow({ message, terminal, server, markdow
 function OutgoingRow({ item, markdownStyles, userBubbleMaxWidth, onRetry, onDiscard }: {
   item: Outgoing; markdownStyles: MarkdownStyleSets; userBubbleMaxWidth: number; onRetry: (requestId: string) => void; onDiscard: (requestId: string) => void;
 }) {
-  const failed = item.stage === "failed";
+  // Waiting for a connection is not a failure: it goes by itself, and can be taken back meanwhile.
+  const waiting = isWaiting(item);
+  const failed = item.stage === "failed" && !waiting;
   const items: Shown[] = item.files.map((file) => ({ url: file.uri, fileName: file.name, contentType: file.mime, local: true, voice: file.voice }));
   const hasPhotos = items.some((file) => !file.voice && file.contentType.startsWith("image/"));
   const hasFiles = items.some((file) => file.voice || !file.contentType.startsWith("image/"));
   return (
     <UserMessageRow testID="message-outgoing" text={item.text} createdAt={item.at} dimmed={failed}
-      metaLabel={failed ? `Not sent${item.error ? `: ${item.error}` : ""}` : outgoingLabel(item)} metaTone={failed ? "danger" : "default"}
+      metaLabel={outgoingLabel(item)} metaTone={failed ? "danger" : "default"}
       markdownStyles={markdownStyles.user} maxWidth={userBubbleMaxWidth}
       media={hasPhotos ? <Photos items={items} server={{ url: "", key: "" }} mine /> : undefined}
       attachments={hasFiles ? <Files items={items} mine /> : undefined}
-      footer={failed ? (
+      footer={failed || waiting ? (
         <View className="mt-1 flex-row gap-2">
           <Pill label="Remove" onPress={() => onDiscard(item.requestId)} />
-          <Pill label="Retry" primary onPress={() => onRetry(item.requestId)} />
+          {failed ? <Pill label="Retry" primary onPress={() => onRetry(item.requestId)} /> : null}
         </View>
       ) : undefined} />
   );

@@ -4,28 +4,39 @@
  * above the keyboard. Scrolled up, a button over the composer brings the newest back, beside "Working for…" while
  * a reply runs. The screen opens over the tabs, so no tab bar is under the composer. What the reply waits on docks above
  * the composer as in T3 (~/chats/dock.tsx): an approval over it, a question in its place.
+ *
+ * As /chat/new it is New chat, which the app opens on: the question (~/chats/new-chat.tsx) in place of the messages.
+ * Without a connection a message can still be written and sent; a line over the composer says it waits.
  */
 import * as Haptics from "expo-haptics";
 import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Platform, useColorScheme, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
-import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { FadeInDown, FadeOut, useAnimatedReaction, useDerivedValue, useReducedMotion, useSharedValue } from "react-native-reanimated";
 import { useConvex, useMutation, useOptionalQuery, usePaginatedQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { Work } from "@/convex/dashboard";
-import { Composer } from "~/chats/composer";
+import { cachedChat } from "~/chats/cache";
+import { Composer, type ComposerModel } from "~/chats/composer";
 import { ApprovalDock, QuestionDock, useChatRequests, useUserInputMotion } from "~/chats/dock";
 import { ChatFeed, type Entry, type Server } from "~/chats/feed";
 import { COMPOSER_OVERLAYS, ComposerDock, useScrollToEnd, type FeedListRef } from "~/chats/feed-list";
+import { keepDraft } from "~/chats/drafts";
+import { ComposerLine, NewChatHeader, Question, QUESTION_GAP, WhereItRuns } from "~/chats/new-chat";
+import { NoEngineNotice } from "~/chats/no-engine";
 import { outboxFor, useOutbox } from "~/chats/outbox";
+import { levelName, modelName, sentNewChat, useChatPicks } from "~/chats/picks";
 import { SettleControl, SettledLine } from "~/chats/settle";
 import { holdChat, knownTitle, releaseChat } from "~/chats/warm";
 import { hasFold, took, useSecondClock } from "~/chats/work";
 import type { Outcome } from "~/needs-you/decide";
+import type { Connection } from "~/perry/connection";
 import { usePerry } from "~/perry/provider";
 import { useComposerBottomInset } from "~/t3/components/ComposerSurface";
+import { ComposerInlineControl } from "~/t3/components/ComposerToolbar";
+import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText } from "~/t3/components/ui/AppText";
 import { ComposerErrorNotice } from "~/t3/features/threads/ComposerErrorNotice";
 import { FLOATING_WORKING_CONTROL_COVERAGE, FloatingWorkingControl } from "~/t3/features/threads/floating-working-control";
@@ -42,16 +53,26 @@ type ChatId = Id<"conversations">;
 const PAGE = 50;
 /** The feed's last row keeps this gap above the composer (T3's FEED_END_GAP). */
 const FEED_END_GAP = 12;
+/** Without a connection, over the composer: what is wrong, and that a message sent now still goes. */
+function waitingLine(connection: Connection): string | null {
+  switch (connection.status) {
+    case "offline": return connection.cause === "phone" ? "Offline. Sends when you're back." : "Can't reach Perry. Sends when it's back.";
+    case "restarting": return "Perry is restarting. Sends when it's back.";
+    default: return null;
+  }
+}
+
 /** The docked cards' widest, as the composer's (composer.tsx). */
 const CONTENT_MAX_WIDTH = 720;
 
 export default function Thread() {
   // `approval`, `question`: what a notification opened the chat for (src/push/payload.ts).
-  const { id: param, approval: focusApproval, question: focusQuestion, from } = useLocalSearchParams<{ id: string; approval?: string; question?: string; from?: string }>();
+  const { id: param, approval: focusApproval, question: focusQuestion, from, opening } = useLocalSearchParams<{ id: string; approval?: string; question?: string; from?: string; opening?: string }>();
   const fresh = param === "new";
   const { session, connection } = usePerry();
   const server: Server = useMemo(() => ({ url: session!.server.url, key: session!.server.key }), [session]);
   const { key } = server;
+  const { serverId } = session!.server;
   const client = useConvex();
   const router = useRouter();
   const theme = useUniwindTheme();
@@ -71,6 +92,9 @@ export default function Thread() {
   useEffect(() => { if (id) holdChat(client, key, id); }, [client, key, id]);
   const args = id ? { key, id } : "skip" as const;
   const chat = useQuery(api.dashboard.getChat, args);
+  // Before Perry has answered, or without a connection: its title, and whether it is the owner's own to write in.
+  const kept = useMemo(() => param === "new" ? undefined : cachedChat(serverId, param), [serverId, param]);
+  const writable = fresh ? !made : Boolean(chat) || (chat === undefined && Boolean(kept && !kept.label?.endsWith("read only")));
   // A deleted chat is let go of, not kept asking.
   useEffect(() => { if (id && chat === null) releaseChat(client, id); }, [client, id, chat]);
   const { results, status, loadMore } = usePaginatedQuery(api.dashboard.getChatMessages, id ? { key, id } : "skip", { initialNumItems: PAGE });
@@ -243,21 +267,68 @@ export default function Thread() {
   const busy = sending.some((item) => item.stage === "creating" || item.stage === "uploading" || item.stage === "sending");
   const offline = connection.status !== "online";
 
+  // --- The model, thinking, access and computer, and what New chat shows --------------------------------------------
+  const settings = useChatPicks(session!.server, id, chat);
+  const openSettings = useCallback(() => router.push({ pathname: "/chat-settings", params: { chat: id ?? "new" } }), [router, id]);
+  const { engine, model, level, access, picks } = settings;
+  const shownModel = model ? modelName(model) : undefined;
+  const shownLevel = level ? levelName(level) : undefined;
+  const offersModels = settings.models.length > 0 && (fresh || Boolean(chat));
+  const composerModel = useMemo((): ComposerModel | null => offersModels ? { ...(engine ? { engine } : {}), name: shownModel ?? "Choose a model", ...(shownLevel ? { level: shownLevel } : {}) } : null, [offersModels, engine, shownModel, shownLevel]);
+  // Perry never picks an engine for the owner: without one, sending asks for a model first.
+  const needsModel = fresh && offersModels && !engine;
+  const latestPicks = useRef(picks);
+  useEffect(() => { latestPicks.current = picks; });
+
   const send = useCallback((text: string, files: Parameters<typeof outbox.send>[0]["files"]) => {
-    if (!fresh && !id) return;
-    const requestId = outbox.send({ chatId: id ?? null, text, files, duringReply: replying });
-    if (fresh) setMade({ requestId });
+    if (!fresh && !id) return false;
+    if (needsModel) { openSettings(); return false; }
+    const requestId = outbox.send({ chatId: id ?? null, text, files, duringReply: replying, ...(fresh ? { picks: latestPicks.current } : {}) });
+    if (fresh) { setMade({ requestId }); sentNewChat(serverId); }
     void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => { freeze.set(false); });
-  }, [fresh, id, outbox, replying, scrollMessageToEnd, freeze, reduceMotion]);
+    return true;
+  }, [fresh, id, needsModel, openSettings, outbox, replying, serverId, scrollMessageToEnd, freeze, reduceMotion]);
   // Removing a new chat's failed first message (it never became a chat) frees the composer to try again.
   const discard = useCallback((requestId: string) => {
     outbox.discard(requestId);
     setMade((current) => current?.requestId === requestId ? null : current);
   }, [outbox]);
+  // A starter goes in the box to be finished, with the keyboard up: the composer opens again on it.
+  const [started, setStarted] = useState(0);
+  const start = useCallback((text: string) => { keepDraft(serverId, "new", { text, files: [] }); setStarted((count) => count + 1); }, [serverId]);
   const stop = useCallback(() => { if (id) void stopChat({ key, id }).catch(() => {}); }, [id, key, stopChat]);
 
+  // Out of reach stays said while the next look connects, so the composer doesn't move twice.
+  const [down, setDown] = useState<string | null>(null);
+  const downNow = waitingLine(connection);
+  if (downNow !== null && downNow !== down) setDown(downNow);
+  if (downNow === null && connection.status !== "connecting" && down !== null) setDown(null);
+
+  // The composer keeps its row of controls above the keyboard however little room there is; the question goes first.
+  const keyboardHeight = useKeyboardState((state) => state.height);
+  const composerRoom = screenAreaHeight - Math.max(keyboardHeight, composerBottomInset);
+  const [composerPx, setComposerPx] = useState(0);
+  const [questionPx, setQuestionPx] = useState(0);
+  const asking = fresh && !made;
+  const tight = asking && questionPx > 0 && screenAreaHeight - composerPx - Math.max(0, keyboardHeight - composerBottomInset) - questionPx < 2 * QUESTION_GAP;
+  const full = access === "full" && (fresh || Boolean(chat));
+  const above = (
+    <>
+      {tight && settings.computers.length ? <ComposerLine><WhereItRuns chat={settings} onOpen={openSettings} /></ComposerLine> : null}
+      {down ? (
+        <ComposerLine>
+          <View accessibilityRole="alert" testID="waiting-line" className="flex-row items-center gap-2 px-2">
+            <SymbolView name="wifi.slash" size={15} tintColorClassName="accent-icon-muted" type="monochrome" />
+            <AppText className="font-t3-medium text-sm text-foreground-muted">{down}</AppText>
+          </View>
+        </ComposerLine>
+      ) : null}
+      {full ? <ComposerLine><ComposerInlineControl icon="exclamationmark.triangle" tone="warning" label="Full access" accessibilityHint="Opens Chat settings." chevronDirection="right" onPress={openSettings} /></ComposerLine> : null}
+    </>
+  );
+
   const now = useSecondClock(showWorking);
-  const title = fresh ? "New chat" : chat?.title ?? (id ? knownTitle(client, id) : undefined) ?? "";
+  const title = fresh ? "New chat" : chat?.title ?? (id ? knownTitle(client, id) : undefined) ?? kept?.title ?? "";
   if (!fresh && chat === null) {
     return <View style={{ flex: 1, backgroundColor: theme["--color-screen"] }}>
       <Stack.Screen options={{ title: "Chat" }} />
@@ -317,34 +388,41 @@ export default function Thread() {
         </View>
       ) : (
         // A question takes the composer's place; kept mounted, so what was typed stays (T3).
-        <View style={asked ? { display: "none" } : undefined} onLayout={(event) => composerHeight.set(event.nativeEvent.layout.height)}>
-          <Composer key={id ?? param} draftKey={id ?? "new"} busy={busy} replying={replying} bottomInset={composerBottomInset}
-            disabled={offline || (!fresh && !chat) || Boolean(fresh && made)} onSend={send} onStop={stop} />
+        <View style={asked ? { display: "none" } : undefined} onLayout={(event) => { composerHeight.set(event.nativeEvent.layout.height); if (fresh) setComposerPx(Math.round(event.nativeEvent.layout.height)); }}>
+          {/* Its lines go over it here, not in it: it isn't drawn again for each word of a reply. */}
+          <View className="w-full bg-screen"><View className="w-full self-center px-[12px]" style={{ maxWidth: CONTENT_MAX_WIDTH + 24 }}>{above}</View></View>
+          <Composer key={`${id ?? param}:${started}`} serverId={serverId} draftKey={id ?? "new"} busy={busy} replying={replying} bottomInset={composerBottomInset} room={composerRoom}
+            focusFirst={fresh && (!opening || started > 0)} model={composerModel} onModel={openSettings}
+            disabled={!writable} onSend={send} onStop={stop} />
         </View>
       )}
     </View>
   );
 
-  const empty = entries.length === 0;
   return (
     <View style={{ flex: 1, backgroundColor: theme["--color-screen"] }} onLayout={onScreenLayout}>
-      <Stack.Screen options={{
+      {fresh ? <NewChatHeader chatKey={key} serverId={serverId} background={theme["--color-screen"]} /> : <Stack.Screen options={{
         title,
-        ...(fresh ? { headerBackButtonDisplayMode: "minimal" } : { headerBackTitle: from === "board" ? "Board" : from === "work" ? "Back" : "Chats" }),
+        headerBackTitle: from === "board" ? "Board" : from === "work" ? "Back" : "Chats",
         headerStyle: { backgroundColor: theme["--color-screen"] },
         ...(id && chat ? { headerRight: () => <SettleControl id={id} title={title} settled={chat.settledAt !== undefined} running={chat.isRunning} offline={offline} /> } : {}),
-      }} />
-      <View className="px-4"><ConnectionBanner />{id && chat?.settledAt !== undefined ? <SettledLine id={id} title={title} settledAt={chat.settledAt} deletesAt={chat.deletesAt} offline={offline} /> : null}</View>
+      }} />}
+      <View className="px-4">
+        {/* What the line over the composer says is enough, unless there is something to do about it. */}
+        {connection.status === "outdated" || connection.status === "unauthorized" || (connection.status === "offline" && connection.cause !== "phone") ? <ConnectionBanner /> : null}
+        {asking && connection.status === "online" ? <NoEngineNotice serverKey={key} /> : null}
+        {id && chat?.settledAt !== undefined ? <SettledLine id={id} title={title} settledAt={chat.settledAt} deletesAt={chat.deletesAt} offline={offline} /> : null}
+      </View>
       <View style={{ flex: 1 }}>
         <ChatFeed listRef={listRef} chatKey={id ?? param} entries={entries} server={server} header={header}
           onRetry={(requestId) => outbox.retry(requestId)} onDiscard={discard}
           onAtEndChange={setAtEnd} onStartReached={older} freeze={freeze}
           {...(COMPOSER_OVERLAYS ? { contentInsetEndAdjustment, keyboardOffset: composerBottomInset } : {})} />
-        {empty ? (
-          <View pointerEvents="none" style={{ position: "absolute", inset: 0, paddingBottom: COMPOSER_OVERLAYS ? 160 : 0 }}>
-            {/* Until the first page comes (one held in memory comes at once), the chat's layout shows with nothing in it. */}
-            {fresh && !made ? <Empty title="New chat" message="What would you like to get done?" /> : null}
-          </View>
+        {/* Until a chat's first page comes (one held in memory comes at once), its layout shows with nothing in it. */}
+        {asking ? (
+          <Question chatKey={key} serverId={serverId} areaHeight={screenAreaHeight} composerHeight={composerHeight} keyboardOffset={composerBottomInset} hidden={tight} onStart={start} onHeight={setQuestionPx}>
+            {settings.computers.length ? <WhereItRuns chat={settings} onOpen={openSettings} /> : null}
+          </Question>
         ) : null}
       </View>
       {COMPOSER_OVERLAYS ? (

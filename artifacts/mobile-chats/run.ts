@@ -1,5 +1,4 @@
-// The phone app's Chats tab end to end: its Expo web export in headless Chrome (with a fake microphone),
-// against a throwaway production Perry (its own PERRY_HOME, a free port), the real runner driving the
+// The phone app's New chat and Chats end to end: its Expo web export in headless Chrome, against a throwaway production Perry (its own PERRY_HOME, a free port), the real runner driving the
 // fake Grok agent, and a stand-in voice worker. See README.md.
 import type { ChildProcess } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -21,6 +20,8 @@ const WEB = resolve(webExport(REPO, join(OUT, "web")));
 const fixtures = mkdtempSync(join(tmpdir(), "m2-files-"));
 writeFileSync(join(fixtures, "photo.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAZElEQVR4nO3PUQkAIBTAwBfFqEYzmiH8OITBAtxm7fN1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY8dgEi+oDxY5fNlAAAAABJRU5ErkJggg==", "base64"));
 writeFileSync(join(fixtures, "notes.txt"), "Shopping list: milk, eggs.\n");
+// A voice note recorded elsewhere: the voice worker is a stand-in, so any bytes do.
+writeFileSync(join(fixtures, "voice-note.webm"), Buffer.alloc(2048, 1));
 const { perry, FAKE_AGENT, sleep } = await import(join(SERVER, "artifacts", "engine-acp", "harness.ts"));
 
 // --- The runner's world: only the fake Grok, no real Codex or Claude, a home of its own ---------------
@@ -93,6 +94,9 @@ try {
   let holdChatMs = 0;
   /** While set, the change stream is refused and those open are cut: changes go by unheard. */
   let streamCut = false;
+  /** While set, Perry is one from before the phone could choose a model, access or a computer: it has no such calls. */
+  let older = false;
+  const NEWER = new Set(["models:options", "computers:options", "dashboard:getLastPicks", "dashboard:getDefaultAccess"]);
   const streams = new Set<ServerResponse>();
   const cutStream = (cut: boolean) => { streamCut = cut; if (cut) for (const each of streams) each.destroy(); };
   /** Chat list pages answered for requests made since listCountFrom (a page that unloads takes its held ones along). */
@@ -128,6 +132,7 @@ try {
         const startedAt = Date.now();
         if (url.pathname === "/api/backend/call") {
           try { const parsed = JSON.parse(body.toString()); if (parsed.path === "dashboard:listChatsPage") { listCalls.push(parsed.args); listPage = true; }
+          if (older && NEWER.has(parsed.path)) { res.writeHead(404, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: `No such function: ${parsed.path}` })); }
           if (parsed.path === "dashboard:getChatMessages") messageCalls.push(parsed.args);
           if (["dashboard:getChatMessages", "dashboard:getChat", "dashboard:getChatRuns"].includes(parsed.path)) chatRead = true;
           if (parsed.path === "dashboard:sendChat") { sends.push(parsed.args.requestId); if (dropNextSend > 0) { dropNextSend--; drop = true; } } } catch {}
@@ -161,9 +166,9 @@ try {
   await new Promise<void>((resolve) => proxy!.listen(0, "127.0.0.1", resolve));
   const ORIGIN = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
 
-  // --- Chrome, with a fake microphone ----------------------------------------------------------------
+  // --- Chrome ----------------------------------------------------------------------------------------
   phone = await openPhone({ origin: ORIGIN, outDir: OUT, until });
-  const { send, js, shot, visible, center, mouse, tap, type, tapText, text, count, go, pickFile, pageErrors, sel } = phone;
+  const { send, js, shot, visible, tap, type, tapText, text, count, go, pickFile, pageErrors, sel } = phone;
   diagnose = async () => {
     notes.failedAt = await phone!.diagnose();
     await shot("failure").catch(() => {});
@@ -380,7 +385,7 @@ try {
   let chosen = pickFile(join(fixtures, "photo.png"));
   await tapText("Photos");
   await chosen;
-  await until(async () => (await visible('[aria-label="Remove photo.png"]')) || (await count('img')) > 0, "the photo in the composer", 20);
+  await until(() => visible('[aria-label="Remove photo.png"]'), "the photo in the composer", 20);
   await tap('[aria-label="Add photos or files"]');
   chosen = pickFile(join(fixtures, "notes.txt"));
   await tapText("File");
@@ -396,31 +401,22 @@ try {
   await until(async () => !(await app.getChat(chatId)).isRunning, "its reply", 60);
   await shot("5-attachments");
 
-  // --- A voice note: hold, release, "Transcribing…", then the transcript turn (C9) --------------------
-  const mic = await center('[aria-label="Voice note"]');
-  await mouse("mouseMoved", mic.x, mic.y);
-  await mouse("mousePressed", mic.x, mic.y);
-  await until(async () => (await text()).includes("Slide left to cancel"), "recording to start", 15);
-  await sleep(2500);
-  await mouse("mouseReleased", mic.x, mic.y);
+  // --- A voice note recorded elsewhere, attached: "Transcribing…", then the transcript turn (C9). No mic in a chat ----
+  check("noMicInAChat", (await count('[aria-label="Voice note"]')) === 0);
+  await tap('[aria-label="Add photos or files"]');
+  chosen = pickFile(join(fixtures, "voice-note.webm"));
+  await tapText("File");
+  await chosen;
+  await until(async () => (await text()).includes("voice-note.webm"), "the voice note in the composer", 20);
+  await tap('[aria-label="Send"]');
   await until(async () => (await text()).includes("Transcribing…"), "Transcribing… shown", 30);
   await shot("6-transcribing");
   check("voiceNoteShowsTranscribing", true);
   await until(async () => (await userMessages(chatId)).some((m: any) => m.text.includes("please water the plants")), "the transcript in the message", 60);
   const voice = rows("chatAttachments").filter((a: any) => a.conversationId === chatId && /^voice-note\./.test(a.fileName));
   await until(async () => (await text()).includes("please water the plants"), "the transcript on screen", 30);
-  check("voiceNoteTranscribedThenTurn", voice.length === 1 && voice[0].fileName === "voice-note.webm" && voice[0].contentType.startsWith("audio/"), voice.map((a: any) => [a.fileName, a.contentType, a.size]));
+  check("voiceNoteTranscribedThenTurn", voice.length === 1 && voice[0].fileName === "voice-note.webm", voice.map((a: any) => [a.fileName, a.contentType, a.size]));
   await until(async () => !(await app.getChat(chatId)).isRunning, "the voice note's reply", 90);
-  // Sliding left cancels: nothing is sent.
-  const beforeCancel = rows("chatAttachments").length;
-  await mouse("mousePressed", mic.x, mic.y);
-  await until(async () => (await text()).includes("Slide left to cancel"), "recording again", 15);
-  await sleep(1200);
-  await mouse("mouseMoved", mic.x - 150, mic.y);
-  await until(async () => (await text()).includes("Release to cancel"), "cancel armed", 5);
-  await mouse("mouseReleased", mic.x - 150, mic.y);
-  await sleep(3000);
-  check("slideLeftCancelsVoiceNote", rows("chatAttachments").length === beforeCancel);
   await shot("7-voice-done");
 
   // --- A send whose answer is lost: "Checking…", then sent once (E29, E30) ----------------------------
@@ -520,6 +516,149 @@ try {
   check("needsYouBannerHiddenWhenNothingWaits", bannerBack && bannerGone, { bannerBack, bannerGone });
   await until(async () => !(await app.getChat(approvalChat)).isRunning, "the declined reply to end", 60);
   await call("installation:setDefaultAccess", { access: accessBefore });
+
+  // --- Where the app opens, as on a phone: where it was for a quarter of an hour, then New chat ----------------------
+  const box = 'textarea[aria-label="Message"]';
+  const path = () => js(`location.pathname`) as Promise<string>;
+  const boxText = () => js(`document.querySelector('textarea[aria-label="Message"]')?.value ?? null`) as Promise<string | null>;
+  /** The app closed and opened again from its icon, last used `minutes` ago, by a notification when `tapped`. */
+  const launch = async (minutes: number, tapped?: object) => {
+    await js(`(() => { window.beforeLaunch = true; return true; })()`);
+    // Before the app's own code, after the old page has written where it was.
+    const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+      window.__perryPhone = ${JSON.stringify({ opens: true, ...(tapped ? { launched: { id: "e2e", action: "open", data: tapped } } : {}) })};
+      const place = JSON.parse(localStorage.getItem("perry.place") ?? "null");
+      if (place) localStorage.setItem("perry.place", JSON.stringify({ ...place, at: Date.now() - ${minutes} * 60000 }));
+    })()` });
+    await go("/");
+    await until(async () => !(await js(`Boolean(window.beforeLaunch)`)) && (await js(`document.readyState`)) === "complete", "the app opened again", 20);
+    await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    await sleep(2500);
+  };
+  await go(`/chat/${chatId}`);
+  await until(() => visible(box), "the chat", 30);
+  await launch(5);
+  const within = await path();
+  await launch(16);
+  const after = await path();
+  const tabsShown = await js(`[...document.querySelectorAll('[role="tab"]')].filter((e) => { const r = e.getBoundingClientRect(); const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return r.height > 0 && top && (e === top || e.contains(top)); }).length`) as number;
+  check("opensWhereItWasThenOnNewChat", within === `/chat/${chatId}` && after === "/chat/new" && await visible('[data-testid="new-chat-question"]') && tabsShown === 0, { within, after, tabsShown });
+  await shot("20-opens-on-new-chat");
+  await js(`history.back(), true`);
+  const backAtChats = await until(async () => (await path()) === "/" && (await count('[data-testid="chat-row"]')) > 0, "Chats from New chat", 20).then(() => true, () => false);
+  check("backFromNewChatIsChats", backAtChats);
+  await launch(16, { kind: "reply", chatId });
+  const fromNotification = await path();
+  check("notificationOpensWhatItIsAbout", fromNotification === `/chat/${chatId}`, { fromNotification });
+  // Left open in the background for longer than that: New chat when it is back, and once only.
+  await hide("hidden");
+  await js(`(() => { const real = Date.now; window.__realNow = real; Date.now = () => real() + 16 * 60000; return true; })()`);
+  await hide("visible");
+  const backAfterLong = await until(async () => (await path()) === "/chat/new", "New chat after a long time away", 10).then(() => true, () => false);
+  check("backAfterAQuarterHourIsNewChat", backAfterLong && await visible('[data-testid="new-chat-question"]'), { path: await path() });
+
+  // --- New chat: what is typed survives a restart; a long message has the whole width, over the row of controls ----
+  await launch(16);
+  await type(box, "a draft from before");
+  await sleep(700);
+  await launch(1);
+  const draftAfterRestart = await boxText();
+  await launch(16);
+  check("draftSurvivesARestart", draftAfterRestart === "a draft from before" && (await boxText()) === "a draft from before", { draftAfterRestart });
+  await clearComposer();
+  const composerBoxes = () => js(`(() => { const of = (s) => { const r = [...document.querySelectorAll(s)].filter((e) => e.getBoundingClientRect().height > 0).pop().getBoundingClientRect(); return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) }; }; return { box: of('textarea[aria-label="Message"]'), add: of('[aria-label="Add photos or files"]'), send: of('[aria-label="Send"]') }; })()`) as Promise<Record<"box" | "add" | "send", { left: number; right: number; top: number; bottom: number }>>;
+  await type(box, "short");
+  await sleep(500);
+  const short = await composerBoxes();
+  await shot("21-one-line");
+  await send("Input.insertText", { text: " and then a message that goes on for long enough to need a second line, and after it a third one too" });
+  await sleep(600);
+  const long = await composerBoxes();
+  await shot("22-long-message");
+  const boxFits = await js(`(() => { const e = document.querySelector('textarea[aria-label="Message"]'); return e.scrollHeight <= e.clientHeight + 1; })()`) as boolean;
+  await clearComposer();
+  await sleep(500);
+  const emptied = await composerBoxes();
+  check("longMessageGoesOverTheRowOfControls",
+    short.box.left >= short.add.right && short.box.right <= short.send.left && long.box.bottom <= long.add.top + 2 && long.box.left < short.box.left && long.box.right > short.box.right && boxFits
+      && long.add.left === short.add.left && long.send.bottom === short.send.bottom && emptied.box.top === short.box.top, { short, long, emptied, boxFits });
+
+  // --- The logo opens one sheet: the model, thinking and access go with the first message ----------------------------
+  const settingsButton = '[aria-label^="Chat settings:"]';
+  const settingsLabel = () => js(`[...document.querySelectorAll('[aria-label^="Chat settings:"]')].filter((e) => e.getBoundingClientRect().height > 0).pop()?.getAttribute("aria-label") ?? null`) as Promise<string | null>;
+  const openSettings = async () => { await tap(settingsButton); await until(() => visible('[data-testid="chat-settings"]'), "Chat settings", 10); await sleep(400); };
+  const closeSettings = async () => { await tap('[data-testid="chat-settings"] [aria-label="Close"]'); await until(async () => !(await visible('[data-testid="chat-settings"]')), "Chat settings closed", 10); };
+  await openSettings();
+  const offeredModels = await js(`[...document.querySelectorAll('[data-testid="chat-settings"] [role="radio"]')].map((e) => [e.getAttribute("aria-label"), e.getAttribute("aria-checked")])`) as Array<[string, string]>;
+  const realModels = (await call<{ models: Array<{ name: string; engine: string }> }>("models:options", { key: KEY })).models;
+  await shot("23-chat-settings");
+  const heavy = offeredModels.find(([name]) => /heavy/i.test(name))?.[0] ?? "";
+  await tap(`[data-testid="chat-settings"] [role="radio"][aria-label=${sel(heavy)}]`);
+  await tap('[data-testid="chat-settings"] [aria-label="Thinking: High"]');
+  await tap('[data-testid="chat-settings"] [aria-label="Access: Full access"]');
+  await sleep(300);
+  await shot("24-chat-settings-chosen");
+  await closeSettings();
+  check("settingsOfferOnlyWhatPerryReports", offeredModels.length === realModels.length && realModels.every((model) => model.engine === "grok"), { offeredModels, realModels });
+  const labelChosen = await settingsLabel();
+  const warned = (await text()).includes("Full access");
+  await shot("25-full-access");
+  await type(box, "which settings is this with");
+  await tap('[aria-label="Send"]');
+  await until(async () => /^\/chat\/(?!new)/.test(await path()), "the new chat to open", 30);
+  const settingsChat = (await path()).split("/").pop()!;
+  const made = rows("conversations").find((c: any) => c._id === settingsChat);
+  check("firstMessageTakesTheSettingsAlong", /heavy/i.test(made?.model ?? "") && made?.engine === "grok" && made?.effort === "high" && made?.access === "full" && warned, { made: made && { model: made.model, engine: made.engine, effort: made.effort, access: made.access }, labelChosen });
+  await until(async () => !(await app.getChat(settingsChat)).isRunning, "its reply", 60);
+  await until(() => visible(box), "the composer after its reply", 20);
+  // The same control in the chat changes that chat.
+  await openSettings();
+  await tap('[data-testid="chat-settings"] [aria-label="Thinking: Low"]');
+  const changed = await until(() => rows("conversations").find((c: any) => c._id === settingsChat)?.effort === "low", "the chat's new setting", 10).then(() => true, () => false);
+  await closeSettings();
+  check("openChatsSettingsChangeThatChat", changed, { label: await settingsLabel() });
+  // Full access was for that chat alone.
+  await launch(16);
+  await openSettings();
+  // The sheet says what the chosen access means.
+  const accessNext = await js(`document.querySelector('[data-testid="chat-settings"]').innerText`) as string;
+  await closeSettings();
+  check("fullAccessIsNotCarriedOver", /asks you before anything beyond it/.test(accessNext) && !/never asks/.test(accessNext) && !(await text()).includes("Full access"), { accessNext });
+
+  // --- An older Perry: the control it can't serve is left out, and messages still go ----------------------------
+  older = true;
+  await js(`(() => { localStorage.removeItem("perry.chat-options"); return true; })()`);
+  await launch(16);
+  const withoutControl = !(await visible(settingsButton));
+  await type(box, "hello from an older Perry");
+  await shot("26-older-perry");
+  await tap('[aria-label="Send"]');
+  await until(async () => /^\/chat\/(?!new)/.test(await path()), "the new chat on an older Perry", 30);
+  const olderChat = (await path()).split("/").pop()!;
+  check("olderPerryHidesWhatItCantServe", withoutControl && !(await visible(settingsButton)) && (await userMessages(olderChat)).length === 1, { withoutControl });
+  await until(async () => !(await app.getChat(olderChat)).isRunning, "its reply", 60);
+  older = false;
+
+  // --- Without a connection messages are written, wait through a restart, and go in order when it is back -------
+  await go(`/chat/${olderChat}`);
+  await until(() => visible(box), "the chat", 30);
+  await until(async () => (await text()).includes("Fake grok reply to: hello from an older Perry"), "its messages", 30);
+  offline = true;
+  cutStream(true);
+  const waitingLine = await until(() => visible('[data-testid="waiting-line"]'), "the line that says it waits", 60).then(() => true, () => false);
+  for (const words of ["written offline one", "written offline two"]) { await type(box, words); await tap('[aria-label="Send"]'); await sleep(400); }
+  const marked = (await text()).split("Waiting for a connection").length - 1;
+  await shot("27-offline-waiting");
+  await launch(1);
+  const keptWaiting = await until(async () => (await text()).includes("written offline two"), "the waiting messages after a restart", 20).then(() => true, () => false);
+  const landedWhileAway = (await userMessages(olderChat)).length;
+  offline = false;
+  cutStream(false);
+  await until(async () => (await userMessages(olderChat)).length === 3, "both messages at Perry", 90).catch(() => undefined);
+  const order = (await userMessages(olderChat)).map((m: any) => m.text);
+  check("offlineMessagesWaitAndGoInOrder", waitingLine && marked >= 2 && keptWaiting && landedWhileAway === 1 && order.join("|") === "hello from an older Perry|written offline one|written offline two", { waitingLine, marked, keptWaiting, landedWhileAway, order });
+  await until(async () => !(await app.getChat(olderChat)).isRunning, "their replies", 90);
+  await shot("28-back-online");
 
   // --- Cold start with Perry: the kept list at once, a thin line while Perry's list comes ---------------------
   holdListMs = 4000;

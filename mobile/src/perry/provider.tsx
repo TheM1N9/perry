@@ -118,7 +118,7 @@ export function PerryProvider({ children }: { children: ReactNode }) {
   const open = useCallback((server: Server) => {
     const gate: Gate = { calls: false, stream: false };
     const refused = () => { void forget({ message: REMOVED, url: server.url }); };
-    const client = new BackendClient(server.url, { fetch: perryFetch(server.key, gate, refused), idle: IDLE });
+    const client = new BackendClient(server.url, { fetch: perryFetch(server.key, gate, refused), idle: IDLE, keepShown: true });
     setNotice(null);
     setSession({ server, gate, client });
   }, [forget]);

@@ -1,43 +1,35 @@
 /**
  * Writing to Perry, in T3 Code's composer (src/t3/components: ComposerSurface, ComposerToolbar,
- * ComposerAttachmentStrip; its ThreadComposer's layout): words, photos, the camera, files, and voice notes held on
- * the mic. Sent while a reply runs, a message steers it, as on the dashboard.
+ * ComposerAttachmentStrip; its ThreadComposer's layout): words, photos, the camera and files. Sent while a reply runs,
+ * a message steers it, as on the dashboard. Without a connection it can still be written and sent: it waits (outbox.ts).
+ *
+ * One layout, whether the keyboard is up or not: a row of attach, the words, the chat's model and Send. Words that
+ * wrap go above that row, at the full width, and the box grows to six lines, or to the room there is. The text box is
+ * the same one in both, only with other margins, so it keeps its cursor and keyboard.
  *
  * The text box keeps its own text (it is not handed a `value`): a chat redraws many times a second while a reply
  * streams, and a box whose every key goes through React state can drop one when a redraw lands between two keys.
- * Only "is there something to send" is state here. What was typed and not sent stays with its chat while the app
- * runs.
+ * Only "is there something to send" and "does it wrap" are state here. What was typed and not sent stays with its
+ * chat (drafts.ts).
  */
 import * as Haptics from "expo-haptics";
 import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
-import { Linking, Platform, Pressable, TextInput, View, type TextInputInstance } from "react-native";
+import { Linking, Platform, Pressable, TextInput, useWindowDimensions, View, type TextInputInstance } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import type { EngineKind } from "@/convex/lib/engines";
 import { ComposerAttachmentStrip } from "~/t3/components/ComposerAttachmentStrip";
 import { COMPOSER_BOTTOM_GUTTER, ComposerSurface } from "~/t3/components/ComposerSurface";
-import { ComposerActionButton, ComposerToolbarButton } from "~/t3/components/ComposerToolbar";
+import { ComposerActionButton, ComposerInlineControl, ComposerToolbarButton } from "~/t3/components/ComposerToolbar";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { Menu } from "~/t3/components/ui/Menu";
 import { useAppearancePreferences } from "~/t3/features/settings/appearance/AppearancePreferencesProvider";
 import { useComposerTextRole } from "~/t3/features/settings/appearance/useScaledTextRole";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
+import { keepDraft, readDraft } from "./drafts";
+import { EngineIcon } from "./engine-icon";
 import type { LocalFile } from "./files";
 import { MAX_FILES, pickFiles, pickPhotos, takePhoto, type Picked } from "./pick";
-import { useVoiceNote } from "./voice";
-
-/** What was typed and not sent, per chat, while the app runs. Bounded: the oldest goes first. */
-const drafts = new Map<string, string>();
-const MAX_DRAFTS = 50;
-function keepDraft(key: string, text: string) {
-  drafts.delete(key);
-  if (!text) return;
-  drafts.set(key, text);
-  if (drafts.size > MAX_DRAFTS) drafts.delete(drafts.keys().next().value!);
-}
-/** Unpairing forgets them, with the rest of the session ((paired)/_layout.tsx). */
-export function clearDrafts() {
-  drafts.clear();
-}
 
 /**
  * The messages fade into the screen behind the composer and under it, to the bottom edge, as T3's composer has them.
@@ -65,8 +57,17 @@ const FADE_ABOVE = 24;
 /** The composer's widest, as the messages above it (feed.tsx). */
 const CONTENT_MAX_WIDTH = 720;
 /** The pill's shape and padding at T3's regular control size (its useComposerChrome). */
-const SURFACE_RADIUS = 27;
-const SURFACE_PADDING_VERTICAL = 2;
+const SURFACE_RADIUS = 25;
+const SURFACE_PADDING = 3;
+/** The row of controls, and each control in it. */
+const ROW = 44;
+const MAX_LINES = 6;
+/** Around the words once they are above the row. */
+const WRAPPED_PADDING = { top: 11, bottom: 3 };
+/** What the attached files take above the words. */
+const FILES_HEIGHT = 84;
+/** Beside the words while they are on one line: the logo with its arrow, and Send. Measured once drawn. */
+const CONTROLS_WIDTH = 96;
 /** A tap's feedback where there is a motor to give it. */
 const tapFeedback = () => { if (Platform.OS !== "web") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined); };
 
@@ -76,52 +77,91 @@ const ATTACH_ACTIONS = [
   { id: "files", title: "File", image: "folder" },
 ];
 
-export const Composer = memo(function Composer({ draftKey, busy, replying, disabled, bottomInset, onSend, onStop }: {
+/** What the logo shows: the model that answers and how long it thinks. */
+export type ComposerModel = { engine?: EngineKind; name: string; level?: string };
+
+export const Composer = memo(function Composer({ serverId, draftKey, busy, replying, disabled, focusFirst, room, bottomInset, model, onModel, onSend, onStop }: {
+  serverId: string;
   /** Which chat's draft this box holds ("new" for a chat not made yet). */
   draftKey: string;
   /** A message of this chat is still on its way to Perry: one tap sends once (E29). */
   busy: boolean;
   replying: boolean;
-  /** Not connected: nothing can be sent. */
+  /** Nothing can be written here now: the chat isn't there yet, or is being made. */
   disabled: boolean;
+  /** Opens with the keyboard up. */
+  focusFirst: boolean;
+  /** The height there is for the whole composer, above the keyboard: its row of controls always fits in it. */
+  room: number;
   /** Below the pill: the safe area while the keyboard is down (T3's composer bottom inset). */
   bottomInset: number;
-  onSend: (text: string, files: LocalFile[]) => void;
+  /** Null where the paired Perry offers no models: there is nothing to choose. */
+  model: ComposerModel | null;
+  onModel: () => void;
+  /** False when it was not taken, so it stays in the box. */
+  onSend: (text: string, files: LocalFile[]) => boolean;
   onStop: () => void;
 }) {
   const theme = useUniwindTheme();
   const { fontFamilies } = useAppearancePreferences();
   const textRole = useComposerTextRole();
   const input = useRef<TextInputInstance>(null);
-  const text = useRef(drafts.get(draftKey) ?? "");
-  const [hasText, setHasText] = useState(() => text.current.trim().length > 0);
-  const [files, setFiles] = useState<Array<LocalFile & { id: string }>>([]);
-  const [problem, setProblem] = useState<{ message: string; settings?: boolean } | null>(null);
-  const [attaching, setAttaching] = useState(false);
-  // A new chat opens with the keyboard up, once a message can be typed in it (at once, when Perry is reachable).
-  const focusedNew = useRef(false);
-  useEffect(() => {
-    if (draftKey !== "new" || disabled || focusedNew.current) return;
-    focusedNew.current = true;
-    input.current?.focus();
-  }, [draftKey, disabled]);
+  const [first] = useState(() => readDraft(serverId, draftKey));
+  const text = useRef(first.text);
+  const [hasText, setHasText] = useState(() => first.text.trim().length > 0);
   const nextId = useRef(0);
   const withIds = (added: LocalFile[]) => added.map((file) => ({ ...file, id: String(nextId.current++) }));
-  const voice = useVoiceNote({
-    onSend: (file) => { tapFeedback(); onSend("", [file]); },
-    onKeep: (file, why) => { setFiles((items) => [...items, ...withIds([file])].slice(0, MAX_FILES)); setProblem({ message: why }); },
-    onProblem: (message, settings) => setProblem({ message, settings }),
-  });
+  const [files, setFiles] = useState<Array<LocalFile & { id: string }>>(() => withIds(first.files));
+  const [problem, setProblem] = useState<{ message: string; settings?: boolean } | null>(null);
+  const [attaching, setAttaching] = useState(false);
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focusFirst || disabled || focused.current) return;
+    focused.current = true;
+    input.current?.focus();
+  }, [focusFirst, disabled]);
+
+  // --- One line, or wrapped ---------------------------------------------------------------------------------------
+  const [wrapped, setWrapped] = useState(false);
+  /** How long the text was when it no longer fitted on one line: it goes back beside the controls once it is shorter. */
+  const wrappedAt = useRef(0);
+  const [controlsWidth, setControlsWidth] = useState(CONTROLS_WIDTH);
+  // iPhone's text role is already at the owner's text size; elsewhere the text box scales it.
+  const { fontScale } = useWindowDimensions();
+  const line = textRole.lineHeight * (Platform.OS === "ios" ? 1 : fontScale);
+  const rowHeight = Math.max(ROW, Math.ceil(line) + 12);
+  const beside = (rowHeight - line) / 2;
+  const padding = wrapped ? WRAPPED_PADDING : { top: beside, bottom: beside };
+  const onContentSize = (height: number) => {
+    const taken = Math.round((height - padding.top - padding.bottom) / line);
+    if (!wrapped && taken > 1) {
+      wrappedAt.current = text.current.length;
+      setWrapped(true);
+    } else if (wrapped && taken <= 1 && text.current.length < wrappedAt.current) setWrapped(false);
+  };
+  const lines = Math.max(1, Math.min(MAX_LINES, Math.floor(
+    (room - rowHeight - 2 * SURFACE_PADDING - COMPOSER_BOTTOM_GUTTER - 12 - WRAPPED_PADDING.top - WRAPPED_PADDING.bottom - (files.length ? FILES_HEIGHT : 0)) / line)));
 
   // Each change is kept as it is typed, so leaving the chat keeps the draft. Nothing is written on unmount: unpairing
   // clears the drafts while this screen unmounts. The chat screen gives each chat its own composer (keyed on it).
-
+  const attached = useRef(first.files);
+  const keep = useCallback(() => keepDraft(serverId, draftKey, { text: text.current, files: attached.current }), [serverId, draftKey]);
+  // Two picks can be open at once: each adds to what is there when it ends, not when it began.
+  const latestFiles = useRef(files);
+  const changeFiles = (change: (items: typeof files) => typeof files) => {
+    const next = change(latestFiles.current);
+    latestFiles.current = next;
+    attached.current = next.map(({ id: _id, ...file }) => file);
+    setFiles(next);
+    keep();
+  };
   const onChangeText = useCallback((value: string) => {
     text.current = value;
-    keepDraft(draftKey, value);
+    keep();
     const some = value.trim().length > 0;
     setHasText((before) => before === some ? before : some);
-  }, [draftKey]);
+    if (!value) setWrapped(false);
+  }, [keep]);
 
   const add = async (pick: (existing: LocalFile[]) => Promise<Picked>) => {
     setAttaching(false);
@@ -129,7 +169,7 @@ export const Composer = memo(function Composer({ draftKey, busy, replying, disab
       const picked = await pick(files);
       if (picked.problem) setProblem({ message: picked.problem, settings: /Settings/.test(picked.problem) });
       // The pickers took the limits into account already (pick.ts, admit).
-      if (picked.files.length) setFiles((items) => [...items, ...withIds(picked.files)].slice(0, MAX_FILES));
+      if (picked.files.length) changeFiles((items) => [...items, ...withIds(picked.files)].slice(0, MAX_FILES));
     } catch (error) {
       setProblem({ message: `Couldn't add that: ${error instanceof Error ? error.message : String(error)}` });
     }
@@ -139,15 +179,14 @@ export const Composer = memo(function Composer({ draftKey, busy, replying, disab
   const something = hasText || files.length > 0;
   const canSend = !disabled && !busy && something;
   const send = () => {
-    if (!canSend) return;
-    onSend(text.current.trim(), files.map(({ id: _id, ...file }) => file));
+    if (!canSend || !onSend(text.current.trim(), attached.current)) return;
     input.current?.clear();
+    changeFiles(() => []);
     onChangeText("");
-    setFiles([]); setProblem(null);
+    setProblem(null);
     tapFeedback();
   };
 
-  const recording = voice.state.phase === "recording" ? voice.state : null;
   const attachDisabled = disabled || files.length >= MAX_FILES;
   // iPhone opens a native menu, which VoiceOver opens too. Android's menu view opens only from a touch, not from
   // TalkBack, and the web has none: there the choices open in a row above the box.
@@ -176,7 +215,7 @@ export const Composer = memo(function Composer({ draftKey, busy, replying, disab
             <ComposerToolbarButton label="File" icon="doc" showChevron={false} onPress={() => void add(pickFiles)} />
           </View>
         ) : null}
-        <ComposerSurface animateLayout={false} style={{ borderRadius: SURFACE_RADIUS, borderCurve: "circular", overflow: "hidden", paddingVertical: SURFACE_PADDING_VERTICAL }}>
+        <ComposerSurface animateLayout={false} style={{ borderRadius: SURFACE_RADIUS, borderCurve: "circular", overflow: "hidden", padding: SURFACE_PADDING }}>
           {problem ? (
             <View accessibilityRole="alert" className="flex-row items-center gap-1.5 px-4 py-1.5">
               <SymbolView name="exclamationmark.triangle" size={13} tintColorClassName="accent-warning-foreground" type="monochrome" />
@@ -192,79 +231,51 @@ export const Composer = memo(function Composer({ draftKey, busy, replying, disab
             </View>
           ) : null}
           {files.length ? (
-            <View className="px-[14px] pb-2.5 pt-2">
+            <View className="px-[12px] pb-2.5 pt-2">
               <ComposerAttachmentStrip
                 attachments={files.map((file) => ({ id: file.id, uri: file.uri, name: file.name, mimeType: file.mime, voice: file.voice }))}
-                onRemove={(id) => setFiles((items) => items.filter((file) => file.id !== id))}
+                onRemove={(id) => changeFiles((items) => items.filter((file) => file.id !== id))}
               />
             </View>
           ) : null}
-          {/* The mic stays mounted while it is held: the release that sends the voice note comes to it. */}
-          <View className="flex-row items-end">
-            {recording ? (
-              <RecordingBar startedAt={recording.startedAt} handsFree={recording.handsFree} cancelling={recording.cancelling} onCancel={voice.cancel} onSend={voice.send} />
-            ) : (<>
+          <View>
+            <TextInput ref={input} defaultValue={first.text} onChangeText={onChangeText} multiline
+              onContentSizeChange={(event) => onContentSize(event.nativeEvent.contentSize.height)}
+              placeholder={replying ? "Steer the reply…" : "Message Perry"} placeholderTextColor={theme["--color-foreground-muted"]} cursorColor={theme["--color-focus"]} selectionColor={theme["--color-focus"]}
+              accessibilityLabel={replying ? "Message, to steer the reply" : "Message"} editable={!disabled} allowFontScaling={Platform.OS !== "ios"}
+              style={{
+                fontFamily: fontFamilies.regular, fontSize: textRole.fontSize, lineHeight: textRole.lineHeight, color: theme["--color-foreground"], paddingHorizontal: 0, paddingTop: padding.top, paddingBottom: padding.bottom,
+                ...(wrapped
+                  ? { marginLeft: 13, marginRight: 13, marginBottom: rowHeight, minHeight: 0, maxHeight: line * lines + padding.top + padding.bottom }
+                  : { marginLeft: ROW + 4, marginRight: controlsWidth + 4, marginBottom: 0, minHeight: rowHeight, maxHeight: rowHeight }),
+                ...(Platform.OS === "web" ? { outlineStyle: "none", resize: "none", fieldSizing: "content" } as object : {}),
+              }} />
+            {/* The same row whether the words are beside it or above it. */}
+            <View pointerEvents="box-none" className="absolute inset-x-0 bottom-0 flex-row items-center justify-between" style={{ height: rowHeight }}>
               {inline || attachDisabled ? attachButton : (
                 <Menu accessible accessibilityLabel="Add photos or files" accessibilityRole="button" actions={ATTACH_ACTIONS}
                   onPressAction={({ nativeEvent }) => { const pick = pickers[nativeEvent.event]; if (pick) void add(pick); }}>
                   {attachButton}
                 </Menu>
               )}
-              <View className="min-w-0 flex-1">
-                <TextInput ref={input} defaultValue={text.current} onChangeText={onChangeText} multiline
-                  placeholder={replying ? "Steer the reply…" : "Message Perry"} placeholderTextColor={theme["--color-foreground-muted"]} cursorColor={theme["--color-focus"]} selectionColor={theme["--color-focus"]}
-                  accessibilityLabel={replying ? "Message, to steer the reply" : "Message"} editable={!disabled}
-                  style={{
-                    fontFamily: fontFamilies.regular, fontSize: textRole.fontSize, lineHeight: textRole.lineHeight, color: theme["--color-foreground"],
-                    minHeight: 44, maxHeight: textRole.lineHeight * 5 + 22, paddingTop: 11, paddingBottom: 11, paddingHorizontal: 4,
-                    ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}),
-                  }} />
+              <View className="min-w-0 shrink flex-row items-center" onLayout={wrapped ? undefined : (event) => setControlsWidth(Math.ceil(event.nativeEvent.layout.width))}>
+                {model ? (
+                  <ComposerInlineControl label={model.name} iconOnly={!wrapped} emphasized maxWidth={230}
+                    accessibilityLabel={`Chat settings: ${model.name}${model.level ? `, ${model.level} thinking` : ""}`}
+                    renderIcon={(size) => <EngineIcon engine={model.engine} size={size} />}
+                    suffix={model.level ? <Text className="text-sm text-foreground-muted" numberOfLines={1}>{model.level}</Text> : undefined}
+                    onPress={onModel} />
+                ) : null}
+                {replying && !something ? (
+                  <ComposerActionButton accessibilityLabel="Stop the reply" icon="stop.fill" onPress={onStop} />
+                ) : (
+                  <ComposerActionButton accessibilityLabel={replying ? "Send, to steer the reply" : "Send"} icon="arrow.up" disabled={!canSend} onPress={send} />
+                )}
               </View>
-              {something ? (
-                <ComposerActionButton accessibilityLabel={replying ? "Send, to steer the reply" : "Send"} icon="arrow.up" disabled={!canSend} onPress={send} />
-              ) : replying ? (
-                <ComposerActionButton accessibilityLabel="Stop the reply" icon="stop.fill" variant="danger" onPress={onStop} />
-              ) : null}
-            </>)}
-            {recording?.handsFree || (!recording && something) ? null : (
-              <View {...(disabled ? {} : voice.responder)} accessible accessibilityRole="button" accessibilityLabel="Voice note"
-                accessibilityHint="Hold to record, release to send. Slide left to cancel. Tap to record hands-free."
-                accessibilityActions={[{ name: "activate" }]} onAccessibilityAction={() => voice.toggle()}
-                className="size-[44px] shrink-0 items-center justify-center" style={{ opacity: disabled ? 0.4 : 1 }}>
-                <View className={voice.state.phase === "idle" ? "size-[30px] items-center justify-center rounded-full" : "size-[30px] items-center justify-center rounded-full bg-danger"}>
-                  <SymbolView name="mic" size={18} tintColorClassName={voice.state.phase === "idle" ? "accent-icon" : "accent-danger-foreground"} type="monochrome" />
-                </View>
-              </View>
-            )}
+            </View>
           </View>
         </ComposerSurface>
       </View>
     </View>
   );
 });
-
-function RecordingBar({ startedAt, handsFree, cancelling, onCancel, onSend }: { startedAt: number; handsFree: boolean; cancelling: boolean; onCancel: () => void; onSend: () => void }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(timer);
-  }, []);
-  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
-  const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-  return (
-    <View className="min-h-[44px] flex-1 flex-row items-center gap-2 pl-4 pr-1" accessibilityLiveRegion="polite">
-      <View className="size-2.5 rounded-full bg-danger" />
-      <Text accessibilityLabel={`Recording, ${seconds} seconds`} className="min-w-12 font-mono text-sm tabular-nums text-foreground">{clock}</Text>
-      {handsFree ? (
-        <View className="flex-1 flex-row items-center justify-end gap-2">
-          <ComposerToolbarButton label="Cancel" showChevron={false} onPress={onCancel} />
-          <ComposerToolbarButton label="Send" variant="primary" showChevron={false} onPress={onSend} />
-        </View>
-      ) : (
-        <Text className={cancelling ? "flex-1 text-center text-sm text-danger-foreground" : "flex-1 text-center text-sm text-foreground-muted"}>
-          {cancelling ? "Release to cancel" : "‹ Slide left to cancel · release to send"}
-        </Text>
-      )}
-    </View>
-  );
-}

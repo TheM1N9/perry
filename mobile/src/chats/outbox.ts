@@ -12,8 +12,10 @@
  * another of the server's addresses, and what was on its way goes on over the
  * new one. An entry leaves when the chat lists its message or the owner discards it.
  *
- * What is not yet sent is also kept on the phone (kept.ts). The app closed or
- * killed mid-send, the next launch shows it as not sent, with Retry (E50); one
+ * Written without a connection, a message waits and goes once Perry is back, a
+ * chat's in the order they were written. What is not yet sent is also kept on the
+ * phone (kept.ts): one that waited still waits after a restart, while one the app
+ * was closed in the middle of sending shows as not sent, with Retry (E50); one
  * that did reach Perry (sendReceipt says so) is not offered again.
  */
 import { useSyncExternalStore } from "react";
@@ -23,6 +25,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { attachStorage } from "./contract";
 import { uploadFile, type LocalFile } from "./files";
 import { clearKept, readKept, writeKept } from "./kept";
+import type { Picks } from "./picks";
 
 export type Stage = "uploading" | "creating" | "sending" | "checking" | "sent" | "failed";
 
@@ -32,13 +35,15 @@ export type Outgoing = {
   chatId: Id<"conversations"> | null;
   createId?: string;
   text: string;
+  /** A new chat's model, thinking, access and computer, as picked before it was made (picks.ts). */
+  picks?: Picks;
   files: LocalFile[];
   /** Per file: its upload address (kept for a retry), then its attachment once attached. */
   uploads: Array<{ ticket?: string; storageId?: Id<"_storage">; attachmentId?: Id<"chatAttachments"> }>;
   stage: Stage;
   upload?: { index: number; total: number };
   error?: string;
-  /** Failed because the connection went, not because Perry refused: tried again once it is back. */
+  /** Failed for want of a connection, not because Perry refused: it waits, and goes once the connection is back. */
   transient?: boolean;
   /** Was sent while a reply ran, so it steers that reply (or waits its turn). */
   duringReply: boolean;
@@ -48,6 +53,8 @@ export type Outgoing = {
 const MAX_ENTRIES = 50;
 /** An upload cut off by the connection is tried again on the same address this many more times, this long apart, before the message shows failed (E35). */
 const UPLOAD_RETRIES_MS = [1_000, 3_000];
+/** A message cut off while the connection stands is tried again after this long. */
+const RETRY_MS = 5_000;
 const KEPT = "outbox";
 const INTERRUPTED = "The app closed before this was sent.";
 type Kept = { serverId: string; items: Outgoing[] };
@@ -85,6 +92,8 @@ function pause(ms: number, signal: AbortSignal) {
 /** The connection, not Perry, failed. A success whose body broke off comes as WriteOutcomeUnknownError. */
 const transport = (error: unknown) => !(error instanceof BackendError) || error instanceof WriteOutcomeUnknownError
   || [0, 502, 503, 504].includes(error.status);
+/** Nothing is wrong with the message: it goes by itself once the phone reaches Perry. */
+export const isWaiting = (item: Outgoing) => item.stage === "failed" && Boolean(item.transient);
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export class Outbox {
@@ -102,17 +111,19 @@ export class Outbox {
     void this.restore();
   }
 
-  /** What the last launch left unsent comes back as not sent; each one that reached Perry after all is marked sent. */
+  /** What the last launch left unsent comes back: waiting, if it waited for a connection, else as not sent; each one that reached Perry after all is marked sent. */
   private async restore() {
     const kept = await readKept<Kept>(KEPT);
     if (this.closed || kept?.serverId !== this.serverId || !Array.isArray(kept.items)) return;
     const known = new Set(this.items.map((item) => item.requestId));
     const back = kept.items.filter((item) => !known.has(item.requestId) && item.stage !== "sent")
-      .map((item): Outgoing => ({ ...item, stage: "failed", error: item.stage === "failed" && item.error ? item.error : INTERRUPTED, transient: false, upload: undefined }));
+      .map((item): Outgoing => ({ ...item, stage: "failed", error: item.stage === "failed" && item.error ? item.error : INTERRUPTED, transient: isWaiting(item), upload: undefined }));
     if (!back.length) return;
     this.items = [...back, ...this.items].slice(-MAX_ENTRIES);
     this.changed();
-    for (const item of back) if (item.chatId) void this.confirm(item.requestId, item.chatId);
+    for (const item of back) if (item.chatId && !item.transient) void this.confirm(item.requestId, item.chatId);
+    // The connection may have come before what was kept was read.
+    if (this.client.connectionSnapshot() === "connected") this.retryTransient();
   }
 
   private async confirm(requestId: string, chatId: Id<"conversations">) {
@@ -146,8 +157,25 @@ export class Outbox {
     this.retryTransient();
   }
 
+  /** The chats whose waiting messages are going now. */
+  private rounds = new Set<string>();
+
+  /** Each chat's one after another, so they arrive in the order they were written; one that still can't go holds up the rest of its chat. */
   private retryTransient() {
-    for (const item of this.items) if (item.stage === "failed" && item.transient) this.retry(item.requestId);
+    const chatOf = (item: Outgoing) => item.chatId ?? item.requestId;
+    for (const chat of new Set(this.items.filter(isWaiting).map(chatOf))) {
+      if (this.rounds.has(chat)) continue;
+      this.rounds.add(chat);
+      void (async () => {
+        try {
+          for (let next; (next = this.items.find((item) => isWaiting(item) && chatOf(item) === chat));) {
+            await this.again(next.requestId);
+            const after = this.get(next.requestId);
+            if (after && isWaiting(after)) return;
+          }
+        } finally { this.rounds.delete(chat); }
+      })();
+    }
   }
 
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -161,26 +189,32 @@ export class Outbox {
   private get(requestId: string) { return this.items.find((item) => item.requestId === requestId); }
 
   /** Queue a message and start sending it. Returns its requestId. */
-  send(entry: { chatId: Id<"conversations"> | null; text: string; files: LocalFile[]; duringReply: boolean }): string {
+  send(entry: { chatId: Id<"conversations"> | null; text: string; files: LocalFile[]; duringReply: boolean; picks?: Picks }): string {
     const requestId = newRequestId();
     if (this.closed) return requestId;
     const item: Outgoing = {
-      requestId, chatId: entry.chatId, ...(entry.chatId ? {} : { createId: newRequestId() }), text: entry.text, files: entry.files,
+      requestId, chatId: entry.chatId, ...(entry.chatId ? {} : { createId: newRequestId() }), text: entry.text, files: entry.files, ...(entry.picks ? { picks: entry.picks } : {}),
       uploads: entry.files.map(() => ({})), stage: entry.files.length ? "uploading" : entry.chatId ? "sending" : "creating", duringReply: entry.duringReply, at: Date.now(),
     };
+    // Behind others that wait, it waits its turn, so it can't overtake them.
+    const behind = entry.chatId !== null && (this.rounds.has(entry.chatId) || this.items.some((other) => other.chatId === entry.chatId && isWaiting(other)));
+    if (behind) Object.assign(item, { stage: "failed", transient: true } satisfies Partial<Outgoing>);
     // Too many: the oldest that is not on its way (sent, or failed) makes room.
     const idle = this.items.length >= MAX_ENTRIES ? this.items.find((other) => !this.running.has(other.requestId)) : undefined;
     this.items = [...this.items.filter((other) => other !== idle), item];
     this.changed();
-    void this.deliver(requestId);
+    if (!behind) void this.deliver(requestId);
+    else if (this.client.connectionSnapshot() === "connected") this.retryTransient();
     return requestId;
   }
 
-  retry(requestId: string) {
+  retry(requestId: string) { void this.again(requestId); }
+
+  private async again(requestId: string) {
     const item = this.get(requestId);
     if (this.closed || !item || this.running.has(requestId) || item.stage !== "failed") return;
     this.set(requestId, { error: undefined, transient: false, stage: "sending" });
-    void this.deliver(requestId);
+    await this.deliver(requestId);
   }
 
   /** Remove a message: one not sent, or one the chat now lists. */
@@ -243,7 +277,7 @@ export class Outbox {
       }
       signal.throwIfAborted();
       this.set(requestId, { stage: "sending", upload: undefined });
-      const args = { key, id: chatId, text: item.text, requestId, messageKey: requestId, mode: "auto" as const,
+      const args = { key, id: chatId, text: item.text, requestId, messageKey: requestId, mode: "auto" as const, ...item.picks,
         attachmentIds: item.uploads.map((upload) => upload.attachmentId!).filter(Boolean) };
       try {
         await client.mutation(api.dashboard.sendChat, args);
@@ -271,6 +305,10 @@ export class Outbox {
       this.set(requestId, { stage: "failed", error: message(error), transient: moved || transport(error) });
       // Cut short by a client the session has replaced: straight on over the new one (from where it got to).
       if (moved) queueMicrotask(() => this.retry(requestId));
+      // Cut off while the connection stands (a gateway in front of Perry): no reconnect will come to send it, so it is tried again shortly.
+      else if (transport(error) && client.connectionSnapshot() === "connected") {
+        void pause(RETRY_MS, this.life.signal).then(() => { if (this.client.connectionSnapshot() === "connected") this.retryTransient(); });
+      }
     } finally {
       if (this.running.get(requestId) === controller) this.running.delete(requestId);
     }

@@ -12,6 +12,9 @@ export async function compatible(file: LocalFile): Promise<LocalFile> {
   return file;
 }
 
+/** A blob: address may be from a page gone since, which only fetching it would tell. */
+export const onPhone = (uri: string) => !uri.startsWith("blob:");
+
 export async function uploadFile(url: string, file: LocalFile, signal: AbortSignal): Promise<Uploaded> {
   // A blob: address does not outlive the page that made it (a reload is the app closing).
   const body = await fetch(file.uri).then((local) => local.blob(), () => null);

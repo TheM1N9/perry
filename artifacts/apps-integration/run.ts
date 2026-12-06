@@ -59,6 +59,7 @@ writeFileSync(join(acp, "grok-signed-in"), "yes");
 const fixtures = join(world, "files");
 mkdirSync(fixtures);
 writeFileSync(join(fixtures, "photo.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAZElEQVR4nO3PUQkAIBTAwBfFqEYzmiH8OITBAtxm7fN1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY8dgEi+oDxY5fNlAAAAABJRU5ErkJggg==", "base64"));
+writeFileSync(join(fixtures, "voice-note.webm"), Buffer.alloc(2048, 1));
 
 const app = await perry({
   name: "apps", outDir: OUT, engine: "grok",
@@ -374,12 +375,14 @@ try {
   });
 
   await step("voiceNoteTranscribed", async () => {
-    const mic = await p.center('[aria-label="Voice note"]');
-    await p.mouse("mouseMoved", mic.x, mic.y);
-    await p.mouse("mousePressed", mic.x, mic.y);
-    await onScreen("Slide left to cancel", 15);
-    await sleep(2500);
-    await p.mouse("mouseReleased", mic.x, mic.y);
+    // Recorded elsewhere and attached: a chat has no mic of its own.
+    assert.equal(await p.count('[aria-label="Voice note"]'), 0);
+    await p.tap('[aria-label="Add photos or files"]');
+    const chosen = p.pickFile(join(fixtures, "voice-note.webm"));
+    await p.tapText("File");
+    await chosen;
+    await onScreen("voice-note.webm");
+    await p.tap('[aria-label="Send"]');
     await onScreen("Transcribing…");
     await p.shot("4-transcribing");
     await until(async () => (await app.messagesOf(chatId)).some((m) => m.role === "user" && m.text.includes("please water the plants")), "the transcript in the message", 60);

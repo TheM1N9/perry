@@ -1,7 +1,7 @@
-# The phone app's Chats tab, end to end
+# The phone app's New chat and Chats, end to end
 
-An on-demand check of `mobile/`'s Chats tab. It runs the app's Expo web export in
-headless Chrome, which has a fake microphone, against a fresh production Perry
+An on-demand check of `mobile/`'s New chat and Chats. It runs the app's Expo web export in
+headless Chrome against a fresh production Perry
 (temporary `PERRY_HOME`, a spare port). Perry's real runner drives the fake Grok
 agent, and `fake-voice-worker.mjs` stands in for the voice-note worker (no
 ffmpeg, no Whisper, five seconds slow, so "Transcribing…" can be seen). No model
@@ -57,10 +57,28 @@ check reads attachments from Perry's tables instead.
 - Files go through the old upload path, or don't reach the message →
   `photoAndFileAttachedFromStorage` (generateUploadUrl, then attachStorage with
   the message's key).
-- A voice note never stops recording, shows no "Transcribing…", or its
-  transcript never reaches the turn → `voiceNoteShowsTranscribing`,
-  `voiceNoteTranscribedThenTurn`; sliding left sends anyway →
-  `slideLeftCancelsVoiceNote`.
+- A chat still has the mic (it is Riff's only) → `noMicInAChat`.
+- A voice note attached as a file shows no "Transcribing…", or its transcript never
+  reaches the turn → `voiceNoteShowsTranscribing`, `voiceNoteTranscribedThenTurn`.
+- The app opens on an old chat after a long time, or on New chat after a short one, or
+  New chat has tabs under it → `opensWhereItWasThenOnNewChat` (the page stands in for
+  the phone with `window.__perryPhone.opens`; what it kept is made 5 or 16 minutes old
+  before the app starts), `backAfterAQuarterHourIsNewChat` (left in the background);
+  New chat can't be left → `backFromNewChatIsChats`; it takes the place of what a
+  notification is about → `notificationOpensWhatItIsAbout`.
+- What was typed in New chat is gone after a restart → `draftSurvivesARestart`.
+- A long message is squeezed between the buttons, hides its own lines, or moves the
+  buttons → `longMessageGoesOverTheRowOfControls` (and back on one line when emptied).
+- The settings offer a model Perry doesn't have → `settingsOfferOnlyWhatPerryReports`;
+  what was chosen doesn't go with the first message → `firstMessageTakesTheSettingsAlong`
+  (the chat's model, thinking and access in Perry's tables); an open chat's settings
+  change nothing → `openChatsSettingsChangeThatChat`.
+- Full access stays on for the next new chat → `fullAccessIsNotCarriedOver`.
+- A Perry from before these settings shows a broken control, or refuses the message →
+  `olderPerryHidesWhatItCantServe` (the proxy answers 404 to the four reads).
+- A message written without a connection is lost, refused, sent twice, or overtakes the
+  one before it → `offlineMessagesWaitAndGoInOrder` (two, with the app closed and
+  opened again meanwhile).
 - The answer to a send is lost, and the app sends the message again or drops
   it → `lostAnswerSendsOnceByRequestId` (the proxy cuts the answer mid-body:
   one `sendChat`, then `sendReceipt`), `noDuplicateOnScreen` (a double tap

@@ -14,12 +14,12 @@ import { Platform, Pressable, View, type TextInputInstance } from "react-native"
 import type { SearchBarCommands } from "react-native-screens";
 import { useConvex, useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
-import { isRunnable } from "@/convex/lib/engines";
 import { whyNotSettle } from "@/lib/settled";
+import { NoEngineNotice } from "~/chats/no-engine";
 import { readCachedChats, writeCachedChats, type CachedChat } from "~/chats/cache";
 import type { ChatListItem } from "~/chats/contract";
 import { chatLabel, chatLabelIcon, when } from "~/chats/labels";
-import { outboxFor, useOutbox } from "~/chats/outbox";
+import { isWaiting, outboxFor, useOutbox } from "~/chats/outbox";
 import { useChatPages } from "~/chats/pages";
 import { settledCountName, useLiveMaybe, useSettleChat } from "~/chats/settle";
 import { chatState, stateLabel, stateWords, type Waiting } from "~/chats/status";
@@ -95,19 +95,6 @@ function unreachable(connection: Connection, kept: boolean): { lead: string; mes
     : connection.cause === "network" || connection.cause === "tailscale" ? connection.reason
     : connection.cause === "server" ? "Check that Perry is running on your computer." : "";
   return { lead, message: `${lead}${list}${why ? `\n${why}` : ""}`, why, retry: !phone };
-}
-
-/**
- * While no engine can answer (none installed and signed in on a connected computer), said before a message goes
- * nowhere, as the dashboard says it above its composer. A phone doesn't install or sign in to engines (C3), so it
- * says where that is done: the Perry app on the computer, whose Settings → Engines does it with buttons.
- */
-function NoEngineNotice({ serverKey }: { serverKey: string }) {
-  const computers = useQuery(api.engines.list, { key: serverKey });
-  if (!computers) return null;
-  const ready = computers.some((computer) => computer.online && computer.engines.some((engine) => isRunnable(engine.kind) && engine.installed && engine.signedIn && engine.update?.need !== "required"));
-  if (ready) return null;
-  return <T3Notice icon="exclamationmark.triangle" message="Perry can't answer yet: no engine is installed and signed in on your computer. Open Perry on that computer and choose Settings → Engines to install and sign in to one." />;
 }
 
 /** The Chats home's one notice without Perry, in T3's notice: what shows, why, and Try again. */
@@ -245,8 +232,6 @@ export default function Chats() {
   const updating = useSteady(showCached && !offline && loadingFirst, UPDATING_AFTER_MS);
   const loadingShown = useSteady(loadingFirst && !offline);
   const loadingMoreShown = useSteady(loadingMore);
-  // A new chat needs Perry: the button waits for the connection, not merely for no failure yet.
-  const newChatDisabled = connection.status !== "online";
   const openChat = (chat: { id: string; title: string }) => { rememberTitle(client, chat); router.push(`/chat/${chat.id}`); };
 
   // How often each chat has left the list, or been brought back by Undo: one that comes back (Undo, Settled, a new
@@ -346,10 +331,10 @@ export default function Chats() {
         {away && rows.length > 0 ? <UnreachableNotice message={away.message} onRetry={away.retry ? retry : undefined} /> : null}
         {error && !readOnly ? <T3Notice tone="danger" message={error.message} /> : null}
         {orphans.map((item) => (
-          <Notice key={item.requestId} message={`A new chat's first message wasn't sent${item.error ? `: ${item.error}` : "."} “${(item.text || item.files.map((file) => file.voice ? "Voice note" : file.name).join(", ")).slice(0, 80)}”`}>
+          <Notice key={item.requestId} tone={isWaiting(item) ? "quiet" : "warning"} message={`${isWaiting(item) ? "A new chat is waiting for a connection." : `A new chat's first message wasn't sent${item.error ? `: ${item.error}` : "."}`} “${(item.text || item.files.map((file) => file.voice ? "Voice note" : file.name).join(", ")).slice(0, 80)}”`}>
             <View className="flex-row gap-2">
               <Button variant="secondary" label="Remove" onPress={() => outbox.discard(item.requestId)} />
-              <Button label="Retry" disabled={offline} onPress={() => outbox.retry(item.requestId)} />
+              {isWaiting(item) ? null : <Button label="Retry" disabled={offline} onPress={() => outbox.retry(item.requestId)} />}
             </View>
           </Notice>
         ))}
@@ -386,7 +371,7 @@ export default function Chats() {
   ) : null;
 
   return (
-    <AndroidHomeFabLayout label="New chat" disabled={newChatDisabled} onStartNewTask={() => router.push("/chat/new")}>
+    <AndroidHomeFabLayout label="New chat" onStartNewTask={() => router.push("/chat/new")}>
       <Stack.Screen options={{
         title: "Chats",
         headerTitle: "",
@@ -401,7 +386,7 @@ export default function Chats() {
               {/* Without Perry there is nothing to search, unless a search typed before still shows. */}
               <HeaderRoundButton icon="magnifyingglass" accessibilityLabel={searchOpen || typed ? "Close search" : "Search chats"} disabled={readOnly && !typed} onPress={toggleSearch} />
               <SettingsButton />
-              {NEW_CHAT_IN_HEADER ? <HeaderRoundButton icon="square.and.pencil" accessibilityLabel="New chat" disabled={newChatDisabled} onPress={() => router.push("/chat/new")} /> : null}
+              {NEW_CHAT_IN_HEADER ? <HeaderRoundButton icon="square.and.pencil" accessibilityLabel="New chat" onPress={() => router.push("/chat/new")} /> : null}
             </View>
           ),
         }),
@@ -413,7 +398,7 @@ export default function Chats() {
             <Stack.Toolbar.View hidesSharedBackground>{brand}</Stack.Toolbar.View>
           </Stack.Toolbar>
           <Stack.Toolbar placement="right">
-            {NEW_CHAT_IN_HEADER ? <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel="New chat" disabled={newChatDisabled} onPress={() => router.push("/chat/new")} /> : null}
+            {NEW_CHAT_IN_HEADER ? <Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel="New chat" onPress={() => router.push("/chat/new")} /> : null}
             <Stack.Toolbar.Button icon="gearshape" accessibilityLabel="Settings" onPress={() => router.push("/settings")} />
           </Stack.Toolbar>
           {/* T3's search on iPhone: a round magnifier that opens the field in the bar, kept out of the bottom toolbar;

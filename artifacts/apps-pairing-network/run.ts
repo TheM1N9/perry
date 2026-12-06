@@ -106,7 +106,7 @@ function proxy(name: string, options: { app?: boolean; cors?: boolean; tls?: boo
       p.seen.push(row);
       const answer = (status: number, body: string, headers: Record<string, string> = {}) => { row.status = status; res.writeHead(status, { ...cors, ...headers }); res.end(body); };
       if (p.mode === "down") { res.destroy(); return; }
-      if (p.mode === "captive") { row.status = 302; res.writeHead(302, { location: "http://login.example/portal" }); res.end(); return; }
+      if (p.mode === "captive") { row.status = 302; res.writeHead(302, { ...cors, location: "http://login.example/portal" }); res.end(); return; }
       if (p.mode === "signin") return answer(200, "<html><body>Sign in to the Wi-Fi</body></html>", { "content-type": "text/html" });
       if (p.mode === "restarting") return answer(502, "Bad Gateway");
       if (p.mode === "impostor") {
@@ -425,7 +425,7 @@ try {
 
   await step("sendWaitsThenGoesOnce", async () => {
     // E15: Perry goes away just as a message is sent. It waits ("Checking…"), asking again until Perry is back, then
-    // goes once. (The composer itself is shut while the app knows Perry is away.)
+    // goes once.
     await p.go(`/chat/${chatId}`);
     await until(() => p.js(`(() => { const e = document.querySelector('textarea[aria-label="Message"]'); return Boolean(e && !e.disabled && !e.readOnly); })()`), "the composer", 60);
     await p.type('textarea[aria-label="Message"]', "sent while restarting");

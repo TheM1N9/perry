@@ -1,4 +1,4 @@
-/** Small JSON values the chats keep on the phone between launches: the chat list as last seen, messages not yet sent. */
+/** Small JSON values the app keeps on the phone between launches: the chat list as last seen, drafts, messages not yet sent. */
 import { File, Paths } from "expo-file-system";
 
 const file = (name: string) => new File(Paths.document, `perry-${name}.json`);
@@ -7,6 +7,17 @@ export async function readKept<T>(name: string): Promise<T | null> {
   try {
     const target = file(name);
     return target.exists ? JSON.parse(await target.text()) as T : null;
+  } catch {
+    // Unreadable or half written: as if nothing was kept.
+    return null;
+  }
+}
+
+/** The same, at once, for what the first frame needs: a draft, the models last offered, where the app was. */
+export function readKeptNow<T>(name: string): T | null {
+  try {
+    const target = file(name);
+    return target.exists ? JSON.parse(target.textSync()) as T : null;
   } catch {
     // Unreadable or half written: as if nothing was kept.
     return null;

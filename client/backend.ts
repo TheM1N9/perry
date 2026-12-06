@@ -156,6 +156,7 @@ export class BackendClient {
   /** How long a query nobody shows keeps its last answer, and how many such queries are kept at most (oldest go first). */
   private readonly idleTtl: number;
   private readonly idleLimit: number;
+  private readonly keepShown: boolean;
   /** What the change stream is opened with; the dashboard needs none, its cookie goes along. */
   private streamKey?: string;
   private hoverTimer?: ReturnType<typeof setTimeout>;
@@ -212,11 +213,14 @@ export class BackendClient {
    * `idle`: how long a query nobody shows keeps its last answer (IDLE_QUERY_TTL by default) and how many are kept at
    * most, for a client whose screens come and go more than a page's do (the phone app). Chat payloads keep their own
    * rules (recent-chat.ts).
+   * `keepShown`: while a gateway in front of Perry answers for it (502, 503, 504), a live query keeps the answer it
+   * shows and goes on asking, rather than failing after three: the phone app says by itself that Perry is away.
    */
-  constructor(base = "", options: { adminKey?: string; key?: string; fetch?: BackendFetch; idle?: { ttlMs: number; limit: number } } = {}) {
+  constructor(base = "", options: { adminKey?: string; key?: string; fetch?: BackendFetch; idle?: { ttlMs: number; limit: number }; keepShown?: boolean } = {}) {
     this.base = base.replace(/\/+$/, "");
     this.idleTtl = options.idle?.ttlMs ?? IDLE_QUERY_TTL;
     this.idleLimit = options.idle?.limit ?? Infinity;
+    this.keepShown = options.keepShown ?? false;
     this.adminKey = options.adminKey;
     this.streamKey = options.key ?? options.adminKey;
     // The global one is looked up on each request, as before.
@@ -669,12 +673,14 @@ export class BackendClient {
         } catch (error) {
           if (revision !== sub.revision || this.closed) continue;
           if (controller.signal.aborted) continue;
-          const serverRetry = retryableReadError(error) && (sub.serverFailures ?? 0) < 2;
+          const away = this.keepShown && sub.loaded && !sub.error && retryableReadError(error) && error.status !== 500;
+          if (away) sub.missed = true;
+          const serverRetry = retryableReadError(error) && (away || (sub.serverFailures ?? 0) < 2);
           if ((error instanceof Error && error.name === "TimeoutError" || error instanceof ConnectionLostError || error instanceof BackendError && error.status === 429 || serverRetry) && sub.listeners.size) {
             // Spread out: ten phones told "1 s" must not all come back in the same millisecond. A failure's own
             // Retry-After is kept as the server gave it.
             const given = error instanceof BackendError ? error.retryAfterMs : undefined;
-            const base = given ?? (serverRetry ? 500 * 2 ** (sub.serverFailures ?? 0) : sub.retryDelay ?? 500);
+            const base = given ?? (serverRetry ? 500 * 2 ** Math.min(sub.serverFailures ?? 0, 3) : sub.retryDelay ?? 500);
             const spread = given === undefined || error instanceof BackendError && error.status === 429;
             const delay = Number.isFinite(base) && spread ? jittered(base) : base;
             if (!Number.isFinite(delay)) { sub.error = error; sub.loaded = true; this.notify(sub); break; }

@@ -4,7 +4,7 @@
  * times, kinds and New reply, for the server it came from: never a message's
  * words, which Perry's vault can redact after the phone kept them.
  */
-import { clearKept, readKept, writeKept } from "./kept";
+import { clearKept, readKept, readKeptNow, writeKept } from "./kept";
 
 /** A chat as the offline list keeps it. */
 export type CachedChat = { id: string; title: string; lastMessageAt: number; label?: string; unseen?: boolean };
@@ -24,6 +24,13 @@ export async function readCachedChats(serverId: string): Promise<CachedChat[] | 
   // A copy an earlier build saved with messages in it is saved again without them, whichever Perry it came from.
   if (writes === before && saved.chats.some((chat) => "preview" in chat)) writeKept("chats", { serverId: saved.serverId, chats });
   return saved.serverId === serverId ? chats : null;
+}
+
+/** One chat of that list, for its screen before Perry has answered. */
+export function cachedChat(serverId: string, id: string): CachedChat | undefined {
+  const saved = readKeptNow<{ serverId?: string; chats?: CachedChat[] }>("chats");
+  const chat = saved?.serverId === serverId && Array.isArray(saved.chats) ? saved.chats.find((item) => item.id === id) : undefined;
+  return chat && rowOf(chat);
 }
 
 export async function writeCachedChats(serverId: string, chats: CachedChat[]) {

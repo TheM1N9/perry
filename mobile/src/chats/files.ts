@@ -20,7 +20,8 @@ export async function compatible(file: LocalFile): Promise<LocalFile> {
   return { uri: image.uri, name, mime: "image/jpeg", size: await sizeOf(image.uri) };
 }
 
-function onPhone(uri: string): boolean {
+/** Whether a file picked earlier is still there: the phone clears its cache when it needs the room. */
+export function onPhone(uri: string): boolean {
   try { return new File(uri).exists; } catch { return true; /* Not a path it can look at: the upload finds out. */ }
 }
 

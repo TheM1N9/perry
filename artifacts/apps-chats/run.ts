@@ -18,6 +18,7 @@ const WEB = resolve(webExport(REPO, join(OUT, "web")));
 const fixtures = mkdtempSync(join(tmpdir(), "apps-chats-files-"));
 writeFileSync(join(fixtures, "photo.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAZElEQVR4nO3PUQkAIBTAwBfFqEYzmiH8OITBAtxm7fN1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY8dgEi+oDxY5fNlAAAAABJRU5ErkJggg==", "base64"));
 writeFileSync(join(fixtures, "notes.txt"), "Shopping list: milk, eggs.\n");
+writeFileSync(join(fixtures, "voice-note.webm"), Buffer.alloc(2048, 1));
 const many = Array.from({ length: 11 }, (_, i) => { const path = join(fixtures, `page-${i + 1}.txt`); writeFileSync(path, `page ${i + 1}\n`); return path; });
 const huge = join(fixtures, "huge.bin");
 writeFileSync(huge, Buffer.alloc(51 * 1024 * 1024, 1));
@@ -138,7 +139,7 @@ try {
   const ORIGIN = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
 
   phone = await openPhone({ origin: ORIGIN, outDir: OUT, until });
-  const { send, js, shot, visible, center, mouse, tap, type, tapText, text, count, go, pickFile, pageErrors, sel, listeners } = phone;
+  const { send, js, shot, visible, tap, type, tapText, text, count, go, pickFile, pageErrors, sel, listeners } = phone;
   diagnose = async () => { notes.failedAt = await phone!.diagnose(); await shot("failure").catch(() => {}); };
   const pickFiles = (paths: string[]) => new Promise<void>((resolve) => {
     const listener = async (message: any) => {
@@ -311,12 +312,12 @@ try {
   await until(async () => !(await app.getChat(projectChat)).isRunning, "its reply", 60);
 
   // --- A voice note whose transcription fails: Transcribing…, then the audio kept and Perry told (E39) -------
-  const mic = await center('[aria-label="Voice note"]');
-  await mouse("mouseMoved", mic.x, mic.y);
-  await mouse("mousePressed", mic.x, mic.y);
-  await until(async () => (await text()).includes("Slide left to cancel"), "recording to start", 15);
-  await sleep(2500);
-  await mouse("mouseReleased", mic.x, mic.y);
+  await tap('[aria-label="Add photos or files"]');
+  const picked = pickFile(join(fixtures, "voice-note.webm"));
+  await tapText("File");
+  await picked;
+  await until(async () => (await text()).includes("voice-note.webm"), "the voice note in the composer", 20);
+  await tap('[aria-label="Send"]');
   const transcribing = await until(async () => (await text()).includes("Transcribing…"), "Transcribing… shown", 30).then(() => true, () => false);
   await until(async () => (await userMessages(projectChat)).some((m: any) => m.text.includes("Voice transcription unavailable")), "Perry told it couldn't be transcribed", 60);
   const voice = rows("chatAttachments").filter((a: any) => a.conversationId === projectChat && /^voice-note\./.test(a.fileName));
@@ -329,7 +330,7 @@ try {
 
   // --- Light and dark, and 44-point targets (E51) ----------------------------------------------------------
   const backgrounds = () => js(`[...new Set([...document.querySelectorAll("div")].filter(e => e.getBoundingClientRect().height > 400).map(e => getComputedStyle(e).backgroundColor))]`) as Promise<string[]>;
-  const targets = await js(`["[aria-label='Add photos or files']", "[aria-label='Voice note']", "textarea[aria-label='Message']"].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return Math.round(Math.min(r.width, r.height)); })`) as number[];
+  const targets = await js(`["[aria-label='Add photos or files']", "[aria-label='Send']", "[aria-label^='Chat settings:']", "textarea[aria-label='Message']"].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return Math.round(Math.min(r.width, r.height)); })`) as number[];
   const light = await backgrounds();
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
   await sleep(800);

@@ -112,3 +112,9 @@ export async function presented(): Promise<Presented[]> {
 }
 
 export const dismiss = (id: string) => Notifications.dismissNotificationAsync(id);
+
+/** The app has no address bar: it opens where it was, or on New chat (perry/place.tsx). */
+export const opensOnItsOwn = () => true;
+
+/** The app was opened by a tap that onTap has yet to pass on. */
+export const tapPending = () => Notifications.getLastNotificationResponse() !== null;

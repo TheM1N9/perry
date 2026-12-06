@@ -2,7 +2,7 @@
 
 An on-demand check of the apps plan's chat edge cases (E23–E39, E49–E54) that
 `../mobile-chats` does not already drive. Like that check, it runs `mobile/`'s
-Expo web export in headless Chrome (a fake microphone) against a fresh
+Expo web export in headless Chrome against a fresh
 production Perry (temporary `PERRY_HOME`, a spare port), with Perry's real
 runner driving the fake Grok agent. No model is called. Here the voice-note
 worker is `failing-voice-worker.mjs`, which always fails, so the failure path
