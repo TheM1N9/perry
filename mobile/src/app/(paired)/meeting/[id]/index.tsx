@@ -14,7 +14,7 @@
  */
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Platform, Pressable, ScrollView, TextInput, View, type TextInputInstance } from "react-native";
+import { Platform, Pressable, ScrollView, TextInput, View, type TextInputInstance } from "react-native";
 import { KeyboardAvoidingView, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -29,14 +29,19 @@ import { forgetMeetingPage, keepMeetingPage, readKeptMeetingPage, readKeptMeetin
 import { meetingWhen, MEETING_STATUS } from "~/library/list";
 import { MeetingMenu } from "~/library/meeting-menu";
 import { usePerry } from "~/perry/provider";
+import { AppActivityIndicator } from "~/t3/components/ui/AppActivityIndicator";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { Button } from "~/t3/components/ui/Button";
 import { EmptyState } from "~/t3/components/ui/EmptyState";
+import { ListRowLayout } from "~/t3/components/ui/ListRowLayout";
+import { ListSection } from "~/t3/components/ui/ListSection";
+import { RowPressable } from "~/t3/components/ui/RowPressable";
+import { MOBILE_SHAPE } from "~/t3/lib/designTokens";
 import { useMarkdownStyles } from "~/t3/features/threads/ThreadFeed";
 import { MobileEnrichedMarkdownText } from "~/t3/native/EnrichedMarkdownText";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
-import { font, useColors } from "~/theme";
+import { font } from "~/theme";
 import { ConnectionBanner, Empty, Loading } from "~/ui";
 import { useSteady } from "~/ui/steady";
 
@@ -49,7 +54,6 @@ export default function MeetingPage() {
   const { id = "" } = useLocalSearchParams<{ id: string }>();
   const { session, connection } = usePerry();
   const { key, serverId } = session!.server;
-  const colors = useColors();
   const offline = connection.status !== "online";
   const view = useOptionalQuery(api.meetings.get, { key, id });
   const [kept, setKept] = useState<{ summary: MeetingSummary | null; page: KeptMeetingPage | null } | undefined>(undefined);
@@ -73,7 +77,7 @@ export default function MeetingPage() {
 
   if (meeting) return <MeetingDetail key={meeting.id} meeting={meeting} serverKey={key} serverId={serverId} offline={offline} asSeen={!fresh} unreachable={offline || view.unavailable} />;
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <View className="flex-1 bg-screen">
       <Stack.Screen options={{ title: "" }} />
       <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerClassName="w-full max-w-[640px] self-center gap-4 px-4 pb-12 pt-3">
         <ConnectionBanner />
@@ -97,7 +101,6 @@ function MeetingDetail({ meeting, serverKey: key, serverId, offline: disconnecte
 }) {
   // The kept copy, until Perry answers (or while it can't): read only.
   const offline = disconnected || asSeen;
-  const colors = useColors();
   const theme = useUniwindTheme();
   const markdown = useMarkdownStyles().assistant.nativeTextStyle;
   const rename = useMutation(api.meetings.rename);
@@ -137,7 +140,7 @@ function MeetingDetail({ meeting, serverKey: key, serverId, offline: disconnecte
 
   const status = MEETING_STATUS[meeting.status];
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <View className="flex-1 bg-screen">
       <Stack.Screen options={{ title: "", headerRight: () => <MeetingMenu disabled={offline} onRename={() => titleBox.current?.focus()} onDelete={askDelete} /> }} />
       <KeyboardColumn>
         <ScrollView testID="meeting-page" contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
@@ -147,7 +150,7 @@ function MeetingDetail({ meeting, serverKey: key, serverId, offline: disconnecte
             <TextInput ref={titleBox} testID="meeting-title" accessibilityLabel="Meeting title" value={title} maxLength={160} editable={!offline}
               onFocus={() => { editing.current = true; edited.current = false; }} onChangeText={(text) => { edited.current = true; setTitle(text); }} onBlur={commitTitle} onSubmitEditing={() => titleBox.current?.blur()}
               returnKeyType="done" submitBehavior="blurAndSubmit" multiline={false}
-              style={{ ...font("semibold"), fontSize: 22, color: theme["--color-foreground"], paddingVertical: 2, ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}) }} />
+              style={{ ...font("bold"), fontSize: 26, letterSpacing: -0.4, color: theme["--color-foreground"], paddingVertical: 2, ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}) }} />
             <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
               <Text className="text-sm tabular-nums text-foreground-muted">{meetingWhen(meeting)}</Text>
               {status && meeting.status !== "done" ? <Text className={`text-sm ${meeting.status === "failed" ? "font-t3-medium text-warning-foreground" : "text-primary-text"}`}>· {status}</Text> : null}
@@ -159,8 +162,8 @@ function MeetingDetail({ meeting, serverKey: key, serverId, offline: disconnecte
           {live ? (
             <Text className="text-sm text-foreground-muted">Recording on your computer. Perry writes the notes when the call ends.</Text>
           ) : writing ? (
-            <View accessibilityRole="progressbar" accessibilityLabel="Writing your notes" className="flex-row items-start gap-3 rounded-[16px] bg-grouped-card px-4 py-4">
-              <ActivityIndicator color={theme["--color-primary"]} />
+            <View accessibilityRole="progressbar" accessibilityLabel="Writing your notes" className="flex-row items-start gap-3 border-continuous bg-grouped-card px-4 py-4" style={{ borderRadius: MOBILE_SHAPE.group.ios }}>
+              <AppActivityIndicator colorClassName="accent-icon-muted" />
               <Text className="min-w-0 flex-1 text-sm text-foreground">{waiting ? "This is taking longer than usual. Perry needs a connected engine to write it, and will finish as soon as one is free." : "Writing your notes. Usually under a minute."}</Text>
             </View>
           ) : meeting.summary.trim() ? (
@@ -169,7 +172,7 @@ function MeetingDetail({ meeting, serverKey: key, serverId, offline: disconnecte
           {!live && meeting.actions.length ? (
             <View testID="meeting-actions" className="gap-2">
               <Text accessibilityRole="header" textRole="footnote" className="px-2 font-t3-medium text-foreground-muted">Action items</Text>
-              <View className="overflow-hidden rounded-[20px] bg-grouped-card">
+              <View className="overflow-hidden border-continuous bg-grouped-card" style={{ borderRadius: MOBILE_SHAPE.group.ios }}>
                 {meeting.actions.map((action, index) => (
                   // oxlint-disable-next-line react/no-array-index-key -- addAction names an item by its place in the write-up
                   <ActionItem key={index} first={index === 0} text={action.text} owner={action.owner} added={action.added} disabled={offline}
@@ -184,13 +187,13 @@ function MeetingDetail({ meeting, serverKey: key, serverId, offline: disconnecte
               <MobileEnrichedMarkdownText markdown={meeting.thoughts} textStyle={markdown} />
             </View>
           ) : null}
-          <Pressable testID="meeting-transcript" accessibilityRole="button" accessibilityLabel="Transcript" accessibilityHint="Opens what was said"
-            onPress={() => router.push({ pathname: "/meeting/[id]/transcript", params: { id: meeting.id } })}
-            className="min-h-12 flex-row items-center gap-3 rounded-[16px] bg-grouped-card px-4 py-3 active:bg-row-hover">
-            <SymbolView name="text.alignleft" size={16} tintColorClassName="accent-icon-muted" type="monochrome" />
-            <Text className="min-w-0 flex-1 text-base text-foreground">Transcript</Text>
-            <SymbolView name="chevron.right" size={13} tintColorClassName="accent-icon-muted" type="monochrome" />
-          </Pressable>
+          <ListSection>
+            <RowPressable testID="meeting-transcript" accessibilityRole="button" accessibilityLabel="Transcript" accessibilityHint="Opens what was said"
+              onPress={() => router.push({ pathname: "/meeting/[id]/transcript", params: { id: meeting.id } })} className="bg-grouped-card">
+              <ListRowLayout icon="text.alignleft" label="Transcript"
+                accessory={<SymbolView name="chevron.right" size={14} tintColorClassName="accent-icon-subtle" type="monochrome" weight="semibold" />} />
+            </RowPressable>
+          </ListSection>
         </ScrollView>
         <AskBar meeting={meeting} disabled={offline} onHeight={setDock} />
       </KeyboardColumn>
@@ -224,7 +227,9 @@ function ActionItem({ text, owner, added, first, disabled, onAdd }: { text: stri
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   return (
-    <View testID="meeting-action" className={`gap-2 px-4 py-3 ${first ? "" : "border-t border-separator"}`}>
+    <>
+    {first ? null : <View className="ml-4 h-px bg-border-subtle" />}
+    <View testID="meeting-action" className="gap-2 px-4 py-3.5">
       <View className="flex-row items-start gap-3">
         <View className="min-w-0 flex-1 gap-0.5">
           <Text selectable className="text-base text-foreground">{text}</Text>
@@ -240,6 +245,7 @@ function ActionItem({ text, owner, added, first, disabled, onAdd }: { text: stri
       </View>
       {failed ? <Text accessibilityRole="alert" className="text-sm text-danger-foreground">{failed}</Text> : null}
     </View>
+    </>
   );
 }
 
@@ -321,18 +327,19 @@ function AskBar({ meeting, disabled, onHeight }: { meeting: MeetingView; disable
 
   return (
     <Animated.View testID="meeting-ask" onLayout={(event) => onHeight(event.nativeEvent.layout.height)}
-      style={[{ borderTopWidth: 1, borderTopColor: theme["--color-border-subtle"], backgroundColor: theme["--color-screen"] }, Platform.OS === "web" ? { paddingBottom: 8 } : padding]}>
+      style={[{ backgroundColor: theme["--color-screen"] }, Platform.OS === "web" ? { paddingBottom: 8 } : padding]}>
       <View className="w-full max-w-[640px] gap-1.5 self-center px-4 pt-2">
         {failed ? <Text accessibilityRole="alert" className="px-1 text-sm text-danger-foreground">{failed}</Text> : null}
         {shownAsking ? <Text accessibilityLiveRegion="polite" className="px-1 text-sm text-foreground-muted">Asking Perry…</Text> : null}
-        <View className="flex-row items-center gap-2 rounded-full border border-control-border bg-input pl-4 pr-1">
+        {/* T3's composer: one rounded field on its surface, the round send button inside it. */}
+        <View className="min-h-[52px] flex-row items-center gap-2 rounded-[26px] border border-composer-border bg-composer-surface pl-4 pr-1.5">
           <TextInput value={text} onChangeText={setText} editable={!disabled && !asking} placeholder={disabled ? "Ask when Perry is back" : "Ask about this meeting…"}
             accessibilityLabel="Ask about this meeting" returnKeyType="send" submitBehavior="blurAndSubmit" onSubmitEditing={send}
             placeholderTextColor={theme["--color-foreground-muted"]} cursorColor={theme["--color-focus"]} selectionColor={theme["--color-focus"]}
-            style={{ flex: 1, minHeight: 44, fontSize: 16, color: theme["--color-foreground"], ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}) }} />
+            style={{ flex: 1, minHeight: 48, fontSize: 16, ...font("regular"), color: theme["--color-foreground"], ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}) }} />
           <Pressable accessibilityRole="button" accessibilityLabel="Ask" disabled={!question || Boolean(asking) || disabled} onPress={send} hitSlop={6}
-            className={`h-9 w-9 items-center justify-center rounded-full ${question && !asking && !disabled ? "bg-primary" : "bg-subtle"}`}>
-            <SymbolView name="arrow.up" size={16} weight="bold" tintColorClassName={question && !asking && !disabled ? "accent-primary-foreground" : "accent-foreground-muted"} type="monochrome" />
+            className={`size-10 items-center justify-center rounded-full ${question && !asking && !disabled ? "bg-primary" : "bg-subtle-strong"}`}>
+            <SymbolView name="arrow.up" size={17} weight="bold" tintColorClassName={question && !asking && !disabled ? "accent-primary-foreground" : "accent-icon-subtle"} type="monochrome" />
           </Pressable>
         </View>
       </View>

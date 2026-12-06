@@ -158,3 +158,18 @@ environment filter) and `mobile/src/app/(paired)/settings/about.tsx` from `featu
 T3's `ListSection`, `ListRowLayout`, `ListToggleRow` and `ListActionRow`; `ListRow.tsx` and `ListActionRow.tsx` take a
 test id, named at their top. Pause reuses the Board's sheet, and its words, the On your computer list and the
 Notifications, Chats and Connection pages follow Perry's desktop and its earlier phone Settings.
+
+The Board, To-dos, Library, Settings and Pair screens, and the pages and sheets that open from them, are drawn as
+T3 Code's are. The Chats home's `native/glass-header-options.ts` and `native/scrollEdgeEffects.ts`, above, with
+`mobile/src/ui/header.tsx`, give those pages T3's clear bar, the tabs their name large at the top left. Adapted, each
+naming Perry's edits at its top: `components/ui/SheetHeader.tsx` (the
+inline header only, without actions, menus or the dismiss guard), the to-do's and the Board's sheets' top; and
+`PairingScanCard` and `PairingInputRow` from `features/connection/ConnectionsNewRouteScreen.tsx` as
+`mobile/src/t3/features/connection/PairingScanCard.tsx` (no FrostedCutout, Perry's words, "Pairing…" while a scanned
+code pairs), which the Pair screen lays out as T3's new-connection screen. `mobile/global.css` loads Inter Tight bold
+for T3's bold titles. The rows, sections, composer-style inputs, buttons and empty states on those screens are T3's
+`ListSection`, `ListRowLayout`, `ListActionRow`, `RowPressable`, `RadioIndicator`, `EmptyState` and
+`AppActivityIndicator` with no further edits, and `Button` (a disabled outline button stays outlined) and `Notice`
+(`announce`, so a notice on a screen behind another isn't read out), each naming Perry's edits at its top;
+`components/ui/AppSymbol.web.tsx` draws Android's Tabler icons in a browser, which has no SF Symbols.
+`mobile/src/ui/index.tsx` keeps the names the screens use as thin wrappers over them.

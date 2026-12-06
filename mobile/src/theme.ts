@@ -48,6 +48,7 @@ export const fonts = {
   regular: "InterTight_400Regular",
   medium: "InterTight_500Medium",
   semibold: "InterTight_600SemiBold",
+  bold: "InterTight_700Bold",
   mono: "JetBrainsMono_400Regular",
 };
 
@@ -55,6 +56,7 @@ const fallback: Record<keyof typeof fonts, TextStyle> = {
   regular: { fontWeight: "400" },
   medium: { fontWeight: "500" },
   semibold: { fontWeight: "600" },
+  bold: { fontWeight: "700" },
   mono: { fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }) },
 };
 
