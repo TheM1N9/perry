@@ -57,6 +57,21 @@ export function chatLabel(chat: Pick<ChatSummary, "channel" | "jobId" | "systemJ
   return undefined;
 }
 
+/**
+ * The small icon before a chat's label on its row, as T3's metadata line has its computer's: who the chat is with,
+ * what started it, or where it lives. It reads the label, so the kept list (which keeps only the label) shows it too.
+ */
+export function chatLabelIcon(label: string | undefined): "person.crop.circle" | "person.2" | "clock" | "robot" | "bubble.left" | "folder" | undefined {
+  if (!label) return undefined;
+  if (label.startsWith("Guest")) return "person.crop.circle";
+  if (label.startsWith("Group")) return "person.2";
+  if (label === "Perry job" || label === "Scheduled job") return "clock";
+  if (label === "Task" || label === "Agent") return "robot";
+  if (label === "Telegram" || label === "WhatsApp") return "bubble.left";
+  if (label === "Project") return "folder";
+  return undefined;
+}
+
 /** When something happened, by Perry's clock (E22). */
 export function when(at: number, now = serverNow()): string {
   const date = new Date(at);

@@ -1,9 +1,30 @@
+/**
+ * The four tabs, icon only as T3 Code's are, each keeping its name for VoiceOver and TalkBack. With Liquid Glass
+ * (iOS 26), T3's own floating tab bar stands in for the system one, with the round New chat button beside it
+ * (src/t3/features/layout/workspace/WorkspaceTabDock); before it, and on Android, the system tab bar shows, and New
+ * chat stays in the Chats header or floats over the list. The web keeps the words: it has no icons.
+ */
+import { useRouter, useSegments } from "expo-router";
 import { NativeTabs } from "expo-router/native-tabs";
+import { Platform, View } from "react-native";
 import { useNeedsYouBadge } from "~/board/count";
 import { useUnseenBadge } from "~/chats/badge";
 import { usePerry } from "~/perry/provider";
+import { WorkspaceTabDock } from "~/t3/features/layout/workspace/WorkspaceTabDock";
+import { NATIVE_LIQUID_GLASS_SUPPORTED } from "~/t3/native/native-glass";
 import { useTodosBadge } from "~/todos/badge";
 import { useColors } from "~/theme";
+
+/** Each tab's route, what it is called, its symbols and where it opens. */
+const TABS = [
+  { id: "(chats)", label: "Chats", icon: "text.bubble", selectedIcon: "text.bubble.fill", md: "chat", path: "/" },
+  { id: "board", label: "Board", icon: "checklist", md: "checklist", path: "/board" },
+  { id: "todos", label: "To-dos", icon: "checkmark.circle", md: "task_alt", path: "/todos" },
+  { id: "library", label: "Library", icon: "books.vertical", md: "folder_open", path: "/library" },
+] as const;
+
+/** The words stay only on the web, whose tab bar shows nothing else. */
+const LABEL_HIDDEN = Platform.OS !== "web";
 
 export default function TabsLayout() {
   const { session } = usePerry();
@@ -14,30 +35,48 @@ export default function TabsLayout() {
 
 function Tabs({ chatKey, serverId }: { chatKey: string; serverId: string }) {
   const colors = useColors();
-  const unseen = useUnseenBadge(chatKey);
-  const needs = useNeedsYouBadge(chatKey, serverId);
-  const todos = useTodosBadge(chatKey, serverId);
-  return (
-    <NativeTabs tintColor={colors.primary} backgroundColor={colors.background} badgeBackgroundColor={colors.destructive} indicatorColor={colors.brandSoft}>
-      <NativeTabs.Trigger name="(chats)">
-        <NativeTabs.Trigger.Icon sf="bubble.left.and.bubble.right" md="chat" />
-        <NativeTabs.Trigger.Label>Chats</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Badge hidden={!unseen}>{unseen}</NativeTabs.Trigger.Badge>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="board">
-        <NativeTabs.Trigger.Icon sf="checklist" md="checklist" />
-        <NativeTabs.Trigger.Label>Board</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Badge hidden={!needs}>{needs}</NativeTabs.Trigger.Badge>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="todos">
-        <NativeTabs.Trigger.Icon sf="checkmark.circle" md="task_alt" />
-        <NativeTabs.Trigger.Label>To-dos</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Badge hidden={!todos}>{todos}</NativeTabs.Trigger.Badge>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="library">
-        <NativeTabs.Trigger.Icon sf="books.vertical" md="folder_open" />
-        <NativeTabs.Trigger.Label>Library</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
+  const badges: Record<string, string | undefined> = {
+    "(chats)": useUnseenBadge(chatKey),
+    board: useNeedsYouBadge(chatKey, serverId),
+    todos: useTodosBadge(chatKey, serverId),
+  };
+  const tabs = (
+    <NativeTabs hidden={NATIVE_LIQUID_GLASS_SUPPORTED} tintColor={colors.primary} backgroundColor={colors.background} badgeBackgroundColor={colors.destructive} indicatorColor={colors.brandSoft}>
+      {TABS.map((tab) => (
+        <NativeTabs.Trigger key={tab.id} name={tab.id}>
+          <NativeTabs.Trigger.Icon sf={tab.icon} md={tab.md} />
+          <NativeTabs.Trigger.Label hidden={LABEL_HIDDEN}>{tab.label}</NativeTabs.Trigger.Label>
+          {tab.id in badges ? <NativeTabs.Trigger.Badge hidden={!badges[tab.id]}>{badges[tab.id]}</NativeTabs.Trigger.Badge> : null}
+        </NativeTabs.Trigger>
+      ))}
     </NativeTabs>
+  );
+  if (!NATIVE_LIQUID_GLASS_SUPPORTED) return tabs;
+  return (
+    <View style={{ flex: 1 }}>
+      {tabs}
+      <TabDock badges={badges} badgeColor={colors.destructive} />
+    </View>
+  );
+}
+
+/** T3's floating tabs and New chat, over the tabs (iOS 26). A chat opened from any tab covers them. */
+function TabDock({ badges, badgeColor }: { badges: Record<string, string | undefined>; badgeColor: string }) {
+  const router = useRouter();
+  const segments = useSegments() as string[];
+  const { connection } = usePerry();
+  const selected = TABS.find((tab) => segments.includes(tab.id))?.id ?? "(chats)";
+  return (
+    <WorkspaceTabDock
+      tabs={TABS.map((tab) => ({ id: tab.id, label: tab.label, icon: tab.icon, ...("selectedIcon" in tab ? { selectedIcon: tab.selectedIcon } : {}), ...(badges[tab.id] ? { badge: badges[tab.id] } : {}) }))}
+      selectedTab={selected}
+      badgeColor={badgeColor}
+      onSelectTab={(id) => {
+        const tab = TABS.find((candidate) => candidate.id === id);
+        if (tab) router.navigate(tab.path);
+      }}
+      // A new chat needs Perry: the button waits for the connection.
+      compose={{ label: "New chat", disabled: connection.status !== "online", onPress: () => router.push("/chat/new") }}
+    />
   );
 }

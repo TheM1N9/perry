@@ -6,7 +6,8 @@
 // are Perry's, in T3's order (approval, question, working with a spinner and how long, failed or not sent, new
 // reply), Working's time ticking each second, in what VoiceOver says too; a working chat keeps full emphasis rather
 // than receding; an unseen reply's title is semibold; the line under the title says what an approval wants, or else a
-// chat's kind (a guest, a project, a job), then the last message, and without one the time stays on the title's line;
+// chat's kind (a guest, a project, a job) after T3's small metadata icon, then the last message, all in T3's small
+// tertiary metadata text; the run status takes the time's place on the title's line, as T3's does;
 // there is no long-press menu, snooze, pin or archive; and VoiceOver and TalkBack get the swipe's action on the row.
 import { memo, useCallback, useMemo, useState, type ComponentProps } from "react";
 import { Platform, Pressable, useWindowDimensions, View, type TextLayoutEvent } from "react-native";
@@ -164,6 +165,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly timeLabel: string;
   /** What kind of chat it is ("Guest · read only", "Project"), or what an approval wants, on the line under the title. */
   readonly label?: string;
+  /** The small icon before the label, as T3's metadata line has its machine's. */
+  readonly labelIcon?: AppSymbolName;
   /** The last message's words, after the label on the line under the title. */
   readonly preview?: string;
   readonly pinned?: boolean;
@@ -218,7 +221,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     <Text className={cn("text-xs tabular-nums", tone.time)}>{props.timeLabel}</Text>
   ) : null;
   // T3's mobile layout: the title and the time on top, the run status in the time's place; under it the chat's kind or
-  // what an approval wants, and the last message, with the time at its end when the status took its place.
+  // what an approval wants after its small icon, and the last message.
   const secondLine = Boolean(props.label || props.preview);
   const cardContent = (
     <>
@@ -234,8 +237,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               <SymbolView name="pin" size={11} tintColorClassName={rowAppearance.mutedIconTintClassName} type="monochrome" />
             ) : null}
             {status ? <ThreadRowStatus value={status} /> : time}
-            {/* With nothing under the title, the time stays on the title's line, as T3 has it. */}
-            {status && !secondLine ? time : null}
           </View>
         </View>
         {props.snippet ? (
@@ -245,14 +246,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         ) : null}
       </View>
       {secondLine ? (
-        <View className="mt-0.5 flex-row items-center gap-2" style={{ minHeight: metrics.metadataLineHeight }}>
-          <Text className={cn("min-w-0 flex-1 text-sm", rowAppearance.tertiaryForegroundClassName)} numberOfLines={1}>
-            {props.label ? <Text className="text-sm font-t3-medium">{props.label}</Text> : null}
+        <View className="mt-1 flex-row items-center gap-1" style={{ minHeight: metrics.metadataLineHeight }}>
+          {props.label && props.labelIcon ? (
+            <SymbolView name={props.labelIcon} size={metrics.machineIconSize} tintColorClassName={rowAppearance.tertiaryIconTintClassName} type="monochrome" />
+          ) : null}
+          {/* Each part carries the tone: a nested text takes AppText's foreground colour, not its parent's. */}
+          <Text className={cn("min-w-0 flex-1 text-xs", rowAppearance.tertiaryForegroundClassName)} numberOfLines={1}>
+            {props.label}
             {props.label && props.preview ? " · " : null}
             {props.preview}
           </Text>
-          {/* The status took the time's place on top; the time keeps its own here. */}
-          {status ? <View className="shrink-0">{time}</View> : null}
         </View>
       ) : null}
     </>
@@ -326,6 +329,7 @@ export function useThreadRowMetrics() {
   return {
     titleLineHeight,
     metadataLineHeight: metadataTypography.lineHeight * fontScale,
+    machineIconSize: metadataTypography.fontSize * fontScale,
     onTitleTextLayout:
       Platform.OS === "android"
         ? ({ nativeEvent }: TextLayoutEvent) => {

@@ -1,7 +1,7 @@
 /**
  * How many chats have a reply the owner has not seen, for the Chats tab's badge (E25): a reply that finished
- * while the app was closed, or while another chat was open. It reads the chat list's first page, the same
- * query the list itself keeps (pages.ts), so it costs no extra call.
+ * while the app was closed, or while another chat was open. It reads the newest chats the Chats list shows, the
+ * owner's own (`personal`, as the list asks): a schedule's chats are on the Board, so their replies don't count here.
  */
 import { useCallback, useSyncExternalStore } from "react";
 import { functionName } from "@/client/backend";
@@ -10,14 +10,26 @@ import { listChatsPage, type ChatsPage } from "./contract";
 import { CHAT_PAGE } from "./pages";
 
 const NAME = functionName(listChatsPage);
+/** A Perry from before `personal` refuses it: the badge then counts every chat, as it did before. */
+const REFUSED = /Unexpected argument personal/;
+
+/** A page of the list, live; nothing for no arguments. */
+function usePage(key: string, personal: boolean, wanted: boolean): { page?: ChatsPage; error?: Error } {
+  const client = useConvex();
+  const args = useCallback(() => ({ key, cursor: null, numItems: CHAT_PAGE, ...(personal ? { personal } : {}) }), [key, personal]);
+  const subscribe = useCallback((notify: () => void) => wanted ? client.subscribe(NAME, args(), notify) : () => {}, [client, args, wanted]);
+  const snapshot = () => wanted ? client.snapshot(NAME, args()) : undefined;
+  useSyncExternalStore(subscribe, () => { const state = snapshot(); return state?.error ? `e:${state.error.message}` : state?.value; });
+  const state = snapshot();
+  return { page: state?.value as ChatsPage | undefined, error: state?.error };
+}
 
 export function useUnseenBadge(key: string): string | undefined {
-  const client = useConvex();
-  // The same arguments, in the same order, as the list's first page: one subscription for both.
-  const args = useCallback(() => ({ key, cursor: null, numItems: CHAT_PAGE }), [key]);
-  const subscribe = useCallback((notify: () => void) => client.subscribe(NAME, args(), notify), [client, args]);
+  const own = usePage(key, true, true);
+  const refused = Boolean(own.error && REFUSED.test(own.error.message));
+  const all = usePage(key, false, refused);
   // An error leaves no badge rather than taking the tabs down: the list itself says what went wrong.
-  const page = useSyncExternalStore(subscribe, () => client.snapshot(NAME, args()).value as ChatsPage | undefined);
+  const page = refused ? all.page : own.page;
   const count = page?.page.filter((chat) => chat.unseen).length ?? 0;
   return count === 0 ? undefined : count > 9 ? "9+" : String(count);
 }
