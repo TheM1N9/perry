@@ -206,11 +206,11 @@ export function EngineRow({ runnerId, computer, online, engine, plan, now }: {
   const updating = engine.updating;
   const updatingNow = updating?.status === "queued" || updating?.status === "waiting" || updating?.status === "running";
   const pending = request?.status === "queued" || request?.status === "running";
-  const installFailed = installable && updating?.install && updating.status === "error";
   // Too old for Perry: it is updated before it is signed in.
   const outdated = engine.update?.need === "required";
   // Not on that computer: Perry installs it there himself, into his own folder (runner/versions.ts, installPlan). One too old to start is there, and is updated.
   const installable = online && !engine.installed && !outdated && Boolean(engine.installable);
+  const installFailed = installable && updating?.install && updating.status === "error";
   // A provider account or key is connected. OpenCode's free models answer without one.
   const connected = Boolean(engine.auth.type || engine.auth.label);
   const ready = online && engine.installed && !pending;
