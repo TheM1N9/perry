@@ -1,7 +1,7 @@
 "use client";
 
 import { useTheme } from "next-themes";
-import { ChevronRightIcon, ExternalLinkIcon, LockIcon, MonitorIcon, MoonIcon, RefreshCwIcon, ShieldAlertIcon, ShieldCheckIcon, SmartphoneIcon, SunIcon, UserIcon } from "lucide-react";
+import { ChevronRightIcon, ExternalLinkIcon, LockIcon, MonitorIcon, MoonIcon, MoreHorizontalIcon, RefreshCwIcon, ShieldAlertIcon, ShieldCheckIcon, SmartphoneIcon, SunIcon, UserIcon } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useAction, useMutation, useQuery } from "@/client/react";
@@ -17,9 +17,11 @@ import { ago, errorText, useNow } from "@/lib/format";
 import { DEVICE_REFUSAL, useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupCard } from "@/components/ui/radio-group";
@@ -42,13 +44,13 @@ import { Activity } from "./activity";
 import { ApprovalRules, Computers, RecentRequests } from "./computer";
 import { SyncDevices } from "../sync-devices";
 import { YourAssistant } from "./memory";
-import { PerryShare, PlanUsage, planState, RefreshPlans, usePlans } from "./usage";
-import { WARN_PERCENT } from "@/convex/lib/usage";
+import { EvenPaceKey, Note, PerryUsed, PlanLeft, planNote, PlansRead, usedText, usePlans } from "./usage";
+import { evenLeft, FRESH_MS } from "@/convex/lib/usage";
 import type { EngineOverview } from "@/convex/usage";
 import { ProviderIcon } from "../provider-icon";
-import { accountOf, DefaultEngine, isConnected } from "./engine-default";
+import { DefaultEngine, isConnected } from "./engine-default";
 import { dashboardAnalyticsAllowed, setDashboardAnalyticsConsent } from "@/lib/analytics";
-import { ActionButton, CodeDisplay, CommandLine, EmptyState, InfoTip, List, ListSkeleton, SecretInput, Section, SettingRow, SettingRows, StatusBadge, type Tone } from "../common";
+import { ActionButton, attempt, CodeDisplay, CommandLine, EmptyState, InfoTip, List, ListSkeleton, SecretInput, Section, SettingRow, SettingRows, StatusBadge } from "../common";
 import { Internet } from "./internet";
 import { ChatRetention } from "../chat-retention";
 
@@ -80,7 +82,7 @@ export function SettingsSectionScreen({ section }: { section: keyof typeof SECTI
 }
 
 /**
- * Settings → Engines: the default, each engine with its plan, and Perry's share. Shown once all of it is in (the
+ * Settings → Engines: the default, each engine with what is left of its plan, and what Perry used. Shown once all of it is in (the
  * client keeps each answer, so the parts read it at once): each part arriving on its own would push the next down.
  */
 function EnginesSection() {
@@ -92,7 +94,7 @@ function EnginesSection() {
     // Not a Section: a search jump (?find=Engines) would mark this and lose it when the real one mounts.
     return <div aria-busy data-section-loading><ListSkeleton rows={4} /></div>;
   }
-  return <><DefaultEngine /><Engines /><PerryShare /></>;
+  return <><DefaultEngine /><Engines /><PerryUsed /></>;
 }
 
 /** Settings → Devices: what is paired, the computers Perry works on, and sync. Shown together, as Engines is, so a jump to Sync lands on it. */
@@ -108,56 +110,44 @@ function DevicesSection() {
 /**
  * Perry thinks with a coding agent on a connected computer, signed in with the
  * owner's own subscription: each computer's engines, signing them in and out,
- * and how much of each plan is used (convex/usage.ts). A plan is the account's,
- * not the computer's, so it shows once: of the computers on the account last
- * read, under one online and signed in, or else the first. The Gemini API key, Antigravity's way in, is entered here too.
+ * and what is left of each plan as that computer read it (convex/usage.ts), since
+ * two may be signed in to two accounts. The Gemini API key, Antigravity's way in, is entered here too.
  */
 function Engines() {
   const { dashboardKey } = useSession();
   const computers = useQuery(api.engines.list, { key: dashboardKey });
   const current = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
-  const { value: plans, unavailable } = usePlans();
+  const { value: plans } = usePlans();
   const now = useNow(30_000);
-  // Both at once, so the plans don't push the rows down as they arrive (EnginesSection waits for them already).
-  const loading = computers === undefined || (plans === undefined && !unavailable);
-  const planOn = new Map<EngineKind, { plan: EngineOverview; computer: Id<"runners"> }>();
-  for (const plan of plans?.engines ?? []) {
-    const all = (computers ?? []).flatMap((computer) => computer.engines.filter((engine) => engine.kind === plan.kind)
-      .map((engine) => ({ id: computer.id, online: computer.online, signedIn: engine.signedIn, account: accountOf(computer, engine) })));
-    // By account, not by which computer read it last: two on one account take turns, and the plan would move between them.
-    const reader = all.find((computer) => computer.id === (plan.from.limits ?? plan.from.unread ?? plan.from.hit)?.id);
-    const on = !reader ? all : reader.signedIn ? all.filter((computer) => computer.account === reader.account) : [reader];
-    const shown = on.find((computer) => computer.online && computer.signedIn) ?? on.find((computer) => computer.signedIn) ?? on[0];
-    if (shown) planOn.set(plan.kind, { plan, computer: shown.id });
-  }
-  const none = !(computers ?? []).some((computer) => computer.engines.some(isConnected));
+  // Settings waits for them before it shows this (EnginesSection).
+  if (computers === undefined) return null;
+  const none = !computers.some((computer) => computer.engines.some(isConnected));
   // A default that can't answer anywhere now stays in sight, with the way to put it right.
-  const broken = current && !(computers ?? []).some((computer) => computer.online && computer.engines.some((engine) => engine.kind === current && isConnected(engine))) ? current : undefined;
-  const planOf = (runnerId: Id<"runners">, kind: EngineKind) => planOn.get(kind)?.computer === runnerId ? planOn.get(kind)?.plan : undefined;
+  const broken = current && !computers.some((computer) => computer.online && computer.engines.some((engine) => engine.kind === current && isConnected(engine))) ? current : undefined;
+  const readings = (plans?.engines ?? []).flatMap((plan) => Object.values(plan.readings));
+  const paced = readings.some(({ limits }) => limits && now - limits.at < FRESH_MS && limits.windows.some((window) => evenLeft(window, now) !== undefined));
 
   return (
-    <Section title="Engines" tip={`Coding agents on your computers, signed in with your own subscriptions. Usage counts all your use of a plan; Perry warns from ${WARN_PERCENT}%.`}
-      actions={plans && computers?.length ? <RefreshPlans overview={plans} now={now} /> : undefined}>
-      {loading && <ListSkeleton rows={2} />}
-      {!loading && computers.length === 0 && <EmptyState title="No computer connected">In the Perry app’s menu, choose Start Perry, or Restart Perry if it says he’s running.</EmptyState>}
-      {!loading && computers.length > 0 && (
-        <div className="space-y-6">
-          {computers.map((computer) => (
-            <div key={computer.id} aria-label={computer.name} role="group">
-              <div className="flex flex-wrap items-baseline gap-2">
-                <h3 className="font-medium">{computer.name}</h3>
-                <StatusBadge>{computer.online ? "Online" : "Offline"}</StatusBadge>
+    <section aria-label="Engines" className="mt-6 scroll-mt-16 rounded-sm outline-offset-8 outline-primary/50 data-found:outline-2">
+      {computers.length === 0 && <EmptyState title="No computer connected">Open the Perry app on the computer he should work on.</EmptyState>}
+      <div className="space-y-8">
+        {computers.map((computer, index) => (
+          <div key={computer.id} aria-label={computer.name} role="group">
+            <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-4">
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-semibold">{computer.name}</h2>
+                {!computer.online && <StatusBadge>Off</StatusBadge>}
               </div>
-              {!computer.online && <p className="mt-0.5 text-xs text-muted-foreground">Start Perry on it.</p>}
-              {computer.online && computer.engines.length === 0 && <Waiting>Checking its engines…</Waiting>}
-              <ComputerEngines name={computer.name} engines={computer.engines} broken={broken} none={none}
-                row={(engine) => <EngineRow runnerId={computer.id} computer={computer.name} online={computer.online} engine={engine} usage={planOf(computer.id, engine.kind)} now={now} />} />
+              {plans && <div className="flex items-center gap-4">{index === 0 && paced && <EvenPaceKey />}<PlansRead overview={plans} runnerId={computer.id} refresh={index === 0} now={now} /></div>}
             </div>
-          ))}
-        </div>
-      )}
-      <KeyRow name="GEMINI_API_KEY" className="mt-4 border-t" />
-    </Section>
+            {computer.online && computer.engines.length === 0 && <Waiting>Checking its engines…</Waiting>}
+            <ComputerEngines name={computer.name} engines={computer.engines} broken={broken} none={none}
+              row={(engine) => <EngineRow runnerId={computer.id} computer={computer.name} online={computer.online} engine={engine} plan={plans?.engines.find((plan) => plan.kind === engine.kind)} now={now} />} />
+          </div>
+        ))}
+      </div>
+      <KeyRow name="GEMINI_API_KEY" className="mt-6" />
+    </section>
   );
 }
 
@@ -181,13 +171,13 @@ function ComputerEngines({ name, engines, broken, none, row }: {
   if (joining.length && !open) setFirst([...first, ...joining]);
   const top = engines.filter((engine) => first.includes(engine.kind));
   const rest = engines.filter((engine) => !first.includes(engine.kind));
-  const list = (shown: EngineView[], label: string) => <List label={label} className="mt-1">{shown.map((engine) => <li key={engine.kind} className="py-4">{row(engine)}</li>)}</List>;
+  const list = (shown: EngineView[], label: string) => <ul aria-label={label}>{shown.map((engine) => <li key={engine.kind} className="py-3">{row(engine)}</li>)}</ul>;
   if (!top.length && open === "whole") return list(rest, `Engines on ${name}`);
   return (
     <>
       {top.length > 0 && list(top, `Engines on ${name}`)}
       {rest.length > 0 && (
-        <Collapsible open={Boolean(open)} onOpenChange={setOpen} className={cn(top.length > 0 && "border-t")}>
+        <Collapsible open={Boolean(open)} onOpenChange={setOpen}>
           <CollapsibleTrigger className="group flex min-h-11 w-full cursor-pointer items-center gap-1.5 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
             <ChevronRightIcon className="size-4 transition-transform group-data-panel-open:rotate-90" aria-hidden />
             {open ? "Show fewer engines" : `Show ${rest.length} ${top.length ? "more " : ""}${rest.length === 1 ? "engine" : "engines"}`}
@@ -200,11 +190,12 @@ function ComputerEngines({ name, engines, broken, none, row }: {
 }
 
 /**
- * One engine on one computer, by its logo: whether it is there and signed in, signing it in or out, and in Settings
- * how much of its plan is used. The welcome page shows it too.
+ * One engine on one computer, by its logo: its account and, in Settings, what is left of its plan, with signing in,
+ * installing or updating beside it and the rest in its menu. Signed in is the usual state, so only trouble is named.
+ * The welcome page shows it too.
  */
-export function EngineRow({ runnerId, computer, online, engine, usage, now }: {
-  runnerId: Id<"runners">; computer: string; online: boolean; engine: EngineView; usage?: EngineOverview; now?: number;
+export function EngineRow({ runnerId, computer, online, engine, plan, now }: {
+  runnerId: Id<"runners">; computer: string; online: boolean; engine: EngineView; plan?: EngineOverview; now?: number;
 }) {
   const { dashboardKey } = useSession();
   const requestAuth = useMutation(api.engines.requestAuth);
@@ -217,77 +208,65 @@ export function EngineRow({ runnerId, computer, online, engine, usage, now }: {
   // Not on that computer: Perry installs it there himself, into his own folder (runner/versions.ts, installPlan).
   const installable = online && !engine.installed && Boolean(engine.installable);
   const installFailed = installable && updating?.install && updating.status === "error";
-  const unavailable = !online ? "This computer is offline." : !engine.installed
-    ? installable ? `${engine.label} isn't installed on this computer yet.` : `${engine.label} isn't installed or can't start on this computer.` : null;
   // Too old for Perry: it is updated before it is signed in.
   const outdated = engine.update?.need === "required";
   // A provider account or key is connected. OpenCode's free models answer without one.
   const connected = Boolean(engine.auth.type || engine.auth.label);
-  const state: { tone: Tone; label: string } = !online ? { tone: "neutral", label: "Offline" }
-    : !engine.installed ? { tone: "danger", label: `${engine.label} unavailable` }
-    : engine.signedIn && !connected ? { tone: "success", label: "Ready" }
-    : engine.signedIn ? { tone: "success", label: "Signed in" } : { tone: "warning", label: "Signed out" };
-  const update: { tone: Tone; label: string } | null = online && engine.update
-    ? engine.update.need === "required" ? { tone: "danger", label: "Update required" } : { tone: "info", label: "Update available" }
-    : null;
-  const running = usage && now !== undefined ? planState(usage, now) : null;
-  // One pill at most, for what needs you first; everything else is said in words beside it.
-  const pill = update?.tone === "danger" ? update : state.tone === "danger" || state.tone === "warning" ? state : running;
-  const plan = engine.auth.plan ? ` ${engine.auth.plan[0].toUpperCase()}${engine.auth.plan.slice(1)}` : "";
-  const account = engine.signedIn
-    ? connected
-      ? `${engine.auth.label ?? "Signed in"}${plan}${engine.auth.email ? ` · ${engine.auth.email}` : ""}`
-      : "No account needed for its free models."
-    : engine.auth.type ? `${engine.label} is using ${engine.auth.label ?? engine.auth.type}` : "Not signed in";
+  const ready = online && engine.installed && !pending;
+  const usage = plan?.readings[runnerId];
+  // It was in use here: its plan has been read, or Perry ran on it.
+  const known = Boolean(usage || plan?.week.turns);
+  const account = engine.signedIn && connected ? `${engine.auth.label ?? "Signed in"}${engine.auth.plan ? ` ${engine.auth.plan[0].toUpperCase()}${engine.auth.plan.slice(1)}` : ""}`
+    : engine.signedIn ? "Free models" : engine.auth.type ? `Using ${engine.auth.label ?? engine.auth.type}` : undefined;
+  const trouble = !engine.installed ? installable ? "Not installed" : online ? "Can't start on this computer" : undefined
+    : outdated ? "Update required" : !engine.signedIn && known ? "Signed out" : undefined;
+  const limits = plan && now !== undefined && engine.signedIn && connected ? planNote(plan, usage, now) : null;
   const interaction = request?.status === "running" ? request.interaction : undefined;
   const ask = (kind: "login" | "logout", method?: string) => requestAuth({ key: dashboardKey, runnerId, engine: engine.kind, kind, ...(method ? { method } : {}) });
   // Antigravity is experimental: a Gemini API key is the way in, and Google's own sign-in comes with Google's warning.
   const experimental = engine.kind === "antigravity";
+  const methods = engine.methods?.length ? engine.methods : [{ id: undefined, label: SIGN_IN_LABELS[engine.kind] }];
+  const facts = [engine.signedIn && engine.auth.email, engine.version && `Version ${engine.version}`, plan && plan.week.turns > 0 && `Perry used this week: ${usedText(plan.week)}`, plan?.note].filter((fact): fact is string => Boolean(fact));
   return (
-    <div aria-label={`${engine.label} on ${computer}`} data-find={`${engine.label} on ${computer}`} className="flex scroll-mt-16 gap-3 rounded-sm outline-offset-8 outline-primary/50 data-found:outline-2">
-      <span className="grid size-8 shrink-0 place-items-center rounded-md border bg-background" aria-hidden>
-        <ProviderIcon engine={engine.kind} className="size-[18px]" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-start gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="text-sm font-medium">{engine.label}</span>
-              {usage && <InfoTip>{usage.note}</InfoTip>}
-              {pill && <StatusBadge tone={pill.tone}>{pill.label}</StatusBadge>}
-              <span className="text-xs text-muted-foreground">
-                {[experimental && "Experimental", pill !== state && state.label, update && pill !== update && update.label, running && pill !== running && running.label, engine.version].filter(Boolean).join(" · ")}
-              </span>
-            </div>
-            <p className="mt-0.5 text-sm text-muted-foreground">{account}{unavailable && ` · ${unavailable}`}</p>
-            {engine.message && !installable && <p className="mt-0.5 text-sm text-pretty text-muted-foreground">{engine.message}</p>}
-          </div>
-          {engine.signedIn && connected
-            ? <ActionButton variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" disabled={Boolean(unavailable) || pending}
-                action={() => ask("logout")}
-                confirm={{ title: `Sign out of ${engine.label} on ${computer}?`, body: `Perry can't use ${engine.label} on this computer until you sign in again.`, label: "Sign out" }}>Sign out</ActionButton>
-            : installable && !updatingNow
-              ? <ActionButton size="sm" action={() => requestInstall({ key: dashboardKey, runnerId, engine: engine.kind })}>{installFailed ? "Try again" : `Install ${engine.label}`}</ActionButton>
-            // Signing in shows only when it can happen: offline, missing or too old, the line above says why instead.
-            : unavailable || pending || outdated ? null
+    <div aria-label={`${engine.label} on ${computer}`} data-find={`${engine.label} on ${computer}`} className="scroll-mt-16 rounded-sm outline-offset-8 outline-primary/50 data-found:outline-2">
+      <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-2">
+        <span className="grid size-8 shrink-0 place-items-center rounded-md border bg-background" aria-hidden>
+          <ProviderIcon engine={engine.kind} className="size-[18px]" />
+        </span>
+        <div className="min-w-32 flex-1">
+          <p className="text-sm font-medium">{engine.label}</p>
+          {(trouble || account || limits || experimental) && (
+            <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground" data-engine-state>
+              {experimental && <span>Experimental</span>}
+              {trouble && (known || outdated || !online ? <Note tone="warning">{trouble}</Note> : <span>{trouble}</span>)}
+              {account && <span>{account}</span>}
+              {limits && <span>{limits}</span>}
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {installable && !updatingNow
+            ? <ActionButton size="sm" variant={installFailed || known ? "default" : "outline"} action={() => requestInstall({ key: dashboardKey, runnerId, engine: engine.kind })}>{installFailed ? "Try again" : <>Install<span className="sr-only"> {engine.label}</span></>}</ActionButton>
+            // Signing in shows only when it can happen. An engine that answers without an account has it in its menu.
+            : !ready || outdated || engine.signedIn ? null
             : experimental
               ? (
-                <div className="flex flex-wrap gap-2">
-                  <ActionButton size="sm" action={() => ask("login", "gemini-api-key")}>Use Gemini API key</ActionButton>
+                <>
+                  <ActionButton size="sm" variant="outline" action={() => ask("login", "gemini-api-key")}>Use Gemini API key</ActionButton>
                   <ActionButton variant="outline" size="sm" action={() => ask("login", "oauth-personal")}
                     confirm={{ title: "Sign in with Google? (Experimental)", body: <GoogleWarning />, label: "Sign in anyway" }}>{SIGN_IN_LABELS[engine.kind]}</ActionButton>
-                </div>
+                </>
               )
-            : engine.methods?.length
-              ? (
-                <div className="flex flex-wrap gap-2">
-                  {engine.methods.map((method, index) => (
-                    <ActionButton key={method.id} variant={index ? "outline" : "default"} size="sm" action={() => ask("login", method.id)}>{method.label}</ActionButton>
-                  ))}
-                </div>
-              )
-              : <ActionButton size="sm" action={() => ask("login")}>{SIGN_IN_LABELS[engine.kind]}</ActionButton>}
+              : methods.map((method, index) => <ActionButton key={method.id ?? "only"} variant={index || plan && !known ? "outline" : "default"} size="sm" action={() => ask("login", method.id)}>{method.label}</ActionButton>)}
+          {engine.installed && (engine.signedIn || facts.length > 0) && (
+            <EngineMenu label={engine.label} computer={computer} facts={facts}
+              signIn={ready && !outdated && engine.signedIn && !connected ? methods.map((method) => ({ label: method.label, run: () => ask("login", method.id) })) : []}
+              signOut={engine.signedIn && connected ? { disabled: !ready, run: () => ask("logout") } : undefined} />
+          )}
         </div>
+      </div>
+      <div className="sm:pl-11">
+        {engine.message && !installable && <p className="mt-0.5 text-sm text-pretty text-muted-foreground">{engine.message}</p>}
         {experimental && !engine.signedIn && (
           <p className="mt-2 text-xs text-pretty text-muted-foreground">
             Google may suspend accounts that sign in this way. A Gemini API key is safer. <a className="link" href="https://antigravity.google/docs/faq/" target="_blank" rel="noopener noreferrer">Google&apos;s FAQ</a>
@@ -317,9 +296,45 @@ export function EngineRow({ runnerId, computer, online, engine, usage, now }: {
         {request?.status === "error" && request.error && (request.kind === "logout"
           ? <p className="mt-2 text-sm text-pretty text-destructive">Sign-out didn&apos;t finish: {request.error}.</p>
           : <p className="mt-2 text-sm text-pretty text-destructive">Didn&apos;t finish: {request.error?.replace(/\.+$/, "")}. Try again.</p>)}
-        {usage && now !== undefined && <PlanUsage engine={usage} runnerId={runnerId} accountPlan={engine.auth.plan} now={now} />}
+        {plan && now !== undefined && engine.signedIn && connected && <PlanLeft engine={plan} usage={usage} now={now} />}
       </div>
     </div>
+  );
+}
+
+/** What is worth knowing about an engine but not worth a line, and signing it out. */
+function EngineMenu({ label, computer, facts, signIn, signOut }: {
+  label: string; computer: string; facts: string[]; signIn: Array<{ label: string; run: () => Promise<unknown> }>; signOut?: { disabled: boolean; run: () => Promise<unknown> };
+}) {
+  const [asking, setAsking] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button ref={trigger} variant="ghost" size="icon-sm" className="relative touch-manipulation text-muted-foreground before:absolute before:-inset-1.5" aria-label={`More for ${label} on ${computer}`} />}><MoreHorizontalIcon /></DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-auto max-w-72">
+          <DropdownMenuGroup>
+            {facts.length > 0 && <DropdownMenuLabel className="grid gap-1 font-normal text-pretty">{facts.map((fact) => <span key={fact} className="[overflow-wrap:anywhere]">{fact}</span>)}</DropdownMenuLabel>}
+            {signIn.map((way) => <DropdownMenuItem key={way.label} className="min-h-11 sm:min-h-8" onClick={() => void attempt(way.run)}>{way.label}</DropdownMenuItem>)}
+            {signOut && <DropdownMenuItem variant="destructive" className="min-h-11 sm:min-h-8" disabled={signOut.disabled} onClick={() => setAsking(true)}>Sign out…</DropdownMenuItem>}
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {signOut && (
+        <AlertDialog open={asking} onOpenChange={setAsking}>
+          <AlertDialogContent size="sm" finalFocus={trigger}>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Sign out of {label} on {computer}?</AlertDialogTitle>
+              <AlertDialogDescription>Perry can&apos;t use {label} on this computer until you sign in again.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction variant="destructive" onClick={() => { setAsking(false); void attempt(signOut.run); }}>Sign out</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
+    </>
   );
 }
 

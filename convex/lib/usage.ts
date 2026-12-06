@@ -60,6 +60,25 @@ export function windowLabel(minutes?: number | null): string {
 /** A window as it stands now: one whose reset has passed has started again, so nothing of it is known to be used. */
 export const usedNow = (window: PlanWindow, now: number) => window.resetsAt !== undefined && window.resetsAt <= now ? 0 : window.usedPercent;
 
+/** A reading older than this says nothing sure about now: its computer is off, or the reads fail. */
+export const FRESH_MS = 30 * 60_000;
+
+/** What would be left of a window now if it were used evenly until it resets, 0 to 100. Unknown unless the engine says how long it is. */
+export function evenLeft(window: PlanWindow, now: number): number | undefined {
+  if (!window.minutes || !window.resetsAt || window.resetsAt <= now) return undefined;
+  return Math.min(100, (window.resetsAt - now) / (window.minutes * 60_000) * 100);
+}
+
+/** Several computers' readings of one engine as one: the newest of each part. */
+export function newestUsage(readings: EngineUsage[]): EngineUsage {
+  const newest = <T extends { at: number }>(parts: Array<T | undefined>) => parts.reduce((best, part) => part && part.at >= (best?.at ?? 0) ? part : best, undefined);
+  const limits = newest(readings.map((reading) => reading.limits));
+  const hit = newest(readings.map((reading) => reading.hit));
+  const unread = newest(readings.map((reading) => reading.unread));
+  // A failed read on one computer is moot once any computer has read the limits since.
+  return { ...(limits ? { limits } : {}), ...(hit ? { hit } : {}), ...(unread && (limits?.at ?? 0) < unread.at ? { unread } : {}) };
+}
+
 export type LimitLevel = "ok" | "low" | "out";
 
 /**
