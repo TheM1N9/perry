@@ -47,7 +47,7 @@ export type UpdateResult = {
 };
 
 /** A git command in the checkout. It never asks for a password: nobody is there to answer. */
-export function git(repo: string, args: string[], timeoutMs = 30_000): Promise<{ ok: boolean; output: string }> {
+export function git(repo: string, args: string[], timeoutMs = 30_000): Promise<{ ok: boolean; output: string; code?: number | string | null }> {
   return new Promise((resolve) => {
     execFile("git", args, {
       cwd: repo,
@@ -57,14 +57,27 @@ export function git(repo: string, args: string[], timeoutMs = 30_000): Promise<{
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" },
     }, (error, stdout, stderr) => {
       const output = `${stdout ?? ""}${stderr ?? ""}`.trim();
-      resolve({ ok: !error, output: output || (error?.killed ? "it took too long" : error?.message ?? "") });
+      resolve({ ok: !error, code: error ? error.code : 0, output: output || (error?.killed ? "it took too long" : error?.message ?? "") });
     });
   });
 }
 
 /** The commit this server started on, read once: an update restarts it. */
 let commit: Promise<string | null> | null = null;
-export const runningCommit = () => commit ??= git(process.cwd(), ["rev-parse", "HEAD"], 5_000).then((result) => (result.ok && /^[0-9a-f]{40}$/.test(result.output) ? result.output : null));
+export const runningCommit = () => commit ??= git(process.cwd(), ["rev-parse", "HEAD"], 5_000).then((result) => {
+  if (result.ok && /^[0-9a-f]{40}$/.test(result.output)) return result.output;
+  // git may answer next time.
+  commit = null;
+  return null;
+});
+
+/** Whether this server has everything in a commit; null when git can't say, as of one it doesn't know. */
+export async function runs(other: string): Promise<boolean | null> {
+  const here = await runningCommit();
+  if (!here || !/^[0-9a-f]{40}$/.test(other)) return null;
+  const { code } = await git(process.cwd(), ["merge-base", "--is-ancestor", other, here]);
+  return code === 0 ? true : code === 1 ? false : null;
+}
 
 const firstLine = (text: string) => text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
 

@@ -26,7 +26,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ path
   const file = path.length === 2 && path[0] === "files" ? await phoneFile(path[1]) : null;
   if (!file) return new Response(null, { status: 404 });
   const { size } = await stat(/*turbopackIgnore: true*/ file);
-  return new Response(Readable.toWeb(createReadStream(/*turbopackIgnore: true*/ file)) as ReadableStream, {
+  // Next answers HEAD with this too, and never reads the body: an open file would stay open.
+  return new Response(request.method === "HEAD" ? null : Readable.toWeb(createReadStream(/*turbopackIgnore: true*/ file)) as ReadableStream, {
     headers: { "content-type": "application/octet-stream", "content-length": String(size), "cache-control": "public, max-age=31536000, immutable" },
   });
 }

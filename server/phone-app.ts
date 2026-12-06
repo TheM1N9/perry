@@ -3,7 +3,7 @@ import { createHash, verify, X509Certificate } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { git, runningCommit } from "../convex/lib/checkout";
+import { runs } from "../convex/lib/checkout";
 import { channelBase } from "../pet/desktop/version.js";
 import { isPrebuilt, PATHS } from "../runner/home";
 
@@ -37,7 +37,8 @@ const build = (folder: string, name: string) => join(/*turbopackIgnore: true*/ f
 export async function phoneUpdates(): Promise<Update[]> {
   const folders = carries() ? [join(/*turbopackIgnore: true*/ REPO, "phone-app")] : (await list(KEPT)).filter((name) => COMMIT.test(name)).map((name) => join(/*turbopackIgnore: true*/ KEPT, name));
   const found = await Promise.all(folders.map(async (folder): Promise<Update | null> => {
-    const manifests = await Promise.all((await list(join(/*turbopackIgnore: true*/ folder, "ios"))).map(async (name) => JSON.parse(await readFile(/*turbopackIgnore: true*/ join(build(folder, name), "manifest.json"), "utf8")) as Manifest));
+    // Not whole, or not readable: none.
+    const manifests = await Promise.all((await list(join(/*turbopackIgnore: true*/ folder, "ios"))).map(async (name) => JSON.parse(await readFile(/*turbopackIgnore: true*/ join(build(folder, name), "manifest.json"), "utf8")) as Manifest)).catch(() => []);
     return manifests.length ? { folder, commit: manifests[0].extra.perry.commit, builds: manifests.map(({ runtimeVersion, createdAt }) => ({ runtimeVersion, createdAt })) } : null;
   }));
   return found.filter((update) => update !== null).sort((a, b) => b.builds[0].createdAt.localeCompare(a.builds[0].createdAt));
@@ -60,42 +61,57 @@ export async function phoneFile(sha256: string): Promise<string | null> {
 
 // --- Getting the nightly's, for a checkout ------------------------------------------------
 
-/** Whether this Perry has everything in `commit`. One git doesn't know is newer, or another branch's: no. */
-const has = async (commit: string) => {
-  const here = await runningCommit();
-  return Boolean(here && COMMIT.test(commit) && (await git(REPO, ["merge-base", "--is-ancestor", commit, here])).ok);
-};
+/** The nightly whose update wasn't taken, and when: not downloaded again at every look. */
+let refused = { commit: "", at: 0 };
+const AGAIN_MS = 60 * 60_000;
 
-/** The nightly's commit whose update was refused: not downloaded again and again. */
-let refused = "";
+const clear = () => rm(/*turbopackIgnore: true*/ WORK, { recursive: true, force: true });
+
+/**
+ * Lets go of what is not to be served: one newer than this Perry, who went back to an older commit; all but the last
+ * two; one that can't be read. Moved away first, so one half deleted is never served.
+ */
+async function tidy() {
+  const whole = await phoneUpdates();
+  const newer = new Set<string>();
+  for (const { folder, commit } of whole) if (await runs(commit) === false) newer.add(folder);
+  const keep = new Set(whole.map(({ folder }) => folder).filter((folder) => !newer.has(folder)).slice(0, KEEP));
+  for (const name of await list(KEPT)) {
+    const folder = join(/*turbopackIgnore: true*/ KEPT, name);
+    if (!COMMIT.test(name) || keep.has(folder)) continue;
+    await clear();
+    await rename(/*turbopackIgnore: true*/ folder, WORK);
+  }
+  await clear();
+}
 
 /** Looks at the nightly, and gets its update when it is for this Perry. What can't be got now is for the next look. */
 export async function lookForPhoneApp(): Promise<void> {
   if (carries()) return;
-  // One newer than this Perry, who went back to an older commit, goes; as does all but the last two.
-  let kept = 0;
-  for (const update of await phoneUpdates()) if (!(await has(update.commit)) || ++kept > KEEP) await rm(/*turbopackIgnore: true*/ update.folder, { recursive: true, force: true });
+  await tidy();
   const base = channelBase("nightly", process.env.PERRY_RELEASES?.trim());
   const get = (name: string, ms: number) => fetch(`${base}/${name}`, { signal: AbortSignal.timeout(ms) }).then(async (response) => response.ok ? Buffer.from(await response.arrayBuffer()) : null).catch(() => null);
   const release = await get("release.json", 30_000);
   const commit = release && String((JSON.parse(release.toString("utf8")) as { commit?: unknown }).commit);
-  if (!commit || commit === refused || existsSync(/*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ KEPT, commit)) || !(await has(commit))) return;
+  if (!commit || (commit === refused.commit && Date.now() - refused.at < AGAIN_MS)) return;
+  // One git doesn't know is newer, or another branch's.
+  if (!(await runs(commit)) || existsSync(/*turbopackIgnore: true*/ join(/*turbopackIgnore: true*/ KEPT, commit))) return;
   const archive = await get("phone-app.tar.gz", 5 * 60_000);
   if (!archive) return;
   try {
     await take(archive);
   } catch (error) {
-    refused = commit;
+    refused = { commit, at: Date.now() };
     console.warn(`[perry] the phone app's update from ${commit.slice(0, 7)} was not taken: ${error instanceof Error ? error.message : String(error)}`);
   } finally {
-    await rm(/*turbopackIgnore: true*/ WORK, { recursive: true, force: true });
+    await clear();
   }
 }
 
 /** The update in an archive, kept once every part of it is what was signed, and none of what else the archive holds. */
 async function take(archive: Buffer): Promise<void> {
   const [unpacked, whole] = [join(/*turbopackIgnore: true*/ WORK, "unpacked"), join(/*turbopackIgnore: true*/ WORK, "whole")];
-  await rm(/*turbopackIgnore: true*/ WORK, { recursive: true, force: true });
+  await clear();
   await mkdir(/*turbopackIgnore: true*/ unpacked, { recursive: true });
   await mkdir(/*turbopackIgnore: true*/ join(whole, "files"), { recursive: true });
   await untar(archive, unpacked);
@@ -111,7 +127,7 @@ async function take(archive: Buffer): Promise<void> {
     const manifest = JSON.parse(body.toString("utf8")) as Manifest;
     commit = manifest.extra.perry.commit;
     if (manifest.runtimeVersion !== name) throw new Error("it is for another build of the app than it says");
-    if (!(await has(commit))) throw new Error("it is newer than this Perry");
+    if (!(await runs(commit))) throw new Error("it is newer than this Perry");
     for (const { hash } of [manifest.launchAsset, ...manifest.assets]) {
       const sha256 = Buffer.from(hash, "base64url").toString("hex");
       const bytes = await readFile(/*turbopackIgnore: true*/ join(from, "files", sha256));

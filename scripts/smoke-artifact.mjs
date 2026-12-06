@@ -164,9 +164,6 @@ await check("a page and its scripts load", async () => {
   return `${page.status}, ${script.split("/").pop()} ${asset.status}`;
 });
 
-// As Perry's terminal is used: an interactive shell, sized, then a command typed into it. A command that exits at once
-// (cmd /c) can lose its output under Windows' ConPTY. The marker is split in what is typed (^ in cmd, quotes in sh), so
-// only the command's output, never the shell echoing the typing, has it whole.
 // The iPhone app's update he carries, when he does (a nightly's): the bytes that were signed, and the files they name.
 if (existsSync(join(ARTIFACT, "phone-app"))) await check("the phone app's update is served", async () => {
   const [build] = readdirSync(join(ARTIFACT, "phone-app", "ios"));
@@ -182,6 +179,9 @@ if (existsSync(join(ARTIFACT, "phone-app"))) await check("the phone app's update
   return `${1 + assets.length} files, for build ${build.slice(0, 8)}`;
 });
 
+// As Perry's terminal is used: an interactive shell, sized, then a command typed into it. A command that exits at once
+// (cmd /c) can lose its output under Windows' ConPTY. The marker is split in what is typed (^ in cmd, quotes in sh), so
+// only the command's output, never the shell echoing the typing, has it whole.
 await check("a terminal opens", () => new Promise((done, fail) => {
   const host = spawn(NODE, [join(ARTIFACT, "runner", "pty-host.cjs")], { cwd: scratch, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   const marker = "perry-pty-ok";
