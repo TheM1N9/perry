@@ -7,6 +7,7 @@ import { useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Doc } from "@/convex/_generated/dataModel";
 import { useSession } from "@/lib/session";
+import { keepDraft, keptDraft } from "../screens/board-answers";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
@@ -28,8 +29,11 @@ export function TaskSteering({ task, compact = false }: { task: Doc<"tasks">; co
   const { dashboardKey } = useSession();
   const inputId = useId();
   const send = useMutation(api.tasks.steerFromDashboard);
-  const updates = useQuery(api.tasks.steeringFromDashboard, { key: dashboardKey, id: task._id });
-  const [text, setText] = useState("");
+  const updates = useQuery(api.tasks.steeringFromDashboard, compact ? "skip" : { key: dashboardKey, id: task._id });
+  // Kept while it is not sent: the box goes when the turn ends, and comes back with the next.
+  const draft = `steer:${task._id}`;
+  const [text, setText] = useState(() => keptDraft(draft)?.text ?? "");
+  const write = (value: string) => { setText(value); keepDraft(draft, value); };
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<{ text: string; id: string } | null>(null);
@@ -49,14 +53,16 @@ export function TaskSteering({ task, compact = false }: { task: Doc<"tasks">; co
         const value = text.trim();
         if (!value || busy.current) return;
         // Retain the id after an ambiguous response; edits represent a different request.
-        if (request.current?.text !== value) request.current = { text: value, id: randomUUID() };
+        const kept = keptDraft(draft);
+        if (request.current?.text !== value) request.current = { text: value, id: kept?.about && kept.text.trim() === value ? kept.about : randomUUID() };
+        keepDraft(draft, text, request.current.id);
         busy.current = true;
         setSending(true);
         setError("");
         try {
           await send({ key: dashboardKey, id: task._id, text: value, requestId: request.current.id });
           request.current = null;
-          setText("");
+          write("");
         } catch (cause) {
           setError(cause instanceof Error ? cause.message : "The update could not be sent. Retry it.");
         } finally {
@@ -69,7 +75,7 @@ export function TaskSteering({ task, compact = false }: { task: Doc<"tasks">; co
           <InputGroup className="h-9">
             <InputGroupInput id={inputId} value={text} maxLength={4000} disabled={sending} className="text-sm"
               aria-describedby={error ? `${inputId}-error` : undefined} aria-invalid={Boolean(error)}
-              onChange={(event) => setText(event.target.value)} placeholder="Tell Perry something as it works…" />
+              onChange={(event) => write(event.target.value)} placeholder="Tell Perry something as it works…" />
             {text.trim() && (
               <InputGroupAddon align="inline-end">
                 <InputGroupButton type="submit" size="xs" className="text-primary hover:text-primary" disabled={sending} aria-busy={sending || undefined}>{sending ? "sending…" : "send"}</InputGroupButton>
@@ -79,7 +85,7 @@ export function TaskSteering({ task, compact = false }: { task: Doc<"tasks">; co
         ) : (
           <Input id={inputId} value={text} maxLength={4000} disabled={sending}
             aria-describedby={error ? `${inputId}-error` : undefined} aria-invalid={Boolean(error)}
-            onChange={(event) => setText(event.target.value)} placeholder="What should Perry change as it works?" />
+            onChange={(event) => write(event.target.value)} placeholder="What should Perry change as it works?" />
         )}
         {error && <p id={`${inputId}-error`} className={compact ? "text-xs text-destructive" : "text-sm text-destructive"} role="alert">{error}</p>}
         {!compact && <Button size="sm" type="submit" disabled={sending || !text.trim()}>{sending ? "Sending…" : "Send update"}</Button>}

@@ -256,11 +256,15 @@ try {
     assert.equal(await p.count(card("done")), 0, "finished cards showing before Done is opened");
     const count = Number(await p.js(`document.querySelector('[data-kanban-column="done"] [data-done-count]')?.innerText`));
     assert.ok(count >= 60, `Done holds ${count}`);
-    await p.tap('[data-kanban-column="done"] [data-done-toggle]');
+    await p.tap('[data-done-toggle]');
     await until(async () => (await p.count(card("done"))) > 0, "Done opened", 10);
     const recent = await p.count(card("done"));
-    assert.ok(await p.visible('[data-kanban-column="done"] [data-show-older]'), "no Show older");
-    await p.tap('[data-kanban-column="done"] [data-done-toggle]');
+    for (let page = 0; page < 5 && await p.visible('[aria-label="Show more Done"]'); page++) { await p.tap('[aria-label="Show more Done"]'); await sleep(200); }
+    assert.ok(await p.visible('[data-kanban-column="done"] [data-show-older]'), "no Show older after the last few days' cards");
+    await p.tap('[aria-label="Done options"]');
+    await until(() => p.visible("[data-done-fold]"), "Done's menu", 10);
+    await p.tap("[data-done-fold]");
+    await until(async () => (await p.count(card("done"))) === 0, "Done folded again", 10);
     return { done: count, recentShownWhenOpened: recent };
   });
 
@@ -271,7 +275,8 @@ try {
     assert.deepEqual(bad, [], "a Needs you card that is not one plain question with buttons");
     const publish = waiting.find((item) => item.id === `task:${seeded.question}`)!;
     assert.equal(publish.question, "Should I publish the 70-second cut to both channels?");
-    assert.match(publish.text, /Waiting 4 days/);
+    const ages = await p.js(`[...document.querySelectorAll("[data-card]")].map((card) => ({ id: card.dataset.card, title: card.querySelector('[data-age="long"]')?.title }))`) as Array<{ id: string; title?: string }>;
+    assert.equal(ages.find((item) => item.id === publish.id)?.title, "Waiting 4 days");
     const again = waiting.filter((item) => /update a Google Doc/.test(item.question));
     assert.equal(again.length, 1, "the expired approval shows more than once");
     return { cards: waiting.map((item) => ({ question: item.question, actions: item.actions })) };
@@ -307,7 +312,11 @@ try {
   await step("goalsShowProgressAndANudge", async () => {
     const goals = (await cards("working")).filter((item) => /Make the studio profitable|Ship the 2027 course/.test(item.text));
     assert.equal(goals.length, 2);
-    assert.ok(goals.every((item) => /0 of 8/.test(item.text) && /No progress in 1[23] days/.test(item.text) && /Archive/.test(item.text)), "a goal without progress, nudge or Archive");
+    assert.ok(goals.every((item) => /0 of 8/.test(item.text) && /Next: /.test(item.text) && /Archive/.test(item.text)), "a goal without progress, its next step or Archive");
+    await nav(`/board?thread=${encodeURIComponent(goals[0].id)}`);
+    await until(async () => /No progress in 1[23] days/.test(await p.js(`document.querySelector("[data-pane]")?.innerText ?? ""`) as string), "the opened goal's nudge", 20);
+    await nav("/board");
+    await until(async () => await p.visible("[data-kanban]") && await p.visible('nav[aria-label="Board views"] a span'), "back on the Board, with its Updates badge", 30);
     return { goals: goals.map((item) => item.text.split("\n").slice(0, 4).join(" · ")) };
   });
 

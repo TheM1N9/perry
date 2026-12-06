@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { toast } from "sonner";
 import { useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
@@ -8,13 +9,15 @@ import { useSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { errorText } from "@/lib/format";
+import { toastPlace } from "../undo-remove";
 
-export function NativeQuestions({ conversationId }: { conversationId: Id<"conversations"> }) {
+/** `onAnswered`: the chat's last question went through. */
+export function NativeQuestions({ conversationId, onSending, onAnswered }: { conversationId: Id<"conversations">; onSending?: () => void; onAnswered?: (text: string) => void }) {
   const { dashboardKey: key } = useSession();
   const requests = useQuery(api.questions.pending, { key, conversationId });
-  return <>{requests?.map(request => <QuestionForm key={request._id} request={request} />)}</>;
+  return <>{requests?.map(request => <QuestionForm key={request._id} request={request} {...(requests.length === 1 ? { onSending, onAnswered } : {})} />)}</>;
 }
-function QuestionForm({ request }: { request: Doc<"userQuestions"> }) {
+function QuestionForm({ request, onSending, onAnswered }: { request: Doc<"userQuestions">; onSending?: () => void; onAnswered?: (text: string) => void }) {
   const { dashboardKey: key } = useSession();
   const submit = useMutation(api.questions.answer);
   const [answers, setAnswers] = useState<Record<string, string[]>>({});
@@ -23,8 +26,8 @@ function QuestionForm({ request }: { request: Doc<"userQuestions"> }) {
   const selected = Object.assign(Object.create(null) as Record<string, string[]>, request.answers, answers);
   const textFor = (question: Doc<"userQuestions">["questions"][number]) => Object.hasOwn(other, question.id) ? other[question.id] : selected[question.id]?.some(value => !question.options.some(option => option.label === value)) ? selected[question.id].join(", ") : "";
   return <form className="mb-3 max-h-80 space-y-3 overflow-y-auto rounded-lg border p-3" data-native-questions onSubmit={async event => {
-    event.preventDefault(); setBusy(true); setError("");
-    try { await submit({ key, id: request._id, answers: Object.fromEntries(request.questions.map(question => [question.id, textFor(question).trim() ? [textFor(question).trim()] : selected[question.id] ?? []])) }); }
+    event.preventDefault(); setBusy(true); setError(""); onSending?.();
+    try { await submit({ key, id: request._id, answers: Object.fromEntries(request.questions.map(question => [question.id, textFor(question).trim() ? [textFor(question).trim()] : selected[question.id] ?? []])) }); if (onAnswered) { const said = "Answered. It carries on."; toast.success(said, toastPlace()); onAnswered(said); } }
     catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
   }}>

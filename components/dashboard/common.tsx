@@ -17,6 +17,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { PlatypusArt } from "./platypus-art";
+import { toastPlace } from "./undo-remove";
 
 /** Perry's face: the logo, and the mark on empty states. */
 export function PerryMark({ className }: { className?: string }) {
@@ -336,10 +337,10 @@ export function CommandLine({ children }: { children: string }) {
 export async function attempt(action: () => Promise<unknown>, messages: { success?: string; error?: string } = {}): Promise<boolean> {
   try {
     await action();
-    if (messages.success) toast.success(messages.success);
+    if (messages.success) toast.success(messages.success, toastPlace());
     return true;
   } catch (cause) {
-    toast.error(messages.error ? `${messages.error}: ${errorText(cause)}` : errorText(cause));
+    toast.error(messages.error ? `${messages.error}: ${errorText(cause)}` : errorText(cause), toastPlace());
     return false;
   }
 }

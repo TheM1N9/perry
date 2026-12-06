@@ -6,6 +6,7 @@ import { AgentRows, AgentStatus, agentsForWork } from "./agents";
 import { TurnError } from "./turn-error";
 import { NativeQuestions } from "./questions";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -70,6 +71,9 @@ import { ChatPanel, ChatPanelToggle, useChatPanel } from "./panel/chat-panel";
 import { ChatAnnouncer } from "../chat-announcer";
 import { citedMessage, SelectionCite } from "./citations";
 import { SettleButton, SettledNotice } from "../settle";
+
+/** Only a task's own chat needs it, so it loads with one (it brings the Board's answers and forms). */
+const TaskBar = dynamic(() => import("../task-bar").then((module) => module.TaskBar), { ssr: false });
 
 const messageKey = (message: ChatMessage) => message.id;
 const workKey = (work: Turn) => work.runId;
@@ -1217,6 +1221,7 @@ export function ChatScreen() {
         <div className="mx-auto w-full max-w-3xl">
           <p className="sr-only" role="status" aria-live="polite">{chat?.waiting?.why ?? ""}</p>
           <ChatAnnouncer chatId={selectedId ?? null} status={summary?.status} />
+          {summary?.taskId && ownerChatReady && <TaskBar key={summary.taskId} taskId={summary.taskId} />}
           {summary?.isAgent && parent ? <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/50 bg-muted/30 px-4 py-3 text-sm" data-agent-bar>
             <BotIcon className="size-4 text-muted-foreground" /><span className="font-medium">{model || ENGINE_LABELS[engine ?? "codex"]}</span><span className="text-muted-foreground">{effort}</span>
             <span className="flex-1 text-muted-foreground"><AgentStatus agent={summary.agent} /></span><span className="text-xs text-muted-foreground">Runs on its own</span>

@@ -17,7 +17,7 @@ import { byQueuePosition, MAX_QUEUED_PER_CHAT } from "./queue";
 import { pausedAt } from "./pause";
 import { isSettled } from "./settle";
 import { turnForRun } from "./lib/run-turn";
-import { askOf, clip, isJargon, isYesNo, plainLine, plainReason, SYSTEM_PROMPT, withoutNotes } from "./lib/plain";
+import { askOf, clip, isGarbled, isJargon, isYesNo, plainLine, plainReason, SYSTEM_PROMPT, withoutNotes } from "./lib/plain";
 
 /**
  * The Board (issue #363): what Perry is doing, read from what it already
@@ -38,7 +38,9 @@ export type BoardHolder = { engine?: EngineKind; model?: string; machine?: strin
  */
 export type BoardAsk = { question: string; details?: string; yesNo?: boolean;
   /** An approval that expired: answered with Ask again or Drop. */
-  expired?: true };
+  expired?: true;
+  /** Its words ran together, so it can't be answered with a Yes or a No. */
+  garbled?: true };
 /** Why something failed, in a sentence, and the one next step that would help. */
 export type BoardFix = { reason: string; action: "retry" | "run" | "chat" | "open" };
 
@@ -54,6 +56,8 @@ export type BoardThread = {
   label: string;
   holder?: BoardHolder;
   startedAt: number;
+  /** A running task's: when the turn at work now started, since `startedAt` is when it was asked for. */
+  runningSince?: number;
   updatedAt: number;
   /** Set once it is over, for how long it took. */
   finishedAt?: number;
@@ -69,7 +73,7 @@ export type BoardThread = {
   system?: true;
   /** A chat's: how many turns it has had; the board lists a chat once, as its latest turn. */
   turns?: number;
-  /** A goal's milestones reached, and, when it has not moved for days, how long and the next milestone to try. */
+  /** A goal's milestones reached, the next one to try, and, when it has not moved for days, how long. */
   progress?: { done: number; total: number; idleDays?: number; next?: string };
   /** The agent's own title, when the board shows the owner's ask instead because it read as shorthand. */
   agentTitle?: string;
@@ -134,6 +138,8 @@ export type FeedItem =
     route?: Doc<"runs">["route"];
     /** Its reply, when the thread ends with it as the result: the timeline leaves it out rather than say it twice. */
     omit?: string;
+    /** In a chat, the owner's message it answers. */
+    ask?: string;
   }
   | { kind: "update"; id: string; at: number; text: string }
   | { kind: "said"; id: string; at: number; text: string }
@@ -147,6 +153,8 @@ export type FeedItem =
 export type ThreadView = {
   thread: BoardThread; plan?: Doc<"tasks">["plan"]; feed: FeedItem[];
   task?: Doc<"tasks">;
+  /** The same expired request asked by other tasks, which the Board shows as one: answered with it. */
+  copies?: Array<{ id: Id<"tasks">; version: string }>;
   /** A parent's sub-agents, oldest first. */
   agents?: BoardThread[];
   /** A sub-agent's: the thread it belongs to, and what it has written so far (its output, once it is over). */
@@ -171,6 +179,9 @@ const ONLINE_MS = 90_000;
 /** Sub-agents read under one chat: a turn rarely starts more than a handful. */
 const AGENTS = 50;
 
+/** Waits for the owner's answer now, rather than later. */
+const isAsking = (task: Doc<"tasks">, now: number) => task.status === "blocked" && Boolean(task.question) && (task.decision?.snoozedUntil ?? 0) <= now;
+
 /** A text's first line as plain words, for a one-line summary: Markdown's marks and a link's address left out. */
 const firstLine = (text: string | undefined, max = 160) => {
   const line = plainLine(withoutNotes(text ?? "").trim().split("\n").find((part) => part.trim()) ?? "");
@@ -179,7 +190,8 @@ const firstLine = (text: string | undefined, max = 160) => {
 /** A question as the owner reads it. */
 const needOf = (text: string): BoardAsk => {
   const ask = askOf(text);
-  return { ...ask, ...(isYesNo(ask.question) ? { yesNo: true } : {}) };
+  // Words run together can't be agreed to, so no client offers Yes and No for them. A name in code is one word, however it is written.
+  return { ...ask, ...(isGarbled(askOf(text.replace(/`[^`\n]+`/g, "code")).question) ? { garbled: true as const } : isYesNo(ask.question) ? { yesNo: true } : {}) };
 };
 const DAY = 86_400_000;
 /** A goal still active with nothing reached for this long gets a nudge and a next step. */
@@ -367,16 +379,16 @@ function loader(ctx: QueryCtx, now: number) {
     } else if (task.status === "running") {
       if (!task.conversationId && !boundRun) {
         state = { status: "blocked", label: "Tracked" };
-        line = sourceChat ? "Plan recorded in a chat. Open its source chat to review progress." : "No active agent is linked to this plan. Review its saved progress here.";
+        line = sourceChat ? "A plan from a chat. Nothing is running." : "A saved plan. Nothing is running.";
       } else {
         state = run ? await runState(run) : { status: "blocked", label: "Not running" };
         if (state.status === "done") state = { status: "blocked", label: "Not running" };
         line = state.status === "working" || state.status === "waiting" ? (await stepOf(run!)).label
-          : state.status === "failed" ? firstLine(run?.error) ?? "This task's execution was interrupted. Open its chat to review the unfinished work."
-            : state.label === "Finishing" ? "The worker has finished. Its result is being saved and delivered."
-              : state.label === "Not running" ? "This task is unfinished and has no active turn. Open its chat to review before continuing."
-                : state.label === "Computer not responding" ? "The worker stopped checking in. Open its chat to review its progress."
-                  : state.label === "Stopping" ? "The worker is stopping; its completed work will be kept."
+          : state.status === "failed" ? plainReason(run?.error) ?? "It was interrupted partway."
+            : state.label === "Finishing" ? "Finished. Saving the result."
+              : state.label === "Not running" ? "Stopped partway. Nothing is running."
+                : state.label === "Computer not responding" ? "Its computer stopped responding."
+                  : state.label === "Stopping" ? "Stopping. What is done is kept."
                     : state.label === "Waiting for reset" ? execution?.waiting?.why : undefined;
       }
     } else if (task.status === "blocked") {
@@ -396,7 +408,7 @@ function loader(ctx: QueryCtx, now: number) {
     // An expired approval reads as what Perry wanted to do, from the approval itself, however its question was stored.
     // Only until it is answered: the question after a recheck is an ordinary one.
     const expired = task.expiredApprovalId && !task.approvalRecheck ? await ctx.db.get(task.expiredApprovalId) : null;
-    const asked = task.status === "blocked" && task.question ? expired ? { ...needOf(approvalQuestion(expired)), expired: true as const } : needOf(task.question) : undefined;
+    const asked = task.status === "blocked" && task.question ? expired ? { ...askOf(approvalQuestion(expired)), expired: true as const } : needOf(task.question) : undefined;
     // A title in the agent's shorthand gives way to the owner's own ask, or to what an expired approval wanted.
     const jargon = isJargon(task.title);
     // The turn of the owner's chat it came from: the one it was recorded in, else the last one before it was made.
@@ -422,13 +434,15 @@ function loader(ctx: QueryCtx, now: number) {
       ...(task.initiative && !task.goalId ? { system: true as const } : {}),
       ...(holder ? { holder } : {}),
       startedAt: task.createdAt,
+      ...(state.status === "working" && run ? { runningSince: execution?.startedAt ?? run.startedAt } : {}),
       updatedAt: task.updatedAt,
       ...(over ? { finishedAt: task.updatedAt } : {}),
       now: asked?.question ?? firstLine(line),
       ...(task.status === "blocked" && task.question ? { question: task.question } : {}),
       ...(task.projectId ? { projectId: task.projectId } : await projectOf(task.conversationId, task.origin)),
       ...(dependencies.length ? { dependencies } : {}),
-      ...(task.conversationId ? { chatId: task.conversationId } : {}),
+      // Its chat can have been deleted since: the task and its result are then read on the Board.
+      ...(task.conversationId && await chat(task.conversationId) ? { chatId: task.conversationId } : {}),
       ...(sourceChat ? { sourceChatId: sourceChat._id } : {}),
       canSteer: Boolean(task.status === "running" && task.turns && execution && (execution.status === "queued" || execution.status === "running") && run?.status === "running" && execution.engine && !execution.stopRequested && !execution.guest && !await pausedAt(ctx)),
       href: boardLink({ channel: "tasks", thread: `task:${task._id}` }),
@@ -522,7 +536,7 @@ function loader(ctx: QueryCtx, now: number) {
       now: goal.milestones.length ? `${reached} of ${goal.milestones.length} milestones` : firstLine(goal.description),
       progress: {
         done: reached, total: goal.milestones.length,
-        ...(goal.status === "active" && reached < goal.milestones.length && idleDays >= IDLE_GOAL_DAYS ? { idleDays, ...(next ? { next } : {}) } : {}),
+        ...(goal.status === "active" && next ? { next, ...(idleDays >= IDLE_GOAL_DAYS ? { idleDays } : {}) } : {}),
       },
       href: boardLink({ channel: "goals", thread: `goal:${goal._id}` }),
     };
@@ -703,10 +717,10 @@ export const get = query({
     }
     const byId = new Map(threads.map((thread) => [thread.id, thread]));
     for (const task of active) {
-      if (task.status === "blocked" && task.question && (task.decision?.snoozedUntil ?? 0) <= now) {
+      if (isAsking(task, now)) {
         const thread = byId.get(`task:${task._id}`);
         waiting.push({
-          id: `question:${task._id}`, kind: "question", text: task.question, need: thread?.need ?? needOf(task.question), where: thread?.title ?? task.title, thread: `task:${task._id}`,
+          id: `question:${task._id}`, kind: "question", text: task.question!, need: thread?.need ?? needOf(task.question!), where: thread?.title ?? task.title, thread: `task:${task._id}`,
           href: boardLink({ channel: "tasks", thread: `task:${task._id}` }), at: task.updatedAt, ...(task.decision ? { also: [{ id: task._id, version: task.decision.version }] } : {}),
         });
       }
@@ -798,7 +812,11 @@ export const thread = query({
     };
     const runFeed = async (run: Doc<"runs">, withEnd: boolean) => {
       const state = await load.runState(run);
-      feed.push({ kind: "run", id: `run:${run._id}`, runId: run._id, at: run.startedAt, holder: await load.holderOf(run), ...state, ...(run.route ? { route: run.route } : {}), ...(run.finishedAt !== undefined ? { endedAt: run.finishedAt } : {}) });
+      // What Perry told itself (a worker's report, a memory checkpoint), or a contact wrote, is no message of the owner's. A run whose turn is gone is told by its words.
+      const turn = kind === "chat" || kind === "run" ? await load.turnOf(run._id) : undefined;
+      const own = turn ? !turn.hidden && !turn.checkpoint && !turn.flush && !turn.guest : !SYSTEM_PROMPT.test(run.prompt);
+      const ask = (kind === "chat" || kind === "run") && own ? withoutNotes(run.prompt).trim() : "";
+      feed.push({ kind: "run", id: `run:${run._id}`, runId: run._id, at: run.startedAt, holder: await load.holderOf(run), ...state, ...(ask ? { ask } : {}), ...(run.route ? { route: run.route } : {}), ...(run.finishedAt !== undefined ? { endedAt: run.finishedAt } : {}) });
       // A turn's reply is the last of its timeline; only a failure needs saying after it.
       if (withEnd && run.finishedAt !== undefined && run.status === "error" && run.error !== STOPPED) {
         feed.push({ kind: "error", id: `run:${run._id}:error`, at: run.finishedAt, text: run.error ?? "It stopped without saying why.", ...await lastStep(run) });
@@ -814,6 +832,16 @@ export const thread = query({
     const runsOf = async (conversationId: Id<"conversations"> | undefined, count: number) => conversationId
       ? (await ctx.db.query("runs").withIndex("by_conversation", (q) => q.eq("conversationId", conversationId)).order("desc").take(count)).reverse()
       : [];
+    /** Other tasks whose same approval expired too, matched as the Board merges them. */
+    const copiesOf = async (task: Doc<"tasks">, thread: BoardThread) => {
+      const copies: NonNullable<ThreadView["copies"]> = [];
+      for (const other of await ctx.db.query("tasks").withIndex("by_status", (q) => q.eq("status", "blocked")).collect()) {
+        if (other._id === task._id || !other.expiredApprovalId || other.approvalRecheck || !other.decision || !isAsking(other, now)) continue;
+        const { title, need } = await load.taskThread(other);
+        if (need?.expired && title === thread.title && need.question === thread.need?.question && need.details === thread.need.details) copies.push({ id: other._id, version: other.decision.version });
+      }
+      return copies;
+    };
     /** The sub-agents a thread's turns started, for its pane to list. */
     const agentsOf = async (thread: BoardThread) => thread.chatId
       ? (await Promise.all((await load.agentsIn(thread.chatId)).filter((item) => item.parent === thread.id).map((item) => load.agentThread(item.conversation, thread.id))))
@@ -842,7 +870,8 @@ export const thread = query({
       if (task.status === "blocked" && task.question) feed.push({ kind: "question", id: `${args.id}:question`, at: task.updatedAt, text: task.question, href: boardLink({ channel: "tasks", thread: `task:${task._id}` }) });
       if ((task.status === "done" || task.completion) && task.result) feed.push({ kind: "result", id: `${args.id}:result`, at: task.completion?.createdAt ?? task.updatedAt, text: task.result });
       if (task.status === "failed") feed.push({ kind: "error", id: `${args.id}:error`, at: task.updatedAt, text: task.error ?? "It stopped without saying why.", ...await lastStep(runs.at(-1)) });
-      return withAgents({ ...sorted(await load.taskThread(task), task.plan), task });
+      const thread = await load.taskThread(task);
+      return withAgents({ ...sorted(thread, task.plan), task, ...(thread.need?.expired && isAsking(task, now) ? { copies: await copiesOf(task, thread) } : {}) });
     }
     if (kind === "job") {
       const id = ctx.db.normalizeId("jobs", raw);
