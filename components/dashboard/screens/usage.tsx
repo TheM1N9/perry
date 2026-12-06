@@ -36,6 +36,9 @@ const DAY_MS = 24 * 60 * 60_000;
 const resetTime = (at: number, now: number) => new Date(at).toDateString() === new Date(now).toDateString() ? timeOf(at)
   : new Date(at).toLocaleString(undefined, Math.abs(at - now) < 6 * DAY_MS ? { weekday: "short", hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric" });
 
+/** How long ago, for the middle of a sentence. */
+const agoInWords = (at: number, now: number) => ago(at, now).replace(/^now$/, "just now");
+
 /** When this computer last read its plans, and on the first one, having every computer read them again. */
 export function PlansRead({ overview, runnerId, refresh, now }: { overview: UsageView; runnerId: Id<"runners">; refresh: boolean; now: number }) {
   const { dashboardKey } = useSession();
@@ -46,7 +49,7 @@ export function PlansRead({ overview, runnerId, refresh, now }: { overview: Usag
   const reading = Boolean(refreshAt && Math.max(0, ...Object.values(overview.readAt)) < refreshAt && Date.now() - refreshAt < 30_000);
   return (
     <span className="flex items-center gap-1 text-xs text-muted-foreground">
-      {readAt && <span>Read {ago(readAt, now) === "now" ? "just now" : ago(readAt, now)}</span>}
+      {readAt && <span>Read {agoInWords(readAt, now)}</span>}
       {refresh && (
         <Tooltip>
           <TooltipTrigger render={<Button variant="ghost" size="icon-sm" className="relative touch-manipulation before:absolute before:-inset-1.5" aria-label="Read usage again" aria-busy={reading || undefined} aria-disabled={reading || undefined}
@@ -70,7 +73,7 @@ export function Note({ tone, children }: { tone: "warning" | "danger"; children:
 export function planNote(engine: EngineOverview, usage: EngineUsage | undefined, online: boolean, now: number): ReactNode {
   const { hit } = standing(usage, now);
   if (hit) return <Note tone="danger">Hit its limit {new Date(hit.at).toDateString() === new Date(now).toDateString() ? "at " : ""}{resetTime(hit.at, now)}<InfoTip>{`“${hit.message.slice(0, 300)}”`}</InfoTip></Note>;
-  if (usage?.unread) return <Note tone="warning">Couldn&apos;t read its limits{usage.limits && `, last read ${ago(usage.limits.at, now)}`}<InfoTip>{`“${usage.unread.message.slice(0, 300)}” If it keeps happening, sign out and in again.`}</InfoTip></Note>;
+  if (usage?.unread) return <Note tone="warning">Couldn&apos;t read its limits{usage.limits && `, last read ${agoInWords(usage.limits.at, now)}`}<InfoTip>{`“${usage.unread.message.slice(0, 300)}” If it keeps happening, sign out and in again.`}</InfoTip></Note>;
   if (!engine.reportsLimits) return "Doesn't report its limits";
   // A computer that is off reads nothing until it is back.
   if (!usage?.limits) return online ? "Reading its limits…" : null;
