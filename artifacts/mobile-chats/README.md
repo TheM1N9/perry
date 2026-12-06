@@ -75,4 +75,7 @@ check reads attachments from Perry's tables instead.
   `offlineColdStartShowsLastList` (the kept list and "Can't reach");
   `offlineWithoutKeptListShowsNoSpinner` with nothing kept (visible spinners only:
   hidden screens in the page keep their own).
+- A message's words stay on the phone after Perry's vault redacted them →
+  `keptListHoldsNoMessageWords` (the kept list has no previews, and a copy an older
+  build kept with them shows none and is saved again without them).
 - Any uncaught error in the page → `noUncaughtPageErrors`.

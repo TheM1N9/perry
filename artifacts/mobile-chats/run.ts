@@ -407,6 +407,14 @@ try {
   const offlineList = await text();
   check("offlineColdStartShowsLastList", (await count('[data-testid="chat-row"]')) >= 20 && offlineList.includes("Can't reach"), { text: offlineList.slice(0, 300) });
   await shot("10-offline");
+  // The kept list holds no message words: Perry's vault can redact a message after the phone kept it.
+  const keptHasNoWords = await js(`(() => { const kept = JSON.parse(localStorage.getItem("perry.chats") ?? "null"); return Boolean(kept?.chats?.length) && kept.chats.every((chat) => !("preview" in chat)); })()`) as boolean;
+  // A copy an older build kept with each chat's last message: shown without it, and saved again without it.
+  await js(`(() => { const kept = JSON.parse(localStorage.getItem("perry.chats")); kept.chats[0].preview = "OLD-KEPT-WORDS"; localStorage.setItem("perry.chats", JSON.stringify(kept)); return true; })()`);
+  await go("/");
+  await until(async () => (await text()).includes("as last seen"), "the offline list again", 60);
+  const oldWords = { shown: (await text()).includes("OLD-KEPT-WORDS"), kept: await js(`(localStorage.getItem("perry.chats") ?? "").includes("OLD-KEPT-WORDS")`) as boolean };
+  check("keptListHoldsNoMessageWords", keptHasNoWords && !oldWords.shown && !oldWords.kept, { keptHasNoWords, ...oldWords });
 
   // --- Cold start without Perry and nothing kept: a plain offline state, never an endless "Loading chats" -------
   await js(`(() => { localStorage.removeItem("perry.chats"); return true; })()`);
