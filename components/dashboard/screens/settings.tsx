@@ -9,7 +9,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { EngineUpdating, EngineView } from "@/convex/engines";
 import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, type Access } from "@/convex/lib/commands";
-import { ENGINE_LABELS, SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteraction } from "@/convex/lib/engines";
+import { SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteraction } from "@/convex/lib/engines";
 import type { PetTheme } from "@/convex/pet";
 import type { SecretName } from "@/convex/secrets";
 import type { SettingsSection } from "@/lib/settings";
@@ -46,7 +46,7 @@ import { PerryShare, PlanUsage, planState, RefreshPlans, usePlans } from "./usag
 import { WARN_PERCENT } from "@/convex/lib/usage";
 import type { EngineOverview } from "@/convex/usage";
 import { ProviderIcon } from "../provider-icon";
-import { EngineChoice, useEngineChoices } from "../default-engine";
+import { accountOf, DefaultEngine, isConnected } from "./engine-default";
 import { dashboardAnalyticsAllowed, setDashboardAnalyticsConsent } from "@/lib/analytics";
 import { ActionButton, CodeDisplay, CommandLine, EmptyState, InfoTip, List, ListSkeleton, SecretInput, Section, SettingRow, SettingRows, StatusBadge, type Tone } from "../common";
 import { Internet } from "./internet";
@@ -106,44 +106,6 @@ function DevicesSection() {
 }
 
 /**
- * The engine Perry uses unless a chat or job picks another, chosen by the
- * owner and changed here. New web chats start on it; phone, schedule and task
- * chats without one of their own move to it from their next turn; a web chat
- * already started keeps its own. Unset, Perry asks before any turn.
- */
-function DefaultEngine() {
-  const { dashboardKey } = useSession();
-  const current = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
-  const reported = useEngineChoices();
-  const setDefault = useMutation(api.dashboard.setDefaultEngine).withOptimisticUpdate((store, args) => {
-    store.setQuery(api.dashboard.getDefaultEngine, { key: args.key }, args.engine);
-  });
-  const choose = (engine: EngineKind) => void setDefault({ key: dashboardKey, engine })
-    .then(() => toast.success(`Perry now uses ${ENGINE_LABELS[engine]} by default.`), (cause) => toast.error(errorText(cause)));
-  // The default stays listed while no connected computer reports it.
-  const engines = reported && current && !reported.some((engine) => engine.kind === current)
-    ? [...reported, { kind: current, label: ENGINE_LABELS[current], ready: false, detail: "No connected computer has it right now." }]
-    : reported;
-  return (
-    <Section title="Default engine" tip="For new chats, phone messages, schedules and tasks. Chats already started keep theirs.">
-      {current === undefined || engines === undefined ? <ListSkeleton rows={1} />
-        : engines.length === 0 ? (
-          <EmptyState title="No engines yet">In the Perry app’s menu, choose Start Perry, or Restart Perry if it says he’s running.</EmptyState>
-        ) : (
-          <div className="grid gap-3">
-            {current === null && (
-              <Alert variant="quiet">
-                <AlertTitle>Choose one to start chatting</AlertTitle>
-              </Alert>
-            )}
-            <EngineChoice engines={engines} value={current ?? undefined} current={current ?? undefined} onChange={choose} />
-          </div>
-        )}
-    </Section>
-  );
-}
-
-/**
  * Perry thinks with a coding agent on a connected computer, signed in with the
  * owner's own subscription: each computer's engines, signing them in and out,
  * and how much of each plan is used (convex/usage.ts). A plan is the account's,
@@ -153,6 +115,7 @@ function DefaultEngine() {
 function Engines() {
   const { dashboardKey } = useSession();
   const computers = useQuery(api.engines.list, { key: dashboardKey });
+  const current = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
   const { value: plans, unavailable } = usePlans();
   const now = useNow(30_000);
   // Both at once, so the plans don't push the rows down as they arrive (EnginesSection waits for them already).
@@ -160,14 +123,16 @@ function Engines() {
   const planOn = new Map<EngineKind, { plan: EngineOverview; computer: Id<"runners"> }>();
   for (const plan of plans?.engines ?? []) {
     const all = (computers ?? []).flatMap((computer) => computer.engines.filter((engine) => engine.kind === plan.kind)
-      .map((engine) => ({ id: computer.id, online: computer.online, signedIn: engine.signedIn, account: engine.auth.email ? `${engine.auth.label ?? ""} ${engine.auth.email}` : computer.id })));
+      .map((engine) => ({ id: computer.id, online: computer.online, signedIn: engine.signedIn, account: accountOf(computer, engine) })));
     // By account, not by which computer read it last: two on one account take turns, and the plan would move between them.
-    // One with no email could be any account, so it stands alone.
     const reader = all.find((computer) => computer.id === (plan.from.limits ?? plan.from.unread ?? plan.from.hit)?.id);
     const on = !reader ? all : reader.signedIn ? all.filter((computer) => computer.account === reader.account) : [reader];
     const shown = on.find((computer) => computer.online && computer.signedIn) ?? on.find((computer) => computer.signedIn) ?? on[0];
     if (shown) planOn.set(plan.kind, { plan, computer: shown.id });
   }
+  const none = !(computers ?? []).some((computer) => computer.engines.some(isConnected));
+  // A default that can't answer anywhere now stays in sight, with the way to put it right.
+  const broken = current && !(computers ?? []).some((computer) => computer.online && computer.engines.some((engine) => engine.kind === current && isConnected(engine))) ? current : undefined;
   const planOf = (runnerId: Id<"runners">, kind: EngineKind) => planOn.get(kind)?.computer === runnerId ? planOn.get(kind)?.plan : undefined;
 
   return (
@@ -185,15 +150,52 @@ function Engines() {
               </div>
               {!computer.online && <p className="mt-0.5 text-xs text-muted-foreground">Start Perry on it.</p>}
               {computer.online && computer.engines.length === 0 && <Waiting>Checking its engines…</Waiting>}
-              <List label={`Engines on ${computer.name}`} className="mt-1">
-                {computer.engines.map((engine) => <li key={engine.kind} className="py-4"><EngineRow runnerId={computer.id} computer={computer.name} online={computer.online} engine={engine} usage={planOf(computer.id, engine.kind)} now={now} /></li>)}
-              </List>
+              <ComputerEngines name={computer.name} engines={computer.engines} broken={broken} none={none}
+                row={(engine) => <EngineRow runnerId={computer.id} computer={computer.name} online={computer.online} engine={engine} usage={planOf(computer.id, engine.kind)} now={now} />} />
             </div>
           ))}
         </div>
       )}
       <KeyRow name="GEMINI_API_KEY" className="mt-4 border-t" />
     </Section>
+  );
+}
+
+/** Being signed in or out, installed or updated right now. */
+const inProgress = ({ request, updating }: EngineView) => request?.status === "queued" || request?.status === "running"
+  || updating?.status === "queued" || updating?.status === "waiting" || updating?.status === "running";
+
+/**
+ * A computer's engines: those signed in, then the rest behind "Show more engines". With none signed in on any computer
+ * (`none`) they all show. A row keeps its place while the owner works on it: signed out, it stays among the first, and
+ * signed in from the rest, it joins the first only once those are folded away again.
+ */
+function ComputerEngines({ name, engines, broken, none, row }: {
+  name: string; engines: EngineView[]; broken?: EngineKind; none: boolean; row: (engine: EngineView) => ReactNode;
+}) {
+  // Settled once its engines are known, so signing the first one in doesn't fold the others.
+  const [open, setOpen] = useState<boolean | "whole">();
+  const [first, setFirst] = useState<EngineKind[]>([]);
+  if (engines.length && open === undefined) setOpen(none && "whole");
+  const joining = engines.filter((engine) => !first.includes(engine.kind) && (engine.signedIn || engine.kind === broken || inProgress(engine))).map((engine) => engine.kind);
+  if (joining.length && !open) setFirst([...first, ...joining]);
+  const top = engines.filter((engine) => first.includes(engine.kind));
+  const rest = engines.filter((engine) => !first.includes(engine.kind));
+  const list = (shown: EngineView[], label: string) => <List label={label} className="mt-1">{shown.map((engine) => <li key={engine.kind} className="py-4">{row(engine)}</li>)}</List>;
+  if (!top.length && open === "whole") return list(rest, `Engines on ${name}`);
+  return (
+    <>
+      {top.length > 0 && list(top, `Engines on ${name}`)}
+      {rest.length > 0 && (
+        <Collapsible open={Boolean(open)} onOpenChange={setOpen} className={cn(top.length > 0 && "border-t")}>
+          <CollapsibleTrigger className="group flex min-h-11 w-full cursor-pointer items-center gap-1.5 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
+            <ChevronRightIcon className="size-4 transition-transform group-data-panel-open:rotate-90" aria-hidden />
+            {open ? "Show fewer engines" : `Show ${rest.length} ${top.length ? "more " : ""}${rest.length === 1 ? "engine" : "engines"}`}
+          </CollapsibleTrigger>
+          <CollapsibleContent>{list(rest, `More engines on ${name}`)}</CollapsibleContent>
+        </Collapsible>
+      )}
+    </>
   );
 }
 
@@ -242,7 +244,7 @@ export function EngineRow({ runnerId, computer, online, engine, usage, now }: {
   // Antigravity is experimental: a Gemini API key is the way in, and Google's own sign-in comes with Google's warning.
   const experimental = engine.kind === "antigravity";
   return (
-    <div aria-label={`${engine.label} on ${computer}`} className="flex gap-3">
+    <div aria-label={`${engine.label} on ${computer}`} data-find={`${engine.label} on ${computer}`} className="flex scroll-mt-16 gap-3 rounded-sm outline-offset-8 outline-primary/50 data-found:outline-2">
       <span className="grid size-8 shrink-0 place-items-center rounded-md border bg-background" aria-hidden>
         <ProviderIcon engine={engine.kind} className="size-[18px]" />
       </span>
@@ -341,6 +343,7 @@ function UpdateSteps({ engine, computer, update, last, onUpdate }: {
   return (
     <div className={cn("mt-3 border-l-2 pl-3", required && "border-destructive")} role={required ? "alert" : "status"} data-engine-update={tried?.status ?? "none"}>
       <p className={cn("text-sm font-medium", required && "text-destructive")}>{required ? `Update ${engine} to keep using it` : `Update available for ${engine}`}</p>
+      {required && <p className="mt-0.5 text-sm text-muted-foreground">Perry needs {update.minimum} or newer.</p>}
       {!elevate && (
         <ActionButton size="sm" className="mt-2" variant={required ? "default" : "outline"} action={onUpdate}>{failed ? "Try again" : "Update"}</ActionButton>
       )}
