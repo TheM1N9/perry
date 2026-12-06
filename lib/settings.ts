@@ -7,8 +7,6 @@ export const SETTINGS_GROUPS = [
   { label: "Workspace", sections: [
     { slug: "general", label: "General" },
     { slug: "engines", label: "Engines" },
-    { slug: "usage", label: "Usage" },
-    { slug: "computers", label: "Computers" },
     { slug: "devices", label: "Devices" },
   ] },
   { label: "Preferences", sections: [
@@ -51,11 +49,11 @@ export const SETTINGS_ITEMS: ReadonlyArray<{ section: SettingsSection; find: str
   { section: "general", find: "Archive unused memories", words: "memory archive forget old memories brain" },
   { section: "general", find: "Updates", words: "update version upgrade reload" },
   { section: "engines", find: "Default engine", words: "model claude codex grok gemini antigravity default" },
-  { section: "engines", find: "Engines", words: "sign in log in subscription chatgpt claude codex grok gemini install update" },
-  { section: "usage", find: "Your plans", words: "limits usage plan quota spend" },
-  { section: "computers", find: "Sync", words: "sync computers copy" },
-  { section: "computers", find: "Connected computers", words: "runner machine connect revoke" },
+  { section: "engines", find: "Engines", words: "sign in log in subscription chatgpt claude codex grok gemini install update usage limits plan quota spend reset" },
+  { section: "engines", find: "Perry's share this week", words: "usage tokens replies spend what used the most" },
   { section: "devices", find: "Paired devices", words: "pair phone qr code desktop app iphone android remove" },
+  { section: "devices", find: "Connected computers", words: "computers runner machine connect revoke" },
+  { section: "devices", find: "Sync", words: "sync computers copy main computer" },
   { section: "access", find: "Access for new chats", words: "permissions full access ask approve" },
   { section: "access", find: "Always allowed", words: "rules approvals always allow telegram" },
   { section: "access", find: "Recent requests", words: "approvals history answered declined" },
@@ -120,7 +118,7 @@ export function oldSettingsTab(tab?: string, key?: string): string {
   if (tab === "keys" && key && KEY_HOMES[key]) return KEY_HOMES[key];
   const moved: Record<string, string> = {
     general: "/settings/general",
-    usage: "/settings/usage",
+    usage: "/settings/engines",
     keys: "/settings/logins",
     people: "/settings/people",
     shortcuts: "/settings/desktop-pet#shortcuts",

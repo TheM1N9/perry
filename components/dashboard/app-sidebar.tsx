@@ -568,7 +568,7 @@ function AccountMenu() {
             <DropdownMenuItem onClick={() => go("/apps/connectors")} data-you-apps><BlocksIcon />Apps &amp; skills</DropdownMenuItem>
             <DropdownMenuSeparator />
             <PauseMenuItem />
-            <DropdownMenuItem onClick={() => go("/settings/usage")}><GaugeIcon />Usage</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => go("/settings/engines")}><GaugeIcon />Usage</DropdownMenuItem>
             <DropdownMenuSub>
               <DropdownMenuSubTrigger><SunMoonIcon />Theme</DropdownMenuSubTrigger>
               <DropdownMenuSubContent>

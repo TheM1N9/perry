@@ -61,7 +61,10 @@ const config = {
       { source: "/apps", destination: "/apps/connectors", permanent: false },
       { source: "/connectors", destination: "/apps/connectors", permanent: false },
       { source: "/skills", destination: "/apps/skills", permanent: false },
-      { source: "/computer", destination: "/settings/computers", permanent: false },
+      { source: "/computer", destination: "/settings/devices", permanent: false },
+      // Usage joined Engines, and Computers joined Devices: their old addresses (the pet's, notifications', bookmarks') land there.
+      { source: "/settings/usage", destination: "/settings/engines", permanent: false },
+      { source: "/settings/computers", destination: "/settings/devices", permanent: false },
       { source: "/activity", destination: "/settings/activity", permanent: false },
     ];
   },

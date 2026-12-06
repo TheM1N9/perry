@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronRightIcon, SearchIcon, ActivityIcon, BellIcon, BlocksIcon, BrainIcon, ChartNoAxesCombinedIcon, CpuIcon, GlobeIcon, KeyRoundIcon, LockKeyholeIcon, MessageCircleIcon, MessagesSquareIcon, MonitorIcon, PawPrintIcon, SendIcon, Settings2Icon, ShieldCheckIcon, SmartphoneIcon, UsersIcon } from "lucide-react";
+import { ChevronRightIcon, SearchIcon, ActivityIcon, BellIcon, BlocksIcon, BrainIcon, CpuIcon, GlobeIcon, KeyRoundIcon, LockKeyholeIcon, MessageCircleIcon, MessagesSquareIcon, MonitorSmartphoneIcon, PawPrintIcon, SendIcon, Settings2Icon, ShieldCheckIcon, UsersIcon } from "lucide-react";
 import { ADVANCED_SECTIONS, SETTINGS_GROUPS, SETTINGS_SECTIONS, searchSettings, settingsHref, type SettingsSection } from "@/lib/settings";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { Page, PageInPage } from "./common";
 
 const SECTION_ICONS = {
-  general: Settings2Icon, engines: CpuIcon, usage: ChartNoAxesCombinedIcon, computers: MonitorIcon, devices: SmartphoneIcon,
+  general: Settings2Icon, engines: CpuIcon, devices: MonitorSmartphoneIcon,
   access: ShieldCheckIcon, chats: MessagesSquareIcon, notifications: BellIcon, telegram: SendIcon, whatsapp: MessageCircleIcon,
   "desktop-pet": PawPrintIcon, people: UsersIcon, logins: KeyRoundIcon, security: LockKeyholeIcon,
   internet: GlobeIcon, activity: ActivityIcon,

@@ -3,8 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
-  ActivityIcon, ArrowDownIcon, ArrowUpIcon, BookUserIcon, BrainIcon, LibraryIcon, CableIcon, CalendarClockIcon, CheckCircle2Icon, EyeIcon, FolderIcon, FolderPlusIcon, TargetIcon, CpuIcon, FilePlusIcon, FileTextIcon, GaugeIcon, InboxIcon, KeyboardIcon, KeyRoundIcon, LayoutDashboardIcon, ListChecksIcon, LockIcon, HeadphonesIcon,
-  MessageSquareIcon, MonitorIcon, MoonIcon, PanelLeftIcon, PuzzleIcon, SettingsIcon, ShieldCheckIcon, SmartphoneIcon, SquarePenIcon, SunIcon, TextSearchIcon,
+  ActivityIcon, ArrowDownIcon, ArrowUpIcon, BookUserIcon, BrainIcon, LibraryIcon, CableIcon, CalendarClockIcon, CheckCircle2Icon, EyeIcon, FolderIcon, FolderPlusIcon, TargetIcon, CpuIcon, FilePlusIcon, FileTextIcon, InboxIcon, KeyboardIcon, KeyRoundIcon, LayoutDashboardIcon, ListChecksIcon, LockIcon, HeadphonesIcon,
+  MessageSquareIcon, MonitorSmartphoneIcon, MoonIcon, PanelLeftIcon, PuzzleIcon, SettingsIcon, ShieldCheckIcon, SmartphoneIcon, SquarePenIcon, SunIcon, TextSearchIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useAction, useMutation, useQuery } from "@/client/react";
@@ -44,10 +44,8 @@ const PAGES = [
   { href: "/apps/connectors", label: "Connectors", icon: CableIcon },
   { href: "/apps/skills", label: "Skills", icon: PuzzleIcon },
   { href: "/settings/general", label: "Settings", icon: SettingsIcon },
-  { href: "/settings/engines", label: "Engines", icon: CpuIcon },
-  { href: "/settings/usage", label: "Usage", icon: GaugeIcon },
-  { href: "/settings/computers", label: "Computers", icon: MonitorIcon },
-  { href: "/settings/devices", label: "Devices", icon: SmartphoneIcon },
+  { href: "/settings/engines", label: "Engines and usage", icon: CpuIcon },
+  { href: "/settings/devices", label: "Devices and computers", icon: MonitorSmartphoneIcon },
   { href: "/settings/access", label: "Access & approvals", icon: ShieldCheckIcon },
   { href: "/settings/logins", label: "Logins & secrets", icon: KeyRoundIcon },
   { href: "/settings/activity", label: "Activity log", icon: ActivityIcon },

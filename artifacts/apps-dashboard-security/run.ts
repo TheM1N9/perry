@@ -257,7 +257,7 @@ try {
   // E58: every dashboard page a phone or desktop app can reach, at phone width, looked at for raw refusals.
   const BAD = /answered 40[13]|\b403\b|Wrong dashboard key|wrong or missing dashboard key|Unlock Perry|Unlock again|This browser was signed out|This page couldn.t load|Perry could not complete this request|A desktop pet on another computer|Couldn.t update Perry/i;
   const pages = ["/", "/chat", `/chat/${chat}`, "/board", "/todos", "/work", "/brain", "/library", "/meetings", `/projects/${project}`, "/live", "/apps/connectors", "/apps/skills", "/welcome",
-    ...["general", "engines", "usage", "computers", "devices", "access", "notifications", "telegram", "whatsapp", "desktop-pet", "people", "activity", "internet", "logins", "security"].map((s) => `/settings/${s}`)];
+    ...["general", "engines", "devices", "access", "notifications", "telegram", "whatsapp", "desktop-pet", "people", "activity", "internet", "logins", "security"].map((s) => `/settings/${s}`)];
   await step("everyPageWithoutRawRefusals", async () => {
     const problems: string[] = [];
     for (const path of pages) {
@@ -298,7 +298,7 @@ try {
     };
     await press("/settings/devices", "Pair a phone or computer");
     await p.shot("2-pair-refused");
-    await press("/settings/computers", "Show a code for another computer");
+    await press("/settings/devices", "Show a code for another computer");
     await press("/settings/desktop-pet", "Add a computer");
     // What is the owner's alone says so up front, with no button that fails.
     here = "/settings/security";

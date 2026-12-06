@@ -13,7 +13,6 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ActionButton, CopyButton, List, ListSkeleton, RelativeTime, Section, SettingRow, StatusBadge, type Tone } from "./common";
-import { NetworkAccess } from "./network-access";
 
 const PLATFORMS: Record<string, string> = { win32: "Windows", darwin: "macOS", linux: "Linux" };
 
@@ -69,8 +68,14 @@ function PairButton({ view, label }: { view: SyncView; label: string }) {
     else if (!view.pairing && seen.current) setCode(null);
   }, [code, view.pairing]);
 
+  // Its switch is up in Paired devices (#reach), in the same section: one switch, not two that disagree.
   if (view.loopbackOnly) {
-    return <div className="w-full"><NetworkAccess compact /></div>;
+    return (
+      <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2">
+        <Button variant="outline" disabled><PlusIcon />{label}</Button>
+        <span className="text-xs text-muted-foreground">First turn on <a href="#reach" className="link">Let other devices reach Perry</a>.</span>
+      </div>
+    );
   }
   if (!code) {
     return (
