@@ -5,7 +5,8 @@ import { BlockList, isIP, type LookupFunction } from "node:net";
 import TurndownService from "turndown";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { internalAction } from "./_generated/server";
+import { action, internalAction } from "./_generated/server";
+import { assertDashboardKey } from "./lib/auth";
 import { render, type Guard } from "./lib/browser";
 import { describeError, UNSAFE_DESTINATION } from "./lib/errors";
 import { firstPrice, formatPrice, parseTarget } from "./lib/price";
@@ -59,6 +60,7 @@ const MONITOR_TEXT_CHARS = 30_000;
  */
 const BROWSER_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
+const PAGE_TYPES = "text/html,application/xhtml+xml,text/markdown;q=0.9,text/plain;q=0.9,*/*;q=0.8";
 const HONEST_USER_AGENT = "Perry/0.1 (personal assistant; +https://github.com/TheM1N9/perry)";
 
 // --- Which addresses are public --------------------------------------------
@@ -227,11 +229,11 @@ function parseUrl(raw: string): URL {
   return url;
 }
 
-export type RawPage = { url: string; status: number; contentType: string; body: string; challenged: boolean; retryAfter?: string | null; link?: string | null };
+export type RawPage = { url: string; status: number; contentType: string; body: string; bytes?: Buffer; challenged: boolean; retryAfter?: string | null; link?: string | null };
 
 // Adapted from vercel/eve (Apache-2.0): packages/eve/src/execution/web-fetch/request.ts
 /** One request, no redirects followed, the body read up to the size cap. */
-async function requestOnce(url: URL, userAgent: string, signal: AbortSignal): Promise<RawPage & { location: string | null }> {
+async function requestOnce(url: URL, userAgent: string, signal: AbortSignal, accept: string): Promise<RawPage & { location: string | null }> {
   if (url.host !== TEST_SITE) assertPublicHostname(url.hostname);
   // A dispatcher per request, so no pooled socket outlives the check that opened it.
   // undici on first use, not as the server starts (issue #401): reading a page is occasional.
@@ -244,7 +246,7 @@ async function requestOnce(url: URL, userAgent: string, signal: AbortSignal): Pr
       signal,
       headers: {
         "user-agent": userAgent,
-        accept: "text/html,application/xhtml+xml,text/markdown;q=0.9,text/plain;q=0.9,*/*;q=0.8",
+        accept,
         "accept-language": "en-US,en;q=0.9",
       },
     });
@@ -272,11 +274,14 @@ async function requestOnce(url: URL, userAgent: string, signal: AbortSignal): Pr
       }
     }
 
+    const contentType = response.headers.get("content-type") ?? "";
+    const data = Buffer.concat(chunks);
     return {
       url: url.toString(),
       status: response.status,
-      contentType: response.headers.get("content-type") ?? "",
-      body: Buffer.concat(chunks).toString("utf8"),
+      contentType,
+      body: data.toString("utf8"),
+      ...(/^image\//i.test(contentType) ? { bytes: data } : {}),
       challenged: response.status === 403 && response.headers.get("cf-mitigated") === "challenge",
       retryAfter: response.headers.get("retry-after"),
       link: response.headers.get("link"),
@@ -292,13 +297,13 @@ async function requestOnce(url: URL, userAgent: string, signal: AbortSignal): Pr
  * checked, not only the first. Throws on a refused address, a timeout, a
  * network failure or an oversized page.
  */
-export async function fetchPublic(raw: string, signal = AbortSignal.timeout(FETCH_TIMEOUT_MS)): Promise<RawPage> {
+export async function fetchPublic(raw: string, signal = AbortSignal.timeout(FETCH_TIMEOUT_MS), accept = PAGE_TYPES): Promise<RawPage> {
   signal.throwIfAborted();
 
   const follow = async (userAgent: string): Promise<RawPage> => {
     let url = parseUrl(raw);
     for (let hops = 0; ; hops++) {
-      const page = await requestOnce(url, userAgent, signal);
+      const page = await requestOnce(url, userAgent, signal, accept);
       if (page.location === null) return page;
       if (hops >= MAX_REDIRECTS) throw new Error(`More than ${MAX_REDIRECTS} redirects.`);
       url = parseUrl(new URL(page.location, url).toString());
@@ -555,6 +560,25 @@ export const read = internalAction({
   args: { url: v.string() },
   handler: async (_ctx, args): Promise<FetchedPage> => {
     return await fetchPage(args.url);
+  },
+});
+
+/**
+ * A picture from the web in a reply or a note, for the page to show: only ever
+ * called when the owner asks for that one (components/dashboard/chat/web-picture.tsx).
+ * Public addresses only, like any page Perry reads. No image when there is none to show.
+ */
+export const picture = action({
+  args: { key: v.string(), url: v.string() },
+  handler: async (_ctx, args): Promise<{ image?: string }> => {
+    assertDashboardKey(args.key);
+    try {
+      const { status, contentType, bytes } = await fetchPublic(args.url, undefined, "image/*");
+      const type = contentType.match(/^image\/[\w.+-]+/i)?.[0];
+      return status === 200 && type && bytes?.length ? { image: `data:${type};base64,${bytes.toString("base64")}` } : {};
+    } catch {
+      return {};
+    }
   },
 });
 
