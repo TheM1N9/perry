@@ -13,16 +13,21 @@ export type CachedChat = { id: string; title: string; lastMessageAt: number; lab
 const rowOf = ({ id, title, lastMessageAt, label, unseen }: CachedChat): CachedChat =>
   ({ id, title, lastMessageAt, ...(label ? { label } : {}), ...(unseen ? { unseen: true } : {}) });
 
+/** Writes so far, so a read's rewrite never lands over a list written while it read. */
+let writes = 0;
+
 export async function readCachedChats(serverId: string): Promise<CachedChat[] | null> {
+  const before = writes;
   const saved = await readKept<{ serverId?: string; chats?: CachedChat[] }>("chats");
   if (!saved || !Array.isArray(saved.chats)) return null;
   const chats = saved.chats.map(rowOf);
   // A copy an earlier build saved with messages in it is saved again without them, whichever Perry it came from.
-  if (saved.chats.some((chat) => "preview" in chat)) writeKept("chats", { serverId: saved.serverId, chats });
+  if (writes === before && saved.chats.some((chat) => "preview" in chat)) writeKept("chats", { serverId: saved.serverId, chats });
   return saved.serverId === serverId ? chats : null;
 }
 
 export async function writeCachedChats(serverId: string, chats: CachedChat[]) {
+  writes++;
   writeKept("chats", { serverId, chats: chats.map(rowOf) });
 }
 

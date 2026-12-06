@@ -419,16 +419,17 @@ export const listChatsPage = query({
   },
 });
 
+/** How many of a chat's newest saved records a preview looks through for one with words. */
+const PREVIEW_SCAN = 100;
+
 /**
  * A chat's newest message in a line: its words, markdown marks and code blocks left out, cut at about 120 characters.
- * One read of the newest few saved messages by the thread's index (a tool or system message is passed over); while
+ * One read of the newest saved records by the thread's index, up to PREVIEW_SCAN, until one has words (a tool or
+ * system message is passed over); while
  * the chat works, what was just sent and is not saved yet (its outbox, its queued or running turns and the follow-ups
  * that joined them, as getChatMessages shows them) is newer, and stands. A task chat's brief is passed over. An
  * agent's chat is its reply, which Perry keeps on the chat (`providerAgent.text`), as getChatMessages shows it.
  */
-/** How many of a chat's newest saved records a preview looks through for one with words. */
-const PREVIEW_SCAN = 100;
-
 async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolean): Promise<string | undefined> {
   const line = (text: string) => {
     const words = text.replace(/```[\s\S]*?(```|$)/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")

@@ -166,15 +166,18 @@ export default function Chats() {
   const approvalsRead = useOptionalQuery(api.approvals.pending, { key }, { missingOk: true });
   const questionsRead = useOptionalQuery(api.questions.pendingForOwner, { key }, { missingOk: true });
   const { waiting, waitingCount } = useMemo(() => {
-    // A read that failed keeps what it last gave (react.tsx), which can hold what was answered elsewhere since; the
-    // list's own live rows decide then. Its approvals are the chats that still say they wait on one, and its questions
-    // those last read whose chat still works (a question waits inside its reply), so a pending one isn't lost either.
+    // A read that failed keeps what it last gave (react.tsx), which can hold what was answered elsewhere since; for a
+    // chat the list has loaded, its live row decides then. An approval stays while its chat says it waits on one (and
+    // a chat newly saying so counts), and a question while its chat still works (a question waits inside its reply), so
+    // a pending one isn't lost either. What the list hasn't loaded keeps the last read.
     const live = new Map(chats.map((chat) => [chat.id as string, chat.status]));
-    const approvals = (approvalsRead.value ?? []).filter((approval) => !approvalsRead.unavailable || (approval.chat && live.get(approval.chat.id) === "needs-approval"));
-    const questions = (questionsRead.value ?? []).filter((question) => !questionsRead.unavailable || live.get(question.chatId as string) === "running");
+    const stands = (chatId: string | undefined, status: string) => chatId === undefined || !live.has(chatId) || live.get(chatId) === status;
+    const approvals = (approvalsRead.value ?? []).filter((approval) => !approvalsRead.unavailable || stands(approval.chat?.id, "needs-approval"));
+    const questions = (questionsRead.value ?? []).filter((question) => !questionsRead.unavailable || stands(question.chatId as string, "running"));
     const byChat = new Map<string, string>();
     for (const approval of approvals) if (approval.chat && !byChat.has(approval.chat.id)) byChat.set(approval.chat.id, `Perry wants to ${APPROVAL_ASKS[approval.kind]}`);
-    const approvalCount = approvalsRead.unavailable ? [...live.values()].filter((status) => status === "needs-approval").length : approvals.length;
+    const unread = approvalsRead.unavailable ? [...live].filter(([id, status]) => status === "needs-approval" && !byChat.has(id)).length : 0;
+    const approvalCount = approvals.length + unread;
     return { waiting: { approvals: byChat, questions: new Set(questions.map((question) => question.chatId as string)) } satisfies Waiting, waitingCount: approvalCount + questions.length };
   }, [chats, approvalsRead.value, approvalsRead.unavailable, questionsRead.value, questionsRead.unavailable]);
 
