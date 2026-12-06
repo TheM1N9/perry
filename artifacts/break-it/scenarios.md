@@ -67,9 +67,9 @@ E-numbers (E1–E78) are the apps plan's edge cases. Where a scenario is one of 
 
 | # | Scenario | Expected | Check | Status |
 |---|---|---|---|---|
-| P5.1 | Opens Settings → Devices in the phone's dashboard to pair their own phone | "Not available on this device". A phone can't pair others (E12, E70). | covered: apps-integration `dashboardTabSignedInAsThePhone` | covered |
+| P5.1 | Opens Settings → Devices in the phone's dashboard to pair their own phone | "Not available on this device". A phone can't pair others (E12, E70). | covered: apps-dashboard-security `deviceNeverReachesOwnerOnlyPlaces` (the phone app has no dashboard since the Dashboard tab went) | covered |
 | P5.2 | Tries to see the owner key, rotate it, or change connector keys | Refused the same way. The owner key is never on the phone (E78). | covered: dashboard/security area | covered |
-| P5.3 | Taps Pause Perry | Allowed: pausing is one of the phone's jobs. Resume works. | covered: apps-integration `pauseAndResume` | covered |
+| P5.3 | Taps Pause Perry | Allowed: pausing is one of the phone's jobs. Resume works. | covered: apps-integration `settingsAndOnYourComputer_pauseRoundTrips` | covered |
 | P5.4 | Unpairs the phone by accident | Back at pairing; its push token deleted (E72); pairing again replaces the old row (E8). | covered: apps-integration `pairByQrPayload` | covered |
 
 ### P6. A lost or stolen phone

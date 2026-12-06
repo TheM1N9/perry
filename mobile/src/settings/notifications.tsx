@@ -1,19 +1,23 @@
 /**
- * What this phone is told about (the `notify` settings Perry keeps for the
- * device), each a switch. `push:setPrefs` changes the ones named and answers
- * with all of them, so naming none reads them. Whether previews show is with
- * the push status above (push/cards.tsx).
+ * Settings → Notifications: whether this phone gets push and why not (turning it on, or the phone's own settings when
+ * it was refused), whether previews show, and what this phone is told about (the `notify` settings Perry keeps for
+ * the device), each a switch. `push:setPrefs` changes the ones named and answers with all of them, so naming none
+ * reads them.
  */
 import { useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
-import { StyleSheet, Switch, View } from "react-native";
+import { Linking } from "react-native";
 import { BackendError } from "@/client/backend";
 import { useConvex } from "@/client/react";
 import { errorText } from "@/lib/format";
 import { usePerry } from "~/perry/provider";
 import { usePush } from "~/push/push";
-import { space, TARGET, useColors } from "~/theme";
-import { Notice, Text } from "~/ui";
+import { BACK } from "~/settings/chats";
+import { AppText as Text } from "~/t3/components/ui/AppText";
+import { ListActionRow } from "~/t3/components/ui/ListActionRow";
+import { ListRowLayout } from "~/t3/components/ui/ListRowLayout";
+import { ListSection } from "~/t3/components/ui/ListSection";
+import { ListToggleRow } from "~/t3/components/ui/ListToggleRow";
 
 const SETTINGS = [
   { name: "approvals", label: "Approvals", detail: "Perry is waiting for you to allow something.", initial: true },
@@ -21,7 +25,7 @@ const SETTINGS = [
   { name: "replies", label: "Finished replies", detail: "A long reply finished in a chat you weren't looking at.", initial: true },
   { name: "todos", label: "To-do reminders", detail: "A to-do is due.", initial: true },
   { name: "meetings", label: "Meeting notes", detail: "Notes from a meeting are ready.", initial: true },
-  { name: "alsoChannels", label: "Telegram and WhatsApp too", detail: "Also send there, instead of to this phone alone.", initial: false },
+  { name: "alsoChannels", label: "Telegram and WhatsApp too", detail: "Send them there as well as to this phone.", initial: false },
 ] as const;
 
 type Name = (typeof SETTINGS)[number]["name"];
@@ -39,7 +43,6 @@ export function NotificationSettings() {
   const client = useConvex();
   const push = usePush();
   const { key } = session!.server;
-  const colors = useColors();
   const online = connection.status === "online";
   const [prefs, setPrefs] = useState<Prefs | null>(null);
   const [saving, setSaving] = useState<Name | null>(null);
@@ -79,28 +82,54 @@ export function NotificationSettings() {
       .finally(() => { saves.current += 1; setSaving(null); });
   };
 
-  // The push status above already says why this Perry or this key gets no push.
-  if (push.status.kind === "server") return null;
-
+  const shown = push.status.kind !== "server";
   return (
-    <View style={{ gap: space[2] }}>
-      <Text variant="heading">Notify this phone</Text>
-      {problem ? <Notice message={problem} /> : null}
-      {prefs ? SETTINGS.map((setting) => (
-        <View key={setting.name} style={[styles.row, { borderBottomColor: colors.border }]}>
-          <View style={styles.label} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            <Text>{setting.label}</Text>
-            <Text variant="muted">{setting.detail}</Text>
-          </View>
-          <Switch accessibilityLabel={setting.label} accessibilityHint={setting.detail} trackColor={{ true: colors.primary }}
-            value={prefs[setting.name] ?? setting.initial} disabled={!online || saving !== null} onValueChange={(value) => change(setting.name, value)} />
-        </View>
-      )) : problem ? null : <Text variant="muted">{online ? "Checking…" : "Shown once Perry is connected."}</Text>}
-    </View>
+    <>
+      <PushStatus />
+      {!shown ? null : prefs ? (
+        <ListSection title="Notify this phone about" footer={problem ?? (online ? undefined : BACK)}>
+          {SETTINGS.map((setting) => (
+            <ListToggleRow key={setting.name} label={setting.label} description={setting.detail}
+              value={prefs[setting.name] ?? setting.initial} disabled={!online || saving !== null} onValueChange={(value) => change(setting.name, value)} />
+          ))}
+        </ListSection>
+      ) : (
+        <Text textRole="footnote" accessibilityLiveRegion="polite" className="px-4 text-foreground-muted">
+          {problem ?? (online ? "Checking…" : "Shown once Perry is connected.")}
+        </Text>
+      )}
+    </>
   );
 }
 
-const styles = StyleSheet.create({
-  row: { minHeight: TARGET, flexDirection: "row", alignItems: "center", gap: space[3], paddingVertical: space[2], borderBottomWidth: StyleSheet.hairlineWidth },
-  label: { flex: 1, gap: space[1] },
-});
+const STATE = { checking: "Checking…", ask: "Not turned on", denied: "Off in this phone's settings", on: "On", unavailable: "Off", server: "Off", error: "Not set up yet" };
+
+/** Whether this phone gets push, and why not (E43); the previews switch while it does. */
+function PushStatus() {
+  const { status, turnOn, setPreviews } = usePush();
+  const online = usePerry().connection.status === "online";
+  const [asking, setAsking] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const why = status.kind === "unavailable" || status.kind === "server" ? `${status.reason} The Board still works.`
+    : status.kind === "error" ? `${status.reason} The app tries again when it reconnects.`
+    : status.kind === "on" && refused ? refused : undefined;
+  const changePreviews = (value: boolean) => {
+    setRefused(null);
+    setPreviewing(true);
+    setPreviews(value)
+      .catch((error: unknown) => setRefused(`Couldn't change notification previews: ${errorText(error)}`))
+      .finally(() => setPreviewing(false));
+  };
+  return (
+    <ListSection footer={why}>
+      {/* Not "Checking…" while Perry can't be reached: nothing is being checked then. */}
+      <ListRowLayout icon="bell.badge" label="Notifications" detail={status.kind === "checking" && !online ? undefined : STATE[status.kind]} />
+      {status.kind === "ask" ? <ListActionRow label="Turn on notifications" loading={asking} onPress={() => { setAsking(true); void turnOn().finally(() => setAsking(false)); }} /> : null}
+      {status.kind === "denied" ? <ListActionRow label="Open phone settings" onPress={() => { void Linking.openSettings(); }} /> : null}
+      {status.kind === "on" && status.previews !== undefined ? (
+        <ListToggleRow label="Show previews in notifications" value={status.previews} disabled={!online || previewing} onValueChange={changePreviews} />
+      ) : null}
+    </ListSection>
+  );
+}

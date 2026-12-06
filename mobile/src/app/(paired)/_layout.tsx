@@ -1,7 +1,8 @@
 /**
  * Everything behind a pairing: the backend and push for the session, the tabs, and the screens that open over
- * them. A chat, a piece of the Board's work and a meeting open here rather than inside their tabs, so the tab bar is
- * not under a composer or the meeting's Ask field; a task's question or a change to Brain opens as a sheet.
+ * them. A chat, a piece of the Board's work, a meeting and Settings open here rather than inside their tabs, so the
+ * tab bar is not under a composer or the meeting's Ask field; a task's question or a change to Brain opens as a sheet.
+ * A pairing link opened meanwhile is asked about here (src/perry/pair-link-sheet.tsx).
  */
 import { Stack } from "expo-router";
 import { Platform } from "react-native";
@@ -13,7 +14,10 @@ import { clearKeptLibrary } from "~/library/cache";
 import { clearFiles } from "~/library/files";
 import { clearDrafts } from "~/chats/composer";
 import { outboxFor } from "~/chats/outbox";
+import { setSwitching } from "~/perry/pair-link";
+import { PairLinkWhilePaired } from "~/perry/pair-link-sheet";
 import { usePerry } from "~/perry/provider";
+import { forgetKeptRetention } from "~/settings/chats";
 import { clearCachedTodos } from "~/todos/cache";
 import { PushProvider } from "~/push/push";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
@@ -24,16 +28,30 @@ export const unstable_settings = { initialRouteName: "(tabs)" };
 
 export default function PairedLayout() {
   const { session } = usePerry();
-  // Unpairing renders once more before the pairing screen takes over.
+  // Unpairing renders once more before the pairing screen takes over (under "Pairing…" when switching to another Perry).
   if (!session) return null;
   return (
     <BackendProvider client={session.client}>
       <PushProvider>
+        <Switched />
         <Outbox />
+        <PairLinkWhilePaired />
         <Screens />
       </PushProvider>
     </BackendProvider>
   );
+}
+
+/**
+ * A switch to another Perry ends once its tabs are up: "Pairing…" (app/_layout.tsx) goes two frames after they mount,
+ * when they have been drawn, so no empty frame shows under it.
+ */
+function Switched() {
+  useEffect(() => {
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => setSwitching(false)); });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return null;
 }
 
 /** The messages on their way to Perry, for as long as the pairing lasts. */
@@ -53,6 +71,7 @@ function Outbox() {
     clearCachedTodos();
     clearKeptLibrary();
     clearFiles();
+    forgetKeptRetention();
   }, [outbox]);
   return null;
 }
@@ -85,8 +104,13 @@ function Screens() {
       <Stack.Screen name="file/[id]" options={{ headerBackTitle: "Library", title: "" }} />
       <Stack.Screen name="meeting/[id]/index" options={{ headerBackTitle: "Library", title: "" }} />
       <Stack.Screen name="meeting/[id]/transcript" options={{ headerBackTitle: "Meeting", title: "Transcript" }} />
-      {/* The full dashboard, from Settings. */}
-      <Stack.Screen name="dashboard" options={{ title: "Dashboard", headerBackTitle: "Settings" }} />
+      {/* Settings, from the gear on Chats, and its pages. */}
+      <Stack.Screen name="settings/index" options={{ headerBackTitle: "Chats", title: "Settings" }} />
+      <Stack.Screen name="settings/notifications" options={{ headerBackTitle: "Settings", title: "Notifications" }} />
+      <Stack.Screen name="settings/chats" options={{ headerBackTitle: "Settings", title: "Chats" }} />
+      <Stack.Screen name="settings/connection" options={{ headerBackTitle: "Settings", title: "Connection" }} />
+      <Stack.Screen name="settings/computer" options={{ headerBackTitle: "Settings", title: "On your computer" }} />
+      <Stack.Screen name="settings/about" options={{ headerBackTitle: "Settings", title: "About" }} />
       <Stack.Screen name="approval/[id]" options={{ headerShown: false, animation: "none" }} />
       <Stack.Screen name="needs-you" options={{ headerShown: false, animation: "none" }} />
     </Stack>

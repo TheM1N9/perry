@@ -47,7 +47,8 @@ export function unavailable(): string | null {
   // Built with PERRY_IOS_PUSH=off (app.config.ts), for an Apple account that isn't paid. Android is unaffected.
   if (Platform.OS === "ios" && Constants.expoConfig?.extra?.iosPush === false) return APPLE;
   const id = projectId();
-  if (typeof id !== "string" || !id) return "This copy of the app has no Expo project id, so it can't get a push token. mobile/README.md says how to give it one.";
+  // A build made without an Expo project id (mobile/README.md says how to give it one): said plainly, never the how.
+  if (typeof id !== "string" || !id) return "This build of the app can't receive them.";
   return null;
 }
 
@@ -67,7 +68,8 @@ export async function pushToken(): Promise<string> {
     const message = error instanceof Error ? error.message : String(error);
     // An iPhone build signed without a paid Apple Developer account has no push entitlement.
     if (/aps-environment/i.test(message)) throw new PushUnavailable(APPLE);
-    if (/FirebaseApp|FCM/i.test(message)) throw new PushUnavailable("This build of the app has no Firebase setup, which Android push needs. mobile/README.md says how to add it.");
+    // An Android build made without Firebase (mobile/README.md says how to add it).
+    if (/FirebaseApp|FCM/i.test(message)) throw new PushUnavailable("This build of the app can't receive them.");
     throw error;
   } finally {
     clearTimeout(timer);

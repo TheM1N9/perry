@@ -4,7 +4,8 @@
  *   bun artifacts/apps-integration/run.ts <outDir>
  */
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as forward, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -82,8 +83,8 @@ const { BASE, KEY, check, until, notes, rows } = app;
 const PORT = Number(new URL(BASE).port);
 const call = app.call as <T = unknown>(path: string, args?: Record<string, unknown>) => Promise<T>;
 
-// --- One proxy: the app's web export and Perry on the phone's origin; the dashboard, as the web view and a paired
-// computer load it, on another. It records the calls, and can drop one answer right after its headers. ------------
+// --- One proxy: the app's web export and Perry on the phone's origin; the dashboard, as a paired computer loads it,
+// on another. It records the calls, and can drop one answer right after its headers. ------------
 
 type Sent = { via: "phone" | "dashboard"; path: string; status?: number; body: string; headers: IncomingMessage["headers"] };
 const sent: Sent[] = [];
@@ -202,8 +203,8 @@ try {
   }`;
   /** A tab, as the owner taps it (its label is the first line: a badge adds a count under it); the address when the web tab bar has no such button. */
   const tab = async (label: string, path: string) => {
-    // A chat opens over the tabs: back to them first, as a thumb would.
-    for (let i = 0; i < 3 && (await p.js(`location.pathname`) as string).startsWith("/chat/"); i++) {
+    // A chat and Settings open over the tabs: back to them first, as a thumb would.
+    for (let i = 0; i < 3 && /^\/(chat\/|settings)/.test(await p.js(`location.pathname`) as string); i++) {
       await p.js(`history.back(), true`);
       await sleep(600);
     }
@@ -212,6 +213,34 @@ try {
       await inPage<boolean>(`function () { document.querySelector('[data-e2e="tab"]')?.removeAttribute("data-e2e"); return true; }`);
     } else await p.go(path);
     await until(async () => (await p.js(`location.pathname`) as string).startsWith(path), `the ${label} tab`, 20);
+  };
+  /** Settings, from the gear in the Chats header, as a thumb opens it. */
+  const openSettings = async () => {
+    await tab("Chats", "/");
+    await until(() => p.visible('[data-testid="open-settings"]'), "the Settings gear on Chats", 30);
+    await p.tap('[data-testid="open-settings"]');
+    await until(async () => (await p.js(`location.pathname`)) === "/settings" && await p.visible('[data-testid="settings"]'), "Settings", 20);
+  };
+  /** One of Settings' rows, and the page it opens. */
+  const settingsPage = async (row: string, page: string, path: string) => {
+    if ((await p.js(`location.pathname`)) !== "/settings") await openSettings();
+    await p.tap(`[data-testid="${row}"]`);
+    await until(async () => (await p.js(`location.pathname`)) === path && await p.visible(`[data-testid="${page}"]`), path, 20);
+  };
+  /** Back from one of Settings' pages, as the header's back button goes. */
+  const backToSettings = async () => {
+    await p.js(`history.back(), true`);
+    await until(async () => (await p.js(`location.pathname`)) === "/settings", "back to Settings", 20);
+  };
+  /** The page's own words; a script of constant text, the values passed as arguments. */
+  const textOf = (testId: string) => inPage<string>(`function (id) { const e = document.querySelector('[data-testid="' + CSS.escape(id) + '"]'); return e ? e.innerText : ""; }`, testId);
+  /** Unpairing from Settings, confirmed in its action sheet. */
+  const unpairFromSettings = async () => {
+    await openSettings();
+    await p.tap('[data-testid="settings-unpair"]');
+    await until(() => p.visible('[data-testid="action-sheet"]'), "Unpair asks first", 10);
+    await p.tap('[data-testid="action-sheet"] [aria-label="Unpair"]');
+    await until(() => p.visible('input[aria-label="Pairing code"]'), "the pair screen again", 30);
   };
   let chatId = "";
 
@@ -233,10 +262,7 @@ try {
 
   await step("pairByQrPayload", async () => {
     const first = (await stored())!;
-    await tab("Settings", "/settings");
-    await p.tapText("Unpair this phone");
-    await p.tapText("Tap again to unpair");
-    await until(() => p.visible('input[aria-label="Pairing code"]'), "the pair screen again", 30);
+    await unpairFromSettings();
     // Unpairing stops pushes to it.
     await until(() => !rows("pushTokens").some((t) => t.device === first.deviceId), "push:unregister on unpairing", 20);
     const qr = await call<{ qr: string }>("devices:pairStart", { key: KEY, kind: "phone" });
@@ -329,63 +355,40 @@ try {
     return { file: voice[0].fileName, type: voice[0].contentType };
   });
 
-  let sessionCookie = "";
-  await step("dashboardTabSignedInAsThePhone", async () => {
-    const server = (await stored())!;
-    // The web build's tab (src/dashboard/view.web.tsx): no web view and no frame, a button that opens the
-    // dashboard in a tab of its own, at the address the native view loads (src/dashboard/page.ts).
-    await p.js(`(() => { window.__opened = []; window.open = (url, target, features) => { window.__opened.push([String(url), target, features]); return null; }; return true; })()`);
-    // A page of its own, from Settings: the tab bar holds five.
-    await tab("Settings", "/settings");
-    await until(() => p.visible('[data-testid="settings-dashboard"]'), "Dashboard in Settings", 20);
-    await p.tap('[data-testid="settings-dashboard"]');
-    await until(async () => (await p.js(`location.pathname`)) === "/dashboard", "the dashboard's page", 20);
-    await onScreen("The dashboard opens in its own tab");
-    assert.doesNotMatch(await p.text(), /does not support this platform/);
-    await p.tapText("Open the dashboard");
-    await until(async () => (await p.js(`window.__opened.length`)) === 1, "the dashboard opened in a new tab", 10);
-    const [[opened, target, features]] = await p.js(`window.__opened`) as Array<[string, string, string]>;
-    const link = new URL(opened);
-    assert.deepEqual([link.origin, link.pathname, link.search, target, features], [new URL(ORIGIN).origin, "/", "", "_blank", "noopener"]);
-    assert.equal(new URLSearchParams(link.hash.slice(1)).get("key"), server.key);
-    assert.ok(!opened.includes(KEY), "the owner key in the dashboard's address");
-    await p.shot("5a-dashboard-tab-on-the-web");
-    // That address is loaded here, at the pass-through address (the proxy at the app's origin serves the app).
-    const from = sent.length;
-    await p.send("Page.navigate", { url: `${DASH}${link.pathname}${link.hash}` });
-    await until(async () => (await p.js(`location.hash`)) === "" && (await p.text()).length > 200, "the dashboard, the fragment scrubbed", 60);
-    const session = await p.js(`fetch("/api/session", { cache: "no-store" }).then((r) => r.json())`) as { unlocked: boolean; device?: { id: string; kind: string } };
-    assert.equal(session.unlocked, true);
-    assert.deepEqual([session.device?.id, session.device?.kind], [server.deviceId, "phone"]);
-    assert.ok(sent.slice(from).some((s) => s.path === "/api/session" && s.body.includes(server.key)), "the key was not traded for a session");
-    assert.equal(await p.js(`localStorage.getItem("perry.dashboard.key")`), null);
-    const cookies = ((await p.send("Storage.getCookies")).cookies as Array<{ name: string; value: string; domain: string }>).filter((c) => c.domain === "127.0.0.1");
-    sessionCookie = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
-    assert.ok(cookies.some((c) => decodeURIComponent(c.value).startsWith("d1.")), `not a device session cookie: ${cookies.map((c) => `${c.name}=${c.value.slice(0, 3)}…`).join(", ")}`);
-    // A denied function says so (E12). The dashboard sends "session" for the key (lib/session-key.ts).
-    const denied = await p.js(`fetch("/api/backend/call", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "devices:pairStart", args: { key: "session", kind: "phone" } }) }).then(async (r) => [r.status, (await r.json()).error])`) as [number, string];
-    assert.equal(denied[0], 403);
-    assert.match(denied[1], /^Not available on this device/);
-    // The owner moving in the phone's dashboard is not someone at the desk (E48): pushes still go to the phone.
-    for (let i = 0; i < 3; i++) await p.mouse("mouseMoved", 100 + i * 10, 200);
-    await until(() => sent.some((s) => s.via === "dashboard" && s.path === "push:active" && s.status === 200), "push:active from the phone's dashboard", 20);
-    // A read whose answer is dropped right after its headers: the page keeps going, and shows the change. At
-    // phone width the chat list is behind the sidebar's button.
-    await p.js(`[...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "Toggle Sidebar")?.click(), true`);
-    await until(async () => (await p.text()).includes("SLOW please count"), "the dashboard's chat list", 20);
-    const reads = sent.filter((s) => s.via === "dashboard" && /^dashboard:listChats/.test(s.path)).map((s) => s.path);
-    const listing = reads.at(-1) ?? "dashboard:listChats";
-    cutAfterHeaders = listing;
-    const made = await call<string>("dashboard:createChat", { key: KEY });
-    await call("dashboard:renameChat", { key: KEY, id: made, title: "Made while the answer was cut" });
-    await until(async () => (await p.text()).includes("Made while the answer was cut"), "the new chat in the dashboard after the cut", 40);
-    assert.ok(cuts.includes(listing), `no ${listing} answer was cut`);
-    assert.doesNotMatch(await p.text(), /Something went wrong|The server answered 200/);
-    await p.shot("5-dashboard-as-phone");
-    await call("dashboard:deleteChat", { key: KEY, id: made }).catch(() => {});
+  await step("dashboardTabGoneAndNoWebView", async () => {
+    // The tabs are Chats, Board, To-dos and Library: Settings opens from the gear, and the dashboard on the computer.
+    await tab("Chats", "/");
+    await until(() => p.visible('[data-testid="open-settings"]'), "the Chats tab", 30);
+    const tabs = await inPage<string[]>(`function () { return [...document.querySelectorAll('[role="tab"]')].filter((e) => e.getBoundingClientRect().height > 0).map((e) => e.innerText.replace(/\\d+/g, "").trim()); }`);
+    assert.deepEqual(tabs, ["Chats", "Board", "To-dos", "Library"]);
+    await p.shot("5-tabs-without-dashboard");
+    // No web view in either bundle: the web export the phone runs here, and the iPhone's (Hermes bytecode keeps the
+    // module's names as plain strings).
+    const ios = join(OUT, "ios-export");
+    rmSync(ios, { recursive: true, force: true });
+    const exported = spawnSync("pnpm", ["--dir", join(REPO, "mobile"), "exec", "expo", "export", "--platform", "ios", "--output-dir", ios], { stdio: "inherit" });
+    assert.equal(exported.status, 0, "expo export --platform ios failed");
+    const found = (dir: string) => readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile() && /\.(js|hbc)$/.test(entry.name))
+      .map((entry) => join(entry.parentPath, entry.name))
+      .filter((file) => {
+        const text = readFileSync(file).toString("latin1");
+        // Expo's DOM components name the web view's bridge in an error message of their own; the module itself would
+        // bring its native view, RNCWebView, and its own words.
+        const named = text.split("react-native-webview").length - text.split("react-native-webview bridge").length;
+        return text.includes("RNCWebView") || named > 0;
+      });
+    const inWeb = found(WEB);
+    const inIos = found(ios);
+    const bundles = readdirSync(ios, { recursive: true }).filter((name) => /\.(js|hbc)$/.test(String(name))).length;
+    rmSync(ios, { recursive: true, force: true });
+    assert.ok(bundles > 0, "no iPhone bundle exported");
+    assert.deepEqual([inWeb, inIos], [[], []]);
+    // A fresh load, as the old Dashboard step left the app: a chat link opened from a notification earlier stacks a
+    // second set of tabs, whose hidden copies the steps below would find first.
     await p.send("Page.navigate", { url: `${ORIGIN}/` });
     await until(() => p.visible('[aria-label="New chat"]'), "back in the app", 60);
-    return { cutRead: listing };
+    return { tabs, iosBundles: bundles };
   });
 
   let approval: { id: string } | null = null;
@@ -684,6 +687,8 @@ try {
   await step("todosTabQuickAddReadsTheTime", async () => {
     await tab("To-dos", "/todos");
     await until(() => p.visible('[data-testid="todo-add"]'), "Add a to-do", 30);
+    // After a fresh load the field stays read-only until Perry's list arrives (the kept copy shows first).
+    await until(() => inPage<boolean>(`function () { const e = document.querySelector('[data-testid="todo-add"]'); return Boolean(e) && !e.readOnly; }`), "the field taking text", 30);
     // The phone reads a typed time on its own clock; the owner's timezone is the computer's, which the dashboard sets
     // from the browser that opens it (components/dashboard/shell.tsx). Here they are the same computer's.
     await call("jobs:setTimezone", { key: KEY, timezone: await inPage<string>(`function () { return Intl.DateTimeFormat().resolvedOptions().timeZone; }`) });
@@ -914,9 +919,25 @@ try {
 
   await step("libraryDeleteConfirmed", async () => {
     assert.ok(madeFile, "no file to delete");
-    await until(() => pressable('[role="button"]', "Delete"), "Delete on the file's page", 20);
-    await p.tap('[aria-label="Delete"]');
-    await until(() => p.visible('[data-testid="action-sheet"]'), "Delete asks first", 10);
+    // The one on top: the screens under the page stay laid out beneath it, with Deletes of their own (a to-do row's
+    // swipe action), so the file's is the Delete that is itself at its middle.
+    const onTop = () => inPage<boolean>(`function () {
+      document.querySelectorAll('[data-e2e="row"]').forEach((other) => other.removeAttribute("data-e2e"));
+      const e = [...document.querySelectorAll('[role="button"][aria-label="Delete"]')].find((e) => {
+        const r = e.getBoundingClientRect();
+        if (!r.height || e.getAttribute("aria-disabled") === "true") return false;
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return Boolean(hit) && e.contains(hit);
+      });
+      if (!e) return false; e.setAttribute("data-e2e", "row"); return true; }`);
+    // Back from the chat, the page may still be sliding in, and a tap mid-slide is lost: tap again until it asks.
+    let asked = false;
+    for (let tries = 0; tries < 3 && !asked; tries++) {
+      await until(onTop, "Delete on the file's page", 20);
+      await p.tap('[data-e2e="row"]');
+      asked = await until(() => p.visible('[data-testid="action-sheet"]'), "Delete asks first", 4).then(() => true, () => false);
+    }
+    assert.ok(asked, "Delete didn't ask first");
     assert.ok((await inPage<string>(`function () { return document.querySelector('[data-testid="action-sheet"]').innerText; }`)).includes(`Delete ${MADE_FILE}?`), "not the file's name in the question");
     await p.shot("34-library-delete-asks");
     await p.tap('[data-testid="action-sheet"] [aria-label="Delete"]');
@@ -943,6 +964,7 @@ try {
     await until(() => Boolean(meetingPush = pushed.slice(from).find((m) => m.data.meetingId === meetingId)), "Meeting notes ready at the stand-in Expo", 30);
     assert.equal(meetingPush!.data.kind, "meeting");
     await tab("Library", "/library");
+    await until(() => p.visible('[role="tab"][aria-label="Meetings"]'), "the Library's switch", 30);
     await p.tap('[role="tab"][aria-label="Meetings"]');
     await until(() => mark('[data-testid="library-meeting"]', MEETING_TITLE), "the meeting under Meetings", 30);
     await p.shot("36-library-meetings");
@@ -1007,26 +1029,162 @@ try {
     return { route: `/meeting/${meetingId}` };
   });
 
-  await step("notificationSwitchSavedWithSetPrefs", async () => {
-    await tab("Settings", "/settings");
+  // --- Settings, from the gear on Chats, and what stays on the computer -------------------------------------------------
+  // A step that failed midway above can leave Perry paused.
+  if ((await call<{ paused?: boolean }>("pause:status", { key: KEY }).catch(() => ({ paused: false }))).paused) await call("pause:set", { key: KEY, paused: false });
+  const DESKTOP_AREAS = ["Riff", "Brain", "Projects", "Apps & skills", "Engines", "Usage", "Computers", "Devices", "Desktop pet", "Telegram", "WhatsApp", "People",
+    "Access & approvals", "Logins & secrets", "Dashboard key", "Internet", "Activity log", "Updates", "General", "Notifications"];
+
+  await step("settingsAndOnYourComputer_gearOpensSettings", async () => {
+    await openSettings();
+    const rowsShown = ["Perry on", "Connected", "Pause Perry", "Running", "This phone", "Notifications", "Chats", "Connection", "On your computer", "About", "Unpair this phone"];
+    await until(async () => { const text = await textOf("settings"); return rowsShown.every((words) => text.includes(words)); }, "Settings' rows and where each stands", 30)
+      .catch(async (error: unknown) => { throw new Error(`${String(error)}: ${await textOf("settings")}`); });
+    const said = await textOf("settings");
+    assert.doesNotMatch(said, /Tap again|Dashboard tab/);
+    await p.shot("9-settings");
+    await settingsPage("settings-computer", "settings-computer-page", "/settings/computer");
+    const page = await textOf("settings-computer-page");
+    assert.ok(page.includes("These need a bigger screen or your computer's own permissions. Open Perry on your computer to use them."), "the intro line");
+    const missing = DESKTOP_AREAS.filter((area) => !page.split("\n").some((line) => line.trim() === area));
+    assert.deepEqual(missing, []);
+    // Nothing on it opens: no buttons, no chevrons.
+    assert.equal(await inPage<number>(`function () { return document.querySelectorAll('[data-testid="settings-computer-page"] [role="button"]').length; }`), 0);
+    await p.shot("9a-on-your-computer");
+    return { areas: await p.count('[data-testid="desktop-area"]') };
+  });
+
+  await step("settingsAndOnYourComputer_noPerryCommandOnAnyScreen", async () => {
+    const COMMAND = /\bperry (remote|open|start|stop|pair|unpair|setup|install|uninstall|update|upgrade|login|logout|run|doctor|status|serve|key|devices|restart|logs|config|connect|reset)\b/;
+    const seen: Record<string, string> = {};
+    for (const [label, path] of [["Chats", "/"], ["Board", "/board"], ["To-dos", "/todos"], ["Library", "/library"]] as const) {
+      await tab(label, path);
+      await sleep(1500);
+      seen[label] = await p.text();
+    }
+    await openSettings();
+    seen.Settings = await p.text();
+    for (const [row, page, path] of [["settings-notifications", "settings-notifications-page", "/settings/notifications"], ["settings-chats", "settings-chats-page", "/settings/chats"],
+      ["settings-connection", "settings-connection-page", "/settings/connection"], ["settings-computer", "settings-computer-page", "/settings/computer"], ["settings-about", "settings-about-page", "/settings/about"]] as const) {
+      await settingsPage(row, page, path);
+      await sleep(800);
+      seen[path] = await p.text();
+      await backToSettings();
+    }
+    const commands = Object.entries(seen).flatMap(([where, text]) => (text.match(new RegExp(COMMAND, "g")) ?? []).map((hit) => `${where}: ${hit}`));
+    assert.deepEqual(commands, []);
+    await p.shot("9b-settings-after-every-page");
+    return { screens: Object.keys(seen) };
+  });
+
+  await step("settingsAndOnYourComputer_pagesSave", async () => {
+    // Notifications: a switch saved with push:setPrefs, read back from Perry.
+    await settingsPage("settings-notifications", "settings-notifications-page", "/settings/notifications");
     await until(() => p.visible('[aria-label="Finished replies"]'), "the notification switches", 30);
     const device = (await stored())!.deviceId;
     const from = sent.length;
     await p.tap('[aria-label="Finished replies"]');
     await until(() => rows("petDevices").find((d) => d._id === device)?.notify?.replies === false, "replies off in Perry", 20);
     assert.ok(sent.slice(from).some((s) => s.path === "push:setPrefs" && s.body.includes('"replies":false')));
-    await p.shot("9-settings");
+    await p.shot("9c-settings-notifications");
+    await p.tap('[aria-label="Finished replies"]');
+    await until(() => rows("petDevices").find((d) => d._id === device)?.notify?.replies !== false, "replies on again", 20);
+    await backToSettings();
+    // Chats: a day more on settling, read back from Perry.
+    await settingsPage("settings-chats", "settings-chats-page", "/settings/chats");
+    type Retention = { autoSettleDays: number | null; deleteSettledDays: number | null };
+    const before = await call<Retention>("settle:getRetention", { key: KEY });
+    if (before.autoSettleDays === null) {
+      await p.tap('[aria-label="Settle idle chats"]');
+      await until(async () => (await call<Retention>("settle:getRetention", { key: KEY })).autoSettleDays !== null, "settling on", 20);
+    }
+    const days = (await call<Retention>("settle:getRetention", { key: KEY })).autoSettleDays!;
+    await until(async () => (await inPage<string>(`function () { return document.querySelector('[data-testid="Settle idle chats-days"]')?.innerText ?? ""; }`)) === String(days), "the days on the phone", 20);
+    const step = days >= 30 ? "One day fewer" : "One day more";
+    await inPage<boolean>(`function (label) { const box = document.querySelector('[data-testid="chat-settings"]'); const e = [...box.querySelectorAll('[aria-label="' + CSS.escape(label) + '"]')][0]; e.setAttribute("data-e2e", "stepper"); return true; }`, step);
+    await p.tap('[data-e2e="stepper"]');
+    const want = days >= 30 ? days - 1 : days + 1;
+    await until(async () => (await call<Retention>("settle:getRetention", { key: KEY })).autoSettleDays === want, `${want} days at Perry`, 20);
+    await p.shot("9d-settings-chats");
+    await call("settle:setRetention", { key: KEY, autoSettleDays: before.autoSettleDays }).catch(() => {});
+    await backToSettings();
+    // Connection: the address in use, and how it is reached.
+    await settingsPage("settings-connection", "settings-connection-page", "/settings/connection");
+    const connection = await textOf("settings-connection-page");
+    assert.ok(connection.includes(ORIGIN), `the address in use not shown: ${connection}`);
+    assert.match(connection, /Connected over\n(Wi-Fi|Tailscale|Internet|This device)/);
+    // The warning for a plain-http address on the local network; a Tailscale address is encrypted by Tailscale.
+    const over = connection.match(/Connected over\n(\S+)/)?.[1];
+    assert.equal(connection.includes("This address is not encrypted (http)"), over === "Wi-Fi" || over === "Internet", `the warning with ${over}`);
+    await p.shot("9e-settings-connection");
+    await backToSettings();
+    return { days: [days, want] };
   });
 
-  await step("pauseAndResume", async () => {
+  await step("settingsAndOnYourComputer_pauseRoundTrips", async () => {
     const paused = async () => Boolean((await call<{ paused?: boolean }>("pause:status", { key: KEY })).paused);
-    await p.tapText("Pause Perry");
-    await p.tapText("Pause all work");
+    await openSettings();
+    await until(async () => (await p.js(`document.querySelector('[data-testid="settings-pause"]')?.getAttribute("aria-disabled")`)) !== "true", "Pause in Settings", 20);
+    await p.tap('[data-testid="settings-pause"]');
+    await until(() => p.visible('[data-testid="action-sheet"]'), "the pause sheet", 10);
+    await p.tap('[data-testid="action-sheet"] [aria-label="Pause Perry"]');
     await until(paused, "Perry paused", 20);
-    await onScreen("Paused. Nothing runs until you resume.");
-    await p.tapText("Resume Perry");
+    await until(async () => (await textOf("settings-pause")).includes("Paused"), "Settings saying Paused", 20);
+    await p.shot("9f-settings-paused");
+    await until(async () => (await p.js(`document.querySelector('[data-testid="settings-pause"]')?.getAttribute("aria-disabled")`)) !== "true", "Resume in Settings", 20);
+    await p.tap('[data-testid="settings-pause"]');
+    await until(() => p.visible('[data-testid="action-sheet"]'), "the resume sheet", 10);
+    await p.tap('[data-testid="action-sheet"] [aria-label="Resume Perry"]');
     await until(async () => !(await paused()), "Perry resumed", 20);
-    await onScreen("Running.");
+    await until(async () => (await textOf("settings-pause")).includes("Running"), "Settings saying Running", 20);
+  });
+
+  await step("settingsAndOnYourComputer_pairLinkToTheSamePerry", async () => {
+    const before = (await stored())!;
+    const { code } = await call<{ code: string }>("devices:pairStart", { key: KEY, kind: "phone" });
+    // perry://pair?… as the browser opens it: the same fields at /pair, given to the browser as an address, not a script.
+    const link = new URL("/pair", ORIGIN);
+    for (const [name, value] of [["v", "1"], ["c", code], ["u", ORIGIN], ["s", version.serverId], ["n", version.name]]) link.searchParams.append(name, value);
+    await p.send("Page.navigate", { url: link.href });
+    await until(async () => (await p.visible('[data-testid="action-sheet"]')) && (await textOf("action-sheet")).includes("Already paired with this Perry"), "Already paired with this Perry", 60);
+    await p.shot("9g-already-paired");
+    await p.tap('[data-testid="action-sheet"] [aria-label="OK"]');
+    await until(async () => !(await p.visible('[data-testid="action-sheet"]')), "the sheet closed", 10);
+    await until(() => p.visible('[aria-label="New chat"]'), "still in the app", 30);
+    // A link without the server's id (every link Perry makes has one, a hand-made one may not): the same Perry by the
+    // address this phone already uses, never "Pair with the new Perry?".
+    const bare = new URL("/pair", ORIGIN);
+    for (const [name, value] of [["v", "1"], ["c", code], ["u", ORIGIN]]) bare.searchParams.append(name, value);
+    await p.send("Page.navigate", { url: bare.href });
+    await until(async () => (await p.visible('[data-testid="action-sheet"]')) && (await textOf("action-sheet")).includes("Already paired with this Perry"), "Already paired, from a link without the server id", 60);
+    assert.doesNotMatch(await textOf("action-sheet"), /new Perry/);
+    await p.shot("9h-already-paired-no-id");
+    await p.tap('[data-testid="action-sheet"] [aria-label="OK"]');
+    await until(async () => !(await p.visible('[data-testid="action-sheet"]')), "the sheet closed again", 10);
+    await until(() => p.visible('[aria-label="New chat"]'), "still in the app after the second link", 30);
+    const after = (await stored())!;
+    assert.deepEqual([after.key, after.deviceId], [before.key, before.deviceId]);
+    const listed = (await call<{ devices: Array<{ id: string; kind: string }> }>("devices:list", { key: KEY })).devices.filter((d) => d.kind === "phone");
+    assert.deepEqual(listed.map((d) => d.id), [before.deviceId]);
+  });
+
+  await step("settingsAndOnYourComputer_unpairForgetsTheKey", async () => {
+    const before = (await stored())!;
+    await until(() => rows("pushTokens").some((t) => t.device === before.deviceId), "this phone's push token before", 30);
+    await unpairFromSettings();
+    assert.equal(await stored(), null);
+    // Perry keeps no push token for it: it gets nothing more.
+    await until(() => !rows("pushTokens").some((t) => t.device === before.deviceId), "push:unregister on unpairing", 20);
+    await p.send("Page.reload");
+    await sleep(3000);
+    await until(() => p.visible('input[aria-label="Pairing code"]'), "still the pair screen after a reload", 60);
+    assert.equal(await stored(), null);
+    await p.shot("9h-unpaired");
+    // Paired again for what follows, by the QR's link typed into the code field.
+    const qr = await call<{ qr: string }>("devices:pairStart", { key: KEY, kind: "phone" });
+    await p.type('input[aria-label="Pairing code"]', qr.qr);
+    await until(() => p.visible('[aria-label="New chat"]'), "the chat list", 60);
+    return { device: before.deviceId };
   });
 
   // --- The desktop app, against the same Perry ---------------------------------------------------------------------
@@ -1117,16 +1275,14 @@ try {
     await onScreen("This phone was removed from Perry");
     assert.equal(await stored(), null);
     await p.shot("11-revoked");
-    // Its key, its push tokens and its dashboard session stop working at once (E6, E72, E77).
+    // Its key and its push tokens stop working at once (E6, E72).
     const events = await fetch(`${BASE}/api/backend/events`, { headers: { authorization: `Bearer ${server.key}` } });
     await events.body?.cancel();
     const asSession = await (await fetch(`${BASE}/api/session`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: server.key }) })).json().catch(() => null) as { unlocked?: boolean } | null;
-    const oldCookie = await (await fetch(`${BASE}/api/session`, { headers: { cookie: sessionCookie } })).json() as { unlocked?: boolean };
     const callWithKey = await fetch(`${BASE}/api/backend/call`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "pause:status", args: { key: server.key } }) });
     await callWithKey.body?.cancel();
     assert.equal(events.status, 401);
     assert.notEqual(asSession?.unlocked, true);
-    assert.notEqual(oldCookie.unlocked, true);
     assert.ok([401, 403].includes(callWithKey.status), `a call with the removed key answered ${callWithKey.status}`);
     assert.deepEqual(rows("pushTokens").filter((t) => t.device === server.deviceId), []);
     // The paired desktop is not touched by it.

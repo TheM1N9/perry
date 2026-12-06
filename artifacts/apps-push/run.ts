@@ -400,7 +400,7 @@ try {
 
   // --- E47: previews off ---------------------------------------------------------------------------------------------
   await step("E47_previewsOffHidesEverything", async () => {
-    await launch({ permission: "granted", token: TOKEN }, "/settings");
+    await launch({ permission: "granted", token: TOKEN }, "/settings/notifications");
     await until(() => p.visible('[aria-label="Show previews in notifications"]'), "the previews switch", 60);
     await p.tap('[aria-label="Show previews in notifications"]');
     await until(() => rows("petDevices").find((d) => d._id === device)?.notify?.previews === false, "previews off in Perry", 20);
@@ -552,7 +552,7 @@ try {
     await sleep(2_000);
     assert.doesNotMatch(await p.text(), /Turn on notifications/);
     await until(() => tokensOf(device).length === 0, "no token kept", 30);
-    await p.send("Page.navigate", { url: `${ORIGIN}/settings` });
+    await p.send("Page.navigate", { url: `${ORIGIN}/settings/notifications` });
     await onScreen("can't receive them", 60);
     await onScreen("The Board still works.");
     await p.shot("e43-settings-why");
@@ -572,7 +572,7 @@ try {
     assert.ok(!telegramSent.slice(sentBefore).some((m) => m.text.includes("apps-push-escalate-alone")), "escalated to Telegram with push working");
     await call("approvals:decide", { key: KEY, id: alone.id, approved: false });
     // "Telegram and WhatsApp too".
-    await launch({ permission: "granted", token: TOKEN }, "/settings");
+    await launch({ permission: "granted", token: TOKEN }, "/settings/notifications");
     await until(() => p.visible('[aria-label="Telegram and WhatsApp too"]'), "the both switch", 60);
     await p.tap('[aria-label="Telegram and WhatsApp too"]');
     await until(() => rows("petDevices").find((d) => d._id === device)?.notify?.alsoChannels === true, "both on in Perry", 20);

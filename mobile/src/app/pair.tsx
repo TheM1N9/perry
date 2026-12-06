@@ -3,18 +3,21 @@ import { useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Linking, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { handingOff, setSwitching, takeHandedOff, takeLaunchLink } from "~/perry/pair-link";
 import { parsePairLink, pairPayload, plainCode, shownCode, type PairPayload } from "~/perry/pairing";
 import { PairError, usePerry } from "~/perry/provider";
 import { serverUrl, unencrypted, UNENCRYPTED_WARNING } from "~/perry/server";
 import { radius, space, useColors } from "~/theme";
-import { Button, Field, Notice, Screen, Text } from "~/ui";
+import { Button, Field, Loading, Notice, Screen, Text } from "~/ui";
 
 const HEADINGS = { offline: "Can't connect", restarting: "Perry is restarting", unauthorized: "Wrong Perry", outdated: "Update needed", code: "That code didn't work" };
 const CODE_LENGTH = 8;
+type Via = "typed" | "scan" | "switch";
 
 /**
  * Pairing: scan the QR code from Perry's Settings → Devices, open its link, or
- * type the code and Perry's address. Each way ends in the same pair().
+ * type the code and Perry's address. Each way ends in the same pair(). A link
+ * opened while already paired is asked about first (src/perry/pair-link-sheet.tsx).
  */
 export default function Pair() {
   const { pair, notice } = usePerry();
@@ -23,9 +26,13 @@ export default function Pair() {
   const [scanning, setScanning] = useState(false);
   const [code, setCode] = useState("");
   const [address, setAddress] = useState(notice?.url ?? "");
-  const [busy, setBusy] = useState(false);
+  // Pair chosen for another Perry in the paired app: busy from the first frame, so the form never shows first.
+  const [busy, setBusy] = useState(handingOff);
+  /** How the running pairing began: the Pair button (typed), a scan or a link, or Pair chosen for another Perry in the paired app. */
+  const [via, setVia] = useState<Via>(() => handingOff() ? "switch" : "scan");
   const [problem, setProblem] = useState<PairError | null>(null);
-  const last = useRef<PairPayload | null>(null);
+  /** The last pairing tried and how it began, for Try again. */
+  const last = useRef<{ payload: PairPayload; how: Via } | null>(null);
   const url = serverUrl(address);
 
   // One pairing at a time: two redeems from this install would revoke each other's key on the server, and
@@ -33,7 +40,7 @@ export default function Pair() {
   // waits, the newest one only, and is tried if the running one fails.
   const running = useRef(false);
   const waiting = useRef<PairPayload | Error | null>(null);
-  const start = useCallback(async (first: PairPayload | Error) => {
+  const start = useCallback(async (first: PairPayload | Error, how: Via = "scan") => {
     if (running.current) {
       waiting.current = first;
       return;
@@ -49,7 +56,11 @@ export default function Pair() {
           if (!failed) setProblem(new PairError(payload.message, "code"));
           continue;
         }
-        last.current = payload;
+        const began = payload === first ? how : "scan";
+        last.current = { payload, how: began };
+        setVia(began);
+        // A switch to another Perry is covered by one "Pairing…" until its tabs are up (src/perry/pair-link.ts).
+        if (began === "switch") setSwitching(true);
         setBusy(true);
         setProblem(null);
         try {
@@ -59,6 +70,7 @@ export default function Pair() {
         } catch (error) {
           setProblem(error instanceof PairError ? error : new PairError(error instanceof Error ? error.message : String(error), "offline"));
           setBusy(false);
+          setSwitching(false);
           failed = true;
         }
       }
@@ -66,6 +78,14 @@ export default function Pair() {
       running.current = false;
     }
   }, [pair]);
+
+  // The link the app was opened with arrives as this screen's parameters, so the paired app doesn't ask about it
+  // later; another Perry's link, once Pair was chosen in the paired app, is handed here (src/perry/pair-link.ts).
+  useEffect(() => {
+    takeLaunchLink();
+    const handed = takeHandedOff();
+    if (handed) void start(handed, "switch");
+  }, [start]);
 
   // perry://pair?… opened from the camera app or another app lands here with its fields as parameters.
   // Once per link: a second, different link opened while this screen is up is taken too.
@@ -91,7 +111,7 @@ export default function Pair() {
 
   const submit = () => {
     if (!url || plainCode(code).length !== CODE_LENGTH || busy) return;
-    void start({ code, urls: [url] });
+    void start({ code, urls: [url] }, "typed");
   };
 
   if (problem?.status === "outdated") {
@@ -102,11 +122,15 @@ export default function Pair() {
           <Text>{problem.message}</Text>
           {problem.update === "app" ? null : <Text variant="muted">On your computer, open Perry's dashboard, find Updates in its Settings, and install the update. When Perry is back, try again.</Text>}
         </View>
-        <Button label={busy ? "Checking…" : "Try again"} busy={busy} onPress={() => { if (last.current) void start(last.current); else setProblem(null); }} />
+        <Button label={busy ? "Checking…" : "Try again"} busy={busy} onPress={() => { if (last.current) void start(last.current.payload, last.current.how); else setProblem(null); }} />
         <Button variant="secondary" label="Back" onPress={() => setProblem(null)} />
       </Frame>
     );
   }
+
+  // Pair chosen for another Perry in the paired app: one "Pairing…" over the screen until the new pairing shows,
+  // rather than a form nobody asked for.
+  if (busy && via === "switch") return <Frame insets={insets}><Loading label="Pairing…" /></Frame>;
 
   return (
     <Frame insets={insets}>
@@ -117,7 +141,7 @@ export default function Pair() {
       {notice ? <Notice message={notice.message} /> : null}
       {problem ? <Notice message={`${HEADINGS[problem.status]}. ${problem.message}`} /> : null}
       {scanning ? <Scanner onScanned={scanned} onCancel={() => setScanning(false)} /> : (
-        <Button label={busy ? "Pairing…" : "Scan the QR code"} busy={busy} onPress={() => { setProblem(null); setScanning(true); }} />
+        <Button label={busy && via !== "typed" ? "Pairing…" : "Scan the QR code"} busy={busy && via !== "typed"} disabled={busy && via === "typed"} onPress={() => { setProblem(null); setScanning(true); }} />
       )}
       <View style={{ gap: space[4] }}>
         <Text variant="heading">Or type it</Text>
@@ -125,7 +149,7 @@ export default function Pair() {
         <Field label="Perry's address" value={address} onChangeText={setAddress} placeholder="https://my-computer.tailnet.ts.net" keyboardType="url" textContentType="URL" returnKeyType="go" onSubmitEditing={submit} />
       </View>
       {url && unencrypted(url) ? <Notice message={UNENCRYPTED_WARNING} /> : null}
-      <Button variant="secondary" label={busy ? "Pairing…" : "Pair"} busy={busy} disabled={!url || plainCode(code).length !== CODE_LENGTH} onPress={submit} />
+      <Button variant="secondary" label={busy && via === "typed" ? "Pairing…" : "Pair"} busy={busy && via === "typed"} disabled={!url || plainCode(code).length !== CODE_LENGTH || (busy && via !== "typed")} onPress={submit} />
       <Text variant="muted">Codes work once, for 10 minutes. Perry gives this phone a key of its own, which you can remove in Settings → Devices.</Text>
     </Frame>
   );

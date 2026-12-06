@@ -181,7 +181,7 @@ export default function Chats() {
     return { waiting: { approvals: byChat, questions: new Set(questions.map((question) => question.chatId as string)) } satisfies Waiting, waitingCount: approvalCount + questions.length };
   }, [chats, approvalsRead.value, approvalsRead.unavailable, questionsRead.value, questionsRead.unavailable]);
 
-  // Perry's status in the title's place, as Settings reads the pause (settings/pause.tsx), only after a moment.
+  // Perry's status in the title's place, as the Board reads the pause (board/pause.tsx), only after a moment.
   const { value: pause } = useOptionalQuery(api.pause.status, { key });
   useEffect(() => { if (connection.status === "online") reached = key; }, [connection.status, key]);
   const wrong = headerStatus(connection, Boolean(pause?.paused), reached === key);

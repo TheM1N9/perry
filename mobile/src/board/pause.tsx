@@ -2,7 +2,7 @@
  * Pause Perry from the Board's header, as the desktop's Board pauses from its own (components/dashboard/pause.tsx,
  * BoardPause): one button that opens an action sheet to pause or resume, with what that does in a line. While Perry
  * is paused the header's title says so, after 0.8 s so a quick round trip doesn't flash it, and the button reads
- * Resume. The same switch as Settings (convex/pause.ts).
+ * Resume. Settings' Pause row opens the same sheet (`open`), on the same switch (convex/pause.ts).
  */
 import { useState, type ReactNode } from "react";
 import { Pressable } from "react-native";
@@ -18,11 +18,19 @@ import { useSteady } from "./motion";
 /** The title waits this long before it says Perry is paused, and says it at least as long. */
 const TITLE_AFTER_MS = 800;
 
+export type PauseControl = {
+  button: ReactNode; sheet: ReactNode;
+  /** Whether the title should say Perry is paused (steadied). */
+  paused: boolean;
+  /** For a control of another look (Settings' row): the sheet, whether Perry is paused now, can't be changed now, or is changing. */
+  open: () => void; isPaused: boolean; off: boolean; busy: boolean;
+};
+
 /**
  * The header's button, the sheet it opens, and whether the title should say Perry is paused. `view` undefined: not
  * known yet. A switch that fails is said through `onError`.
  */
-export function usePauseControl({ serverKey, view, disabled, onError }: { serverKey: string; view: PauseView | undefined; disabled: boolean; onError: (text: string) => void }): { button: ReactNode; sheet: ReactNode; paused: boolean } {
+export function usePauseControl({ serverKey, view, disabled, onError }: { serverKey: string; view: PauseView | undefined; disabled: boolean; onError: (text: string) => void }): PauseControl {
   const set = useMutation(api.pause.set);
   const [ask, sheet] = useAsk();
   // What was asked for while it is on its way: the button says "Pausing…" or "Resuming…" until it lands.
@@ -45,5 +53,5 @@ export function usePauseControl({ serverKey, view, disabled, onError }: { server
       <Text className="font-t3-medium text-base text-primary-text">{word}</Text>
     </Pressable>
   );
-  return { button, sheet, paused };
+  return { button, sheet, paused, open, isPaused, off, busy: saving !== null };
 }

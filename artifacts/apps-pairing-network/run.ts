@@ -247,13 +247,26 @@ try {
     } else await p.go(path);
     await until(async () => (await p.js(`location.pathname`) as string).startsWith(path), `the ${label} tab`, 20);
   };
+  /** Settings → Connection, from the gear on Chats, where the address in use is shown. */
+  const connectionPage = async () => {
+    if (!(await p.visible('[data-testid="settings-connection-page"]'))) {
+      // Settings opens over the tabs: back to them first.
+      for (let i = 0; i < 3 && (await p.js(`location.pathname`) as string).startsWith("/settings"); i++) { await p.js(`history.back(), true`); await sleep(600); }
+      await tab("Chats", "/");
+      await until(() => p.visible('[data-testid="open-settings"]'), "the Settings gear on Chats", 30);
+      await p.tap('[data-testid="open-settings"]');
+      await until(() => p.visible('[data-testid="settings-connection"]'), "Settings", 20);
+      await p.tap('[data-testid="settings-connection"]');
+    }
+    await until(() => p.visible('[data-testid="settings-connection-page"]'), "Settings → Connection", 20);
+  };
   /** Wi-Fi off and on again: the app looks for Perry's addresses again (E4, E14). */
   const networkBlip = async () => {
     await p.send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
     await onScreen("This phone is offline", 20);
     await p.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
   };
-  /** The address Settings shows in use. */
+  /** The address Settings → Connection shows in use. */
   const address = async () => (await p.text()).match(/Address\n(\S+)/)?.[1];
 
   await step("loopbackOnlyShowsNoQr", async () => {
@@ -352,8 +365,8 @@ try {
   });
 
   await step("lanAddressSaysItIsNotEncrypted", async () => {
-    // E21: paired over plain http on the LAN, Settings says so.
-    await tab("Settings", "/settings");
+    // E21: paired over plain http on the LAN, Settings → Connection says so.
+    await connectionPage();
     await onScreen("This address is not encrypted (http)");
     await p.shot("e21-unencrypted");
   });
@@ -464,7 +477,7 @@ try {
   await step("movesToAnotherAddress", async () => {
     // E4, E14: the LAN address stops answering (the phone left the Wi-Fi); after a network change the app finds Perry at
     // the next of its addresses and goes on there.
-    await tab("Settings", "/settings");
+    await connectionPage();
     setMode("down", phoneApp);
     dropStreams(phoneApp);
     await networkBlip();
@@ -502,7 +515,7 @@ try {
     const server = (await stored())!;
     deviceKeys.add(server.key);
     assert.equal(phones().length, 1, "pairing again made a second row (E8)");
-    await tab("Settings", "/settings");
+    await connectionPage();
     await until(async () => (await address()) === tsnet.url, "the ts.net address in use", 30);
     assert.ok(!fromPhone([phoneApp]).some((s) => s.at > from && s.path === "devices:redeem"), "paired over the LAN instead");
     tsnet.versionDelays.push(6000, 6000, 6000);
