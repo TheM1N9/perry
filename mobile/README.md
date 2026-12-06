@@ -67,24 +67,40 @@ and Perry not being reachable. A phone removed in Settings → Devices goes back
 to pairing and says why. Unpairing forgets the key on the phone only; remove
 the phone in Settings → Devices too.
 
-## Needs you and notifications
+## The Board and notifications
 
-The Needs you tab answers approvals (allow once, decline, always allow) and
-questions, and adds and ticks off to-dos, through the dashboard's own calls.
-Each approval or question that waits in a chat links to it.
+The Board tab, in the desktop Board's lanes (`src/board/lanes.ts`), shows what
+needs you (approvals, chats' and tasks' questions, changes to Brain, results
+to review), what Perry is working on (with a timer that counts on its own),
+what is up next (queued tasks, schedules with their time, and schedules missed
+while paused, to run or skip), what was done today, and what failed. Its badge
+counts approvals waiting, tasks' questions and replies' questions, as the
+desktop's Needs you count does (not results to review or failures). An approval is answered on its row (Decline, Allow
+once; its folder, the reviewer and Always allow under Details); a chat's
+question opens its chat; a task's question and a change to Brain open in a
+sheet (`/ask/<question|approval>:<id>`); everything else opens its work page
+(`/work/<id>`): how long it has worked, what was asked, the engine and
+computer, what its latest run did, and Stop, Add a note (to a running task,
+or to a running reply, which takes it in), Answer, Run now or Skip. Making
+or editing tasks and schedules stays on the computer, as do Perry's upkeep,
+sub-agents, page watches and goals. The header's Pause pauses and resumes
+Perry; while it is paused the header's title says so. What an answer led to
+is one line that goes by itself. The Board paints at once from the copy kept
+on the phone, and offline shows that copy, read only, and keeps the badge's
+last count. To-dos are at its end, read only offline.
 
 An open chat docks what its reply waits on above the composer, as T3 Code's
 thread screen does (`src/chats/dock.tsx`, `src/t3/features/threads`): the
 oldest approval, with how many more wait, over the composer, and the oldest
 question (a reply's, or the task's the chat belongs to) in the composer's
-place, collapsible to a bar. Both answer through Needs you's calls and logic,
+place, collapsible to a bar. Both answer through the Board's calls and logic,
 go when answered anywhere or when they run out, and can't be answered offline.
 While an approval waits, the composer stays under it and a message steers the
 reply, as on the dashboard.
 
 Push needs a phone paired with a key of its own (not the dashboard key) and a
 Perry with `push:register`. The app asks for permission only when you press
-"Turn on notifications" on Needs you or in Settings, registers on every
+"Turn on notifications" on the Board or in Settings, registers on every
 connection, and unregisters when you unpair. Approve and Deny on a
 notification open the app, which sends the answer once Perry is connected.
 
@@ -92,11 +108,13 @@ An approval notification uses the category `perry_approval` with the actions
 `approve` and `deny`, and `data` `{kind, chatId?, approvalId?, questionId?,
 todoId?, meetingId?}` (`src/push/payload.ts`, `convex/notify.ts`). An
 approval or question in a chat opens that chat (`/chat/<id>?approval=<id>` or
-`?question=<id>`), with the card above the composer, or what became of it; one
-without a chat, Approve or Deny pressed on the notification, and a to-do open
-on Needs you; a reply opens `/chat/<id>`, the Chats tab's screen.
-`perry://approval/<id>` opens the approval's chat, or Needs you on that
-approval when it has none.
+`?question=<id>`), with the card above the composer, or what became of it; a
+task's question and a change to Brain open the Board with its sheet; an
+approval without a chat, Approve or Deny pressed on the notification, and a
+to-do open the Board (`/board?approval=<id>`, `?question=<id>`, `?todo=<id>`);
+a reply opens `/chat/<id>`, the Chats tab's screen. `perry://approval/<id>`
+opens the approval's chat, or the Board on that approval when it has none, and
+an older `/needs-you` link goes to the Board with what it named.
 
 | Where the app runs | Push |
 |---|---|
@@ -116,7 +134,7 @@ For a push token:
 for push. Build with `PERRY_IOS_PUSH=off` in the environment (`app.config.ts`
 then turns off `enableRemoteNotifications` for `expo-notifications`). The app
 asks for no notification permission, says in Settings that notifications are off
-and why, and everything else works, Needs you included. Android builds ignore it.
+and why, and everything else works, the Board included. Android builds ignore it.
 
 ## Chats
 
@@ -125,8 +143,8 @@ its last message, and where it stands in words, status first in T3's order: Appr
 (with what Perry wants, "Perry wants to run a command"), Question, Working with its
 time ticking each second by Perry's clock ("Working · 0:08"), Failed, Not sent, and New
 reply for a reply not yet seen; under the title, the chat's last message (Perry sends
-it with the list when asked, `preview`); a guest or group chat is marked read only. A banner on top, "Needs you · 2 things are waiting", opens Needs
-you while approvals or questions wait. When something is wrong, Perry's status takes
+it with the list when asked, `preview`); a guest or group chat is marked read only. A banner on top, "Needs you · 2 things are waiting", opens the
+Board while approvals or questions wait. When something is wrong, Perry's status takes
 the title's place after 0.8 s ("Connecting…", "Reconnecting…", "Can't reach Perry",
 "Perry is paused"), and one notice says why, with Try again; loading lines and spinners wait 0.4 s and then stay at least 0.4 s
 (`src/ui/steady.ts`). Search looks through titles and messages. Swiping a chat left
@@ -172,14 +190,15 @@ pnpm --dir mobile export    # bundles for iOS and Android
 
 | Path | What is there |
 |---|---|
-| `src/app/` | The screens (Expo Router): pairing, then, behind the pairing (`(paired)/`), the four tabs and a chat, which opens over them |
+| `src/app/` | The screens (Expo Router): pairing, then, behind the pairing (`(paired)/`), the tabs (Chats, Board, Dashboard, Settings), and over them a chat, a work item (`work/[id].tsx`) and the Board's sheet (`ask/[id].tsx`); `needs-you.tsx` sends older links to the Board |
 | `src/t3/` | T3 Code's mobile components, ported with its file layout; `src/t3/lib/gt.tsx` and the appearance and layout stand-ins replace T3-only modules |
 | `src/perry/` | `usePerry()`, pairing, finding the server's address, the connection, where the key is kept |
 | `src/dashboard/` | The dashboard's web view, its links and downloads |
 | `src/settings/` | Pause and the notification switches |
 | `src/chats/` | The Chats tab's parts: list pages and search (`pages.ts`), the list as last seen, painted at once and kept for offline (`cache.ts`), the outbox that sends each message once, uploads, voice notes, settling and its Undo (`settle.tsx`), states in words with what waits on the owner (`status.tsx`), and the chat screen's message list (`feed.tsx`, on Legend List: `feed-list.tsx` on the phone, `feed-list.web.tsx` in a browser), run folds (`work.tsx`), composer, and the approvals and questions docked above it (`dock.tsx`) |
 | `src/t3/features/home/` | The Chats list, T3 Code's home list: the list (`HomeScreen.tsx`, on Legend List), swipe to settle (`thread-swipe-actions.tsx`), the Undo notice, the empty states and Android's New chat button; its rows are `src/t3/features/threads/thread-list-v2-items.tsx` |
-| `src/needs-you/` | Approvals, questions and to-dos, and the answering both Needs you and a chat's docked cards use (`decide.ts`, `useQuestionAnswers`, `useTaskAnswer`) |
+| `src/board/` | The Board's parts: lanes from Perry's Board (`lanes.ts`), rows, the kept copy, the badge's count, Pause, the shared one-second tick, motion, and the action sheet (`ask.tsx`, drawn in the page on the web) |
+| `src/needs-you/` | The answering the Board and a chat's docked cards share (`decide.ts`, `useQuestionAnswers`, `useTaskAnswer`), and to-dos |
 | `src/push/` | Registering for push, taps and notification buttons |
 | `src/ui/` | The shared building blocks |
 | `src/theme.ts` | Colours, fonts, radius and spacing from the dashboard |

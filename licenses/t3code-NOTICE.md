@@ -61,12 +61,12 @@ T3's `ThreadDetailScreen.tsx` in Perry's own `mobile/src/chats/feed.tsx` and
 
 What a reply waits on docks in its chat as T3 Code's thread screen docks a pending approval and question. As is:
 `features/threads/pendingUserInputLayout.ts` and `features/threads/ComposerErrorNotice.tsx`. Adapted, each naming
-Perry's edits at its top: `features/threads/PendingApprovalCard.tsx` (Perry's approval in Needs you's words: who
+Perry's edits at its top: `features/threads/PendingApprovalCard.tsx` (Perry's approval in the Board's words: who
 wants to do what, the command, folder, paths, details, reviewer or change to Brain, when it is declined unanswered,
 allow once, always allow where a rule can be saved, decline, and how many more wait; without the provider-process,
 push-hooks and full-access notes; only its details scroll, so the buttons always show, with the command on a grouped
 surface, Always allow outlined, and a rule's folder said as "this folder") and `features/threads/PendingUserInputCard.tsx` (Perry's questions and a task's,
-in Perry's words, read through Needs you's logic; plain text for the question, no Dismiss, a failed answer said in
+in Perry's words, read through the Board's logic; plain text for the question, no Dismiss, a failed answer said in
 the card, a focused answer box scrolled whole into view, and in a browser the card takes its room as on Android), with its answer box lifted from
 `features/threads/QuestionAttachments.tsx` without attachments, which Perry's questions don't carry.
 `floating-working-control.tsx` keeps T3's lift over a rising question card. How the cards dock above the composer
@@ -106,3 +106,9 @@ the caller's label, collapsing on scroll as T3's `ScrollComposeButton` does, und
 up to two lines, without who wrote it, the longest word first) and a subset of `features/threads/thread-list-v2-row-appearance.ts`.
 The route that feeds them,
 `mobile/src/app/(paired)/(tabs)/(chats)/index.tsx`, follows T3's `HomeRouteScreen.tsx`.
+
+The Board tab copies no further T3 files. It asks a task's question and a change to Brain in a sheet with the same
+`PendingUserInputCard` and `PendingApprovalCard` (`mobile/src/app/(paired)/ask/[id].tsx`), presented as a form sheet
+with detents and a grabber, and on Android as a modal, as T3 Code's route options present its sheets. Its lanes,
+words and what each item offers follow Perry's desktop Board (`components/dashboard/screens/board*.tsx`), in Perry's
+own `mobile/src/board/`.

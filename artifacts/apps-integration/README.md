@@ -66,9 +66,10 @@ owner.
    device" (E12), the owner moving in the phone's dashboard not counting as at
    the desk (E48), and a dashboard read whose answer is dropped right after its
    headers not breaking the page.
-7. `approvalInNeedsYouAfterADroppedAnswer`: an approval reaches Needs you,
-   though the read that brings it is answered with headers and no body (it used
-   to land on "Something went wrong").
+7. `approvalOnTheBoardAfterADroppedAnswer`: an approval reaches the Board's
+   Needs you lane with Decline and Allow once, though the read that brings it is
+   answered with headers and no body (it used to land on "Something went
+   wrong").
 8. `approvalPushReachesExpo`: one push with category `perry_approval`, and
    never the command (E47).
 9. `approveFromTheNotification`: the Approve button resolves it, the reply
@@ -81,24 +82,40 @@ owner.
     recorded as the phone's, the card goes and the reply goes on.
 11. `questionDockedInItsChat`: the fake agent asks nothing itself, so the
     runner asks two questions in a running `QUIET` turn (`questions:request`,
-    as `apps-push` does). Its notification, opened from Needs you, goes to the
+    as `apps-push` does). Its notification, opened from the Board, goes to the
     chat, where T3's question card (`[data-testid="question-dock"]`) takes the
     composer's place; a choice (Teal) and words of its own (`Your answer to
     Size`) go with Continue, and Perry has both answers.
-12. `notificationSwitchSavedWithSetPrefs`, `pauseAndResume`.
-13. `desktopLocalOwnerMode`: signed in with the owner key from `.env.local`;
+12. The Board (`boardLanes` and the steps after it), each ending in a
+    screenshot (`10-` to `17-`). `boardLanes`: a task stopped on a question
+    (`FINISH blocked …`) in Needs you (made first: a running reply would hold
+    the engine it needs), then a running chat in Working with a timer that
+    moves between Perry's updates, and a schedule in Up next with its time.
+    `boardStopsARunningItem`: the chat's row opens its work page ("Working
+    for …"); Stop asks in an action sheet (drawn in the page on the web) and
+    the reply stops. `boardAnswersATaskFromItsSheet`: the question's row opens
+    its sheet (`/ask/question:<id>`), the answer goes with Continue, and the
+    task leaves Needs you for Working (or, the fake engine being quick, Done
+    today). `boardPausesAndResumes`: the header's Pause and Resume, "Perry is
+    paused" between, `pause:status` read back each way; Perry is resumed
+    whatever happens, so later steps don't run paused.
+    `oldNeedsYouLinkLandsOnTheBoard`: `/needs-you?approval=<id>` lands on the
+    Board with that approval at its top, answered there. `tab()` reads a tab's
+    label from its first line, since a badge adds its count under it.
+13. `notificationSwitchSavedWithSetPrefs`, `pauseAndResume` (from Settings).
+14. `desktopLocalOwnerMode`: signed in with the owner key from `.env.local`;
     the tray's Needs you count and a notification follow an approval; the click
     opens its chat.
-14. `desktopPairedAsADesktopDevice`: no `.env.local`, so it pairs by code as a
+15. `desktopPairedAsADesktopDevice`: no `.env.local`, so it pairs by code as a
     desktop; Perry lists a phone and a desktop; its tray and notifications work
     on the device key; an approval answered in its chat is recorded as the
     desktop's, and Settings → Access & approvals says who answered each.
-15. `revokeThePhone`: `devices:remove`, as Settings → Devices does. The app is
+16. `revokeThePhone`: `devices:remove`, as Settings → Devices does. The app is
     back at pairing saying why; its key, its dashboard session and its event
     stream are refused, its push tokens deleted (E6, E72, E77); the paired
     desktop stays connected. `revokeTheDesktop`: heard with its window
     closed; opened, it is back at pairing, saying why, its address filled in.
-16. `noUncaughtPageErrors`, `noKeyInLogs`.
+17. `noUncaughtPageErrors`, `noKeyInLogs`.
 
 Not checked here: a real camera scanning the QR, real push delivery through
 Apple or Google, a notification shown by a phone, the native web view, hold to

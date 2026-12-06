@@ -48,8 +48,8 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | P-copy | done | `chats/rows.tsx:22-37,73` — (on iOS, check on a device that text selection does not take the long press) |
 | P-turn-error | done | `chats/rows.tsx:114-125`, `lib/turn-errors.ts` ✓ MC turnErrorShownWithCopy |
 | P-voice | done | `chats/voice.ts:35-163`, `chats/composer.tsx:109-114` ✓ MC voiceNoteShowsTranscribing, voiceNoteTranscribedThenTurn, slideLeftCancelsVoiceNote; AI voiceNoteTranscribed (web/webm only; recording m4a natively needs a real device) |
-| P-approvals | done | `needs-you/approvals.tsx:43-98` (details, allow once, decline, always allow), `needs-you/decide.ts` ✓ AI approvalInNeedsYouAfterADroppedAnswer, approveFromTheNotification (the in-app buttons are not checked) |
-| P-questions | done | `needs-you/questions.tsx:32-143` — |
+| P-approvals | done | `board/rows.tsx` (`ApprovalRow`: details, allow once, decline, always allow), `app/(paired)/ask/[id].tsx` (a change to Brain), `needs-you/decide.ts` ✓ AI approvalOnTheBoardAfterADroppedAnswer, approveFromTheNotification, oldNeedsYouLinkLandsOnTheBoard (Allow once on the Board) |
+| P-questions | done | `chats/dock.tsx` (a chat's question docked in its chat, a task's in the Board's sheet), `needs-you/questions.tsx` ✓ AI questionDockedInItsChat, boardAnswersATaskFromItsSheet |
 | P-todos | done | `needs-you/todos.tsx:27-105` — |
 | P-push-kinds | done (delivery: needs real device) | `push/payload.ts:15,27-55`, `convex/notify.ts:606-683` ✓ AI approvalPushReachesExpo (approvals only) |
 | P-push-tap | done | `push/push.tsx:152-161`, `push/device.ts:69-81` ✓ AI approveFromTheNotification (the web stand-in) |
@@ -140,7 +140,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | E19 | done | `perry/server.ts:81-102`, `perry/connection.ts:130-131` — |
 | E20 | done | `perry/server.ts:12,132` — |
 | E21 | done (iOS's local network prompt: needs real device) | `mobile/app.json`, `perry/server.ts:41-45,148-149`, `app/pair.tsx:99` — |
-| E22 | done | `needs-you/approvals.tsx:64`, `perry/pairing.ts:94` (times from the server) — |
+| E22 | done | `board/rows.tsx` (`ApprovalRow` details), `perry/pairing.ts:94` (times from the server) — |
 
 ### Live replies
 
@@ -178,7 +178,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 
 | id | status | where |
 |---|---|---|
-| E40 | done | `push/cards.tsx:12-17`, `app/(tabs)/needs-you/index.tsx:46` — |
+| E40 | done | `push/cards.tsx:12-17`, `app/(paired)/(tabs)/board/index.tsx` (the Board's outcome notice) — |
 | E41 | done | `push/push.tsx:98-128`, `convex/push.ts:95-111` ✓ AI pairByCode, pairByQrPayload |
 | E42 | done | `convex/push.ts:189-204,246-255` — |
 | E43 | needs real device | `push/device.ts:38-58`, `push/cards.tsx:35`, `mobile/README.md` |

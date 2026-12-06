@@ -221,6 +221,28 @@ function loader(ctx: QueryCtx, now: number) {
     if (!turns.has(runId)) turns.set(runId, turnForRun(ctx, runId));
     return turns.get(runId)!;
   };
+  /**
+   * Whether a run is a message that joined a reply already running (codex.enqueueTurn's steer), not a turn of its own:
+   * that reply stays the chat's item, with its prompt, start and engine, however the two end.
+   */
+  const joinedRuns = new Map<Id<"runs">, Promise<boolean>>();
+  const joined = (runId: Id<"runs">) => {
+    if (!joinedRuns.has(runId)) {
+      joinedRuns.set(runId, ctx.db.query("codexSteers").withIndex("by_run", (q) => q.eq("runId", runId)).first().then((steer) => Boolean(steer) && steer!.status !== "queued"));
+    }
+    return joinedRuns.get(runId)!;
+  };
+  /**
+   * Whether a run was stopped before its turn ever started: a message queued behind a reply and stopped with it. It is
+   * no newer item of its chat than the turn that did run, whose words and timing the chat keeps. One that failed before
+   * it started (a full queue, a failed preparation) stays the chat's item, so the failure shows.
+   */
+  const neverRan = async (run: Doc<"runs">) => {
+    if (run.status === "running") return false;
+    // Every attempt at it, so a retry stopped before it started still counts the attempt that ran.
+    const attempts = await ctx.db.query("codexTurns").withIndex("by_run", (q) => q.eq("runId", run._id)).take(20);
+    return attempts.length > 0 && attempts.every((turn) => turn.startedAt === undefined && turn.stopped === true);
+  };
   const allRunners = () => runners ??= ctx.db.query("runners").collect().then((rows) => new Map(rows.map((row) => [row._id, row])));
   /** Approvals still waiting for the owner, as Needs you lists them. */
   const pending = () => asking ??= ctx.db.query("approvals")
@@ -572,7 +594,7 @@ function loader(ctx: QueryCtx, now: number) {
     })));
   }
 
-  return { chat, turnOf, allRunners, pending, nativeQuestions, latestRun, holderOf, runState, replyOf, runThread, taskThread, jobThread, watchThread, goalThread, threadIdOf, agentThread, agentsIn };
+  return { chat, turnOf, joined, neverRan, allRunners, pending, nativeQuestions, latestRun, holderOf, runState, replyOf, runThread, taskThread, jobThread, watchThread, goalThread, threadIdOf, agentThread, agentsIn };
 }
 
 export const get = query({
@@ -633,12 +655,22 @@ export const get = query({
     for (const approval of await load.pending()) keep(await load.latestRun(approval.conversationId));
     // A chat is listed once, as its latest turn; a turn still going wins over a newer one queued behind it.
     const latestOf = new Map<Id<"conversations">, Doc<"runs">>();
+    // A run that ended before it started, kept only for a chat with no run that did start.
+    const unstarted = new Map<Id<"conversations">, Doc<"runs">>();
     for (const run of runs) {
+      // A message that joined a running reply is part of that reply, not the chat's latest turn.
+      if (await load.joined(run._id)) continue;
+      if (await load.neverRan(run)) {
+        const kept = unstarted.get(run.conversationId);
+        if (!kept || run.startedAt > kept.startedAt) unstarted.set(run.conversationId, run);
+        continue;
+      }
       const held = latestOf.get(run.conversationId);
       // Two running turns: the older is the one at work and the newer waits behind it, as the chat view opens it.
       const running = run.status === "running";
       if (!held || (running !== (held.status === "running") ? running : running ? run.startedAt < held.startedAt : run.startedAt > held.startedAt)) latestOf.set(run.conversationId, run);
     }
+    for (const [conversationId, run] of unstarted) if (!latestOf.has(conversationId)) latestOf.set(conversationId, run);
     for (const run of runs) {
       const conversation = await load.chat(run.conversationId);
       const chatRun = !conversation?.taskId && !conversation?.jobId;
@@ -836,8 +868,13 @@ export const thread = query({
       const id = ctx.db.normalizeId("conversations", raw);
       const conversation = id ? await ctx.db.get(id) : null;
       if (!conversation || conversation.taskId || conversation.jobId || conversation.providerAgent) return null;
-      const runs = await runsOf(conversation._id, TASK_RUNS);
-      const latest = runs.find((run) => run.status === "running") ?? runs.at(-1);
+      // Messages that joined a running reply are part of it, not turns of their own.
+      const all = await runsOf(conversation._id, TASK_RUNS);
+      const joinedTo = await Promise.all(all.map((run) => load.joined(run._id)));
+      const runs = all.filter((_, index) => !joinedTo[index]);
+      // As the board lists it: a turn still going, else the last that started, else the last of all.
+      const unstarted = await Promise.all(runs.map((run) => load.neverRan(run)));
+      const latest = runs.find((run) => run.status === "running") ?? runs.filter((_, index) => !unstarted[index]).at(-1) ?? runs.at(-1);
       if (!latest) return null;
       for (const run of runs) await runFeed(run, true);
       if (latest.status === "running") await approvalsIn(conversation._id);

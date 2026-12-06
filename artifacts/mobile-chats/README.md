@@ -65,8 +65,9 @@ check reads attachments from Perry's tables instead.
   (`RUN <command>` with supervised access; its row says "Approval" and "Perry wants
   to run a command" first, screenshot `12-approval-first`).
 - What waits on the owner is a tab away, or the banner stays when nothing does →
-  `needsYouBannerCountsAndOpensNeedsYou` ("Needs you · 1 thing is waiting" opens
-  Needs you), `needsYouBannerHiddenWhenNothingWaits`.
+  `needsYouBannerCountsAndOpensTheBoard` ("Needs you · 1 thing is waiting" opens
+  the Board, screenshot `13-board-from-banner`), `needsYouBannerHiddenWhenNothingWaits`
+  (back through the Chats tab).
 - A cold start shows a spinner although the list is kept → `coldStartPaintsKeptListBeforeLiveOne`
   (the proxy holds Perry's list pages four seconds; the kept rows and the thin line
   show before any page is answered, with no spinner).

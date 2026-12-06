@@ -2288,6 +2288,10 @@ export const cancelTask = mutation({
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
     assertDashboardKey(args.key);
+    // A Stop confirmed after the task finished leaves it as it ended.
+    const id = ctx.db.normalizeId("tasks", args.taskId);
+    const task = id ? await ctx.db.get(id) : null;
+    if (task?.status === "done" || task?.status === "failed") throw new ArgumentError("That task already finished, so there's nothing to stop.");
     await ctx.runMutation(internal.work.updateTask, {
       taskId: args.taskId,
       status: "cancelled",

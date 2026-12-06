@@ -40,21 +40,23 @@ export function payloadOf(data: unknown): Payload | null {
 
 /**
  * The screen for a notification. `/chat/<id>` opens the chat full screen, over the tabs ((paired)/chat/[id].tsx). An
- * approval or a question in a chat opens that chat, where it waits above the composer; Approve or Deny pressed on the
- * notification itself (`answering`) opens Needs you, which says what became of the answer.
+ * approval or a question in a chat opens that chat, where it waits above the composer; a task's question or a change to
+ * Brain opens the Board with it in a sheet; Approve or Deny pressed on the notification itself (`answering`) opens the
+ * Board, which says what became of the answer.
  */
 export function hrefFor({ kind, chatId, approvalId, questionId, todoId, meetingId }: Payload, answering = false): Href {
   switch (kind) {
     case "approval":
       return chatId && !answering
         ? { pathname: "/chat/[id]", params: { id: chatId, approval: approvalId ?? "" } }
-        : { pathname: "/needs-you", params: { approval: approvalId ?? "" } };
+        : { pathname: "/board", params: { approval: approvalId ?? "", ...(answering ? { answering: "1" } : {}) } };
     case "question":
       return chatId
         ? { pathname: "/chat/[id]", params: { id: chatId, question: questionId ?? "" } }
-        : { pathname: "/needs-you", params: { question: questionId ?? "" } };
+        : { pathname: "/board", params: { question: questionId ?? "" } };
     case "todo":
-      return { pathname: "/needs-you", params: { todo: todoId ?? "" } };
+      // Marked on the Board but not scrolled to: PR6 sends to-dos to their own tab.
+      return { pathname: "/board", params: { todo: todoId ?? "" } };
     case "reply":
       return (chatId ? `/chat/${chatId}` : "/") as Href;
     case "meeting":

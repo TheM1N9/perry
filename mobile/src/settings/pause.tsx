@@ -44,7 +44,7 @@ export function PauseSettings() {
       ) : (
         <Button variant="secondary" label="Pause Perry" busy={saving} disabled={disabled} onPress={() => setConfirming(true)} />
       )}
-      {!paused && missed ? <Text variant="muted">{missed === 1 ? "1 schedule" : `${missed} schedules`} missed a run while paused. Run or skip them in the Dashboard tab.</Text> : null}
+      {!paused && missed ? <Text variant="muted">{missed === 1 ? "1 schedule" : `${missed} schedules`} missed a run while paused. Run or skip them on the Board.</Text> : null}
       {error ? <Notice message={error} /> : null}
     </View>
   );

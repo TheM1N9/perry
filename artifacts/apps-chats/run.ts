@@ -205,7 +205,7 @@ try {
   await call("dashboard:stopChat", { key: KEY, id: workingChat });
   await until(async () => !(await app.getChat(workingChat)).isRunning, "the slow reply to stop", 30);
 
-  // --- Guest chats are read only; a deep link opens a chat, and an approval link opens Needs you (E31, E32, E52) --
+  // --- Guest chats are read only; a deep link opens a chat, and an approval link opens the Board (E31, E32, E52) ---
   await go(`/chat/${guestChat}`);
   await until(async () => (await text()).includes("Perry's chat with Sam Guest"), "the guest chat", 40);
   check("guestChatReadOnly", (await count('textarea[aria-label="Message"]')) === 0 && (await text()).includes("Read only"));
@@ -213,7 +213,7 @@ try {
   await go(`/chat/${projectChat}`);
   const linked = await until(async () => (await visible('textarea[aria-label="Message"]')) && (await text()).includes("Garden plan"), "the deep-linked chat", 40).then(() => true, () => false);
   await go("/approval/not-a-real-one");
-  const approvalLink = await until(async () => (await js(`location.pathname`) as string).startsWith("/needs-you"), "Needs you from the approval link", 40).then(() => true, () => false);
+  const approvalLink = await until(async () => (await js(`location.pathname`) as string).startsWith("/board"), "the Board from the approval link", 40).then(() => true, () => false);
   check("deepLinksOpenTheItem", linked && approvalLink, { linked, approvalLink, at: await js(`location.href`) });
 
   // --- Limits, said before anything is uploaded (E34) --------------------------------------------------------

@@ -39,7 +39,7 @@ type Push = {
   /** Ask the phone for permission, then register. */
   turnOn: () => Promise<void>;
   setPreviews: (previews: boolean) => Promise<void>;
-  /** The last thing an answer led to, shown on Needs you until dismissed. */
+  /** The last thing an answer led to, shown on the Board in a line: a quiet one goes by itself, a warning when dismissed. */
   outcome: Outcome | null;
   say: (outcome: Outcome | null) => void;
 };
@@ -173,11 +173,11 @@ export function PushProvider({ children }: { children: ReactNode }) {
     const next = actions[0];
     if (!next || sending.current) return;
     if (!reachable()) {
-      say({ tone: "quiet", text: "Your answer is sent when Perry is connected." });
+      say({ tone: "quiet", text: "Your answer is sent when Perry is connected.", pending: true });
       return;
     }
     sending.current = true;
-    say({ tone: "quiet", text: "Sending your answer…" });
+    say({ tone: "quiet", text: "Sending your answer…", pending: true });
     void answerFromNotification(client, key, next.approvalId, next.approved)
       .then(say)
       .finally(() => {
