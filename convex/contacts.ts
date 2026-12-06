@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, mutation, query, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { askAboutContact } from "./approvals";
+import { askAboutContact, isPendingForOwner } from "./approvals";
 import { ownerNow, timezoneOf } from "./jobs";
 import { assertDashboardKey } from "./lib/auth";
 import { saveMessages } from "./lib/agent";
@@ -620,7 +620,20 @@ export type PersonView = PersonRow & {
   show?: "upload" | "generated";
   pageId?: Id<"notes">;
   memories: PersonMemory[];
+  /**
+   * While they wait for the owner's yes: the open request about them, answered with approvals.decide as anywhere else.
+   * Unset once it expires; what they wrote stays held, and the owner is asked again when they next write (record).
+   */
+  request?: { id: Id<"approvals">; title: string };
 };
+
+async function openRequest(ctx: QueryCtx, contact: Contact): Promise<PersonView["request"]> {
+  if (contact.status !== "pending") return undefined;
+  for (const row of await ctx.db.query("approvals").withIndex("by_status", (q) => q.eq("status", "pending")).collect()) {
+    if (row.kind === "contact" && row.contactId === contact._id && await isPendingForOwner(ctx, row)) return { id: row._id, title: row.title };
+  }
+  return undefined;
+}
 
 /**
  * One person's page in Settings → People (/settings/people/<id>): who they are, their picture, what Perry
@@ -643,12 +656,13 @@ export const personForDashboard = query({
       }
     }
     const pages = (await ctx.db.query("notes").withIndex("by_kind", (q) => q.eq("kind", "person")).collect()).filter((note) => note.contactId === contact._id);
+    const request = await openRequest(ctx, contact);
     // A contact who changed their name can have two pages, and one can mention a line of the other.
     for (const page of pages) for (const memory of await pageMemories(ctx, page)) if (!memories.some((item) => item.id === memory.id)) memories.push(memory);
     return {
       ...viewOf(contact), ...(chat ? { chatId: chat._id } : {}), updatedAt: contact.updatedAt, avatar: avatarView(contact),
       photo: Boolean(contact.avatar?.photo), ...(contact.avatar?.show ? { show: contact.avatar.show } : {}),
-      ...(pages[0] ? { pageId: pages[0]._id } : {}), memories,
+      ...(pages[0] ? { pageId: pages[0]._id } : {}), memories, ...(request ? { request } : {}),
     };
   },
 });

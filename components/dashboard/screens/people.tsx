@@ -130,7 +130,11 @@ export function PersonScreen() {
   const { id } = useParams<{ id: string }>()!;
   const person = useQuery(api.contacts.personForDashboard, { key: dashboardKey, id });
   const set = useMutation(api.contacts.setForDashboard);
+  const decide = useMutation(api.approvals.decide);
   const back = useBackToList();
+  const answer = (id: Id<"approvals">, approved: boolean) => async () => {
+    if (!await decide({ key: dashboardKey, id, approved })) throw new Error("That request was already answered, or it expired.");
+  };
 
   return (
     <div>
@@ -166,7 +170,13 @@ export function PersonScreen() {
 
           <Section title="Permission">
             <SettingRow className="py-0" label={PEOPLE_STATUS[person.status].label}
-              control={person.status === "blocked"
+              description={person.request && <span className="[overflow-wrap:anywhere]">{person.request.title}</span>}
+              control={person.request ? (
+                <>
+                  <ActionButton variant="outline" size="sm" action={answer(person.request.id, false)} success={`${person.name} is blocked.`}>Decline</ActionButton>
+                  <ActionButton size="sm" action={answer(person.request.id, true)} success={`Perry talks with ${person.name} now.`}>Allow</ActionButton>
+                </>
+              ) : person.status === "blocked"
                 ? <ActionButton variant="outline" size="sm" action={() => set({ key: dashboardKey, id: person.id, status: "allowed" })} success={`Perry talks with ${person.name} again.`}>Allow</ActionButton>
                 : <ActionButton variant="outline" size="sm" className="text-destructive" action={() => set({ key: dashboardKey, id: person.id, status: "blocked" })} success={`${person.name} is blocked.`}
                     confirm={{ title: `Block ${person.name}?`, body: "Perry stops answering them and will not write to them. You can allow them again here.", label: "Block" }}>Block</ActionButton>} />
@@ -216,6 +226,7 @@ function AvatarEditor({ person }: { person: PersonView }) {
   const { dashboardKey } = useSession();
   const uploadUrl = useMutation(api.dashboard.generateUploadUrl);
   const edit = useMutation(api.avatars.editForDashboard);
+  const discard = useMutation(api.avatars.discardUpload);
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const run = async (work: () => Promise<unknown>, done?: string) => {
@@ -233,7 +244,11 @@ function AvatarEditor({ person }: { person: PersonView }) {
     const response = await fetch(await uploadUrl({ key: dashboardKey }), { method: "POST", headers: { "content-type": picture.type }, body: picture });
     const answer = await response.json().catch(() => ({})) as { storageId?: Id<"_storage">; error?: string };
     if (!response.ok || !answer.storageId) throw new Error(answer.error ?? "The picture didn't upload. Try again.");
-    const refused = await edit({ key: dashboardKey, id: person.id, change: "upload", storageId: answer.storageId });
+    const { storageId } = answer;
+    const refused = await edit({ key: dashboardKey, id: person.id, change: "upload", storageId }).catch(async (cause: unknown) => {
+      await discard({ key: dashboardKey, id: person.id, storageId }).catch(() => {});
+      throw cause;
+    });
     if (refused) throw new Error(refused.error);
   });
   const app = APPS[person.channel];
