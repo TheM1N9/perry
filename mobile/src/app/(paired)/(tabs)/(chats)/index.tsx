@@ -295,7 +295,7 @@ export default function Chats() {
         {/* Being out of reach is said once, below; a Perry that refuses this phone or needs an update keeps the box. */}
         {connection.status === "outdated" || connection.status === "unauthorized" ? <ConnectionBanner /> : null}
         {offline ? null : <NoEngineNotice serverKey={key} />}
-        {waitingCount > 0 && !search ? <NeedsYouBanner count={waitingCount} onPress={() => router.push("/needs-you")} /> : null}
+        {waitingCount > 0 && !search ? <NeedsYouBanner count={waitingCount} onPress={() => router.navigate("/board")} /> : null}
         {/* A search typed before Perry went out of reach keeps its field, so it can still be cleared. */}
         {readOnly && !typed ? null : (
           <View className="flex-row">

@@ -367,12 +367,15 @@ try {
   await shot("12-approval-first");
   const banner = await js(`(() => { const e = document.querySelector('[data-testid="needs-you-banner"]'); return e ? { aria: e.getAttribute("aria-label"), text: e.innerText } : null; })()`) as { aria: string; text: string } | null;
   await tap('[data-testid="needs-you-banner"]');
-  const openedNeedsYou = await until(async () => (await js(`location.pathname`) as string).startsWith("/needs-you"), "Needs you from the banner", 20).then(() => true, () => false);
-  check("needsYouBannerCountsAndOpensNeedsYou", banner?.aria === "Needs you, 1 thing is waiting" && /Needs you · 1 thing is waiting/.test(banner.text) && openedNeedsYou, { banner, openedNeedsYou });
-  await shot("13-needs-you-from-banner");
-  // Back on the list, which stayed open with its reads live, the banner goes when nothing waits any more: no reload,
-  // whose banner would be missing only because the reads hadn't come yet.
-  await js(`history.back(), true`);
+  // The banner opens the Board tab, whose Needs you lane holds what waits.
+  const openedBoard = await until(async () => (await js(`location.pathname`) as string).startsWith("/board"), "the Board from the banner", 20).then(() => true, () => false);
+  check("needsYouBannerCountsAndOpensTheBoard", banner?.aria === "Needs you, 1 thing is waiting" && /Needs you · 1 thing is waiting/.test(banner.text) && openedBoard, { banner, openedBoard });
+  await shot("13-board-from-banner");
+  // Back on the list through the Chats tab, as a thumb would: the list stayed open with its reads live, and the banner
+  // goes when nothing waits any more. No reload, whose banner would be missing only because the reads hadn't come yet.
+  const chatsTab = await js(`(() => { const e = [...document.querySelectorAll('[role="tab"], a')].find((e) => e.innerText.trim().split("\\n")[0] === "Chats" && e.getBoundingClientRect().height > 0); if (!e) return false; e.setAttribute("data-e2e", "chats-tab"); return true; })()`) as boolean;
+  if (chatsTab) await tap('[data-e2e="chats-tab"]');
+  else await js(`history.back(), true`);
   const bannerBack = await until(() => visible('[data-testid="needs-you-banner"]'), "the banner on the list again", 20).then(() => true, () => false);
   await call("approvals:decide", { key: KEY, id: approval!.id, approved: false });
   const bannerGone = await until(async () => (await count('[data-testid="chat-row"]')) >= 20 && !(await visible('[data-testid="needs-you-banner"]')), "the list without the banner", 40).then(() => true, () => false);
