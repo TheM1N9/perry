@@ -443,9 +443,10 @@ Perry's saved memories with Telegram while keeping their histories separate.
 
 The sidebar holds New chat, Search, Board, To-dos, Riff, Meetings, Library,
 your projects and your chats. Board brings together work, schedules and
-decisions that need you. Open Brain and Apps & skills from your account menu
-or Settings. At the bottom are the desktop pet and your account menu, which
-also opens Usage, the theme, Settings and Sign out. Settings
+decisions that need you. At the bottom are the desktop pet and one row: your
+avatar, which opens the account menu (Pause, the theme, Report a problem and Sign
+out), icons for Settings, Brain, Apps & skills and Usage, and the update button.
+With the sidebar folded to icons, the avatar's menu also holds those four. Settings
 puts everything else in sections down its left: General, Engines, Devices,
 Access & approvals, Notifications, Telegram, WhatsApp, Desktop pet,
 People, Logins & secrets, Dashboard key, Internet and Activity log. Each key is entered

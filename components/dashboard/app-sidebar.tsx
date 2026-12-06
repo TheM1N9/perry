@@ -154,14 +154,17 @@ export function AppSidebar() {
 }
 
 /** A link to a screen that starts loading it on hover, focus or press (warm.ts). */
-function WarmLink({ href, ...props }: ComponentProps<typeof Link> & { href: string }) {
+function WarmLink({ href, onPointerEnter, onPointerLeave, onFocus, onPointerDown, ...props }: ComponentProps<typeof Link> & { href: string }) {
   const client = useConvex();
   const { dashboardKey } = useSession();
   const cancel = useRef<(() => void) | undefined>(undefined);
   useEffect(() => () => cancel.current?.(), []);
   const warm = () => { cancel.current?.(); cancel.current = warmScreen(client, dashboardKey, href); };
   const stop = () => { cancel.current?.(); cancel.current = undefined; };
-  return <Link {...props} href={href} onPointerEnter={warm} onPointerLeave={stop} onFocus={warm} onPointerDown={warm} />;
+  // A caller's own handlers still run (a tooltip opens on the same focus and pointer events).
+  return <Link {...props} href={href}
+    onPointerEnter={(event) => { onPointerEnter?.(event); warm(); }} onPointerLeave={(event) => { onPointerLeave?.(event); stop(); }}
+    onFocus={(event) => { onFocus?.(event); warm(); }} onPointerDown={(event) => { onPointerDown?.(event); warm(); }} />;
 }
 
 /**
@@ -560,14 +563,17 @@ function AccountMenu() {
   const line = status === undefined || engines === undefined ? " " : paused ? "Perry is paused" : pairing ? "Telegram not paired"
     : first ? (first.account ? `${first.account} · ${first.label}` : first.label) : "No engine signed in";
   const go = (href: string) => router.push(href);
+  // The menu keeps the layout it opened in: opening it moves focus off the sidebar, which ends a peek and would change its items under the pointer.
+  const [openedFolded, setOpenedFolded] = useState<boolean | null>(null);
+  const menuFolded = openedFolded ?? folded;
 
   return (
     <SidebarMenu>
-      <SidebarMenuItem className="flex min-h-8 items-center gap-0.5 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-1 group-data-peek:flex-row" data-account-row>
-        <DropdownMenu>
+      <SidebarMenuItem className="flex min-h-8 items-center gap-0.5 group-data-[collapsible=icon]:flex-col-reverse group-data-[collapsible=icon]:gap-1 group-data-peek:flex-row" data-account-row>
+        <DropdownMenu onOpenChange={(open) => setOpenedFolded(open ? folded : null)}>
           <Tooltip>
             <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="Account options" data-account-menu
-              className="shrink-0 touch-manipulation rounded-full data-popup-open:bg-sidebar-accent max-md:size-9" />} />}>
+              className="shrink-0 touch-manipulation rounded-full data-popup-open:bg-sidebar-accent max-md:size-9 pointer-coarse:min-w-0!" />} />}>
               <Avatar size="sm" aria-hidden className="size-7 after:hidden"><AvatarFallback className="bg-muted text-xs font-medium text-foreground">{name.charAt(0).toUpperCase()}</AvatarFallback></Avatar>
             </TooltipTrigger>
             <TooltipContent side={folded ? "right" : "top"}>{name}</TooltipContent>
@@ -580,7 +586,7 @@ function AccountMenu() {
               </DropdownMenuLabel>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
-            {folded && <>
+            {menuFolded && <>
               {FOOTER_LINKS.map(({ id, label, href, icon: Icon, hook }) => (
                 <DropdownMenuItem key={id} onClick={() => go(href)} {...{ [hook]: "" }}><Icon />{label}</DropdownMenuItem>
               ))}
@@ -607,14 +613,14 @@ function AccountMenu() {
           return (
             <Tooltip key={id}>
               <TooltipTrigger render={<SidebarMenuButton size="icon" isActive={active} aria-label={label} aria-current={active ? "page" : undefined}
-                render={<WarmLink href={href} />} className="shrink-0 touch-manipulation text-muted-foreground data-active:text-sidebar-accent-foreground" {...{ [hook]: "" }} />}>
+                render={<WarmLink href={href} />} className="shrink-0 touch-manipulation text-muted-foreground pointer-coarse:min-w-0! data-active:text-sidebar-accent-foreground" {...{ [hook]: "" }} />}>
                 <Icon />
               </TooltipTrigger>
               <TooltipContent side="top">{label}</TooltipContent>
             </Tooltip>
           );
         })}
-        <UpdateControl className="ml-auto group-data-[collapsible=icon]:ml-0 group-data-peek:ml-auto" />
+        <UpdateControl className="ml-auto pointer-coarse:min-w-0! group-data-[collapsible=icon]:ml-0 group-data-peek:ml-auto" />
       </SidebarMenuItem>
     </SidebarMenu>
   );

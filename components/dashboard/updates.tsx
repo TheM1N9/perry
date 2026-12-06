@@ -116,7 +116,7 @@ function OwnerUpdateControl({ className }: { className?: string }) {
     <TooltipTrigger render={<Button type="button" variant="ghost" size="icon" disabled={!view || busy} aria-label={label}
       data-update-control data-update-state={view?.state ?? "loading"} aria-busy={busy} onClick={() => void activate()}
       className={cn("shrink-0 touch-manipulation rounded-full text-muted-foreground max-md:size-9",
-        (available || ready) && "bg-foreground/10 text-foreground hover:bg-foreground/15", className)} />}>
+        (available || ready) && "bg-foreground/10 text-foreground hover:bg-foreground/15 dark:hover:bg-foreground/15", className)} />}>
       {busy ? <Spinner className="size-4" /> : !ready && available ? <DownloadIcon className="size-4" /> : <RefreshCwIcon className="size-4" />}
     </TooltipTrigger>
     <TooltipContent side="top">{label}</TooltipContent>
