@@ -1,25 +1,84 @@
+/**
+ * The Chats tab: T3 Code's home list (src/t3/features/home/HomeScreen.tsx) over Perry's chats, as T3's
+ * HomeRouteScreen feeds its HomeScreen. Pages and search (pages.ts), the list as last seen painted at once and kept
+ * for offline (cache.ts), settling with Undo (settle.tsx), states in words with what waits on the owner (status.tsx),
+ * unsent messages (outbox.ts); what needs the owner in a banner on top, Perry's status in place of the title when
+ * something is wrong; a new chat from the pencil in the header on iPhone and from T3's floating button on Android.
+ */
+import IconEdit from "@tabler/icons-react-native/IconEdit";
 import { Stack, useRouter } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, TextInput, View } from "react-native";
-import { useConvex, useQuery } from "@/client/react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Platform, Pressable, View, type TextInputInstance } from "react-native";
+import { useConvex, useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { isRunnable } from "@/convex/lib/engines";
+import { whyNotSettle } from "@/lib/settled";
 import { readCachedChats, writeCachedChats, type CachedChat } from "~/chats/cache";
 import type { ChatListItem } from "~/chats/contract";
 import { chatLabel, when } from "~/chats/labels";
 import { outboxFor, useOutbox } from "~/chats/outbox";
 import { useChatPages } from "~/chats/pages";
-import { settledCountName, Swipeable, UndoBar, useLiveMaybe, useSettleChat } from "~/chats/settle";
-import { ChatStateLabel, chatState, stateWords, useClock } from "~/chats/status";
-import { whyNotSettle } from "@/lib/settled";
+import { settledCountName, useLiveMaybe, useSettleChat } from "~/chats/settle";
+import { chatState, stateLabel, stateWords, type Waiting } from "~/chats/status";
+import { APPROVAL_ASKS } from "~/needs-you/approvals";
+import type { Connection } from "~/perry/connection";
 import { usePerry } from "~/perry/provider";
-import { font, radius, size, space, TARGET, useColors } from "~/theme";
-import { Button, ConnectionBanner, Empty, Loading, Notice, Text } from "~/ui";
+import { AppActivityIndicator } from "~/t3/components/ui/AppActivityIndicator";
+import { SymbolView } from "~/t3/components/ui/AppSymbol";
+import { AppText } from "~/t3/components/ui/AppText";
+import { EmptyState } from "~/t3/components/ui/EmptyState";
+import { Notice as T3Notice } from "~/t3/components/ui/Notice";
+import { SearchField } from "~/t3/components/ui/SearchField";
+import { AndroidHomeFabLayout } from "~/t3/features/home/AndroidHomeFab";
+import { deriveHomeEmptyState } from "~/t3/features/home/home-empty-state";
+import { HomeScreen, type HomeListRow } from "~/t3/features/home/HomeScreen";
+import { withThreadDismissal } from "~/t3/features/home/thread-dismissal";
+import { ThreadUndoNotice } from "~/t3/features/home/ThreadUndoNotice";
+import { ThreadListV2SectionLink, type ThreadRowSwipeAction } from "~/t3/features/threads/thread-list-v2-items";
+import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
+import { Button, ConnectionBanner, Notice } from "~/ui";
+import { ProgressLine } from "~/ui/progress-line";
+import { useSteady } from "~/ui/steady";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
 /** Typing pauses this long before the list is searched. */
 const SEARCH_DELAY_MS = 300;
+/** Perry's status takes the title's place only after this long, so a moment's reconnect never flashes (T3's delay). */
+const HEADER_STATUS_DELAY_MS = 800;
+/** What the empty list calls the button that starts a chat. */
+const NEW_CHAT_BUTTON = Platform.OS === "android" ? "New chat" : "the pencil";
+
+/** The paired Perry this launch has reached: until then a connection is "Connecting…", after it "Reconnecting…". */
+let reached: string | null = null;
+
+/** Perry's status for the header, only when something is wrong; the notice below says why. */
+function headerStatus(connection: Connection, paused: boolean, wasOnline: boolean): string | null {
+  switch (connection.status) {
+    case "online": return paused ? "Perry is paused" : null;
+    case "connecting": return wasOnline ? "Reconnecting…" : "Connecting…";
+    case "restarting": return "Perry is restarting…";
+    case "offline": return connection.cause === "phone" ? "You're offline" : "Can't reach Perry";
+    case "outdated":
+    case "unauthorized": return "Can't reach Perry";
+  }
+}
+
+/**
+ * Without Perry, the one thing the Chats home says below the header (in place of the connection box other screens
+ * show): what it is showing, and why Perry is out of reach when that adds something, in plain words.
+ */
+function unreachable(connection: Connection, kept: boolean): { lead: string; message: string; why: string; retry: boolean } | null {
+  if (connection.status !== "offline" && connection.status !== "restarting") return null;
+  const phone = connection.status === "offline" && connection.cause === "phone";
+  const lead = phone ? "You're offline." : "Can't reach Perry.";
+  const list = !kept ? "" : phone ? " These are your chats as last seen; they open when you're back online." : " These are your chats as last seen; they open when Perry is back.";
+  // The box's own words when they name something to do (a Wi-Fi sign-in, Tailscale), not an address that didn't answer.
+  const why = connection.status === "restarting" ? "Perry is restarting and reconnects on its own."
+    : connection.cause === "network" || connection.cause === "tailscale" ? connection.reason
+    : connection.cause === "server" ? "Check that Perry is running on your computer." : "";
+  return { lead, message: `${lead}${list}${why ? `\n${why}` : ""}`, why, retry: !phone };
+}
 
 /**
  * While no engine can answer (none installed and signed in on a connected computer), said before a message goes
@@ -31,14 +90,59 @@ function NoEngineNotice({ serverKey }: { serverKey: string }) {
   if (!computers) return null;
   const ready = computers.some((computer) => computer.online && computer.engines.some((engine) => isRunnable(engine.kind) && engine.installed && engine.signedIn && engine.update?.need !== "required"));
   if (ready) return null;
-  return <Notice message="Perry can't answer yet: no engine is installed and signed in on your computer. Open Perry on that computer and choose Settings → Engines to install and sign in to one." />;
+  return <T3Notice icon="exclamationmark.triangle" message="Perry can't answer yet: no engine is installed and signed in on your computer. Open Perry on that computer and choose Settings → Engines to install and sign in to one." />;
+}
+
+/** T3's new-task button in the header (iPhone and the web; Android has the floating one). */
+function NewChatButton({ disabled, onPress }: { disabled: boolean; onPress: () => void }) {
+  // The web has no SF Symbols: Tabler's pencil, as Android's symbol table draws square.and.pencil.
+  const color = useUniwindTheme()["--color-primary"];
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel="New chat" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} hitSlop={8}
+      className="min-h-[44px] min-w-[44px] items-center justify-center" style={({ pressed }) => ({ opacity: disabled ? 0.4 : pressed ? 0.6 : 1 })}>
+      <SymbolView name="square.and.pencil" size={20} tintColorClassName="accent-primary" fallback={<IconEdit size={22} color={color} strokeWidth={2} />} />
+    </Pressable>
+  );
+}
+
+/** The Chats home's one notice without Perry, in T3's notice: what shows, why, and Try again. */
+function UnreachableNotice({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  return (
+    <View testID="unreachable-notice" accessibilityRole="alert" className="gap-1 rounded-2xl border border-border bg-card px-3.5 py-3">
+      <View className="flex-row items-start gap-3">
+        <View className="pt-0.5"><SymbolView name="wifi.slash" size={16} tintColorClassName="accent-icon-muted" /></View>
+        <AppText textRole="footnote" className="min-w-0 flex-1 font-t3-medium text-foreground">{message}</AppText>
+      </View>
+      {onRetry ? (
+        <Pressable accessibilityRole="button" onPress={onRetry} hitSlop={6} className="min-h-[36px] justify-center self-start pl-7" style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}>
+          <AppText className="text-sm font-t3-semibold text-primary">Try again</AppText>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+/** What waits on the owner, on top of the list: "Needs you · 2 things are waiting ›". It opens Needs you. */
+function NeedsYouBanner({ count, onPress }: { count: number; onPress: () => void }) {
+  const waiting = `${count} ${count === 1 ? "thing is" : "things are"} waiting`;
+  return (
+    <Pressable testID="needs-you-banner" accessibilityRole="button" accessibilityLabel={`Needs you, ${waiting}`} accessibilityHint="Opens Needs you." onPress={onPress}
+      className="min-h-[44px] flex-row items-center gap-3 rounded-2xl border border-warning-border bg-warning px-4 py-3" style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}>
+      <SymbolView name="exclamationmark.shield" size={16} tintColorClassName="accent-warning-foreground" type="monochrome" />
+      <AppText className="min-w-0 flex-1 text-sm text-foreground" numberOfLines={1}>
+        <AppText className="text-sm font-t3-semibold text-foreground">Needs you</AppText> · {waiting}
+      </AppText>
+      <SymbolView name="chevron.right" size={12} tintColorClassName="accent-warning-foreground" type="monochrome" fallback={<AppText className="text-base text-warning-foreground">›</AppText>} />
+    </Pressable>
+  );
 }
 
 export default function Chats() {
-  const { session, connection } = usePerry();
+  const { session, connection, retry } = usePerry();
   const { key, serverId } = session!.server;
   const router = useRouter();
-  const colors = useColors();
+  const theme = useUniwindTheme();
+  const searchRef = useRef<TextInputInstance>(null);
   const [typed, setTyped] = useState("");
   const [search, setSearch] = useState("");
   useEffect(() => {
@@ -46,7 +150,7 @@ export default function Chats() {
     return () => clearTimeout(timer);
   }, [typed]);
   // Settled chats fold into their own screen; a search looks through them too (settle.tsx).
-  const { chats, loadingFirst, loadingMore, done, error, loadMore, settledKnown } = useChatPages(key, search, search ? undefined : false);
+  const { chats, loadingFirst, loadingMore, error, loadMore, settledKnown } = useChatPages(key, search, search ? undefined : false);
   const settledCount = useLiveMaybe<number>(settledCountName, settledKnown ? { key } : null);
   const { settle, unsettle, undo, dismiss } = useSettleChat(key);
   // Messages that did not get to Perry, the app closed mid-send among them (E50): their chats say so.
@@ -56,119 +160,205 @@ export default function Chats() {
   // A new chat's first message that never made the chat has no row to show it in.
   const orphans = outgoing.filter((item) => item.stage === "failed" && !item.chatId);
 
-  // The list as last seen, for a cold start without a connection (E49).
+  // What waits on the owner, read once for the whole list: each chat's approval says what Perry wants, and a chat
+  // asking a question says so; together they are the banner's count. Neither takes the list down when it fails or an
+  // older Perry lacks it: a chat's own status still says it waits on an approval (status.tsx).
+  const { value: approvals } = useOptionalQuery(api.approvals.pending, { key }, { missingOk: true });
+  const { value: questions } = useOptionalQuery(api.questions.pendingForOwner, { key }, { missingOk: true });
+  const waiting = useMemo((): Waiting => {
+    const byChat = new Map<string, string>();
+    for (const approval of approvals ?? []) if (approval.chat && !byChat.has(approval.chat.id)) byChat.set(approval.chat.id, `Perry wants to ${APPROVAL_ASKS[approval.kind]}`);
+    return { approvals: byChat, questions: new Set((questions ?? []).map((question) => question.chatId as string)) };
+  }, [approvals, questions]);
+  const waitingCount = (approvals?.length ?? 0) + (questions?.length ?? 0);
+
+  // Perry's status in the title's place, as Settings reads the pause (settings/pause.tsx), only after a moment.
+  const { value: pause } = useOptionalQuery(api.pause.status, { key });
+  useEffect(() => { if (connection.status === "online") reached = key; }, [connection.status, key]);
+  const wrong = headerStatus(connection, Boolean(pause?.paused), reached === key);
+  const wrongShown = useSteady(wrong !== null, HEADER_STATUS_DELAY_MS);
+  // The words stay while the status holds after it has cleared.
+  const [lastWrong, setLastWrong] = useState(wrong);
+  if (wrong !== null && wrong !== lastWrong) setLastWrong(wrong);
+
+  // The list as last seen: painted at once on a cold start while Perry's list comes, and kept for offline (E49).
   const [cached, setCached] = useState<CachedChat[] | null>(null);
   useEffect(() => {
     let current = true;
-    void readCachedChats(serverId).then((saved) => { if (current) setCached(saved); });
+    void readCachedChats(serverId).then((saved) => { if (current) setCached((shown) => shown ?? saved); });
     return () => { current = false; };
   }, [serverId]);
-  const firstPage = useMemo(() => search || loadingFirst ? null : chats.slice(0, 30).map((chat): CachedChat => ({
+  // A first page that failed keeps what was kept: its empty list isn't Perry's.
+  const firstPage = useMemo(() => search || loadingFirst || error ? null : chats.slice(0, 30).map((chat): CachedChat => ({
     id: chat.id, title: chat.title, lastMessageAt: chat.lastMessageAt, ...(chatLabel(chat) ? { label: chatLabel(chat) } : {}), ...(chat.unseen ? { unseen: true } : {}),
-  })), [chats, search, loadingFirst]);
+    ...(chat.preview ? { preview: chat.preview } : {}),
+  })), [chats, search, loadingFirst, error]);
   const firstPageKey = firstPage ? JSON.stringify(firstPage) : null;
-  useEffect(() => { if (firstPageKey) void writeCachedChats(serverId, JSON.parse(firstPageKey)); }, [serverId, firstPageKey]);
+  // What is kept is what was last shown, here as on the phone's disk.
+  useEffect(() => {
+    if (!firstPageKey) return;
+    const kept = JSON.parse(firstPageKey) as CachedChat[];
+    void writeCachedChats(serverId, kept);
+    setCached(kept);
+  }, [serverId, firstPageKey]);
+  // The kept list stands in for Perry's only until Perry's first page has come since the screen opened; a later
+  // reload (a search cleared) keeps what it showed (pages.ts) rather than going back to it.
+  const [firstCame, setFirstCame] = useState(false);
+  if (!firstCame && !search && chats.length > 0) setFirstCame(true);
 
-  const offline = connection.status !== "online" && connection.status !== "connecting";
-  // Working chats say for how long: the clock ticks only while one is.
-  const now = useClock(chats.some((chat) => chat.status === "running"));
-  const showCached = !search && cached && chats.length === 0 && (offline || Boolean(error));
+  // Out of reach stays said while Try again (or the next look) connects, so the list's top doesn't change twice.
+  const [down, setDown] = useState<Connection | null>(null);
+  const isDown = connection.status === "offline" || connection.status === "restarting";
+  if (isDown && down !== connection) setDown(connection);
+  if (!isDown && connection.status !== "connecting" && down !== null) setDown(null);
+  const seen = connection.status === "connecting" && down ? down : connection;
+  const offline = seen.status !== "online" && seen.status !== "connecting";
+  const showCached = Boolean(!search && cached?.length && chats.length === 0 && (offline || error || (loadingFirst && !firstCame)));
+  // Without Perry the list is read only, the kept one and one loaded before alike; while Perry's list comes the kept
+  // one opens chats, with a line saying it updates.
+  const readOnly = offline && (showCached || chats.length > 0);
+  const updating = useSteady(showCached && !offline && loadingFirst);
+  const loadingShown = useSteady(loadingFirst && !offline);
+  const loadingMoreShown = useSteady(loadingMore);
+  // A new chat needs Perry: the button waits for the connection, not merely for no failure yet.
+  const newChatDisabled = connection.status !== "online";
+  const openChat = (id: string) => router.push(`/chat/${id}`);
 
-  return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
-      <Stack.Screen options={{
-        headerRight: () => (
-          <Pressable accessibilityRole="button" accessibilityLabel="New chat" disabled={showCached || offline} onPress={() => router.push("/chat/new")}
-            hitSlop={8} style={({ pressed }) => ({ minHeight: TARGET, minWidth: TARGET, alignItems: "center", justifyContent: "center", opacity: showCached || offline ? 0.4 : pressed ? 0.6 : 1 })}>
-            <Text style={{ color: colors.primary, ...font("medium") }}>New</Text>
-          </Pressable>
-        ),
-      }} />
-      <FlatList<ChatListItem | CachedChat>
-        data={showCached ? cached : chats}
-        keyExtractor={(chat) => chat.id}
-        contentInsetAdjustmentBehavior="automatic"
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        contentContainerStyle={styles.list}
-        onEndReachedThreshold={0.5}
-        onEndReached={() => { if (!showCached) loadMore(); }}
-        ListHeaderComponent={
-          <View style={{ gap: space[3], paddingBottom: space[2] }}>
-            <ConnectionBanner />
-            {offline ? undefined : <NoEngineNotice serverKey={key} />}
-            <TextInput value={typed} onChangeText={setTyped} placeholder="Search chats" placeholderTextColor={colors.mutedForeground}
-              accessibilityLabel="Search chats" autoCorrect={false} clearButtonMode="while-editing" returnKeyType="search" editable={!showCached}
-              style={[styles.search, font("regular"), { color: colors.foreground, backgroundColor: colors.secondary }]} />
-            {showCached ? <Notice tone="quiet" message="Perry isn't reachable. These are your chats as last seen; they open when Perry is back." /> : undefined}
-            {error && !showCached ? <Notice message={error.message} /> : undefined}
-            {orphans.map((item) => (
-              <Notice key={item.requestId} message={`A new chat's first message wasn't sent${item.error ? `: ${item.error}` : "."} “${(item.text || item.files.map((file) => file.voice ? "Voice note" : file.name).join(", ")).slice(0, 80)}”`}>
-                <View style={styles.actions}>
-                  <Button variant="secondary" label="Remove" onPress={() => outbox.discard(item.requestId)} />
-                  <Button label="Retry" disabled={offline} onPress={() => outbox.retry(item.requestId)} />
-                </View>
-              </Notice>
-            ))}
+  // How often each chat has left the list, or been brought back by Undo: one that comes back (Undo, Settled, a new
+  // message) gets a fresh row even where the list reuses the view it was dismissed in, or never dropped the chat.
+  // Keyed on the chat, so it holds one number per chat.
+  const [left, setLeft] = useState<Record<string, number>>({});
+  const shownIds = useRef<ReadonlySet<string>>(new Set());
+  const idsKey = chats.map((chat) => chat.id).join("\n");
+  useEffect(() => {
+    const ids = new Set(idsKey ? idsKey.split("\n") : []);
+    const gone = [...shownIds.current].filter((id) => !ids.has(id));
+    shownIds.current = ids;
+    if (gone.length) setLeft((all) => ({ ...all, ...Object.fromEntries(gone.map((id) => [id, (all[id] ?? 0) + 1])) }));
+  }, [idsKey]);
+  // A swipe settles at once, with Undo showing, while the row leaves (T3's withThreadDismissal); the row comes back if
+  // Perry refuses.
+  const settleRow = (chat: ChatListItem) => {
+    const settled = settle(chat);
+    void withThreadDismissal(chat.id, () => settled, (ok) => ok);
+  };
+  const unsettleRow = (chat: ChatListItem) => void withThreadDismissal(chat.id, () => unsettle(chat), (ok) => ok);
+
+  const rows = (showCached ? cached! : chats).map((chat: ChatListItem | CachedChat): HomeListRow => {
+    const full = "status" in chat ? chat : null;
+    const label = full ? chatLabel(full) : (chat as CachedChat).label;
+    const state = chatState(chat, unsent.has(chat.id), waiting);
+    const time = when(chat.lastMessageAt);
+    const settled = full?.settledAt !== undefined;
+    const why = full && !settled ? whyNotSettle(full) : null;
+    // Settling needs Perry: out of reach, a row loaded before keeps no swipe.
+    const swipeAction: ThreadRowSwipeAction | null = !full || showCached || offline || !settledKnown || why ? null : settled
+      ? { label: "Unsettle", icon: "arrow.uturn.backward", accessibilityLabel: `Unsettle ${chat.title}`, swipeHint: "Opens the chat. Swipe left to unsettle.", onPress: () => unsettleRow(full) }
+      : { label: "Settle", icon: "checkmark", accessibilityLabel: `Settle ${chat.title}`, swipeHint: "Opens the chat. Swipe left to settle.", onPress: () => settleRow(full) };
+    // An approval says what Perry wants on the line under the title, where the chat's kind goes otherwise.
+    const line = state?.kind === "approval" && state.line ? state.line : label;
+    // The last message goes under the title too, unless a search shows the words it found or an approval says what it wants.
+    const preview = search || (state?.kind === "approval" && state.line) ? undefined : chat.preview;
+    const spoken = (at: number) => [chat.title, stateWords(state, at), label, full?.snippet && search ? full.snippet : preview, time].filter(Boolean).join(", ");
+    return {
+      key: chat.id,
+      threadKey: chat.id,
+      testID: "chat-row",
+      title: chat.title,
+      naming: full?.naming,
+      unread: Boolean(chat.unseen),
+      status: state ? { kind: state.kind, word: stateLabel(state), ...(state.kind === "working" ? { since: state.since } : {}) } : null,
+      timeLabel: time,
+      label: line,
+      preview,
+      pinned: full?.pinned,
+      snippet: full?.snippet,
+      searchQuery: search,
+      // The chat's title, where it stands, then what it is: what VoiceOver says, and what the checks read.
+      // A working chat's says for how long from the row's own second clock, which only working rows run.
+      accessibilityLabel: state?.kind === "working" ? spoken : spoken(Date.now()),
+      accessibilityHint: readOnly ? "Opens when Perry is back." : swipeAction ? swipeAction.swipeHint : why ? `Opens the chat. It can't be settled now: ${why}` : "Opens the chat.",
+      disabled: readOnly,
+      onPress: () => openChat(chat.id),
+      swipeAction,
+      resetKey: `${full?.settledAt ?? ""}:${left[chat.id] ?? 0}`,
+    };
+  });
+
+  const away = unreachable(seen, rows.length > 0);
+  const emptyState = deriveHomeEmptyState({ offline, phoneOffline: connection.status === "offline" && connection.cause === "phone", loading: loadingShown, search, settledCount: settledCount.value ?? 0, newChatButton: NEW_CHAT_BUTTON });
+  const header = (
+    <View>
+      {/* Its room is kept, so the list doesn't move when it goes. */}
+      <View style={{ height: 2 }}>{updating ? <ProgressLine label="Updating chats" /> : null}</View>
+      <View className="gap-3 px-4 pb-2 pt-2">
+        {/* Being out of reach is said once, below; a Perry that refuses this phone or needs an update keeps the box. */}
+        {connection.status === "outdated" || connection.status === "unauthorized" ? <ConnectionBanner /> : null}
+        {offline ? null : <NoEngineNotice serverKey={key} />}
+        {waitingCount > 0 && !search ? <NeedsYouBanner count={waitingCount} onPress={() => router.push("/needs-you")} /> : null}
+        {/* A search typed before Perry went out of reach keeps its field, so it can still be cleared. */}
+        {readOnly && !typed ? null : (
+          <View className="flex-row">
+            <SearchField inputRef={searchRef} autoFocus={false} accessibilityLabel="Search chats" clearAccessibilityLabel="Clear search" placeholder="Search" value={typed} onChangeText={setTyped} />
           </View>
-        }
-        ListEmptyComponent={loadingFirst && !showCached ? <Loading label={search ? "Searching" : "Loading chats"} />
-          : error ? undefined
-          : search ? <Empty title="Nothing found" message={`No chat has “${search}” in its title or messages.`} />
-          : settledCount.value ? <Empty title="All settled" message="Start a new chat with New, or bring one back from Settled below." />
-          : <Empty title="No chats yet" message="Start one with New. Your chats with Perry on any device show up here." />}
-        ListFooterComponent={loadingMore ? <ActivityIndicator style={{ padding: space[4] }} color={colors.primary} accessibilityLabel="Loading more chats" />
-          : done && !showCached && !search && settledCount.value ? (
-            <Pressable testID="settled-row" accessibilityRole="button" accessibilityLabel={`Settled, ${settledCount.value} ${settledCount.value === 1 ? "chat" : "chats"}`} onPress={() => router.push("/settled")}
-              style={({ pressed }) => [styles.row, styles.rowTop, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1, marginBottom: space[8] }]}>
-              <Text variant="muted" style={{ flex: 1 }}>Settled</Text>
-              <Text variant="muted" style={{ fontVariant: ["tabular-nums"] }}>{settledCount.value}</Text>
-              <Text variant="muted" importantForAccessibility="no">›</Text>
-            </Pressable>
-          )
-          : chats.length > 0 && done && !showCached ? <View style={{ height: space[8] }} /> : undefined}
-        renderItem={({ item }) => {
-          const row = <ChatRow chat={item} now={now} unsent={unsent.has(item.id)} readOnly={Boolean(showCached)} onPress={() => router.push(`/chat/${item.id}`)} />;
-          if (showCached || !settledKnown || !("status" in item)) return row;
-          const settled = item.settledAt !== undefined;
-          return <Swipeable label={settled ? "Unsettle" : "Settle"} disabled={!settled && Boolean(whyNotSettle(item))} onSwipe={() => void (settled ? unsettle(item) : settle(item))}>{row}</Swipeable>;
-        }}
-      />
-      <UndoBar undo={undo} onUndo={() => undo && void unsettle(undo, true)} onDismiss={dismiss} />
+        )}
+        {away && rows.length > 0 ? <UnreachableNotice message={away.message} onRetry={away.retry ? retry : undefined} /> : null}
+        {error && !readOnly ? <T3Notice tone="danger" message={error.message} /> : null}
+        {orphans.map((item) => (
+          <Notice key={item.requestId} message={`A new chat's first message wasn't sent${item.error ? `: ${item.error}` : "."} “${(item.text || item.files.map((file) => file.voice ? "Voice note" : file.name).join(", ")).slice(0, 80)}”`}>
+            <View className="flex-row gap-2">
+              <Button variant="secondary" label="Remove" onPress={() => outbox.discard(item.requestId)} />
+              <Button label="Retry" disabled={offline} onPress={() => outbox.retry(item.requestId)} />
+            </View>
+          </Notice>
+        ))}
+      </View>
     </View>
   );
-}
-
-function ChatRow({ chat, onPress, readOnly, unsent, now }: { chat: ChatListItem | CachedChat; onPress: () => void; readOnly: boolean; unsent: boolean; now: number }) {
-  const colors = useColors();
-  const full = "status" in chat ? chat : null;
-  const label = full ? chatLabel(full) : (chat as CachedChat).label;
-  const state = chatState(chat, unsent);
-  const description = [chat.title, label, stateWords(state, now), when(chat.lastMessageAt)].filter(Boolean).join(", ");
-  return (
-    <Pressable testID="chat-row" accessibilityRole="button" accessibilityLabel={description} accessibilityState={{ disabled: readOnly }} disabled={readOnly} onPress={onPress}
-      style={({ pressed }) => [styles.row, { borderBottomColor: colors.border, opacity: pressed ? 0.6 : 1 }]}>
-      <View style={styles.rowTop}>
-        {full?.pinned ? <Text variant="muted" importantForAccessibility="no">📌</Text> : undefined}
-        <Text numberOfLines={1} style={[{ flex: 1 }, chat.unseen ? font("semibold") : null]}>{chat.title}</Text>
-        <Text variant="muted">{when(chat.lastMessageAt)}</Text>
+  // Never a spinner without a connection: the kept list, or a plain offline state (deriveHomeEmptyState). The first
+  // moment of loading shows nothing, so a quick answer never flashes "Loading chats".
+  const empty = (error && !offline) || (loadingFirst && !offline && !loadingShown) ? null : (
+    <View className="flex-1 items-center justify-center px-8 py-8">
+      <View className="w-full max-w-[430px]">
+        {/* Without Perry and nothing kept: why, in the same words as the notice, and Try again. */}
+        <EmptyState variant="plain" title={away && offline ? away.lead.replace(/\.$/, "") : emptyState.title}
+          detail={away && offline && away.why ? `${emptyState.detail} ${away.why}` : emptyState.detail}
+          action={away && offline && away.retry ? <Button variant="secondary" label="Try again" onPress={retry} /> : undefined} />
+        {emptyState.loading ? (
+          <View className="mt-4 items-center" accessible accessibilityRole="progressbar" accessibilityLabel={emptyState.title}>
+            <AppActivityIndicator colorClassName="accent-icon-muted" />
+          </View>
+        ) : null}
       </View>
-      {label || state ? (
-        <View style={styles.rowTop}>
-          {state ? <ChatStateLabel state={state} now={now} /> : undefined}
-          {label ? <Text variant="muted" style={[styles.chip, { backgroundColor: colors.secondary }]}>{label}</Text> : undefined}
-        </View>
-      ) : undefined}
-      {full?.snippet ? <Text variant="muted" numberOfLines={2}>{full.snippet}</Text> : undefined}
-    </Pressable>
+    </View>
+  );
+  // Settled is a shelf at the end with its count, there from the first page on.
+  const settledShown = !readOnly && !search && Boolean(settledCount.value);
+  const footer = loadingMoreShown || settledShown ? (
+    <View>
+      {loadingMoreShown ? <View className="items-center py-4"><AppActivityIndicator colorClassName="accent-icon-muted" accessibilityLabel="Loading more chats" /></View> : null}
+      {settledShown ? (
+        <ThreadListV2SectionLink testID="settled-row" label={`Settled (${settledCount.value})`}
+          accessibilityLabel={`Settled, ${settledCount.value} ${settledCount.value === 1 ? "chat" : "chats"}`} onPress={() => router.push("/settled")} />
+      ) : null}
+    </View>
+  ) : null;
+
+  return (
+    <AndroidHomeFabLayout label="New chat" disabled={newChatDisabled} onStartNewTask={() => router.push("/chat/new")}>
+      <Stack.Screen options={{
+        title: wrongShown && lastWrong ? lastWrong : "Chats",
+        headerStyle: { backgroundColor: theme["--color-screen"] },
+        headerRight: Platform.OS === "android" ? undefined : () => <NewChatButton disabled={newChatDisabled} onPress={() => router.push("/chat/new")} />,
+      }} />
+      <HomeScreen rows={rows} header={header} footer={footer} empty={empty} onEndReached={() => { if (!showCached) loadMore(); }}>
+        <ThreadUndoNotice notice={undo} onUndo={() => {
+          if (!undo) return;
+          const { id } = undo;
+          // A list that never dropped the chat still has its row collapsed: a fresh key brings it back.
+          void unsettle(undo, true).then((ok) => { if (ok) setLeft((all) => ({ ...all, [id]: (all[id] ?? 0) + 1 })); });
+        }} onDismiss={dismiss} />
+      </HomeScreen>
+    </AndroidHomeFabLayout>
   );
 }
-
-const styles = StyleSheet.create({
-  list: { flexGrow: 1, width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: space[4], paddingTop: space[2] },
-  search: { minHeight: TARGET, borderRadius: radius.lg, paddingHorizontal: space[3], fontSize: size.base },
-  row: { minHeight: TARGET + 12, justifyContent: "center", gap: space[1], paddingVertical: space[3], borderBottomWidth: StyleSheet.hairlineWidth },
-  rowTop: { flexDirection: "row", alignItems: "center", gap: space[2] },
-  actions: { flexDirection: "row", gap: space[2] },
-  chip: { paddingHorizontal: space[2], paddingVertical: 1, borderRadius: radius.sm, overflow: "hidden", fontSize: size.xs },
-});

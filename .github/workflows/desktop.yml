@@ -1,26 +1,40 @@
 # The Perry desktop app's installers (docs/desktop-install.md): a dmg for each Mac processor, a Windows
 # installer, and a Linux AppImage and deb, built by pet/installer from pet/ and kept as workflow artifacts.
-# Unsigned, so it needs no secrets.
+# Unsigned until the owner adds the signing certificates as repository secrets (docs/desktop-install.md, "Signing"):
+# then a build of main or a tag is signed, and the Mac app notarised, with a zip beside each dmg that the installed
+# app updates itself from. A pull request is never handed them.
 #
-# An installer downloads Perry's source at the commit it was built from (pet/desktop/setup.js), so that commit must
-# stay on GitHub: installers to share come from main (a push there, or a manual run on it), and a pull request's are
-# built from its own head commit, which GitHub keeps under refs/pull/<n>/head, never from the temporary merge commit.
+# Each app carries the perry command's release for its system and processor (prebuilt.yml, called here first): Perry
+# prebuilt with a Node and npm of his own, which "Set up Perry on this computer" installs with nothing to download or
+# build. The smoke test starts it as the app would and installs an engine with it, with no Node on PATH. Every
+# installer waits for every system's build, so one that fails holds them all back. A pull request's installers are built from its own head commit, never from the temporary
+# merge commit.
 #
 # Each build of main is also published as the "nightly" pre-release, so its installers have public links that need
 # no GitHub login and stay the same from build to build: releases/download/nightly/<file>. The perry command's release
 # archives (prebuilt.yml, called here) go up with them, from the same commit, so the app and the command in a nightly
 # are the same version, with SHA256SUMS over every file, which install.sh and install.ps1 check. So every push to main
 # that changes Perry, not only the app, builds a nightly.
+#
+# A v1.2.0 tag publishes the stable release the same way, as GitHub's latest release (releases/latest/download/<file>).
+# Each version is named in prebuilt.yml (pet/desktop/version.js): 1.2.0 from the tag, 1.2.0-nightly.<run> from main.
+# Each release carries release.json ({ version, commit, channel }), which `perry update` and the dashboard look at,
+# and the app's own update files (latest.yml, latest-mac.yml, latest-linux.yml, with their .blockmap files), which
+# the installed app looks at (pet/desktop/updater.js).
 name: Desktop installers
 
 on:
   pull_request:
-    paths:
-      - 'pet/**'
-      - 'app/icon.svg'
-      - '.github/workflows/desktop.yml'
+    paths-ignore:
+      - 'docs/**'
+      - 'site/**'
+      - 'mobile/**'
+      - 'film/**'
+      - '**/*.md'
   push:
     branches: [main]
+    # A stable release; path filters never apply to a tag.
+    tags: ['v*']
     paths-ignore:
       - 'docs/**'
       - 'site/**'
@@ -38,17 +52,23 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Perry prebuilt and the perry command's release archives, which the installers carry and the nightly publishes.
+  prebuilt:
+    uses: ./.github/workflows/prebuilt.yml
+
   build:
     name: installers (${{ matrix.name }})
+    needs: prebuilt
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS, os: macos-latest }
-          - { name: Windows, os: windows-latest }
-          - { name: Linux, os: ubuntu-latest }
+          # What each carries: the perry command's release, for each Mac processor, for Windows, for Linux.
+          - { name: macOS, os: macos-latest, perry: perry-cli-darwin-* }
+          - { name: Windows, os: windows-latest, perry: perry-cli-win32-x64 }
+          - { name: Linux, os: ubuntu-latest, perry: perry-cli-linux-x64 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       # electron-builder skips all Mac signing on a pull request, the ad hoc one too, and an Apple Silicon Mac
       # calls an app without it damaged. There is no certificate here for a pull request to reach.
@@ -66,38 +86,118 @@ jobs:
             pet/pnpm-lock.yaml
             pet/installer/pnpm-lock.yaml
       - run: pnpm install --dir pet/installer --frozen-lockfile
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: ${{ runner.temp }}/downloads
+          pattern: ${{ matrix.perry }}
+          merge-multiple: true
+      # Each archive into PERRY_PREBUILT/<platform>-<arch>/perry, as build.mjs looks for it: Windows' own tar (bsdtar)
+      # for its zip, reading the temporary folder as Windows names it; the shell's tar, as cygpath names it, for the rest.
+      - name: Unpack the perry command's releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp=$(cygpath -u "$RUNNER_TEMP" 2>/dev/null || printf '%s' "$RUNNER_TEMP")
+          for archive in "$temp"/downloads/perry-*.tar.gz "$temp"/downloads/perry-*.zip; do
+            [ -f "$archive" ] || continue
+            name=$(basename "$archive"); target=${name#perry-}; target=${target%.tar.gz}; target=${target%.zip}
+            mkdir -p "$temp/prebuilt/$target"
+            if [ "${name%.zip}" != "$name" ]; then
+              "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$archive")" -C "$(cygpath -w "$temp/prebuilt/$target")"
+            else
+              tar -xzf "$archive" -C "$temp/prebuilt/$target"
+            fi
+            echo "$target: $(tr -d '\n ' < "$temp/prebuilt/$target/perry/perry-artifact.json")"
+          done
+          echo "PERRY_PREBUILT=$RUNNER_TEMP/prebuilt" >> "$GITHUB_ENV"
+      # The signing secrets (pet/installer/build.mjs), as electron-builder's own variables, for this system only, and
+      # only for a build of main or a v* tag, never a pull request's or another branch's; a secret not added comes
+      # through empty, and the app is built unsigned.
       - run: pnpm --dir pet/installer run dist
+        env:
+          CSC_LINK: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && (runner.os == 'macOS' && secrets.MAC_CERTIFICATE || runner.os == 'Windows' && secrets.WINDOWS_CERTIFICATE) || '' }}
+          CSC_KEY_PASSWORD: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && (runner.os == 'macOS' && secrets.MAC_CERTIFICATE_PASSWORD || runner.os == 'Windows' && secrets.WINDOWS_CERTIFICATE_PASSWORD) || '' }}
+          APPLE_ID: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'macOS' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+          AZURE_TENANT_ID: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_CLIENT_SECRET || '' }}
+          AZURE_SIGNING_ENDPOINT: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_SIGNING_ENDPOINT || '' }}
+          AZURE_SIGNING_ACCOUNT: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_SIGNING_ACCOUNT || '' }}
+          AZURE_SIGNING_PROFILE: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_SIGNING_PROFILE || '' }}
+          AZURE_SIGNING_PUBLISHER: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_SIGNING_PUBLISHER || '' }}
       # Each packaged app's own program loads its native libraries (the Intel one under Rosetta on an Apple Silicon runner).
       # uiohook-napi needs a display to load on Linux, which the runner gets from Xvfb.
+      # Pi, an npm engine that is a Node script, installed by the carried Perry with no Node on PATH (smoke-artifact.mjs).
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}pnpm --dir pet/installer run smoke
+        env:
+          PERRY_SMOKE_ENGINE: pi
+      # The disk image itself, as a Mac owner opens it: its app carries Perry, whose own command runs on the Node he
+      # carries, with no Node on PATH (the runner's processor's image; the other is built the same way).
+      - name: The disk image carries Perry
+        if: runner.os == 'macOS'
+        run: |
+          set -o pipefail
+          dmg=$(ls pet/installer/dist/out/*-mac-arm64.dmg)
+          mount=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          perry="$mount/Perry.app/Contents/Resources/perry"
+          tr -d '\n ' < "$perry/perry-artifact.json"; echo
+          if PATH=/usr/bin:/bin command -v node; then echo "node is on the bare PATH"; exit 1; fi
+          PATH=/usr/bin:/bin PERRY_HOME="$(mktemp -d)" "$perry/bin/perry" help | tee "$RUNNER_TEMP/perry-help.txt"
+          grep -q "perry" "$RUNNER_TEMP/perry-help.txt"
+      # What the setup-over-a-running-Perry check found (artifacts/desktop-setup-stop), passed or not.
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: 14
+          name: desktop-setup-stop-${{ matrix.name }}
+          path: ${{ runner.temp }}/desktop-setup-stop
+          if-no-files-found: ignore
+      # And the move from what the app's old setup left (artifacts/desktop-move), on Linux.
+      - if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: 14
+          name: desktop-move-linux
+          path: ${{ runner.temp }}/desktop-move
+          if-no-files-found: ignore
+      # And a release updated: by perry update, from the dashboard, by a newer app (artifacts/release-update), on Linux.
+      - if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          retention-days: 14
+          name: release-update-linux
+          path: ${{ runner.temp }}/release-update
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 14
           name: perry-desktop-${{ matrix.name }}
           path: |
             pet/installer/dist/out/*.dmg
+            pet/installer/dist/out/*.zip
             pet/installer/dist/out/*.exe
             pet/installer/dist/out/*.AppImage
             pet/installer/dist/out/*.deb
+            pet/installer/dist/out/latest*.yml
+            pet/installer/dist/out/*.blockmap
           if-no-files-found: error
           # Installers are compressed already.
           compression-level: 0
 
-  # Perry prebuilt and the perry command's release archives, for main's nightly (a pull request runs prebuilt.yml itself).
-  prebuilt:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    uses: ./.github/workflows/prebuilt.yml
-
-  nightly:
-    name: nightly pre-release
+  publish:
+    name: ${{ startsWith(github.ref, 'refs/tags/v') && 'stable release' || 'nightly pre-release' }}
     needs: [build, prebuilt]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
     concurrency:
-      group: desktop-nightly
+      group: desktop-publish-${{ startsWith(github.ref, 'refs/tags/v') && github.ref || 'nightly' }}
       cancel-in-progress: false
     steps:
       # Pinned to a commit: this job can write to the repository.
@@ -111,49 +211,100 @@ jobs:
           path: cli
           pattern: perry-cli-*
           merge-multiple: true
-      # Version-free names (Perry-mac-arm64.dmg), so a link to releases/download/nightly/<file> survives a version bump.
-      - name: Name the installers without their version
-        run: |
-          set -euo pipefail
-          for file in out/Perry-*; do mv "$file" "out/$(basename "$file" | sed -E 's/^Perry-[0-9][^-]*-/Perry-/')"; done
-          ls -la out
       # The perry command's archives (perry-<target>.tar.gz, perry-win32-x64.zip), each checked against the checksum it
-      # was packed with, then one SHA256SUMS for every file in the release.
-      - name: Add the perry command and the checksums
+      # was packed with; every one, and every installer and update file, of the one version; then release.json naming
+      # it, and one SHA256SUMS for every file in the release.
+      - name: Add the perry command, release.json and the checksums
+        env:
+          CHANNEL: ${{ startsWith(github.ref, 'refs/tags/v') && 'stable' || 'nightly' }}
         run: |
           set -euo pipefail
           (cd cli && cat ./*.sha256 | sha256sum -c -)
           for target in darwin-arm64 darwin-x64 linux-x64; do test -f "cli/perry-$target.tar.gz"; done
           test -f cli/perry-win32-x64.zip
+          version=$(tar -xzOf cli/perry-linux-x64.tar.gz perry/perry-artifact.json | jq -r .version)
+          for target in darwin-arm64 darwin-x64; do
+            test "$(tar -xzOf "cli/perry-$target.tar.gz" perry/perry-artifact.json | jq -r .version)" = "$version"
+          done
+          test "$(unzip -p cli/perry-win32-x64.zip perry/perry-artifact.json | jq -r .version)" = "$version"
+          for file in out/latest*.yml; do grep -qxF "version: $version" "$file" || { echo "::error::$file is not $version"; exit 1; }; done
+          for file in latest.yml latest-mac.yml latest-linux.yml Perry-mac-arm64.dmg Perry-mac-x64.dmg Perry-win-x64.exe; do test -f "out/$file"; done
           cp cli/perry-*.tar.gz cli/perry-*.zip out/
+          jq -n --arg version "$version" --arg commit "$GITHUB_SHA" --arg channel "$CHANNEL" '{version: $version, commit: $commit, channel: $channel}' > out/release.json
           (cd out && sha256sum -- * > SHA256SUMS)
-          cat out/SHA256SUMS
+          cat out/release.json out/SHA256SUMS
+          echo "PERRY_VERSION=$version" >> "$GITHUB_ENV"
+      # What the release says, with how to open an app that isn't signed (or, on a Mac, notarised) only while it isn't:
+      # the build job signed with the same secrets, which a build of main or a tag is handed.
+      - name: Write the release notes
+        env:
+          # Notarised, which takes the certificate and all three of Apple's; signed, with a .pfx or all of Azure's.
+          MAC_NOTARISED: ${{ secrets.MAC_CERTIFICATE != '' && secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+          WINDOWS_SIGNED: ${{ secrets.WINDOWS_CERTIFICATE != '' || (secrets.AZURE_TENANT_ID != '' && secrets.AZURE_CLIENT_ID != '' && secrets.AZURE_CLIENT_SECRET != '' && secrets.AZURE_SIGNING_ENDPOINT != '' && secrets.AZURE_SIGNING_ACCOUNT != '' && secrets.AZURE_SIGNING_PROFILE != '' && secrets.AZURE_SIGNING_PUBLISHER != '') }}
+          STABLE: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          set -euo pipefail
+          mac="Mac (macOS 13 or later): use the arm64 dmg on Apple Silicon and x64 on an Intel Mac."
+          [ "$MAC_NOTARISED" = true ] || mac="$mac Not notarised yet: the first time it's blocked, open System Settings › Privacy & Security and choose Open Anyway."
+          windows="Windows: run the exe."
+          [ "$WINDOWS_SIGNED" = true ] || windows="Windows: not signed yet, so choose More info › Run anyway."
+          if [ "$STABLE" = true ]; then
+            app="The Perry desktop app. $mac $windows The app keeps itself up to date from the stable releases."
+            sh='`curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | PERRY_CHANNEL=stable sh`'
+            ps="\`\$env:PERRY_CHANNEL='stable'; irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.ps1 | iex\`"
+          else
+            app="The Perry desktop app, built from main. $mac $windows The app keeps itself up to date from here."
+            sh='`curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | sh`'
+            ps='`irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.ps1 | iex`'
+          fi
+          printf '%s\n\nThe perry command, the same version, for a terminal or a server: on macOS or Linux, %s; on Windows, %s. Each file'"'"'s SHA-256 is in SHA256SUMS.\n' "$app" "$sh" "$ps" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
       # Updated in place, never deleted first: if a step fails, the last nightly stays up.
       - name: Update the nightly pre-release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          NOTES: >-
-            The Perry desktop app, built from main. Not signed yet. Mac (macOS 13 or later): use the arm64 dmg on
-            Apple Silicon and x64 on an Intel Mac; the first time it's blocked, open System Settings › Privacy &
-            Security and choose Open Anyway. Windows: choose More info › Run anyway.
-            The perry command, the same version, for a terminal or a server: on macOS or Linux,
-            `curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | sh`; on Windows,
-            `irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.ps1 | iex`. Each file's SHA-256 is in
-            SHA256SUMS.
         run: |
           set -euo pipefail
-          title="Nightly (${GITHUB_SHA::7})"
+          title="Nightly $PERRY_VERSION (${GITHUB_SHA::7})"
+          # A run of an older commit, run again, never puts its nightly over a newer one.
+          up=$(gh release download nightly --pattern release.json --output - 2>/dev/null | jq -r '.version // empty' || true)
+          if [ -n "$up" ] && [ "$up" != "$PERRY_VERSION" ] && [ "$(printf '%s\n%s\n' "$up" "$PERRY_VERSION" | sort -V | tail -n 1)" = "$up" ]; then
+            echo "The nightly is Perry $up already, newer than $PERRY_VERSION: left as it is."
+            exit 0
+          fi
           if gh release view nightly >/dev/null 2>&1; then
-            # SHA256SUMS last, so it never lists an archive older than the one up already.
-            find out -type f ! -name SHA256SUMS -exec gh release upload nightly --clobber {} +
+            # The update files and release.json after the files they name, and SHA256SUMS last, so none of them ever
+            # names a file older than the one up already.
+            find out -type f ! -name SHA256SUMS ! -name release.json ! -name 'latest*.yml' -exec gh release upload nightly --clobber {} +
+            find out -type f -name 'latest*.yml' -exec gh release upload nightly --clobber {} +
+            gh release upload nightly out/release.json --clobber
             gh release upload nightly out/SHA256SUMS --clobber
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true >/dev/null
             keep=$(cd out && ls)
             gh release view nightly --json assets --jq '.assets[].name' | while read -r name; do
               grep -qxF "$name" <<<"$keep" || gh release delete-asset nightly "$name" --yes
             done
-            gh release edit nightly --prerelease --title "$title" --notes "$NOTES"
+            gh release edit nightly --prerelease --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
           else
-            gh release create nightly out/* --prerelease --target "$GITHUB_SHA" --title "$title" --notes "$NOTES"
+            gh release create nightly out/* --prerelease --target "$GITHUB_SHA" --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
           fi
+      # A new release for each tag, made whole as a draft and then published, so GitHub's latest release (which the
+      # stable channel follows) is never one with files missing. Run again after a failure, it finishes the same
+      # release. GitHub decides which release is the latest (the newest version), so a fix tagged for an older line
+      # never takes its place.
+      - name: Publish the stable release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            find out -type f -exec gh release upload "$TAG" --clobber {} +
+          else
+            gh release create "$TAG" out/* --draft --verify-tag --title "Perry $PERRY_VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          gh release edit "$TAG" --draft=false

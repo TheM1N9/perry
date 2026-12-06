@@ -182,10 +182,10 @@ try {
   const done = await rowState("Done one");
   const doneBold = await js(`(() => { const row = [...document.querySelectorAll('[data-testid="chat-row"]')].find(e => e.getAttribute("aria-label").startsWith("Done one,")); const title = [...row.querySelectorAll("div")].find(e => e.innerText.trim() === "Done one" && !e.children.length); return title ? Number(getComputedStyle(title).fontWeight) >= 600 || /SemiBold/.test(getComputedStyle(title).fontFamily) : false; })()`);
   const readRow = await rowState("Garden plan");
-  const unseenRows = await js(`[...document.querySelectorAll('[data-testid="chat-row"]')].filter(e => /, Done, new reply,|, Failed,/.test(e.getAttribute("aria-label")) ).length`) as number;
+  const unseenRows = await js(`[...document.querySelectorAll('[data-testid="chat-row"]')].filter(e => /, New reply,|, Failed,/.test(e.getAttribute("aria-label")) ).length`) as number;
   const badge = await js(`[...document.querySelectorAll('[role="tab"]')].find(e => e.innerText.startsWith("Chats"))?.innerText.replace("Chats", "").trim() ?? ""`) as string;
   const dots = await js(`[...document.querySelectorAll('[data-testid="chat-row"] div')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.width <= 10 && r.height <= 10 && !e.innerText && getComputedStyle(e).borderRadius !== "0px" && getComputedStyle(e).backgroundColor !== "rgba(0, 0, 0, 0)"; }).length`);
-  check("statesInWordsNotDots", failed?.kind === "failed" && failed.text.includes("Failed") && done?.kind === "done" && done.text.includes("Done") && doneBold === true && readRow === null && dots === 0,
+  check("statesInWordsNotDots", failed?.kind === "failed" && failed.text.includes("Failed") && done?.kind === "done" && done.text.includes("New reply") && doneBold === true && readRow === null && dots === 0,
     { failed, done, doneBold, readRow, dots, doneAria: await rowLabel("Done one") });
   // Done one's reply came after the owner looked; so did Broken one's failed reply. Both count.
   check("unseenReplyBadgesTheChatsTab", badge === "2" && unseenRows === 2, { badge, unseenRows });

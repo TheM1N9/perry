@@ -5,17 +5,19 @@ the Perry desktop app and get to a first answered chat with buttons alone.
 
 ```bash
 pnpm install && pnpm --dir pet install
-# /tmp is often a RAM disk: give the room a folder on the same disk as pnpm's store.
-TMPDIR=~/.cache/perry-onboarding-e2e bun artifacts/onboarding/run.ts /tmp/perry-onboarding   # PERRY_E2E_XVFB=/path/to/Xvfb if it is not on PATH
+bun artifacts/onboarding/run.ts /tmp/perry-onboarding <release-dir>   # PERRY_E2E_XVFB=/path/to/Xvfb if it is not on PATH
 ```
 
+`<release-dir>` is the perry command's release for Linux, a folder named
+`perry` with its own `node/` and `bin/perry`: `perry-linux-x64.tar.gz` from a
+nightly, unpacked, or `bun scripts/build-artifact.ts` followed by
+`bun scripts/pack-cli.ts`. It is what the app downloads.
+
 Linux only, like `../desktop-app` (it needs what that README lists: `Xvfb`,
-`dbus-daemon`, Python's `gi`), plus `tar` and this computer's own Node 22+, Bun
-and pnpm 10, which stand in for the downloads. The output folder gets
+`dbus-daemon`, Python's `gi`), plus `tar`. The output folder gets
 `result.json` (each check, what it saw, the setup's timeline and every download
 served), `perry.log`, `app.log` and screenshots. The exit code is 0 only when
-every check passed. A run takes several minutes, most of it building the
-dashboard.
+every check passed.
 
 ## The computer
 
@@ -27,20 +29,19 @@ dashboard.
   `cleanMachine` checks none of them can be found.
 - **The app, as installed.** `pet/` copied into a folder of its own, nowhere near
   a Perry checkout, so it finds Perry only the way an installed app does.
-- **No network for anything big.** A local server stands in for nodejs.org,
-  npm's registry (Bun, pnpm, and Grok Build's package) and GitHub's archive of
-  Perry's source, through `PERRY_SETUP_MANIFEST` (other addresses and checksums
-  for `pet/desktop/runtime.js`) and `PERRY_NPM_REGISTRY`. The files are this
-  computer's own Node, Bun and pnpm, packed as each upstream packs them, and
-  this checkout's files as they are now. pnpm takes Perry's packages from this
-  computer's store (`store-dir` in the room's `.npmrc`).
+- **No network for anything big.** A local server stands in for GitHub's
+  releases (`PERRY_RELEASES`: the nightly's `release.json`, `SHA256SUMS` and
+  `perry-linux-x64.tar.gz`, packed from `<release-dir>`) and for npm's registry
+  (Grok Build's package, `PERRY_NPM_REGISTRY`). Perry listens on a port of the
+  test's own (`PERRY_PORT`), never 7377.
 - **systemd.** The room has no user manager to talk to, so `shims.py` answers
   as `systemctl --user` and `journalctl --user` would for Perry's unit: it runs
   the unit's `ExecStart` with only the unit's environment, in a session of its
   own.
 - **Grok Build** is `../engine-acp/fake-agent.ts`, packed as an npm package whose
-  `grok` runs it with the Bun Perry downloaded. Its sign-in prints a device code
-  and finishes after two seconds.
+  `grok` runs it with the test's own Bun, by its full path. Perry installs it
+  with the npm beside the Node his release carries. Its sign-in prints a device
+  code and finishes after two seconds.
 
 ## The flow, each a check
 
@@ -48,14 +49,18 @@ dashboard.
    computer" beside pairing with a Perry elsewhere. (Fails before this change:
    the app only offered to pair. `PERRY_E2E_PET=<a checkout of main>/pet` runs
    the check against that app instead.)
-2. `badChecksumRefused`: the first run is given Bun with the wrong checksum.
-   Node.js installs, Bun is refused with words that say so and a Try again
-   button, and nothing of Bun is left in Perry's folder.
-3. `setupFinished`, `toolsInPerrysFolder`, `perryRunsInTheBackground`: with the
-   right checksum, Try again goes on from Bun: Node.js, Bun and pnpm in
-   `~/.perry/runtime`, Perry's source in `~/.perry/app`, his packages, the
-   dashboard built, Perry started as a user service whose command and PATH are
-   Perry's own tools, and the `perry` launcher written.
+2. `badChecksumRefused`: the first run is served a `SHA256SUMS` that doesn't
+   match the archive. Download Perry fails with words that say so ("Perry's
+   download didn't check out", the checksum in its details) and a Try again button, and
+   nothing is left: no `~/.perry/runtime/versions/<version>`, no
+   `runtime/.update-*`, no `runtime/current`.
+3. `setupFinished`, `releaseInPerrysFolder`, `perryRunsInTheBackground`: with
+   the right checksum, Try again downloads it again and goes on: the release in
+   `~/.perry/runtime/versions/<version>`, `runtime/current` pointing at it, no
+   Node.js, Bun or pnpm of the old setup in `~/.perry/runtime` and no
+   `~/.perry/app`, Perry started as a user service on the release's own Node
+   (`runtime/current/node/bin/node`), and the `perry` launcher handing over to
+   the release's.
 4. `dashboardOpensOnItsFirstPage`: the app finds Perry by itself and opens the
    dashboard, signed in, on "Start with something useful".
 5. `engineInstalledInPerrysFolder`, `signedInFromTheApp`: Grok Build, chosen

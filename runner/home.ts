@@ -22,10 +22,10 @@ import { fileURLToPath } from "node:url";
  *   update-request.json  an update the dashboard asked for, for `perry run` to do
  *   update-result.json   how the last one went, for the dashboard to show
  *   default-engine.json  the default engine `perry setup` chose while Perry was not running, for its server to take when it starts
- *   runtime/        Node.js, Bun and pnpm, when the desktop app set Perry up (pet/desktop/runtime.js); and
- *     versions/     the releases of Perry the perry command was installed from (install.sh, install.ps1), and
+ *   runtime/        Node.js, Bun and pnpm, when an earlier desktop app set Perry up (pet/desktop/runtime.js); and
+ *     versions/     the releases of Perry, from the perry command's install (install.sh, install.ps1), the desktop app, or an update, and
  *     current       a link to the one it runs (RELEASES)
- *   app/            Perry's own files, when the desktop app set him up
+ *   app/            Perry's own files, when an earlier desktop app set him up
  *   settings.env    Perry's settings when he runs prebuilt (the release archive or the desktop app); a checkout keeps
  *                   them in its .env.local (envFile)
  *   engines/        engines' CLIs Perry installed from Settings, one npm folder each (versions.ts, installPlan)
@@ -107,7 +107,7 @@ export const isPrebuilt = (root = perryRoot()) => existsSync(/*turbopackIgnore: 
  */
 export const envFile = () => process.env.PERRY_ENV_FILE || join(process.cwd(), ".env.local");
 
-/** The folders of the desktop app's tools for Perry (pet/desktop/runtime.js, binDirs), whether there or not. */
+/** The folders of an earlier desktop app's tools for Perry (pet/desktop/runtime.js, binDirs), whether there or not. */
 export function runtimeBins(platform: NodeJS.Platform = process.platform): string[] {
   return [join(/*turbopackIgnore: true*/ PATHS.runtime, "node", platform === "win32" ? "" : "bin"), join(/*turbopackIgnore: true*/ PATHS.runtime, "bun", "bin"), join(/*turbopackIgnore: true*/ PATHS.runtime, "pnpm")];
 }
