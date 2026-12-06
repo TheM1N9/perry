@@ -2,8 +2,9 @@ import { Stack, useRouter } from "expo-router";
 import { View } from "react-native";
 import { deletesIn } from "@/lib/settled";
 import type { ChatListItem } from "~/chats/contract";
-import { chatLabel, chatLabelIcon, when } from "~/chats/labels";
+import { chatLabel, chatLine, when } from "~/chats/labels";
 import { useChatPages } from "~/chats/pages";
+import { useProjects } from "~/chats/projects";
 import { useSettleChat } from "~/chats/settle";
 import { usePerry } from "~/perry/provider";
 import { AppActivityIndicator } from "~/t3/components/ui/AppActivityIndicator";
@@ -32,6 +33,7 @@ export default function Settled() {
   const router = useRouter();
   const theme = useUniwindTheme();
   const { chats, loadingFirst, loadingMore, error, loadMore } = useChatPages(key, "", true, true);
+  const projects = useProjects(session!.server);
   const { unsettle, undo, dismiss } = useSettleChat(key);
   const offline = connection.status !== "online" && connection.status !== "connecting";
   // Spinners wait a moment and then stay a moment, so a quick answer never flashes one.
@@ -41,6 +43,7 @@ export default function Settled() {
   const unsettleRow = (chat: ChatListItem) => void withThreadDismissal(chat.id, () => unsettle(chat), (ok) => ok);
   const rows = sorted.map((chat): HomeListRow => {
     const gone = chat.deletesAt !== undefined ? deletesIn(chat.deletesAt) : undefined;
+    const kind = gone ? { label: gone, labelIcon: "trash" as const } : chatLine(chatLabel(chat), chat.projectId, projects);
     const time = when(chat.lastMessageAt);
     const swipeAction = offline ? null : { label: "Unsettle", icon: "arrow.uturn.backward" as const, accessibilityLabel: `Unsettle ${chat.title}`, swipeHint: "Opens the chat. Swipe left to unsettle.", onPress: () => unsettleRow(chat) };
     return {
@@ -53,10 +56,10 @@ export default function Settled() {
       status: null,
       timeLabel: time,
       // When Perry deletes it takes the line under the title; what kind of chat it is otherwise.
-      label: gone ?? chatLabel(chat),
-      labelIcon: gone ? "trash" : chatLabelIcon(chatLabel(chat)),
+      ...kind,
+      engine: chat.engine,
       preview: chat.preview,
-      accessibilityLabel: [chat.title, "settled", gone ?? chatLabel(chat), chat.preview, time].filter(Boolean).join(", "),
+      accessibilityLabel: [chat.title, "settled", kind.label, chat.preview, time].filter(Boolean).join(", "),
       accessibilityHint: swipeAction ? swipeAction.swipeHint : "Opens the chat. It can be unsettled when Perry is back.",
       onPress: () => router.push(`/chat/${chat.id}`),
       resetKey: String(chat.settledAt ?? ""),

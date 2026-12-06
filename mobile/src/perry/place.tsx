@@ -9,7 +9,7 @@ import { useEffect, useRef } from "react";
 import { AppState } from "react-native";
 import { flushDrafts } from "~/chats/drafts";
 import { clearKept, readKeptNow, writeKept } from "~/chats/kept";
-import { forgetNewAccess } from "~/chats/picks";
+import { openNewChat } from "~/chats/picks";
 import { opensOnItsOwn, tapPending } from "~/push/device";
 import { sentSince } from "./sent";
 import { hasUnsent } from "./unsent";
@@ -47,7 +47,9 @@ export function Place({ serverId }: { serverId: string }) {
     opened.current = true;
     if (path !== "/" || tapPending() || !opensOnItsOwn()) return;
     const kept = readKeptNow<Place>(KEPT);
-    const back = kept?.serverId === serverId && Date.now() - kept.at < AWAY_MS && SCREENS.test(kept.path) ? kept.path : "/chat/new";
+    const recent = kept?.serverId === serverId && Date.now() - kept.at < AWAY_MS && SCREENS.test(kept.path);
+    const back = recent ? kept.path : "/chat/new";
+    if (!recent) openNewChat(serverId);
     if (back === "/chat/new") router.push(OPENING);
     else if (back !== "/") router.navigate(back as never);
   }, [path, router, serverId]);
@@ -72,7 +74,7 @@ export function Place({ serverId }: { serverId: string }) {
       const since = leftAt;
       leftAt = null;
       if (!opensOnItsOwn() || Date.now() - since < AWAY_MS) return;
-      forgetNewAccess(serverId);
+      openNewChat(serverId);
       if (sentSince(since)) return;
       if (here.current === "/chat/new" || hasUnsent()) return;
       // What was open goes, so days of use don't pile screens up; the tabs stay under New chat for Back.

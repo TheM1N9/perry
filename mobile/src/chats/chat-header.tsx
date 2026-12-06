@@ -1,0 +1,106 @@
+/**
+ * An open chat's bar: its title at the left as New chat's is, under it the project it is in and, with a choice of them,
+ * the computer it runs on; at the right its menu (chat-menu.tsx). Settling it goes back to Chats, where its Undo is.
+ */
+import { Stack, useRouter } from "expo-router";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { Alert, Platform, useWindowDimensions, View } from "react-native";
+import { errorText } from "@/lib/format";
+import { AppText as Text } from "~/t3/components/ui/AppText";
+import { Toast } from "~/t3/components/ui/Toast";
+import type { Id } from "@/convex/_generated/dataModel";
+import { ChatMenu } from "./chat-menu";
+import { onMove, useMoveChat, type Project } from "./projects";
+import { settleInList, useSettleChat } from "./settle";
+
+type ChatId = Id<"conversations">;
+/** What Back, the menu and the space around them take beside the title. */
+const BESIDE_TITLE = 156;
+/** How long Undo stays offered; a failure stays a little longer, to be read. */
+const UNDO_MS = 5000;
+const FAILED_MS = 8000;
+
+export function ChatHeader({ title, line, background, menu }: { title: string; line?: string; background: string; menu: ReactElement | null }) {
+  const { width } = useWindowDimensions();
+  const ios = Platform.OS === "ios";
+  const label = (
+    <View accessible accessibilityRole="header" accessibilityLabel={[title, line].filter(Boolean).join(", ")} style={ios ? { width: width - BESIDE_TITLE, paddingHorizontal: 4 } : { flexShrink: 1 }}>
+      <Text testID="chat-title" numberOfLines={1} maxFontSizeMultiplier={1.3} className="font-t3-bold text-base text-foreground">{title}</Text>
+      {line ? <Text testID="chat-line" numberOfLines={1} maxFontSizeMultiplier={1.3} className="text-xs text-foreground-muted">{line}</Text> : null}
+    </View>
+  );
+  return (
+    <Stack.Screen options={{
+      title,
+      headerStyle: { backgroundColor: background },
+      ...(ios ? {
+        headerTitle: "",
+        headerBackVisible: true,
+        unstable_headerLeftItems: () => [{ type: "custom", element: label, hidesSharedBackground: true }],
+        unstable_headerRightItems: () => menu ? [{ type: "custom", element: menu }] : [],
+      } : { headerTitleAlign: "left", headerTitle: () => label, headerRight: () => menu }),
+    }} />
+  );
+}
+
+/** `inList`: opened from the Chats tab, which settles it with Undo; from elsewhere it settles where it is, under a line that says so. */
+export function ChatOptions({ chatKey, id, chat, projects, offline, inList, onMoveTo }: {
+  chatKey: string;
+  id: ChatId;
+  chat: { title: string; channel: string; isRunning: boolean; settledAt?: number; contact?: unknown; project?: Project };
+  projects: Project[] | null;
+  offline: boolean;
+  inList: boolean;
+  onMoveTo: (project: Project | null) => void;
+}) {
+  const router = useRouter();
+  const { settle, unsettle, undo, dismiss } = useSettleChat(chatKey);
+  // The line above the chat says it settled; only a refusal needs saying here.
+  useEffect(() => {
+    if (!undo) return;
+    if (undo.error) Alert.alert(undo.error);
+    dismiss();
+  }, [undo, dismiss]);
+  const settled = chat.settledAt !== undefined;
+  const { title } = chat;
+  return (
+    <ChatMenu projects={chat.channel === "web" && !chat.contact ? projects : null} project={chat.project} movable={!chat.isRunning}
+      settled={settled} settleable={settled || !chat.isRunning} disabled={offline} renames={!chat.contact}
+      onMove={onMoveTo}
+      onPickProject={() => router.push({ pathname: "/pick-project", params: { chat: id } })}
+      onRename={() => router.push({ pathname: "/rename/[id]", params: { id } })}
+      onSettle={() => {
+        if (settled) void unsettle({ id, title });
+        else if (inList && settleInList({ id, title })) router.dismissTo("/");
+        else void settle({ id, title });
+      }} />
+  );
+}
+
+/** Moves the open chat and says so over its composer, with Undo. */
+export function useMoving(server: { key: string; serverId: string }, id: ChatId | undefined, project: Project | undefined): [(to: Project | null) => void, ReactNode] {
+  const move = useMoveChat(server);
+  const [said, setSaid] = useState<{ message: string; back?: Project | null } | null>(null);
+  useEffect(() => {
+    if (!said) return;
+    const timer = setTimeout(() => setSaid(null), said.back === undefined ? FAILED_MS : UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [said]);
+  // One after another: an Undo never reaches Perry before what it undoes.
+  const last = useRef<Promise<void>>(Promise.resolve());
+  const go = (to: Project | null, undoing = false) => {
+    if (!id || to?.id === project?.id) return;
+    setSaid(undoing ? null : { message: to ? `Moved to ${to.name}` : "Taken out of the project", back: project ?? null });
+    last.current = last.current.then(() => move(id, to)).catch((cause: unknown) => setSaid({ message: `Couldn't move it: ${errorText(cause)}` }));
+  };
+  const latest = useRef(go);
+  useEffect(() => { latest.current = go; });
+  useEffect(() => id ? onMove(id, (to) => latest.current(to)) : undefined, [id]);
+  const back = said?.back;
+  return [go, said ? (
+    <View key={said.message} testID="moved" className="px-4 pb-2" pointerEvents="box-none">
+      {back === undefined ? <Toast message={said.message} tone="danger" dismissMode="button" onDismiss={() => setSaid(null)} opaque />
+        : <Toast message={said.message} dismissMode="swipe" onDismiss={() => setSaid(null)} opaque action={{ label: "Undo", onPress: () => go(back, true) }} />}
+    </View>
+  ) : null];
+}

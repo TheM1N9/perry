@@ -5,14 +5,16 @@
 // message and search snippet) in place of T3's thread shell, project, provider, branch and pull request; the statuses
 // are Perry's, in T3's order (approval, question, working with a spinner and how long, failed or not sent, new
 // reply), Working's time ticking each second, in what VoiceOver says too; a working chat keeps full emphasis rather
-// than receding; an unseen reply's title is semibold; the line under the title says what an approval wants, or else a
-// chat's kind (a guest, a project, a job) after T3's small metadata icon, then the last message, all in T3's small
-// tertiary metadata text; the run status takes the time's place on the title's line, as T3's does;
+// than receding; an unseen reply's title is semibold; the line under the title says a chat's kind (a guest, a job) or
+// its project after T3's small metadata icon, then what an approval wants or else the last message, in T3's small
+// tertiary metadata text, and ends in the engine's logo; the run status takes the time's place on the title's line, as T3's does;
 // there is no long-press menu, snooze, pin or archive; and VoiceOver and TalkBack get the swipe's action on the row.
+import type { EngineKind } from "@/convex/lib/engines";
 import { memo, useCallback, useMemo, useState, type ComponentProps } from "react";
 import { Platform, Pressable, useWindowDimensions, View, type TextLayoutEvent } from "react-native";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
+import { EngineIcon } from "~/chats/engine-icon";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -163,12 +165,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly unread: boolean;
   readonly status: ThreadRowStatusValue | null;
   readonly timeLabel: string;
-  /** What kind of chat it is ("Guest · read only", "Project"), or what an approval wants, on the line under the title. */
+  /** What kind of chat it is ("Guest · read only"), or its project, on the line under the title. */
   readonly label?: string;
   /** The small icon before the label, as T3's metadata line has its machine's. */
   readonly labelIcon?: AppSymbolName;
   /** The last message's words, after the label on the line under the title. */
   readonly preview?: string;
+  /** What an approval wants, in the preview's place. */
+  readonly asks?: string;
+  /** Its engine's logo, at the line's end. */
+  readonly engine?: EngineKind;
   readonly pinned?: boolean;
   /** With a search: the words around the match, the searched ones lit up. */
   readonly snippet?: string;
@@ -222,7 +228,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   ) : null;
   // T3's mobile layout: the title and the time on top, the run status in the time's place; under it the chat's kind or
   // what an approval wants after its small icon, and the last message.
-  const secondLine = Boolean(props.label || props.preview);
+  const words = props.asks ?? props.preview;
+  const secondLine = Boolean(props.label || words || props.engine);
   const cardContent = (
     <>
       <View>
@@ -253,9 +260,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           {/* Each part carries the tone: a nested text takes AppText's foreground colour, not its parent's. */}
           <Text className={cn("min-w-0 flex-1 text-xs", rowAppearance.tertiaryForegroundClassName)} numberOfLines={1}>
             {props.label}
-            {props.label && props.preview ? " · " : null}
-            {props.preview}
+            {props.label && words ? " · " : null}
+            {props.asks ? <Text className="text-xs text-warning-foreground">{props.asks}</Text> : props.preview}
           </Text>
+          {props.engine ? <View className="ml-1"><EngineIcon engine={props.engine} size={metrics.machineIconSize + 1} /></View> : null}
         </View>
       ) : null}
     </>

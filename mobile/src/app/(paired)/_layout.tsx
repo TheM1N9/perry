@@ -15,6 +15,7 @@ import { clearFiles } from "~/library/files";
 import { clearDrafts } from "~/chats/drafts";
 import { outboxFor } from "~/chats/outbox";
 import { clearPicks } from "~/chats/picks";
+import { clearProjects } from "~/chats/projects";
 import { setSwitching } from "~/perry/pair-link";
 import { PairLinkWhilePaired } from "~/perry/pair-link-sheet";
 import { clearPlace, Place } from "~/perry/place";
@@ -66,12 +67,13 @@ function Outbox() {
   const outbox = outboxFor(server, client);
   // The session swaps its client when the phone moves to another of the server's addresses: messages on their way go on over it.
   useEffect(() => outbox.attach(client), [outbox, client]);
-  // Unpairing ends the session: so do the messages being sent, the drafts, a new chat's picks, where the app was, the chat list, Board, to-dos and Library kept
+  // Unpairing ends the session: so do the messages being sent, the drafts, a new chat's picks, the projects' names, where the app was, the chat list, Board, to-dos and Library kept
   // for offline, and the Library's downloads.
   useEffect(() => () => {
     outbox.close();
     clearDrafts();
     clearPicks();
+    clearProjects();
     clearPlace();
     void clearCachedChats();
     clearCachedBoard();
@@ -88,6 +90,10 @@ function Screens() {
   const colors = useColors();
   // The Board's, the Library's and Settings' pages: T3's clear bar, Back as its chevron alone (~/ui/header.tsx).
   const glass = useGlassHeader();
+  // Perry's own sheets (~/ui/sheet.tsx), as tall as what they hold; Android's form sheets can't keep a field above the keyboard.
+  const sheet = Platform.OS === "android" ? { presentation: "modal", headerShown: false } as const
+    : { presentation: "formSheet", sheetAllowedDetents: "fitToContents", sheetGrabberVisible: false, sheetCornerRadius: 34, headerShown: false,
+      contentStyle: { backgroundColor: theme["--color-sheet-solid"] } } as const;
   return (
     <Stack screenOptions={{
       headerStyle: { backgroundColor: colors.background },
@@ -99,10 +105,11 @@ function Screens() {
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       {/* New chat as the app opens on it is simply there (src/perry/place.tsx); any other chat slides in. */}
       <Stack.Screen name="chat/[id]" options={({ route }) => ({ headerBackTitle: "Back", headerBackButtonDisplayMode: "minimal", ...((route.params as { opening?: string } | undefined)?.opening ? { animation: "none" as const } : {}) })} />
-      {/* A chat's model, thinking, access and computer, as tall as what it offers. */}
-      <Stack.Screen name="chat-settings" options={Platform.OS === "android" ? { presentation: "modal", headerShown: false }
-        : { presentation: "formSheet", sheetAllowedDetents: "fitToContents", sheetGrabberVisible: false, sheetCornerRadius: 34, headerShown: false,
-          contentStyle: { backgroundColor: theme["--color-sheet-solid"] } }} />
+      {/* A chat's model, thinking, access and computer; its name; a project; and the projects to choose from. */}
+      <Stack.Screen name="chat-settings" options={sheet} />
+      <Stack.Screen name="rename/[id]" options={sheet} />
+      <Stack.Screen name="project/[id]" options={sheet} />
+      <Stack.Screen name="pick-project" options={sheet} />
       <Stack.Screen name="work/[id]" options={{ ...glass, title: "" }} />
       {/* A task's question or a change to Brain, over the Board: a sheet with a grabber on iPhone, at 60% first, and a
           modal on Android, whose form sheets can't keep an answer box above the keyboard (T3 presents those full screen). */}

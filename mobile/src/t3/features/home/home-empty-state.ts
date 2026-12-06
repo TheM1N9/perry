@@ -1,7 +1,7 @@
 // From T3 Code's apps/mobile/src/features/home/home-empty-state.ts, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 // Perry's edits: Perry's states and words in place of T3's environments and projects: loading or searching, Perry
 // out of reach with nothing kept on the phone (never a spinner then), nothing found, all settled, and no chats yet,
-// which names the button that starts one (the pencil in the header, or Android's New chat button).
+// which names the button that starts one (the pencil in the header, or Android's New chat button), or the project.
 export interface HomeEmptyState {
   readonly title: string;
   readonly detail: string;
@@ -16,6 +16,8 @@ export function deriveHomeEmptyState(input: {
   /** The first page hasn't come yet. */
   readonly loading: boolean;
   readonly search: string;
+  /** The project whose chats show. */
+  readonly project?: string;
   readonly settledCount: number;
   /** What the button that starts a chat is called on this phone. */
   readonly newChatButton: string;
@@ -40,6 +42,10 @@ export function deriveHomeEmptyState(input: {
       detail: `No chat has “${input.search}” in its title or messages.`,
       loading: false,
     };
+  }
+
+  if (input.project) {
+    return { title: "No chats yet", detail: `New chats you start here stay in ${input.project}.`, loading: false };
   }
 
   if (input.settledCount > 0) {

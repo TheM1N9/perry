@@ -47,14 +47,19 @@ function ordinal(position: number): string {
  * Job, task, agent and project chats are labelled (E33); a messaging app's chat says which. Perry's chats with
  * other people come first: the owner only reads those (E31, E32).
  */
-export function chatLabel(chat: Pick<ChatSummary, "channel" | "jobId" | "systemJob" | "taskId" | "isAgent" | "projectId" | "contact">): string | undefined {
+export function chatLabel(chat: Pick<ChatSummary, "channel" | "jobId" | "systemJob" | "taskId" | "isAgent" | "contact">): string | undefined {
   if (chat.contact) return `${chat.contact.group ? "Group" : "Guest"} · read only`;
   if (chat.jobId) return chat.systemJob ? "Perry job" : "Scheduled job";
   if (chat.isAgent) return chat.taskId ? "Task" : "Agent";
   if (chat.channel === "telegram") return "Telegram";
   if (chat.channel === "whatsapp") return "WhatsApp";
-  if (chat.projectId) return "Project";
   return undefined;
+}
+
+/** What the line under a chat's title starts with: its kind, or the project it is in. */
+export function chatLine(label: string | undefined, projectId: string | undefined, projects: ReadonlyArray<{ id: string; name: string }> | null): { label?: string; labelIcon?: ReturnType<typeof chatLabelIcon> } {
+  if (label) return { label, labelIcon: chatLabelIcon(label) };
+  return projectId ? { label: projects?.find((project) => project.id === projectId)?.name ?? "Project", labelIcon: "folder" } : {};
 }
 
 /**

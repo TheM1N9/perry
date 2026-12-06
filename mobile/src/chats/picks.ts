@@ -1,6 +1,6 @@
 /**
  * Which model answers a chat, how long it thinks, what it may do and where it runs: what the composer's logo shows
- * and the Chat settings sheet changes. Only what the paired Perry offers: its signed-in engines' models, and computers
+ * and the Chat settings sheet changes; and the project a new chat starts in (projects.ts). Only what the paired Perry offers: its signed-in engines' models, and computers
  * that are there. A Perry too old to say leaves the control out.
  *
  * A chat that exists keeps its settings in Perry, changed there at once. A new chat has them here until its first
@@ -15,10 +15,11 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { chatModel, currentModel, effortUnused, type Access, type ModelOption } from "@/convex/lib/commands";
 import type { EngineKind } from "@/convex/lib/engines";
+import { readDraft } from "./drafts";
 import { clearKept, readKeptNow, writeKept } from "./kept";
 import { outboxFor, type Outbox } from "./outbox";
 
-export type Picks = { engine?: EngineKind; model?: string; effort?: string; access?: Access; runnerId?: Id<"runners"> };
+export type Picks = { engine?: EngineKind; model?: string; effort?: string; access?: Access; runnerId?: Id<"runners">; projectId?: Id<"projects"> };
 export type Computer = { id: Id<"runners">; name: string; online: boolean; engines: EngineKind[] };
 
 // --- A new chat's own picks -----------------------------------------------------------------------------------------
@@ -49,7 +50,7 @@ let sent: { serverId: string; last: Picks; over: string } | null = null;
 /** The last chat's picks as Perry named them last. */
 let named = "";
 
-/** A new chat was sent: its model and thinking are the last chat's now; access and the computer were for that chat alone. */
+/** A new chat was sent: its model and thinking are the last chat's now; access, the computer and the project were for that chat alone. */
 export function sentNewChat(serverId: string, { engine, model, effort }: Picks) {
   sent = { serverId, last: { engine, model, effort }, over: named };
   setNewPicks(serverId, {});
@@ -65,11 +66,21 @@ export function takeBack(serverId: string, outbox: Outbox, requestId: string, he
   outbox.discard(requestId);
 }
 
-/** New chat opened afresh: Full access picked for one that was never sent is not still on. */
-export function forgetNewAccess(serverId: string) {
+/**
+ * New chat opened afresh: in the project whose chats were showing, if one's were. What was typed and never sent is
+ * still there, with the project it was typed for; Full access picked for it is not still on.
+ */
+export function openNewChat(serverId: string, projectId?: Id<"projects">) {
   const picks = newPicks(serverId);
-  if (picks.access === "full") setNewPicks(serverId, { ...picks, access: undefined });
+  const draft = readDraft(serverId, "new");
+  const next = projectId ?? (draft.text.trim() || draft.files.length ? picks.projectId : undefined);
+  const access = picks.access === "full" ? undefined : picks.access;
+  if (access !== picks.access || next !== picks.projectId) setNewPicks(serverId, { ...picks, access, projectId: next });
 }
+
+/** The project the next new chat starts in. */
+export const pickNewProject = (serverId: string, projectId: Id<"projects"> | undefined) => setNewPicks(serverId, { ...newPicks(serverId), projectId });
+export const useNewProject = (serverId: string) => useSyncExternalStore(subscribe, () => newPicks(serverId).projectId, () => newPicks(serverId).projectId);
 
 export function clearPicks() {
   held = null;
@@ -94,7 +105,7 @@ function keptOffered(serverId: string): Offered {
 }
 
 /** A read that only leaves its control out when it fails, or when this Perry doesn't have it, rather than taking the chat down. */
-function useQuiet<Q extends FunctionReference<"query", "public">>(query: Q, args: Q["_args"] | "skip"): { value?: Q["_returnType"]; gone: boolean } {
+export function useQuiet<Q extends FunctionReference<"query", "public">>(query: Q, args: Q["_args"] | "skip"): { value?: Q["_returnType"]; gone: boolean } {
   // The hook has run before anything throws, so catching keeps the hooks' order. A Perry that is only away for now
   // doesn't throw: what it offered last stands.
   try { return { value: useOptionalQuery(query, args).value, gone: false }; } catch { return { gone: true }; }
@@ -125,14 +136,15 @@ export type ChatPicks = {
 
 /**
  * `id` unset: a new chat. `chat`: the open chat as Perry has it (getChat). `sending`: what its first message, still on
- * its way, was picked with: those are its settings until Perry has them.
+ * its way, was picked with: those are its settings until Perry has them. `project`: a new chat's, which can have a
+ * computer of its own.
  */
-export function useChatPicks(server: { key: string; serverId: string }, id: Id<"conversations"> | undefined, chat: Chat, sending: Picks | undefined): ChatPicks {
+export function useChatPicks(server: { key: string; serverId: string }, id: Id<"conversations"> | undefined, chat: Chat, sending: Picks | undefined, project?: Id<"projects">): ChatPicks {
   const { key, serverId } = server;
   const client = useConvex();
   const own = useSyncExternalStore(subscribe, () => newPicks(serverId), () => newPicks(serverId));
   const known = keptOffered(serverId);
-  const scope = id ? { key, conversationId: id } : { key };
+  const scope = id ? { key, conversationId: id } : { key, ...(project ? { projectId: project } : {}) };
   // A chat that isn't there has nothing to offer; one not read yet is asked about beside it.
   const asked = id && chat === null ? "skip" as const : scope;
   const computersRead = useQuiet(api.computers.options, asked);
@@ -158,7 +170,7 @@ export function useChatPicks(server: { key: string; serverId: string }, id: Id<"
   const defaultAccess = accessRead.value ?? (accessRead.gone ? undefined : known.access);
 
   // Kept as offered to a new chat on any computer, so the next launch starts with the same.
-  const keep = id || target ? null : JSON.stringify({
+  const keep = id || target || project ? null : JSON.stringify({
     models: modelsRead.value?.models ?? known.models, last: lastRead.value ?? known.last, access: accessRead.value ?? known.access,
     computers: computersNow === undefined ? known.computers : computersNow && computersNow.computers,
   });
@@ -237,7 +249,7 @@ export function useChatPicks(server: { key: string; serverId: string }, id: Id<"
       ...(engine ? { engine } : {}), ...(modelId ? { model: modelId } : {}),
       // Only what this Perry said it has: an older one refuses a setting it doesn't know.
       ...(models.length ? { effort: own.effort ?? last?.effort ?? "" } : {}),
-      ...(access && own.access ? { access: own.access } : {}), ...(target ? { runnerId: target.id } : {}),
+      ...(access && own.access ? { access: own.access } : {}), ...(target ? { runnerId: target.id } : {}), ...(project ? { projectId: project } : {}),
     },
     pickModel, pickLevel, pickAccess, pickComputer,
   };

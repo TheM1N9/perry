@@ -19,16 +19,18 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { Work } from "@/convex/dashboard";
 import { cachedChat } from "~/chats/cache";
+import { ChatHeader, ChatOptions, useMoving } from "~/chats/chat-header";
 import { Composer, type ComposerModel } from "~/chats/composer";
 import { ApprovalDock, QuestionDock, useChatRequests, useUserInputMotion } from "~/chats/dock";
 import { ChatFeed, type Entry, type Server } from "~/chats/feed";
 import { COMPOSER_OVERLAYS, ComposerDock, useScrollToEnd, type FeedListRef } from "~/chats/feed-list";
 import { heldDraft, keepDraft, readDraft, type Draft } from "~/chats/drafts";
-import { ComposerLine, NewChatHeader, Question, QUESTION_GAP, WhereItRuns } from "~/chats/new-chat";
+import { ComposerLine, NewChatHeader, Question, QUESTION_GAP, WhereItRuns, WhichProject } from "~/chats/new-chat";
 import { NoEngineNotice } from "~/chats/no-engine";
 import { outboxFor, useOutbox } from "~/chats/outbox";
 import { levelName, modelName, sentNewChat, takeBack, useChatPicks } from "~/chats/picks";
-import { SettleControl, SettledLine } from "~/chats/settle";
+import { useNewChatProject, useProjects } from "~/chats/projects";
+import { SettledLine } from "~/chats/settle";
 import { holdChat, knownTitle, releaseChat } from "~/chats/warm";
 import { hasFold, took, useSecondClock } from "~/chats/work";
 import type { Outcome } from "~/needs-you/decide";
@@ -69,8 +71,8 @@ function waitingLine(connection: Connection): string | null {
 const CONTENT_MAX_WIDTH = 720;
 
 export default function Thread() {
-  // `approval`, `question`: what a notification opened the chat for (src/push/payload.ts).
-  const { id: param, approval: focusApproval, question: focusQuestion, opening } = useLocalSearchParams<{ id: string; approval?: string; question?: string; opening?: string }>();
+  // `approval`, `question`: what a notification opened the chat for (src/push/payload.ts). `from`: the Board or its work.
+  const { id: param, approval: focusApproval, question: focusQuestion, from, opening } = useLocalSearchParams<{ id: string; approval?: string; question?: string; from?: string; opening?: string }>();
   const fresh = param === "new";
   const { session, connection } = usePerry();
   const server: Server = useMemo(() => ({ url: session!.server.url, key: session!.server.key }), [session]);
@@ -304,7 +306,14 @@ export default function Thread() {
   const offline = connection.status !== "online";
 
   // --- The model, thinking, access and computer, and what New chat shows --------------------------------------------
-  const settings = useChatPicks(session!.server, id, chat, id ? outbox.picksOf(id) : mine[0]?.picks);
+  const sent = id ? outbox.picksOf(id) : mine[0]?.picks;
+  const projects = useProjects(session!.server);
+  const newIn = useNewChatProject(serverId, projects);
+  // The open chat's project: as Perry has it, else as its first message or the kept list says.
+  const inId = chat ? chat.project?.id : sent?.projectId ?? kept?.projectId;
+  const project = chat?.project ?? (inId ? projects?.find((item) => item.id === inId) : undefined);
+  const [moveTo, moved] = useMoving(session!.server, id, project);
+  const settings = useChatPicks(session!.server, id, chat, sent, id || made ? undefined : newIn?.id);
   // While a new chat is being made its settings are on their way with its message.
   const making = fresh && made !== null;
   const openSettings = useCallback(() => router.push({ pathname: "/chat-settings", params: { chat: id ?? "new" } }), [router, id]);
@@ -370,7 +379,12 @@ export default function Thread() {
   const full = access === "full" && (fresh || Boolean(chat));
   const above = (
     <>
-      {tight && settings.computers.length ? <ComposerLine><WhereItRuns chat={settings} onOpen={openSettings} /></ComposerLine> : null}
+      {tight && (settings.computers.length || projects) ? (
+        <ComposerLine>
+          {projects ? <WhichProject serverId={serverId} projects={projects} project={newIn} /> : null}
+          <WhereItRuns chat={settings} onOpen={openSettings} />
+        </ComposerLine>
+      ) : null}
       {down && (fresh || writable) ? (
         <ComposerLine>
           <View accessibilityRole="alert" testID="waiting-line" className="flex-row items-center gap-2 px-2">
@@ -407,6 +421,7 @@ export default function Thread() {
           <ComposerErrorNotice message={shownNotice} onDismiss={dismissNotice} />
         </Animated.View>
       ) : null}
+      {moved}
       {waitsOnYou ? (
         <Animated.View
           className="w-full shrink-0 gap-3 self-center px-4 pb-3"
@@ -457,13 +472,11 @@ export default function Thread() {
 
   return (
     <View style={{ flex: 1, backgroundColor: theme["--color-screen"] }} onLayout={onScreenLayout}>
-      {fresh ? <NewChatHeader chatKey={key} serverId={serverId} background={theme["--color-screen"]} /> : <Stack.Screen options={{
-        title,
-        // What New chat had in the bar goes as its screen becomes a chat: the one it made, or one a notification opens.
-        headerTitle: undefined, headerTitleAlign: undefined, unstable_headerLeftItems: undefined, unstable_headerRightItems: undefined, headerRight: undefined,
-        headerStyle: { backgroundColor: theme["--color-screen"] },
-        ...(id && chat ? { headerRight: () => <SettleControl id={id} title={title} settled={chat.settledAt !== undefined} running={chat.isRunning || busy} offline={offline} /> } : {}),
-      }} />}
+      {fresh ? <NewChatHeader chatKey={key} serverId={serverId} background={theme["--color-screen"]} /> : (
+        <ChatHeader title={title} line={[project?.name, settings.computers.length ? settings.computer?.name : undefined].filter(Boolean).join(" · ") || undefined}
+          background={theme["--color-screen"]}
+          menu={id && chat ? <ChatOptions chatKey={key} id={id} chat={chat} projects={projects} offline={offline} inList={!from} onMoveTo={moveTo} /> : null} />
+      )}
       <View className="px-4" onLayout={(event) => { if (fresh) setNoticePx(Math.round(event.nativeEvent.layout.height)); }}>
         {/* What the line over the composer says is enough, unless there is something to do about it, or nothing to write in. */}
         {readOnly || !(fresh || writable) || connection.status === "outdated" || connection.status === "unauthorized" || (connection.status === "offline" && (connection.cause === "network" || connection.cause === "tailscale")) ? <ConnectionBanner /> : null}
@@ -477,7 +490,8 @@ export default function Thread() {
           {...(COMPOSER_OVERLAYS ? { contentInsetEndAdjustment, keyboardOffset: composerBottomInset } : {})} />
         {/* Until a chat's first page comes (one held in memory comes at once), its layout shows with nothing in it. */}
         {asking ? (
-          <Question chatKey={key} serverId={serverId} areaHeight={questionArea} composerHeight={composerHeight} keyboardOffset={composerBottomInset} hidden={tight} onStart={start} onHeight={setQuestionPx}>
+          <Question chatKey={key} serverId={serverId} projects={projects} project={newIn} areaHeight={questionArea} composerHeight={composerHeight} keyboardOffset={composerBottomInset} hidden={tight} onStart={start} onHeight={setQuestionPx}>
+            {projects && !newIn ? <WhichProject serverId={serverId} projects={projects} /> : null}
             {settings.computers.length ? <WhereItRuns chat={settings} onOpen={openSettings} /> : null}
           </Question>
         ) : null}
