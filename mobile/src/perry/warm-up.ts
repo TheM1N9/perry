@@ -10,8 +10,9 @@ import { usePrefetch } from "./prefetch";
 /** In the order the owner is likeliest to want them: the Board, the Library's files, Settings' chat days, the meetings. */
 const AHEAD = [api.board.get, api.library.list, api.settle.getRetention, api.meetings.list].map((query) => functionName(query));
 
-export function useWarmUp(key: string, chats: ReadonlyArray<{ id: string; title: string }>, online: boolean) {
+/** `listKnown`: the chat list has come (or a kept one shows), so what comes after the chats doesn't compete with it. */
+export function useWarmUp(key: string, chats: ReadonlyArray<{ id: string; title: string }>, online: boolean, listKnown: boolean) {
   // After the chats, so a screen opened meanwhile waits behind as little as can be.
   const chatsReady = useWarmChats(key, chats, online);
-  usePrefetch(AHEAD.map((name) => ({ name, args: { key } })), online && chatsReady);
+  usePrefetch(AHEAD.map((name) => ({ name, args: { key } })), online && listKnown && chatsReady);
 }

@@ -226,7 +226,7 @@ export default function Chats() {
   const [firstCame, setFirstCame] = useState(false);
   if (!firstCame && !search && chats.length > 0) setFirstCame(true);
   // The top chats, and what the other tabs open with, made ready in memory (warm-up.ts); from the kept list until Perry's comes.
-  useWarmUp(key, search ? [] : chats.length ? chats : cached ?? [], connection.status === "online");
+  useWarmUp(key, search ? [] : chats.length ? chats : cached ?? [], connection.status === "online", !loadingFirst || Boolean(cached?.length));
 
   // Out of reach stays said while Try again (or the next look) connects, so the list's top doesn't change twice.
   const [down, setDown] = useState<Connection | null>(null);

@@ -62,14 +62,16 @@ export function holdChat(client: BackendClient, key: string, id: string) {
   const noop = () => {};
   // Kept in the background: a change asks them again after what is on screen (client/backend.ts).
   const background = { background: true };
-  // A chat deleted (here or elsewhere) is let go of: its reads would only fail again on every change.
+  // A chat deleted (here or elsewhere), or one whose read failed, is let go of: held, its reads would only fail again
+  // on every change, and opening it would show the kept failure instead of asking.
   const gone = () => {
     const chat = client.snapshot(CHAT, { key, id });
-    if (chat.loaded && (chat.value === null || chat.error)) releaseChat(client, id);
+    const page = client.snapshot(MESSAGES, firstPage(key, id));
+    if ((chat.loaded && (chat.value === null || chat.error)) || (page.loaded && page.error)) releaseChat(client, id);
   };
   const stops = [
     client.subscribe(CHAT, { key, id }, gone, background),
-    client.subscribe(MESSAGES, firstPage(key, id), noop, background),
+    client.subscribe(MESSAGES, firstPage(key, id), gone, background),
     client.subscribe(RUNS, { key, id }, noop, background),
   ];
   held.set(id, () => { for (const each of stops) each(); });

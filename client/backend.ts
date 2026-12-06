@@ -401,10 +401,10 @@ export class BackendClient {
     sub.listeners.add(listener);
     if (options.background) (sub.background ??= new Set()).add(listener);
     // A screen takes up a query kept only in the background, which a change has left to ask again later: now.
-    else if (wasBackground && this.backgroundDue.delete(sub)) void this.fetch(sub);
+    const due = !options.background && wasBackground && this.backgroundDue.delete(sub);
     // A prefetch's listener can span lock/re-unlock. Its invalidated request
     // cannot satisfy a new subscriber, even though the subscription is active.
-    if (wasIdle || (!sub.loaded && sub.revision > 0)) void this.fetch(sub);
+    if (wasIdle || due || (!sub.loaded && sub.revision > 0)) void this.fetch(sub);
     this.connect();
     return () => {
       sub!.listeners.delete(listener);
@@ -691,10 +691,9 @@ export class BackendClient {
     }, BACKGROUND_PAUSE_MS);
   }
 
-  /** Re-run the live queries that read any of these tables; all of them when not known. */
   /**
-   * `reopened`: the change stream has just opened again, after a time it heard nothing, so a vault change may have
-   * gone by unheard.
+   * Re-run the live queries that read any of these tables; all of them when not known. `reopened`: the change stream
+   * has just opened again, after a time it heard nothing, so a vault change may have gone by unheard.
    */
   refresh(tables?: string[], reopened = false): Promise<unknown> {
     // A mutation that wrote nothing (the dashboard's timezone, unchanged, on every page load) changed no answer.

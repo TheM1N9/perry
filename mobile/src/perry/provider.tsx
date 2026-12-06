@@ -65,6 +65,21 @@ function parseServer(stored: string | null): Server | null {
   }
 }
 
+/** The addresses that have answered before, kept with the pairing: their first https look needs no longer wait (E20). */
+function parseWarm(stored: string | null, urls: string[]): string[] {
+  try {
+    const { warm } = JSON.parse(stored ?? "{}") as { warm?: unknown };
+    return Array.isArray(warm) ? urls.filter((url) => warm.includes(url)) : [];
+  } catch {
+    return [];
+  }
+}
+
+const keepServer = (server: Server, warm: Set<string>) => writeStored(JSON.stringify({
+  urls: server.urls, key: server.key, serverId: server.serverId, name: server.name, deviceId: server.deviceId,
+  warm: server.urls.filter((url) => warm.has(url)),
+}));
+
 /** Unknown counts as connected: only a network the phone reports as gone stops the probing. */
 const connectedOf = (state: Network.NetworkState) => state.isConnected !== false && state.type !== Network.NetworkStateType.NONE;
 
@@ -79,6 +94,10 @@ export function PerryProvider({ children }: { children: ReactNode }) {
   /** Per server: when it was last seen working, and which addresses have answered before. */
   const seen = useRef({ at: -Infinity });
   const warm = useRef(new Set<string>());
+  /** What is being written to the Keychain: forgetting the pairing waits for it, so nothing is written after. */
+  const keeping = useRef<Promise<unknown>>(Promise.resolve());
+  /** How many addresses are kept as warm; Infinity while a pairing starts or ends, so nothing of the old one is written. */
+  const keptWarm = useRef(Infinity);
   /** Where the last probe found the server, for the watch on that address (connection.ts). */
   const found = useRef<Found | null>(null);
 
@@ -89,6 +108,8 @@ export function PerryProvider({ children }: { children: ReactNode }) {
     seen.current = { at: -Infinity };
     warm.current = new Set();
     found.current = null;
+    keptWarm.current = Infinity;
+    await keeping.current;
     await clearStored();
   }, []);
 
@@ -111,7 +132,11 @@ export function PerryProvider({ children }: { children: ReactNode }) {
         if (!mounted) return;
         // A key kept from before (iOS keeps Keychain items over a reinstall) is checked by the connection before anything shows it works (E9).
         const server = parseServer(stored);
-        if (server) open(server);
+        if (server) {
+          warm.current = new Set(parseWarm(stored, server.urls));
+          keptWarm.current = warm.current.size;
+          open(server);
+        }
         setReady(true);
       });
     return () => { mounted = false; };
@@ -154,7 +179,14 @@ export function PerryProvider({ children }: { children: ReactNode }) {
     void watchConnection({
       url: server.url, urls: server.urls, serverId: server.serverId, key: server.key, client, gate,
       signal: controller.signal, network: () => network.current, seen: seen.current, warm: warm.current, found,
-      report: setConnection,
+      report: (connection) => {
+        setConnection(connection);
+        // An address that answered for the first time is kept, so the next cold start waits no longer for it than usual.
+        if (connection.status === "online" && !controller.signal.aborted && warm.current.size > keptWarm.current) {
+          keptWarm.current = warm.current.size;
+          keeping.current = keepServer(server, warm.current).catch(() => {});
+        }
+      },
       // Another address answers (the phone left the Wi-Fi): the same server over it, with a client of its own.
       moved: (url) => { if (!controller.signal.aborted) open({ ...server, url }); },
       refused: () => { void forget({ message: REMOVED, url: server.url }); },
@@ -164,7 +196,9 @@ export function PerryProvider({ children }: { children: ReactNode }) {
 
   const pair = useCallback(async (payload: PairPayload) => {
     if (!network.current.connected) throw new PairError("This phone is offline. Connect to Wi-Fi or cellular data, then try again.", "offline");
-    // A new pairing starts from nothing known about the server.
+    // A new pairing starts from nothing known about the server, and the old one's connection writes nothing meanwhile.
+    keptWarm.current = Infinity;
+    await keeping.current;
     warm.current = new Set();
     seen.current = { at: -Infinity };
     // The network as the probe found it, and when it answered: the watch takes its answer only on the same network.
@@ -189,7 +223,8 @@ export function PerryProvider({ children }: { children: ReactNode }) {
       url: probe.url, urls: payload.urls, key: paired.key, serverId: probe.version.serverId,
       name: payload.name || probe.version.name, ...(paired.device ? { deviceId: paired.device } : {}),
     };
-    await writeStored(JSON.stringify({ urls: server.urls, key: server.key, serverId: server.serverId, name: server.name, deviceId: server.deviceId }));
+    await keepServer(server, warm.current);
+    keptWarm.current = warm.current.size;
     setConnection({ status: "connecting" });
     // Just found there: the connection need not ask it again.
     found.current = { url: probe.url, version: probe.version, at: probedAt, network: onNetwork };

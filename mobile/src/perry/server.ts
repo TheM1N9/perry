@@ -150,17 +150,21 @@ export type AddressProbe =
 
 /** How long an address that answered waits for a better one (earlier in the list) still asking before it is taken. */
 const BETTER_ADDRESS_GRACE_MS = 250;
+/** The same while the address in use is the one still asking: a move to another starts over with nothing in memory. */
+const CURRENT_ADDRESS_GRACE_MS = 1_500;
 
 /**
  * Asks every address at once and takes the best that answers as the expected
  * server (any server when `serverId` is not known yet, as when an address is
  * typed): the earliest in the list, so an address that answers waits a moment
- * (BETTER_ADDRESS_GRACE_MS) for a better one still asking, and no longer.
+ * (BETTER_ADDRESS_GRACE_MS; longer for `current`, the one in use) for a better
+ * one still asking, and no longer. An unencrypted address (Wi-Fi, over http)
+ * waits for every encrypted one before it to answer or time out.
  * Nothing but this keyless request goes to an address before it has answered
  * with the right server id. The rest are let go once one is taken.
  */
-export async function probeAddresses(urls: string[], options: { serverId?: string; signal?: AbortSignal; warm?: Set<string> } = {}): Promise<AddressProbe> {
-  const { serverId, signal, warm } = options;
+export async function probeAddresses(urls: string[], options: { serverId?: string; signal?: AbortSignal; warm?: Set<string>; current?: string } = {}): Promise<AddressProbe> {
+  const { serverId, signal, warm, current } = options;
   const controller = new AbortController();
   const stop = () => controller.abort();
   signal?.addEventListener("abort", stop);
@@ -171,18 +175,23 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
   /**
    * The address to take: the first in order that answered as the server or as outdated, once every better one has
    * answered. Once the grace has passed, a better one still asking is passed over for the server, never for outdated
-   * (any web server answers 404).
+   * (any web server answers 404), and never by an unencrypted address while an encrypted one is still asked: the key
+   * and messages go over the one that is.
    */
   const decided = (graceOver: boolean) => {
     let asking = false;
+    let askingEncrypted = false;
     for (let index = 0; index < urls.length; index++) {
       const probe = probes[index];
-      if (probe === undefined) { if (!graceOver) return null; asking = true; continue; }
-      if (probe.kind === "ok" && (!serverId || probe.version.serverId === serverId)) return index;
+      const open = unencrypted(urls[index]!);
+      if (probe === undefined) { if (!graceOver) return null; asking = true; askingEncrypted ||= !open; continue; }
+      if (probe.kind === "ok" && (!serverId || probe.version.serverId === serverId) && !(open && askingEncrypted)) return index;
       if (probe.kind === "outdated" && !asking) return index;
     }
     return null;
   };
+  const inUse = current === undefined ? -1 : urls.indexOf(current);
+  const graceMs = () => inUse >= 0 && probes[inUse] === undefined ? CURRENT_ADDRESS_GRACE_MS : BETTER_ADDRESS_GRACE_MS;
   let taken: number | null = null;
   try {
     taken = await new Promise<number | null>((resolve) => {
@@ -195,7 +204,7 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
         if (index !== null) return finish(index);
         if (probes.every((probe) => probe !== undefined)) return finish(decided(true));
         // An answer from a worse address: taken after the grace unless a better one answers first.
-        if (grace === undefined && decided(true) !== null) grace = setTimeout(() => finish(decided(true)), BETTER_ADDRESS_GRACE_MS);
+        if (grace === undefined && decided(true) !== null) grace = setTimeout(() => { const index = decided(true); if (index !== null) finish(index); }, graceMs());
       };
       if (!urls.length || signal?.aborted) return finish(null);
       urls.forEach((url, index) => {
