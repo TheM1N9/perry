@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 export const SCREEN_FILE = join(HERE, "screen.html");
+const PRELOAD = join(HERE, "preload.cjs");
 const SCREEN_URL = pathToFileURL(SCREEN_FILE).href;
 /** The dashboard's cookies and storage, apart from the pet page's. */
 const PARTITION = "persist:perry-desktop";
@@ -53,6 +54,33 @@ export function frameOptions(platform, dark) {
   if (platform === "darwin") return { titleBarStyle: "hiddenInset", trafficLightPosition: macButtons(1) };
   return { titleBarStyle: "hidden", titleBarOverlay: overlay(dark) };
 }
+
+/**
+ * Back and forward from the mouse, in a window showing Perry's pages: its side buttons on Windows and Linux, which
+ * come as `app-command`, and on a Mac the swipe a trackpad (set to swipe between pages with three fingers) or some
+ * mice send, as T3 Code's app hears it. The page goes as far as its own history lets it (preload.cjs). The
+ * listeners are the window's, and go with it.
+ */
+export function historyGestures(window) {
+  const go = (direction) => { if (!window.isDestroyed()) window.webContents.send("desktop:history", direction); };
+  if (process.platform === "darwin") {
+    window.on("swipe", (_event, direction) => {
+      if (direction === "left") go("back");
+      else if (direction === "right") go("forward");
+    });
+  } else {
+    window.on("app-command", (_event, command) => {
+      if (command === "browser-backward") go("back");
+      else if (command === "browser-forward") go("forward");
+    });
+  }
+}
+
+/**
+ * A window the dashboard opens of Perry's own (a file, a preview): the app's preload too, which Electron does not
+ * pass on to a window a page opens, so it has back and forward as the main one does. Its session is the opener's.
+ */
+export const openedWindowOptions = (icon) => ({ autoHideMenuBar: true, icon, webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true } });
 
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
 
@@ -175,7 +203,7 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
       autoHideMenuBar: true,
       backgroundColor: LOOK[nativeTheme.shouldUseDarkColors ? "dark" : "light"].background,
       ...(own ? frameOptions(process.platform, nativeTheme.shouldUseDarkColors) : {}),
-      webPreferences: { preload: join(HERE, "preload.cjs"), partition: PARTITION, contextIsolation: true, sandbox: true },
+      webPreferences: { preload: PRELOAD, partition: PARTITION, contextIsolation: true, sandbox: true },
     });
     win = window;
     framed = own;
@@ -183,6 +211,7 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
     window.once("ready-to-show", () => { if (!window.isDestroyed()) window.show(); });
     for (const event of ["resize", "move", "maximize", "unmaximize"]) window.on(event, saveLater);
     window.on("close", save);
+    historyGestures(window);
     // macOS hides the traffic lights in full screen, so the page stops making room for them.
     window.on("enter-full-screen", () => window.webContents.send("desktop:fullscreen", true));
     window.on("leave-full-screen", () => {
@@ -198,7 +227,7 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
     });
     window.webContents.setWindowOpenHandler(({ url }) => {
       // Perry's own files and previews open in a window of the app's, signed in like this one.
-      if (origin(url) === origin(base())) return { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true, icon } };
+      if (origin(url) === origin(base())) return { action: "allow", overrideBrowserWindowOptions: openedWindowOptions(icon) };
       external(url);
       return { action: "deny" };
     });
