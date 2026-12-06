@@ -11,10 +11,11 @@
  * has been seen, the link handed over, and whether the app is switching (with whoever shows it, until they go).
  */
 import { useSyncExternalStore } from "react";
+import { restarted } from "~/updates/restarted";
 import { parsePairLink, type PairPayload } from "./pairing";
 
 let pairedUp = false;
-let launchSeen = false;
+let launchSeen = restarted;
 let handed: PairPayload | null = null;
 let switching = false;
 const watching = new Set<() => void>();
@@ -53,7 +54,7 @@ export function isPairedUp(): boolean {
   return pairedUp;
 }
 
-/** True the first time only: the link the app was opened with is taken by whichever screen shows first. */
+/** True the first time only: the link the app was opened with is taken by whichever screen shows first. Not after a restart into an update: it was taken before. */
 export function takeLaunchLink(): boolean {
   if (launchSeen) return false;
   launchSeen = true;

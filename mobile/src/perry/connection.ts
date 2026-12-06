@@ -27,7 +27,7 @@ export type Connection =
   | { status: "offline"; reason: string; cause: "phone" | "network" | "tailscale" | "server" }
   /** The key may not be sent: another Perry answers at this address (E10). Looked at again every minute. */
   | { status: "unauthorized"; reason: string }
-  | { status: "outdated"; reason: string; update: "perry" | "app" };
+  | { status: "outdated"; reason: string; update: "perry" | "app"; url: string };
 
 /** E14: 1, 2, 5, 10, then 30 s, with jitter. */
 const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
@@ -142,7 +142,7 @@ export async function watchConnection(options: {
         return moved(probe.url);
       }
       if (probe.kind === "outdated") {
-        report({ status: "outdated", reason: probe.reason, update: probe.update });
+        report({ status: "outdated", reason: probe.reason, update: probe.update, url: probe.url });
         delay = OUTDATED_RECHECK_MS;
       } else if (probe.kind === "other") {
         // The key is not sent there (the gate stays shut). Looked at again now and then: the paired Perry may only

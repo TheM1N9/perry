@@ -1,4 +1,4 @@
-/** The paired server and this phone's key, in the Keychain or Keystore. */
+/** The paired server and this phone's key, in the Keychain or Keystore. Only ever add to it: an older version of the app may read it (src/chats/kept.ts). */
 import * as SecureStore from "expo-secure-store";
 
 const NAME = "perry.server";

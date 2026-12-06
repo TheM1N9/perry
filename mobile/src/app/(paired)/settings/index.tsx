@@ -20,6 +20,7 @@ import { connectionWord, pushWord, SettingsPage } from "~/settings/page";
 import { ListActionRow } from "~/t3/components/ui/ListActionRow";
 import { ListSection } from "~/t3/components/ui/ListSection";
 import { SettingsRow } from "~/t3/features/settings/components/SettingsRow";
+import { AppUpdateSection } from "~/updates/rows";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -64,6 +65,7 @@ export default function Settings() {
         {retention.live.missing ? null : <SettingsRow testID="settings-chats" icon="bubble.left.and.bubble.right" label="Chats" value={settle} href="/settings/chats" />}
         <SettingsRow testID="settings-connection" icon="wifi" label="Connection" value={addressKind(url)} href="/settings/connection" />
       </ListSection>
+      <AppUpdateSection />
       <ListSection>
         <SettingsRow testID="settings-computer" icon="laptopcomputer" label="On your computer" value="Brain, Riff, Projects, Apps…" valuePosition="below" href="/settings/computer" />
       </ListSection>
