@@ -53,7 +53,10 @@ const proxy = createServer({ allowHalfOpen: true }, async (socket) => {
   socket.on("end", () => stream.send.finish().catch(() => {}));
   socket.on("close", () => { void Promise.allSettled([stream.send.reset(0n), stream.recv.stop(0n)]); });
   try {
-    for (let bytes; (bytes = await stream.recv.read(65536))?.length;) if (!socket.write(Buffer.from(bytes))) await new Promise((done) => { socket.once("drain", done); socket.once("close", done); });
+    for (let bytes; (bytes = await stream.recv.read(65536))?.length;) {
+      if (socket.destroyed) break;
+      if (!socket.write(Buffer.from(bytes))) await new Promise((done) => { const go = () => { socket.off("drain", go).off("close", go); done(); }; socket.on("drain", go).on("close", go); });
+    }
     socket.end();
   } catch { socket.destroy(); }
 }).listen(0, "127.0.0.1", () => say("ready", { port: proxy.address().port, id: endpoint.id().toString() }));

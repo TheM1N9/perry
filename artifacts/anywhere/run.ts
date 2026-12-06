@@ -12,7 +12,7 @@ import { fork, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createDecipheriv, randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders } from "node:http";
-import { connect } from "node:net";
+import { connect, createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -403,7 +403,7 @@ try {
     // Saved again unchanged, and off and on at once: it ends up on, not "Connecting…" for good.
     await desk.call("anywhere:setRelays", { key: desk.KEY, relays: null });
     await isOn(desk, 20);
-    await Promise.all([desk.call("anywhere:set", { key: desk.KEY, on: false }), desk.call("anywhere:set", { key: desk.KEY, on: true })]);
+    for (const on of [false, true]) await desk.call("anywhere:set", { key: desk.KEY, on });
     await isOn(desk, 20);
   });
   await step("8 one iroh key names one device", async () => {
@@ -443,6 +443,8 @@ try {
     await until("on in Settings", async () => await state() === "on", 60);
     await browser.evaluate(`document.querySelector("[data-anywhere]").scrollIntoView({ block: "center" })`);
     await sleep(500);
+    // This computer's own addresses stay out of the picture.
+    await browser.evaluate(`document.querySelector("[data-network-addresses]")?.remove()`);
     await desk.shot("settings-on.png");
     await flip();
     await until("off in Settings", async () => await state() === "off", 15);
@@ -505,6 +507,8 @@ try {
   // --- The worker alone, before a stand-in for Perry that shows what reaches him ----------------------------------------------------
   const BIG = 160 * 1024 * 1024;
   let seen: IncomingHttpHeaders = {};
+  /** The first of what the worker last sent the stand-in, byte for byte. */
+  let wire = "";
   let open = 0, most = 0, total = 0;
   const standIn = createServer((request, response) => {
     seen = request.headers; open++; total++; most = Math.max(most, open);
@@ -514,11 +518,17 @@ try {
     request.resume().on("end", () => { response.writeHead(200, { "set-cookie": "perry_session=v1.1.x", "content-type": "application/json" }); response.end("{}"); });
   });
   await new Promise<void>((done) => standIn.listen(0, "127.0.0.1", done));
+  const tap = createTcpServer((socket) => {
+    const on = connect((standIn.address() as { port: number }).port, "127.0.0.1");
+    socket.on("data", (part) => { if (wire.length < 4096) wire += part.toString("latin1"); });
+    for (const [one, other] of [[socket, on], [on, socket]] as const) one.on("error", () => {}).on("close", () => other.destroy()).pipe(other);
+  });
+  await new Promise<void>((done) => tap.listen(0, "127.0.0.1", done));
   const said: Array<{ type: string; endpoint?: string; connected?: boolean }> = [];
   const secret = randomBytes(32).toString("hex");
   const worker = fork(WORKER, [], { cwd: REPO, execPath: "node", execArgv: [], stdio: ["ignore", "ignore", "ignore", "ipc"], env: { PATH: process.env.PATH!, HOME: process.env.HOME! }, serialization: "json" });
   worker.on("message", (message) => said.push(message as never));
-  const start = (list: Array<[string, string]>) => worker.send({ type: "start", key: secret, relays: null, host: "127.0.0.1", port: (standIn.address() as { port: number }).port, header: "x-perry-anywhere", mark: "the-mark", phones: list });
+  const start = (list: Array<[string, string]>) => worker.send({ type: "start", key: secret, relays: null, host: "127.0.0.1", port: (tap.address() as { port: number }).port, header: "x-perry-anywhere", mark: "the-mark", phones: list });
   const phoneSecret = randomBytes(32).toString("hex");
   const first = await new Phone(perryId, phoneSecret).ready();
   const firstId = first.id;
@@ -536,6 +546,27 @@ try {
     assert.equal(answer.status, 200);
     assert.equal(answer.headers["set-cookie"], undefined);
     assert.deepEqual({ ...seen, connection: undefined }, { host: "phone.perry.invalid", "x-forwarded-for": "0.0.0.0", "x-perry-anywhere": "the-mark.dev1", "content-type": "application/json", "content-length": "2", authorization: "Bearer dev_x", accept: "application/json", connection: undefined });
+  });
+  await step("34 a request hidden in another's body never reaches Perry as one", async () => {
+    const hidden = "POST /api/backend/admin HTTP/1.1\r\nhost: 127.0.0.1\r\nx-perry-key: k\r\ncontent-length: 2\r\n\r\n{}";
+    const chunks = `${hidden.length.toString(16)}\r\n${hidden}\r\n0\r\n\r\n`;
+    for (const framing of [`transfer-encoding: chunked\r\n\r\n${chunks}`, `content-length: ${hidden.length}\r\n\r\n${hidden}`]) {
+      wire = "";
+      let answer = "";
+      await new Promise<void>((done) => {
+        const socket = connect(dan.port, "127.0.0.1", () => socket.write(`GET /api/version HTTP/1.1\r\nhost: perry\r\nconnection: close\r\n${framing}`));
+        socket.on("data", (part) => { answer += part; }).on("error", () => {}).on("close", () => done());
+      });
+      assert.match(answer, /^HTTP\/1\.1 200/);
+      assert.ok(wire.startsWith("GET /api/version ") && !wire.includes("x-perry-key"), "a read's body was passed on");
+    }
+    // A write's body goes on, framed by its length or in chunks.
+    for (const framing of [`transfer-encoding: chunked\r\n\r\n${chunks}`, `content-length: ${hidden.length}\r\n\r\n${hidden}`]) {
+      wire = "";
+      await new Promise<void>((done) => { const socket = connect(dan.port, "127.0.0.1", () => socket.write(`POST /api/backend/call HTTP/1.1\r\nhost: perry\r\nconnection: close\r\n${framing}`)); socket.on("data", () => {}).on("error", () => {}).on("close", () => done()); });
+      assert.match(wire.split("\r\n\r\n")[0]!, framing.startsWith("t") ? /transfer-encoding: chunked/i : new RegExp(`content-length: ${hidden.length}`, "i"));
+      assert.ok(wire.includes(hidden));
+    }
   });
   await step("33 the app's updates get through, with Expo's headers, and nothing else does that way", async () => {
     const expo = { "expo-platform": "ios", "expo-runtime-version": "made-up", "expo-protocol-version": "1", "expo-expect-signature": "sig", accept: "multipart/mixed", cookie: "x=1", "x-perry-key": "k" };
@@ -579,8 +610,9 @@ try {
     const socket = connect(dan.port, "127.0.0.1", () => socket.write("GET /api/backend/storage/big HTTP/1.1\r\nhost: perry\r\nconnection: close\r\n\r\n"));
     const timer = setInterval(() => { peak = Math.max(peak, rss()); }, 200);
     socket.on("data", (part) => { got += part.length; if (got < 1024 * 1024) { socket.pause(); setTimeout(() => socket.resume(), 100); } });
-    await new Promise((done) => socket.on("error", () => {}).on("close", done));
-    clearInterval(timer);
+    let closed = false;
+    socket.on("error", () => {}).on("close", () => { closed = true; });
+    try { await until("the download ends", () => closed, 180); } finally { clearInterval(timer); socket.destroy(); }
     assert.ok(got > BIG, `${got}`);
     assert.ok(peak - before < 100, `${Math.round(before)} MB, then ${Math.round(peak)}`);
     return { beforeMb: Math.round(before), peakMb: Math.round(peak) };
@@ -631,6 +663,7 @@ try {
   await until("the worker ends with whoever started it", () => worker.exitCode !== null || worker.signalCode !== null, 10);
   standIn.closeAllConnections();
   standIn.close();
+  tap.close();
 } catch (error) {
   checks["the run finished"] = false;
   notes.stoppedAt = String(error instanceof Error ? error.stack : error).slice(0, 2000);

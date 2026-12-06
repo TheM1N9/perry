@@ -117,7 +117,7 @@ const http = createServer((incoming, outgoing) => {
   }
   // Named and forwarded as no address of this computer, beside the mark (server/session.ts cameFromAnywhere).
   const headers = { host: "phone.perry.invalid", "x-forwarded-for": "0.0.0.0", [perry.header]: `${perry.mark}.${phone.device}` };
-  for (const name of PASS) if (incoming.headers[name] !== undefined) headers[name] = incoming.headers[name];
+  for (const name of PASS) if (incoming.headers[name] !== undefined && !(incoming.method === "GET" && name === "content-length")) headers[name] = incoming.headers[name];
   if (UPDATES.test(path)) for (const [name, value] of Object.entries(incoming.headers)) if (name.startsWith("expo-")) headers[name] = value;
   // A connection of its own each time: one kept open can be closed by Perry just as a request is written to it.
   const on = request({ host: perry.host, port: perry.port, method: incoming.method, path: incoming.url, headers, agent: false }, (reply) => {
@@ -129,7 +129,8 @@ const http = createServer((incoming, outgoing) => {
   on.on("error", () => refuse(502, "Perry didn't answer. Try again."));
   outgoing.on("close", () => on.destroy());
   incoming.on("error", () => on.destroy());
-  incoming.pipe(on);
+  // A read has no body: Node would pass one on unframed, for Perry to take for another request, without the mark.
+  if (incoming.method === "GET") { incoming.resume(); on.end(); } else incoming.pipe(on);
 });
 
 /**

@@ -68,7 +68,8 @@ export function runAnywhere(runtime: Runtime, setMark: (mark: string | undefined
     setMark(mark);
     child.on("message", (message: Message) => {
       if (worker !== current) return;
-      if (message.type === "endpoint") report({ endpoint: message.endpoint });
+      // Up, and looking for a relay: whatever was wrong before is over.
+      if (message.type === "endpoint") report({ endpoint: message.endpoint, state: "starting" });
       else if (message.type === "failed") current.failed = message.why;
       else {
         clearTimeout(current.healthy);

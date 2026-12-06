@@ -222,7 +222,7 @@ function Anywhere() {
     setBusy(true);
     try { await set({ key: dashboardKey, on }); } catch (cause) { toast.error(errorText(cause)); } finally { setBusy(false); }
   };
-  const said = !view ? null : !view.available ? "Not available on Intel Macs yet." : view.state === "starting" ? "Connecting…" : view.problem;
+  const said = !view ? null : !view.available ? "Not available on Intel Macs yet." : view.state === "starting" ? "Connecting…" : view.problem ?? "Your phone needs a newer Perry app for this.";
   return (
     <div className="border-t pt-4" data-anywhere={view?.state ?? "loading"}>
       <label className="flex items-start justify-between gap-4">

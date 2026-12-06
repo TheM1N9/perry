@@ -15,10 +15,6 @@ the worker (`server/anywhere-worker.mjs`) that answers it and passes its request
 7. A removed phone keeps its open connection or its change stream, or gets back in after Perry restarts.
 8. A phone paired again as a new device is still let in as the old one, or one iroh key names two devices.
 
-31. A paired phone redials while a direct path is still up (3 seconds of silence, a screen opened again). iroh sends that
-    call down the direct path, not through a relay, and Perry takes it for a stranger's.
-32. Opening to direct calls for 31 lets a stranger in, or a removed phone by the address it had.
-
 ## What it can reach
 
 9. A page or address the phone app never uses answers: the dashboard, `/api/session`, `/api/backend/admin`, the
@@ -27,9 +23,6 @@ the worker (`server/anywhere-worker.mjs`) that answers it and passes its request
     `x-forwarded-for`, `x-perry-key`, or the route's own mark, sent by the phone.
 11. A `set-cookie` in Perry's answer hands the phone a session.
 12. A call a paired device is refused elsewhere (turning this on, changing the relays, replacing the key) goes through.
-
-33. The app's own updates (`/api/phone-app`, signed code served without a key) are blocked, or arrive without the
-    `expo-` headers that choose the right one. Or what lets them through lets more through.
 
 ## Too much
 
@@ -57,3 +50,13 @@ the worker (`server/anywhere-worker.mjs`) that answers it and passes its request
 28. A restart of the worker uses a stale mark, and Perry refuses every phone or trusts an old worker.
 29. Settings says it is on while no relay can be reached.
 30. A relay list that isn't one is saved and the worker can't start.
+
+## Found while building it
+
+31. A paired phone redials while a direct path is still up (3 seconds of silence, a screen opened again). iroh sends that
+    call down the direct path, not through a relay, and Perry takes it for a stranger's.
+32. Opening to direct calls for 31 lets a stranger in, or a removed phone by the address it had.
+33. The app's own updates (`/api/phone-app`, signed code served without a key) are blocked, or arrive without the
+    `expo-` headers that choose the right one. Or what lets them through lets more through.
+34. A phone hides a second request in the body of a read (`GET`). Passed on without its framing, Perry reads it as a
+    request of its own, from this computer and without the mark.
