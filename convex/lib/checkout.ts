@@ -62,6 +62,10 @@ export function git(repo: string, args: string[], timeoutMs = 30_000): Promise<{
   });
 }
 
+/** The commit this server started on, read once: an update restarts it. */
+let commit: Promise<string | null> | null = null;
+export const runningCommit = () => commit ??= git(process.cwd(), ["rev-parse", "HEAD"], 5_000).then((result) => (result.ok && /^[0-9a-f]{40}$/.test(result.output) ? result.output : null));
+
 const firstLine = (text: string) => text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
 
 /** The release at `repo`'s version, from its perry-artifact.json, or null. */

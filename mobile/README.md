@@ -67,6 +67,10 @@ the same hash (`fingerprint.config.js`); a change to a native module, a permissi
 or `app.json` needs the app built again. Nightlies make it for an iPhone app built
 with `PERRY_IOS_PUSH=off`, so one built with push gets none.
 
+Perry serves it at `/api/phone-app` (`server/phone-app.ts`). A release of Perry
+carries the one made from its own commit. A Perry run from git gets the nightly's
+once a phone is paired, and only one no newer than himself.
+
 The app doesn't install updates yet. When it does, it will check them with the
 certificate it was built with, `certs/phone-updates.crt`, valid until December
 2046. Its private key is the secret `PHONE_UPDATE_KEY` of the GitHub environment

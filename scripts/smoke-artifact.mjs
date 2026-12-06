@@ -12,8 +12,8 @@
  */
 
 import { spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 
@@ -167,6 +167,21 @@ await check("a page and its scripts load", async () => {
 // As Perry's terminal is used: an interactive shell, sized, then a command typed into it. A command that exits at once
 // (cmd /c) can lose its output under Windows' ConPTY. The marker is split in what is typed (^ in cmd, quotes in sh), so
 // only the command's output, never the shell echoing the typing, has it whole.
+// The iPhone app's update he carries, when he does (a nightly's): the bytes that were signed, and the files they name.
+if (existsSync(join(ARTIFACT, "phone-app"))) await check("the phone app's update is served", async () => {
+  const [build] = readdirSync(join(ARTIFACT, "phone-app", "ios"));
+  const signed = (name) => readFileSync(join(ARTIFACT, "phone-app", "ios", build, name));
+  const answer = await fetch(url("/api/phone-app/manifest"), { headers: { "expo-platform": "ios", "expo-runtime-version": build }, signal: AbortSignal.timeout(10_000) });
+  const body = Buffer.from(await answer.arrayBuffer());
+  if (answer.status !== 200 || !body.equals(signed("manifest.json")) || answer.headers.get("expo-signature") !== String(signed("signature"))) throw new Error(`not the one carried (${answer.status})`);
+  const { launchAsset, assets } = JSON.parse(body);
+  for (const { hash, url: file } of [launchAsset, ...assets]) {
+    const bytes = await fetch(new URL(file, url("/api/phone-app/manifest")), { signal: AbortSignal.timeout(30_000) }).then((response) => response.arrayBuffer());
+    if (createHash("sha256").update(Buffer.from(bytes)).digest("base64url") !== hash) throw new Error(`${file} is not what was signed`);
+  }
+  return `${1 + assets.length} files, for build ${build.slice(0, 8)}`;
+});
+
 await check("a terminal opens", () => new Promise((done, fail) => {
   const host = spawn(NODE, [join(ARTIFACT, "runner", "pty-host.cjs")], { cwd: scratch, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   const marker = "perry-pty-ok";
