@@ -77,12 +77,21 @@ export function TodoSwipe({ left, right, enabled, children }: { left?: SwipeActi
   // close" and "closed" for a plain tap and for close(), and the tap must still open the row.
   const draggedAt = useRef(0);
   const dragging = useRef(false);
-  const actions = useRef({ left, right });
-  useLayoutEffect(() => { actions.current = { left, right }; });
+  const actions = useRef({ left, right, enabled });
+  useLayoutEffect(() => { actions.current = { left, right, enabled }; });
   // This row, as the one open.
   const [me] = useState(() => ({ close: () => swipeable.current?.close() }));
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const due = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!enabled) {
+      armed.current = null;
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = null;
+      due.current = null;
+      swipeable.current?.close();
+    }
+  }, [enabled]);
   // Going with an action still to do, or open: the action is done now, and the slot let go.
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
@@ -91,7 +100,7 @@ export function TodoSwipe({ left, right, enabled, children }: { left?: SwipeActi
   }, [me]);
 
   const onArmed = useCallback((side: Side, on: boolean) => {
-    if (on) {
+    if (on && actions.current.enabled) {
       armed.current = side;
       haptic.light();
     } else if (armed.current === side) armed.current = null;
@@ -99,7 +108,7 @@ export function TodoSwipe({ left, right, enabled, children }: { left?: SwipeActi
   const commit = useCallback((side: Side) => {
     armed.current = null;
     swipeable.current?.close();
-    actions.current[side]?.onCommit();
+    if (actions.current.enabled) actions.current[side]?.onCommit();
   }, []);
   const commitLater = useCallback((side: Side) => {
     armed.current = null;
@@ -118,6 +127,10 @@ export function TodoSwipe({ left, right, enabled, children }: { left?: SwipeActi
   }, []);
   const onWillOpen = useCallback(() => {
     released();
+    if (!actions.current.enabled) {
+      me.close();
+      return;
+    }
     if (armed.current) commitLater(armed.current);
     else {
       if (open && open !== me) open.close();
@@ -175,10 +188,10 @@ export function TodoSwipe({ left, right, enabled, children }: { left?: SwipeActi
         onSwipeableWillClose={released}
         onSwipeableWillOpen={onWillOpen}
         onSwipeableClose={onClose}
-        renderLeftActions={left ? (_progress, translation) => (
+        renderLeftActions={enabled && left ? (_progress, translation) => (
           <Panel side="left" action={left} labelled={height >= LABELLED_HEIGHT} translation={translation} threshold={threshold} onArmed={onArmed} onPress={() => commit("left")} />
         ) : undefined}
-        renderRightActions={right ? (_progress, translation) => (
+        renderRightActions={enabled && right ? (_progress, translation) => (
           <Panel side="right" action={right} labelled={height >= LABELLED_HEIGHT} translation={translation} threshold={threshold} onArmed={onArmed} onPress={() => commit("right")} />
         ) : undefined}
       >

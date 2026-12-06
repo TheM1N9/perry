@@ -8,9 +8,11 @@
  * (`/todos?todo=<id>`), which lights up for a moment.
  */
 import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useHeaderHeight } from "expo-router/react-navigation";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { Platform, ScrollView, View } from "react-native";
 import { LayoutAnimationConfig } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Board, TodoView } from "@/convex/todos";
@@ -18,13 +20,14 @@ import { serverNow } from "~/perry/clock";
 import { usePerry } from "~/perry/provider";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { EmptyState } from "~/t3/components/ui/EmptyState";
+import { NATIVE_LIQUID_GLASS_SUPPORTED } from "~/t3/native/native-glass";
 import { useTodoActions } from "~/todos/actions";
 import { readCachedTodos, writeCachedTodos } from "~/todos/cache";
-import { findTodo, sectionsOf } from "~/todos/list";
+import { sectionsOf } from "~/todos/list";
 import { QuickAdd } from "~/todos/quick-add";
 import { Section, Streak, TodoRow, type RowActions } from "~/todos/rows";
 import { closeOpenRow } from "~/todos/swipe";
-import { sayTodo, TodoUndoNotice } from "~/todos/undo";
+import { useSayTodo, TodoUndoNotice } from "~/todos/undo";
 import { ConnectionBanner } from "~/ui";
 import { UnderBar } from "~/ui/header";
 import { ProgressLine } from "~/ui/progress-line";
@@ -59,7 +62,9 @@ export default function Todos() {
     void readCachedTodos(serverId).then((saved) => { if (current) setKept(saved); });
     return () => { current = false; };
   }, [serverId]);
-  const keptJson = live ? JSON.stringify(live) : null;
+  // Skipping the read on blur still leaves the last snapshot queued for disk.
+  const snapshot = live ?? last;
+  const keptJson = useMemo(() => snapshot ? JSON.stringify(snapshot) : null, [snapshot]);
   useEffect(() => {
     if (!keptJson) return;
     const timer = setTimeout(() => writeCachedTodos(serverId, JSON.parse(keptJson) as Board), KEEP_AFTER_MS);
@@ -88,23 +93,61 @@ export default function Todos() {
     open: (todo) => router.push({ pathname: "/todo/[id]", params: { id: todo.id } }),
   }));
 
-  // A notification's to-do: lit for a moment once the list has it, then the address forgets it.
-  const [lit, setLit] = useState<string | null>(null);
+  const sayTodo = useSayTodo();
+  const viewport = useRef<ComponentRef<typeof View>>(null);
+  const scroll = useRef<ScrollView>(null);
+  const targetRow = useRef<ComponentRef<typeof View>>(null);
+  const headerHeight = useHeaderHeight();
+  const insets = useSafeAreaInsets();
+  const topInset = NATIVE_LIQUID_GLASS_SUPPORTED ? headerHeight : 0;
+  const bottomInset = Platform.OS === "ios" ? insets.bottom : 0;
+  const target = params.todo;
+  const loaded = live !== null;
+  const hasTarget = !!target && !!sections && (loaded || offline) && [sections.today, sections.later, sections.done]
+    .some((rows) => rows.some((todo) => todo.id === target));
+  // A notification's to-do: reveal it before starting the highlight.
+  const [lit, setLit] = useState<{ id: string } | null>(null);
   useEffect(() => {
-    if (!params.todo || !live) return;
-    const found = findTodo(live, params.todo);
-    if (found) {
-      setLit(found.id);
-      router.setParams({ todo: undefined });
-      return;
+    if (!focused || !target) return;
+    if (hasTarget) {
+      let current = true;
+      const highlight = () => {
+        if (!current) return;
+        setLit({ id: target });
+        router.setParams({ todo: undefined });
+      };
+      const frame = requestAnimationFrame(() => viewport.current?.measureInWindow((_x, top, _width, height) => {
+        if (!current) return;
+        const row = targetRow.current;
+        const view = scroll.current;
+        const content = view?.getInnerViewRef();
+        if (!row || !view || !content) return;
+        row.measureInWindow((_rowX, rowTop, _rowWidth, rowHeight) => {
+          if (!current) return;
+          const visibleTop = top + topInset;
+          const bottom = top + height - bottomInset;
+          if (rowTop >= visibleTop && rowTop + rowHeight <= bottom) {
+            highlight();
+            return;
+          }
+          row.measureLayout(content, (_contentX, rowY) => {
+            if (!current) return;
+            const center = (topInset + height - bottomInset - rowHeight) / 2;
+            view.scrollTo({ y: rowY - center, animated: false });
+            highlight();
+          }, highlight);
+        });
+      }));
+      return () => { current = false; cancelAnimationFrame(frame); };
     }
+    if (!loaded) return;
     // The list just back in focus may be a moment behind: gone only if it still isn't there once Perry has answered.
     const timer = setTimeout(() => {
       sayTodo({ message: "That to-do is gone." });
       router.setParams({ todo: undefined });
     }, GONE_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [params.todo, live]);
+  }, [focused, target, hasTarget, loaded, topInset, bottomInset, sayTodo]);
   useEffect(() => {
     if (!lit) return;
     const timer = setTimeout(() => setLit(null), LIT_MS);
@@ -112,13 +155,14 @@ export default function Todos() {
   }, [lit]);
 
   const row = (todo: TodoView, index: number) => (
-    <TodoRow key={todo.id} todo={todo} now={now} first={index === 0} readOnly={readOnly} offline={offline} highlighted={todo.id === lit} actions={rowActions} />
+    <TodoRow key={todo.id} todo={todo} now={now} first={index === 0} readOnly={readOnly} offline={offline} highlighted={todo.id === lit?.id}
+      measureRef={todo.id === target ? targetRow : undefined} actions={rowActions} />
   );
 
   return (
-    <View className="flex-1 bg-screen">
+    <View ref={viewport} collapsable={false} className="flex-1 bg-screen">
       <Stack.Screen options={{ headerRight: shown?.streak ? () => <Streak days={shown.streak} bare={Platform.OS === "ios"} /> : undefined }} />
-      <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets onScrollBeginDrag={closeOpenRow}
+      <ScrollView ref={scroll} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets onScrollBeginDrag={closeOpenRow}
         contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-28 pt-2">
         <ConnectionBanner />
         {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">Can't reach Perry. This is your list as last seen, and nothing can be changed until Perry is back.</Text> : null}

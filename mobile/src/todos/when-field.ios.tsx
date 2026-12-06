@@ -6,7 +6,7 @@
  */
 import { DatePicker, Host } from "@expo/ui/swift-ui";
 import { datePickerStyle, disabled as disabledModifier } from "@expo/ui/swift-ui/modifiers";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { serverNow } from "~/perry/clock";
 import { ListActionRow } from "~/t3/components/ui/ListActionRow";
@@ -15,7 +15,7 @@ import { firstTime, type WhenFieldProps } from "./when";
 
 const SETTLE_MS = 500;
 
-export function WhenField({ dueAt, disabled, onChange }: WhenFieldProps) {
+export function WhenField({ dueAt, disabled, onChange, flushRef }: WhenFieldProps) {
   const colors = useColors();
   const [picked, setPicked] = useState<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -23,14 +23,16 @@ export function WhenField({ dueAt, disabled, onChange }: WhenFieldProps) {
   const pending = useRef<number | null>(null);
   const latest = useRef(onChange);
   useLayoutEffect(() => { latest.current = onChange; });
-  const settle = () => {
+  const settle = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
     const at = pending.current;
     pending.current = null;
     if (at !== null) latest.current(at);
-  };
-  useEffect(() => settle, []);
+    return at ?? undefined;
+  }, []);
+  useImperativeHandle(flushRef, () => settle, [settle]);
+  useEffect(() => () => { settle(); }, [settle]);
   // Perry's list has caught up with what was picked.
   useEffect(() => { if (picked !== null && picked === dueAt) setPicked(null); }, [picked, dueAt]);
 
