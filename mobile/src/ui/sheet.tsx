@@ -21,7 +21,7 @@ export function Sheet({ title, testID, children }: { title: string; testID: stri
           <SymbolView name="xmark" size={15} weight="semibold" tintColorClassName="accent-icon" type="monochrome" />
         </Pressable>
       </View>
-      <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, maxHeight: height * 0.86 - 64 }} contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }} contentContainerClassName="gap-[14px] px-4">
+      <ScrollView keyboardShouldPersistTaps="handled" style={Platform.OS === "android" ? { flex: 1 } : { flexGrow: 0, maxHeight: height * 0.86 - 64 }} contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }} contentContainerClassName="gap-[14px] px-4">
         {children}
       </ScrollView>
     </KeyboardAvoidingView>

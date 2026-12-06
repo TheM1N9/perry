@@ -44,10 +44,12 @@ export function ChatHeader({ title, line, background, menu }: { title: string; l
 }
 
 /** `inList`: opened from the Chats tab, which settles it with Undo; from elsewhere it settles where it is, under a line that says so. */
-export function ChatOptions({ chatKey, id, chat, projects, offline, inList, onMoveTo }: {
+export function ChatOptions({ chatKey, id, chat, busy, projects, offline, inList, onMoveTo }: {
   chatKey: string;
   id: ChatId;
   chat: { title: string; channel: string; isRunning: boolean; settledAt?: number; contact?: unknown; project?: Project };
+  /** A message is on its way to it. */
+  busy: boolean;
   projects: Project[] | null;
   offline: boolean;
   inList: boolean;
@@ -63,9 +65,10 @@ export function ChatOptions({ chatKey, id, chat, projects, offline, inList, onMo
   }, [undo, dismiss]);
   const settled = chat.settledAt !== undefined;
   const { title } = chat;
+  const running = chat.isRunning || busy;
   return (
-    <ChatMenu projects={chat.channel === "web" && !chat.contact ? projects : null} project={chat.project} movable={!chat.isRunning}
-      settled={settled} settleable={settled || !chat.isRunning} disabled={offline} renames={!chat.contact}
+    <ChatMenu projects={chat.channel === "web" && !chat.contact ? projects : null} project={chat.project} movable={!running}
+      settled={settled} settleable={settled || !running} disabled={offline} renames={!chat.contact}
       onMove={onMoveTo}
       onPickProject={() => router.push({ pathname: "/pick-project", params: { chat: id } })}
       onRename={() => router.push({ pathname: "/rename/[id]", params: { id } })}

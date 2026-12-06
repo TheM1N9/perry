@@ -84,7 +84,7 @@ try {
   // --- The app and Perry on one origin, as a browser needs ---------------------------------------------
   let dropNextSend = 0;
   const sends: string[] = [];
-  const listCalls: Array<{ cursor: string | null; numItems: number; search?: string; personal?: boolean }> = [];
+  const listCalls: Array<{ cursor: string | null; numItems: number; search?: string; personal?: boolean; projectId?: string | null }> = [];
   /** The chat pages the phone reads: one live query whose size grows by a page as older messages are asked for. */
   const messageCalls: Array<{ id: string; paginationOpts: { numItems: number; cursor: string | null } }> = [];
   let offline = false;
@@ -135,6 +135,7 @@ try {
         const startedAt = Date.now();
         if (url.pathname === "/api/backend/call") {
           try { const parsed = JSON.parse(body.toString()); if (parsed.path === "dashboard:listChatsPage") { listCalls.push(parsed.args); listPage = true; }
+          if (older && parsed.path === "dashboard:listChatsPage" && parsed.args.projectId !== undefined) { res.writeHead(400, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: "Unexpected argument projectId." })); }
           if (older && NEWER.has(parsed.path)) { res.writeHead(404, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: `No such function: ${parsed.path}` })); }
           if (parsed.path === "dashboard:getChatMessages") { messageCalls.push(parsed.args); messagesRead = true; }
           if (["dashboard:getChatMessages", "dashboard:getChat", "dashboard:getChatRuns"].includes(parsed.path)) chatRead = true;
@@ -759,18 +760,190 @@ try {
   app.sql(`DELETE FROM "_ids" WHERE id = ?`, [secondId]);
   check("computerOffersOnlyWhatAnswersThere", homePcOffers.join("|") === "GPT Test" && stays, { homePcOffers, stays });
 
+  // --- Projects: made here, what a new chat starts in, whose chats show; a chat moved, renamed and settled ---------
+  const pill = '[data-testid="project-filter"]';
+  const top = (selector: string) => inPage(`function (selector) { const e = [...document.querySelectorAll(selector)].filter((e) => e.getBoundingClientRect().height > 0).pop(); return e ? (e.getAttribute("aria-label") ?? "") + "|" + e.innerText : null; }`, selector) as Promise<string | null>;
+  const sheet = async (id: string, shown = true) => { await until(async () => (await visible(`[data-testid="${id}"]`)) === shown, `${id} ${shown ? "open" : "closed"}`, 15); await sleep(400); };
+  const rowLabels = () => js(`[...document.querySelectorAll('[data-testid="chat-row"]')].filter((e) => e.getBoundingClientRect().height > 0).map((e) => e.getAttribute("aria-label"))`) as Promise<string[]>;
+  const toChats = async () => { await js(`history.back(), true`); await until(async () => (await path()) === "/", "Chats", 15); await sleep(500); };
+  const conversation = (id: string) => rows("conversations").find((c: any) => c._id === id);
+  const projectNamed = (name: string) => rows("projects").find((p: any) => p.name === name);
+  const makeProject = async (name: string, instructions: string) => {
+    await tap(pill);
+    await sheet("pick-project");
+    await tap('[data-testid="pick-project"] [aria-label="New project"]');
+    await sheet("project");
+    await type('[data-testid="project-name"]', name);
+    if (instructions) await type('[data-testid="project-instructions"]', instructions);
+    await shot(`25a-new-project-${name.split(" ")[0]!.toLowerCase()}`);
+    await tap('[data-testid="project"] [aria-label="Create"]');
+    await sheet("project", false);
+  };
+  const showProject = async (label: string) => { await tap(pill); await sheet("pick-project"); await tap(`[data-testid="pick-project"] [aria-label=${sel(label)}]`); await sheet("pick-project", false); };
+  await toChats();
+  await makeProject("Harbour walk guide", "");
+  await makeProject("Kitchen refit", "Prices always include fitting.");
+  const kitchen = projectNamed("Kitchen refit")?._id as string;
+  const harbour = projectNamed("Harbour walk guide")?._id as string;
+  check("projectMadeAndShown", projectNamed("Kitchen refit")?.instructions === "Prices always include fitting." && Boolean(harbour) && Boolean((await top(pill))?.includes("Kitchen refit")) && (await text()).includes("stay in Kitchen refit"), { pill: await top(pill) });
+  await shot("25b-project-without-chats");
+
+  await tap('[aria-label="New chat"]');
+  await until(() => visible('[data-testid="question-project"]'), "the question in the project", 15);
+  const asksInProject = (await top('[data-testid="new-chat-question"]'))?.replace(/\s+/g, " ") ?? "";
+  await shot("25c-new-chat-in-a-project");
+  await type(box, "compare the counter quotes");
+  await tap('[aria-label="Send"]');
+  await until(async () => /^\/chat\/(?!new)/.test(await path()), "the project's chat to open", 30);
+  const projectChat = (await path()).split("/").pop()!;
+  await until(async () => (await userMessages(projectChat)).length > 0 && !(await app.getChat(projectChat)).isRunning, "its reply", 60);
+  await until(() => visible('[data-testid="chat-line"]'), "the line under its title", 15);
+  check("newChatStartsInTheProject", /What should we work on in Kitchen refit ?\?/.test(asksInProject) && conversation(projectChat)?.projectId === kitchen && (await top('[data-testid="chat-line"]')) === "|Kitchen refit", { asksInProject, projectId: conversation(projectChat)?.projectId, line: await top('[data-testid="chat-line"]') });
+  await shot("25d-chat-in-a-project");
+
+  await toChats();
+  await until(async () => (await rowLabels()).length === 1, "only the project's chat", 15).catch(() => undefined);
+  const narrowed = await rowLabels();
+  check("pillNarrowsChatsToTheProject", narrowed.length === 1 && listCalls.some((c) => c.projectId === kitchen && c.cursor === null), { narrowed });
+  await showProject("All projects");
+  await until(async () => (await rowLabels()).length > 5, "every chat again", 15);
+  const inAll = (await rowLabels()).find((label) => label.includes("Kitchen refit"));
+  // Perry's answer held back: what shows is what the phone has.
+  holdListMs = 6000;
+  await showProject("Kitchen refit");
+  const atOnce = await rowLabels();
+  await shot("25e-project-at-once");
+  holdListMs = 0;
+  check("projectsChatsShowAtOnce", atOnce.length === 1, { atOnce });
+  await showProject("All projects");
+  holdListMs = 6000;
+  await js(`(() => { window.beforeLaunch = true; return true; })()`);
+  await go("/");
+  await until(async () => !(await js(`Boolean(window.beforeLaunch)`)) && (await count('[data-testid="chat-row"]')) > 0, "the kept list", 20);
+  const keptLabel = (await rowLabels()).find((label) => label.includes("Kitchen refit"));
+  holdListMs = 0;
+  check("rowsSayTheirProject", Boolean(inAll) && Boolean(keptLabel), { inAll, keptLabel });
+  await tap('[aria-label="New chat"]');
+  await until(() => visible(box), "New chat from every chat", 15);
+  check("projectIsNotCarriedOver", !(await visible('[data-testid="question-project"]')) && (await text()).includes("No project"));
+
+  // The chat's own menu, as the browser draws it: Move, Rename and Settle.
+  await go(`/chat/${projectChat}`);
+  await until(() => visible('[aria-label="Move to project"]'), "the chat's options", 30);
+  const moveTo = async (label: string) => { await tap('[aria-label="Move to project"]'); await sheet("pick-project"); await tap(`[data-testid="pick-project"] [aria-label=${sel(label)}]`); await sheet("pick-project", false); };
+  await moveTo("Harbour walk guide");
+  const movedSaid = (await top('[data-testid="moved"]')) ?? "";
+  const movedThere = await until(() => conversation(projectChat)?.projectId === harbour, "the chat moved", 10).then(() => true, () => false);
+  await shot("25f-moved");
+  await tapText("Undo");
+  const movedBack = await until(() => conversation(projectChat)?.projectId === kitchen, "the chat moved back", 10).then(() => true, () => false);
+  await moveTo("Take out of project");
+  const takenOut = await until(() => conversation(projectChat)?.projectId === undefined, "the chat taken out", 10).then(() => true, () => false);
+  await tapText("Undo");
+  await until(() => conversation(projectChat)?.projectId === kitchen, "the chat back in it", 10);
+  check("moveWithUndo", movedSaid.includes("Moved to Harbour walk guide") && movedThere && movedBack && takenOut, { movedSaid, movedThere, movedBack, takenOut });
+
+  const nameBox = '[data-testid="chat-name"]';
+  await tap('[aria-label="Rename"]');
+  await sheet("rename-chat");
+  await shot("25g-rename");
+  await js(`(() => { const e = document.querySelector('[data-testid="chat-name"]'); e.focus(); e.select(); return true; })()`);
+  await send("Input.insertText", { text: "Counter quotes" });
+  await tap('[data-testid="rename-chat"] [aria-label="Save"]');
+  await sheet("rename-chat", false);
+  check("renameFromTheMenu", conversation(projectChat)?.title === "Counter quotes" && Boolean((await top('[data-testid="chat-title"]'))?.includes("Counter quotes")), { title: conversation(projectChat)?.title });
+  await tap('[aria-label="Rename"]');
+  await sheet("rename-chat");
+  await js(`(() => { const e = document.querySelector('[data-testid="chat-name"]'); e.focus(); e.select(); return true; })()`);
+  await send("Input.insertText", { text: "Typed here" });
+  await call("dashboard:renameChat", { key: KEY, id: projectChat, title: "Renamed elsewhere" });
+  await tap('[data-testid="rename-chat"] [aria-label="Save"]');
+  const renameSaid = await until(async () => (await text()).includes("renamed to “Renamed elsewhere” meanwhile"), "what happened to the name", 10).then(() => true, () => false);
+  check("renameSaysItChangedMeanwhile", renameSaid && conversation(projectChat)?.title === "Renamed elsewhere" && await visible(nameBox), { title: conversation(projectChat)?.title });
+  await tap('[data-testid="rename-chat"] [aria-label="Close"]');
+  await sheet("rename-chat", false);
+
+  // Opened from Chats, so Settle goes back there.
+  await go("/");
+  await until(async () => (await rowLabels()).some((label) => label.startsWith("Renamed elsewhere")), "the chat in the list", 30);
+  await tap('[data-testid="chat-row"][aria-label^="Renamed elsewhere"]');
+  await until(() => visible('[data-testid="chat-menu"] [aria-label="Settle"]'), "its options", 30);
+  await sleep(500);
+  await tap('[data-testid="chat-menu"] [aria-label="Settle"]');
+  const settledAtChats = await until(async () => (await path()) === "/" && Boolean((await top('[data-testid="undo-bar"]'))?.includes("Renamed elsewhere")), "Chats with Undo", 10).then(() => true, () => false);
+  await until(() => Boolean(conversation(projectChat)?.settledAt), "the chat settled", 10).catch(() => undefined);
+  const wasSettled = Boolean(conversation(projectChat)?.settledAt);
+  await shot("25h-settled");
+  await tapText("Undo");
+  const unsettled = await until(() => !conversation(projectChat)?.settledAt, "the chat back", 10).then(() => true, () => false);
+  check("settleFromTheMenuGoesBackWithUndo", settledAtChats && wasSettled && unsettled, { settledAtChats, wasSettled, unsettled });
+
+  await showProject("Kitchen refit");
+  await tap('[data-testid="project-instructions-pill"]');
+  await sheet("project");
+  const instructionsThere = await js(`document.querySelector('[data-testid="project-instructions"]').value`) as string;
+  await shot("25i-project");
+  await js(`(() => { const e = document.querySelector('[data-testid="project-instructions"]'); e.focus(); e.select(); return true; })()`);
+  await send("Input.insertText", { text: "Keep the budget under 9,000." });
+  await tap('[data-testid="project"] [aria-label="Close"]');
+  const askedFirst = await until(async () => (await text()).includes("Discard your changes?"), "the question before they go", 10).then(() => true, () => false);
+  await tapText("Cancel");
+  await sleep(500);
+  await tap('[data-testid="project"] [aria-label="Save"]');
+  await sheet("project", false);
+  check("instructionsSavedAndAskedAbout", instructionsThere === "Prices always include fitting." && askedFirst && projectNamed("Kitchen refit")?.instructions === "Keep the budget under 9,000.", { instructionsThere, askedFirst, now: projectNamed("Kitchen refit")?.instructions });
+
+  // A message written for the project without a connection, the project deleted elsewhere meanwhile.
+  await tap('[aria-label="New chat"]');
+  await until(() => visible('[data-testid="question-project"]'), "New chat in the project", 15);
+  offline = true;
+  cutStream(true);
+  await until(() => visible('[data-testid="waiting-line"]'), "the line that says it waits", 60);
+  await type(box, "written for a project that goes");
+  await tap('[aria-label="Send"]');
+  await sleep(500);
+  await call("projects:remove", { key: KEY, id: kitchen });
+  offline = false;
+  cutStream(false);
+  const wentAnyway = await until(() => rows("conversations").find((c: any) => c.title?.startsWith("written for a project")), "the message at Perry", 90).then(() => true, () => false);
+  const strayChat = rows("conversations").find((c: any) => c.title?.startsWith("written for a project"));
+  check("messageForADeletedProjectStillGoes", wentAnyway && strayChat?.projectId === undefined, { wentAnyway, projectId: strayChat?.projectId });
+
+  // Deleted here: its chats stay, and Chats shows all of them again.
+  await go("/");
+  await until(() => visible(pill), "Chats", 30);
+  await call("projects:moveChat", { key: KEY, id: projectChat, projectId: harbour });
+  await showProject("Harbour walk guide");
+  await tap('[data-testid="project-instructions-pill"]');
+  await sheet("project");
+  await tap('[data-testid="project"] [aria-label="Delete project"]');
+  const deleteAsks = await until(async () => (await text()).includes("What Perry remembers for it is deleted"), "the question before deleting", 10).then(() => true, () => false);
+  await shot("25j-delete-project");
+  await tap('[data-testid="action-sheet"] [aria-label="Delete project"]');
+  await sheet("project", false);
+  const showsAll = await until(async () => Boolean((await top(pill))?.includes("All projects")) && (await rowLabels()).length > 5, "every chat after deleting", 15).then(() => true, () => false);
+  check("deletedProjectKeepsItsChats", deleteAsks && showsAll && !projectNamed("Harbour walk guide") && Boolean(conversation(projectChat)) && conversation(projectChat)?.projectId === undefined, { deleteAsks, showsAll });
+  await tap('[aria-label="New chat"]');
+  await until(() => visible(box), "New chat", 15);
+
   // --- An older Perry: the control it can't serve is left out, and messages still go ----------------------------
   older = true;
   await js(`(() => { localStorage.removeItem("perry.chat-options"); return true; })()`);
   await launch(16);
   const withoutControl = !(await visible(settingsButton));
+  await js(`history.back(), true`);
+  await until(async () => (await path()) === "/" && (await count('[data-testid="chat-row"]')) > 0, "Chats on an older Perry", 30);
+  await sleep(1000);
+  const withoutPill = !(await visible(pill));
+  await tap('[aria-label="New chat"]');
+  await until(() => visible(box), "New chat on an older Perry", 15);
   await type(box, "hello from an older Perry");
   await shot("26-older-perry");
   await tap('[aria-label="Send"]');
   await until(async () => /^\/chat\/(?!new)/.test(await path()), "the new chat on an older Perry", 30);
   const olderChat = (await path()).split("/").pop()!;
   await until(async () => (await userMessages(olderChat)).length > 0, "its first message at the older Perry", 30);
-  check("olderPerryHidesWhatItCantServe", withoutControl && !(await visible(settingsButton)) && (await userMessages(olderChat)).length === 1, { withoutControl });
+  check("olderPerryHidesWhatItCantServe", withoutControl && withoutPill && !(await visible(settingsButton)) && (await userMessages(olderChat)).length === 1, { withoutControl, withoutPill });
   await until(async () => !(await app.getChat(olderChat)).isRunning, "its reply", 60);
   older = false;
 

@@ -475,7 +475,7 @@ export default function Thread() {
       {fresh ? <NewChatHeader chatKey={key} serverId={serverId} background={theme["--color-screen"]} /> : (
         <ChatHeader title={title} line={[project?.name, settings.computers.length ? settings.computer?.name : undefined].filter(Boolean).join(" · ") || undefined}
           background={theme["--color-screen"]}
-          menu={id && chat ? <ChatOptions chatKey={key} id={id} chat={chat} projects={projects} offline={offline} inList={!from} onMoveTo={moveTo} /> : null} />
+          menu={id && chat ? <ChatOptions chatKey={key} id={id} chat={chat} busy={busy} projects={projects} offline={offline} inList={!from} onMoveTo={moveTo} /> : null} />
       )}
       <View className="px-4" onLayout={(event) => { if (fresh) setNoticePx(Math.round(event.nativeEvent.layout.height)); }}>
         {/* What the line over the composer says is enough, unless there is something to do about it, or nothing to write in. */}
