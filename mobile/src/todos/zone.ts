@@ -57,7 +57,12 @@ export function atWall(wall: Wall, zone: string | undefined): number {
     const read = wallIn(at, zone);
     return Date.UTC(read.year, read.month - 1, read.day, read.hour, read.minute) - Math.floor(at / 60_000) * 60_000;
   };
-  return asUtc - ahead(asUtc - ahead(asUtc));
+  const first = asUtc - ahead(asUtc);
+  const second = asUtc - ahead(first);
+  if (second + ahead(second) === asUtc) return second;
+  // In a clock gap the guesses straddle the change. Choose the one after it so
+  // a missing midnight still starts on the new day.
+  return Math.max(first, second);
 }
 
 /** Midnight at the start of `now`'s day on Perry's clock, and `days` days on from it. */

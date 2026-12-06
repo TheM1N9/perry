@@ -160,9 +160,10 @@ counts the kept copy.
 
 The circle ticks a to-do off. Swiped right it moves to tomorrow at its time (9
 in the morning when it has none; one already due tomorrow goes a day later),
-swiped left it is deleted; each says so with
-Undo for 5 seconds above the tab bar, and a screen reader gets Done, Tomorrow
-and Delete as actions on the row. A tap opens its sheet (`/todo/<id>`): the
+swiped left it is deleted. Moving, deleting and completing a one-off to-do
+offer Undo for 5 seconds above the tab bar. Completing a repeating to-do
+adds its next occurrence. A screen reader gets Done, Tomorrow and Delete
+as actions on the row. A tap opens its sheet (`/todo/<id>`): the
 title, when (the phone's own date and time picker, wheels in the sheet on
 iPhone; a field read the same way as
 "Add a to-do" in a browser), how it repeats (as the desktop offers: every day,

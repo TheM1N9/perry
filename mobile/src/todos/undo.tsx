@@ -5,9 +5,10 @@
  * It sits above the tab bar, where a thumb can reach it, as PR4's Undo notice does (src/t3/features/home/
  * ThreadUndoNotice.tsx): on an iPhone the screen runs under the tab bar, whose height is in the tab's safe area.
  */
-import { useEffect, useSyncExternalStore } from "react";
+import { createContext, use, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { usePerry } from "~/perry/provider";
 import { Toast } from "~/t3/components/ui/Toast";
 
 export type TodoNotice = { readonly message: string; readonly undo?: () => void; readonly failed?: boolean };
@@ -17,37 +18,47 @@ type Said = TodoNotice & { readonly id: number };
 const UNDO_MS = 5000;
 const FAILED_MS = 8000;
 
-let said: Said | null = null;
-let next = 0;
-const listeners = new Set<() => void>();
-const notify = () => { for (const listener of listeners) listener(); };
+const SayTodo = createContext<(notice: TodoNotice) => void>(() => {});
+const CurrentNotice = createContext<{ notice: Said | null; clear: (id: number) => void }>({
+  notice: null, clear: () => {},
+});
 
-export function sayTodo(notice: TodoNotice) {
-  said = { ...notice, id: ++next };
-  notify();
+export function useSayTodo() {
+  return use(SayTodo);
 }
 
-function clear(id: number) {
-  if (said?.id !== id) return;
-  said = null;
-  notify();
-}
-
-const subscribe = (listener: () => void) => {
-  listeners.add(listener);
-  return () => void listeners.delete(listener);
-};
-const read = () => said;
-
-export function TodoUndoNotice() {
-  const notice = useSyncExternalStore(subscribe, read, read);
-  const insets = useSafeAreaInsets();
+/** A notice and its timer belong to the pairing, including while another screen is open. */
+export function TodoNotices({ children }: { children: ReactNode }) {
+  const online = usePerry().connection.status === "online";
+  const active = useRef(false);
+  const next = useRef(0);
+  const [notice, setNotice] = useState<Said | null>(null);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  const say = useCallback((said: TodoNotice) => {
+    if (active.current) setNotice({ ...said, id: ++next.current });
+  }, []);
+  const clear = useCallback((id: number) => {
+    setNotice((current) => current?.id === id ? null : current);
+  }, []);
+  useEffect(() => {
+    if (!online && notice?.undo) clear(notice.id);
+  }, [notice, online, clear]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => clear(notice.id), notice.failed ? FAILED_MS : UNDO_MS);
     return () => clearTimeout(timer);
-  }, [notice]);
-  if (!notice) return null;
+  }, [notice, clear]);
+  return <SayTodo value={say}><CurrentNotice value={{ notice, clear }}>{children}</CurrentNotice></SayTodo>;
+}
+
+export function TodoUndoNotice() {
+  const { notice, clear } = use(CurrentNotice);
+  const online = usePerry().connection.status === "online";
+  const insets = useSafeAreaInsets();
+  if (!notice || (notice.undo && !online)) return null;
   const sides = Platform.OS === "ios" ? { left: 20, right: 20 } : { left: 12, right: 12 };
   // Android's and the web's screens end above their tabs; an iPhone's runs under the tab bar and the home indicator.
   const bottom = (Platform.OS === "ios" ? insets.bottom : 0) + 12;
