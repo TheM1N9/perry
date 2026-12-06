@@ -74,7 +74,7 @@ jobs:
       # calls an app without it damaged. There is no certificate here for a pull request to reach.
       CSC_FOR_PULL_REQUEST: 'true'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: pnpm/action-setup@v4
