@@ -585,7 +585,7 @@ export function createDesktop(host) {
     if (abort.signal.aborted || starting !== abort) return;
     starting = null;
     refreshMenu();
-    if (!up) return showScreen("down", { reason: "Perry didn't start.", details: result.output || undefined });
+    if (!up) return showScreen("down", result.needs ? { needs: result.needs } : { reason: "Perry didn't start.", details: result.output || undefined });
     // Now, rather than when the stream's next retry comes round.
     connect();
     void load(wantedRoute);
@@ -672,7 +672,7 @@ export function createDesktop(host) {
         if (up) {
           connect();
           void load(wantedRoute);
-        } else if (win?.window()) showScreen("down", { reason: "Perry didn't update, and isn't running.", details: result.output });
+        } else if (win?.window()) showScreen("down", result.needs ? { needs: result.needs } : { reason: "Perry didn't update, and isn't running.", details: result.output });
         return;
       }
       notify({ id: "update", title: "Perry is up to date", body: result.output.split("\n").filter(Boolean).at(-1) ?? "", route: "/settings/general" });

@@ -25,6 +25,7 @@ import { envFile, HOME, readRunnerConfig } from "../runner/home";
 import { latestVersionNow, updateCommand } from "../runner/versions";
 import { megabytes, processTree, type ProcessMemory } from "../lib/process-memory";
 import { dim, green, INSTALL_COMMANDS, red, run, runCodex, runOnPath, yellow } from "./lib";
+import { nodePath } from "./perry";
 import { serviceState } from "./service";
 
 const ENV_FILE = envFile();
@@ -55,7 +56,7 @@ async function checkMachine() {
   note("machine", `${platform()} ${release()}`);
   ok("bun", process.versions.bun ?? process.version);
   // Perry's server runs on Node, and keeps its data with Node's built-in SQLite (22.13 and later).
-  const node = await run("node", ["-p", "process.versions.node"]);
+  const node = await run(nodePath(), ["-p", "process.versions.node"]);
   const [major = 0, minor = 0] = node.output.trim().split(".").map(Number);
   if (node.code !== 0) bad("node", `not found on PATH. Perry's server needs Node.js 22.13 or newer`);
   else if (major > 22 || (major === 22 && minor >= 13)) ok("node", node.output.trim());
