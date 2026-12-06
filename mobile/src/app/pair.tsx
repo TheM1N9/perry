@@ -127,7 +127,7 @@ export default function Pair() {
           {problem.update === "app" ? null : <Text className="text-sm text-foreground-muted">On your computer, open Perry's dashboard, find Updates in its Settings, and install the update. When Perry is back, try again.</Text>}
         </View>
         <View className="gap-3">
-          <Button fullWidth label={busy ? "Checking…" : "Try again"} loading={busy} onPress={() => { if (last.current) void start(last.current.payload, last.current.how); else setProblem(null); }} />
+          <Button fullWidth tone="primary" label={busy ? "Checking…" : "Try again"} loading={busy} onPress={() => { if (last.current) void start(last.current.payload, last.current.how); else setProblem(null); }} />
           <Button fullWidth tone="outline" label="Back" onPress={() => setProblem(null)} />
         </View>
       </Frame>
@@ -156,7 +156,7 @@ export default function Pair() {
         <Text className="px-4 text-sm leading-normal text-foreground-muted">Codes work once, for 10 minutes. Perry gives this phone a key of its own, which you can remove in Settings → Devices.</Text>
       </View>
       {url && unencrypted(url) ? <Notice message={UNENCRYPTED_WARNING} /> : null}
-      <Button fullWidth label={busy && via === "typed" ? "Pairing…" : "Pair"} loading={busy && via === "typed"} disabled={!ready || (busy && via !== "typed")} onPress={submit} />
+      <Button fullWidth tone="primary" label={busy && via === "typed" ? "Pairing…" : "Pair"} loading={busy && via === "typed"} disabled={!ready || (busy && via !== "typed")} onPress={submit} />
     </Frame>
   );
 }

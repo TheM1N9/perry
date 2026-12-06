@@ -3,7 +3,7 @@
  * text in T3's roles, T3's Button and Notice, its empty state and spinner, and the connection's banner and a route's
  * error screen built from them. Text scales with Dynamic Type; touch targets are at least 44.
  */
-import { useRouter, type ErrorBoundaryProps } from "expo-router";
+import { useIsFocused, useRouter, type ErrorBoundaryProps } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ScrollView, View, type TextProps } from "react-native";
 import { usePerry } from "~/perry/provider";
@@ -34,14 +34,18 @@ export function Text({ variant = "body", className, ...props }: TextProps & { va
 export function Button({ label, onPress, variant = "primary", busy = false, disabled = false }: {
   label: string; onPress: () => void; variant?: "primary" | "secondary" | "destructive"; busy?: boolean; disabled?: boolean;
 }) {
-  return <T3Button label={label} onPress={onPress} loading={busy} disabled={disabled} size="compact" tone={variant === "primary" ? "primary" : variant === "destructive" ? "danger" : "outline"} />;
+  return <T3Button label={label} onPress={onPress} loading={busy} disabled={disabled} tone={variant === "primary" ? "primary" : variant === "destructive" ? "danger" : "outline"} />;
 }
 
-/** T3's Notice, with what can be done about it under it. */
+/**
+ * T3's Notice, with what can be done about it under it. Read out by VoiceOver only on the screen in front: the tabs
+ * kept behind it each hold the same connection banner.
+ */
 export function Notice({ tone = "warning", message, children }: { tone?: "warning" | "quiet"; message: string; children?: ReactNode }) {
+  const focused = useIsFocused();
   return (
     <View accessibilityRole="alert" className="gap-2.5">
-      <T3Notice message={message} icon={tone === "warning" ? "exclamationmark.triangle" : "info.circle"} />
+      <T3Notice message={message} announce={focused} icon={tone === "warning" ? "exclamationmark.triangle" : "info.circle"} />
       {children ? <View className="flex-row flex-wrap gap-2 px-1">{children}</View> : null}
     </View>
   );
