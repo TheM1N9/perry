@@ -31,8 +31,8 @@ for the app being killed: nothing in memory survives it.
 - Perry's chats with other people look like the owner's, or can be written in →
   `guestAndGroupChatsLabelledReadOnly` (the list says "Guest · read only" and
   "Group · read only"), `guestChatReadOnly` (no composer).
-- Job and project chats aren't labelled, or a Riff document's editing chat
-  shows → `jobAndProjectLabelledRiffHidden`.
+- A project's chat isn't labelled, or a job's chat or a Riff document's editing
+  chat shows → `projectLabelledJobAndRiffHidden`.
 - The list shows bare coloured dots, or nothing tells a finished reply from a
   read chat → `statesInWordsNotDots` (Failed in red, Done with a check and the
   title bold until opened, nothing for a read chat), `workingShowsSpinnerAndWord`.

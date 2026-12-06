@@ -178,7 +178,7 @@ try {
   const projectLabel = await rowLabel("Garden plan");
   const jobLabel = await rowLabel("Morning brief");
   const riffShown = (await text()).includes("Riff document");
-  check("jobAndProjectLabelledRiffHidden", Boolean(projectLabel?.includes("Project") && /Scheduled job/.test(jobLabel ?? "") && !riffShown), { projectLabel, jobLabel, riffShown });
+  check("projectLabelledJobAndRiffHidden", Boolean(projectLabel?.includes("Project") && !jobLabel && !riffShown), { projectLabel, jobLabel, riffShown });
   const failed = await rowState("Broken one");
   const done = await rowState("Done one");
   const doneBold = await js(`(() => { const row = [...document.querySelectorAll('[data-testid="chat-row"]')].find(e => e.getAttribute("aria-label").startsWith("Done one,")); const title = [...row.querySelectorAll("div")].find(e => e.innerText.trim() === "Done one" && !e.children.length); return title ? Number(getComputedStyle(title).fontWeight) >= 600 || /SemiBold/.test(getComputedStyle(title).fontFamily) : false; })()`);

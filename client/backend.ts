@@ -118,6 +118,8 @@ function anySignal(sources: AbortSignal[]) {
  * while it is asked again (stale-while-revalidate). Nothing is fetched for it meanwhile.
  */
 const IDLE_QUERY_TTL = 60_000;
+/** `keepShown`: how often a read may meet a gateway's error while the change stream is open before it fails; about half a minute. */
+const AWAY_TRIES = 10;
 
 /** A change asks again the queries kept only in the background this long after it, or after their last round. */
 const BACKGROUND_PAUSE_MS = 2_000;
@@ -673,7 +675,9 @@ export class BackendClient {
         } catch (error) {
           if (revision !== sub.revision || this.closed) continue;
           if (controller.signal.aborted) continue;
-          const away = this.keepShown && !sub.error && retryableReadError(error) && error.status !== 500;
+          // With the change stream open Perry is there, so one read that goes on failing says so in the end.
+          const streaming = this.connection === "connected";
+          const away = this.keepShown && !sub.error && retryableReadError(error) && error.status !== 500 && (!streaming || (sub.serverFailures ?? 0) < AWAY_TRIES);
           if (away) sub.missed = true;
           const serverRetry = retryableReadError(error) && (away || (sub.serverFailures ?? 0) < 2);
           if ((error instanceof Error && error.name === "TimeoutError" || error instanceof ConnectionLostError || error instanceof BackendError && error.status === 429 || serverRetry) && sub.listeners.size) {
@@ -684,7 +688,7 @@ export class BackendClient {
             const spread = given === undefined || error instanceof BackendError && error.status === 429;
             const delay = Number.isFinite(base) && spread ? jittered(base) : base;
             if (!Number.isFinite(delay)) { sub.error = error; sub.loaded = true; this.notify(sub); break; }
-            if (serverRetry && !away) sub.serverFailures = (sub.serverFailures ?? 0) + 1;
+            if (serverRetry && (!away || streaming)) sub.serverFailures = (sub.serverFailures ?? 0) + 1;
             sub.retryDelay = Math.min(delay * 2, away ? 4_000 : 10_000);
             sub.retryAt = Date.now() + delay;
             sub.again = false;

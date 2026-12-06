@@ -24,7 +24,7 @@ export function MicButton({ voice, disabled }: { voice: ReturnType<typeof useVoi
 }
 
 export function RecordingBar({ startedAt, handsFree, cancelling, onCancel, onSend }: { startedAt: number; handsFree: boolean; cancelling: boolean; onCancel: () => void; onSend: () => void }) {
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(timer);

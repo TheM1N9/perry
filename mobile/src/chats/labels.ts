@@ -33,7 +33,7 @@ export function outgoingLabel(item: Outgoing): string {
     case "sending": return "Sending…";
     case "checking": return "Checking…";
     case "sent": return item.files.some((file) => file.voice) ? "Transcribing…" : "Sent";
-    case "failed": return isWaiting(item) ? "Waiting for a connection" : `Not sent${item.error ? `: ${item.error}` : ""}`;
+    case "failed": return isWaiting(item) ? item.behind ? "Waiting to send" : "Waiting for a connection" : `Not sent${item.error ? `: ${item.error}` : ""}`;
   }
 }
 

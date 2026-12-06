@@ -25,6 +25,7 @@ What each status means:
 | missing | Not built. |
 | needs real device | Only a physical phone, Apple's or Google's push service, the native camera, or a real login session can show it. The code is there. |
 | blocked | It needs files another open PR owns. The row names the PR. |
+| set aside | Built and kept, but not shown in the app for now. The row says why. |
 
 Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless they start with `mobile/`. `(chats)/index.tsx` is
 `mobile/src/app/(tabs)/(chats)/index.tsx`, and `[id].tsx` is `mobile/src/app/(tabs)/(chats)/chat/[id].tsx`.
@@ -249,12 +250,12 @@ S1–S5 are the plan's latency streams, not the apps. They are listed so the tab
 
 ## Counts
 
-| | done | partial | missing | needs real device | blocked |
-|---|---|---|---|---|---|
-| Phone features (29) | 26 | 2 | 0 | 1 | 0 |
-| Desktop features (22) | 20 | 0 | 0 | 0 | 2 |
-| Contract (13) | 13 | 0 | 0 | 0 | 0 |
-| Edge cases (78) | 65 | 9 | 1 | 1 | 2 |
+| | done | partial | missing | needs real device | blocked | set aside |
+|---|---|---|---|---|---|---|
+| Phone features (29) | 25 | 2 | 0 | 1 | 0 | 1 |
+| Desktop features (22) | 20 | 0 | 0 | 0 | 2 | 0 |
+| Contract (13) | 13 | 0 | 0 | 0 | 0 | 0 |
+| Edge cases (78) | 65 | 8 | 1 | 1 | 2 | 1 |
 
 Rows marked "done (… needs real device)" are counted as done; only the part named in brackets waits for a device. The
 partial or missing items, grouped by the agent that owns each area in the current split of the work:

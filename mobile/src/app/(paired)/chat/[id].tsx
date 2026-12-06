@@ -53,6 +53,8 @@ type ChatId = Id<"conversations">;
 const PAGE = 50;
 /** The feed's last row keeps this gap above the composer (T3's FEED_END_GAP). */
 const FEED_END_GAP = 12;
+/** A screen that came in is in place by then. */
+const SETTLED_MS = 700;
 /** Without a connection, over the composer: what is wrong, and that a message sent now still goes. */
 function waitingLine(connection: Connection): string | null {
   switch (connection.status) {
@@ -82,16 +84,21 @@ export default function Thread() {
   // A new chat's first message makes it: then this screen becomes that chat.
   const [made, setMade] = useState<{ requestId: string; id?: ChatId } | null>(null);
   const id = (fresh ? made?.id : param) as ChatId | undefined;
+  // Known at once, as the message goes from the outbox once any screen lists it.
+  const madeId = made ? made.id ?? outgoing.find((item) => item.requestId === made.requestId)?.chatId ?? undefined : undefined;
+  if (made && madeId && !made.id) setMade({ ...made, id: madeId });
   // Only while it is what shows: replacing from under another screen would replace that one.
   const focused = useIsFocused();
   useEffect(() => {
-    if (!fresh || !made || !focused) return;
-    const chatId = outgoing.find((item) => item.requestId === made.requestId)?.chatId;
     // `opening`: without sliding in, as it is the same chat.
-    if (chatId) router.replace({ pathname: "/chat/[id]", params: { id: chatId, opening: "1" } });
-  }, [fresh, made, focused, outgoing, router]);
-  // There now: going back slides as from any chat.
-  useEffect(() => { if (!fresh && opening) router.setParams({ opening: undefined }); }, [fresh, opening, router]);
+    if (fresh && focused && madeId) router.replace({ pathname: "/chat/[id]", params: { id: madeId, opening: "1" } });
+  }, [fresh, focused, madeId, router]);
+  // Once it stands, going back slides as from any chat. Not at once: the screen comes in as it is told by then.
+  useEffect(() => {
+    if (fresh || !opening) return;
+    const timer = setTimeout(() => router.setParams({ opening: undefined }), SETTLED_MS);
+    return () => clearTimeout(timer);
+  }, [fresh, opening, router]);
 
   // Held in memory once opened (warm.ts), so coming back to it shows it at once; the top of Chats is held already.
   useEffect(() => { if (id) holdChat(client, key, id); }, [client, key, id]);

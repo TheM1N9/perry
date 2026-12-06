@@ -170,38 +170,40 @@ export function useChatPicks(server: { key: string; serverId: string }, id: Id<"
   const setEffort = useMutation(api.dashboard.setChatEffort);
   const setAccess = useMutation(api.dashboard.setChatAccess);
   const select = useMutation(api.computers.select);
-  /** Of a chat that exists: what its first message was picked with no longer counts. */
-  const instead = useCallback((...names: Array<keyof Picks>) => { if (id) outboxFor({ serverId, key }, client).dropPicks(id, names); }, [id, key, serverId, client]);
+  /** Of a chat that exists: what its first message was picked with no longer counts, unless Perry doesn't take the change. */
+  const instead = useCallback(async (names: Array<keyof Picks>, change: () => Promise<unknown>) => {
+    const putBack = outboxFor({ serverId, key }, client).dropPicks(id!, names);
+    try { await change(); } catch (error) { putBack(); throw error; }
+  }, [id, key, serverId, client]);
   const pickModel = useCallback(async (next: ModelOption) => {
     if (!id) return setNewPicks(serverId, { ...newPicks(serverId), engine: next.engine, model: next.id });
-    instead("engine", "model");
-    await setModel.withOptimisticUpdate((store, args) => {
+    await instead(["engine", "model"], () => setModel.withOptimisticUpdate((store, args) => {
       const now = store.getQuery(api.dashboard.getChat, { key, id });
       if (now) store.setQuery(api.dashboard.getChat, { key, id }, { ...now, model: args.model, engine: args.engine ?? now.engine });
-    })({ key, id, model: next.id, engine: next.engine });
+    })({ key, id, model: next.id, engine: next.engine }));
   }, [id, key, serverId, instead, setModel]);
   const pickLevel = useCallback(async (next: string) => {
     if (!id) return setNewPicks(serverId, { ...newPicks(serverId), effort: next });
-    instead("effort");
-    await setEffort.withOptimisticUpdate((store, args) => {
+    await instead(["effort"], () => setEffort.withOptimisticUpdate((store, args) => {
       const now = store.getQuery(api.dashboard.getChat, { key, id });
       if (now) store.setQuery(api.dashboard.getChat, { key, id }, { ...now, effort: args.effort });
-    })({ key, id, effort: next });
+    })({ key, id, effort: next }));
   }, [id, key, serverId, instead, setEffort]);
   const pickAccess = useCallback(async (next: Access) => {
     if (!id) return setNewPicks(serverId, { ...newPicks(serverId), access: next });
-    instead("access");
-    await setAccess.withOptimisticUpdate((store, args) => {
+    await instead(["access"], () => setAccess.withOptimisticUpdate((store, args) => {
       const now = store.getQuery(api.dashboard.getChat, { key, id });
       if (now) store.setQuery(api.dashboard.getChat, { key, id }, { ...now, access: args.access });
-    })({ key, id, access: next });
+    })({ key, id, access: next }));
   }, [id, key, serverId, instead, setAccess]);
+  const sendingEngine = sending?.engine;
   const pickComputer = useCallback(async (next: Id<"runners"> | undefined) => {
     if (!id) return setNewPicks(serverId, { ...newPicks(serverId), runnerId: next });
     if (!next) return;
-    instead("runnerId");
-    await select({ key, conversationId: id, runnerId: next });
-  }, [id, key, serverId, instead, select]);
+    // Moved to a computer without its engine, the chat gets one that is there.
+    const stays = !sendingEngine || all?.find((item) => item.id === next)?.engines.includes(sendingEngine);
+    await instead(stays ? ["runnerId"] : ["runnerId", "engine", "model", "effort"], () => select({ key, conversationId: id, runnerId: next }));
+  }, [id, key, serverId, all, sendingEngine, instead, select]);
 
   return {
     models, engine, model, levels, level, access, computers, computer: current,

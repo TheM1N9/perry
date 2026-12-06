@@ -97,7 +97,7 @@ export default function Todos() {
   const sayTodo = useSayTodo();
   const viewport = useRef<ComponentRef<typeof View>>(null);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  const keepTop = useKeepTop((y) => scroll.current?.scrollTo({ y, animated: false }));
+  const keepTop = useKeepTop((y) => scroll.current?.scrollTo({ y, animated: false }), Boolean(params.todo));
   const targetRow = useRef<ComponentRef<typeof View>>(null);
   const headerHeight = useHeaderHeight();
   const insets = useSafeAreaInsets();

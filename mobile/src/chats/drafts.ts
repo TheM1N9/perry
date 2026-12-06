@@ -41,6 +41,23 @@ export function keepDraft(serverId: string, chat: string, draft: Draft) {
   timer = setTimeout(flushDrafts, WRITE_AFTER_MS);
 }
 
+/** The composer open on each chat's draft, so a photo picked before it opened reaches it. */
+const boxes = new Map<string, (files: LocalFile[]) => void>();
+
+/** Called by a chat's composer while it shows; returns how to stop. */
+export function openBox(chat: string, add: (files: LocalFile[]) => void): () => void {
+  boxes.set(chat, add);
+  return () => { if (boxes.get(chat) === add) boxes.delete(chat); };
+}
+
+/** Files picked for a chat: into the composer open on it, or its draft when it was left meanwhile. */
+export function addToDraft(serverId: string, chat: string, files: LocalFile[], most: number) {
+  const box = boxes.get(chat);
+  if (box) return box(files);
+  const draft = readDraft(serverId, chat);
+  keepDraft(serverId, chat, { ...draft, files: [...draft.files, ...files].slice(0, most) });
+}
+
 /** Writes what is waiting to be written, as the app leaves the screen. */
 export function flushDrafts() {
   if (timer === undefined) return;

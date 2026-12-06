@@ -14,7 +14,7 @@
  */
 import * as Haptics from "expo-haptics";
 import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
-import { Linking, Platform, Pressable, TextInput, useColorScheme, useWindowDimensions, View, type TextInputInstance } from "react-native";
+import { Linking, Platform, Pressable, Text as RNText, TextInput, useColorScheme, useWindowDimensions, View, type TextInputInstance } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import type { EngineKind } from "@/convex/lib/engines";
 import { ComposerAttachmentStrip } from "~/t3/components/ComposerAttachmentStrip";
@@ -26,7 +26,7 @@ import { Menu } from "~/t3/components/ui/Menu";
 import { useAppearancePreferences } from "~/t3/features/settings/appearance/AppearancePreferencesProvider";
 import { useComposerTextRole } from "~/t3/features/settings/appearance/useScaledTextRole";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
-import { keepDraft, readDraft } from "./drafts";
+import { addToDraft, keepDraft, openBox, readDraft } from "./drafts";
 import { EngineIcon } from "./engine-icon";
 import type { LocalFile } from "./files";
 import { MAX_FILES, pickFiles, pickPhotos, takePhoto, type Picked } from "./pick";
@@ -68,6 +68,8 @@ const WRAPPED_PADDING = { top: 11, bottom: 3 };
 const FILES_HEIGHT = 84;
 /** Beside the words while they are on one line: the logo with its arrow, and Send. Measured once drawn. */
 const CONTROLS_WIDTH = 96;
+/** Room to spare before words go back beside the controls, so they don't go to and fro at the edge. */
+const FITS_WITH = 12;
 /** A tap's feedback where there is a motor to give it. */
 const tapFeedback = () => { if (Platform.OS !== "web") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined); };
 
@@ -125,8 +127,9 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
 
   // --- One line, or wrapped ---------------------------------------------------------------------------------------
   const [wrapped, setWrapped] = useState(false);
-  /** How long the text was when it no longer fitted on one line: it goes back beside the controls once it is shorter. */
-  const wrappedAt = useRef(0);
+  /** Words on one line above the controls, being measured: they go back beside them once they fit there. */
+  const [measured, setMeasured] = useState<string | null>(null);
+  const [width, setWidth] = useState(0);
   const [controlsWidth, setControlsWidth] = useState(CONTROLS_WIDTH);
   // iPhone's text role is already at the owner's text size; elsewhere the text box scales it.
   const { fontScale } = useWindowDimensions();
@@ -136,13 +139,17 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
   const padding = wrapped ? WRAPPED_PADDING : { top: beside, bottom: beside };
   /** How many lines the words take now: it isn't said again for a change within a line (onChangeText). */
   const taking = useRef(1);
+  const above = useRef(false);
+  useEffect(() => { above.current = wrapped; }, [wrapped]);
   const onContentSize = (height: number) => {
     const taken = Math.round((height - padding.top - padding.bottom) / line);
     taking.current = taken;
-    if (!wrapped && taken > 1) {
-      wrappedAt.current = text.current.length;
-      setWrapped(true);
-    } else if (wrapped && taken <= 1 && text.current.length < wrappedAt.current) setWrapped(false);
+    if (!wrapped && taken > 1) setWrapped(true);
+    else if (wrapped) setMeasured(taken <= 1 ? text.current : null);
+  };
+  const onMeasured = (wide: number) => {
+    setMeasured(null);
+    if (wide > 0 && wide <= width - (ROW + 4) - (controlsWidth + 4) - FITS_WITH) setWrapped(false);
   };
   const lines = Math.max(1, Math.min(MAX_LINES, Math.floor(
     (room - rowHeight - 2 * SURFACE_PADDING - COMPOSER_BOTTOM_GUTTER - 12 - WRAPPED_PADDING.top - WRAPPED_PADDING.bottom - (files.length ? FILES_HEIGHT : 0)) / line)));
@@ -165,22 +172,21 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
     keep();
     const some = value.trim().length > 0;
     setHasText((before) => before === some ? before : some);
-    if (!value || (taking.current <= 1 && value.length < wrappedAt.current)) setWrapped(false);
+    if (!value) setWrapped(false);
+    // Only words above the controls are measured: beside them, a second line says so by itself.
+    setMeasured(value && above.current && taking.current <= 1 && !value.includes("\n") ? value : null);
   }, [keep]);
 
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const take = useRef<(added: LocalFile[]) => void>(undefined);
+  useEffect(() => { take.current = (added) => changeFiles((items) => [...items, ...withIds(added)].slice(0, MAX_FILES)); });
+  useEffect(() => openBox(draftKey, (added) => take.current?.(added)), [draftKey]);
   const add = async (pick: (existing: LocalFile[]) => Promise<Picked>) => {
     setAttaching(false);
     try {
       const picked = await pick(files);
       if (picked.problem) setProblem({ message: picked.problem, settings: /Settings/.test(picked.problem) });
-      // The pickers took the limits into account already (pick.ts, admit). Left meanwhile, they wait in the draft.
-      if (!picked.files.length) return;
-      if (!mounted.current) {
-        const draft = readDraft(serverId, draftKey);
-        keepDraft(serverId, draftKey, { ...draft, files: [...draft.files, ...picked.files].slice(0, MAX_FILES) });
-      } else changeFiles((items) => [...items, ...withIds(picked.files)].slice(0, MAX_FILES));
+      // The pickers took the limits into account already (pick.ts, admit).
+      if (picked.files.length) addToDraft(serverId, draftKey, picked.files, MAX_FILES);
     } catch (error) {
       setProblem({ message: `Couldn't add that: ${error instanceof Error ? error.message : String(error)}` });
     }
@@ -249,7 +255,12 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
               />
             </View>
           ) : null}
-          <View>
+          <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+            {measured !== null ? (
+              <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden className="absolute left-0 top-0 h-0 flex-row overflow-hidden opacity-0" style={{ width: 4000 }}>
+                <RNText key={measured} allowFontScaling={Platform.OS !== "ios"} onLayout={(event) => onMeasured(event.nativeEvent.layout.width)} style={{ fontFamily: fontFamilies.regular, fontSize: textRole.fontSize, lineHeight: textRole.lineHeight }}>{measured}</RNText>
+              </View>
+            ) : null}
             {/* iPhone leaves words already typed in the colour they were typed in: light and dark each have their own box. */}
             <TextInput key={scheme} ref={input} defaultValue={text.current} autoFocus={writing.current} onFocus={() => { writing.current = true; }} onBlur={() => { writing.current = false; }} onChangeText={onChangeText} multiline
               onContentSizeChange={(event) => onContentSize(event.nativeEvent.contentSize.height)}

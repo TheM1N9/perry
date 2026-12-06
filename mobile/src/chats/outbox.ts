@@ -47,6 +47,8 @@ export type Outgoing = {
   transient?: boolean;
   /** How often it was cut off while the connection stood. */
   tries?: number;
+  /** It waits for the one before it in its chat, not for a connection. */
+  behind?: boolean;
   /** Was sent while a reply ran, so it steers that reply (or waits its turn). */
   duringReply: boolean;
   at: number;
@@ -167,8 +169,9 @@ export class Outbox {
   private rounds = new Set<string>();
 
   /** Each chat's one after another, so they arrive in the order they were written; one that still can't go holds up the rest of its chat. */
-  private retryTransient() {
+  private retryTransient(only?: string) {
     for (const chat of new Set(this.items.filter(isWaiting).map(chatOf))) {
+      if (only !== undefined && chat !== only) continue;
       // One of it is on its way: the rest go once that is settled (deliver).
       if (this.rounds.has(chat) || this.items.some((item) => chatOf(item) === chat && this.running.has(item.requestId))) continue;
       this.rounds.add(chat);
@@ -205,13 +208,13 @@ export class Outbox {
     // Without a connection it waits; behind others of its chat it waits its turn, so it can't overtake them.
     const online = this.client.connectionSnapshot() === "connected";
     const waits = !online || this.items.some((other) => entry.chatId !== null && other.chatId === entry.chatId && isPending(other));
-    if (waits) Object.assign(item, { stage: "failed", transient: true } satisfies Partial<Outgoing>);
-    // Too many: the oldest that is not on its way (sent, or failed) makes room.
-    const idle = this.items.length >= MAX_ENTRIES ? this.items.find((other) => !this.running.has(other.requestId)) : undefined;
+    if (waits) Object.assign(item, { stage: "failed", transient: true, behind: online } satisfies Partial<Outgoing>);
+    // Too many: the oldest sent one makes room, else the oldest given up; never one that still goes.
+    const idle = this.items.length < MAX_ENTRIES ? undefined : this.items.find((other) => other.stage === "sent") ?? this.items.find((other) => !isPending(other));
     this.items = [...this.items.filter((other) => other !== idle), item];
     this.changed();
     if (!waits) void this.deliver(requestId);
-    else if (online) this.retryTransient();
+    else if (online) this.retryTransient(chatOf(item));
     return requestId;
   }
 
@@ -220,20 +223,27 @@ export class Outbox {
     void this.again(requestId);
   }
 
-  /** The owner changed these settings of a chat whose first message is still here: theirs stand, not what it was picked with. */
-  dropPicks(chatId: Id<"conversations">, names: ReadonlyArray<keyof Picks>) {
-    for (const item of this.items) {
-      if (item.chatId !== chatId || !item.picks) continue;
-      const picks = { ...item.picks };
-      for (const name of names) delete picks[name];
-      this.set(item.requestId, { picks });
-    }
+  /**
+   * The owner changed these settings of a chat whose first message is still here: theirs stand, not what it was picked
+   * with. Returns how to put them back, when Perry didn't take the change.
+   */
+  dropPicks(chatId: Id<"conversations">, names: ReadonlyArray<keyof Picks>): () => void {
+    const item = this.items.find((one) => one.chatId === chatId && one.picks);
+    if (!item) return () => {};
+    const had = item.picks!;
+    const picks = { ...had };
+    for (const name of names) delete picks[name];
+    this.set(item.requestId, { picks });
+    return () => {
+      const now = this.get(item.requestId);
+      if (now) this.set(item.requestId, { picks: { ...Object.fromEntries(names.flatMap((name) => had[name] === undefined ? [] : [[name, had[name]]])), ...now.picks } });
+    };
   }
 
   private async again(requestId: string) {
     const item = this.get(requestId);
     if (this.closed || !item || this.running.has(requestId) || item.stage !== "failed") return;
-    this.set(requestId, { error: undefined, transient: false, stage: "sending" });
+    this.set(requestId, { error: undefined, transient: false, behind: false, stage: "sending" });
     await this.deliver(requestId);
   }
 
@@ -298,8 +308,10 @@ export class Outbox {
       signal.throwIfAborted();
       this.set(requestId, { stage: "sending", upload: undefined });
       const attachmentIds = item.uploads.map((upload) => upload.attachmentId!).filter(Boolean);
-      // Read for each try: the chat's settings can be changed meanwhile (dropPicks).
-      const args = () => ({ key, id: chatId, text: item.text, requestId, messageKey: requestId, mode: "auto" as const, ...this.get(requestId)?.picks, attachmentIds });
+      // What a new chat was picked with goes with the first message that reaches it: its own, or the next when that one
+      // couldn't go. Read for each try: the chat's settings can be changed meanwhile (dropPicks).
+      const picks = () => this.items.find((one) => one.chatId === chatId && one.picks && (one.requestId === requestId || one.stage !== "sent"))?.picks;
+      const args = () => ({ key, id: chatId, text: item.text, requestId, messageKey: requestId, mode: "auto" as const, ...picks(), attachmentIds });
       try {
         await client.mutation(api.dashboard.sendChat, args());
       } catch (error) {
@@ -330,13 +342,17 @@ export class Outbox {
       if (moved) queueMicrotask(() => this.retry(requestId));
       // Cut off while the connection stands (a gateway in front of Perry): no reconnect will come to send it, so it is tried again shortly.
       else if (cutOff && tries <= RETRIES) {
-        void pause(RETRY_MS * 2 ** (tries - 1), this.life.signal).then(() => { if (this.client.connectionSnapshot() === "connected") this.retryTransient(); });
+        void pause(RETRY_MS * 2 ** (tries - 1), this.life.signal).then(() => {
+          const now = this.get(requestId);
+          // Tried again meanwhile, it has its own next time.
+          if (now && now.tries === tries && this.client.connectionSnapshot() === "connected") this.retryTransient(chatOf(now));
+        });
       }
     } finally {
       if (this.running.get(requestId) === controller) this.running.delete(requestId);
       // Settled, one way or the other: what was written after it in its chat goes now.
       const after = this.get(requestId);
-      if (!this.closed && !(after && isPending(after)) && this.client.connectionSnapshot() === "connected") queueMicrotask(() => this.retryTransient());
+      if (!this.closed && !(after && isPending(after)) && this.client.connectionSnapshot() === "connected") queueMicrotask(() => this.retryTransient(after && chatOf(after)));
     }
   }
 

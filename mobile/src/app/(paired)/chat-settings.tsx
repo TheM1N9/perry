@@ -140,9 +140,9 @@ function Choices<Value extends string>({ title, options, selected, disabled, onS
     );
   }
   return (
-    <View className="gap-2" accessibilityLabel={title} pointerEvents={disabled ? "none" : "auto"} style={disabled ? { opacity: 0.5 } : undefined}>
+    <View className="gap-2" accessibilityLabel={title} style={disabled ? { opacity: 0.5 } : undefined}>
       <Text textRole="footnote" className="px-2 font-t3-medium text-foreground-muted">{title}</Text>
-      <SegmentedControl role="button" options={options.map((option) => ({ ...option, accessibilityLabel: `${title}: ${option.label}` }))} selected={selected ?? "" as Value} onSelect={onSelect} />
+      <SegmentedControl role="button" disabled={disabled} options={options.map((option) => ({ ...option, accessibilityLabel: `${title}: ${option.label}` }))} selected={selected ?? "" as Value} onSelect={onSelect} />
     </View>
   );
 }

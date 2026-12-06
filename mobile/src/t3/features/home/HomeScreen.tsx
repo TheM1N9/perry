@@ -161,6 +161,7 @@ export function HomeScreen(props: HomeScreenProps) {
       onScrollEndDrag={(event) => { scrollGateHandlers.onScrollEndDrag(); keepTop.onScrollEndDrag(event); }}
       onMomentumScrollEnd={(event) => { scrollGateHandlers.onMomentumScrollEnd(); keepTop.onMomentumScrollEnd(event); }}
       onScrollToTop={keepTop.onScrollToTop}
+      scrollToOverflowEnabled={keepTop.scrollToOverflowEnabled}
       scrollEventThrottle={16}
       contentContainerStyle={{
         flexGrow: 1,

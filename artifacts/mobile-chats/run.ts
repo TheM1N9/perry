@@ -525,10 +525,12 @@ try {
   const launch = async (minutes: number, tapped?: object) => {
     await js(`(() => { window.beforeLaunch = true; return true; })()`);
     // Before the app's own code, after the old page has written where it was.
+    await inPage(`function (state) { localStorage.setItem("e2e.launch", state); return true; }`, JSON.stringify({ minutes, phone: { opens: true, ...(tapped ? { launched: { id: "e2e", action: "open", data: tapped } } : {}) } }));
     const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
-      window.__perryPhone = ${JSON.stringify({ opens: true, ...(tapped ? { launched: { id: "e2e", action: "open", data: tapped } } : {}) })};
+      const { minutes, phone } = JSON.parse(localStorage.getItem("e2e.launch"));
+      window.__perryPhone = phone;
       const place = JSON.parse(localStorage.getItem("perry.place") ?? "null");
-      if (place) localStorage.setItem("perry.place", JSON.stringify({ ...place, at: Date.now() - ${minutes} * 60000 }));
+      if (place) localStorage.setItem("perry.place", JSON.stringify({ ...place, at: Date.now() - minutes * 60000 }));
     })()` });
     await go("/");
     await until(async () => !(await js(`Boolean(window.beforeLaunch)`)) && (await js(`document.readyState`)) === "complete", "the app opened again", 20);
@@ -599,7 +601,7 @@ try {
   await sleep(300);
   await shot("24-chat-settings-chosen");
   await closeSettings();
-  check("settingsOfferOnlyWhatPerryReports", offeredModels.length === realModels.length && realModels.every((model) => model.engine === "grok"), { offeredModels, realModels });
+  check("settingsOfferOnlyWhatPerryReports", offeredModels.map(([name]) => name).sort().join("|") === realModels.map((model) => model.name).sort().join("|") && realModels.every((model) => model.engine === "grok"), { offeredModels, realModels });
   const labelChosen = await settingsLabel();
   const warned = (await text()).includes("Full access");
   await shot("25-full-access");
@@ -607,6 +609,7 @@ try {
   await tap('[aria-label="Send"]');
   await until(async () => /^\/chat\/(?!new)/.test(await path()), "the new chat to open", 30);
   const settingsChat = (await path()).split("/").pop()!;
+  await until(async () => (await userMessages(settingsChat)).length > 0, "its first message at Perry", 30);
   const made = rows("conversations").find((c: any) => c._id === settingsChat);
   check("firstMessageTakesTheSettingsAlong", /heavy/i.test(made?.model ?? "") && made?.engine === "grok" && made?.effort === "high" && made?.access === "full" && warned, { made: made && { model: made.model, engine: made.engine, effort: made.effort, access: made.access }, labelChosen });
   await until(async () => !(await app.getChat(settingsChat)).isRunning, "its reply", 60);
@@ -617,13 +620,18 @@ try {
   const changed = await until(() => rows("conversations").find((c: any) => c._id === settingsChat)?.effort === "low", "the chat's new setting", 10).then(() => true, () => false);
   await closeSettings();
   check("openChatsSettingsChangeThatChat", changed, { label: await settingsLabel() });
-  // Full access was for that chat alone.
+  // Full access was for that chat alone: not for the next one in the same sitting, nor after a launch.
+  await js(`history.back(), true`);
+  await until(async () => (await path()) === "/", "Chats again", 15);
+  await tap('[aria-label="New chat"]');
+  await until(async () => (await path()) === "/chat/new" && await visible(settingsButton), "the next New chat", 15);
+  const nextIsFull = (await text()).includes("Full access");
   await launch(16);
   await openSettings();
   // The sheet says what the chosen access means.
   const accessNext = await js(`document.querySelector('[data-testid="chat-settings"]').innerText`) as string;
   await closeSettings();
-  check("fullAccessIsNotCarriedOver", /asks you before anything beyond it/.test(accessNext) && !/never asks/.test(accessNext) && !(await text()).includes("Full access"), { accessNext });
+  check("fullAccessIsNotCarriedOver", !nextIsFull && /asks you before anything beyond it/.test(accessNext) && !/never asks/.test(accessNext) && !(await text()).includes("Full access"), { accessNext });
 
   // --- An older Perry: the control it can't serve is left out, and messages still go ----------------------------
   older = true;
@@ -635,6 +643,7 @@ try {
   await tap('[aria-label="Send"]');
   await until(async () => /^\/chat\/(?!new)/.test(await path()), "the new chat on an older Perry", 30);
   const olderChat = (await path()).split("/").pop()!;
+  await until(async () => (await userMessages(olderChat)).length > 0, "its first message at the older Perry", 30);
   check("olderPerryHidesWhatItCantServe", withoutControl && !(await visible(settingsButton)) && (await userMessages(olderChat)).length === 1, { withoutControl });
   await until(async () => !(await app.getChat(olderChat)).isRunning, "its reply", 60);
   older = false;
