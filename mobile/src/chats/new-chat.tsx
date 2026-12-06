@@ -76,7 +76,7 @@ export function ComposerLine({ children }: { children: ReactNode }) {
 export function Question({ chatKey, serverId, areaHeight, composerHeight, keyboardOffset, hidden, onStart, onHeight, children }: {
   chatKey: string;
   serverId: string;
-  /** The screen's height below the bar. */
+  /** The screen's height below the bar and any notice under it. */
   areaHeight: number;
   composerHeight: SharedValue<number>;
   /** The part of the keyboard the composer already stood above. */

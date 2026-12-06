@@ -42,9 +42,9 @@ export function useKeepTop(scrollTo: (y: number) => void, elsewhere = false) {
     });
     return () => cancelAnimationFrame(frame);
   }, [put]));
-  // The row was in view already, or is gone: what was held back is done now.
+  // The row was in view already, or is gone: what was held back is done now, unless the owner has the list in hand.
   const held = useRef(elsewhere);
-  useEffect(() => { if (NATIVE_LIQUID_GLASS_SUPPORTED && held.current && !elsewhere) put(); held.current = elsewhere; }, [elsewhere, put]);
+  useEffect(() => { if (NATIVE_LIQUID_GLASS_SUPPORTED && held.current && !elsewhere && !touched.current) put(); held.current = elsewhere; }, [elsewhere, put]);
   return useMemo(() => {
     const ended = (event: NativeSyntheticEvent<NativeScrollEvent>) => { atTop.current = event.nativeEvent.contentOffset.y <= latest.current.top + 1; };
     // The top is above 0 by the header, where a scroll doesn't go unless it is let.

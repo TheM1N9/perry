@@ -27,7 +27,7 @@ import { Menu } from "~/t3/components/ui/Menu";
 import { useAppearancePreferences } from "~/t3/features/settings/appearance/AppearancePreferencesProvider";
 import { useComposerTextRole } from "~/t3/features/settings/appearance/useScaledTextRole";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
-import { addToDraft, keepDraft, openBox, readDraft } from "./drafts";
+import { addToDraft, heldDraft, keepDraft, openBox, readDraft } from "./drafts";
 import { EngineIcon } from "./engine-icon";
 import type { LocalFile } from "./files";
 import { MAX_FILES, pickFiles, pickPhotos, takePhoto, type Picked } from "./pick";
@@ -190,9 +190,16 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
   const take = useRef<(added: LocalFile[]) => void>(undefined);
   useEffect(() => { take.current = (added) => changeFiles((items) => [...items, ...withIds(added)].slice(0, MAX_FILES)); });
   useEffect(() => openBox(draftKey, (added) => take.current?.(added)), [draftKey]);
-  // A new chat sent while a photo was being picked is this chat by then.
+  // A new chat sent while a photo was being picked is this chat by then. One picked before it was made comes along.
   const chat = useRef(draftKey);
-  useEffect(() => { chat.current = draftKey; }, [draftKey]);
+  useEffect(() => {
+    const was = chat.current;
+    if (was === draftKey) return;
+    chat.current = draftKey;
+    if (!attached.current.length || heldDraft(serverId, was)?.files !== attached.current) return;
+    keep();
+    keepDraft(serverId, was, { text: "", files: [] });
+  }, [serverId, draftKey, keep]);
   const add = async (pick: (existing: LocalFile[]) => Promise<Picked>) => {
     setAttaching(false);
     try {
@@ -298,7 +305,7 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
               )}
               <View className="min-w-0 shrink flex-row items-center" onLayout={wrapped ? undefined : (event) => setControlsWidth(Math.ceil(event.nativeEvent.layout.width))}>
                 {model ? (
-                  <ComposerInlineControl label={model.name} iconOnly={!wrapped} emphasized maxWidth={large ? Math.max(230, width - 2 * ROW - 8) : 230}
+                  <ComposerInlineControl label={model.name} iconOnly={!wrapped} emphasized maxWidth={Math.max(CONTROLS_WIDTH, Math.min(width - 2 * ROW - 8, large ? Infinity : 230))}
                     accessibilityLabel={`Chat settings: ${model.name}${model.level ? `, ${model.level} thinking` : ""}`}
                     renderIcon={(size) => <EngineIcon engine={model.engine} size={size} />}
                     suffix={model.level && !large ? <Text className="text-sm text-foreground-muted" numberOfLines={1}>{model.level}</Text> : undefined}

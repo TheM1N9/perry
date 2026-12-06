@@ -51,6 +51,9 @@ check reads attachments from Perry's tables instead.
 - A message sent during a reply waits silently, or starts a new turn →
   `sendingWhileReplyingSteers` (it joins the running reply).
 - Stop doesn't stop, or leaves the live reply on screen → `stopEndsTheReply`.
+- A finished reply blinks out, or shows twice, while its saved copy comes →
+  `finishedReplyNeitherBlinksNorDoubles` (the proxy holds the chat's messages back, and
+  every frame must show the words exactly once).
 - What was typed and not sent is gone after leaving the chat and coming back →
   `draftKeptWhenComingBack`.
 - A failed turn shows nothing, or a raw error → `turnErrorShownWithCopy`.
@@ -107,7 +110,7 @@ check reads attachments from Perry's tables instead.
   (the proxy holds Perry's list pages four seconds; the kept rows and the thin line
   show before any page is answered, with no spinner).
 - Opening the app without Perry shows nothing, or doesn't say why →
-  `offlineColdStartShowsLastList` (the kept list and "Can't reach");
+  `offlineColdStartShowsLastList` (the kept list, and the header saying Perry is restarting: the stand-in answers 502);
   `offlineWithoutKeptListShowsNoSpinner` with nothing kept (visible spinners only:
   hidden screens in the page keep their own).
 - A message's words stay on the phone after Perry's vault redacted them →

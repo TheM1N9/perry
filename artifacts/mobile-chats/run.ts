@@ -790,7 +790,7 @@ try {
   listCountFrom = Infinity;
   check("coldStartPaintsKeptListBeforeLiveOne", keptFirst && lineShown && spinnerWithCache === 0, { keptFirst, lineShown, spinnerWithCache });
 
-  // --- Cold start without Perry: the last list, read only, and "Can't reach" (E49) --------------------------
+  // --- Cold start without Perry: the last list, read only, and the header saying why (E49) --------------------------
   offline = true;
   await go("/");
   await until(async () => (await text()).includes("as last seen"), "the offline list", 60);
