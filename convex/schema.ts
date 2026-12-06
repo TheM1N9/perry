@@ -908,6 +908,19 @@ export default defineSchema({
      * while no turn has taken them: the next mention brings those along, and a line that drops off deletes its own.
      */
     recent: v.optional(v.array(v.object({ text: v.string(), from: v.string(), at: v.number(), files: v.optional(v.array(vStoredFile)) }))),
+    /** Their picture in People (avatars.ts): kept in Perry's own storage, never linked to. */
+    avatar: v.optional(v.object({
+      /** Their own photo on WhatsApp or Telegram, as last fetched; none while they have none or hide it. */
+      photo: v.optional(v.id("_storage")),
+      /** When to ask the app for their photo again. */
+      nextCheck: v.optional(v.number()),
+      /** A picture the owner uploaded. */
+      upload: v.optional(v.id("_storage")),
+      /** Which generated picture, once the owner picked another. */
+      seed: v.optional(v.number()),
+      /** What shows. Unset: their photo when there is one, else the generated picture. */
+      show: v.optional(v.union(v.literal("upload"), v.literal("generated"))),
+    })),
     createdAt: v.number(),
     updatedAt: v.number(),
   })

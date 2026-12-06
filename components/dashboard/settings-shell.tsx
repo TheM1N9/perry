@@ -31,15 +31,17 @@ const ELSEWHERE = { label: "Memory and apps", pages: [
  */
 export function SettingsShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const selected = SETTINGS_SECTIONS.find((section) => pathname === `/settings/${section.slug}`);
+  const selected = SETTINGS_SECTIONS.find((section) => pathname === `/settings/${section.slug}` || pathname?.startsWith(`/settings/${section.slug}/`));
   const current = selected?.slug;
+  // A page inside a section (one person in People) heads itself, with its way back.
+  const inside = Boolean(selected && pathname !== `/settings/${selected.slug}`);
   return (
     <Page title="Settings" wide="settings" actions={<SettingsSearch />}>
       <div className="lg:grid lg:grid-cols-[12rem_minmax(0,1fr)] lg:gap-10">
         <SectionNav current={current} />
         <SectionSwitcher current={current} />
         <div className="min-w-0 text-sm [&_input]:text-base [&_textarea]:text-base md:pointer-fine:[&_input]:text-sm md:pointer-fine:[&_textarea]:text-sm">
-          <h2 className="mb-6 hidden text-xl font-semibold tracking-tight lg:block">{selected?.label}</h2>
+          {!inside && <h2 className="mb-6 hidden text-xl font-semibold tracking-tight lg:block">{selected?.label}</h2>}
           <PageInPage variant="settings" title={selected?.label}>{children}</PageInPage>
           <Suspense><FindBlock /></Suspense>
         </div>
@@ -58,7 +60,7 @@ function SettingsSearch() {
   const [query, setQuery] = useState("");
   const hits = searchSettings(query);
   return (
-    <Autocomplete.Root items={hits} mode="none" autoHighlight="always" value={query} itemToStringValue={(hit: Hit) => hit.label}
+    <Autocomplete.Root items={hits} mode="none" autoHighlight="always" openOnInputClick={Boolean(query.trim())} value={query} itemToStringValue={(hit: Hit) => hit.label}
       onValueChange={setQuery}
       onOpenChange={(open, details) => { if (!open && details.reason === "escape-key") setQuery(""); }}>
       <div className="relative w-40 sm:w-64">
@@ -106,7 +108,7 @@ function SectionNav({ current }: { current?: string }) {
   const move = (event: KeyboardEvent) => {
     const links = [...(nav.current?.querySelectorAll<HTMLElement>("a") ?? [])];
     const at = links.indexOf(document.activeElement as HTMLElement);
-    const to = event.key === "ArrowDown" ? at + 1 : event.key === "ArrowUp" ? at - 1 : event.key === "Home" && at > 0 ? 0 : event.key === "End" && at > 0 ? links.length - 1 : null;
+    const to = event.key === "ArrowDown" ? at + 1 : event.key === "ArrowUp" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? links.length - 1 : null;
     if (to === null || at < 0) return;
     event.preventDefault();
     links[Math.max(0, Math.min(links.length - 1, to))]?.focus();
