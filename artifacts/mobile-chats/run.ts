@@ -74,17 +74,27 @@ try {
     await call("dashboard:sendChat", { key: KEY, id: longChat, text: `seed message ${i}` });
     await until(async () => { const last = (await app.messagesOf(longChat)).at(-1); return !(await app.getChat(longChat)).isRunning && last?.role === "assistant" && last.createdAt > before; }, `seed reply ${i}`, 60);
   }
+  // A schedule's chat: it belongs on the Board, so the phone's Chats, its search and its badge leave it out.
+  const job = await call<string>("jobs:saveFromDashboard", { key: KEY, name: "Evening digest", prompt: "Say hello in one line.", schedule: "0 21 * * *" });
+  await call("jobs:runNow", { key: KEY, id: job });
+  await until(() => rows("conversations").some((c: any) => c.jobId === job), "the schedule's chat", 60);
   const seeding = Promise.resolve();
 
   // --- The app and Perry on one origin, as a browser needs ---------------------------------------------
   let dropNextSend = 0;
   const sends: string[] = [];
-  const listCalls: Array<{ cursor: string | null; numItems: number; search?: string }> = [];
+  const listCalls: Array<{ cursor: string | null; numItems: number; search?: string; personal?: boolean }> = [];
   /** The chat pages the phone reads: one live query whose size grows by a page as older messages are asked for. */
   const messageCalls: Array<{ id: string; paginationOpts: { numItems: number; cursor: string | null } }> = [];
   let offline = false;
   /** While set, Perry's chat list pages are held this long, so a cold start's kept list shows before the live one. */
   let holdListMs = 0;
+  /** While set, a chat's own reads (the chat, its messages, its work) are held this long: what shows first is from memory. */
+  let holdChatMs = 0;
+  /** While set, the change stream is refused and those open are cut: changes go by unheard. */
+  let streamCut = false;
+  const streams = new Set<ServerResponse>();
+  const cutStream = (cut: boolean) => { streamCut = cut; if (cut) for (const each of streams) each.destroy(); };
   /** Chat list pages answered for requests made since listCountFrom (a page that unloads takes its held ones along). */
   let listAnswers = 0;
   let listCountFrom = Infinity;
@@ -103,16 +113,23 @@ try {
     }
     if (url.pathname.startsWith("/api/")) {
       if (offline) { res.writeHead(502); return res.end(); }
+      if (url.pathname === "/api/backend/events") {
+        if (streamCut) { res.writeHead(503); return res.end(); }
+        streams.add(res);
+        res.on("close", () => streams.delete(res));
+      }
       const chunks: Buffer[] = [];
       req.on("data", (chunk) => chunks.push(chunk));
       req.on("end", () => {
         const body = Buffer.concat(chunks);
         let drop = false;
         let listPage = false;
+        let chatRead = false;
         const startedAt = Date.now();
         if (url.pathname === "/api/backend/call") {
           try { const parsed = JSON.parse(body.toString()); if (parsed.path === "dashboard:listChatsPage") { listCalls.push(parsed.args); listPage = true; }
           if (parsed.path === "dashboard:getChatMessages") messageCalls.push(parsed.args);
+          if (["dashboard:getChatMessages", "dashboard:getChat", "dashboard:getChatRuns"].includes(parsed.path)) chatRead = true;
           if (parsed.path === "dashboard:sendChat") { sends.push(parsed.args.requestId); if (dropNextSend > 0) { dropNextSend--; drop = true; } } } catch {}
         }
         const upstream = httpRequest(`${BASE}${req.url}`, { method: req.method, headers: { ...req.headers, "accept-encoding": "identity" } }, (answer) => {
@@ -134,6 +151,7 @@ try {
         upstream.on("error", () => { try { res.writeHead(502); res.end(); } catch {} });
         res.on("close", () => { if (!drop) upstream.destroy(); });
         if (listPage && holdListMs) setTimeout(() => upstream.end(body), holdListMs);
+        else if (chatRead && holdChatMs) setTimeout(() => upstream.end(body), holdChatMs);
         else upstream.end(body);
       });
       return;
@@ -183,13 +201,133 @@ try {
   const titles = await js(`[...document.querySelectorAll('[data-testid="chat-row"]')].map(e => e.getAttribute("aria-label").split(",")[0])`) as string[];
   const cursors = [...new Set(listCalls.filter((c) => c.cursor && !c.search).map((c) => c.cursor))];
   check("listPagesInOnScrollWithoutGapsOrRepeats", cursors.length >= 2 && titles.includes("Seed chat 01") && new Set(titles).size === titles.length, { cursors: cursors.length, rendered: titles.length, last: titles.at(-1) });
+  check("scheduleChatsLeftOutOfChats", !titles.some((title) => title.includes("Evening digest")) && listCalls.length > 0 && listCalls.every((c) => c.personal === true), { titles: titles.filter((title) => title.includes("digest")), unasked: listCalls.filter((c) => c.personal !== true).length });
+  // Search sits behind the header's round magnifier, as T3's does; its field shows once it is pressed.
+  check("searchFieldHiddenUntilAsked", !(await visible('input[aria-label="Search chats"]')));
+  await tap('[role="button"][aria-label="Search chats"]');
+  await until(() => visible('input[aria-label="Search chats"]'), "the search field", 10);
   await type('input[aria-label="Search chats"]', "zebra");
   await until(async () => (await count('[data-testid="chat-row"]')) === 1, "search to narrow the list", 20);
   check("searchFindsByTitle", (await text()).includes("Zebra crossing plans"));
-  await type('input[aria-label="Search chats"]', "");
+  // The field's words are replaced, not added to (typing appends).
   await js(`(() => { const e = document.querySelector('input[aria-label="Search chats"]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(e, ""); e.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
+  await type('input[aria-label="Search chats"]', "digest");
+  await until(async () => listCalls.some((c) => c.search === "digest"), "the search for the schedule's chat", 20);
+  await sleep(1500);
+  check("searchLeavesOutScheduleChats", (await count('[data-testid="chat-row"]')) === 0 && !(await text()).includes("Evening digest"));
+  // The magnifier, now Close search, clears the search and puts the field away.
+  await tap('[role="button"][aria-label="Close search"]');
   await until(async () => (await count('[data-testid="chat-row"]')) >= 20, "the list back", 20);
+  check("closeSearchPutsTheFieldAway", !(await visible('input[aria-label="Search chats"]')));
   await shot("1-list");
+
+  // --- Chats open at once: the top ones are made ready in memory, and one opened stays ready -----------------------
+  // Perry's answers to a chat's reads are held back for longer than the check waits, so what it sees comes from memory.
+  /** A function run in the page with JSON arguments: values are never spliced into a script's text. */
+  const inPage = async <T,>(fn: string, ...args: unknown[]) => {
+    const { result: global } = await send("Runtime.evaluate", { expression: "globalThis" });
+    const done = await send("Runtime.callFunctionOn", { objectId: global.objectId, functionDeclaration: fn, arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true });
+    if (done.exceptionDetails) throw new Error(done.exceptionDetails.exception?.description ?? done.exceptionDetails.text);
+    return done.result.value as T;
+  };
+  /** Taps the row, then reads each frame: when messages show, and whether a loading line showed before them. */
+  const openTimed = async (title: string) => {
+    await inPage(`function (title) {
+      document.querySelectorAll('[data-e2e="row"]').forEach((e) => e.removeAttribute("data-e2e"));
+      const row = [...document.querySelectorAll('[data-testid="chat-row"]')].find((e) => e.getAttribute("aria-label").startsWith(title + ","));
+      row.setAttribute("data-e2e", "row");
+      window.__opened = performance.now();
+      return true;
+    }`, title);
+    const seen = inPage<{ ms: number; loading: boolean }>(`function () {
+      return new Promise((done) => {
+        let loading = false;
+        const frame = () => {
+          const t = performance.now() - window.__opened;
+          // Any loading or opening state shown on the way, as words or as a spinner's label (a reply working, or the list behind loading more, is not one).
+          if (/Loading the conversation/.test(document.body.innerText) || [...document.querySelectorAll('[role="progressbar"]')]
+            .some((e) => /^(Loading|Opening)(?! (more|settled) chats)/.test(e.getAttribute("aria-label") ?? "") && e.checkVisibility({ opacityProperty: true, visibilityProperty: true }))) loading = true;
+          // Shown, not only there: the list keeps its rows at opacity 0 while it settles.
+          if ([...document.querySelectorAll('[data-testid^="message-"]')].some((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }))) return done({ ms: Math.round(t), loading });
+          if (t > 6000) return done({ ms: -1, loading });
+          requestAnimationFrame(frame);
+        };
+        frame();
+      });
+    }`);
+    await tap('[data-e2e="row"]');
+    return seen;
+  };
+  await sleep(4000);
+  holdChatMs = 8000;
+  const prefetched = await openTimed("Long chat");
+  check("prefetchedChatOpensWithItsMessages", prefetched.ms >= 0 && prefetched.ms < 1500 && !prefetched.loading, prefetched);
+  await shot("1b-prefetched-chat");
+  await js(`history.back(), true`);
+  await until(() => visible('[aria-label="New chat"]'), "back at the list", 20);
+  const again = await openTimed("Long chat");
+  check("chatOpenedAgainPaintsAtOnce", again.ms >= 0 && again.ms < 1500 && !again.loading, again);
+  holdChatMs = 0;
+  await js(`history.back(), true`);
+  await until(() => visible('[aria-label="New chat"]'), "back at the list", 20);
+
+  // --- What memory holds goes when the vault hides a word: on the change, and when the change stream comes back after
+  // missing it. Perry's answers are held back meanwhile, so what the chat shows is only what memory kept.
+  const words = ["e2e-secret-word-41", "e2e-secret-word-52"];
+  const vaultChat = await call<string>("dashboard:createChat", { key: KEY });
+  await call("dashboard:renameChat", { key: KEY, id: vaultChat, title: `Vault chat ${words[0]}` });
+  for (const word of words) {
+    const before = (await app.messagesOf(vaultChat)).at(-1)?.createdAt ?? 0;
+    await call("dashboard:sendChat", { key: KEY, id: vaultChat, text: `my code is ${word}` });
+    await until(async () => { const last = (await app.messagesOf(vaultChat)).at(-1); return !(await app.getChat(vaultChat)).isRunning && last?.role === "assistant" && last.createdAt > before; }, `the reply about ${word}`, 60);
+  }
+  const vaultRow = `[...document.querySelectorAll('[data-testid="chat-row"]')].find((e) => e.getAttribute("aria-label").startsWith("Vault chat"))`;
+  /** The chat's own words as shown: its visible messages and its header, not the list behind it. */
+  const chatWords = () => js(`[...document.querySelectorAll('[data-testid^="message-"], [role="heading"]')].filter((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true })).map((e) => e.innerText).join(" ")`) as Promise<string>;
+  const openVaultChat = async () => {
+    await until(async () => Boolean(await js(`(() => { const row = ${vaultRow}; if (!row) return false; row.setAttribute("data-e2e", "vault-row"); return true; })()`)), "the vault chat's row", 30);
+    await tap('[data-e2e="vault-row"]');
+    await until(async () => (await js(`location.pathname`) as string) === `/chat/${vaultChat}`, "the vault chat", 20);
+  };
+  const toList = async () => { await js(`history.back(), true`); await until(() => visible('[aria-label="New chat"]'), "back at the list", 20); };
+  // Opened once: held in memory from then on (warm.ts), with both words in it.
+  await openVaultChat();
+  await until(async () => (await chatWords()).includes(words[1]), "the vault chat's words", 20);
+  const heldBefore = await chatWords();
+  await toList();
+  await sleep(1500);
+
+  holdChatMs = 8000;
+  await call("vault:save", { label: "E2E one", value: words[0], by: "owner", conversationId: vaultChat });
+  await sleep(1500);
+  await openVaultChat();
+  await sleep(1200);
+  const afterVault = await chatWords();
+  holdChatMs = 0;
+  const hiddenOnce = await until(async () => { const now = await chatWords(); return now.includes("[saved in Logins & secrets]") && now.includes(words[1]); }, "Perry's answer, the word hidden", 30).then(() => true, () => false);
+  const vaultAnswered = await chatWords();
+  check("vaultChangeEmptiesWhatMemoryHeld", heldBefore.includes(words[0]) && !afterVault.includes(words[0]) && hiddenOnce && !vaultAnswered.includes(words[0]),
+    { heldBefore: heldBefore.includes(words[0]), afterVault: afterVault.includes(words[0]), hiddenOnce, answeredHasWord: vaultAnswered.includes(words[0]) });
+  await toList();
+  await sleep(1500);
+
+  // The change stream cut: the vault hides the other word unheard; the stream back.
+  cutStream(true);
+  await until(() => streams.size === 0, "the change stream cut", 10);
+  await call("vault:save", { label: "E2E two", value: words[1], by: "owner", conversationId: vaultChat });
+  holdChatMs = 8000;
+  cutStream(false);
+  const streamBack = await until(() => streams.size > 0, "the change stream back", 60).then(() => true, () => false);
+  await sleep(1500);
+  await openVaultChat();
+  await sleep(1200);
+  const afterReconnect = await chatWords();
+  holdChatMs = 0;
+  const hiddenTwice = await until(async () => { const now = await chatWords(); return now.split("[saved in Logins & secrets]").length - 1 >= 2 && !now.includes(words[1]); }, "Perry's answer, both words hidden", 30).then(() => true, () => false);
+  check("streamBackAfterMissedChangeEmptiesWhatMemoryHeld", streamBack && !afterReconnect.includes(words[1]) && hiddenTwice,
+    { streamBack, afterReconnect: afterReconnect.includes(words[1]), hiddenTwice });
+  await shot("1c-vault-hidden");
+  await toList();
 
   // --- New chat, a reply streams in live, steer it, stop it ---------------------------------------------
   await tap('[aria-label="New chat"]');
@@ -417,6 +555,12 @@ try {
   await until(async () => (await text()).includes("as last seen"), "the offline list again", 60);
   const oldWords = { shown: (await text()).includes("OLD-KEPT-WORDS"), kept: await js(`(localStorage.getItem("perry.chats") ?? "").includes("OLD-KEPT-WORDS")`) as boolean };
   check("keptListHoldsNoMessageWords", keptHasNoWords && !oldWords.shown && !oldWords.kept, { keptHasNoWords, ...oldWords });
+  // Nothing Perry saved in a chat is kept on the phone's disk, though chats were read, made ready and opened (warm.ts).
+  // The outbox is left out: it keeps what the owner wrote until Perry has it (outbox.ts), as it did before. So are the
+  // chats' titles (the kept list), one of which is that chat's first message: only later messages and replies are looked for.
+  const keptWords = await js(`Object.keys(localStorage).filter((key) => key !== "perry.outbox").map((key) => localStorage.getItem(key)).join(" ")`) as string;
+  const savedWords = ["seed message", "Fake grok reply", "SLOW again", "here are two files"].filter((words) => keptWords.includes(words));
+  check("noSavedMessageWordsOnTheDisk", savedWords.length === 0, { savedWords, keys: await js(`Object.keys(localStorage)`) });
 
   // --- Cold start without Perry and nothing kept: a plain offline state, never an endless "Loading chats" -------
   await js(`(() => { localStorage.removeItem("perry.chats"); return true; })()`);

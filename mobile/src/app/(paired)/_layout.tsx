@@ -19,9 +19,11 @@ import { PairLinkWhilePaired } from "~/perry/pair-link-sheet";
 import { usePerry } from "~/perry/provider";
 import { forgetKeptRetention } from "~/settings/chats";
 import { clearCachedTodos } from "~/todos/cache";
+import { TodoNotices } from "~/todos/undo";
 import { PushProvider } from "~/push/push";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { font, useColors } from "~/theme";
+import { useGlassHeader } from "~/ui/header";
 
 // A chat opened straight from a link or a notification still has the tabs under it to go back to.
 export const unstable_settings = { initialRouteName: "(tabs)" };
@@ -36,7 +38,7 @@ export default function PairedLayout() {
         <Switched />
         <Outbox />
         <PairLinkWhilePaired />
-        <Screens />
+        <TodoNotices key={session.server.key}><Screens /></TodoNotices>
       </PushProvider>
     </BackendProvider>
   );
@@ -79,6 +81,8 @@ function Outbox() {
 function Screens() {
   const theme = useUniwindTheme();
   const colors = useColors();
+  // The Board's, the Library's and Settings' pages: T3's clear bar, Back as its chevron alone (~/ui/header.tsx).
+  const glass = useGlassHeader();
   return (
     <Stack screenOptions={{
       headerStyle: { backgroundColor: colors.background },
@@ -89,7 +93,7 @@ function Screens() {
     }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="chat/[id]" options={{ headerBackTitle: "Chats" }} />
-      <Stack.Screen name="work/[id]" options={{ headerBackTitle: "Board", title: "" }} />
+      <Stack.Screen name="work/[id]" options={{ ...glass, title: "" }} />
       {/* A task's question or a change to Brain, over the Board: a sheet with a grabber on iPhone, at 60% first, and a
           modal on Android, whose form sheets can't keep an answer box above the keyboard (T3 presents those full screen). */}
       <Stack.Screen name="ask/[id]" options={Platform.OS === "android" ? { presentation: "modal", headerShown: false }
@@ -101,16 +105,16 @@ function Screens() {
         : { presentation: "formSheet", sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true, sheetCornerRadius: 24, headerShown: false,
           contentStyle: { backgroundColor: theme["--color-sheet-solid"] } }} />
       {/* A Library file and a meeting's notes and transcript, over the Library tab. */}
-      <Stack.Screen name="file/[id]" options={{ headerBackTitle: "Library", title: "" }} />
-      <Stack.Screen name="meeting/[id]/index" options={{ headerBackTitle: "Library", title: "" }} />
-      <Stack.Screen name="meeting/[id]/transcript" options={{ headerBackTitle: "Meeting", title: "Transcript" }} />
+      <Stack.Screen name="file/[id]" options={{ ...glass, title: "" }} />
+      <Stack.Screen name="meeting/[id]/index" options={{ ...glass, title: "" }} />
+      <Stack.Screen name="meeting/[id]/transcript" options={{ ...glass, title: "Transcript" }} />
       {/* Settings, from the gear on Chats, and its pages. */}
-      <Stack.Screen name="settings/index" options={{ headerBackTitle: "Chats", title: "Settings" }} />
-      <Stack.Screen name="settings/notifications" options={{ headerBackTitle: "Settings", title: "Notifications" }} />
-      <Stack.Screen name="settings/chats" options={{ headerBackTitle: "Settings", title: "Chats" }} />
-      <Stack.Screen name="settings/connection" options={{ headerBackTitle: "Settings", title: "Connection" }} />
-      <Stack.Screen name="settings/computer" options={{ headerBackTitle: "Settings", title: "On your computer" }} />
-      <Stack.Screen name="settings/about" options={{ headerBackTitle: "Settings", title: "About" }} />
+      <Stack.Screen name="settings/index" options={{ ...glass, title: "Settings" }} />
+      <Stack.Screen name="settings/notifications" options={{ ...glass, title: "Notifications" }} />
+      <Stack.Screen name="settings/chats" options={{ ...glass, title: "Chats" }} />
+      <Stack.Screen name="settings/connection" options={{ ...glass, title: "Connection" }} />
+      <Stack.Screen name="settings/computer" options={{ ...glass, title: "On your computer" }} />
+      <Stack.Screen name="settings/about" options={{ ...glass, title: "About" }} />
       <Stack.Screen name="approval/[id]" options={{ headerShown: false, animation: "none" }} />
       <Stack.Screen name="needs-you" options={{ headerShown: false, animation: "none" }} />
     </Stack>

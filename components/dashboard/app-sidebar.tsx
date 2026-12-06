@@ -38,6 +38,7 @@ import { useChats } from "./chat-list";
 import { removeWithUndo, useRemoving } from "./undo-remove";
 import { warmScreen } from "./warm";
 import { ChannelIcon, PerryMark } from "./common";
+import { HistoryButtons } from "./history-buttons";
 import { StatusIndicator, statusLabel } from "./status-indicator";
 import { useNeedsYouCount } from "./needs-you-count";
 import { UpdateControl } from "./updates";
@@ -76,6 +77,8 @@ export function AppSidebar() {
               <PerryMark className="size-8" />
               <span className="truncate text-md font-semibold tracking-[-0.01em]" translate="no">{assistant}</span>
             </SidebarMenuButton>
+            {/* In the desktop app, back and forward beside the name, as T3 Code's app has them (app/globals.css). */}
+            <HistoryButtons />
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>

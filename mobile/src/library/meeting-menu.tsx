@@ -15,8 +15,8 @@ export function MeetingMenu({ disabled, onRename, onDelete }: { disabled: boolea
   return (
     <Menu accessible accessibilityLabel="Meeting options" accessibilityRole="button" actions={disabled ? [] : ACTIONS}
       onPressAction={({ nativeEvent }) => { if (nativeEvent.event === "rename") onRename(); else if (nativeEvent.event === "delete") onDelete(); }}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Meeting options" disabled={disabled} hitSlop={8} className="h-9 w-9 items-center justify-center">
-        <SymbolView name="ellipsis.circle" size={22} tintColorClassName={disabled ? "accent-foreground-muted" : "accent-primary"} type="monochrome" />
+      <Pressable accessibilityRole="button" accessibilityLabel="Meeting options" disabled={disabled} hitSlop={8} className="min-h-[44px] min-w-[44px] items-center justify-center">
+        <SymbolView name="ellipsis" size={20} tintColorClassName={disabled ? "accent-icon-subtle" : "accent-icon"} type="monochrome" />
       </Pressable>
     </Menu>
   );

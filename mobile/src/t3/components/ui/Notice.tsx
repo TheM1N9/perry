@@ -1,6 +1,7 @@
 // From T3 Code's apps/mobile/src/components/ui/Notice.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
+// Perry's edits: `announce` false keeps a notice on a screen behind another from being read out.
 import { useGT } from "../../lib/gt";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { AccessibilityInfo, Platform, Pressable, View } from "react-native";
 
 import { cn } from "../../lib/cn";
@@ -16,13 +17,17 @@ export function Notice(props: {
   readonly floating?: boolean;
   readonly onDismiss?: () => void;
   readonly dismissLabel?: string;
+  readonly announce?: boolean;
 }) {
   const gt = useGT();
   const danger = props.tone === "danger";
+  // Read when the message changes, not when the screen it is on comes to the front.
+  const announce = useRef(props.announce ?? true);
+  announce.current = props.announce ?? true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces the message to VoiceOver through AccessibilityInfo
   useEffect(() => {
     // Live regions reach TalkBack; VoiceOver needs an explicit announcement.
-    if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(props.message);
+    if (Platform.OS === "ios" && announce.current) AccessibilityInfo.announceForAccessibility(props.message);
   }, [props.message]);
 
   const content = (

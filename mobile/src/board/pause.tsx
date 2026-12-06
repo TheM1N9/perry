@@ -48,9 +48,10 @@ export function usePauseControl({ serverKey, view, disabled, onError }: { server
   const word = saving === true ? "Pausing…" : saving === false ? "Resuming…" : isPaused ? "Resume" : "Pause";
   const button = (
     <Pressable testID="board-pause" accessibilityRole="button" accessibilityLabel={word} accessibilityState={{ disabled: off, busy: saving !== null }} disabled={off} onPress={open}
-      hitSlop={8} className={`min-h-[44px] min-w-[44px] flex-row items-center justify-center gap-1.5 active:opacity-60 ${off && saving === null ? "opacity-40" : ""}`}>
-      <SymbolView name={isPaused ? "play" : "pause"} size={15} tintColorClassName="accent-primary-text" type="monochrome" />
-      <Text className="font-t3-medium text-base text-primary-text">{word}</Text>
+      hitSlop={8} className={`min-h-[44px] min-w-[44px] flex-row items-center justify-center gap-1.5 px-2 active:opacity-60 ${off && saving === null ? "opacity-40" : ""}`}>
+      {/* A round bar button, as T3's header buttons are: the foreground's colour, not the brand's. */}
+      <SymbolView name={isPaused ? "play" : "pause"} size={16} tintColorClassName="accent-icon" type="monochrome" weight="semibold" />
+      <Text className="font-t3-semibold text-base text-foreground">{word}</Text>
     </Pressable>
   );
   return { button, sheet, paused, open, isPaused, off, busy: saving !== null };

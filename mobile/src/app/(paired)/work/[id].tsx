@@ -10,10 +10,11 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, TextInput, View } from "react-native";
-import { useMutation, useOptionalQuery } from "@/client/react";
+import { functionName } from "@/client/backend";
+import { useConvex, useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import type { BoardThread, FeedItem, ThreadView } from "@/convex/board";
+import type { BoardThread, BoardView, FeedItem, ThreadView } from "@/convex/board";
 import type { ModelOption } from "@/convex/lib/commands";
 import { ENGINE_LABELS, parseModelKey } from "@/convex/lib/engines";
 import { errorText } from "@/lib/format";
@@ -28,9 +29,12 @@ import { RunSteps } from "~/chats/work";
 import { usePerry } from "~/perry/provider";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
+import { ListRowLayout } from "~/t3/components/ui/ListRowLayout";
+import { ListSection } from "~/t3/components/ui/ListSection";
+import { RowPressable } from "~/t3/components/ui/RowPressable";
+import { MOBILE_SHAPE } from "~/t3/lib/designTokens";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
-import { useColors } from "~/theme";
-import { ConnectionBanner, Empty, Loading } from "~/ui";
+import { ConnectionBanner, Empty } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -43,23 +47,41 @@ const NOTE_MAX = 4000;
 
 const NOUN: Record<BoardThread["kind"], string> = { chat: "Chat", task: "Task", job: "Schedule", heartbeat: "Schedule", watch: "Page watch", goal: "Goal", agent: "Agent" };
 
+const BOARD = functionName(api.board.get);
+
 export default function WorkItem() {
   const { id = "" } = useLocalSearchParams<{ id: string }>();
   const { session } = usePerry();
   const key = session!.server.key;
+  const client = useConvex();
   const view = useOptionalQuery(api.board.thread, { key, id });
-  const colors = useColors();
-  const thread = view.value?.thread;
+  // Until its own page comes (one the Board asked ahead comes at once), the Board's row for it: its name and how it
+  // stands, in the places the page puts them.
+  const listed = view.value === undefined ? (client.snapshot(BOARD, { key }).value as BoardView | undefined)?.threads.find((each) => each.id === id) : undefined;
+  const thread = view.value?.thread ?? listed;
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <View className="flex-1 bg-screen">
       <Stack.Screen options={{ title: thread ? NOUN[thread.kind] : "" }} />
       <KeyboardScroll>
         <ConnectionBanner />
-        {view.unavailable ? <Empty title="Can't open this" message="Perry can't show this work right now. Try again in a moment." />
-          : view.value === undefined ? <Loading label="Opening" />
-            : !view.value || !thread ? <Empty title="It's gone" message="This work is no longer on the Board." />
-              : <Item view={view.value} thread={thread} serverKey={key} />}
+        {view.unavailable && !view.value && listed ? <Head thread={listed} /> : null}
+        {view.unavailable && !view.value ? <Empty title="Can't open this" message="Perry can't show this work right now. Try again in a moment." />
+          : view.value === undefined ? listed ? <Head thread={listed} /> : null
+            : !view.value || !view.value.thread ? <Empty title="It's gone" message="This work is no longer on the Board." />
+              : <Item view={view.value} thread={view.value.thread} serverKey={key} />}
       </KeyboardScroll>
+    </View>
+  );
+}
+
+/** Its name and how it stands, at the top of the page. */
+function Head({ thread }: { thread: BoardThread }) {
+  return (
+    <View testID="work-item" className="gap-1.5">
+      <Text selectable className="font-t3-bold text-2xl text-foreground">{thread.title}</Text>
+      <Standing thread={thread} />
+      {thread.now && thread.status !== "failed" ? <Text selectable className="text-sm text-foreground-secondary">{thread.now}</Text> : null}
+      {thread.status === "failed" && thread.fix ? <Text selectable className="text-sm text-danger-foreground">{thread.fix.reason}</Text> : null}
     </View>
   );
 }
@@ -91,19 +113,15 @@ function Item({ view, thread, serverKey }: { view: ThreadView; thread: BoardThre
   const running = thread.status === "working" || thread.status === "waiting";
   return (
     <>
-      <View testID="work-item" className="gap-1.5">
-        <Text selectable className="font-t3-bold text-xl text-foreground">{thread.title}</Text>
-        <Standing thread={thread} />
-        {thread.now && thread.status !== "failed" ? <Text selectable className="text-sm text-foreground-secondary">{thread.now}</Text> : null}
-        {thread.status === "failed" && thread.fix ? <Text selectable className="text-sm text-danger-foreground">{thread.fix.reason}</Text> : null}
-      </View>
+      <Head thread={thread} />
       <Actions view={view} thread={thread} raw={raw} serverKey={serverKey} />
       <Section title="What was asked"><Clamp text={thread.ask || thread.title} /></Section>
       {engine || thread.holder?.machine ? (
-        <View className="gap-3">
+        <ListSection>
           {engine ? <Fact label="Engine" value={engine} /> : null}
+          {engine && thread.holder?.machine ? <View className="ml-4 h-px bg-border-subtle" /> : null}
           {thread.holder?.machine ? <Fact label="Computer" value={thread.holder.machine} /> : null}
-        </View>
+        </ListSection>
       ) : null}
       {view.plan?.length ? (
         <Section title="Plan">
@@ -225,7 +243,7 @@ function Actions({ view, thread, raw, serverKey }: { view: ThreadView; thread: B
   }
   const chat = thread.chatId ?? thread.sourceChatId;
   return (
-    <View className="gap-2.5">
+    <View className="gap-3">
       {acts.length ? (
         <View className="flex-row flex-wrap gap-2">
           {acts.map((act) => (
@@ -243,14 +261,15 @@ function Actions({ view, thread, raw, serverKey }: { view: ThreadView; thread: B
   );
 }
 
+/** The chat it runs in, as a row of T3's grouped list. */
 function OpenChat({ id }: { id: string }) {
-  const theme = useUniwindTheme();
   return (
-    <Pressable accessibilityRole="link" accessibilityLabel="Open the chat" onPress={() => router.push({ pathname: "/chat/[id]", params: { id, from: "work" } })}
-      hitSlop={6} className="min-h-[44px] flex-row items-center gap-1 self-start active:opacity-60">
-      <Text className="font-t3-medium text-base text-primary-text">Open the chat</Text>
-      <SymbolView name="chevron.right" size={13} tintColor={theme["--color-primary-text"]} type="monochrome" weight="semibold" />
-    </Pressable>
+    <ListSection>
+      <RowPressable accessibilityRole="link" accessibilityLabel="Open the chat" onPress={() => router.push({ pathname: "/chat/[id]", params: { id, from: "work" } })} className="bg-grouped-card">
+        <ListRowLayout icon="bubble.left" label="Open the chat"
+          accessory={<SymbolView name="chevron.right" size={14} tintColorClassName="accent-icon-subtle" type="monochrome" weight="semibold" />} />
+      </RowPressable>
+    </ListSection>
   );
 }
 
@@ -284,19 +303,19 @@ function Labelled({ label, danger, children }: { label: string; danger?: boolean
 function Section({ title, docked, children }: { title: string; docked?: boolean; children: ReactNode }) {
   return (
     <View className="gap-2">
-      <Text accessibilityRole="header" textRole="footnote" className="px-1 font-t3-medium text-foreground-muted">{title}</Text>
-      {/* A box to write in looks like the chat's docked cards (~/chats/dock.tsx), plain in either theme. */}
-      <View className={docked ? "gap-3 rounded-[20px] border border-border bg-card-alt p-4" : "gap-3 rounded-[20px] bg-grouped-card p-4"}>{children}</View>
+      <Text accessibilityRole="header" textRole="footnote" className="px-2 font-t3-medium text-foreground-muted android:px-4">{title}</Text>
+      {/* A box to write in is T3's composer surface; the rest, T3's grouped surface. */}
+      <View className={docked ? "gap-3 border border-composer-border bg-composer-surface p-3" : "gap-3 border-continuous bg-grouped-card p-4"} style={{ borderRadius: docked ? 26 : MOBILE_SHAPE.group.ios }}>{children}</View>
     </View>
   );
 }
 
 function Fact({ label, value }: { label: string; value: string }) {
   return (
-    <View className="min-w-0 gap-0.5 rounded-2xl bg-grouped-card px-4 py-3">
-      <Text className="text-xs text-foreground-muted">{label}</Text>
+    <View className="min-h-[52px] min-w-0 flex-row items-center gap-3 px-4 py-3.5">
+      <Text className="text-base text-foreground-muted">{label}</Text>
       {/* One line, cut short with an ellipsis: never a model's name broken at its hyphen. */}
-      <Text selectable numberOfLines={1} ellipsizeMode="tail" className="text-sm text-foreground">{value}</Text>
+      <Text selectable numberOfLines={1} ellipsizeMode="tail" className="min-w-0 flex-1 text-right text-base text-foreground">{value}</Text>
     </View>
   );
 }
@@ -373,11 +392,11 @@ function Note({ label, placeholder, sent, max, onSent, send }: { label: string; 
     <Section title={label} docked>
       <TextInput accessibilityLabel={label} value={text} onChangeText={setText} placeholder={placeholder} placeholderTextColor={theme["--color-placeholder"]}
         multiline maxLength={max} editable={!busy && !offline}
-        className={`min-h-[54px] rounded-2xl border border-control-border bg-input px-3.5 py-3 font-sans text-base text-foreground ${busy || offline ? "opacity-50" : ""}`} />
+        className={`min-h-[48px] px-1.5 py-1 font-sans text-base text-foreground ${busy || offline ? "opacity-50" : ""}`} />
       <View className="flex-row items-center gap-3">
-        <Action label={busy ? "Sending…" : "Send"} accessibilityLabel={`Send: ${label}`} tone="primary" disabled={!text.trim() || busy || offline} loading={busy} onPress={() => void submit()} />
         {/* How much is left, once it starts to matter. */}
-        {text.length > max * 0.8 ? <Text accessibilityLiveRegion="polite" className="ml-auto text-xs tabular-nums text-foreground-muted">{`${text.length} / ${max}`}</Text> : null}
+        {text.length > max * 0.8 ? <Text accessibilityLiveRegion="polite" className="pl-1.5 text-xs tabular-nums text-foreground-muted">{`${text.length} / ${max}`}</Text> : null}
+        <View className="ml-auto"><Action label={busy ? "Sending…" : "Send"} accessibilityLabel={`Send: ${label}`} tone="primary" disabled={!text.trim() || busy || offline} loading={busy} onPress={() => void submit()} /></View>
       </View>
       {said ? <Text accessibilityRole={said.tone === "error" ? "alert" : undefined} accessibilityLiveRegion="polite" className={`text-sm ${said.tone === "error" ? "text-danger-foreground" : "text-foreground-muted"}`}>{said.text}</Text> : null}
     </Section>

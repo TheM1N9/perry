@@ -4,6 +4,7 @@ import "../../global.css";
 import { InterTight_400Regular } from "@expo-google-fonts/inter-tight/400Regular";
 import { InterTight_500Medium } from "@expo-google-fonts/inter-tight/500Medium";
 import { InterTight_600SemiBold } from "@expo-google-fonts/inter-tight/600SemiBold";
+import { InterTight_700Bold } from "@expo-google-fonts/inter-tight/700Bold";
 import { JetBrainsMono_400Regular } from "@expo-google-fonts/jetbrains-mono/400Regular";
 import { useFonts } from "expo-font";
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
@@ -18,7 +19,7 @@ import { useColors } from "~/theme";
 import { Loading } from "~/ui";
 
 export default function RootLayout() {
-  const [loaded, failed] = useFonts({ InterTight_400Regular, InterTight_500Medium, InterTight_600SemiBold, JetBrainsMono_400Regular });
+  const [loaded, failed] = useFonts({ InterTight_400Regular, InterTight_500Medium, InterTight_600SemiBold, InterTight_700Bold, JetBrainsMono_400Regular });
   const colors = useColors();
   const base = useColorScheme() === "dark" ? DarkTheme : DefaultTheme;
   // Without the fonts the system's are used (theme.ts).

@@ -13,6 +13,7 @@ import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
+import { functionName } from "@/client/backend";
 import { useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { PendingApproval } from "@/convex/approvals";
@@ -24,13 +25,14 @@ import { usePauseControl } from "~/board/pause";
 import { ApprovalRow, Lane, MissedRow, NeedRow, Slot, WorkRow } from "~/board/rows";
 import { describeSettled, type Outcome } from "~/needs-you/decide";
 import { serverNow } from "~/perry/clock";
+import { usePrefetch } from "~/perry/prefetch";
 import { usePerry } from "~/perry/provider";
 import { PushCard } from "~/push/cards";
 import { usePush } from "~/push/push";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { EmptyState } from "~/t3/components/ui/EmptyState";
-import { font, useColors } from "~/theme";
 import { ConnectionBanner } from "~/ui";
+import { tabTitle, UnderBar } from "~/ui/header";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -47,10 +49,13 @@ const OUTCOME_MS = 4000;
 
 type Focus = { approval?: string; question?: string; chat?: string; answering?: string };
 
+/** Board pages asked ahead, at most. */
+const AHEAD = 4;
+const THREAD = functionName(api.board.thread);
+
 export default function Board() {
   const { session, connection } = usePerry();
   const { key, serverId } = session!.server;
-  const colors = useColors();
   const focused = useIsFocused();
   const { outcome, say } = usePush();
   const focus = useLocalSearchParams<Focus>();
@@ -87,6 +92,14 @@ export default function Board() {
     return () => clearTimeout(timer);
   }, [serverId, keptKey]);
   const lanes = live ?? last ?? kept;
+  // The pages the owner is likely to open, asked ahead so they open at once: what needs them first, then the work
+  // going on, then what is done.
+  const ahead = useMemo(() => !live ? [] : [
+    ...live.needs.flatMap((need) => need.kind === "review" ? [need.work.id] : need.kind === "task-question" ? [`task:${need.taskId}`] : []),
+    ...live.working.map((work) => work.id),
+    ...live.done.map((work) => work.id),
+  ].slice(0, AHEAD).map((id) => ({ name: THREAD, args: { key, id } })), [live, key]);
+  usePrefetch(ahead, focused && !offline);
   // Read only offline, or while the lanes shown are not live yet. Out of focus (a sheet over it) its reads pause, but
   // what it shows is still the last live Board, so its buttons stay as they were rather than dimming behind the sheet.
   const readOnly = offline || (!live && (focused || !last));
@@ -154,18 +167,14 @@ export default function Board() {
   const empty = lanes !== null && !shownApproval && !needs.length && !lanes.working.length && !lanes.next.length && !lanes.done.length && !lanes.failed.length;
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <View className="flex-1 bg-screen">
       <Stack.Screen options={{
-        title: "Board",
-        headerRight: () => control.button,
         // While Perry is paused the title says so, in place of "Board".
-        headerTitle: control.paused
-          ? () => <Text testID="board-paused" accessibilityRole="header" style={{ fontFamily: font("semibold").fontFamily }} className="text-[17px] text-warning-foreground">Perry is paused</Text>
-          : undefined,
+        ...tabTitle("Board", control.paused ? { title: "Perry is paused", tone: "warning", testID: "board-paused" } : undefined),
+        headerRight: () => control.button,
       }} />
-      <ProgressLine active={updating} />
       <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
-        contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-10 pt-3">
+        contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-10 pt-2">
         {/* Lanes there at first paint just show; ones that come later fade in where they land; going, they collapse. */}
         <LayoutAnimationConfig skipEntering>
           <ConnectionBanner />
@@ -184,7 +193,7 @@ export default function Board() {
             </Collapse>
           ) : null}
           {!lanes ? checking ? <Text accessibilityLiveRegion="polite" className="px-2 text-sm text-foreground-muted">Checking what Perry is doing…</Text> : null
-            : empty ? <Animated.View entering={FADE_IN} className="py-6"><EmptyState variant="plain" title="Nothing needs you" detail="Perry isn't working on anything right now." /></Animated.View> : (
+            : empty ? <Animated.View entering={FADE_IN} className="py-16"><EmptyState variant="plain" title="Nothing needs you" detail="Perry isn't working on anything right now." /></Animated.View> : (
               <>
                 {needs.length ? (
                   <Collapse leaving={needsLeaving} gap={GAP} onGone={finishNeeds}>
@@ -228,6 +237,7 @@ export default function Board() {
             )}
         </LayoutAnimationConfig>
       </ScrollView>
+      <UnderBar><ProgressLine active={updating} /></UnderBar>
       {control.sheet}
     </View>
   );

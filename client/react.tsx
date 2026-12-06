@@ -32,6 +32,12 @@ export function useConnection() {
   return useSyncExternalStore(client.subscribeConnection, client.connectionSnapshot, () => "connecting" as const);
 }
 
+/** Moves on whenever the client has let go of what no screen shows: what was made ready ahead can be asked again. */
+export function useDropped() {
+  const client = useClient();
+  return useSyncExternalStore(client.subscribeDropped, client.droppedSnapshot, () => 0);
+}
+
 type Query = FunctionReference<"query", "public">;
 
 function useQueryState<Q extends Query>(query: Q, args: FunctionArgs<Q> | "skip") {
@@ -57,6 +63,18 @@ export function useQuery<Q extends Query>(query: Q, args: FunctionArgs<Q> | "ski
   const state = useQueryState(query, args);
   if (state?.error) throw state.error;
   return state?.loaded ? state.value as FunctionReturnType<Q> : undefined;
+}
+
+/**
+ * Whether what useQuery gives for the same read has come since the screen opened, not from memory: before saying that
+ * something is gone, which an older answer can be wrong about.
+ */
+export function useIsCurrent<Q extends Query>(query: Q, args: FunctionArgs<Q>) {
+  const client = useClient();
+  const name = functionName(query);
+  const argsKey = JSON.stringify(args ?? {});
+  const subscribe = useCallback((notify: () => void) => client.subscribe(name, JSON.parse(argsKey), notify), [client, name, argsKey]);
+  return useSyncExternalStore(subscribe, () => client.isCurrent(name, JSON.parse(argsKey)), () => false);
 }
 
 /**

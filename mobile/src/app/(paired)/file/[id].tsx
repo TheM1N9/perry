@@ -25,8 +25,8 @@ import { usePerry } from "~/perry/provider";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { Button } from "~/t3/components/ui/Button";
-import { useColors } from "~/theme";
-import { ConnectionBanner, Empty, Loading } from "~/ui";
+import { MOBILE_SHAPE } from "~/t3/lib/designTokens";
+import { ConnectionBanner, Empty } from "~/ui";
 import { useSteady } from "~/ui/steady";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
@@ -41,7 +41,6 @@ export default function FilePage() {
   const { session, connection } = usePerry();
   const { key, url, serverId } = session!.server;
   const server = useMemo<Server>(() => ({ url, key }), [url, key]);
-  const colors = useColors();
   const offline = connection.status !== "online";
   const detail = useOptionalQuery(api.library.get, { key, id });
   // Offline, or until Perry answers: what the kept list knows of it.
@@ -53,7 +52,6 @@ export default function FilePage() {
   }, [serverId, id]);
   // Perry's answer; until then the kept copy paints at once; gone only once Perry says so, or offline with no copy.
   const item: Shown | null | undefined = detail.value !== undefined ? detail.value : kept ? kept : kept === null && (offline || detail.unavailable) ? null : undefined;
-  const opening = useSteady(item === undefined && !offline);
   // Whether this page is the one showing: a delete that ends after the owner left it (its chat opened, or back) must
   // not go back from another screen. Kept here, not in the file's view, which Perry's answer that the file is gone
   // replaces before the delete itself has answered.
@@ -63,11 +61,12 @@ export default function FilePage() {
   useEffect(() => () => { here.current = false; }, []);
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <View className="flex-1 bg-screen">
       <Stack.Screen options={{ title: item ? noun(item) : "" }} />
       <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-12 pt-3">
         <ConnectionBanner />
-        {item === undefined ? opening ? <Loading label="Opening" /> : null
+        {/* Not in the kept list and not come yet: the page's frame, and the file in it as soon as Perry answers. */}
+        {item === undefined ? null
           : item === null ? <Empty title="This file isn't here" message={offline ? "Can't reach Perry, and this file isn't in the list kept on this phone." : "It may have been deleted."} />
             : <FileView key={item.id} item={item} live={detail.value != null} server={server} offline={offline} here={here} />}
       </ScrollView>
@@ -134,11 +133,11 @@ function FileView({ item, live, server, offline, here }: { item: Shown; live: bo
   const folder = item.path ? item.path.replace(/[\\/][^\\/]*$/, "") : "";
   return (
     <>
-      <Text testID="library-file-name" selectable className="font-t3-bold text-xl text-foreground">{item.name}</Text>
+      <Text testID="library-file-name" selectable className="font-t3-bold text-2xl text-foreground">{item.name}</Text>
       <View testID="library-preview" accessibilityLabel={preview === "image" ? item.name : undefined} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
         {preview === "image" ? <Picture item={item} server={server} offline={offline} width={width} />
           : (
-            <View className="h-44 overflow-hidden rounded-[20px] bg-grouped-card">
+            <View className="h-44 overflow-hidden border-continuous bg-grouped-card" style={{ borderRadius: MOBILE_SHAPE.group.ios }}>
               <Thumb item={item} server={server} large />
             </View>
           )}
@@ -152,18 +151,22 @@ function FileView({ item, live, server, offline, here }: { item: Shown; live: bo
       {/* Share from the phone's own copy needs no word: the share sheet is the answer. */}
       {working && (!onPhone || busy === "open") ? <Text accessibilityLiveRegion="polite" className="text-sm text-foreground-muted">{onPhone ? "Opening the file…" : "Getting the file from Perry…"}</Text> : null}
       {said ? <Text accessibilityRole={said.tone === "error" ? "alert" : undefined} accessibilityLiveRegion="polite" className={`text-sm ${said.tone === "error" ? "text-danger-foreground" : "text-foreground-muted"}`}>{said.text}</Text> : null}
-      <View accessibilityLabel="Details" className="overflow-hidden rounded-[20px] bg-grouped-card">
+      {/* T3's grouped list: a label and its value on each row, a hairline between them. */}
+      <View accessibilityLabel="Details" className="overflow-hidden border-continuous bg-grouped-card" style={{ borderRadius: MOBILE_SHAPE.group.ios }}>
         <Fact first label="Size" value={`${bytes(item.size)} · ${noun(item)}`} />
         <Fact label="Added" value={fullDate(item.createdAt)} />
         <Fact label="By" value={`${BY[item.by]} · ${HOW[item.how]}`} />
         {chat ? (
+          <>
+          <View className="ml-4 h-px bg-border-subtle" />
           <Pressable testID="library-file-source" accessibilityRole="link" accessibilityLabel={`Chat: ${item.source.label}`} accessibilityHint="Opens the chat"
             onPress={() => router.push({ pathname: "/chat/[id]", params: { id: chat } })}
-            className="min-h-12 flex-row items-center gap-3 border-t border-separator px-4 py-3 active:bg-row-hover">
-            <Text className="w-[72px] text-sm text-foreground-muted">Chat</Text>
-            <Text numberOfLines={2} className="min-w-0 flex-1 text-sm text-foreground">{item.source.label}</Text>
-            <SymbolView name="chevron.right" size={13} tintColorClassName="accent-icon-muted" type="monochrome" />
+            className="min-h-[52px] flex-row items-center gap-3 px-4 py-3.5 active:bg-row-hover">
+            <Text className="w-[76px] text-base text-foreground-muted">Chat</Text>
+            <Text numberOfLines={2} className="min-w-0 flex-1 text-base text-foreground">{item.source.label}</Text>
+            <SymbolView name="chevron.right" size={14} tintColorClassName="accent-icon-subtle" type="monochrome" weight="semibold" />
           </Pressable>
+          </>
         ) : <Fact testID="library-file-source" label="From" value={fromLabel(item)} />}
         {item.project ? <Fact label="Project" value={item.project.name} /> : null}
         {folder ? <Fact label="Saved in" value={folder} mono /> : null}
@@ -175,10 +178,13 @@ function FileView({ item, live, server, offline, here }: { item: Shown; live: bo
 
 function Fact({ label, value, first = false, mono = false, testID }: { label: string; value: string; first?: boolean; mono?: boolean; testID?: string }) {
   return (
-    <View testID={testID} accessible accessibilityLabel={`${label}: ${value}`} className={`min-h-12 flex-row items-start gap-3 px-4 py-3 ${first ? "" : "border-t border-separator"}`}>
-      <Text className="w-[72px] text-sm text-foreground-muted">{label}</Text>
-      <Text selectable className={`min-w-0 flex-1 text-sm text-foreground ${mono ? "font-mono text-xs" : ""}`}>{value}</Text>
+    <>
+    {first ? null : <View className="ml-4 h-px bg-border-subtle" />}
+    <View testID={testID} accessible accessibilityLabel={`${label}: ${value}`} className="min-h-[52px] flex-row items-start gap-3 px-4 py-3.5">
+      <Text className="w-[76px] text-base text-foreground-muted">{label}</Text>
+      <Text selectable className={`min-w-0 flex-1 text-base text-foreground ${mono ? "font-mono text-xs" : ""}`}>{value}</Text>
     </View>
+    </>
   );
 }
 
@@ -208,15 +214,16 @@ function Picture({ item, server, offline, width }: { item: Shown; server: Server
   const source = shown ? { uri: shown } : null;
   if (failed || !source) {
     return (
-      <View className="items-center justify-center gap-2 rounded-[20px] bg-grouped-card px-6" style={{ height: side * 0.75 }}>
+      <View className="items-center justify-center gap-2 border-continuous bg-grouped-card px-6" style={{ height: side * 0.75, borderRadius: MOBILE_SHAPE.group.ios }}>
         <SymbolView name="photo" size={32} tintColorClassName="accent-icon-muted" type="monochrome" />
-        <Text className="text-center text-sm text-foreground-muted">{failed ? "This picture couldn't load." : offline ? "This picture needs Perry to show." : "Loading the picture…"}</Text>
+        {/* While it comes, its place and a picture's mark, with nothing to read. */}
+        {failed || offline ? <Text className="text-center text-sm text-foreground-muted">{failed ? "This picture couldn't load." : "This picture needs Perry to show."}</Text> : null}
       </View>
     );
   }
   return (
     <ScrollView maximumZoomScale={4} minimumZoomScale={1} bouncesZoom centerContent showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}
-      style={{ width: side, height: side }} className="rounded-[20px] bg-grouped-card">
+      style={{ width: side, height: side, borderRadius: MOBILE_SHAPE.group.ios }} className="border-continuous bg-grouped-card">
       <Image testID="library-picture" accessibilityLabel={item.name} accessibilityIgnoresInvertColors resizeMode="contain" onError={() => { if (refetched.current) setFailed(true); else { refetched.current = true; setShown(null); } }}
         source={source} style={{ width: side, height: side }} />
     </ScrollView>

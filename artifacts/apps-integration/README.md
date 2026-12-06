@@ -87,7 +87,10 @@ owner.
     moves between Perry's updates, and a schedule in Up next with its time.
     `boardStopsARunningItem`: the chat's row opens its work page ("Working
     for …"); Stop asks in an action sheet (drawn in the page on the web) and
-    the reply stops. `boardAnswersATaskFromItsSheet`: the question's row opens
+    the reply stops. `boardQuestionNotCalledAnsweredFromMemory`: the proxy gives
+    the phone the task's page as it was before it asked, then holds the next read
+    three seconds; the question opened meanwhile is never called answered, and
+    shows once Perry answers. `boardAnswersATaskFromItsSheet`: the question's row opens
     its sheet (`/ask/question:<id>`), the answer goes with Continue, and the
     task leaves Needs you for Working (or, the fake engine being quick, Done
     today). `boardPausesAndResumes`: the header's Pause and Resume, "Perry is
@@ -98,25 +101,30 @@ owner.
     label from its first line, since a badge adds its count under it.
 13. The To-dos tab (`todosTab…` and the steps after it), each ending in a
     screenshot (`18-` to `29-`). `todosTabQuickAddReadsTheTime`: "call Sam
-    2pm" in "Add a to-do" (`[data-testid="todo-add"]`) reads "Today, 2:00 PM"
-    (or "Tomorrow, 2:00 PM" once 2 pm has passed on the owner's clock) in
-    `[data-testid="todo-reading"]`; Add to-do puts it on `todos:board` at 2 pm
-    in Perry's timezone, in Today (or Later). `todosTickThenUndo`: its circle
+    2pm" in "Add a to-do" (`[data-testid="todo-add"]`) reads Today (or Tomorrow
+    after 2 pm) with the time in the browser's locale in `[data-testid="todo-reading"]`.
+    Add to-do puts it on `todos:board` at 2 pm on the phone's clock, in Today
+    (or Later). `todosTickThenUndo`: its circle
     (`Done: “call Sam”`) moves it to Done today with `todos:setDone` sent, and
     the Undo notice (`[data-testid="todo-undo"]`) brings it back.
     `todosSwipeToTomorrowThenUndo`: made today's first if it was added for
     tomorrow, a mouse drag right across its row moves it to tomorrow at 2 pm
     (a `todos:edit` sent), and Undo puts back its time (a second one).
     `todosEditSheetRenamesAndRepeats`: its row opens the sheet (`/todo/<id>`,
-    `[data-testid="todo-sheet"]`); a new title (`[data-testid="todo-title"]`)
-    and Every day read back as "Call Sam back" repeating `0 14 * * *`.
+    `[data-testid="todo-sheet"]`); a rejected rename keeps the new title in
+    `[data-testid="todo-title"]`. After retrying and setting Every day, the
+    to-do reads back as "Call Sam back" repeating `0 14 * * *`.
     `todosDeleteConfirmedThenUndo`: the sheet's Delete asks in an action sheet,
     deletes, and Undo restores it with its time and repeat.
     `todoNotificationOpensTheTab`: a to-do's notification, opened from the
-    Chats tab, lands on `/todos` with the row lit for a moment.
-    `todosUndoTheFirstDeleteAfterARelaunch`: a reload paints the list kept on
-    the phone first; a full swipe left on "Buy milk" deletes it, and Undo at
+    Chats tab, lands on `/todos` and scrolls to an offscreen row to highlight it.
+    `todosUndoTheFirstDeleteAfterARelaunch`: the phone keeps "Buy milk" after
+    switching tabs, and a reload shows it. A full swipe left deletes it, and Undo at
     once brings it back.
+    `todoSheetSaysItsReadFailed`: with `todos:board` failing, a to-do's sheet
+    opened cold says Perry can't show it, over the copy kept on the phone, read
+    only and with no spinner; once Perry answers it can be edited. With nothing
+    kept, the message shows alone.
 14. The Library tab (`libraryFileMadeByPerry` and the steps after it), each
     ending in a screenshot (`30-` to `41-`). `libraryFileMadeByPerry`: the
     fake agent shows a file in its reply (`TOOL share_file {"path": …}`),

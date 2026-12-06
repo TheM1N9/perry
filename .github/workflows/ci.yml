@@ -75,6 +75,41 @@ jobs:
             artifacts/security-audit-20261028/*result.json
           if-no-files-found: ignore
 
+  # Back and forward in the desktop app on each system (artifacts/desktop-history/platform.mjs): the app's preload and
+  # mouse wiring in a real Electron window. Only the pet's packages, so it is quick.
+  desktop-history:
+    name: desktop history (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pet/pnpm-lock.yaml
+      - run: pnpm install --dir pet --frozen-lockfile
+      - run: pnpm --dir pet exec node node_modules/electron/install.js
+      # Ubuntu's runner allows no sandbox for an unpackaged Electron, and has no display but Xvfb.
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a pnpm --dir pet exec electron --no-sandbox ../artifacts/desktop-history/platform.mjs "$RUNNER_TEMP/desktop-history"
+      - if: runner.os != 'Linux'
+        run: pnpm --dir pet exec electron ../artifacts/desktop-history/platform.mjs "${{ runner.temp }}/desktop-history"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: 14
+          name: desktop-history-${{ runner.os }}
+          path: ${{ runner.temp }}/desktop-history
+          if-no-files-found: ignore
+
   # The other half of the Windows replays (see the top of this file).
   windows-replays:
     name: replays (windows-latest, 2/2)
