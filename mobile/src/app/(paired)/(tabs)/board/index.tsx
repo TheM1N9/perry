@@ -13,6 +13,7 @@ import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
+import { functionName } from "@/client/backend";
 import { useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { PendingApproval } from "@/convex/approvals";
@@ -24,6 +25,7 @@ import { usePauseControl } from "~/board/pause";
 import { ApprovalRow, Lane, MissedRow, NeedRow, Slot, WorkRow } from "~/board/rows";
 import { describeSettled, type Outcome } from "~/needs-you/decide";
 import { serverNow } from "~/perry/clock";
+import { usePrefetch } from "~/perry/prefetch";
 import { usePerry } from "~/perry/provider";
 import { PushCard } from "~/push/cards";
 import { usePush } from "~/push/push";
@@ -46,6 +48,10 @@ const GAP = 20;
 const OUTCOME_MS = 4000;
 
 type Focus = { approval?: string; question?: string; chat?: string; answering?: string };
+
+/** Board pages asked ahead, at most. */
+const AHEAD = 4;
+const THREAD = functionName(api.board.thread);
 
 export default function Board() {
   const { session, connection } = usePerry();
@@ -87,6 +93,14 @@ export default function Board() {
     return () => clearTimeout(timer);
   }, [serverId, keptKey]);
   const lanes = live ?? last ?? kept;
+  // The pages the owner is likely to open, asked ahead so they open at once: what needs them first, then the work
+  // going on, then what is done.
+  const ahead = useMemo(() => !live ? [] : [
+    ...live.needs.flatMap((need) => need.kind === "review" ? [need.work.id] : need.kind === "task-question" ? [`task:${need.taskId}`] : []),
+    ...live.working.map((work) => work.id),
+    ...live.done.map((work) => work.id),
+  ].slice(0, AHEAD).map((id) => ({ name: THREAD, args: { key, id } })), [live, key]);
+  usePrefetch(ahead, focused && !offline);
   // Read only offline, or while the lanes shown are not live yet. Out of focus (a sheet over it) its reads pause, but
   // what it shows is still the last live Board, so its buttons stay as they were rather than dimming behind the sheet.
   const readOnly = offline || (!live && (focused || !last));

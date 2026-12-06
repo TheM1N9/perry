@@ -17,8 +17,7 @@ import { usePerry } from "~/perry/provider";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { EmptyState } from "~/t3/components/ui/EmptyState";
 import { useColors } from "~/theme";
-import { ConnectionBanner, Loading } from "~/ui";
-import { useSteady } from "~/ui/steady";
+import { ConnectionBanner } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -38,7 +37,6 @@ export default function Transcript() {
   const said = (segments.value ?? kept)?.filter((segment) => segment.text.trim());
   // The kept transcript, shown because Perry can't answer: said so, as the notes page says it.
   const asSeen = segments.value === undefined && kept !== undefined && (offline || segments.unavailable);
-  const loading = useSteady(said === undefined && !offline && !segments.unavailable);
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <Stack.Screen options={{ title: "Transcript" }} />
@@ -67,7 +65,7 @@ export default function Transcript() {
         ListEmptyComponent={
           said ? <EmptyState variant="plain" title="No speech transcribed" detail="Nothing was written down from this call." />
             : offline || segments.unavailable ? <EmptyState variant="plain" title="Can't show the transcript" detail="Can't reach Perry. The transcript shows here once Perry is back." />
-              : loading ? <Loading label="Opening the transcript" /> : undefined
+              : undefined
         }
       />
     </View>

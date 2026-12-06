@@ -143,27 +143,76 @@ export type AddressProbe =
   /** No address answered. `tailnet`: all of them were Tailscale addresses (E5). */
   | { kind: "unreachable"; reason: string; tailnet: boolean };
 
+/** How long an address that answered waits for a better one (earlier in the list) still asking before it is taken. */
+const BETTER_ADDRESS_GRACE_MS = 250;
+
 /**
- * Tries each address in order and takes the first that answers as the
- * expected server (any server when `serverId` is not known yet, as when an
- * address is typed). Nothing but this keyless request goes to an address
- * before it has answered with the right server id.
+ * Asks every address at once and takes the best that answers as the expected
+ * server (any server when `serverId` is not known yet, as when an address is
+ * typed): the earliest in the list, so an address that answers waits a moment
+ * (BETTER_ADDRESS_GRACE_MS) for a better one still asking, and no longer.
+ * Nothing but this keyless request goes to an address before it has answered
+ * with the right server id. The rest are let go once one is taken.
  */
 export async function probeAddresses(urls: string[], options: { serverId?: string; signal?: AbortSignal; warm?: Set<string> } = {}): Promise<AddressProbe> {
   const { serverId, signal, warm } = options;
-  const failures: { url: string; probe: Exclude<Probe, { kind: "ok" }> }[] = [];
-  let other: string | null = null;
-  for (const url of urls) {
-    if (signal?.aborted) break;
-    const probe = await probeServer(url, { signal, timeoutMs: tsNet(url) && !warm?.has(url) ? FIRST_HTTPS_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS });
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  signal?.addEventListener("abort", stop);
+  if (signal?.aborted) stop();
+  const probes: (Probe | undefined)[] = urls.map(() => undefined);
+  /** The address to take: the first in order that answered as the server or as outdated, once every better one has answered or the grace has passed. */
+  const decided = (graceOver: boolean) => {
+    for (let index = 0; index < urls.length; index++) {
+      const probe = probes[index];
+      if (probe === undefined) { if (!graceOver) return null; continue; }
+      if (probe.kind === "outdated" || (probe.kind === "ok" && (!serverId || probe.version.serverId === serverId))) return index;
+    }
+    return null;
+  };
+  let taken: number | null = null;
+  try {
+    taken = await new Promise<number | null>((resolve) => {
+      let grace: ReturnType<typeof setTimeout> | undefined;
+      let settled = false;
+      const finish = (index: number | null) => { if (settled) return; settled = true; clearTimeout(grace); resolve(index); };
+      const look = () => {
+        if (settled) return;
+        const index = decided(false);
+        if (index !== null) return finish(index);
+        if (probes.every((probe) => probe !== undefined)) return finish(decided(true));
+        // An answer from a worse address: taken after the grace unless a better one answers first.
+        if (grace === undefined && decided(true) !== null) grace = setTimeout(() => finish(decided(true)), BETTER_ADDRESS_GRACE_MS);
+      };
+      if (!urls.length || signal?.aborted) return finish(null);
+      urls.forEach((url, index) => {
+        void probeServer(url, { signal: controller.signal, timeoutMs: tsNet(url) && !warm?.has(url) ? FIRST_HTTPS_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS })
+          .then((probe) => { probes[index] = probe; look(); });
+      });
+      controller.signal.addEventListener("abort", () => finish(null), { once: true });
+    });
+  } finally {
+    // The addresses still asking are let go: the one taken is all that is needed.
+    signal?.removeEventListener("abort", stop);
+    stop();
+  }
+  if (taken !== null) {
+    const url = urls[taken]!;
+    const probe = probes[taken]!;
     if (probe.kind === "ok") {
-      if (serverId && probe.version.serverId !== serverId) { other ??= url; continue; }
       warm?.add(url);
       return { kind: "ok", url, version: probe.version };
     }
     if (probe.kind === "outdated") return { kind: "outdated", url, reason: probe.reason, update: probe.update };
-    failures.push({ url, probe });
   }
+  const failures: { url: string; probe: Exclude<Probe, { kind: "ok" }> }[] = [];
+  let other: string | null = null;
+  urls.forEach((url, index) => {
+    const probe = probes[index];
+    if (!probe) return;
+    if (probe.kind === "ok") other ??= url;
+    else failures.push({ url, probe });
+  });
   const restarting = failures.find((failure) => failure.probe.kind === "restarting")?.probe as Extract<Probe, { kind: "restarting" }> | undefined;
   if (restarting) return { kind: "restarting", reason: restarting.reason, retryAfterMs: restarting.retryAfterMs };
   if (other) return { kind: "other", url: other, reason: `A different Perry answers at ${host(other)}. Pair again to use it.` };

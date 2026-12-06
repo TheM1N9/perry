@@ -8,6 +8,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { functionName } from "@/client/backend";
 import { useConvex, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -23,7 +24,6 @@ import { usePerry } from "~/perry/provider";
 import { usePush } from "~/push/push";
 import { AppText as Text, AppTextInput } from "~/t3/components/ui/AppText";
 import { cn } from "~/t3/lib/cn";
-import { Loading } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -85,7 +85,8 @@ function TaskQuestion({ taskId }: { taskId: string }) {
     setShown({ id: waiting.id, title: waiting.title, question: waiting.question, updatedAt: waiting.updatedAt });
   }
   const current = answering ? shown : waiting && shown;
-  if (view === undefined && !current) return <Loading label="Opening the question" />;
+  // Not come yet (the Board asks it ahead, so it seldom isn't): the sheet waits empty rather than with a spinner.
+  if (view === undefined && !current) return null;
   if (!current) return <Gone>That question has already been answered or is no longer waiting.</Gone>;
   const item: TaskQuestionItem = { kind: "question", id: taskId as Id<"tasks">, title: current.title, text: current.question!, at: current.updatedAt };
   return <TaskForm key={`${current.updatedAt}`} item={item} onAnswering={setAnswering} />;
@@ -153,15 +154,20 @@ function TaskForm({ item, onAnswering }: { item: TaskQuestionItem; onAnswering: 
   );
 }
 
+const PENDING = functionName(api.approvals.pending);
+
 /** An approval read whole: a change to Brain's lines, or a command with no chat to dock in. */
 function Approval({ approvalId }: { approvalId: string }) {
   const { key } = usePerry().session!.server;
-  const approval = useQuery(api.approvals.active, { key, id: approvalId });
+  const client = useConvex();
+  const active = useQuery(api.approvals.active, { key, id: approvalId });
+  // Until its own read comes, the list of what waits that the Board and Chats keep live holds it already.
+  const approval = active !== undefined ? active : (client.snapshot(PENDING, { key }).value as PendingApproval[] | undefined)?.find((row) => row.id === approvalId);
   const recent = useQuery(api.approvals.recent, approval === null ? { key } : "skip");
   // Kept while an answer goes: Perry's list drops it before the sheet has closed.
   const [held, setHeld] = useState<PendingApproval | null>(null);
   if (held) return <ApprovalForm approval={held} onAnswering={(on) => setHeld(on ? held : null)} />;
-  if (approval === undefined || (approval === null && recent === undefined)) return <Loading label="Opening the approval" />;
+  if (approval === undefined || (approval === null && recent === undefined)) return null;
   if (!approval) return <Gone>{describeSettled(recent?.find((row) => row.id === approvalId))}</Gone>;
   return <ApprovalForm approval={approval} onAnswering={(on) => setHeld(on ? approval : null)} />;
 }

@@ -85,6 +85,8 @@ try {
   let offline = false;
   /** While set, Perry's chat list pages are held this long, so a cold start's kept list shows before the live one. */
   let holdListMs = 0;
+  /** While set, a chat's own reads (the chat, its messages, its work) are held this long: what shows first is from memory. */
+  let holdChatMs = 0;
   /** Chat list pages answered for requests made since listCountFrom (a page that unloads takes its held ones along). */
   let listAnswers = 0;
   let listCountFrom = Infinity;
@@ -109,10 +111,12 @@ try {
         const body = Buffer.concat(chunks);
         let drop = false;
         let listPage = false;
+        let chatRead = false;
         const startedAt = Date.now();
         if (url.pathname === "/api/backend/call") {
           try { const parsed = JSON.parse(body.toString()); if (parsed.path === "dashboard:listChatsPage") { listCalls.push(parsed.args); listPage = true; }
           if (parsed.path === "dashboard:getChatMessages") messageCalls.push(parsed.args);
+          if (["dashboard:getChatMessages", "dashboard:getChat", "dashboard:getChatRuns"].includes(parsed.path)) chatRead = true;
           if (parsed.path === "dashboard:sendChat") { sends.push(parsed.args.requestId); if (dropNextSend > 0) { dropNextSend--; drop = true; } } } catch {}
         }
         const upstream = httpRequest(`${BASE}${req.url}`, { method: req.method, headers: { ...req.headers, "accept-encoding": "identity" } }, (answer) => {
@@ -134,6 +138,7 @@ try {
         upstream.on("error", () => { try { res.writeHead(502); res.end(); } catch {} });
         res.on("close", () => { if (!drop) upstream.destroy(); });
         if (listPage && holdListMs) setTimeout(() => upstream.end(body), holdListMs);
+        else if (chatRead && holdChatMs) setTimeout(() => upstream.end(body), holdChatMs);
         else upstream.end(body);
       });
       return;
@@ -190,6 +195,52 @@ try {
   await js(`(() => { const e = document.querySelector('input[aria-label="Search chats"]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(e, ""); e.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`);
   await until(async () => (await count('[data-testid="chat-row"]')) >= 20, "the list back", 20);
   await shot("1-list");
+
+  // --- Chats open at once: the top ones are made ready in memory, and one opened stays ready -----------------------
+  // Perry's answers to a chat's reads are held back for longer than the check waits, so what it sees comes from memory.
+  /** Taps the row, then reads each frame: when messages show, and whether a loading line showed before them. */
+  const inPage = async <T,>(fn: string, ...args: unknown[]) => {
+    const { result: global } = await send("Runtime.evaluate", { expression: "globalThis" });
+    const done = await send("Runtime.callFunctionOn", { objectId: global.objectId, functionDeclaration: fn, arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true });
+    if (done.exceptionDetails) throw new Error(done.exceptionDetails.exception?.description ?? done.exceptionDetails.text);
+    return done.result.value as T;
+  };
+  const openTimed = async (title: string) => {
+    await inPage(`function (title) {
+      document.querySelectorAll('[data-e2e="row"]').forEach((e) => e.removeAttribute("data-e2e"));
+      const row = [...document.querySelectorAll('[data-testid="chat-row"]')].find((e) => e.getAttribute("aria-label").startsWith(title + ","));
+      row.setAttribute("data-e2e", "row");
+      window.__opened = performance.now();
+      return true;
+    }`, title);
+    const seen = inPage<{ ms: number; loading: boolean }>(`function () {
+      return new Promise((done) => {
+        let loading = false;
+        const frame = () => {
+          const t = performance.now() - window.__opened;
+          if (/Loading the conversation/.test(document.body.innerText)) loading = true;
+          if (document.querySelectorAll('[data-testid^="message-"]').length > 0) return done({ ms: Math.round(t), loading });
+          if (t > 6000) return done({ ms: -1, loading });
+          requestAnimationFrame(frame);
+        };
+        frame();
+      });
+    }`);
+    await tap('[data-e2e="row"]');
+    return seen;
+  };
+  await sleep(4000);
+  holdChatMs = 8000;
+  const prefetched = await openTimed("Long chat");
+  check("prefetchedChatOpensWithItsMessages", prefetched.ms >= 0 && prefetched.ms < 1500 && !prefetched.loading, prefetched);
+  await shot("1b-prefetched-chat");
+  await js(`history.back(), true`);
+  await until(() => visible('[aria-label="New chat"]'), "back at the list", 20);
+  const again = await openTimed("Long chat");
+  check("chatOpenedAgainPaintsAtOnce", again.ms >= 0 && again.ms < 1500 && !again.loading, again);
+  holdChatMs = 0;
+  await js(`history.back(), true`);
+  await until(() => visible('[aria-label="New chat"]'), "back at the list", 20);
 
   // --- New chat, a reply streams in live, steer it, stop it ---------------------------------------------
   await tap('[aria-label="New chat"]');
@@ -417,6 +468,11 @@ try {
   await until(async () => (await text()).includes("as last seen"), "the offline list again", 60);
   const oldWords = { shown: (await text()).includes("OLD-KEPT-WORDS"), kept: await js(`(localStorage.getItem("perry.chats") ?? "").includes("OLD-KEPT-WORDS")`) as boolean };
   check("keptListHoldsNoMessageWords", keptHasNoWords && !oldWords.shown && !oldWords.kept, { keptHasNoWords, ...oldWords });
+  // Nothing Perry saved in a chat is kept on the phone's disk, though chats were read, made ready and opened (warm.ts).
+  // The outbox is left out: it keeps what the owner wrote until Perry has it (outbox.ts), as it did before.
+  const keptWords = await js(`Object.keys(localStorage).filter((key) => key !== "perry.outbox").map((key) => localStorage.getItem(key)).join(" ")`) as string;
+  const savedWords = ["seed message", "Fake grok reply", "SLOW please count", "here are two files"].filter((words) => keptWords.includes(words));
+  check("noSavedMessageWordsOnTheDisk", savedWords.length === 0, { savedWords, keys: await js(`Object.keys(localStorage)`) });
 
   // --- Cold start without Perry and nothing kept: a plain offline state, never an endless "Loading chats" -------
   await js(`(() => { localStorage.removeItem("perry.chats"); return true; })()`);

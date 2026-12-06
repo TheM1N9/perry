@@ -21,6 +21,7 @@ import { ChatFeed, type Entry, type Server } from "~/chats/feed";
 import { COMPOSER_OVERLAYS, ComposerDock, useScrollToEnd, type FeedListRef } from "~/chats/feed-list";
 import { outboxFor, useOutbox } from "~/chats/outbox";
 import { SettleControl, SettledLine } from "~/chats/settle";
+import { holdChat, knownTitle } from "~/chats/warm";
 import { hasFold, took, useSecondClock } from "~/chats/work";
 import type { Outcome } from "~/needs-you/decide";
 import { usePerry } from "~/perry/provider";
@@ -31,7 +32,7 @@ import { FLOATING_WORKING_CONTROL_COVERAGE, FloatingWorkingControl } from "~/t3/
 import { derivePendingUserInputMaxHeight } from "~/t3/features/threads/pendingUserInputLayout";
 import { ReadOnlyComposerBar } from "~/t3/features/threads/ReadOnlyComposerBar";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
-import { ConnectionBanner, Empty, Loading } from "~/ui";
+import { ConnectionBanner, Empty } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -66,10 +67,15 @@ export default function Thread() {
     if (chatId) router.replace(`/chat/${chatId}`);
   }, [fresh, made, outgoing, router]);
 
+  // Held in memory once opened (warm.ts), so coming back to it shows it at once; the top of Chats is held already.
+  useEffect(() => { if (id) holdChat(client, key, id); }, [client, key, id]);
   const args = id ? { key, id } : "skip" as const;
   const chat = useQuery(api.dashboard.getChat, args);
   const { results, status, loadMore } = usePaginatedQuery(api.dashboard.getChatMessages, id ? { key, id } : "skip", { initialNumItems: PAGE });
-  const runs = useOptionalQuery(api.dashboard.getChatRuns, id && chat ? { key, id } : "skip").value;
+  // Asked beside the chat, not after it. A chat that isn't there makes this read fail, which shows nothing more: the
+  // hook has run before anything throws, so catching keeps the hooks' order (as board/count.ts does).
+  let runs: Work[] | undefined;
+  try { runs = useOptionalQuery(api.dashboard.getChatRuns, id && chat !== null ? { key, id } : "skip").value; } catch { runs = undefined; }
   const stopChat = useMutation(api.dashboard.stopChat);
   const readOnly = Boolean(chat?.contact);
   // What this screen answered, so its own answer isn't reported as answered elsewhere (it lives as long as the screen).
@@ -249,7 +255,7 @@ export default function Thread() {
   const stop = useCallback(() => { if (id) void stopChat({ key, id }).catch(() => {}); }, [id, key, stopChat]);
 
   const now = useSecondClock(showWorking);
-  const title = fresh ? "New chat" : chat?.title ?? "";
+  const title = fresh ? "New chat" : chat?.title ?? (id ? knownTitle(client, id) : undefined) ?? "";
   if (!fresh && chat === null) {
     return <View style={{ flex: 1, backgroundColor: theme["--color-screen"] }}>
       <Stack.Screen options={{ title: "Chat" }} />
@@ -329,8 +335,8 @@ export default function Thread() {
           {...(COMPOSER_OVERLAYS ? { contentInsetEndAdjustment, keyboardOffset: composerBottomInset } : {})} />
         {empty ? (
           <View pointerEvents="none" style={{ position: "absolute", inset: 0, paddingBottom: COMPOSER_OVERLAYS ? 160 : 0 }}>
-            {fresh && !made ? <Empty title="New chat" message="What would you like to get done?" />
-              : status === "LoadingFirstPage" && id ? <Loading label="Loading the conversation" /> : null}
+            {/* Until the first page comes (one held in memory comes at once), the chat's layout shows with nothing in it. */}
+            {fresh && !made ? <Empty title="New chat" message="What would you like to get done?" /> : null}
           </View>
         ) : null}
       </View>

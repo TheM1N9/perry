@@ -23,6 +23,7 @@ import { chatState, stateLabel, stateWords, type Waiting } from "~/chats/status"
 import { APPROVAL_ASKS } from "~/needs-you/approvals";
 import type { Connection } from "~/perry/connection";
 import { usePerry } from "~/perry/provider";
+import { useWarmUp } from "~/perry/warm-up";
 import { AppActivityIndicator } from "~/t3/components/ui/AppActivityIndicator";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText } from "~/t3/components/ui/AppText";
@@ -46,6 +47,8 @@ export { ScreenError as ErrorBoundary } from "~/ui";
 const SEARCH_DELAY_MS = 300;
 /** Perry's status takes the title's place only after this long, so a moment's reconnect never flashes (T3's delay). */
 const HEADER_STATUS_DELAY_MS = 800;
+/** Over the kept list, "Updating chats" shows only once Perry's list has been this long coming. */
+const UPDATING_AFTER_MS = 1500;
 /** What the empty list calls the button that starts a chat. */
 const NEW_CHAT_BUTTON = Platform.OS === "android" ? "New chat" : "the pencil";
 
@@ -213,6 +216,8 @@ export default function Chats() {
   // reload (a search cleared) keeps what it showed (pages.ts) rather than going back to it.
   const [firstCame, setFirstCame] = useState(false);
   if (!firstCame && !search && chats.length > 0) setFirstCame(true);
+  // The top chats, and what the other tabs open with, made ready in memory (warm-up.ts); from the kept list until Perry's comes.
+  useWarmUp(key, search ? [] : chats.length ? chats : cached ?? [], connection.status === "online");
 
   // Out of reach stays said while Try again (or the next look) connects, so the list's top doesn't change twice.
   const [down, setDown] = useState<Connection | null>(null);
@@ -225,7 +230,8 @@ export default function Chats() {
   // Without Perry the list is read only, the kept one and one loaded before alike; while Perry's list comes the kept
   // one opens chats, with a line saying it updates.
   const readOnly = offline && (showCached || chats.length > 0);
-  const updating = useSteady(showCached && !offline && loadingFirst);
+  // The kept list is already there: the line says it updates only when Perry is slow to send its own.
+  const updating = useSteady(showCached && !offline && loadingFirst, UPDATING_AFTER_MS);
   const loadingShown = useSteady(loadingFirst && !offline);
   const loadingMoreShown = useSteady(loadingMore);
   // A new chat needs Perry: the button waits for the connection, not merely for no failure yet.

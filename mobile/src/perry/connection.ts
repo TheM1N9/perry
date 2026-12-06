@@ -12,7 +12,7 @@
  */
 import { BackendError, type BackendClient } from "@/client/backend";
 import { api } from "@/convex/_generated/api";
-import { probeAddresses, type Gate, type ServerVersion } from "./server";
+import { probeAddresses, type AddressProbe, type Gate, type ServerVersion } from "./server";
 
 export type Connection =
   | { status: "connecting" }
@@ -38,6 +38,8 @@ const RESTART_GRACE_MS = 60_000;
 const RESTART_LIMIT_MS = 3 * 60_000;
 const STREAM_OPEN_TIMEOUT_MS = 15_000;
 const CHECK_TIMEOUT_MS = 10_000;
+/** A probe's answer handed on to the watch for the address it found is used within this long, else asked again. */
+const FOUND_FRESH_MS = 10_000;
 
 export type NetworkState = { connected: boolean; changedAt: number };
 
@@ -91,12 +93,17 @@ export async function watchConnection(options: {
   seen: { at: number };
   /** Addresses that have answered before, for the longer first wait on a ts.net certificate (E20). */
   warm: Set<string>;
+  /**
+   * The address a probe just found the server at, handed to the watch for it (`moved`) so it need not ask again.
+   * Taken once, and only while fresh.
+   */
+  found: { current: { url: string; version: ServerVersion; at: number } | null };
   report: (connection: Connection) => void;
   /** Another of the server's addresses answers instead: the caller opens a client for it. */
   moved: (url: string) => void;
   refused: () => void;
 }) {
-  const { url, urls, serverId, key, client, gate, signal, network, seen, warm, report, moved, refused } = options;
+  const { url, urls, serverId, key, client, gate, signal, network, seen, warm, found, report, moved, refused } = options;
   let attempt = 0;
   let restartingSince: number | null = null;
   const restarting = (now = Date.now()) => {
@@ -115,9 +122,15 @@ export async function watchConnection(options: {
         await wait(BACKOFF_MS.at(-1)!, signal);
         continue;
       }
-      const probe = await probeAddresses(urls, { serverId, signal, warm });
+      const handed = found.current;
+      found.current = null;
+      const probe: AddressProbe = handed && handed.url === url && Date.now() - handed.at < FOUND_FRESH_MS
+        ? { kind: "ok", url, version: handed.version } : await probeAddresses(urls, { serverId, signal, warm });
       if (signal.aborted) break;
-      if (probe.kind === "ok" && probe.url !== url) return moved(probe.url);
+      if (probe.kind === "ok" && probe.url !== url) {
+        found.current = { url: probe.url, version: probe.version, at: Date.now() };
+        return moved(probe.url);
+      }
       if (probe.kind === "outdated") {
         report({ status: "outdated", reason: probe.reason, update: probe.update });
         delay = OUTDATED_RECHECK_MS;
@@ -137,16 +150,35 @@ export async function watchConnection(options: {
         else report({ status: "offline", cause: probe.tailnet ? "tailscale" : "server", reason: probe.reason });
       } else {
         gate.calls = true;
+        // What the screens asked while the server wasn't known yet goes now, beside the key's check and the change
+        // stream opening: the first answers come one round trip after the address does, not three.
+        client.askUnanswered();
+        // The stream is let go of if the check fails.
+        const local = new AbortController();
+        const release = () => local.abort();
+        signal.addEventListener("abort", release);
+        let opened = false;
+        let checked = false;
+        let over = false;
+        const online = () => {
+          if (!opened || !checked || over || local.signal.aborted) return;
+          attempt = 0;
+          restartingSince = null;
+          seen.at = Date.now();
+          report({ status: "online", version: probe.version });
+        };
+        const held = holdStream(client, gate, local.signal, () => { opened = true; online(); }).then(() => { over = true; });
         try {
-          await client.call(api.pause.status, { key }, { signal, timeoutMs: CHECK_TIMEOUT_MS });
-          let opened = false;
-          await holdStream(client, gate, signal, () => {
-            opened = true;
-            attempt = 0;
-            restartingSince = null;
-            seen.at = Date.now();
-            report({ status: "online", version: probe.version });
-          });
+          try {
+            await client.call(api.pause.status, { key }, { signal, timeoutMs: CHECK_TIMEOUT_MS });
+          } catch (error) {
+            local.abort();
+            await held;
+            throw error;
+          }
+          checked = true;
+          online();
+          await held;
           if (signal.aborted) break;
           if (opened) {
             // Dropped or went silent: look again at once, as reconnecting until that says otherwise.
@@ -165,6 +197,9 @@ export async function watchConnection(options: {
           const serverDown = error instanceof BackendError && [502, 503, 504].includes(error.status);
           report(serverDown || justSeen() ? { status: "restarting" } : { status: "offline", cause: "server", reason: error instanceof Error ? error.message : String(error) });
           if (error instanceof BackendError && error.retryAfterMs && Number.isFinite(error.retryAfterMs)) delay = error.retryAfterMs;
+        } finally {
+          signal.removeEventListener("abort", release);
+          local.abort();
         }
       }
       await wait(delay, signal);

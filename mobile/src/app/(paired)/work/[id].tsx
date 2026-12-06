@@ -10,10 +10,11 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, TextInput, View } from "react-native";
-import { useMutation, useOptionalQuery } from "@/client/react";
+import { functionName } from "@/client/backend";
+import { useConvex, useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import type { BoardThread, FeedItem, ThreadView } from "@/convex/board";
+import type { BoardThread, BoardView, FeedItem, ThreadView } from "@/convex/board";
 import type { ModelOption } from "@/convex/lib/commands";
 import { ENGINE_LABELS, parseModelKey } from "@/convex/lib/engines";
 import { errorText } from "@/lib/format";
@@ -30,7 +31,7 @@ import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { useColors } from "~/theme";
-import { ConnectionBanner, Empty, Loading } from "~/ui";
+import { ConnectionBanner, Empty } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -43,23 +44,41 @@ const NOTE_MAX = 4000;
 
 const NOUN: Record<BoardThread["kind"], string> = { chat: "Chat", task: "Task", job: "Schedule", heartbeat: "Schedule", watch: "Page watch", goal: "Goal", agent: "Agent" };
 
+const BOARD = functionName(api.board.get);
+
 export default function WorkItem() {
   const { id = "" } = useLocalSearchParams<{ id: string }>();
   const { session } = usePerry();
   const key = session!.server.key;
+  const client = useConvex();
   const view = useOptionalQuery(api.board.thread, { key, id });
   const colors = useColors();
-  const thread = view.value?.thread;
+  // Until its own page comes (one the Board asked ahead comes at once), the Board's row for it: its name, how it
+  // stands and what was asked, in the places the page puts them.
+  const listed = view.value === undefined ? (client.snapshot(BOARD, { key }).value as BoardView | undefined)?.threads.find((each) => each.id === id) : undefined;
+  const thread = view.value?.thread ?? listed;
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <Stack.Screen options={{ title: thread ? NOUN[thread.kind] : "" }} />
       <KeyboardScroll>
         <ConnectionBanner />
-        {view.unavailable ? <Empty title="Can't open this" message="Perry can't show this work right now. Try again in a moment." />
-          : view.value === undefined ? <Loading label="Opening" />
-            : !view.value || !thread ? <Empty title="It's gone" message="This work is no longer on the Board." />
-              : <Item view={view.value} thread={thread} serverKey={key} />}
+        {view.unavailable && !view.value ? <Empty title="Can't open this" message="Perry can't show this work right now. Try again in a moment." />
+          : view.value === undefined ? listed ? <Head thread={listed} /> : null
+            : !view.value || !view.value.thread ? <Empty title="It's gone" message="This work is no longer on the Board." />
+              : <Item view={view.value} thread={view.value.thread} serverKey={key} />}
       </KeyboardScroll>
+    </View>
+  );
+}
+
+/** Its name and how it stands, at the top of the page. */
+function Head({ thread }: { thread: BoardThread }) {
+  return (
+    <View testID="work-item" className="gap-1.5">
+      <Text selectable className="font-t3-bold text-xl text-foreground">{thread.title}</Text>
+      <Standing thread={thread} />
+      {thread.now && thread.status !== "failed" ? <Text selectable className="text-sm text-foreground-secondary">{thread.now}</Text> : null}
+      {thread.status === "failed" && thread.fix ? <Text selectable className="text-sm text-danger-foreground">{thread.fix.reason}</Text> : null}
     </View>
   );
 }
@@ -91,12 +110,7 @@ function Item({ view, thread, serverKey }: { view: ThreadView; thread: BoardThre
   const running = thread.status === "working" || thread.status === "waiting";
   return (
     <>
-      <View testID="work-item" className="gap-1.5">
-        <Text selectable className="font-t3-bold text-xl text-foreground">{thread.title}</Text>
-        <Standing thread={thread} />
-        {thread.now && thread.status !== "failed" ? <Text selectable className="text-sm text-foreground-secondary">{thread.now}</Text> : null}
-        {thread.status === "failed" && thread.fix ? <Text selectable className="text-sm text-danger-foreground">{thread.fix.reason}</Text> : null}
-      </View>
+      <Head thread={thread} />
       <Actions view={view} thread={thread} raw={raw} serverKey={serverKey} />
       <Section title="What was asked"><Clamp text={thread.ask || thread.title} /></Section>
       {engine || thread.holder?.machine ? (

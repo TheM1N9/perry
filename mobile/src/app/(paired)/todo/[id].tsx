@@ -11,7 +11,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
-import type { TodoView } from "@/convex/todos";
+import type { Board, TodoView } from "@/convex/todos";
 import { errorText } from "@/lib/format";
 import { describeSchedule, REPEAT_NAMES, REPEATS, repeatOf, type Repeat } from "@/lib/when";
 import { useAsk } from "~/board/ask";
@@ -24,18 +24,27 @@ import { ListSection } from "~/t3/components/ui/ListSection";
 import { RadioIndicator } from "~/t3/components/ui/RadioIndicator";
 import { RowPressable } from "~/t3/components/ui/RowPressable";
 import { isPending, useTodoActions } from "~/todos/actions";
+import { readCachedTodos } from "~/todos/cache";
 import { findTodo } from "~/todos/list";
 import { sayTodo } from "~/todos/undo";
 import { WhenField } from "~/todos/when-field";
-import { Loading } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
 export default function TodoSheet() {
   const { id = "" } = useLocalSearchParams<{ id: string }>();
   const { session, connection } = usePerry();
-  const board = useOptionalQuery(api.todos.board, { key: session!.server.key });
-  const todo = findTodo(board.value, id);
+  const { key, serverId } = session!.server;
+  const board = useOptionalQuery(api.todos.board, { key });
+  // Until Perry's list comes (the tab's is in memory, so it comes at once from there), the list kept on the phone, read only.
+  const [kept, setKept] = useState<Board | null | undefined>(undefined);
+  useEffect(() => {
+    let current = true;
+    void readCachedTodos(serverId).then((saved) => { if (current) setKept(saved); });
+    return () => { current = false; };
+  }, [serverId]);
+  const shown = board.value ?? kept ?? undefined;
+  const todo = findTodo(shown, id);
   return (
     <View testID="todo-sheet" collapsable={false} className="flex-1 bg-sheet-solid">
       <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={{ flexGrow: 1 }} contentContainerClassName="gap-5 px-4 pb-10 pt-2">
@@ -44,9 +53,9 @@ export default function TodoSheet() {
             <Text className="font-t3-semibold text-base text-primary-text">Done</Text>
           </Pressable>
         </View>
-        {board.value === undefined ? <Loading label="Opening the to-do" />
+        {shown === undefined || (!todo && board.value === undefined) ? null
           : !todo ? <View className="flex-1 items-center justify-center px-6"><Text className="text-center text-base text-foreground-muted">That to-do is gone.</Text></View>
-            : <Editor key={todo.id} todo={todo} zone={board.value.timezone} readOnly={connection.status !== "online" || isPending(todo)} />}
+            : <Editor key={todo.id} todo={todo} zone={shown.timezone} readOnly={connection.status !== "online" || board.value === undefined || isPending(todo)} />}
       </ScrollView>
     </View>
   );
