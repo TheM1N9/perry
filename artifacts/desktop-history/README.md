@@ -26,11 +26,11 @@ bun artifacts/desktop-history/run.ts /tmp/perry-history-app   # needs what ../de
 ```
 
 `platform.mjs` writes `platform-<system>.json`; `run.ts` writes `result.json` and `title-bar.png` (the title bar
-with Back on and Forward off). Both exit 1 when a check fails.
+with Back on and Forward off; the one here is from it), and `title-bar-mac.png`. Both exit 1 when a check fails.
 
 ## How it could fail
 
-Written before the checks. `P` is checked by `platform.mjs` on macOS, Windows and Linux, `A` by `run.ts` in the app.
+6, 7 and 11 were found by running the checks, the rest listed before. `P` is checked by `platform.mjs` on macOS, Windows and Linux, `A` by `run.ts` in the app.
 
 1. Back is on in a window that has just opened, and goes to the app's own screen or a blank page, which the window's
    history holds before the dashboard. (P `nothingBehindTheFirstPage`, A `buttonsInTheTitleBarDisabledAtFirst`)
@@ -46,12 +46,14 @@ Written before the checks. `P` is checked by `platform.mjs` on macOS, Windows an
    (P `sideButtonStopsAtTheFirstPage`, A `stopsAtTheFirstPage`)
 8. `swipe` (macOS) or `app-command` (Windows, Linux) is not heard, or goes the wrong way. (P)
 9. A reload forgets where the page was, or the buttons come back wrong. (P `reloadKeepsBoth`, A `reloadKeepsThem`)
-10. After Perry restarts, Back is on and goes back through the app's screen to pages of the old run.
-    (A `afterTheDashboardRestarts`)
+10. After Perry restarts, the buttons are wrong or Back leaves the dashboard. A page that stayed up keeps its history;
+    one loaded again starts with none. (A `afterTheDashboardRestarts`)
 11. A window the dashboard opens has none of it: Electron does not give it the app's preload by itself.
     (P `childMarked`, `childBackKey`, `childForwardGesture`, A `aWindowItOpens`)
 12. The window's listeners pile up (the app stays open for days). (A `oneListenerEachPerWindow`; they are the
     window's own and go with it)
+13. On a Mac the buttons sit under the traffic lights, off their line, or push the name out. (A
+    `fitsBesideTheTrafficLights`: the Mac's layout, drawn on Linux)
 
 Not checked: a real trackpad swipe or Mac mouse (macOS sends `swipe` only with "Swipe between pages" set to three
 fingers; `platform.mjs` raises the event), and a real side button on Windows (the CI runner has no mouse; the page's

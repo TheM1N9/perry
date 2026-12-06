@@ -82,6 +82,14 @@ const BUTTON_AT = {
   Back: `(() => { const r = document.querySelector('[data-history-buttons] button[aria-label="Back"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`,
   Forward: `(() => { const r = document.querySelector('[data-history-buttons] button[aria-label="Forward"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`,
 };
+/** Marked as the preload does on a Mac: where the buttons are then, and whether the name is all shown. */
+const AS_ON_A_MAC = `(() => {
+  document.documentElement.dataset.desktop = 'mac';
+  const buttons = document.querySelector('[data-history-buttons]'), r = buttons.getBoundingClientRect();
+  const name = buttons.parentElement.querySelector('span.truncate');
+  return { left: r.left, right: r.right, middle: r.top + r.height / 2, name: name.scrollWidth <= name.clientWidth, sidebar: buttons.closest('[data-sidebar="sidebar"]').getBoundingClientRect().right };
+})()`;
+const AS_ON_LINUX = `document.documentElement.dataset.desktop = 'linux'; true`;
 const FOCUS_FIELD = `(() => { const field = document.querySelector('textarea, [contenteditable="true"], input[type="text"], input:not([type])'); field?.focus(); return Boolean(field) && document.activeElement === field; })()`;
 const BLUR = `document.activeElement?.blur(); true`;
 const OPEN_CHILD = `window.open('/todos', '_blank', 'width=1100,height=700'); true`;
@@ -146,6 +154,16 @@ try {
   // The title bar as it is now, Back on and Forward off, for the pull request.
   const bounds = await one.main<{ x: number; y: number }>(`return d.window().getContentBounds();`);
   spawnSync("python3", ["-I", "-c", X_SHOT, String(bounds.x), String(bounds.y), "720", "160", join(outDir, "title-bar.png")]);
+
+  // The same page laid out as on a Mac, where the traffic lights take the row's first 78 points (app/globals.css).
+  await step("fitsBesideTheTrafficLights", async () => {
+    const at = await run(AS_ON_A_MAC) as { left: number; right: number; middle: number; name: boolean; sidebar: number };
+    await sleep(500);
+    spawnSync("python3", ["-I", "-c", X_SHOT, String(bounds.x), String(bounds.y), "720", "160", join(outDir, "title-bar-mac.png")]);
+    await run(AS_ON_LINUX);
+    assert.ok(at.left >= 78 && at.right <= at.sidebar && Math.abs(at.middle - 24) <= 1 && at.name, JSON.stringify(at));
+    return at;
+  });
 
   await step("backButtonClick", async () => {
     xInput("click", ...(await screenPoint("Back")), "1");

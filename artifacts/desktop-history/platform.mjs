@@ -72,6 +72,8 @@ const SCRIPTS = {
   three: "document.querySelector('a[href=\"/three\"]').click()",
   focusField: "document.getElementById('field').focus(); document.activeElement.id",
   blur: "document.activeElement.blur(); true",
+  hearShift: "addEventListener('keydown', (event) => { if (event.key === 'Shift') window.shiftHeard = true; }); true",
+  shiftHeard: "window.shiftHeard === true",
   openChild: "window.open('/child', '_blank', 'width=600,height=400'); true",
 };
 const run = (contents, script) => contents.executeJavaScript(SCRIPTS[script], true);
@@ -116,9 +118,13 @@ try {
   win.focus();
   win.webContents.focus();
   await until(async () => win.webContents.isFocused());
-  // The first key sent to a window that just took focus can be dropped before it reaches the page: one that means nothing.
-  key(win.webContents, "Shift", []);
-  await sleep(300);
+  // A window that has only just opened drops the keys sent to it: Shift, which means nothing here, until one arrives.
+  await run(win.webContents, "hearShift");
+  check("keysReachThePage", await until(async () => {
+    key(win.webContents, "Shift", []);
+    await sleep(100);
+    return run(win.webContents, "shiftHeard");
+  }, 15_000), null);
   check("routerStepsAreHistory", now.path === "/three" && now.back === true && now.forward === false, now);
 
   // The keys of this system, from /three: back and back again, then forward to /three.
