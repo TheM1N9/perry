@@ -26,7 +26,8 @@ the worker (`server/anywhere-worker.mjs`) that answers it and passes its request
 
 ## Too much
 
-13. One phone opens streams without end, or asks faster than Perry can answer, and the dashboard stops answering.
+13. One phone opens streams without end, or asks faster than Perry can answer, and the dashboard stops answering. Or it
+    sends many requests down one stream without waiting for answers, past the limit, and those are never let go.
 14. One phone connects over and over, and old connections pile up.
 15. Strangers dialling fill memory or keep paired phones out.
 16. A large upload or download is held whole in the worker's memory.

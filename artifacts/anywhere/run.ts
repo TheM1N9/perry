@@ -383,14 +383,17 @@ try {
     const before = desk.logs.server.length;
     deskServer = desk.start("server");
     await up(desk);
-    await until("three tries", () => (desk.logs.server.slice(before).match(/could not start \(load\)/g) ?? []).length >= 3, 30);
-    const shown = await view(desk);
-    assert.equal(shown.state, "problem");
-    assert.ok(shown.problem);
-    assert.equal((await fetch(desk.BASE)).status, 200);
-    realWorker();
-    await isOn(desk, 60);
-    return { said: shown.problem };
+    try {
+      await until("three tries", () => (desk.logs.server.slice(before).match(/could not start \(load\)/g) ?? []).length >= 3, 30);
+      const shown = await view(desk);
+      assert.equal(shown.state, "problem");
+      assert.ok(shown.problem);
+      assert.equal((await fetch(desk.BASE)).status, 200);
+      return { said: shown.problem };
+    } finally {
+      realWorker();
+      await isOn(desk, 60);
+    }
   });
 
   // --- What is set ------------------------------------------------------------------------------------------------------------
@@ -418,11 +421,14 @@ try {
     const statuses = new Set<number>();
     let going = true;
     const asking = Array.from({ length: 8 }, async () => { while (going) { const answer = await ask(ben!.port, "GET", `${paths.stored}`, { authorization: `Bearer ${b.key}`, range: "bytes=0-9" }).catch(() => null); if (answer) statuses.add(answer.status); else await sleep(20); } });
-    await sleep(500);
-    await desk.call("anywhere:setRelays", { key: desk.KEY, relays: ["http://127.0.0.1:9"] });
-    await sleep(2500);
-    going = false;
-    await Promise.all(asking);
+    try {
+      await sleep(500);
+      await desk.call("anywhere:setRelays", { key: desk.KEY, relays: ["http://127.0.0.1:9"] });
+      await sleep(2500);
+    } finally {
+      going = false;
+      await Promise.all(asking);
+    }
     await desk.call("anywhere:setRelays", { key: desk.KEY, relays: null });
     await isOn(desk);
     assert.deepEqual([...statuses], [206]);
@@ -530,13 +536,15 @@ try {
   let seen: IncomingHttpHeaders = {};
   /** The first of what the worker last sent the stand-in, byte for byte. */
   let wire = "";
-  let open = 0, most = 0, total = 0;
+  let open = 0, most = 0, total = 0, uploaded = 0;
   const standIn = createServer((request, response) => {
     seen = request.headers; open++; total++; most = Math.max(most, open);
     response.on("close", () => { open--; });
     if (request.url === "/api/backend/events" || request.url === "/api/backend/storage/held") { response.writeHead(200, { "content-type": "text/event-stream" }); response.write(":\n\n"); return; }
     if (request.url === "/api/backend/storage/big") { response.writeHead(200, { "content-type": "application/octet-stream" }); const block = Buffer.alloc(64 * 1024, 7); let sent = 0; const more = () => { while (sent < BIG) { sent += block.length; if (!response.write(block)) { response.once("drain", more); return; } } response.end(); }; more(); return; }
     if (request.url!.endsWith("ticket=early")) { response.writeHead(413); response.end("too large"); return; }
+    // Taken only after a while: what isn't taken must wait at the phone.
+    if (request.url!.endsWith("ticket=slow")) { uploaded = 0; setTimeout(() => request.on("data", (part) => { uploaded += part.length; }).on("end", () => response.end("{}")), 5000); return; }
     request.resume().on("end", () => { response.writeHead(200, { "set-cookie": "perry_session=v1.1.x", "content-type": "application/json" }); response.end("{}"); });
   });
   await new Promise<void>((done) => standIn.listen(0, "127.0.0.1", done));
@@ -618,6 +626,31 @@ try {
     again.end();
     await until("let go", () => open === 0, 15);
   });
+  await step("13 many requests down one stream, not waiting for answers, are one at most, and let go", async () => {
+    for (const path of ["/api/backend/storage/held", "/api/backend/events"]) {
+      most = open;
+      const socket = connect(dan.port, "127.0.0.1", () => socket.write(`GET ${path} HTTP/1.1\r\nhost: perry\r\n\r\n`.repeat(40)));
+      socket.on("error", () => {}).resume();
+      await sleep(2000);
+      const held = most;
+      socket.destroy();
+      await until("all let go", () => open === 0, 10);
+      assert.ok(held <= 1, `${held} open`);
+    }
+    const streams = Array.from({ length: 4 }, () => watch(dan.port, "x"));
+    await until("its 4 change streams are still there", () => streams.every((stream) => stream.text.includes(" 200 ")), 10);
+    streams.forEach((stream) => stream.end());
+    await until("let go", () => open === 0, 15);
+    // One after another down one stream, as an app that keeps its connections does.
+    let answers = "";
+    const kept = connect(dan.port, "127.0.0.1");
+    kept.on("error", () => {}).on("data", (part) => { answers += part; });
+    for (let n = 1; n <= 50; n++) {
+      kept.write("GET /api/version HTTP/1.1\r\nhost: perry\r\n\r\n");
+      await until(`answer ${n}`, () => answers.split("HTTP/1.1 200").length === n + 1 && answers.endsWith("0\r\n\r\n") || answers.split("\r\n\r\n{}").length === n + 1, 10);
+    }
+    kept.destroy();
+  });
   await step("13 one phone has at most 32 requests open", async () => {
     const streams = Array.from({ length: 60 }, () => watch(dan.port, "x", "/api/backend/storage/held"));
     await sleep(4000);
@@ -640,6 +673,16 @@ try {
     socket.on("error", () => {}).on("close", () => { closed = true; });
     try { await until("the download ends", () => closed, 180); } finally { clearInterval(timer); socket.destroy(); }
     assert.ok(got > BIG, `${got}`);
+    assert.ok(peak - before < 100, `${Math.round(before)} MB, then ${Math.round(peak)}`);
+    return { beforeMb: Math.round(before), peakMb: Math.round(peak) };
+  });
+  await step("16 a large upload isn't held in the worker", async () => {
+    const rss = () => Number(spawnSync("ps", ["-o", "rss=", "-p", String(worker.pid)], { encoding: "utf8" }).stdout) / 1024;
+    const before = rss();
+    let peak = before;
+    const timer = setInterval(() => { peak = Math.max(peak, rss()); }, 200);
+    try { assert.equal((await ask(dan.port, "POST", "/api/backend/storage/upload?ticket=slow", {}, Buffer.alloc(BIG, 1))).status, 200); } finally { clearInterval(timer); }
+    assert.equal(uploaded, BIG);
     assert.ok(peak - before < 100, `${Math.round(before)} MB, then ${Math.round(peak)}`);
     return { beforeMb: Math.round(before), peakMb: Math.round(peak) };
   });
@@ -718,8 +761,7 @@ try {
   console.log(`STOPPED ${notes.stoppedAt}`);
 } finally {
   phones.forEach((phone) => phone.end());
-  await desk.finish();
-  await laptop.finish();
+  for (const one of [desk, laptop]) { Object.assign(one.checks, checks); await one.finish(); }
   rmSync(scratch, { recursive: true, force: true });
   const passed = Object.values(checks).every(Boolean);
   writeFileSync(join(OUT, "result.json"), `${redact(JSON.stringify({ ranAt: new Date().toISOString(), platform: `${process.platform}-${process.arch}`, passed, checks, notes }, null, 2))}\n`);

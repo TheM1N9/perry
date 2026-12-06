@@ -102,7 +102,12 @@ function duplexOf({ send, recv }) {
 }
 
 const http = createServer((incoming, outgoing) => {
-  const { phone } = incoming.socket;
+  const { socket, socket: { phone } } = incoming;
+  // One at a time down a stream, so that counting streams counts requests: Node would start every one sent ahead, and
+  // never say that those still waiting their turn had closed.
+  if (socket.answering) { socket.destroy(); return; }
+  socket.answering = true;
+  outgoing.once("close", () => { socket.answering = false; });
   const refuse = (status, error, headers) => {
     if (outgoing.headersSent) { outgoing.destroy(); return; }
     outgoing.writeHead(status, { "content-type": "application/json", connection: "close", ...headers });
