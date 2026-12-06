@@ -150,7 +150,7 @@ jobs:
           grep -q "perry" "$RUNNER_TEMP/perry-help.txt"
       # What the setup-over-a-running-Perry check found (artifacts/desktop-setup-stop), passed or not.
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           retention-days: 14
           name: desktop-setup-stop-${{ matrix.name }}
@@ -158,7 +158,7 @@ jobs:
           if-no-files-found: ignore
       # And the move from what the app's old setup left (artifacts/desktop-move), on Linux.
       - if: always() && runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           retention-days: 14
           name: desktop-move-linux
@@ -166,13 +166,13 @@ jobs:
           if-no-files-found: ignore
       # And a release updated: by perry update, from the dashboard, by a newer app (artifacts/release-update), on Linux.
       - if: always() && runner.os == 'Linux'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           retention-days: 14
           name: release-update-linux
           path: ${{ runner.temp }}/release-update
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           retention-days: 14
           name: perry-desktop-${{ matrix.name }}
