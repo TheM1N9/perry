@@ -133,6 +133,8 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
   const [controlsWidth, setControlsWidth] = useState(CONTROLS_WIDTH);
   // iPhone's text role is already at the owner's text size; elsewhere the text box scales it.
   const { fontScale } = useWindowDimensions();
+  /** With larger text the model's name gets all the room there is, and how long it thinks is in the sheet behind it. */
+  const large = fontScale >= 1.35;
   const line = textRole.lineHeight * (Platform.OS === "ios" ? 1 : fontScale);
   const rowHeight = Math.max(ROW, Math.ceil(line) + 12);
   const beside = (rowHeight - line) / 2;
@@ -284,10 +286,10 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
               )}
               <View className="min-w-0 shrink flex-row items-center" onLayout={wrapped ? undefined : (event) => setControlsWidth(Math.ceil(event.nativeEvent.layout.width))}>
                 {model ? (
-                  <ComposerInlineControl label={model.name} iconOnly={!wrapped} emphasized maxWidth={230}
+                  <ComposerInlineControl label={model.name} iconOnly={!wrapped} emphasized maxWidth={large ? Math.max(230, width - 2 * ROW - 8) : 230}
                     accessibilityLabel={`Chat settings: ${model.name}${model.level ? `, ${model.level} thinking` : ""}`}
                     renderIcon={(size) => <EngineIcon engine={model.engine} size={size} />}
-                    suffix={model.level ? <Text className="text-sm text-foreground-muted" numberOfLines={1}>{model.level}</Text> : undefined}
+                    suffix={model.level && !large ? <Text className="text-sm text-foreground-muted" numberOfLines={1}>{model.level}</Text> : undefined}
                     disabled={disabled} onPress={onModel} />
                 ) : null}
                 {replying && !something ? (

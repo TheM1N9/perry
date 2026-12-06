@@ -24,7 +24,8 @@ export type Probe =
   | { kind: "restarting"; reason: string; retryAfterMs?: number }
   /** A sign-in page, a name that does not resolve (`dns`): the network is in the way, not Perry. */
   | { kind: "blocked"; reason: string; dns?: boolean }
-  | { kind: "unreachable"; reason: string };
+  /** `silent`: nothing came back at all in time, as from a sleeping computer; one that is only restarting refuses at once. */
+  | { kind: "unreachable"; reason: string; silent?: boolean };
 
 /** An address as typed to an origin, or null. A ts.net name defaults to https, anything else to http. */
 export function serverUrl(typed: string): string | null {
@@ -125,7 +126,7 @@ export async function probeServer(url: string, options: { signal?: AbortSignal; 
     if (version.apiVersion > MAX_API_VERSION) return { kind: "outdated", reason: "Update the app: Perry on your computer is newer than it understands.", update: "app" };
     return { kind: "ok", version: { apiVersion: version.apiVersion, serverId: version.serverId, perryVersion: String(version.perryVersion ?? ""), commit: String(version.commit ?? ""), name: String(version.name ?? "") } };
   } catch (error) {
-    if (timedOut) return { kind: "unreachable", reason: `No answer from ${host(url)} after ${timeoutMs / 1000} seconds.` };
+    if (timedOut) return { kind: "unreachable", silent: true, reason: `No answer from ${host(url)} after ${timeoutMs / 1000} seconds.` };
     const message = error instanceof Error ? error.message : String(error);
     // iOS, Android and browsers each word a name that does not resolve differently.
     if (/hostname could not be found|unable to resolve host|unknownhost|name_not_resolved|getaddrinfo|enotfound|no address associated/i.test(message)) {
@@ -145,8 +146,8 @@ export type AddressProbe =
   | { kind: "other"; url: string; reason: string }
   | { kind: "restarting"; reason: string; retryAfterMs?: number }
   | { kind: "blocked"; reason: string }
-  /** No address answered. `tailnet`: all of them were Tailscale addresses (E5). */
-  | { kind: "unreachable"; reason: string; tailnet: boolean };
+  /** No address answered. `tailnet`: all of them were Tailscale addresses (E5). `silent`: the one in use did not even refuse. */
+  | { kind: "unreachable"; reason: string; tailnet: boolean; silent: boolean };
 
 /** How long an address that answered waits for a better one (earlier in the list) still asking before it is taken. */
 const BETTER_ADDRESS_GRACE_MS = 250;
@@ -258,6 +259,7 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
   return {
     kind: "unreachable",
     tailnet: allTailnet,
+    silent: failures.some(({ url, probe }) => url === current && probe.kind === "unreachable" && probe.silent),
     reason: allTailnet ? "Can't reach Perry over Tailscale. Turn on Tailscale on this phone."
       : (urls.length === 1 ? failures[0]?.probe.reason ?? `Can't reach ${host(urls[0]!)}.`
         : "Can't reach Perry at any of its addresses. Check that your computer is on and Perry is running.") + awayHint + localHint,

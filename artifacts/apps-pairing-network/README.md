@@ -66,6 +66,8 @@ Phone:
    the background; one again on return.
 9. `restartingBannerAndBackoff` (E15, E14): "Perry is restarting", the chat
    list still shown, and looks after about 1, 2, 5 and 10 s, with jitter.
+   Then `asleepIsNotRestarting`: no answer at all says Perry can't be reached,
+   after the first look's 3 s.
 10. `sendWaitsThenGoesOnce` (E15): sent as Perry goes away, "Checking…" until
     it is back, then one copy.
 11. `lostAnswerCheckedBeforeSendingAgain` (E16): `sendChat`'s answer cut after

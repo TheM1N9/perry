@@ -162,7 +162,12 @@ export function useChatPicks(server: { key: string; serverId: string }, id: Id<"
 
   const currentId = id ? sending?.runnerId ?? computersNow?.current : target?.id;
   const current = all?.find((item) => item.id === currentId);
-  const choice = usable.length > 1 || Boolean(current && usable.length && !usable.includes(current));
+  // Once a computer is picked the choice stays, to go back to any, also while the others are away.
+  const choice = usable.length > 1 || Boolean(target) || Boolean(current && usable.length && !usable.includes(current));
+  // A computer may list models of an engine that can't answer there yet (too old for Perry): not a choice. The one this
+  // chat already uses stays, so its settings still say what they are.
+  const runs = (id ? current : target)?.engines;
+  const offers = useMemo(() => runs?.length ? models.filter((option) => runs.includes(option.engine) || (set && option.engine === engine)) : models, [models, runs, set, engine]);
   const computers = useMemo(() => !choice ? [] : current && !usable.includes(current) ? [current, ...usable] : usable, [choice, current, usable]);
 
   // A choice shows at once; Perry's answer settles it, or puts it back.
@@ -206,7 +211,7 @@ export function useChatPicks(server: { key: string; serverId: string }, id: Id<"
   }, [id, key, serverId, all, sendingEngine, instead, select]);
 
   return {
-    models, engine, model, levels, level, access, computers, computer: current,
+    models: offers, engine, model, levels, level, access, computers, computer: current,
     picks: {
       ...(engine ? { engine } : {}), ...(modelId ? { model: modelId } : {}),
       // Only what this Perry said it has: an older one refuses a setting it doesn't know.

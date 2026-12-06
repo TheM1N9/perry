@@ -633,6 +633,31 @@ try {
   await closeSettings();
   check("fullAccessIsNotCarriedOver", !nextIsFull && /asks you before anything beyond it/.test(accessNext) && !/never asks/.test(accessNext) && !(await text()).includes("Full access"), { accessNext });
 
+  // --- Two computers: each one's own models, only of engines that can answer there ---------------------------------
+  // The second is a row like the runner's own, with a Codex that works and a Claude Code too old for Perry.
+  const { _id: firstId, ...first } = rows("runners")[0] as Record<string, any>;
+  const secondId = `e2esc${String(firstId).slice(5)}`;
+  const status = (kind: string, version: string, name: string) => ({ kind, version, installed: true, signedIn: true, models: [{ id: name.toLowerCase().replaceAll(" ", "-"), name, efforts: ["low", "high"], defaultEffort: "high", isDefault: true }], updatedAt: Date.now() });
+  const columns = app.sql(`SELECT * FROM "doc_runners" LIMIT 1`)[0] as Record<string, unknown>;
+  const second = { ...columns, _id: secondId, doc: JSON.stringify({ ...first, name: "Home PC", token: `e2e-${Date.now()}`, hostname: "home-pc", engines: [status("codex", "99.0.0", "GPT Test"), status("claude", "1.0.0", "Claude Test")], lastSeenAt: Date.now() + 10 * 60_000 }) };
+  app.sql(`INSERT INTO "doc_runners" (${Object.keys(second).map((name) => `"${name}"`).join(",")}) VALUES (${Object.keys(second).map(() => "?").join(",")})`, Object.values(second) as any[]);
+  const offeredNow = () => js(`[...document.querySelectorAll('[data-testid="chat-settings"] [role="radio"]')].map((e) => e.getAttribute("aria-label"))`) as Promise<string[]>;
+  await launch(16);
+  await openSettings();
+  await until(() => visible('[data-testid="chat-settings"] [aria-label="Runs on: Home PC"]'), "the choice of computers", 20);
+  await tap('[data-testid="chat-settings"] [aria-label="Runs on: Home PC"]');
+  const homePcOffers = await until(async () => { const names = await offeredNow(); return names.includes("GPT Test") && !names.some((name) => /grok/i.test(name)) && names; }, "Home PC's models", 20).catch(() => offeredNow()) as string[];
+  await shot("25-two-computers");
+  // The other computer has nothing to answer with for a moment: the one picked is still said, with the way back to any.
+  const enginesOfFirst = (engines: unknown) => app.sql(`UPDATE "doc_runners" SET doc = json_set(doc, '$.engines', json(?)) WHERE _id = ?`, [JSON.stringify(engines), firstId]);
+  enginesOfFirst([]);
+  const stays = await (async () => { await closeSettings(); await openSettings(); await sleep(1500); return visible('[data-testid="chat-settings"] [aria-label="Runs on: Any"]'); })();
+  enginesOfFirst(first.engines);
+  await tap('[data-testid="chat-settings"] [aria-label="Runs on: Any"]');
+  await closeSettings();
+  app.sql(`DELETE FROM "doc_runners" WHERE _id = ?`, [secondId]);
+  check("computerOffersOnlyWhatAnswersThere", homePcOffers.join("|") === "GPT Test" && stays, { homePcOffers, stays });
+
   // --- An older Perry: the control it can't serve is left out, and messages still go ----------------------------
   older = true;
   await js(`(() => { localStorage.removeItem("perry.chat-options"); return true; })()`);

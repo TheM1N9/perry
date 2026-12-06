@@ -74,6 +74,9 @@ check reads attachments from Perry's tables instead.
   (the chat's model, thinking and access in Perry's tables); an open chat's settings
   change nothing → `openChatsSettingsChangeThatChat`.
 - Full access stays on for the next new chat → `fullAccessIsNotCarriedOver`.
+- With two computers, one's models include an engine that can't answer there, so a tap
+  on them does nothing; or the choice of computer goes away with the other computer →
+  `computerOffersOnlyWhatAnswersThere`.
 - A Perry from before these settings shows a broken control, or refuses the message →
   `olderPerryHidesWhatItCantServe` (the proxy answers 404 to the four reads).
 - A message written without a connection is lost, refused, sent twice, or overtakes the

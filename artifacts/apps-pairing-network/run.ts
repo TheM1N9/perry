@@ -74,7 +74,7 @@ const call = app.call as <T = unknown>(path: string, args?: Record<string, unkno
 
 // --- Addresses: each a proxy on this computer's LAN address, in front of Perry or standing in for trouble ----------
 
-type Mode = "ok" | "down" | "restarting" | "impostor" | "busy" | "captive" | "signin";
+type Mode = "ok" | "down" | "asleep" | "restarting" | "impostor" | "busy" | "captive" | "signin";
 type Seen = { at: number; method: string; path: string; status?: number; ms?: number; served?: string; ua: string; keyed: boolean };
 type Proxy = { name: string; url: string; mode: Mode; normal: Mode; seen: Seen[]; streams: Set<ServerResponse>; versionDelays: number[]; retryAfter: number; cut: string | null };
 const proxies: Proxy[] = [];
@@ -106,6 +106,8 @@ function proxy(name: string, options: { app?: boolean; cors?: boolean; tls?: boo
       p.seen.push(row);
       const answer = (status: number, body: string, headers: Record<string, string> = {}) => { row.status = status; res.writeHead(status, { ...cors, ...headers }); res.end(body); };
       if (p.mode === "down") { res.destroy(); return; }
+      // Takes the question and never answers, as a computer that went to sleep.
+      if (p.mode === "asleep") return;
       if (p.mode === "captive") { row.status = 302; res.writeHead(302, { ...cors, location: "http://login.example/portal" }); res.end(); return; }
       if (p.mode === "signin") return answer(200, "<html><body>Sign in to the Wi-Fi</body></html>", { "content-type": "text/html" });
       if (p.mode === "restarting") return answer(502, "Bad Gateway");
@@ -421,6 +423,30 @@ try {
     await p.tapText("Try again");
     await until(async () => !(await p.text()).includes("Perry is restarting"), "the banner gone", 40);
     return { gaps };
+  });
+
+  await step("asleepIsNotRestarting", async () => {
+    // E15: the computer goes to sleep. Nothing refuses and nothing answers: the banner says Perry can't be reached as
+    // soon as the first look has waited its 3 s, never that it is restarting, and what was shown stays.
+    await tab("Chats", "/");
+    await onScreen("Restart e2e");
+    const from = Date.now();
+    setMode("asleep", phoneApp, alt);
+    dropStreams(phoneApp, alt);
+    const said: string[] = [];
+    await until(async () => {
+      const text = await p.text();
+      if (text.includes("Perry is restarting")) said.push("restarting");
+      return /No answer from|Can't reach/.test(text);
+    }, "the can't-reach banner", 20);
+    const seconds = (Date.now() - from) / 1000;
+    assert.deepEqual(said, [], "a sleeping computer was called restarting");
+    assert.match(await p.text(), /Restart e2e/, "the chat list went away");
+    await p.shot("e15-asleep");
+    setMode("ok", phoneApp, alt);
+    await p.tapText("Try again");
+    await until(async () => !/No answer from|Can't reach/.test(await p.text()), "the banner gone", 40);
+    return { seconds };
   });
 
   await step("sendWaitsThenGoesOnce", async () => {

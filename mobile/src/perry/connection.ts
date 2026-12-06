@@ -156,7 +156,7 @@ export async function watchConnection(options: {
         report({ status: "offline", cause: "network", reason: probe.reason });
       } else if (probe.kind === "unreachable") {
         if (!network().connected) report({ status: "offline", reason: PHONE_OFFLINE, cause: "phone" });
-        else if (justSeen()) report({ status: "restarting" });
+        else if (justSeen() && !probe.silent) report({ status: "restarting" });
         else report({ status: "offline", cause: probe.tailnet ? "tailscale" : "server", reason: probe.reason });
       } else {
         gate.calls = true;
