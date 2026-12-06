@@ -10,7 +10,7 @@ import { usePush } from "~/push/push";
 import { radius, space, useColors } from "~/theme";
 import { Button, Loading, Text } from "~/ui";
 import { decide, describeSettled } from "./decide";
-import { Card } from "./parts";
+import { Card, OpenChat } from "./parts";
 
 /** What an approval asks to do, after "wants to"; the Chats list says it too ("Perry wants to run a command"). */
 export const APPROVAL_ASKS = { command: "run a command", file: "change files", write: "write a file", browser: "do this in its browser", contact: "talk with someone new", message: "message someone", brain: "change Brain", tool: "confirm a tool request", permission: "use additional computer access" } as const;
@@ -18,7 +18,7 @@ export const APPROVAL_ASKS = { command: "run a command", file: "change files", w
 type Choice = "approve" | "decline" | "always";
 
 /** The lines a change to Brain would turn into other lines, or move. */
-function Proposal({ approval }: { approval: PendingApproval & { proposal: NonNullable<PendingApproval["proposal"]> } }) {
+export function Proposal({ approval }: { approval: PendingApproval & { proposal: NonNullable<PendingApproval["proposal"]> } }) {
   const { proposal } = approval;
   const moves = proposal.kind === "move" || proposal.kind === "split" || proposal.kind === "mergePages";
   return (
@@ -61,6 +61,7 @@ export function ApprovalCard({ approval, focused }: { approval: PendingApproval;
       <View>
         <Text variant="heading">{approval.runner} wants to {APPROVAL_ASKS[approval.kind]}</Text>
         {approval.chat ? <Text variant="muted">in {approval.chat.title}</Text> : null}
+        {approval.chat ? <OpenChat id={approval.chat.id} /> : null}
         {/* The server's time, not a countdown on the phone's clock (E22). */}
         <Text variant="muted">Unanswered, it is declined at {dueLabel(approval.expiresAt)}.</Text>
       </View>

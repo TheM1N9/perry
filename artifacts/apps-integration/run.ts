@@ -182,6 +182,16 @@ try {
   await p.send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__perryPhone = { permission: "granted", token: ${JSON.stringify(PUSH_TOKEN)}, presented: [] };` });
   const stored = async () => JSON.parse(await p.js(`localStorage.getItem("perry.server")`) as string ?? "null") as { key: string; deviceId: string; urls: string[]; serverId: string } | null;
   const phones = () => rows("petDevices").filter((d) => d.kind === "phone");
+  /** A function run in the phone's page with JSON arguments: values are never spliced into a script's text. */
+  const inPage = async <T,>(fn: string, ...args: unknown[]) => {
+    const { result: global } = await p.send("Runtime.evaluate", { expression: "globalThis" });
+    const done = await p.send("Runtime.callFunctionOn", { objectId: global.objectId, functionDeclaration: fn, arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true });
+    if (done.exceptionDetails) throw new Error(done.exceptionDetails.exception?.description ?? done.exceptionDetails.text);
+    return done.result.value as T;
+  };
+  /** A notification tapped, not one of its buttons: what the phone does when the owner opens it. */
+  const openNotification = (id: string, data: Record<string, string>) =>
+    inPage<boolean>(`function (id, data) { const phone = window.__perryPhone; if (typeof phone?.tap !== "function") return false; phone.tap({ id, action: "open", data }); return true; }`, id, data);
   const onScreen = (words: string, seconds = 30) => until(async () => (await p.text()).includes(words), `"${words}" on the phone`, seconds);
   /** A tab, as the owner taps it; the address when the web tab bar has no such button. */
   const tab = async (label: string, path: string) => {
@@ -418,6 +428,81 @@ try {
     const recent = await call<Array<{ id: string; decidedBy?: string }>>("approvals:recent", { key: KEY });
     assert.equal(recent.find((r) => r.id === approval!.id)?.decidedBy, "phone");
     return { second: said, decidedBy };
+  });
+
+  await step("approvalDockedInItsChat", async () => {
+    // Another approval in the same chat: its notification, opened, goes to the chat, where it waits above the composer.
+    const from = pushed.length;
+    await call("dashboard:sendChat", { key: KEY, id: chatId, text: "RUN echo apps-e2e-docked" });
+    let docked: { id: string } | undefined;
+    await until(async () => Boolean(docked = (await call<Array<{ id: string; chat?: { id: string } }>>("approvals:pending", { key: KEY })).find((a) => a.chat?.id === chatId)), "the approval to answer in its chat", 90);
+    let note: Pushed | undefined;
+    await until(() => Boolean(note = pushed.slice(from).find((m) => m.data.approvalId === docked!.id)), "its push", 60);
+    assert.equal(note!.data.chatId, chatId);
+    assert.equal(await openNotification("push-docked", note!.data), true, "the app does not listen for taps");
+    await until(async () => (await p.js(`location.pathname`)) === `/chat/${chatId}`, "the approval's chat from its notification", 20);
+    await until(() => p.visible('[data-testid="approval-dock"]'), "the approval docked in its chat", 30);
+    const shown = await p.js(`(() => {
+      const card = document.querySelector('[data-testid="approval-dock"]');
+      const box = [...document.querySelectorAll('textarea[aria-label^="Message"]')].find((e) => e.getBoundingClientRect().height > 0);
+      return { text: card.innerText, composer: Boolean(box), above: Boolean(box) && card.getBoundingClientRect().bottom <= box.getBoundingClientRect().top + 1 };
+    })()`) as { text: string; composer: boolean; above: boolean };
+    assert.match(shown.text, /wants to run a command/);
+    assert.ok(shown.text.includes("echo apps-e2e-docked"), "not the command it will run");
+    assert.match(shown.text, /Allow once/);
+    assert.match(shown.text, /Decline/);
+    // The composer stays under it, to steer the reply as on the dashboard.
+    assert.ok(shown.composer, "no composer under the approval");
+    assert.ok(shown.above, "not above the composer");
+    await p.shot("7b-approval-docked");
+    await p.tap('[data-testid="approval-dock"] [aria-label="Allow once"]');
+    await until(() => rows("approvals").find((a) => a._id === docked!.id)?.status === "approved", "approved from the docked card", 30);
+    const decidedBy = rows("approvals").find((a) => a._id === docked!.id)?.decidedBy;
+    assert.equal(decidedBy, "phone");
+    await until(async () => !(await p.visible('[data-testid="approval-dock"]')), "the card gone once answered", 20);
+    await until(async () => (await app.lastReply(chatId)).includes("I ran `echo apps-e2e-docked`"), "the approved command's reply", 60);
+    await until(async () => !(await app.getChat(chatId)).isRunning, "the reply finished", 60);
+    await p.shot("7c-approval-answered-in-its-chat");
+    return { decidedBy };
+  });
+
+  await step("questionDockedInItsChat", async () => {
+    // The fake agent asks no questions of its own: the runner asks one in a running turn, as an engine's native
+    // question is (questions:request, as artifacts/apps-push does).
+    await call("dashboard:sendChat", { key: KEY, id: chatId, text: "QUIET 90" });
+    let turn: { _id: string } | undefined;
+    await until(() => Boolean(turn = app.turnsOf(chatId).find((t) => t.status === "running")), "the quiet turn running", 60);
+    const from = pushed.length;
+    const questionId = await call<string>("questions:request", { token: String(rows("runners")[0]?.token ?? ""), turnId: turn!._id, nativeId: `apps-dock-${Date.now()}`, questions: [
+      { id: "q1", header: "Colour", question: "Which colour for the cover?", options: [{ label: "Teal", description: "Calm" }, { label: "Orange", description: "Bright" }] },
+      { id: "q2", header: "Size", question: "How big should it be?", options: [] },
+    ] });
+    let note: Pushed | undefined;
+    await until(() => Boolean(note = pushed.slice(from).find((m) => m.data.questionId === questionId)), "the question's push", 60);
+    // Opened from elsewhere in the app, its notification goes to the chat, where the question takes the composer's place.
+    await tab("Needs you", "/needs-you");
+    assert.equal(await openNotification("push-question", note!.data), true);
+    await until(async () => (await p.js(`location.pathname`)) === `/chat/${chatId}`, "the question's chat from its notification", 20);
+    await until(() => p.visible('[data-testid="question-dock"]'), "the question docked in its chat", 30);
+    const shown = await p.js(`({ text: document.querySelector('[data-testid="question-dock"]').innerText,
+      composer: [...document.querySelectorAll('textarea[aria-label^="Message"]')].some((e) => e.getBoundingClientRect().height > 0) })`) as { text: string; composer: boolean };
+    assert.ok(shown.text.includes("Which colour for the cover?") && shown.text.includes("How big should it be?"), "not both questions");
+    assert.equal(shown.composer, false, "the composer shown beside the question");
+    // A choice for the first, words of its own for the second, sent together.
+    await p.js(`(() => { const e = [...document.querySelectorAll('[data-testid="question-dock"] [role="radio"]')].find((e) => e.innerText.trim().startsWith("Teal")); e.setAttribute("data-e2e", "teal"); return true; })()`);
+    await p.tap('[data-e2e="teal"]');
+    await p.type('input[aria-label="Your answer to Size"]', "Large");
+    await p.shot("7d-question-docked");
+    await p.tap('[data-testid="question-dock"] [aria-label="Continue"]');
+    await until(() => rows("userQuestions").find((q) => q._id === questionId)?.status === "answered", "the answers at Perry", 20);
+    const answers = rows("userQuestions").find((q) => q._id === questionId)?.answers;
+    assert.deepEqual(answers, { q1: ["Teal"], q2: ["Large"] });
+    await until(async () => !(await p.visible('[data-testid="question-dock"]')), "the card gone once answered", 20);
+    await until(() => p.visible('textarea[aria-label^="Message"]'), "the composer back", 20);
+    await p.shot("7e-question-answered-in-its-chat");
+    await call("dashboard:stopChat", { key: KEY, id: chatId }).catch(() => {});
+    await until(async () => !(await app.getChat(chatId)).isRunning, "the quiet reply stopped", 30);
+    return { answers };
   });
 
   await step("notificationSwitchSavedWithSetPrefs", async () => {

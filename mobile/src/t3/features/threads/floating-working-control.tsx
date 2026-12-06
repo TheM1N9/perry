@@ -1,7 +1,8 @@
 // From T3 Code's apps/mobile/src/features/threads/floating-working-control.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 // Perry lifts the capsule over the composer: "Working for 12s" while a reply runs, beside the button back to the
 // newest. Its edits: one status, the working one (no goals, queue, agents, previews, connection or extension
-// status), and the button keeps Perry's words, "Jump to latest" (", Perry is working" while it is).
+// status), and the button keeps Perry's words, "Jump to latest" (", Perry is working" while it is). It keeps T3's lift
+// over a question card rising above the composer.
 import { GlassContainer, GlassView } from "expo-glass-effect";
 import { useEffect, useRef } from "react";
 import { type LayoutChangeEvent, View } from "react-native";
@@ -10,6 +11,7 @@ import Animated, {
   FadeIn,
   FadeOut,
   ReduceMotion,
+  type SharedValue,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -54,6 +56,7 @@ export function FloatingWorkingControl(props: {
   readonly showScrollToEnd: boolean;
   readonly scrollToEndLabel: string;
   readonly onScrollToEnd: () => void;
+  readonly lift?: SharedValue<number>;
 }) {
   const reducedMotion = useReducedMotion();
   const useGlass = NATIVE_LIQUID_GLASS_SUPPORTED;
@@ -63,6 +66,10 @@ export function FloatingWorkingControl(props: {
     separationProgress.set(withTiming(props.showScrollToEnd ? 1 : 0, CONTROL_TIMING));
   }, [props.showScrollToEnd, separationProgress]);
 
+  const lift = props.lift;
+  const liftStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -(lift?.value ?? 0) }],
+  }));
   const arrowTransformStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: -CONTROL_SEPARATION * (1 - separationProgress.value) }],
   }));
@@ -141,7 +148,7 @@ export function FloatingWorkingControl(props: {
     <Animated.View
       pointerEvents="box-none"
       className="absolute left-0 right-0 z-20 items-center"
-      style={{ top: -CONTROL_OVERLAY_OFFSET }}
+      style={[{ top: -CONTROL_OVERLAY_OFFSET }, liftStyle]}
       entering={useGlass || reducedMotion ? undefined : CONTROL_ENTERING}
       exiting={useGlass || reducedMotion ? undefined : CONTROL_EXITING}
     >

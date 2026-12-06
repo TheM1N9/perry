@@ -59,6 +59,22 @@ T3's `ThreadDetailScreen.tsx` in Perry's own `mobile/src/chats/feed.tsx` and
 `mobile/src/app/(paired)/chat/[id].tsx`, and the `@legendapp/list` 3.9.0 patch in
 `mobile/patches/` is T3 Code's, as is.
 
+What a reply waits on docks in its chat as T3 Code's thread screen docks a pending approval and question. As is:
+`features/threads/pendingUserInputLayout.ts` and `features/threads/ComposerErrorNotice.tsx`. Adapted, each naming
+Perry's edits at its top: `features/threads/PendingApprovalCard.tsx` (Perry's approval in Needs you's words: who
+wants to do what, the command, folder, paths, details, reviewer or change to Brain, when it is declined unanswered,
+allow once, always allow where a rule can be saved, decline, and how many more wait; without the provider-process,
+push-hooks and full-access notes; only its details scroll, so the buttons always show, with the command on a grouped
+surface, Always allow outlined, and a rule's folder said as "this folder") and `features/threads/PendingUserInputCard.tsx` (Perry's questions and a task's,
+in Perry's words, read through Needs you's logic; plain text for the question, no Dismiss, a failed answer said in
+the card, a focused answer box scrolled whole into view, and in a browser the card takes its room as on Android), with its answer box lifted from
+`features/threads/QuestionAttachments.tsx` without attachments, which Perry's questions don't carry.
+`floating-working-control.tsx` keeps T3's lift over a rising question card. How the cards dock above the composer
+(their fade in and out, the question's collapse and keyboard-aware height, the list's room for them, a question in
+the composer's place) follows T3's `ThreadDetailScreen.tsx` in Perry's own `mobile/src/chats/dock.tsx` and
+`mobile/src/app/(paired)/chat/[id].tsx`. Where T3's composer declines a waiting approval and redirects the agent,
+Perry's chat keeps the composer as a steer while an approval waits, as its dashboard does.
+
 The Chats tab is built from T3 Code's home list. As is: `features/threads/threadListAnimations.ts`,
 `features/home/swipe-row-activation.ts`, `features/home/thread-dismissal.ts`,
 `features/home/FabScrollContext.ts`, `features/home/fab-scroll.ts` and
