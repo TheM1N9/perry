@@ -57,9 +57,9 @@ const MAX_ENTRIES = 50;
 const UPLOAD_RETRIES_MS = [1_000, 3_000];
 /** A message cut off while the connection stands is tried again after this long, then twice that, and so on; after the last it shows as not sent, with why. */
 const RETRY_MS = 5_000;
+const RETRIES = 4;
 /** Whether Perry has a message is asked again this long after the connection cut the question off. */
 const ASK_AGAIN_MS = 2_000;
-const RETRIES = 4;
 const KEPT = "outbox";
 const INTERRUPTED = "The app closed before this was sent.";
 type Kept = { serverId: string; items: Outgoing[]; unsent?: Array<[Id<"conversations">, Picks]> };
