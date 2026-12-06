@@ -58,7 +58,11 @@ const JOIN_RECORD = join(HOME, "sync", "join-moved.json");
 type Peer = {
   device: string; name: string; secret: string; urls: string[]; url: string | null; home: string;
   dials: boolean; cursor: number; acked: number; heardAt: number; exchangedAt: number;
+  /** Joined it and not yet caught up with all it holds: this computer's data is partial, so it does no main duties. */
+  behind: boolean;
 };
+/** Sync state naming a computer this one joined and has not yet caught up with, kept across restarts. */
+const BEHIND = (device: string) => `behind:${device}`;
 /** A file in Perry's own folders carries its content's hash, so a file changed at the same path is sent again. */
 type FileRef = { kind: "storage"; id: string; sha256?: string } | { kind: "home"; rel: string; sha256?: string };
 type Wanted = FileRef | { kind: "row"; table: string; id: string };
@@ -200,6 +204,7 @@ export class SyncEngine implements SyncControl {
       this.peers.set(String(row.device), {
         device: String(row.device), name: String(row.name), secret: String(row.secret), urls: JSON.parse(String(row.urls)), url: row.url ? String(row.url) : null,
         home: String(row.home), dials: Boolean(row.dials), cursor: Number(row.cursor), acked: Number(row.acked), heardAt: Number(row.heardAt), exchangedAt: 0,
+        behind: this.runtime.sync.state(BEHIND(String(row.device))) === "1",
       });
     }
   }
@@ -249,6 +254,9 @@ export class SyncEngine implements SyncControl {
   isPrimary(): boolean {
     if (!this.runtime.sync.enabled) return true;
     if (!this.acting) return false;
+    // Just joined and still taking the group's data: crons here would see tables not yet arrived and fill them
+    // again (a second set of built-in jobs, each with its own chat). Main duties wait for the first full catch-up.
+    if ([...this.peers.values()].some((peer) => peer.dials && peer.behind)) return false;
     if (Date.now() >= this.settleAt) return true;
     // Settled early once it has spoken with every computer it can hear from (failure-cases.md, 26).
     const alive = [...this.peers.values()].filter((peer) => Date.now() - peer.heardAt < FAILOVER_MS);
@@ -468,7 +476,7 @@ export class SyncEngine implements SyncControl {
     if (Math.abs(hello.at - Date.now()) > MAX_SKEW_MS) return this.sealed(key, { error: "clock", at: Date.now() }, `join-reply|${this.device}|${from}`);
     await this.startGroup();
     const link = newSecret();
-    const peer: Peer = { device: from, name: hello.name.slice(0, 80), secret: link, urls: [], url: null, home: hello.home, dials: false, cursor: 0, acked: 0, heardAt: Date.now(), exchangedAt: 0 };
+    const peer: Peer = { device: from, name: hello.name.slice(0, 80), secret: link, urls: [], url: null, home: hello.home, dials: false, cursor: 0, acked: 0, heardAt: Date.now(), exchangedAt: 0, behind: false };
     // The code is used up in the same turn that saves the computer it let in: two computers that both
     // opened with it never both join, and one whose code was cancelled or replaced meanwhile does not.
     const joined = await this.runtime.exclusive(() => {
@@ -602,7 +610,7 @@ export class SyncEngine implements SyncControl {
       stageCredentialKey(HOME, reply.credentialKey);
       const previousKey = process.env.PERRY_CREDENTIAL_KEY;
       const credentialKey = reply.credentialKey;
-      const peer: Peer = { device: reply.device, name: reply.name, secret: reply.link, urls: [used, ...payload.a.filter((url) => url !== used)], url: used, home: reply.home, dials: true, cursor: 0, acked: 0, heardAt: Date.now(), exchangedAt: 0 };
+      const peer: Peer = { device: reply.device, name: reply.name, secret: reply.link, urls: [used, ...payload.a.filter((url) => url !== used)], url: used, home: reply.home, dials: true, cursor: 0, acked: 0, heardAt: Date.now(), exchangedAt: 0, behind: true };
       const putBack = this.moveAside(backup, reply.device);
       try {
         await this.runtime.resetForJoin(() => {
@@ -611,6 +619,7 @@ export class SyncEngine implements SyncControl {
           // The connection is saved with the data it replaces, so a stop between them never leaves this computer emptied and connected to nothing.
           this.runtime.sql.exec("DELETE FROM _sync_peers");
           this.savePeer(peer);
+          this.runtime.sync.setState(BEHIND(peer.device), "1");
           this.runtime.sync.setState("notice", null);
         });
       } catch (error) {
@@ -622,6 +631,8 @@ export class SyncEngine implements SyncControl {
       commitCredentialKey(HOME);
       rmSync(JOIN_RECORD, { force: true });
       await this.runtime.exclusive(() => { this.loadPeers(); this.noticeText = null; });
+      // Behind until caught up: whatever it did as main stops now, before the group's data arrives.
+      this.roleChanged();
       // This computer's runner and its own row: its old ones were in the data just replaced (failure-cases.md, 18).
       await (globalThis as { __perryReconnectRunner?: () => Promise<void> }).__perryReconnectRunner?.();
       await this.prepareHere(false, true);
@@ -719,6 +730,7 @@ export class SyncEngine implements SyncControl {
       const peer = this.peers.get(device);
       if (peer) this.remember(peer);
       this.runtime.sql.prepare("DELETE FROM _sync_peers WHERE device = ?").run(device);
+      this.runtime.sync.setState(BEHIND(device), null);
       this.peers.delete(device);
     });
     await this.runtime.runMutation("sync:forgetLinks", { device }, { internal: true }).catch(() => {});
@@ -734,7 +746,7 @@ export class SyncEngine implements SyncControl {
     this.loops.clear();
     this.reported.clear();
     await this.runtime.exclusive(() => {
-      for (const peer of this.peers.values()) this.remember(peer);
+      for (const peer of this.peers.values()) { this.remember(peer); this.runtime.sync.setState(BEHIND(peer.device), null); }
       this.runtime.sql.exec("DELETE FROM _sync_peers");
       this.runtime.sql.exec("DELETE FROM _sync_pairing");
       this.peers.clear();
@@ -796,6 +808,13 @@ export class SyncEngine implements SyncControl {
         peer.cursor = reply.upTo;
         peer.exchangedAt = Date.now();
         await this.persist(peer);
+        if (peer.behind && !reply.more) {
+          peer.behind = false;
+          await this.runtime.exclusive(() => this.runtime.sync.setState(BEHIND(peer.device), null));
+          console.log(`[perry] sync: caught up with ${peer.name}`);
+          // Main duties and the scheduler hear that this computer may take them now.
+          this.roleChanged();
+        }
         await this.report(peer, reply.more || push.more ? "catching-up" : "ok", undefined, false, skew);
         failures = 0;
       } catch (error) {

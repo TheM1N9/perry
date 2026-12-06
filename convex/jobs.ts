@@ -220,15 +220,61 @@ async function insertJob(ctx: MutationCtx, job: { name: string; schedule?: strin
   });
 }
 
+/** A job a broken copy is weighed by: one that ran into trouble last time. */
+const troubled = (job: Doc<"jobs">) => Boolean(job.lastError || job.noEngine || job.waiting || job.recovery);
+
 /**
- * Every minute: start whatever is due, and make sure the built-in jobs exist
- * with the prompts this version of the code gives them.
+ * Which of two copies of a built-in job stays: one that runs (the owner may have paused the other while trying to
+ * be rid of it), then one that worked last time, then one with a chat, then the older; the id breaks a tie, so
+ * every computer picks the same one.
+ */
+const keepFirst = (a: Doc<"jobs">, b: Doc<"jobs">) => Number(!a.enabled) - Number(!b.enabled)
+  || Number(troubled(a)) - Number(troubled(b))
+  || Number(!a.conversationId) - Number(!b.conversationId)
+  || a.createdAt - b.createdAt
+  || (a._id < b._id ? -1 : a._id > b._id ? 1 : 0);
+
+/**
+ * Each built-in job is one job. A second copy came from a computer that joined sync and ran the minute cron
+ * before the group's jobs reached it (server/sync/engine.ts holds main duties back until it has caught up now),
+ * and each copy ran on its own, with its own chat. The copy that works stays; each other one is retired: no longer
+ * built-in, paused, named as a duplicate, and nothing waiting for it, while its chat and what it said are kept for
+ * the owner to read or delete. Returns the jobs as they stand.
+ */
+async function oneOfEach(ctx: MutationCtx, jobs: Doc<"jobs">[]): Promise<Doc<"jobs">[]> {
+  const retired = new Set<Id<"jobs">>();
+  for (const { builtin } of BUILTINS) {
+    const [kept, ...extra] = jobs.filter((job) => job.builtin === builtin).sort(keepFirst);
+    for (const job of extra) {
+      const name = `${job.name} (duplicate)`.slice(0, 80);
+      await ctx.db.patch(job._id, {
+        builtin: undefined, duplicateOf: kept._id, name, enabled: false, nextRunAt: NEVER,
+        waiting: undefined, noEngine: undefined, recovery: undefined, missed: undefined,
+      });
+      const chat = job.conversationId ? await ctx.db.get(job.conversationId) : null;
+      if (chat) await ctx.db.patch(chat._id, { title: `⏰ ${name}` });
+      retired.add(job._id);
+      console.log(`[perry] jobs: retired a duplicate of the built-in job ${builtin} (${job._id}); kept ${kept._id}`);
+    }
+  }
+  return retired.size ? (await ctx.db.query("jobs").collect()) : jobs;
+}
+
+/** Whether routing would start the job now rather than have it wait for a reset. */
+async function runsNow(ctx: MutationCtx, job: Doc<"jobs">): Promise<boolean> {
+  const choice = await choose(ctx, await jobAsk(ctx, job));
+  return Boolean(choice && !choice.wait);
+}
+
+/**
+ * Every minute: start whatever is due, and make sure the built-in jobs exist,
+ * once each, with the prompts this version of the code gives them.
  */
 export const tick = internalMutation({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
-    const jobs = await ctx.db.query("jobs").collect();
+    const jobs = await oneOfEach(ctx, await ctx.db.query("jobs").collect());
     const timezone = await timezoneOf(ctx);
     for (const builtin of BUILTINS) {
       const existing = jobs.find((job) => job.builtin === builtin.builtin);
@@ -261,8 +307,9 @@ export const tick = internalMutation({
         await ctx.db.patch(job._id, { ...next, ...missedPatch(job) });
         continue;
       }
-      // A run already waiting for an engine's reset covers this one too.
-      if (job.waiting && job.waiting.until > Date.now()) {
+      // A run already waiting for an engine's reset covers this one too. Not the heartbeat's, once routing would run
+      // it now (ESSENTIAL_CAP, lib/routing.ts; a wait from before that): it runs at its time, and the wait is let go.
+      if (job.waiting && job.waiting.until > Date.now() && !(job.builtin === "heartbeat" && await runsNow(ctx, job))) {
         await ctx.db.patch(job._id, next);
         continue;
       }
@@ -332,6 +379,8 @@ export const run = internalAction({
       const found: { job: Doc<"jobs">; timezone: string } | null = await ctx.runQuery(internal.jobs.get, { id: args.id });
       if (!found) return null;
       const { job, timezone } = found;
+      // A duplicate built-in job retired since this run was started (oneOfEach): the one kept runs instead.
+      if (job.duplicateOf) return null;
       // A run that waited goes ahead only while it is still waited for: pausing the job calls it off.
       if (args.waited && !job.waiting) return null;
       // Perry paused since it was started: it is missed, not run (pause.ts).

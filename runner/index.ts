@@ -1230,6 +1230,7 @@ ${text}` } : asked;
             cwd: job.guest || job.preparation ? guestDir() : job.cwd ?? (job.projectId ? projectDirectory(job.projectId) : workdir),
             ...(job.projectId ? { projectId: job.projectId } : {}),
             model: job.requestedModel,
+            ...(job.modelFallback ? { modelFallback: true } : {}),
             effort: job.requestedEffort,
             access: job.access ?? "supervised",
             tools: toolsFor(job.mcpUrl, job.conversationId, job.mcpGrant),

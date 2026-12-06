@@ -651,16 +651,23 @@ ${line}`.slice(-4000); this.onText(line); });
   private async configure(conn: Connection, session: Session, input: TurnInput) {
     await this.setMode(conn, session, input.access);
     const model = this.option(session.config, "model");
+    // Routing picked it from the models Perry last heard of: one the engine no longer offers leaves the engine's own.
+    let fellBack = false;
     if (input.model && input.model !== DEFAULT_MODEL) {
-      if (model?.type !== "select") throw new Error(`${this.label} did not offer model selection for this session. Choose another engine or update it in Settings → Engines, then try again.`);
-      if (this.options.allowUnlistedModel || this.values(model).some((item) => item.value === input.model)) await this.setOption(conn, session, model, input.model);
-      else throw new Error(`${this.label} no longer offers the model ${input.model}. Choose another model for this chat, then try again.`);
+      if (model?.type !== "select") {
+        if (input.modelFallback) fellBack = true;
+        else throw new Error(`${this.label} did not offer model selection for this session. Choose another engine or update it in Settings → Engines, then try again.`);
+      } else if (this.options.allowUnlistedModel || this.values(model).some((item) => item.value === input.model)) await this.setOption(conn, session, model, input.model);
+      else if (input.modelFallback) {
+        fellBack = true;
+        this.warn(`${this.label} no longer offers the model ${input.model}; this turn runs on ${String(model.currentValue)}, its own.`);
+      } else throw new Error(`${this.label} no longer offers the model ${input.model}. Choose another model for this chat, then try again.`);
     }
     // The model can change which efforts there are, so this is looked up after it.
     const effort = this.option(session.config, "thought_level");
     if (input.effort && effort?.type === "select") {
       if (this.values(effort).some((item) => item.value === input.effort)) await this.setOption(conn, session, effort, input.effort);
-      else throw new Error(`${this.label} no longer offers the thinking level ${input.effort}. Choose Default or another thinking level for this chat, then try again.`);
+      else if (!fellBack && !input.modelFallback) throw new Error(`${this.label} no longer offers the thinking level ${input.effort}. Choose Default or another thinking level for this chat, then try again.`);
     }
   }
 

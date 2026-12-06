@@ -1,6 +1,6 @@
 import { deliverTurnInOrder } from "./lib/turn-delivery";
 import { settleAfterTurn } from "./settle";
-import { thisDevice } from "./lib/sync";
+import { mainDevice, thisDevice } from "./lib/sync";
 import { queueProgress, queueText } from "./whatsapp";
 import { createHash, randomBytes } from "node:crypto";
 import { ArgumentError } from "../server/validate";
@@ -31,7 +31,7 @@ import { takeFromOutbox } from "./conversations";
 import { assertQueueRoom, byQueuePosition, queuePosition, steerable, waitingCount, MAX_QUEUED_PER_CHAT, QUEUE_FULL } from "./queue";
 import { summarize } from "./lib/activity";
 import { HANDOFF_INSTRUCTIONS, handoffHistory, moveChat, resetWaitFor, retryable } from "./routing";
-import { engineLockable, engineReady, engineUsable, isOnline, recordEngines, resumeOf, statusesOf, tooOld } from "./engines";
+import { FORGET_SESSION, engineLockable, engineReady, engineUsable, isOnline, recordEngines, resumeOf, statusesOf, tooOld } from "./engines";
 import { vAccess, vCodexModel, vEngine, vGuestMessage, vRoute, vSpanKind, vSpanStatus, vTurnAttachment, vUsage, vTurnErrorCode, vFileDelivery } from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import { isInteractiveInput } from "../lib/interactive";
@@ -114,13 +114,20 @@ export const updateAuth = mutation({
   },
 });
 
+/** An engine's word that the session a turn resumed is not there (Claude Code's, for one): see finishTurn. */
+const SESSION_GONE = /No conversation found with session ID/i;
+
 /**
  * The chat's runner, or the freshest online one for a chat that has none yet,
  * with the chat's engine signed in. A chat stays on its computer, but that
  * computer connected again under a new token (runner.json rewritten, so the
  * server paired it afresh) is still it: the chat moves to the new runner,
  * since its engine sessions are on that disk. A chat with someone else goes
- * only to a runner that can lock its engine down for it.
+ * only to a runner that can lock its engine down for it. A job's chat outside a
+ * project is Perry's own scheduled work, routed afresh each run: when its
+ * computer is offline, revoked or gone, or can't run the engine now, it moves
+ * to an online computer that can, main first, and starts a new session there
+ * with the chat so far, rather than fail until its computer comes back.
  */
 export async function pickRunner(ctx: MutationCtx, conversation: Doc<"conversations">, engine: EngineKind): Promise<Id<"runners"> | null> {
   let project = conversation.projectId ? await ctx.db.get(conversation.projectId) : null;
@@ -150,13 +157,20 @@ export async function pickRunner(ctx: MutationCtx, conversation: Doc<"conversati
   const online = (item: Doc<"runners">) => isOnline(item) && engineUsable(item, engine) && (!conversation.contactId || engineLockable(item, engine));
   if (pinned && online(pinned)) { if (project) await ctx.db.patch(project._id, { runnerId: pinned._id }); return pinned._id; }
   const sameComputer = (item: Doc<"runners">) => !!pinned?.hostname && item.hostname === pinned.hostname && item.platform === pinned.platform;
-  // Synced, a new chat starts on the computer it was started from (failure-cases.md, 32).
-  const here = thisDevice();
+  const roams = Boolean(conversation.jobId) && !project;
+  // Synced, a new chat starts on the computer it was started from (failure-cases.md, 32); a job's on the main one.
+  const here = (roams ? mainDevice() : undefined) ?? thisDevice();
   const runner = (await ctx.db.query("runners").order("desc").take(20))
-    .filter((item) => online(item) && (!conversation.codexRunnerId || sameComputer(item)))
-    .sort((a, b) => Number(Boolean(here) && b.device === here) - Number(Boolean(here) && a.device === here) || (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))[0];
+    .filter((item) => online(item) && (!conversation.codexRunnerId || roams || sameComputer(item)))
+    .sort((a, b) => Number(sameComputer(b)) - Number(sameComputer(a))
+      || Number(Boolean(here) && b.device === here) - Number(Boolean(here) && a.device === here) || (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0))[0];
   if (!runner) return null;
-  await ctx.db.patch(conversation._id, { codexRunnerId: runner._id });
+  // Another computer: its engine sessions are on the old one's disk, so it starts one here, seeded with the chat.
+  const moved = Boolean(conversation.codexRunnerId) && !sameComputer(runner);
+  await ctx.db.patch(conversation._id, {
+    codexRunnerId: runner._id,
+    ...(moved ? { ...FORGET_SESSION, recallDigest: undefined, projectDigest: undefined, contextFill: undefined, contextWindow: undefined } : {}),
+  });
   if (project) await ctx.db.patch(project._id, { runnerId: runner._id });
   return runner._id;
 }
@@ -621,6 +635,9 @@ export const requestCompact = internalMutation({
       const failure = await noRunnerFailure(ctx, conversation, engine);
       throw new ConvexError(failure);
     }
+    // A job's chat whose computer is gone moved to another one, and let go of the session it held: nothing to compact.
+    const moved = await ctx.db.get(conversation._id);
+    if (!moved || !resumeOf(moved, engine)) return null;
     const runId = await ctx.db.insert("runs", { conversationId: conversation._id, prompt: "/compact", status: "running", startedAt: Date.now() });
     return await ctx.db.insert("codexTurns", {
       engine,
@@ -702,8 +719,11 @@ export const claimTurn = mutation({
       await ctx.scheduler.runAfter(0, internal.reactions.react, { turnId: job._id, emoji: ACK });
     }
     const prompt = job.prompt.replace(ATTACHMENTS_MARKER, "");
+    // Routing's pick of model, not the owner's: an engine that no longer offers it runs the turn on its own model.
+    const route = (await ctx.db.get(job.runId))?.route;
     return {
       ...job,
+      ...(job.requestedModel && route?.model === job.requestedModel && route.by !== "owner" ? { modelFallback: true } : {}),
       prompt: job.resetResumes ? `Continue the previous request after the usage reset. Use the recorded progress and do not repeat completed actions.\n\nOriginal owner request:\n${prompt}` : prompt,
       mcpGrant,
       ...(conversation.projectId ? { projectId: conversation.projectId, cwd: project?.workspace?.path } : {}),
@@ -1176,6 +1196,13 @@ export const finishTurn = mutation({
     }
     const failureCode = args.error || args.errorCode ? turnErrorCode(args) : undefined;
     const cleanError = args.error || args.errorCode ? hide(args.error || turnErrorDetail(undefined), await savedValues(ctx)).slice(0, 2000) : undefined;
+    // The engine no longer has the session this turn resumed (a runner from before it starts a new one itself,
+    // runner/engines/claude.ts): the chat lets it go, so its next turn starts one with the chat so far instead of
+    // asking for the missing one again and again.
+    if (args.error && SESSION_GONE.test(args.error) && job.sessionCursor) {
+      const chat = await ctx.db.get(job.conversationId);
+      if (chat && job.engine && resumeOf(chat, job.engine)?.cursor === job.sessionCursor) await ctx.db.patch(chat._id, FORGET_SESSION);
+    }
     // A limit can interrupt progress. Retain streamed text for the next engine's handoff too.
     const progress = args.response?.trim() ? args.response : await streamBody(ctx, job);
     if (await retryable(ctx, job, { error: cleanError, errorCode: failureCode, response: progress, stopped: args.stopped, media: args.media?.length })) {

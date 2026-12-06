@@ -121,7 +121,10 @@ export class GrokEngine extends AcpEngine {
       // Efforts are per model, and only a session says which: those seen are used, else
       // Grok's own fallback list. A model without the one picked keeps its own.
       const learned = new Map(this.learnedModels().map((model) => [model.id, model]));
-      const merged = models.map((model) => {
+      // `grok models` can still name a model its agent no longer offers, which a turn routed to it would only be
+      // refused (grok-4.7, say). Once a session has said which it offers, only those are Grok's models.
+      const offered = learned.size ? models.filter((model) => learned.has(model.id)) : models;
+      const merged = (offered.length ? offered : models).map((model) => {
         const seen = learned.get(model.id);
         return { ...model, efforts: seen?.efforts ?? EFFORTS, ...(seen?.defaultEffort ? { defaultEffort: seen.defaultEffort } : {}) };
       });

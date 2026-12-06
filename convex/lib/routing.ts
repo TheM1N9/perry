@@ -45,6 +45,13 @@ export const isTier = (value: unknown): value is Tier => (TIERS as readonly unkn
  */
 export const BACKGROUND_CAP = 90;
 /**
+ * Essential work that is cheap (the heartbeat and reminders: quick tier, an engine's fastest model at low) goes on
+ * past BACKGROUND_CAP, up to this share of a window, when no engine has room under it: a heartbeat that waits days
+ * for a weekly reset misses everything it is for, while a quick look every half hour costs a sliver of a plan. The
+ * last few percent stay the owner's.
+ */
+export const ESSENTIAL_CAP = 97;
+/**
  * A limit an engine refused a turn for, with no window that says when it ends
  * (Grok and Antigravity report none), keeps work off it this long; then the
  * next piece of work tries it again, and a refusal starts another hour.
@@ -62,6 +69,9 @@ export type Work =
   | { kind: "title" }
   | { kind: "review" }
   | { kind: "meeting" };
+
+/** Work that must not wait days for a reset: run past BACKGROUND_CAP, up to ESSENTIAL_CAP, while it stays on the quick tier. */
+export const isEssential = (work: Work) => work.kind === "job" && (work.builtin === "heartbeat" || Boolean(work.once));
 
 /** The tier for a piece of work, and why, as a phrase: "quick, for the heartbeat". */
 export function tierOf(work: Work): { tier: Tier; why: string } {
@@ -273,6 +283,21 @@ export function route(input: RouteInput): Choice | null {
   // Nowhere has room. A chat stays where it is, and its engine has the last word (a chat refused by it is not
   // moved to one that is out too).
   if (input.attended && eligible.includes(home)) return choose(home, `Every engine is at its plan's limit, so it stays on ${ENGINE_LABELS[home]}.`);
+  // Essential, cheap work goes on within ESSENTIAL_CAP: its own engine or the default first, else the least used.
+  // Cheap means it stays on the quick tier's model and level: a reminder picked a deeper tier, a model or a level
+  // (by the owner or Perry) waits like other background work.
+  const cheap = tier === "quick" && owner?.model === undefined && owner?.effort === undefined && !perry?.model && !perry?.effort;
+  if (!input.attended && cheap && isEssential(work)) {
+    const spare = (engine: EngineKind) => roomOf(engine, usage[engine], now, ESSENTIAL_CAP, timeZone);
+    const to = usable.filter((engine) => spare(engine).state === "room")
+      .sort((a, b) => Number(b === home) - Number(a === home) || first(a) - first(b) || (spare(a).used ?? 50) - (spare(b).used ?? 50) || ENGINES.indexOf(a) - ENGINES.indexOf(b))[0];
+    if (to) {
+      const past = `${whyNot(to)}, past the ${BACKGROUND_CAP}% other background work stops at, but ${work.kind === "job" && work.builtin === "heartbeat" ? "the heartbeat" : "a reminder"} is essential and cheap, so it runs within ${ESSENTIAL_CAP}%`;
+      if (to === home) return choose(home, `On ${ENGINE_LABELS[home]}, ${where}: ${past}.`);
+      const moved: Moved = { engine: home, ...(pick(home).model ? { model: pick(home).model } : {}), why: whyNot(home) };
+      return choose(to, `Moved from ${ENGINE_LABELS[home]} to ${ENGINE_LABELS[to]}: ${moved.why}. ${past}.`, moved);
+    }
+  }
   // Other work waits for the first engine to have room again: one that just refused it, after the hour a refusal holds.
   const soonest = eligible.map((engine) => ({
     engine,
@@ -342,7 +367,7 @@ export function routeGuest(input: GuestInput): Choice | { none: string } {
 /** The rule in a few lines, for the agent's list_engines and the run's details. */
 export const ROUTING_RULE = [
   "Tiers: quick (chat names, reviews, the heartbeat, reminders) runs an engine's fastest model at low; standard (chats, recurring and event jobs, the daily summary, short background tasks) its default model at its default level; deep (background tasks with a long brief, memory consolidation) its strongest at high.",
-  `The engine is the work's own (a model picked for it, or its chat's engine), else the owner's default engine, while it has room. Background work leaves an engine at ${BACKGROUND_CAP}% of any window for the default engine if that has room, else the signed-in engine with the most of its plan left, and waits for the first reset when every engine is past it. Main web chats wait for their selected engine's reported reset and resume automatically; when no reset is known, another signed-in engine can answer. With no default engine chosen, Perry asks the owner to choose one rather than picking.`,
+  `The engine is the work's own (a model picked for it, or its chat's engine), else the owner's default engine, while it has room. Background work leaves an engine at ${BACKGROUND_CAP}% of any window for the default engine if that has room, else the signed-in engine with the most of its plan left, and waits for the first reset when every engine is past it; the heartbeat and reminders, essential and cheap, go on up to ${ESSENTIAL_CAP}% instead of waiting. Main web chats wait for their selected engine's reported reset and resume automatically; when no reset is known, another signed-in engine can answer. With no default engine chosen, Perry asks the owner to choose one rather than picking.`,
   "The owner's pick wins over Perry's, and Perry's over the tier's.",
   "Chats with other people run only on engines that can be locked down (no shell, files or computer), routed the same way among them.",
 ].join(" ");

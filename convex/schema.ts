@@ -1616,6 +1616,8 @@ export default defineSchema({
     prompt: v.string(),
     enabled: v.boolean(),
     builtin: v.optional(v.union(v.literal("heartbeat"), v.literal("daily-summary"), v.literal("consolidate"), v.literal("brain-review"))),
+    /** A second copy of a built-in job, retired: the one kept (jobs.oneOfEach). Its chat and history stay. */
+    duplicateOf: v.optional(v.id("jobs")),
     /** The model its runs use, picked on the Work page. Unset means the account's default. */
     model: v.optional(v.string()),
     /** The engine `model` is one of, set with it. */

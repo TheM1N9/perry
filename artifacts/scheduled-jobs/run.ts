@@ -1,0 +1,232 @@
+/**
+ * Why Perry's built-in scheduled jobs kept failing, end to end, each reproduced and shown fixed: a fresh Perry from
+ * the production build and the real runner (../engine-acp/harness.ts), Claude Code played by ./fake-claude.mjs and
+ * Grok Build by ../engine-acp/fake-agent.ts. Codex gets an empty home. Nothing touches the owner's Perry.
+ *
+ *   1. deadSession_*        a Claude job chat whose session is gone ("No conversation found with session ID")
+ *   2. offlineComputer_*    a job chat pinned to a computer that is offline; an owner's chat stays pinned
+ *   3. heartbeatPastCap_*   Claude past the 90% background cap and nothing else able to run the heartbeat,
+ *                           and a heartbeat already waiting days for the reset
+ *   4. retiredModel_*       a job routed to Grok Build with a model its model list still names but its agent dropped
+ *   5. duplicates_*         two copies of each built-in job, the way a computer joining sync left them
+ *
+ * The cause of 5 (a computer that joins sync ran the minute cron before the group's jobs reached it) is replayed
+ * with two Perrys in ./join.ts. See README.md.
+ *
+ *   pnpm build && bun artifacts/scheduled-jobs/run.ts /tmp/perry-scheduled-jobs
+ */
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
+import { FAKE_AGENT, perry, REPO, sleep } from "../engine-acp/harness";
+
+const outDir = process.argv[2] ?? join(process.env.TMPDIR ?? "/tmp", "perry-scheduled-jobs");
+const FAKE_CLAUDE = join(REPO, "artifacts", "scheduled-jobs", "fake-claude.mjs");
+const RETIRED = "grok-fake-4.7";
+for (const name of ["OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "XAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"]) delete process.env[name];
+
+let claudeHome = "";
+let grokHome = "";
+const p = await perry({
+  name: "scheduled-jobs",
+  outDir,
+  // The owner's default is Claude Code, as on the install these failures came from.
+  engine: "claude",
+  runnerEnv: (home) => {
+    claudeHome = join(home, "fake-claude");
+    grokHome = join(home, "fake-grok");
+    const bin = join(home, "bin");
+    for (const dir of [claudeHome, grokHome, bin, join(home, "codex-empty"), join(home, "claude-config")]) mkdirSync(dir, { recursive: true });
+    // Found first on PATH, ahead of any real `claude`; its real path ends in .mjs, so it runs with this runtime.
+    if (!existsSync(join(bin, "claude"))) symlinkSync(FAKE_CLAUDE, join(bin, "claude"));
+    writeFileSync(join(grokHome, "grok-signed-in"), "yes");
+    writeFileSync(join(grokHome, "grok-retired-model"), RETIRED);
+    return {
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      FAKE_CLAUDE_HOME: claudeHome,
+      CLAUDE_CONFIG_DIR: join(home, "claude-config"),
+      PERRY_GROK_COMMAND: `"${process.execPath}" "${FAKE_AGENT}" --profile grok`,
+      FAKE_ACP_HOME: grokHome,
+      CODEX_HOME: join(home, "codex-empty"),
+      PERRY_OPENCODE_COMMAND: JSON.stringify(join(home, "missing-opencode")),
+      PERRY_ANTIGRAVITY_RELEASE: join(home, "no-antigravity.json"),
+    };
+  },
+});
+const { BASE, KEY, call, check, notes, until, rows, sql, computers, logs } = p;
+
+type Row = Record<string, any> & { _id: string };
+const jobs = () => rows("jobs");
+const job = (id: string) => jobs().find((row) => row._id === id)!;
+const builtin = (kind: string) => jobs().find((row) => row.builtin === kind)!;
+const chat = (id: string) => rows("conversations").find((row) => row._id === id);
+const claudeLog = () => existsSync(join(claudeHome, "log.jsonl")) ? readFileSync(join(claudeHome, "log.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+const realRunner = () => rows("runners").find((row) => !row.revoked && row.name !== "Old PC")!;
+/** Its chats' messages and runs, as the dashboard lists them; none for a job that never ran. */
+const history = async (id?: string) => id ? { messages: (await p.messagesOf(id)).length, runs: (await p.runsOf(id)).length } : { messages: 0, runs: 0 };
+
+/** Run a job now, as the Work page's Run now does, and wait until its run is over: a turn finished, or it waited, or it failed to start. */
+async function runJob(id: string, seconds = 150): Promise<{ job: Row; turn?: Row }> {
+  const since = Date.now();
+  await call("jobs:runNow", { key: KEY, id });
+  let turn: Row | undefined;
+  await until(() => {
+    const now = job(id);
+    if (now.waiting || now.noEngine) return true;
+    turn = now.conversationId ? p.turnsOf(now.conversationId).filter((row) => row.createdAt >= since - 1000).at(-1) : undefined;
+    const settled = now.lastResult !== undefined || now.lastError !== undefined;
+    return settled && (!turn || ["done", "error"].includes(turn.status));
+  }, `the run of ${job(id).name}`, seconds);
+  await sleep(1500);
+  return { job: job(id), turn: turn && rows("codexTurns").find((row) => row._id === turn!._id) };
+}
+
+/** What a runner's report of an engine's limits says, once it has reached the server. */
+const claudeWeekly = () => realRunner()?.usage?.claude?.limits?.windows?.find((window: Row) => window.id === "seven_day")?.usedPercent;
+async function claudeUsage(weekly: number) {
+  writeFileSync(join(claudeHome, "usage.json"), JSON.stringify({ five_hour: 10, seven_day: weekly, resetsInHours: 72 }));
+  // A refresh asked within ten seconds of the last is that one (usage.requestRefresh): asked again until it reads.
+  let asked = 0;
+  await until(async () => {
+    if (Date.now() - asked > 12_000) { asked = Date.now(); await call("usage:requestRefresh", { key: KEY }); }
+    return claudeWeekly() === weekly;
+  }, `Claude's weekly use to read ${weekly}%`, 120);
+}
+
+let runner: ReturnType<typeof p.start> | null = null;
+/** Started, and done starting (it says "connected." once it has checked in and reported its engines). */
+const startRunner = async () => {
+  const connected = () => logs.runner.split("connected.").length - 1;
+  const before = connected();
+  runner = p.start("runner");
+  await until(() => connected() > before, "the runner to connect", 150);
+  await until(async () => (await computers()).some((item) => item.online && ["claude", "grok"].every((kind) => item.engines.some((engine) => engine.kind === kind && engine.signedIn))), "the runner with Claude and Grok signed in", 150);
+};
+try {
+  p.start("server");
+  await until(() => fetch(`${BASE}/api/backend/http/health`).then((r) => r.ok, () => false), "the server to start", 120);
+  await call("jobs:tick");
+  await startRunner();
+  const real = (await computers()).flatMap((item) => item.engines).filter((engine) => !["claude", "grok"].includes(engine.kind) && engine.signedIn);
+  if (real.length) throw new Error(`a real engine is signed in (${real.map((engine) => engine.kind).join(", ")}): stopped before anything ran`);
+  const daily = builtin("daily-summary")._id;
+  const heartbeat = builtin("heartbeat")._id;
+
+  // 1. A Claude job chat whose session Claude Code no longer has. The first run makes the session; the session's
+  //    file goes (a chat from another computer, a cleared config) and the runner starts again, so no warm process
+  //    stands in for it; the next run resumes it and Claude Code says there is no such conversation.
+  const first = await runJob(daily);
+  const dailyChat = first.job.conversationId as string;
+  const lost = chat(dailyChat)?.resume?.cursor as string | undefined;
+  notes.deadSession_setup = { firstRun: first.turn?.status, engine: first.turn?.engine, cursor: lost ?? null };
+  if (!lost || first.turn?.status !== "done") throw new Error("the daily summary's first run on Claude did not make a session");
+  rmSync(join(claudeHome, "sessions", `${lost}.json`));
+  p.stop(runner);
+  await until(() => runner!.exitCode !== null || runner!.signalCode !== null, "the runner to stop", 30);
+  await startRunner();
+  const resumed = await runJob(daily);
+  const after = chat(dailyChat)?.resume?.cursor as string | undefined;
+  const missed = claudeLog().filter((entry) => entry.missing === lost);
+  const fresh = claudeLog().filter((entry) => entry.message?.session === after);
+  check("deadSession_runSucceeds", resumed.turn?.status === "done" && !resumed.job.lastError, { status: resumed.turn?.status, error: resumed.turn?.error ?? resumed.job.lastError ?? null });
+  check("deadSession_resumedTheMissingOneOnce", missed.length === 1, { askedForMissing: missed.length });
+  check("deadSession_newSessionTakesOver", Boolean(after) && after !== lost && fresh.length > 0, { before: lost, after: after ?? null });
+  check("deadSession_keepsTheChatSoFar", fresh.some((entry) => entry.message.history === true), fresh.map((entry) => entry.message));
+  const again = await runJob(daily);
+  check("deadSession_nextRunResumesTheNewOne", again.turn?.status === "done" && chat(dailyChat)?.resume?.cursor === after && claudeLog().filter((entry) => entry.missing).length === 1,
+    { status: again.turn?.status, cursor: chat(dailyChat)?.resume?.cursor ?? null });
+
+  // 2. The daily summary's chat pinned to a computer that is offline (last heard from ten minutes ago; one removed
+  //    from Perry already lets its chats go): it runs on the computer that is online, starting a session there. An
+  //    owner's own chat pinned the same way stays on its computer.
+  const OLD = `old-pc-${Date.now()}`;
+  const old = await call<string>("runner:createToken", { name: "Old PC", token: OLD });
+  await call("runner:checkIn", { token: OLD, platform: "linux", hostname: "old-pc" });
+  await call("engines:report", { token: OLD, engines: [{ kind: "claude", installed: true, signedIn: true, auth: { type: "claude.ai", label: "Claude" }, models: [], guestLockdown: true }] });
+  sql(`UPDATE "doc_runners" SET doc = json_set(doc, '$.lastSeenAt', ?) WHERE _id = ?`, [Date.now() - 600_000, old]);
+  sql(`UPDATE "doc_conversations" SET doc = json_set(doc, '$.codexRunnerId', ?) WHERE _id = ?`, [old, dailyChat]);
+  const before = chat(dailyChat)?.resume?.cursor;
+  const moved = await runJob(daily);
+  check("offlineComputer_jobRunsOnAnOnlineOne", moved.turn?.status === "done" && !moved.job.lastError && moved.turn?.runnerId === realRunner()._id,
+    { status: moved.turn?.status ?? null, error: moved.turn?.error ?? moved.job.lastError ?? null, ranOn: moved.turn?.runnerId === realRunner()._id ? "the online runner" : moved.turn?.runnerId ?? null });
+  check("offlineComputer_chatMovesAndStartsASession", chat(dailyChat)?.codexRunnerId === realRunner()._id && chat(dailyChat)?.resume?.cursor !== before,
+    { pinnedToOnline: chat(dailyChat)?.codexRunnerId === realRunner()._id, sessionBefore: before, sessionAfter: chat(dailyChat)?.resume?.cursor ?? null });
+  const own = await call<string>("dashboard:createChat", { key: KEY });
+  sql(`UPDATE "doc_conversations" SET doc = json_set(doc, '$.codexRunnerId', ?, '$.engine', 'claude') WHERE _id = ?`, [old, own]);
+  await call("dashboard:sendChat", { key: KEY, id: own, text: "SAY hello" }).catch((error) => { notes.ownerChatSend = String(error); });
+  await until(async () => { const runs = await p.runsOf(own); return runs.length > 0 && runs.every((run) => run.status !== "running"); }, "the owner's chat to settle", 60).catch(() => {});
+  const ownRuns = await p.runsOf(own);
+  const ownChat = await p.getChat(own);
+  check("offlineComputer_ownersChatStaysPinned", chat(own)?.codexRunnerId === old && /offline/i.test(`${ownChat.lastError ?? ""} ${notes.ownerChatSend ?? ""}`),
+    { runs: ownRuns.map((run) => run.status), lastError: ownChat.lastError ?? notes.ownerChatSend ?? null });
+
+  // 3. Claude Code at 95% of its week, Codex not signed in, Grok Build unable to work without native tools: before,
+  //    the heartbeat waited three days for Claude's reset. It is essential and cheap, so it runs within 97%.
+  await claudeUsage(95);
+  const beat = await runJob(heartbeat);
+  check("heartbeatPastCap_runs", beat.turn?.status === "done" && !beat.job.waiting && beat.turn?.engine === "claude",
+    { status: beat.turn?.status ?? null, waiting: beat.job.waiting ?? null, engine: beat.turn?.engine ?? null });
+  check("heartbeatPastCap_saysWhy", /essential and cheap/.test(beat.job.route?.why ?? ""), beat.job.route?.why ?? null);
+
+  // 4. The daily summary, past Claude's cap, moves to Grok Build, whose model list (from `grok models`) still names a
+  //    model its agent no longer offers, as its default. Before, the run failed: "Grok Build no longer offers the model".
+  const listedBefore = (await call<Array<{ id: string; engine: string }>>("models:list", {})).filter((model) => model.engine === "grok").map((model) => model.id);
+  const grok = await runJob(daily);
+  check("retiredModel_runSucceeds", grok.turn?.status === "done" && !grok.job.lastError && grok.turn?.engine === "grok",
+    { status: grok.turn?.status ?? null, engine: grok.turn?.engine ?? null, error: grok.turn?.error ?? grok.job.lastError ?? null, routedModel: grok.job.route?.model ?? null, listedBefore });
+  await until(async () => !(await call<Array<{ id: string; engine: string }>>("models:list", {})).some((model) => model.engine === "grok" && model.id === RETIRED), "Grok Build's list to drop the retired model", 90)
+    .then(() => check("retiredModel_listRefreshed", true, { listedBefore }), () => check("retiredModel_listRefreshed", false, { listedBefore }));
+  const next = await runJob(daily);
+  check("retiredModel_nextRunPicksAnOfferedModel", next.turn?.status === "done" && Boolean(next.job.route?.model) && next.job.route?.model !== RETIRED,
+    { status: next.turn?.status ?? null, routedModel: next.job.route?.model ?? null });
+
+  // 3b. The heartbeat's room past the cap is bounded: at 98% it waits for the reset like other background work.
+  await claudeUsage(98);
+  const full = await runJob(heartbeat);
+  check("heartbeatPastCap_boundedAt97", Boolean(full.job.waiting) && /No engine has room/.test(full.job.waiting?.why ?? ""), { waiting: full.job.waiting ?? null });
+  // 3c. Back at 95%, the heartbeat still holds the three-day wait it was given, as on an install from before this
+  //     change. At its next time (every minute here, by the minute cron) it runs, and the wait is let go.
+  await claudeUsage(95);
+  const waitedSince = Date.now();
+  const heldChat = job(heartbeat).conversationId as string;
+  await call("jobs:update", { id: heartbeat, schedule: "* * * * *" });
+  await until(() => p.turnsOf(heldChat).some((row) => row.createdAt >= waitedSince && row.status === "done") && !job(heartbeat).waiting, "the waiting heartbeat to run at its next time", 150)
+    .then(() => check("heartbeatPastCap_earlierWaitLetGo", true, { waiting: job(heartbeat).waiting ?? null }),
+      () => check("heartbeatPastCap_earlierWaitLetGo", false, { waiting: job(heartbeat).waiting ?? null, turns: p.turnsOf(heldChat).filter((row) => row.createdAt >= waitedSince).map((row) => row.status) }));
+  await call("jobs:update", { id: heartbeat, schedule: "*/30 8-22 * * *" });
+  await claudeUsage(20);
+
+  // 5. Two copies of each built-in job, each with its own chat where it has run, as a computer joining sync left them
+  //    (./join.ts replays that). The heartbeat's original copy is the broken one ("The runner for this chat is offline").
+  const originals = Object.fromEntries(["heartbeat", "daily-summary", "consolidate", "brain-review"].map((kind) => [kind, builtin(kind)]));
+  const copies: Record<string, string> = {};
+  for (const [kind, original] of Object.entries(originals)) {
+    const made = await call<{ id: string }>("jobs:create", { name: original.name, schedule: original.schedule, prompt: original.prompt });
+    sql(`UPDATE "doc_jobs" SET doc = json_set(doc, '$.builtin', ?) WHERE _id = ?`, [kind, made.id]);
+    copies[kind] = made.id;
+  }
+  sql(`UPDATE "doc_jobs" SET doc = json_set(doc, '$.lastError', 'The runner for this chat is offline.') WHERE _id = ?`, [originals.heartbeat._id]);
+  const heartbeatChat = originals.heartbeat.conversationId as string | undefined;
+  const kept = await history(heartbeatChat);
+  notes.duplicates_before = jobs().filter((row) => row.builtin).map((row) => ({ builtin: row.builtin, id: row._id, chat: Boolean(row.conversationId), lastError: row.lastError ?? null }));
+  await call("jobs:tick");
+  const live = jobs().filter((row) => row.builtin);
+  const retired = jobs().filter((row) => row.duplicateOf);
+  check("duplicates_oneOfEach", ["heartbeat", "daily-summary", "consolidate", "brain-review"].every((kind) => live.filter((row) => row.builtin === kind).length === 1),
+    live.map((row) => ({ builtin: row.builtin, id: row._id })));
+  check("duplicates_keepsTheHealthyCopy", live.find((row) => row.builtin === "heartbeat")?._id === copies.heartbeat
+    && ["daily-summary", "consolidate", "brain-review"].every((kind) => live.find((row) => row.builtin === kind)?._id === originals[kind]._id),
+  { heartbeatKept: live.find((row) => row.builtin === "heartbeat")?._id === copies.heartbeat ? "the healthy copy" : "the broken original" });
+  const retiredHeartbeat = job(originals.heartbeat._id);
+  const historyAfter = await history(heartbeatChat);
+  check("duplicates_retiredCopyKeepsItsHistory", retired.length === 4 && !retiredHeartbeat.enabled && retiredHeartbeat.duplicateOf === copies.heartbeat && /\(duplicate\)$/.test(retiredHeartbeat.name)
+    && Boolean(heartbeatChat) && chat(heartbeatChat!)?.title === `⏰ ${retiredHeartbeat.name}` && historyAfter.messages === kept.messages && historyAfter.runs === kept.runs && kept.runs > 0,
+  { retired: retired.length, name: retiredHeartbeat.name, enabled: retiredHeartbeat.enabled, chatTitle: heartbeatChat ? chat(heartbeatChat)?.title ?? null : null, before: kept, after: historyAfter });
+  await call("jobs:tick");
+  check("duplicates_stayDone", jobs().filter((row) => row.builtin).length === 4 && jobs().filter((row) => row.duplicateOf).length === 4, { builtins: jobs().filter((row) => row.builtin).length });
+
+  notes.serverSaid = logs.server.split("\n").filter((line) => /retired a duplicate|no longer offers|no session|caught up/i.test(line)).slice(0, 20);
+  notes.runnerSaid = logs.runner.split("\n").filter((line) => /no longer offers|no session/i.test(line)).slice(0, 20);
+} catch (error) {
+  check("completed", false, String(error instanceof Error ? error.stack ?? error.message : error).slice(0, 2000));
+}
+process.exit(await p.finish() ? 0 : 1);

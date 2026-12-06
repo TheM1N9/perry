@@ -1,0 +1,42 @@
+{
+  "ranAt": "2026-12-06T13:18:04.769Z",
+  "checks": {
+    "join_laptopMakesNoJobsWhileCatchingUp": true,
+    "join_oneOfEachOnTheDesk": true,
+    "join_oneOfEachOnTheLaptop": true
+  },
+  "notes": {
+    "laptopWhileDeskFrozen": {
+      "builtinJobs": [
+        0
+      ],
+      "rowsArrived": 0
+    },
+    "join_laptopMakesNoJobsWhileCatchingUp": {
+      "mostBuiltinJobsOnTheLaptopWhileCatchingUp": 0
+    },
+    "join_oneOfEachOnTheDesk": {
+      "heartbeat": 1,
+      "daily-summary": 1,
+      "consolidate": 1,
+      "brain-review": 1
+    },
+    "join_oneOfEachOnTheLaptop": {
+      "heartbeat": 1,
+      "daily-summary": 1,
+      "consolidate": 1,
+      "brain-review": 1
+    },
+    "laptopLog": [
+      "[perry] sync: this computer acts as main",
+      "[perry] sync: caught up with Desk",
+      "[perry] sync: this computer is not main"
+    ],
+    "deskLog": [
+      "[perry] sync: this computer acts as main"
+    ],
+    "runnerLog": [],
+    "tempHomeRemoved": true
+  },
+  "passed": true
+}

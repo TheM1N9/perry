@@ -1,0 +1,255 @@
+{
+  "ranAt": "2026-12-06T13:39:57.128Z",
+  "checks": {
+    "deadSession_runSucceeds": true,
+    "deadSession_resumedTheMissingOneOnce": true,
+    "deadSession_newSessionTakesOver": true,
+    "deadSession_keepsTheChatSoFar": true,
+    "deadSession_nextRunResumesTheNewOne": true,
+    "offlineComputer_jobRunsOnAnOnlineOne": true,
+    "offlineComputer_chatMovesAndStartsASession": true,
+    "offlineComputer_ownersChatStaysPinned": true,
+    "heartbeatPastCap_runs": true,
+    "heartbeatPastCap_saysWhy": true,
+    "retiredModel_runSucceeds": true,
+    "retiredModel_listRefreshed": true,
+    "retiredModel_nextRunPicksAnOfferedModel": true,
+    "heartbeatPastCap_boundedAt97": true,
+    "heartbeatPastCap_earlierWaitLetGo": true,
+    "duplicates_oneOfEach": true,
+    "duplicates_keepsTheHealthyCopy": true,
+    "duplicates_retiredCopyKeepsItsHistory": true,
+    "duplicates_stayDone": true
+  },
+  "notes": {
+    "deadSession_setup": {
+      "firstRun": "done",
+      "engine": "claude",
+      "cursor": "d69c9d95-09ce-4e5d-92ef-f1502b3072b1"
+    },
+    "deadSession_runSucceeds": {
+      "status": "done",
+      "error": null
+    },
+    "deadSession_resumedTheMissingOneOnce": {
+      "askedForMissing": 1
+    },
+    "deadSession_newSessionTakesOver": {
+      "before": "d69c9d95-09ce-4e5d-92ef-f1502b3072b1",
+      "after": "1dc0d9d7-df6e-42ed-a9fb-abd199a917e5"
+    },
+    "deadSession_keepsTheChatSoFar": [
+      {
+        "session": "1dc0d9d7-df6e-42ed-a9fb-abd199a917e5",
+        "resumed": false,
+        "history": true,
+        "chars": 4830,
+        "seen": 1
+      }
+    ],
+    "deadSession_nextRunResumesTheNewOne": {
+      "status": "done",
+      "cursor": "1dc0d9d7-df6e-42ed-a9fb-abd199a917e5"
+    },
+    "offlineComputer_jobRunsOnAnOnlineOne": {
+      "status": "done",
+      "error": null,
+      "ranOn": "the online runner"
+    },
+    "offlineComputer_chatMovesAndStartsASession": {
+      "pinnedToOnline": true,
+      "sessionBefore": "1dc0d9d7-df6e-42ed-a9fb-abd199a917e5",
+      "sessionAfter": "e0c4a01f-e471-4272-a771-79bfaa1a3c58"
+    },
+    "offlineComputer_ownersChatStaysPinned": {
+      "runs": [
+        "error"
+      ],
+      "lastError": "The runner for this chat is offline. In the Perry app's menu on its computer, choose Start Perry if it says Perry isn't running there, or Restart Perry if it says he is, to continue."
+    },
+    "heartbeatPastCap_runs": {
+      "status": "done",
+      "waiting": null,
+      "engine": "claude"
+    },
+    "heartbeatPastCap_saysWhy": "Quick tier, for the heartbeat, a quick look over what is going on: claude-fake-haiku. On Claude Code, your default engine: 95% of Claude Code's weekly limit is used, past the 90% other background work stops at, but the heartbeat is essential and cheap, so it runs within 97%.",
+    "retiredModel_runSucceeds": {
+      "status": "done",
+      "engine": "grok",
+      "error": null,
+      "routedModel": "grok-fake-4.7",
+      "listedBefore": [
+        "grok-fake-4.7",
+        "grok-fake-fast",
+        "grok-fake-heavy"
+      ]
+    },
+    "retiredModel_listRefreshed": {
+      "listedBefore": [
+        "grok-fake-4.7",
+        "grok-fake-fast",
+        "grok-fake-heavy"
+      ]
+    },
+    "retiredModel_nextRunPicksAnOfferedModel": {
+      "status": "done",
+      "routedModel": "grok-fake-fast"
+    },
+    "heartbeatPastCap_boundedAt97": {
+      "waiting": {
+        "until": 1796823486246,
+        "why": "No engine has room: 98% of Claude Code's weekly limit is used. It runs at 7:08 pm, when Claude Code has room again."
+      }
+    },
+    "heartbeatPastCap_earlierWaitLetGo": {
+      "waiting": null
+    },
+    "duplicates_before": [
+      {
+        "builtin": "heartbeat",
+        "id": "n3732g2wtjf980mg67zbchbng3",
+        "chat": true,
+        "lastError": "The runner for this chat is offline."
+      },
+      {
+        "builtin": "daily-summary",
+        "id": "z7a4zk767r14yy2amapzp5pdwx",
+        "chat": true,
+        "lastError": null
+      },
+      {
+        "builtin": "brain-review",
+        "id": "cdcb7cyjhqcspav74qa9g6ge96",
+        "chat": false,
+        "lastError": null
+      },
+      {
+        "builtin": "consolidate",
+        "id": "qp7cd3m83a8yegk33hp2xe0tzd",
+        "chat": false,
+        "lastError": null
+      },
+      {
+        "builtin": "heartbeat",
+        "id": "3wtnz9nr4zqt6wtked7thwcdqa",
+        "chat": false,
+        "lastError": null
+      },
+      {
+        "builtin": "daily-summary",
+        "id": "jc9z737yttj0ph78e4dm88q5yv",
+        "chat": false,
+        "lastError": null
+      },
+      {
+        "builtin": "consolidate",
+        "id": "wz2sfsx3erq2zty1rzvm10knh3",
+        "chat": false,
+        "lastError": null
+      },
+      {
+        "builtin": "brain-review",
+        "id": "yhtdxpsc5rhjkep3xbx094bdvw",
+        "chat": false,
+        "lastError": null
+      }
+    ],
+    "duplicates_oneOfEach": [
+      {
+        "builtin": "daily-summary",
+        "id": "z7a4zk767r14yy2amapzp5pdwx"
+      },
+      {
+        "builtin": "brain-review",
+        "id": "cdcb7cyjhqcspav74qa9g6ge96"
+      },
+      {
+        "builtin": "consolidate",
+        "id": "qp7cd3m83a8yegk33hp2xe0tzd"
+      },
+      {
+        "builtin": "heartbeat",
+        "id": "3wtnz9nr4zqt6wtked7thwcdqa"
+      }
+    ],
+    "duplicates_keepsTheHealthyCopy": {
+      "heartbeatKept": "the healthy copy"
+    },
+    "duplicates_retiredCopyKeepsItsHistory": {
+      "retired": 4,
+      "name": "Heartbeat (duplicate)",
+      "enabled": false,
+      "chatTitle": "⏰ Heartbeat (duplicate)",
+      "before": {
+        "messages": 4,
+        "runs": 2
+      },
+      "after": {
+        "messages": 4,
+        "runs": 2
+      }
+    },
+    "duplicates_stayDone": {
+      "builtins": 4
+    },
+    "serverSaid": [
+      "[perry] jobs: retired a duplicate of the built-in job heartbeat (n3732g2wtjf980mg67zbchbng3); kept 3wtnz9nr4zqt6wtked7thwcdqa",
+      "[perry] jobs: retired a duplicate of the built-in job daily-summary (jc9z737yttj0ph78e4dm88q5yv); kept z7a4zk767r14yy2amapzp5pdwx",
+      "[perry] jobs: retired a duplicate of the built-in job brain-review (yhtdxpsc5rhjkep3xbx094bdvw); kept cdcb7cyjhqcspav74qa9g6ge96",
+      "[perry] jobs: retired a duplicate of the built-in job consolidate (wz2sfsx3erq2zty1rzvm10knh3); kept qp7cd3m83a8yegk33hp2xe0tzd"
+    ],
+    "runnerSaid": [
+      "\u001b[33m  Claude Code has no session d69c9d95-09ce-4e5d-92ef-f1502b3072b1 for this chat any more; starting a new one with the chat so far.\u001b[0m",
+      "\u001b[33m  Grok Build no longer offers the model grok-fake-4.7; this turn runs on grok-fake-fast, its own.\u001b[0m"
+    ],
+    "runnerLog": [
+      "\u001b[2mSkills updated: scroll, workers\u001b[0m",
+      "\u001b[1mAssistant runner\u001b[0m",
+      "\u001b[2m  machine    THIS-PC (linux)\u001b[0m",
+      "\u001b[2m  directory  /tmp/claude-1000/-home-owner--t3-worktrees-perry-t3-3612184e-66e43aa45ee94fcc/19b73ab7-08a0-4c62-85b4-79edb3aac678/scratchpad/e2e/perry-scheduled-jobs-OObRur/workspace\u001b[0m",
+      "\u001b[2m  access     set per chat: Ask, Auto or Full access, from the chat or Settings\u001b[0m",
+      "\u001b[2m  connection outbound only, nothing is listening here\u001b[0m",
+      "\u001b[2m",
+      "  `pnpm run service stop` takes Assistant's hands away.",
+      "\u001b[0m",
+      "\u001b[32m  connected.",
+      "\u001b[0m",
+      "(node:2596891) [CLAUDE_SDK_CAN_USE_TOOL_SHADOWED] Warning: canUseTool will not be invoked for: mcp__assistant, WebSearch. Bare allowedTools entries auto-approve the whole tool before the callback is consulted. To gate every tool call, use a PreToolUse hook; or remove the bare names from allowedTools so they fall through to canUseTool. Allow rules from settings files can also shadow the callback but are not visible here.",
+      "(Use `bun --trace-warnings ...` to show where the warning was created)",
+      "\u001b[2m  saved turn rhqfdt2829b98v6bvwpcg7a3jg\u001b[0m",
+      "\u001b[2m",
+      "  runner stopped. Assistant has no hands here now.",
+      "\u001b[0m",
+      "\u001b[1mAssistant runner\u001b[0m",
+      "\u001b[2m  machine    THIS-PC (linux)\u001b[0m",
+      "\u001b[2m  directory  /tmp/claude-1000/-home-owner--t3-worktrees-perry-t3-3612184e-66e43aa45ee94fcc/19b73ab7-08a0-4c62-85b4-79edb3aac678/scratchpad/e2e/perry-scheduled-jobs-OObRur/workspace\u001b[0m",
+      "\u001b[2m  access     set per chat: Ask, Auto or Full access, from the chat or Settings\u001b[0m",
+      "\u001b[2m  connection outbound only, nothing is listening here\u001b[0m",
+      "\u001b[2m",
+      "  `pnpm run service stop` takes Assistant's hands away.",
+      "\u001b[0m",
+      "\u001b[32m  connected.",
+      "\u001b[0m",
+      "(node:2597760) [CLAUDE_SDK_CAN_USE_TOOL_SHADOWED] Warning: canUseTool will not be invoked for: mcp__assistant, WebSearch. Bare allowedTools entries auto-approve the whole tool before the callback is consulted. To gate every tool call, use a PreToolUse hook; or remove the bare names from allowedTools so they fall through to canUseTool. Allow rules from settings files can also shadow the callback but are not visible here.",
+      "(Use `bun --trace-warnings ...` to show where the warning was created)",
+      "\u001b[33m  Claude Code has no session d69c9d95-09ce-4e5d-92ef-f1502b3072b1 for this chat any more; starting a new one with the chat so far.\u001b[0m",
+      "(node:2597760) [CLAUDE_SDK_CAN_USE_TOOL_SHADOWED] Warning: canUseTool will not be invoked for: mcp__assistant, WebSearch. Bare allowedTools entries auto-approve the whole tool before the callback is consulted. To gate every tool call, use a PreToolUse hook; or remove the bare names from allowedTools so they fall through to canUseTool. Allow rules from settings files can also shadow the callback but are not visible here.",
+      "\u001b[2m  saved turn 0rhd59jtc0e17wvsfxyrcfx0tv\u001b[0m",
+      "\u001b[2m  saved turn sy2yh6sx5krrqe1ewvj9r18tk7\u001b[0m",
+      "(node:2597760) [CLAUDE_SDK_CAN_USE_TOOL_SHADOWED] Warning: canUseTool will not be invoked for: mcp__assistant, WebSearch. Bare allowedTools entries auto-approve the whole tool before the callback is consulted. To gate every tool call, use a PreToolUse hook; or remove the bare names from allowedTools so they fall through to canUseTool. Allow rules from settings files can also shadow the callback but are not visible here.",
+      "\u001b[2m  saved turn edjh8ph4pt6gzv5qwham70hbq6\u001b[0m",
+      "\u001b[33m  could not name a chat: JSON Parse error: Unexpected identifier \"Fake\"\u001b[0m",
+      "(node:2597760) [CLAUDE_SDK_CAN_USE_TOOL_SHADOWED] Warning: canUseTool will not be invoked for: mcp__assistant__brain_search, mcp__assistant__brain_read, mcp__assistant__brain_list, mcp__assistant__brain_neighbors, mcp__assistant__recall, mcp__assistant__search_chats, mcp__assistant__read_chat, mcp__assistant__read_chat_attachment, mcp__assistant__read_page, mcp__assistant__list_connectors, mcp__assistant__find_action, mcp__assistant__run_action, mcp__assistant__internet_read, mcp__assistant__internet_search, mcp__assistant__internet_status, mcp__assistant__status_report, mcp__assistant__list_jobs, mcp__assistant__list_engines, mcp__assistant__list_todos, mcp__assistant__library_list, mcp__assistant__library_find, mcp__assistant__list_meetings, mcp__assistant__read_meeting_transcript, mcp__assistant__set_plan, mcp__assistant__finish_task, mcp__assistant__update_goal, mcp__assistant__take_initiative, mcp__assistant__review_initiative, mcp__assistant__review_decision. Bare allowedTools entries auto-approve the whole tool before the callback is consulted. To gate every tool call, use a PreToolUse hook; or remove the bare names from allowedTools so they fall through to canUseTool. Allow rules from settings files can also shadow the callback but are not visible here.",
+      "\u001b[2m  saved turn bb6q81jrghya8ya5dqaah7p8s8\u001b[0m",
+      "\u001b[33m  Grok Build no longer offers the model grok-fake-4.7; this turn runs on grok-fake-fast, its own.\u001b[0m",
+      "\u001b[2m  saved turn f6xatqrg4vvpmt002famk5aqxv\u001b[0m",
+      "\u001b[2m  saved turn 7a7zh9cadcf6bqws5cp3s47h9z\u001b[0m",
+      "\u001b[2m  saved turn 9cz4c0xw6g8epb9jaxjvyg9a5q\u001b[0m",
+      "\u001b[2m",
+      "  runner stopped. Assistant has no hands here now.",
+      "\u001b[0m"
+    ],
+    "tempHomeRemoved": true
+  },
+  "passed": true
+}
