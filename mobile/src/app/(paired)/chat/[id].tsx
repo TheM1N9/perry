@@ -458,8 +458,8 @@ export default function Thread() {
     <View style={{ flex: 1, backgroundColor: theme["--color-screen"] }} onLayout={onScreenLayout}>
       {fresh ? <NewChatHeader chatKey={key} serverId={serverId} background={theme["--color-screen"]} /> : <Stack.Screen options={{
         title,
-        // What New chat had in the bar goes as it becomes this chat.
-        ...(madeHere ? { headerTitle: undefined, headerTitleAlign: undefined, unstable_headerLeftItems: undefined, unstable_headerRightItems: undefined, headerRight: undefined } : {}),
+        // What New chat had in the bar goes as its screen becomes a chat: the one it made, or one a notification opens.
+        headerTitle: undefined, headerTitleAlign: undefined, unstable_headerLeftItems: undefined, unstable_headerRightItems: undefined, headerRight: undefined,
         headerStyle: { backgroundColor: theme["--color-screen"] },
         ...(id && chat ? { headerRight: () => <SettleControl id={id} title={title} settled={chat.settledAt !== undefined} running={chat.isRunning || busy} offline={offline} /> } : {}),
       }} />}

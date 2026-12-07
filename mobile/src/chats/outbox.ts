@@ -204,10 +204,12 @@ export class Outbox {
     // Back online: what failed only for want of a connection goes again, once.
     this.stopConnection = client.subscribeConnection(() => {
       if (client.connectionSnapshot() !== "connected") return;
-      for (const look of [...this.waking]) look();
+      for (const look of this.waking) look();
+      // Another connection, another count of how often it was cut off.
+      this.items = this.items.map((item) => isWaiting(item) && item.tries ? { ...item, tries: 0 } : item);
       this.retryTransient();
     });
-    for (const look of [...this.waking]) look();
+    for (const look of this.waking) look();
     this.retryTransient();
   }
 
@@ -260,7 +262,8 @@ export class Outbox {
     this.items = [...this.items.filter((other) => other !== idle), item];
     this.changed();
     if (!waits) void this.deliver(requestId);
-    else if (online) this.retryTransient(chatOf(item));
+    // One before it that was cut off has its own time to be tried again.
+    else if (online && !this.items.some((other) => chatOf(other) === chatOf(item) && isWaiting(other) && other.tries)) this.retryTransient(chatOf(item));
     return requestId;
   }
 
@@ -301,11 +304,14 @@ export class Outbox {
       this.changing.set(at, entry);
       return { name, at, entry };
     });
-    edit((picks) => Object.fromEntries(Object.entries(picks).filter(([name]) => !names.includes(name as keyof Picks))));
+    const without = (picks: Picks): Picks => Object.fromEntries(Object.entries(picks).filter(([name]) => !names.includes(name as keyof Picks)));
+    edit(without);
     try {
       await change();
       // Perry has this one: a newer change it refuses goes back to it, not to the picks.
       for (const { at, entry } of mine) { const newest = this.changing.get(at); if (newest && newest !== entry) newest.was = undefined; }
+      // A newer one refused meanwhile put them back.
+      edit(without);
     } catch (error) {
       const back = mine.filter(({ at, entry }) => this.changing.get(at) === entry && entry.was !== undefined);
       if (back.length) edit((picks) => ({ ...Object.fromEntries(back.map(({ name, entry }) => [name, entry.was])), ...picks }));

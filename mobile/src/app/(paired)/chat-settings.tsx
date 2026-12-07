@@ -62,7 +62,7 @@ export default function ChatSettings() {
           <SymbolView name="xmark" size={15} weight="semibold" tintColorClassName="accent-icon" type="monochrome" />
         </Pressable>
       </View>
-      <ScrollView style={{ flexGrow: 0, maxHeight: height * 0.86 - 64 }} contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }} contentContainerClassName="gap-[14px] px-4">
+      <ScrollView style={Platform.OS === "android" ? { flex: 1 } : { flexGrow: 0, maxHeight: height * 0.86 - 64 }} contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }} contentContainerClassName="gap-[14px] px-4">
         {locked && connection.status !== "online" ? <Text className="px-1 text-sm text-foreground-muted">You can change these once Perry is connected.</Text> : null}
         {problem ? <Text accessibilityRole="alert" className="px-1 text-sm text-danger-foreground">{problem}</Text> : null}
 

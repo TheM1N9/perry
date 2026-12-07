@@ -728,7 +728,7 @@ try {
   await sleep(1500);
   const stays = await visible('[data-testid="chat-settings"] [aria-label="Runs on: Any"]');
   enginesOfFirst(desk.engines);
-  await tap('[data-testid="chat-settings"] [aria-label="Runs on: Any"]');
+  if (stays) await tap('[data-testid="chat-settings"] [aria-label="Runs on: Any"]');
   await closeSettings();
   app.sql(`DELETE FROM "doc_runners" WHERE _id = ?`, [secondId]);
   app.sql(`DELETE FROM "_ids" WHERE id = ?`, [secondId]);

@@ -46,7 +46,7 @@ E-numbers (E1–E78) are the apps plan's edge cases. Where a scenario is one of 
 | P3.1 | The connection drops every few seconds through a reply | Reconnects by itself (backoff 1, 2, 5, 10, 30 s, E14). The reply ends up complete on screen, nothing doubled (E23). | B17 | not yet run |
 | P3.2 | Steers in a gap between drops | The steer reaches Perry once, whatever answer is lost. | B17 | not yet run |
 | P3.3 | The answer to a send is lost in a tunnel | "Checking…", then sent or "Not sent" with Retry. Never sent twice (E30). | B16 | not yet run |
-| P3.4 | Types a message offline | The draft stays. Sending is off until the connection is back, then goes once. | B18 | not yet run |
+| P3.4 | Types a message offline | It can be sent: the chat says it waits, and it goes once, by itself, when the connection is back. Unsent, the draft stays. | B18 | not yet run |
 | P3.5 | Train Wi-Fi's sign-in page answers instead of Perry | The banner names the sign-in page, not "Perry is down" (E19). Recovers by itself once signed in. | B31 | not yet run |
 | P3.6 | Garbage in place of an answer: HTML with a 200, half a JSON body | No crash, no "Unexpected token". A read is asked again; a write is checked. | B30 | not yet run |
 | P3.7 | Every answer takes 6 seconds | Screens load slowly but load; one tap sends one message. | B32 | not yet run |
