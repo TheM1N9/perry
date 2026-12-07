@@ -46,6 +46,13 @@ const SidebarContext = React.createContext<SidebarContextProps | null>(null)
 /** Whether a collapsed sidebar is peeking (shown expanded over the page), so its rows show their labels. */
 const SidebarPeekContext = React.createContext(false)
 
+/** Folded to its icon rail, and not peeking: the footer's row of icons has no room, so its menu carries them. */
+function useSidebarFolded() {
+  const { state, isMobile } = useSidebar()
+  const peeking = React.useContext(SidebarPeekContext)
+  return state === "collapsed" && !peeking && !isMobile
+}
+
 function useSidebar() {
   const context = React.useContext(SidebarContext)
   if (!context) {
@@ -497,6 +504,7 @@ const sidebarMenuButtonVariants = cva(
         default: "h-8 text-sm",
         sm: "h-7 text-xs",
         lg: "h-12 text-sm group-data-[collapsible=icon]:p-0!",
+        icon: "size-8 justify-center p-0 max-md:size-9",
       },
     },
     defaultVariants: {
@@ -728,4 +736,5 @@ export {
   SidebarSeparator,
   SidebarTrigger,
   useSidebar,
+  useSidebarFolded,
 }
