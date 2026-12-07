@@ -74,7 +74,7 @@ const call = app.call as <T = unknown>(path: string, args?: Record<string, unkno
 
 // --- Addresses: each a proxy on this computer's LAN address, in front of Perry or standing in for trouble ----------
 
-type Mode = "ok" | "down" | "restarting" | "impostor" | "busy" | "captive" | "signin";
+type Mode = "ok" | "down" | "asleep" | "restarting" | "impostor" | "busy" | "captive" | "signin";
 type Seen = { at: number; method: string; path: string; status?: number; ms?: number; served?: string; ua: string; keyed: boolean };
 type Proxy = { name: string; url: string; mode: Mode; normal: Mode; seen: Seen[]; streams: Set<ServerResponse>; versionDelays: number[]; retryAfter: number; cut: string | null };
 const proxies: Proxy[] = [];
@@ -106,7 +106,9 @@ function proxy(name: string, options: { app?: boolean; cors?: boolean; tls?: boo
       p.seen.push(row);
       const answer = (status: number, body: string, headers: Record<string, string> = {}) => { row.status = status; res.writeHead(status, { ...cors, ...headers }); res.end(body); };
       if (p.mode === "down") { res.destroy(); return; }
-      if (p.mode === "captive") { row.status = 302; res.writeHead(302, { location: "http://login.example/portal" }); res.end(); return; }
+      // Takes the question and never answers, as a computer that went to sleep.
+      if (p.mode === "asleep") return;
+      if (p.mode === "captive") { row.status = 302; res.writeHead(302, { ...cors, location: "http://login.example/portal" }); res.end(); return; }
       if (p.mode === "signin") return answer(200, "<html><body>Sign in to the Wi-Fi</body></html>", { "content-type": "text/html" });
       if (p.mode === "restarting") return answer(502, "Bad Gateway");
       if (p.mode === "impostor") {
@@ -423,11 +425,44 @@ try {
     return { gaps };
   });
 
+  await step("asleepIsNotRestarting", async () => {
+    // E15: the computer goes to sleep. Nothing refuses and nothing answers: the banner says Perry can't be reached as
+    // soon as the first look has waited its 3 s, never that it is restarting, and what was shown stays.
+    await tab("Chats", "/");
+    await onScreen("Restart e2e");
+    // Connected again after the last check, not only trying.
+    await until(() => phoneStreams() === 1, "the stream back", 40);
+    await sleep(1500);
+    const from = Date.now();
+    // The other Perry among its addresses sleeps too: while it answers, the app says that instead.
+    setMode("asleep", phoneApp, alt, other);
+    dropStreams(phoneApp, alt);
+    const said: string[] = [];
+    await until(async () => {
+      const text = await p.text();
+      if (text.includes("Perry is restarting")) said.push("restarting");
+      return /No answer from|Can't reach/.test(text);
+    }, "the can't-reach banner", 20);
+    const seconds = (Date.now() - from) / 1000;
+    assert.deepEqual(said, [], "a sleeping computer was called restarting");
+    assert.ok(seconds < 12, `said only after ${seconds} s`);
+    assert.match(await p.text(), /Restart e2e/, "the chat list went away");
+    await p.shot("e15-asleep");
+    setMode("ok", phoneApp, alt);
+    setMode("impostor", other);
+    await p.tapText("Try again");
+    await until(async () => !/No answer from|Can't reach/.test(await p.text()), "the banner gone", 40);
+    return { seconds };
+  });
+
   await step("sendWaitsThenGoesOnce", async () => {
     // E15: Perry goes away just as a message is sent. It waits ("Checking…"), asking again until Perry is back, then
-    // goes once. (The composer itself is shut while the app knows Perry is away.)
+    // goes once.
     await p.go(`/chat/${chatId}`);
     await until(() => p.js(`(() => { const e = document.querySelector('textarea[aria-label="Message"]'); return Boolean(e && !e.disabled && !e.readOnly); })()`), "the composer", 60);
+    // The composer opens before Perry is connected: sent then, the message would wait for a connection instead.
+    await until(() => phoneStreams() === 1, "the stream back", 40);
+    await sleep(1500);
     await p.type('textarea[aria-label="Message"]', "sent while restarting");
     setMode("restarting", phoneApp, alt);
     await p.tap('[aria-label="Send"]');
@@ -443,17 +478,22 @@ try {
   });
 
   await step("lostAnswerCheckedBeforeSendingAgain", async () => {
-    // E16: Perry takes the message but its answer never arrives: the app asks sendReceipt, and does not send it twice.
+    // E16: Perry takes the message but its answer never arrives: the app asks sendReceipt, unless the chat lists the
+    // message first, and does not send it twice.
     const from = Date.now();
     phoneApp.cut = "dashboard:sendChat";
     await p.type('textarea[aria-label="Message"]', "answer lost on the way");
     await p.tap('[aria-label="Send"]');
-    await until(() => fromPhone([phoneApp, alt]).some((s) => s.at > from && s.path === "dashboard:sendReceipt"), "sendReceipt asked", 60);
+    await until(async () => fromPhone([phoneApp, alt]).some((s) => s.at > from && s.path === "dashboard:sendReceipt")
+      || (await p.text()).includes("Fake grok reply to: answer lost on the way"), "sendReceipt asked, or the message in the chat", 60);
     await sleep(3000);
     const after = fromPhone([phoneApp, alt]).filter((s) => s.at > from).map((s) => s.path);
     assert.equal(after.filter((path) => path === "dashboard:sendChat").length, 1, `sent again: ${after}`);
     assert.equal((await app.messagesOf(chatId)).filter((m) => m.text === "answer lost on the way").length, 1);
     await until(async () => !(await app.getChat(chatId)).isRunning, "its reply", 90);
+    const page = await p.text();
+    assert.equal(page.split("\n").filter((line) => line === "answer lost on the way").length, 1, "not shown once");
+    assert.ok(!/Checking…|Not sent/.test(page), "still said to be on its way");
     return { order: after.filter((path) => /send/.test(path)) };
   });
 

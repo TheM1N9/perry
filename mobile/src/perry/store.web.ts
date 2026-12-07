@@ -6,7 +6,7 @@
 const NAME = "perry.server";
 const INSTALL = "perry.install";
 
-export const readStored = async () => globalThis.localStorage.getItem(NAME);
+export const readStored = () => globalThis.localStorage.getItem(NAME);
 export const writeStored = async (value: string) => globalThis.localStorage.setItem(NAME, value);
 export const clearStored = async () => globalThis.localStorage.removeItem(NAME);
 export const readInstallId = async () => globalThis.localStorage.getItem(INSTALL);

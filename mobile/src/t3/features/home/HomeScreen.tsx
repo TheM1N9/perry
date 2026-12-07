@@ -6,7 +6,8 @@
 // shelves, projects, environments, filters and launch splash; the list sits under the native header, which adjusts
 // its insets; the Android button's room is kept only while it shows; the list's size and its rows' heights are
 // estimated from the window and the row's type sizes, so a cold start paints the rows in the header's first frame; the
-// open row is known by its chat rather than its swipeable; and the row activation and the trackpad's simultaneous gesture are left out on the web, where a
+// open row is known by its chat rather than its swipeable; a list left at its top is there again when its tab shows
+// (ui/keep-top.ts); and the row activation and the trackpad's simultaneous gesture are left out on the web, where a
 // browser's list is short and has neither.
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -16,6 +17,7 @@ import { GestureDetector, useNativeGesture } from "react-native-gesture-handler"
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useKeepTop } from "~/ui/keep-top";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { ThreadListV2Row, useThreadRowMetrics } from "../threads/thread-list-v2-items";
 import { THREAD_LIST_ROW_LAYOUT } from "../threads/threadListAnimations";
@@ -53,7 +55,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const homeScrollGesture = useNativeGesture();
   const insets = useSafeAreaInsets();
   const { fabClearance } = useAndroidControlSizing();
-  // Room for the Android New chat button only while it shows (not on Settled, nor offline).
+  // Room for the Android New chat button only while it shows (not on Settled).
   const fabShown = use(FabTopContext) !== undefined;
   const handleSwipeableWillOpen = (methods: SwipeableMethods, key: string) => {
     const open = openSwipeableRef.current;
@@ -102,6 +104,8 @@ export function HomeScreen(props: HomeScreenProps) {
     onScroll: handleListScroll,
     onScrollBeginDrag: handleScrollBeginDrag,
   });
+  // Perry: a list at its top comes back at its top (~/ui/keep-top).
+  const { props: keepTop } = useKeepTop((y) => listRef.current?.getNativeScrollRef()?.scrollTo({ y, animated: false }));
   const { rows } = props;
   // A one-line row: its padding (py-2.5), the title, the line under it (mt-1) and the divider.
   const screen = useWindowDimensions();
@@ -132,7 +136,7 @@ export function HomeScreen(props: HomeScreenProps) {
       itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
       ref={listRef}
       onLoad={() => activateVisibleRows(rows)}
-      onTouchStart={(event) => trackListTouches(event, true)}
+      onTouchStart={(event) => { keepTop.onTouchStart(); trackListTouches(event, true); }}
       onTouchEnd={(event) => trackListTouches(event, false)}
       onTouchCancel={(event) => trackListTouches(event, false)}
       data={rows as HomeListRow[]}
@@ -155,6 +159,10 @@ export function HomeScreen(props: HomeScreenProps) {
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
       {...scrollGateHandlers}
+      onScrollEndDrag={(event) => { scrollGateHandlers.onScrollEndDrag(); keepTop.onScrollEndDrag(event); }}
+      onMomentumScrollEnd={(event) => { scrollGateHandlers.onMomentumScrollEnd(); keepTop.onMomentumScrollEnd(event); }}
+      onScrollToTop={keepTop.onScrollToTop}
+      scrollToOverflowEnabled={keepTop.scrollToOverflowEnabled}
       scrollEventThrottle={16}
       contentContainerStyle={{
         flexGrow: 1,

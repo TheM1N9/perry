@@ -2,7 +2,7 @@
 
 An on-demand check of the apps plan's chat edge cases (E23–E39, E49–E54) that
 `../mobile-chats` does not already drive. Like that check, it runs `mobile/`'s
-Expo web export in headless Chrome (a fake microphone) against a fresh
+Expo web export in headless Chrome against a fresh
 production Perry (temporary `PERRY_HOME`, a spare port), with Perry's real
 runner driving the fake Grok agent. No model is called. Here the voice-note
 worker is `failing-voice-worker.mjs`, which always fails, so the failure path
@@ -31,8 +31,8 @@ for the app being killed: nothing in memory survives it.
 - Perry's chats with other people look like the owner's, or can be written in →
   `guestAndGroupChatsLabelledReadOnly` (the list says "Guest · read only" and
   "Group · read only"), `guestChatReadOnly` (no composer).
-- Job and project chats aren't labelled, or a Riff document's editing chat
-  shows → `jobAndProjectLabelledRiffHidden`.
+- A project's chat isn't labelled, or a job's chat or a Riff document's editing
+  chat shows → `projectLabelledJobAndRiffHidden`.
 - The list shows bare coloured dots, or nothing tells a finished reply from a
   read chat → `statesInWordsNotDots` (Failed in red, Done with a check and the
   title bold until opened, nothing for a read chat), `workingShowsSpinnerAndWord`.
@@ -44,9 +44,9 @@ for the app being killed: nothing in memory survives it.
   `deepLinksOpenTheItem` (the same routes, loaded fresh).
 - Too many files, a file over 50 MB or an empty message gets as far as an
   upload → `limitsSaidBeforeUpload` (11 files: 10 kept and the limit named;
-  51 MB: refused by name; no Send button without text; no upload address asked).
+  51 MB: refused by name; Send disabled without text; no upload address asked).
 - An upload cut off partway fails the message, or starts over with a new
-  address → `cutUploadRetriedOnTheSameAddress` (the second POST goes to the same
+  address → `cutUploadRetriedOnTheSameAddress` (the last POST goes to the same
   ticket a second later; one `generateUploadUrl`).
 - An app killed mid-upload loses the message, or shows it as sending forever →
   `killedUploadNotSentInTheList`, `killedUploadFailedWithRetry` ("The app closed

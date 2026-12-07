@@ -25,6 +25,7 @@ What each status means:
 | missing | Not built. |
 | needs real device | Only a physical phone, Apple's or Google's push service, the native camera, or a real login session can show it. The code is there. |
 | blocked | It needs files another open PR owns. The row names the PR. |
+| set aside | Built and kept, but not shown in the app for now. The row says why. |
 
 Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless they start with `mobile/`. `(chats)/index.tsx` is
 `mobile/src/app/(tabs)/(chats)/index.tsx`, and `[id].tsx` is `mobile/src/app/(tabs)/(chats)/chat/[id].tsx`.
@@ -47,7 +48,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | P-files | done | `chats/pick.ts:58-62` ✓ MC photoAndFileAttachedFromStorage |
 | P-copy | done | `chats/rows.tsx:22-37,73` — (on iOS, check on a device that text selection does not take the long press) |
 | P-turn-error | done | `chats/rows.tsx:114-125`, `lib/turn-errors.ts` ✓ MC turnErrorShownWithCopy |
-| P-voice | done | `chats/voice.ts:35-163`, `chats/composer.tsx:109-114` ✓ MC voiceNoteShowsTranscribing, voiceNoteTranscribedThenTurn, slideLeftCancelsVoiceNote; AI voiceNoteTranscribed (web/webm only; recording m4a natively needs a real device) |
+| P-voice | set aside | A chat has no mic: recording (`chats/voice.ts`, `chats/voice-note.tsx`) is kept for Riff. A voice note attached as a file is still transcribed ✓ MC noMicInAChat, voiceNoteShowsTranscribing, voiceNoteTranscribedThenTurn; AI voiceNoteTranscribed |
 | P-approvals | done | `board/rows.tsx` (`ApprovalRow`: details, allow once, decline, always allow), `app/(paired)/ask/[id].tsx` (a change to Brain), `needs-you/decide.ts` ✓ AI approvalOnTheBoardAfterADroppedAnswer, approveFromTheNotification, oldNeedsYouLinkLandsOnTheBoard (Allow once on the Board) |
 | P-questions | done | `chats/dock.tsx` (a chat's question docked in its chat, a task's in the Board's sheet), `needs-you/questions.tsx` ✓ AI questionDockedInItsChat, boardAnswersATaskFromItsSheet |
 | P-todos | done | The To-dos tab: `app/(paired)/(tabs)/todos/index.tsx`, `todos/` (quick add, rows, swipe, Undo, the edit sheet `app/(paired)/todo/[id].tsx`) ✓ todosTabQuickAddReadsTheTime, todosTickThenUndo, todosSwipeToTomorrowThenUndo, todosEditSheetRenamesAndRepeats, todosDeleteConfirmedThenUndo, todoNotificationOpensTheTab |
@@ -134,7 +135,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | id | status | where |
 |---|---|---|
 | E14 | done | `perry/connection.ts:33,111,153` (1, 2, 5, 10 and 30 s, ±20% jitter), `pet/desktop/live.js:19,206-207` — |
-| E15 | partial | `ui/index.tsx:68-70`, `chats/outbox.ts:85-98`, `chats/rows.tsx:103-108`. While the app is not online, "connecting" included, the composer is disabled (`[id].tsx:104,164`): a new message can't be written and left to wait |
+| E15 | done | `ui/index.tsx` (the banner), `chats/outbox.ts`: a message written while Perry is away waits and goes once it is back, in order ✓ `offlineMessagesWaitAndGoInOrder` |
 | E16 | done | `client/backend.ts:205-250,464-475`, `chats/outbox.ts:192-210`, `convex/dashboard.ts:1148-1157,1217-1224` ✓ MC lostAnswerSendsOnceByRequestId |
 | E17 | done | `server/request-limits.ts:25-34`, `perry/connection.ts:129,155-165`, `client/backend.ts:189-213`, `pet/desktop/live.js:125` — |
 | E18 | done | `app/api/backend/events/route.ts:40-44`, `perry/provider.tsx:112-151`. One stream per app since the Dashboard tab's web view, which kept a second, went |
@@ -172,7 +173,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | E35 | done | `chats/outbox.ts:166-217`, `chats/rows.tsx:100-108` — |
 | E36 | done | `server/devices.ts:159-163`, `chats/outbox.ts:172-184` ✓ MC photoAndFileAttachedFromStorage; AI attachAPhoto |
 | E37 | done | `chats/files.ts:13-21`, `chats/pick.ts:43` — |
-| E38 | done (a call interrupting: needs real device) | `chats/voice.ts:80-83`, `chats/composer.tsx:14,59,87,101-107,146-149` ✓ MC slideLeftCancelsVoiceNote |
+| E38 | set aside | With the mic (P-voice): `chats/voice.ts` |
 | E39 | done | `lib/voice-note.ts:14-17`, `convex/speech.ts:44-46`, `convex/brain.ts:665-673`, `chats/labels.ts:16,34` ✓ MC voiceNoteShowsTranscribing (the failure path is not checked) |
 
 ### Push
@@ -194,7 +195,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | id | status | where |
 |---|---|---|
 | E49 | done | `(chats)/index.tsx:30-81`, `chats/cache.ts:13-30` ✓ MC offlineColdStartShowsLastList |
-| E50 | missing | The outbox lives in memory only (`chats/outbox.ts:73`). If the app is killed during an upload, the message is gone, and the next launch shows nothing failed |
+| E50 | done | `chats/outbox.ts` (`changed`, `restore`): what isn't sent is kept on the phone. Killed during an upload, the message shows as not sent with Retry at the next launch, and one that did reach Perry isn't offered again ✓ apps-chats killedUploadFailedWithRetry, closedBeforeAnswerShownOnceNotUnsent |
 | E51 | partial | `theme.ts:39` (44 pt), `ui/index.tsx:138`. See P-dynamic-type and P-voiceover |
 | E52 | done | `app/(paired)/approval/[id].tsx`, the `/chat/[id]` route, `scheme: perry` in `mobile/app.json` — |
 | E53 | partial | `[id].tsx:124,157`, `ui/index.tsx:81-90`, `supportsTablet: false`. The iOS keyboard offset is fixed at 90 (`[id].tsx:124`) whatever the header's height, Android sets no `behavior`, and the jump pill is fixed at `bottom:110` |
@@ -249,18 +250,18 @@ S1–S5 are the plan's latency streams, not the apps. They are listed so the tab
 
 ## Counts
 
-| | done | partial | missing | needs real device | blocked |
-|---|---|---|---|---|---|
-| Phone features (29) | 26 | 2 | 0 | 1 | 0 |
-| Desktop features (22) | 20 | 0 | 0 | 0 | 2 |
-| Contract (13) | 13 | 0 | 0 | 0 | 0 |
-| Edge cases (78) | 64 | 10 | 1 | 1 | 2 |
+| | done | partial | missing | needs real device | blocked | set aside |
+|---|---|---|---|---|---|---|
+| Phone features (29) | 25 | 2 | 0 | 1 | 0 | 1 |
+| Desktop features (22) | 20 | 0 | 0 | 0 | 2 | 0 |
+| Contract (13) | 13 | 0 | 0 | 0 | 0 | 0 |
+| Edge cases (78) | 66 | 8 | 0 | 1 | 2 | 1 |
 
 Rows marked "done (… needs real device)" are counted as done; only the part named in brackets waits for a device. The
 partial or missing items, grouped by the agent that owns each area in the current split of the work:
 
-- **Pairing and network (E1–E22):** E2, E3, E5, E15, E18.
-- **Replies, sending and voice (E23–E39, E49–E54):** E32, E50, E51, E53, P-dynamic-type, P-voiceover.
+- **Pairing and network (E1–E22):** E2, E3, E5.
+- **Replies, sending and voice (E23–E39, E49–E54):** E32, E51, E53, P-dynamic-type, P-voiceover.
 - **Push and Needs you (E40–E48):** E45, E48.
 - **Dashboard view and security (E55–E58, E70–E78):** none left. E56 and E57 (desktop side) were fixed after the audit.
 - **Desktop and contract (E59–E69, C1–C12):** none left. E67, E69, D-notify-question, D-signing-notes and C2 were fixed

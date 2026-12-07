@@ -1,5 +1,7 @@
 /** kept.ts for checking the app in a browser: localStorage. */
-export async function readKept<T>(name: string): Promise<T | null> {
+export const readKept = async <T>(name: string): Promise<T | null> => readKeptNow<T>(name);
+
+export function readKeptNow<T>(name: string): T | null {
   try {
     return JSON.parse(globalThis.localStorage.getItem(`perry.${name}`) ?? "null") as T | null;
   } catch {

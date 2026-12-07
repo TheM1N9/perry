@@ -84,7 +84,7 @@ icon centred), `features/home/HomeScreen.tsx` (the list, its swipe coordination 
 Android button's scroll, with Perry's rows, header, footer and empty state in place of T3's threads,
 shelves, projects, environments, filters and launch splash, room for the Android button only while it
 shows, the list's size and its rows' heights estimated so a cold start paints its rows at once, the open
-row known by its chat, and
+row known by its chat, a list left at its top kept there, and
 without the row activation and the trackpad gesture on the web), `features/threads/thread-list-v2-items.tsx` (the row, its status, the
 section divider as the Settled link, with plain props, Perry's states and words in T3's order (Approval,
 Question, Working, Failed, Not sent, New reply), Working's time ticking each second, in what VoiceOver says too, a working chat at full emphasis, what an approval
@@ -139,7 +139,7 @@ click after a drag swallowed. Its Undo notice uses T3's `Toast`, placed above th
 calls follow Perry's desktop to-dos (`components/todos/todos.tsx`, `components/pet/pet.tsx`).
 
 The Library tab ports T3 Code's segmented control: `components/ui/SegmentedControl.shared.tsx` and
-`SegmentedControl.types.ts` as is, and `segmentedControlColors.ts` with the theme id a plain string (Perry has one
+`SegmentedControl.types.ts` with `disabled` added, and `segmentedControlColors.ts` with the theme id a plain string (Perry has one
 theme). `SegmentedControl.tsx` and `SegmentedControl.ios.tsx` name Perry's edits at their top: T3's own native control
 isn't in Perry's build, so Android and the web show T3's flat control, and an iPhone SwiftUI's segmented picker
 (`@expo/ui`). The theme stand-in gains T3's

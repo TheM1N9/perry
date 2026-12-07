@@ -114,7 +114,7 @@ Run `perry pet` to enable the desktop companion. Meetings and voice settings liv
 
 ## Phone and desktop apps
 
-- **Perry on your phone.** The app in `mobile/` (iPhone and Android) pairs with Perry from **Settings → Devices**: Chats (with voice notes), the Board, To-dos and the Library, with notifications, and Settings behind the gear on Chats. What needs the computer is listed there under **On your computer**. See [mobile/README.md](mobile/README.md).
+- **Perry on your phone.** The app in `mobile/` (iPhone and Android) pairs with Perry from **Settings → Devices**: Chats, the Board, To-dos and the Library, with notifications, and Settings behind the gear on Chats. What needs the computer is listed there under **On your computer**. See [mobile/README.md](mobile/README.md).
 - **The desktop app.** `perry desktop` opens the dashboard in its own window, with a tray, notifications for what needs you, and the pet as a mode of it. On another computer it pairs by code. Installers for macOS, Windows and Linux are built in CI and published with each nightly and release, unsigned until the owner adds the signing certificates: [docs/desktop-install.md](docs/desktop-install.md) says how to get past Gatekeeper and SmartScreen meanwhile.
 
 ## What's new

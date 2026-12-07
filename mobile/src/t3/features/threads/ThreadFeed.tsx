@@ -1,7 +1,8 @@
 // From T3 Code's apps/mobile/src/features/threads/ThreadFeed.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
 // Perry lifts the feed's rows as T3 draws them: the user bubble with its fold and meta line, the assistant reply
 // with its copy, share and time, the run fold ("Worked for 2m · 5 steps", or "Working for 12s" while it runs), and
-// the markdown styles. Perry's edits: the rows take plain props, its own data, in place of T3's feed entries; a row
+// the markdown styles. Perry's edits: the rows take plain props, its own data, in place of T3's feed entries; a message already on screen
+// doesn't come in again; a row
 // can carry a test id and a status in place of the time (a message still on its way); and the list itself is
 // Perry's (src/chats/feed.tsx), with T3's settings.
 import * as Haptics from "expo-haptics";
@@ -183,6 +184,8 @@ export function UserMessageRow(props: {
   readonly footer?: ReactNode;
   readonly maxWidth: number;
   readonly dimmed?: boolean;
+  /** It was on screen already: it doesn't come in again. */
+  readonly still?: boolean;
   readonly markdownStyles: MarkdownStyleSet;
 }) {
   const gt = useGT();
@@ -190,7 +193,7 @@ export function UserMessageRow(props: {
   const userBubbleColor = theme["--color-user-bubble"]!;
   const iconSubtleColor = theme["--color-icon-subtle"]!;
   const [expanded, setExpanded] = useState(false);
-  const [enterAnimated] = useState(() => isFreshTimestamp(props.createdAt));
+  const [enterAnimated] = useState(() => !props.still && isFreshTimestamp(props.createdAt));
   const hasText = props.text.trim().length > 0;
   const hasBubble = hasText || props.attachments !== undefined;
   return (
@@ -262,13 +265,15 @@ export function AssistantMessageRow(props: {
   readonly createdAt: number;
   readonly timeLabel: string;
   readonly showMeta: boolean;
+  /** Its words were on screen already, as it was written: it doesn't come in again. */
+  readonly still?: boolean;
   readonly attachments?: ReactNode;
   readonly markdownStyles: MarkdownStyleSet;
 }) {
   const gt = useGT();
   const iconSubtleColor = useUniwindTheme()["--color-icon-subtle"]!;
   const replyActionSize = useReplyActionSize();
-  const [enterAnimated] = useState(() => isFreshTimestamp(props.createdAt));
+  const [enterAnimated] = useState(() => !props.still && isFreshTimestamp(props.createdAt));
   if (props.markdown.trim().length === 0 && props.attachments === undefined) return null;
   return (
     <Animated.View
