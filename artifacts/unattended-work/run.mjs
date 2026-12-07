@@ -382,7 +382,12 @@ try {
     assert.equal(attempts.filter(row => row.status === 'fulfilled').length, 2);
     assert.match(attempts.find(row => row.status === 'rejected').reason.message, /Two autonomous tasks/);
     for (const row of attempts.filter(row => row.status === 'fulfilled')) await call('work:updateTask', { taskId: row.value.taskId, status: 'done', result: 'Prepared and verified.' });
-    const fourth = await prepare(await heartbeat(), 'https://example.test/fourth');
+    // A check that read a source hands that mark to the work it takes on; one that read nothing doesn't.
+    assert.equal((await get(attempts.find(row => row.status === 'fulfilled').value.taskId)).outsideAt, undefined);
+    const readSource = await heartbeat();
+    await patch(readSource, { outsideAt: Date.now() });
+    const fourth = await prepare(readSource, 'https://example.test/fourth');
+    assert.equal(typeof (await get(fourth.taskId)).outsideAt, 'number');
     await call('work:updateTask', { taskId: fourth.taskId, status: 'done', result: 'Prepared and verified.' });
     await assert.rejects(prepare(await heartbeat(), 'https://example.test/fifth'), /four autonomous work sessions/);
     const task = await get(fourth.taskId);

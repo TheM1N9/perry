@@ -3,7 +3,7 @@
 // the computer, About, Unpair); no search, sidebar or environment filter.
 /**
  * Settings, opened from the gear on Chats: Perry on the computer and whether it is reachable, Pause, this phone's
- * Notifications, Chats and Connection, what is only on the computer, About, and Unpair. Each row is a label and where
+ * Notifications, Chats and Connection, the app's own update, what is only on the computer, About, and Unpair. Each row is a label and where
  * it stands; the details are a page down.
  */
 import Constants from "expo-constants";
@@ -20,6 +20,7 @@ import { connectionWord, pushWord, SettingsPage } from "~/settings/page";
 import { ListActionRow } from "~/t3/components/ui/ListActionRow";
 import { ListSection } from "~/t3/components/ui/ListSection";
 import { SettingsRow } from "~/t3/features/settings/components/SettingsRow";
+import { AppUpdateSection } from "~/updates/rows";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -64,6 +65,7 @@ export default function Settings() {
         {retention.live.missing ? null : <SettingsRow testID="settings-chats" icon="bubble.left.and.bubble.right" label="Chats" value={settle} href="/settings/chats" />}
         <SettingsRow testID="settings-connection" icon="wifi" label="Connection" value={addressKind(url)} href="/settings/connection" />
       </ListSection>
+      <AppUpdateSection />
       <ListSection>
         <SettingsRow testID="settings-computer" icon="laptopcomputer" label="On your computer" value="Brain, Riff, Projects, Apps…" valuePosition="below" href="/settings/computer" />
       </ListSection>

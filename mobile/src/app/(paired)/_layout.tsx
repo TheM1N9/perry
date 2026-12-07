@@ -27,6 +27,8 @@ import { PushProvider } from "~/push/push";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { font, useColors } from "~/theme";
 import { useGlassHeader } from "~/ui/header";
+import { forgetUpdates, useAppUpdates } from "~/updates/app-update";
+import { WentBackNotice } from "~/updates/went-back";
 
 // A chat opened straight from a link or a notification still has the tabs under it to go back to.
 export const unstable_settings = { initialRouteName: "(tabs)" };
@@ -40,9 +42,11 @@ export default function PairedLayout() {
       <PushProvider>
         <Switched />
         <Outbox />
+        <AppUpdates />
         <PairLinkWhilePaired />
         <TodoNotices key={session.server.key}><Screens /></TodoNotices>
         <Place key={`${session.server.serverId}\n${session.server.key}`} serverId={session.server.serverId} />
+        <WentBackNotice />
       </PushProvider>
     </BackendProvider>
   );
@@ -60,6 +64,12 @@ function Switched() {
   return null;
 }
 
+/** The app's own updates, looked for while it is paired. */
+function AppUpdates() {
+  useAppUpdates();
+  return null;
+}
+
 /** The messages on their way to Perry, for as long as the pairing lasts. */
 function Outbox() {
   const client = useConvex();
@@ -68,7 +78,7 @@ function Outbox() {
   // The session swaps its client when the phone moves to another of the server's addresses: messages on their way go on over it.
   useEffect(() => outbox.attach(client), [outbox, client]);
   // Unpairing ends the session: so do the messages being sent, the drafts, a new chat's picks, the projects' names, where the app was, the chat list, Board, to-dos and Library kept
-  // for offline, and the Library's downloads.
+  // for offline, the Library's downloads, and where the app's updates come from.
   useEffect(() => () => {
     outbox.close();
     clearDrafts();
@@ -81,6 +91,7 @@ function Outbox() {
     clearKeptLibrary();
     clearFiles();
     forgetKeptRetention();
+    forgetUpdates();
   }, [outbox]);
   return null;
 }

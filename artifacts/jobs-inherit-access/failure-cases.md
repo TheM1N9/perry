@@ -18,3 +18,4 @@ scheduler stopped and network disabled, use only synthetic records and a tempora
 PERRY_HOME, and assert the access returned by the real runner claim boundary.
 Each run writes a JSON report to an explicit output directory. CI retains its report;
 local disposable reports and data are removed after verification.
+- A task's later turns, or an update sent to it, drop the mark of the reply that queued it; or a task queued in a clean reply gets one (docs/internet-routing.md lists all of these).

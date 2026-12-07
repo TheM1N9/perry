@@ -72,12 +72,24 @@ carries the one made from its own commit. A stable release carries none yet, as 
 key is only for `main`. A Perry run from git gets the nightly's once an iPhone
 is paired, and only one no newer than himself.
 
-The app doesn't install updates yet. When it does, it will check them with the
-certificate it was built with, `certs/phone-updates.crt`, valid until December
-2046. Its private key is the secret `PHONE_UPDATE_KEY` of the GitHub environment
-`phone-app-signing`, which only `main` may use. A new certificate, or a lost key,
-means installing the app again. Without the key, or when the update can't be made,
-the nightly goes out without one.
+The app (`src/updates`) checks them with the certificate it was built with,
+`certs/phone-updates.crt`, valid until December 2046. Its private key is the
+secret `PHONE_UPDATE_KEY` of the GitHub environment `phone-app-signing`, which
+only `main` may use. A new certificate, or a lost key, means installing the app
+again. Without the key, or when the update can't be made, the nightly goes out
+without one.
+
+It looks for an update at each start and each time it reaches Perry, gets it in
+the background, and runs it from the next start, or at once from Settings →
+Update. An update that closes the app twice in a row within 30 seconds of opening
+is never opened again: the one before it is, and the built-in app after that.
+Going back works only if the older version can read what the newer one saved, so
+only ever add to what is kept on the phone (`src/chats/kept.ts`).
+
+That, and updates from any of Perry's addresses, are in `patches/expo-updates`,
+for iPhone only. Check it again at each Expo upgrade. Both the app and its updates
+are dated by their commit, and the phone takes only a newer one. An app built with
+uncommitted changes, other than to `app.json`, is dated by when it was built.
 
 ### Pairing with Perry
 
@@ -332,10 +344,12 @@ row a label and where it stands, the details a page down:
   local network knows, or Internet: the address in use, the others, the
   warning for one not encrypted, and, while Perry doesn't answer, Try again,
   Check again for an update, or Pair again when a different Perry answers).
+- **Perry app** (iPhone, not in a development build): Check for updates, which
+  becomes Update when there is one, and Update automatically (`src/updates/rows.tsx`).
 - **On your computer**, which lists what stays on the computer, each with a
   line on what it is. Its rows open nothing.
 - **About**: the app's and Perry's versions on the row, Perry's build on its
-  page.
+  page, and the app's once it has updated.
 - **Unpair this phone**, asked first.
 
 ## Checks
@@ -380,6 +394,7 @@ share sheet need a simulator or a phone.
 | `src/todos/` | The To-dos tab's parts: sections and the badge's count (`list.ts`), days and repeats on Perry's clock, the owner's timezone (`zone.ts`), the calls with their Undo (`actions.ts`, `undo.tsx`), quick add, rows and their swipe, the kept copy, and the sheet's date and time picker (`when-field.tsx`, `.ios.tsx`, `.android.tsx`) |
 | `src/library/` | The Library tab's parts: filters, recency groups and meeting words (`list.ts`), tiles and rows, the kept lists, the downloads with their cap and share (`files.ts`, `files.web.ts` in a browser), and the meeting's header menu |
 | `src/push/` | Registering for push, taps and notification buttons |
+| `src/updates/` | The iPhone app's own updates: the check, the rows in Settings, and the notice when one was taken back |
 | `src/ui/` | The shared building blocks, the thin progress line and the steady status (`progress-line.tsx`, `steady.ts`) |
 | `src/theme.ts` | Colours, fonts, radius and spacing from the dashboard |
 | `metro.config.js` | Lets the app import `../client`, `../lib`, `../convex/_generated` and `../convex/lib` |

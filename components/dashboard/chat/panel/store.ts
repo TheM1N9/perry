@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { z } from "zod";
+import { ENGINES, type EngineKind } from "@/convex/lib/engines";
 
 /**
  * What the chat panel keeps in this browser, in a few capped localStorage keys
@@ -12,6 +13,13 @@ import { z } from "zod";
 /** The panel's surfaces, each at most once in its tabs. */
 export const SURFACES = ["details", "files", "browser", "agents", "work", "terminal", "git", "devices"] as const;
 export type SurfaceId = (typeof SURFACES)[number];
+/** An agent's tab, named as the Board names its thread (convex/board.ts): a sub-agent by its chat, a background task by its own id. */
+export type AgentTabId = `agent:${string}` | `task:${string}`;
+export type TabId = SurfaceId | AgentTabId;
+export type AgentTab = { id: AgentTabId; title: string; engine?: EngineKind };
+export const isAgentTab = (id: unknown): id is AgentTabId => typeof id === "string" && /^(agent|task):[\w-]{1,64}$/.test(id);
+/** Agents a chat's panel keeps open at once; opening one more closes the one open longest. */
+const MAX_AGENTS = 12;
 
 const CAP = 50;
 
@@ -50,20 +58,42 @@ function sweepLegacy() {
   } catch { /* storage blocked: nothing to clean up */ }
 }
 
+const vTab = z.union([z.enum(SURFACES), z.custom<AgentTabId>(isAgentTab)]);
 /**
  * A chat's panel: open or not, its tabs and the one shown, its width when
  * docked (unset: the default), whether it is widened, and whose files it shows.
+ * `agents`: each agent tab's title and engine, so the tab reads right before the agent itself has loaded.
  */
 const panelSchema = z.object({
   open: z.boolean().default(false),
-  tabs: z.array(z.enum(SURFACES)).default([]),
-  active: z.enum(SURFACES).nullable().default(null),
+  tabs: z.array(vTab).default([]),
+  active: vTab.nullable().default(null),
+  agents: z.record(z.string(), z.object({ title: z.string(), engine: z.enum(ENGINES).optional() })).default({}),
   width: z.number().optional(),
   wide: z.boolean().optional(),
   scope: z.enum(["chat", "project"]).default("chat"),
 });
 export type PanelState = z.infer<typeof panelSchema>;
 const PANEL = "perry.panel";
+
+/** The panel with this tab open and shown; an agent already open is only shown, under its latest name. */
+export function withTab(was: PanelState, tab: SurfaceId | AgentTab): PanelState {
+  if (typeof tab === "string") return { ...was, open: true, active: tab, tabs: was.tabs.includes(tab) ? was.tabs : [...was.tabs, tab] };
+  const agents = { ...was.agents, [tab.id]: { title: tab.title.slice(0, 160), engine: tab.engine ?? was.agents[tab.id]?.engine } };
+  if (was.tabs.includes(tab.id)) return { ...was, open: true, active: tab.id, agents };
+  const oldest = was.tabs.filter(isAgentTab).length >= MAX_AGENTS ? was.tabs.find(isAgentTab) : undefined;
+  if (oldest) delete agents[oldest];
+  return { ...was, open: true, active: tab.id, agents, tabs: [...was.tabs.filter((id) => id !== oldest), tab.id] };
+}
+
+/** The panel without this tab: closing the last one closes it, closing the one shown shows its neighbour. */
+export function withoutTab(was: PanelState, id: TabId): PanelState {
+  const index = was.tabs.indexOf(id);
+  if (index < 0) return was;
+  const tabs = was.tabs.filter((tab) => tab !== id);
+  const { [id]: _closed, ...agents } = was.agents;
+  return { ...was, tabs, agents, open: tabs.length > 0 && was.open, active: was.active === id ? tabs[Math.min(index, tabs.length - 1)] ?? null : was.active };
+}
 
 /** Read in the browser only; the dashboard draws nothing before it has its key (shell.tsx), so there is no server render to match. */
 const readPanel = (chatKey: string) => typeof window === "undefined" ? panelSchema.parse({}) : readCapped(PANEL, chatKey, panelSchema);

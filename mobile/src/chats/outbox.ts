@@ -499,6 +499,9 @@ export function outboxFor(server: { serverId: string; key: string }, client: Bac
   return current;
 }
 
+/** A message on its way to Perry: the app doesn't restart into an update over it (src/updates). */
+export const sendingNow = () => Boolean(current && !current.closed && current.snapshot().some((item) => item.stage !== "sent" && item.stage !== "failed"));
+
 export function useOutbox(outbox: Outbox): Outgoing[] {
   return useSyncExternalStore(outbox.subscribe, outbox.snapshot, outbox.snapshot);
 }
