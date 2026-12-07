@@ -1287,9 +1287,16 @@ type Started = { pid: number; parent: number; group: number; born: number };
 /** A process Perry's own files name, and when they came to: it was born by then, or has its number from one that was. */
 type Recorded = { pid: number; at: number };
 
-/** Every process here but this one, with who started it and when. Nothing on Windows, whose taskkill /T ends a whole tree. */
+/** Every process here but this one, with who started it and when. Windows has no groups like these: 0. */
 function processes(): Started[] {
-  if (process.platform === "win32") return [];
+  if (process.platform === "win32") {
+    const script = `$ProgressPreference = 'SilentlyContinue'; Get-CimInstance Win32_Process | Where-Object CreationDate | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds())" }`;
+    const listed = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8", windowsHide: true });
+    return (listed.stdout ?? "").split(/\r?\n/).flatMap((line) => {
+      const [pid, parent, born] = line.split(" ").map(Number);
+      return !pid || !born || pid === process.pid ? [] : [{ pid, parent, group: 0, born }];
+    });
+  }
   const listed = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid=,stat=,lstart="], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, maxBuffer: 16 * 1024 * 1024 });
   return (listed.stdout ?? "").split("\n").flatMap((line) => {
     const [, pid, parent, group, stat, born] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/.exec(line) ?? [];
@@ -1338,9 +1345,11 @@ async function quit(): Promise<boolean> {
     const at = new Map(now.map((found) => [found.pid, found]));
     // The number of one that ended may be another's by now (ps gives whole seconds).
     for (const [pid, known] of his) if (Math.abs((at.get(pid)?.born ?? 0) - known.born) > 2000) his.delete(pid);
+    // Windows goes on naming a parent that ended, whose number may be one of his by now: then it is the younger.
+    const started = ({ parent, born }: Started) => born >= (his.get(parent)?.born ?? Infinity) - 2000;
     for (let grew = true; grew;) {
       grew = false;
-      for (const one of now) if (!his.has(one.pid) && (his.has(one.parent) || his.has(one.group))) { his.set(one.pid, one); grew = true; }
+      for (const one of now) if (!his.has(one.pid) && (started(one) || his.has(one.group))) { his.set(one.pid, one); grew = true; }
     }
     return [...his.keys()];
   };
