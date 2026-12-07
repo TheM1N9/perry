@@ -689,7 +689,9 @@ export function createDesktop(host) {
   async function working() {
     const moving = setup?.state();
     if (chore?.what === "updating" || keeper.state() === "updating" || (moving?.running && moving.moving)) return { update: true };
-    if (["stopped", "failed"].includes(keeper.state())) return null;
+    // This app records it, and goes on while Perry is away.
+    const meeting = Boolean(snapshot.meetings?.listening);
+    if (["stopped", "failed"].includes(keeper.state())) return meeting ? { meeting } : null;
     try {
       const { value } = await call(fetch, connection, "updates:working", {}, AbortSignal.timeout(WORKING_MS));
       if (Number.isInteger(value?.chats)) return value.chats || value.meeting ? value : null;
@@ -697,7 +699,7 @@ export function createDesktop(host) {
     // An update has him stopped from its first seconds, before the keeper knows.
     if ((await standing(AbortSignal.timeout(STANDING_MS))).updating) return { update: true };
     const chats = (snapshot.chats ?? []).filter((chat) => chat.status === "running" || chat.status === "needs-approval").length;
-    return chats ? { chats } : null;
+    return chats || meeting ? { chats, meeting } : null;
   }
 
   async function sureToQuit({ update, chats, meeting }) {

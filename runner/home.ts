@@ -163,10 +163,11 @@ export function writeRunnerConfig(config: RunnerConfig) {
 
 /**
  * Noted before the owner stops Perry: whatever would start him again (the service manager, an update, the app) sees it.
- * Returns what puts it back as it was, for a stop that failed.
+ * Returns what puts it back as it was, for a stop that failed. One who was quit stays so: a stop after it adds nothing.
  */
 export function noteStopped(how: "stop" | "quit"): () => void {
   const before = existsSync(PATHS.stopped) ? readFileSync(PATHS.stopped, "utf8") : null;
+  if (how === "stop" && before?.split("\n")[1] === "quit") return () => {};
   mkdirSync(dirname(PATHS.stopped), { recursive: true, mode: 0o700 });
   writeFileSync(PATHS.stopped, `${process.pid}\n${how}\n`);
   return () => before === null ? rmSync(PATHS.stopped, { force: true }) : writeFileSync(PATHS.stopped, before);

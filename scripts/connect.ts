@@ -17,12 +17,13 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { rmSync } from "node:fs";
 import { hostname, networkInterfaces } from "node:os";
 import { resolve } from "node:path";
 import { api } from "../convex/_generated/api";
 import { BackendClient } from "../client/backend";
 import { listensOnNetwork, networkAccessHint } from "../convex/lib/devices";
-import { readRunnerConfig, writeRunnerConfig } from "../runner/home";
+import { PATHS, readRunnerConfig, writeRunnerConfig } from "../runner/home";
 import { bold, dim, red, yellow } from "./lib";
 import { install } from "./service";
 
@@ -75,7 +76,11 @@ await new BackendClient(url).mutation(api.runner.checkIn, { token, platform: pro
 
 const { auto: _legacy, ...stored } = readRunnerConfig();
 writeRunnerConfig({ ...stored, url, token, dir, name });
-if (args.includes("--service")) process.exit(install() ? 0 : 1);
+if (args.includes("--service")) {
+  // One who was quit here before starts again.
+  rmSync(PATHS.stopped, { force: true });
+  process.exit(install() ? 0 : 1);
+}
 
 console.log(`\n${bold("Connecting this machine")}`);
 console.log(dim("  Nothing listens on a port here: the runner dials out to Perry's server and holds the connection.\n"));
