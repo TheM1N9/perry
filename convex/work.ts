@@ -59,6 +59,7 @@ export const createTask = internalMutation({
       goalId: args.goalId,
       ...(args.origin ? { origin: args.origin } : {}),
       ...(turn ? { originRunId: turn.runId } : {}),
+      ...(turn?.outsideAt !== undefined ? { outsideAt: turn.outsideAt } : {}),
       plan: [],
       createdAt: now,
       updatedAt: now,

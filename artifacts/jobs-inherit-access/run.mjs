@@ -188,6 +188,27 @@ try {
       assert.notEqual(second.turn._id, first.turn._id);
       assert.equal(typeof (await get(second.turn._id)).outsideAt, marked);
     });
+    await check(`work that repeats a result ${read ? "drawn from a source" : "drawn from nothing else"} ${read ? "starts" : "never starts"} with that mark`, async () => {
+      const marked = read ? "number" : "undefined";
+      const origin = await chat("full");
+      const earlier = await runTask(origin);
+      if (read) await patch(earlier.turn._id, { outsideAt: Date.now() });
+      await patch(earlier.id, { status: "done", result: "Synthetic finding." });
+      const later = await launchTask(await call("tasks:queue", { title: "Uses the finding", prompt: "Verify synthetic follow-up", origin, dependsOn: [earlier.id] }));
+      assert.match((await get(later.turn._id)).prompt, /Synthetic finding/);
+      assert.equal((await get(later.id)).outsideAt, undefined, "its own brief came from a clean reply");
+      assert.equal(typeof (await get(later.turn._id)).outsideAt, marked);
+      // A plan tracked in the owner's chat, continued from the Board.
+      const runId = await insert("runs", { conversationId: origin, prompt: "Track it", status: "running", startedAt: Date.now() });
+      const turnId = await insert("codexTurns", { conversationId: origin, runId, prompt: "Track it", instructions: "", engine: "codex", status: "running", createdAt: Date.now(), ...(read ? { outsideAt: Date.now() } : {}) });
+      const planned = await call("work:createTask", { title: "Tracked plan", prompt: "Verify a synthetic plan", origin, turnId });
+      assert.equal(typeof (await get(planned)).outsideAt, marked);
+      await patch(runId, { status: "ok" });
+      await patch(turnId, { status: "done", finishedAt: Date.now(), finalizedAt: Date.now() });
+      await patch(planned, { status: "blocked", result: "Synthetic draft.", completion: { version: "synthetic-version", runId, turnId, createdAt: Date.now() } });
+      await call("tasks:resolveCompletionFromDashboard", { key: process.env.DASHBOARD_KEY, id: planned, version: "synthetic-version", action: "continue" });
+      assert.equal(typeof (await get((await claim(origin))._id)).outsideAt, marked);
+    });
   }
   report.passed = report.cases.every(item => item.passed);
   save();

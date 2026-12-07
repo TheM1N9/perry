@@ -114,7 +114,8 @@ export async function propose(ctx: MutationCtx, input: {
   if (input.kind === "mergePages") input = { ...input, before: (await linesOf(ctx, page._id)).map((line) => line._id) };
   const before: Array<{ id: Id<"memories">; text: string }> = [];
   let firstScope: string | undefined;
-  // Words drawn from what came from outside are from outside too. Lines that only move keep where they came from.
+  // Words drawn from what came from outside are from outside too. Lines that only move keep where they came from; a split
+  // writes one of its own, the link to the page it names.
   let outside = input.outside === true;
   for (const raw of [...new Set(input.before)]) {
     const id = ctx.db.normalizeId("memories", raw);
@@ -142,7 +143,7 @@ export async function propose(ctx: MutationCtx, input: {
   }
   const proposal = {
     kind: input.kind, pageId: page._id, ...(input.section ? { section: input.section } : {}), summary: input.summary.trim().slice(0, 300), before, after, key, status: "pending" as const, by: input.by, createdAt: Date.now(),
-    ...(outside && !MOVES.includes(input.kind) ? { outside: true } : {}),
+    ...((input.kind === "split" ? input.outside : outside && !MOVES.includes(input.kind)) ? { outside: true } : {}),
     ...(target ? { targetPageId: target._id } : {}), ...(input.targetSection?.trim() ? { targetSection: input.targetSection.trim() } : {}), ...(input.title?.trim() ? { title: cleanTitle(input.title) } : {}),
   };
   const id = await ctx.db.insert("brainProposals", proposal);
@@ -301,7 +302,7 @@ async function rearrange(ctx: MutationCtx, proposal: Proposal, lines: Line[], no
     const link = `See [${title.replace(/[[\]]/g, "")}](${noteHref(made)}).`;
     const section = lines[0].section;
     const placed = section ? editSection(current.content, section, link, "append") : null;
-    await writePage(ctx, current, { content: placed && "content" in placed ? placed.content : appended(current.content, link) }, { by: "owner" });
+    await writePage(ctx, current, { content: placed && "content" in placed ? placed.content : appended(current.content, link) }, authorOf(proposal));
     await ctx.db.patch(proposal._id, { status: "applied", decidedAt: now, appliedAt: now, moved, madePageId: made });
     return;
   }

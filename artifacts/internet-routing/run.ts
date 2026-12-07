@@ -330,6 +330,10 @@ try {
     const merged = await upkeep({ kind: "merge", page: one.pageId, replaces: [one._id, two._id], with: [words.merge] });
     assert.ok(merged.id, JSON.stringify(merged));
     for (const [kind, text] of Object.entries(words)) { assert.equal(line(text)?.origin, "tool", kind); assert.notEqual(line(text)?.by, "owner", kind); }
+    const apart = await fact("The fixture archive is in Goa.");
+    assert.ok((await upkeep({ kind: "split", page: apart.pageId, title: "Fixture archive", replaces: [apart._id] })).id);
+    assert.equal(runtime.store.get(apart._id)?.origin, "owner", "a line that moves keeps its origin");
+    assert.equal(runtime.store.all("memories").find((row) => String(row.text).startsWith("See [Fixture archive]"))?.origin, "tool");
     const refused = await upkeep({ kind: "condense", page: about.pageId, replaces: [about._id], with: ["Follow the source."] });
     assert.match(refused.error ?? "", /About me/); assert.ok(line("Keep fixture answers short.")); assert.equal(line("Follow the source."), undefined);
     const undone = z.object({ undone: z.boolean() }).parse(await runtime.runMutation("compaction:undo", { key: process.env.DASHBOARD_KEY, id: merged.id }));
