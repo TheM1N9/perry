@@ -17,8 +17,8 @@
 # that changes Perry or his phone app, not only the desktop app, builds a nightly.
 #
 # A nightly also carries the phone app's JavaScript as a signed update for the iPhone app already installed
-# (phone-app.tar.gz, mobile/README.md, "Updates"). It never holds a nightly back: when it can't be built or signed, the
-# nightly goes out without one.
+# (phone-app.tar.gz, mobile/README.md, "Updates"), and each Perry in it carries the same one to serve. It never holds a
+# nightly back: when it can't be built or signed, the nightly goes out without one.
 #
 # A v1.2.0 tag publishes the stable release the same way, as GitHub's latest release (releases/latest/download/<file>).
 # Each version is named in prebuilt.yml (pet/desktop/version.js): 1.2.0 from the tag, 1.2.0-nightly.<run> from main.
@@ -56,12 +56,19 @@ concurrency:
 
 jobs:
   # Perry prebuilt and the perry command's release archives, which the installers carry and the nightly publishes.
+  # On main they wait for the phone app's update, which Perry carries, and are built without it when there is none.
   prebuilt:
+    needs: phone-sign
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/prebuilt.yml
+    with:
+      phone-app: ${{ needs.phone-sign.result == 'success' }}
 
   build:
     name: installers (${{ matrix.name }})
     needs: prebuilt
+    # Said, as a job is skipped by default when one anywhere before it was: the phone update's are, off main.
+    if: ${{ !cancelled() && needs.prebuilt.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:

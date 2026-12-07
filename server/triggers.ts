@@ -43,7 +43,8 @@ async function composioDriver(): Promise<TriggerDriver> {
   return {
     async subscribe(apiKey, onEvent) {
       if (!apiKey) throw new Error("No Composio key.");
-      const composio = new Composio({ apiKey });
+      // Tracking is the SDK's, not a client's: one client that leaves it on turns it on for every other (convex/composio.ts).
+      const composio = new Composio({ apiKey, allowTracking: false, disableVersionCheck: true });
       await composio.triggers.subscribe(
         (data) => onEvent({ instanceIds: [data.id, data.metadata?.id].filter((id): id is string => Boolean(id)), event: describe(data) }),
         undefined,

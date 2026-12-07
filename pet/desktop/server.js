@@ -51,7 +51,7 @@ export function desktopState(home) {
     file,
     read: () => readJson(file),
     save(patch) {
-      mkdirSync(home, { recursive: true });
+      mkdirSync(home, { recursive: true, mode: 0o700 });
       const next = `${file}.next`;
       writeFileSync(next, `${JSON.stringify({ ...readJson(file), ...patch }, null, 2)}\n`, { mode: 0o600 });
       renameSync(next, file);

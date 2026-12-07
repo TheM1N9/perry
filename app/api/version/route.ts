@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import packageJson from "@/package.json";
-import { git } from "@/convex/lib/checkout";
+import { runningCommit } from "@/convex/lib/checkout";
 import { serverId } from "@/convex/lib/devices";
 import { backend } from "@/server/live";
 
@@ -20,14 +20,10 @@ const API_VERSION = 1;
  */
 const DESKTOP_FRAME = 1;
 
-/** The commit this server started on, read once: an update restarts it. */
-let commit: Promise<string | null> | null = null;
-const commitOf = () => commit ??= git(process.cwd(), ["rev-parse", "HEAD"], 5_000).then((result) => (result.ok && /^[0-9a-f]{40}$/.test(result.output) ? result.output : null));
-
 export async function GET() {
   backend(); // Opens the database, whose computer id the server id comes from.
   return Response.json(
-    { apiVersion: API_VERSION, desktopFrame: DESKTOP_FRAME, perryVersion: packageJson.version, commit: await commitOf(), serverId: serverId(), name: hostname(), now: Date.now() },
+    { apiVersion: API_VERSION, desktopFrame: DESKTOP_FRAME, perryVersion: packageJson.version, commit: await runningCommit(), serverId: serverId(), name: hostname(), now: Date.now() },
     { headers: { "cache-control": "no-store" } },
   );
 }
