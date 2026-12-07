@@ -141,7 +141,8 @@ export async function probeServer(url: string, options: { signal?: AbortSignal; 
     if (/hostname could not be found|unable to resolve host|unknownhost|name_not_resolved|getaddrinfo|enotfound|no address associated/i.test(message)) {
       return { kind: "blocked", dns: true, reason: `${host(url)} cannot be found (DNS). ${tailnet(url) ? "Is Tailscale on?" : "Check the address and the network."}` };
     }
-    return { kind: "unreachable", reason: `Can't reach ${named(url)}.` };
+    // The port on this phone broke it off because its call got no answer: nobody refused.
+    return { kind: "unreachable", silent: isAnywhere(url), reason: `Can't reach ${named(url)}.` };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", stop);

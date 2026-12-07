@@ -94,6 +94,7 @@ P9. iOS takes the port away while the app is suspended, and it isn't opened agai
 
 P10. The path dies without a word (a network that drops UDP, Perry's computer asleep): the phone waits for iroh's own
      timeout. Or a quiet or slow Perry is taken for a dead path, and what was being sent is cut off.
+    A computer that sleeps is said to be restarting.
 P11. Perry's worker restarts and no longer knows the phone's direct address, so a call from it is ignored for good.
 P12. A dial that gets no answer is never given up, and later requests wait on it.
 P13. Many requests at once dial many times, or the endpoint being left is still in the way of the new one.

@@ -510,6 +510,27 @@ try {
     assert.ok(Buffer.from(await back.arrayBuffer()).equals(content));
     app.close();
   });
+  await step("P10 the computer falls asleep: the app says it's out of reach, never that Perry restarts, and comes back by itself", async () => {
+    home.leave();
+    const app = new App({ ...server, anywhere });
+    assert.equal((await app.online()).kind, "Anywhere");
+    const asleep = execFileSync("pgrep", ["-f", WORKER], { encoding: "utf8" }).trim().split("\n").map(Number);
+    assert.equal(asleep.length, 1);
+    const from = performance.now(), before = app.states.length;
+    process.kill(asleep[0]!, "SIGSTOP");
+    let noticedMs = 0;
+    try {
+      await until("offline", () => app.states.at(-1)!.status === "offline", 30);
+      noticedMs = Math.round(app.states.at(-1)!.at - from);
+      // Past the next tries: a call given up by the link, not by the app's own limit, is among them.
+      await sleep(25_000);
+    } finally { process.kill(asleep[0]!, "SIGCONT"); }
+    assert.ok(app.states.slice(before).every((state) => ["connecting", "offline"].includes(state.status)), JSON.stringify(app.states.slice(before)));
+    await app.online(performance.now(), 45);
+    app.close();
+    within("noticed", noticedMs, 3_000, 22_000);
+    return { noticedMs };
+  });
   await step("P20 removed while away: the app goes back to pairing, and the port is closed", async () => {
     home.leave();
     const app = new App({ ...server, anywhere });
