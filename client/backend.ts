@@ -780,7 +780,7 @@ export class BackendClient {
           if (revision !== sub.revision || this.closed) continue;
           const text = result.text ?? JSON.stringify(result.value);
           const changed = !sub.loaded || sub.error || text !== (sub.text ?? JSON.stringify(sub.value));
-          const confirmed = !sub.current || sub.missed || sub.deferred;
+          const confirmed = !sub.current || sub.missed || sub.deferred || this.outlived(sub);
           sub.reads = result.reads ?? null;
           sub.error = undefined;
           sub.retryDelay = undefined;
@@ -797,7 +797,7 @@ export class BackendClient {
           if (changed) sub.value = reuseUnchanged(sub.value, result.same ? JSON.parse(text) : result.value);
           sub.retainedBytes = retainedChatBytes(sub.name, sub.args, sub.value);
           const optimistic = this.replayOptimisticUpdates();
-          // The same answer as the one kept is told too: it is now the current one (isCurrent).
+          // The same answer as the one kept is told too: it is now the current one (isCurrent, isOutlived).
           if ((changed || confirmed) && !optimistic.has(sub)) this.notify(sub);
         } catch (error) {
           if (revision !== sub.revision || this.closed) continue;
