@@ -78,7 +78,9 @@ export function ChatsAnnouncer({ openId, quiet = false }: { openId: string | nul
     const lines = chats.flatMap((chat) => {
       const from = before.get(chat.id);
       if (from === undefined || from === chat.status) return [];
-      if (!quiet && chat.status === "idle" && chat.replyCompleted && (from === "running" || from === "needs-approval")) {
+      // An agent of the open chat is shown finishing there, in its row and its tab, which a toast would cover.
+      const shown = quiet || Boolean(chat.isAgent && openId && chat.parentConversationId === openId);
+      if (!shown && chat.status === "idle" && chat.replyCompleted && (from === "running" || from === "needs-approval")) {
         toast.success("Reply ready", {
           id: `chat-done:${chat.id}`,
           description: chat.title || "Your chat",

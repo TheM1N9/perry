@@ -38,6 +38,7 @@ import { pictureOf, stepCard, type StepCard } from "./lib/steps";
 import { diagnostics } from "./lib/internet";
 import { choiceForChat } from "./routing";
 import { questionAnswerText } from "../lib/interactive";
+import { updateIn } from "./lib/plain";
 import { citedMemories } from "../lib/reply-text";
 import { recheckInternetConnections } from "./composio";
 import { findBrowser } from "./lib/browser";
@@ -69,6 +70,8 @@ export type ChatMessage = {
   failure?: TurnFailure;
   role: string;
   text: string;
+  /** An update to a running task, shown as the owner's words: its task carries on from it, so the chat never goes back to it. */
+  taskUpdate?: true;
   createdAt: number;
   /** Its files; one deleted from the Library is `removed`, with no address. */
   attachments: Array<{ id?: Id<"chatAttachments">; url: string; fileName: string; contentType: string; removed?: true }>;
@@ -441,7 +444,7 @@ async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolea
     return words.length > 120 ? `${words.slice(0, 119).trimEnd()}…` : words;
   };
   // The words alone, as getChatMessages shows them: no attachments or cited-memories marker, a question's answer as its words.
-  const words = (text: string) => line(questionAnswerText(text.replace(ATTACHMENTS_MARKER, "").replace(MEMORIES_MARKER, "").trimEnd()));
+  const words = (text: string) => line(shownText(chat, text.replace(ATTACHMENTS_MARKER, "").replace(MEMORIES_MARKER, "").trimEnd()));
   if (chat.providerAgent) return chat.providerAgent.text ? words(chat.providerAgent.text) || undefined : undefined;
   const sent = (chat.outbox ?? []).filter((item) => item.at > Date.now() - OUTBOX_TTL_MS).map((item) => ({ text: item.text, at: item.at }));
   if (busy) {
@@ -457,7 +460,7 @@ async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolea
   let saved: Doc<"agentMessages"> | undefined;
   if (threadId) for await (const message of ctx.db.query("agentMessages").withIndex("by_thread_order", (q) => q.eq("threadId", threadId)).order("desc")) {
     recent.push(message);
-    if ((message.message.role === "user" || message.message.role === "assistant") && !taskBrief(chat, message.message.role, message.text) && words(message.text)) { saved = message; break; }
+    if ((message.message.role === "user" || message.message.role === "assistant") && !taskBrief(chat, message.message.role, shownText(chat, message.text ?? "")) && words(message.text)) { saved = message; break; }
     if (recent.length >= PREVIEW_SCAN) break;
   }
   // What is not saved yet is newest, as getChatMessages shows it after the history, whatever its time says. One whose
@@ -468,6 +471,9 @@ async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolea
   if (newest) return words(newest.text);
   return saved ? words(saved.text) : undefined;
 }
+
+/** A message's words as its chat shows them: an owner's update to a task without the brief sent along with it. */
+const shownText = (chat: Doc<"conversations">, text: string) => (chat.taskId && updateIn(text, chat.taskId)) ?? questionAnswerText(text);
 
 /** A task chat's brief, the prompt its background task was started with: kept out of what the chat shows. */
 function taskBrief(chat: Doc<"conversations">, role: string | undefined, text: string) {
@@ -495,7 +501,7 @@ async function matching(searchThreads: (args: { text: string; threadIds: string[
   return {
     chats: matched,
     snippets: new Map(matched.map((chat) => {
-      const text = questionAnswerText(found.get(chat.threadId) ?? "");
+      const text = shownText(chat, found.get(chat.threadId) ?? "");
       const start = Math.max(0, text.toLocaleLowerCase().indexOf(needle) - 50);
       return [chat._id, text.slice(start, start + 160)];
     })),
@@ -1111,7 +1117,7 @@ export const getChatMessages = query({
               attachmentMap.has(`codex-${turn._id}`),
             )
           : undefined;
-        const text = questionAnswerText((marker ? raw.slice(0, marker.index) : raw).replace(MEMORIES_MARKER, "").trimEnd());
+        const text = shownText(conversation, (marker ? raw.slice(0, marker.index) : raw).replace(MEMORIES_MARKER, "").trimEnd());
         return {
           id: doc._id,
           ...(doc.ownerReaction || doc.perryReaction ? { reactions: { owner: doc.ownerReaction, perry: doc.perryReaction } } : {}),
@@ -1120,6 +1126,7 @@ export const getChatMessages = query({
           role: doc.message?.role ?? "assistant",
           text: doc.message?.role === "assistant" && failureRuns.get(doc.runId ?? "")?.error === STOPPED
             ? text.replace(/\n*_Stopped\._$/, "").trimEnd() : text,
+          ...(conversation.taskId && updateIn(raw, conversation.taskId) !== undefined ? { taskUpdate: true as const } : {}),
           createdAt: doc._creationTime,
           ...(memories.length ? { memories } : {}),
           attachments: messageKey
@@ -1187,7 +1194,7 @@ async function steersOf(ctx: QueryCtx, turns: Doc<"codexTurns">[]): Promise<Doc<
  * it) until its reply is saved with it.
  */
 function inFlight(conversation: Doc<"conversations">, turns: Doc<"codexTurns">[], steers: Doc<"codexSteers">[], activeOutput: ReadonlySet<string>): InFlight[] {
-  const entry = (prompt: string, at: number): InFlight => ({ prompt, at, text: questionAnswerText(prompt.replace(ATTACHMENTS_MARKER, "").trimEnd()) });
+  const entry = (prompt: string, at: number): InFlight => ({ prompt, at, text: shownText(conversation, prompt.replace(ATTACHMENTS_MARKER, "").trimEnd()) });
   const running = turns.find((turn) => turn.status === "running") ?? null;
   const byId = new Map(turns.map((turn) => [turn._id, turn]));
   const next = running ? undefined : turns.filter((turn) => turn.status === "queued" && !turn.waiting && turn.finalizedAt === undefined).sort(byQueuePosition)[0];
@@ -1437,6 +1444,11 @@ export const rewindChat = mutation({
       .withIndex("by_thread_order", (q) => q.eq("threadId", target.threadId).lte("order", target.order))
       .order("desc").filter((q) => q.eq(q.field("message.role"), "user")).first();
     if (!sent) throw new ArgumentError("That message is no longer in this chat.");
+    const replaced = await ctx.db.query("agentMessages")
+      .withIndex("by_thread_order", (q) => q.eq("threadId", sent.threadId).gte("order", sent.order)).collect();
+    if (chat.taskId && replaced.some((message) => message.message.role === "user" && updateIn(message.text ?? "", chat.taskId!) !== undefined)) {
+      throw new ArgumentError("That would remove an update you sent to this task.");
+    }
     const raw = sent.text;
     const marker = raw.match(ATTACHMENTS_MARKER);
     const originalKey = marker?.[1]?.trim();
@@ -1473,8 +1485,6 @@ export const rewindChat = mutation({
       }
     }
     await ctx.runMutation(internal.conversations.rewind, { id: chat._id });
-    const replaced = await ctx.db.query("agentMessages")
-      .withIndex("by_thread_order", (q) => q.eq("threadId", sent.threadId).gte("order", sent.order)).collect();
     await deleteMessages(ctx, replaced.map((message) => message._id));
     const prompt = attachmentIds.length ? `${text}\n\n<!-- attachments: ${messageKey} -->`.trim() : text;
     await ctx.db.patch(chat._id, {

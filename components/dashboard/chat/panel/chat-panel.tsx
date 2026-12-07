@@ -20,7 +20,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { BrowserPanel } from "../browser-panel";
 import { Details, type ChatDetails } from "./details";
 import { FilesSurface } from "./files";
-import { usePanelState, type PanelState, type SurfaceId } from "./store";
+import { isAgentTab, usePanelState, withoutTab, withTab, type AgentTab, type AgentTabId, type PanelState, type SurfaceId, type TabId } from "./store";
+import { AgentSurface } from "./lazy-agent";
+import { ProviderIcon } from "../../provider-icon";
 import { WorkSurface } from "./work";
 import { AgentsSurface } from "../agents";
 import { TerminalIcon, GitBranchIcon, SmartphoneIcon } from "lucide-react";
@@ -30,7 +32,7 @@ import { DevicesSurface } from "./devices";
 
 /**
  * The panel beside a chat, after T3 Code's right panel (RightPanelTabs.tsx, PreviewPanelShell.tsx): tabs of
- * surfaces (Details, Files, Browser, Work), and "Open a surface" while it has none. On a wide window it is a
+ * surfaces (Details, Files, Browser, Work) and of the agents opened from the chat, and "Open a surface" while it has none. On a wide window it is a
  * column docked beside the chat, which narrows the chat, resized from its left edge, its width kept per chat;
  * narrower, it floats over the chat; on a phone, it is a sheet over the whole screen.
  */
@@ -70,23 +72,28 @@ export function useChatPanel(chatKey: string) {
   const [state, update] = usePanelState(chatKey);
   /** Where focus goes once the panel shows what the owner just asked for: the launcher, or the tab just opened. */
   const focus = useRef<"launcher" | "tab" | null>(null);
-  const show = () => { focus.current = state.tabs.length ? "tab" : "launcher"; update((was) => ({ ...was, open: true, active: was.active && was.tabs.includes(was.active) ? was.active : was.tabs[0] ?? null })); };
+  /** The agent whose row in the chat opened the panel: focus goes back to that row when the panel closes. */
+  const opener = useRef<AgentTabId | null>(null);
+  const show = () => { opener.current = null; focus.current = state.tabs.length ? "tab" : "launcher"; update((was) => ({ ...was, open: true, active: was.active && was.tabs.includes(was.active) ? was.active : was.tabs[0] ?? null })); };
   const close = () => update((was) => ({ ...was, open: false }));
   return {
-    chatKey, state, focus, show, close,
+    chatKey, state, focus, opener, show, close,
     toggle: () => state.open ? close() : show(),
     openSurface: (id: SurfaceId) => {
       focus.current = "tab";
-      update((was) => ({ ...was, open: true, active: id, tabs: was.tabs.includes(id) ? was.tabs : [...was.tabs, id] }));
+      update((was) => withTab(was, id));
     },
-    activate: (id: SurfaceId) => update((was) => was.tabs.includes(id) ? { ...was, active: id } : was),
+    /** An agent clicked in the chat, or in the panel itself: its tab, opened or only shown. */
+    openAgent: (tab: AgentTab, from: HTMLElement) => {
+      focus.current = "tab";
+      if (!from.closest("[data-chat-panel]")) opener.current = tab.id;
+      update((was) => withTab(was, tab));
+    },
+    /** An open agent's own title and engine, once read, where its tab was opened with less. */
+    nameAgent: ({ id, title, engine }: AgentTab) => update((was) => was.tabs.includes(id) ? { ...was, agents: { ...was.agents, [id]: { title: title.slice(0, 160), engine } } } : was),
+    activate: (id: TabId) => update((was) => was.tabs.includes(id) ? { ...was, active: id } : was),
     /** Closing the last tab closes the panel; closing the one shown shows its neighbour. */
-    closeSurface: (id: SurfaceId) => update((was) => {
-      const index = was.tabs.indexOf(id);
-      if (index < 0) return was;
-      const tabs = was.tabs.filter((tab) => tab !== id);
-      return { ...was, tabs, open: tabs.length > 0 && was.open, active: was.active === id ? tabs[Math.min(index, tabs.length - 1)] ?? null : was.active };
-    }),
+    closeSurface: (id: TabId) => update((was) => withoutTab(was, id)),
     setWidth: (width: number) => update((was) => ({ ...was, width: Math.round(width), wide: undefined })),
     setWide: (wide: boolean) => update((was) => ({ ...was, wide })),
     setScope: (scope: PanelState["scope"]) => update((was) => ({ ...was, scope })),
@@ -119,7 +126,12 @@ function useRoomy() {
   return roomy;
 }
 
-const focusToggle = () => document.querySelector<HTMLButtonElement>("[data-chat-panel-toggle]")?.focus();
+/** Where focus goes as the panel closes: the agent's row that opened it, still in the chat, else the header's toggle. */
+function returnTarget(panel: ChatPanelControl) {
+  const id = panel.opener.current;
+  panel.opener.current = null;
+  return (id && document.querySelector<HTMLElement>(`#content [data-agent-link="${CSS.escape(id)}"]`)) || document.querySelector<HTMLElement>("[data-chat-panel-toggle]");
+}
 
 export function ChatPanel({ panel, conversationId, project, details }: {
   panel: ChatPanelControl;
@@ -171,7 +183,7 @@ export function ChatPanel({ panel, conversationId, project, details }: {
 
   if (!mode) return null;
   if (mode === "sheet") return <Sheet open={state.open} onOpenChange={(open) => { if (!open) panel.close(); }}>
-    <SheetContent showCloseButton={false} finalFocus={() => document.querySelector<HTMLButtonElement>("[data-chat-panel-toggle]")} className="w-full max-w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-full motion-reduce:transition-none" data-chat-panel data-panel-mode="sheet">
+    <SheetContent showCloseButton={false} finalFocus={() => returnTarget(panel)} className="w-full max-w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-full motion-reduce:transition-none" data-chat-panel data-panel-mode="sheet">
       <SheetTitle className="sr-only">Chat panel</SheetTitle><SheetDescription className="sr-only">Details, files, the live browser, agents and the work of this chat.</SheetDescription>
       {body(true)}
     </SheetContent>
@@ -186,12 +198,13 @@ function Overlay({ panel, wide, children }: { panel: ChatPanelControl; wide: boo
   // Closed with focus inside, focus goes back to the toggle once the window is gone.
   useLayoutEffect(() => {
     const element = host.current;
-    return () => { if (element?.contains(document.activeElement)) queueMicrotask(() => { if (document.activeElement === document.body) focusToggle(); }); };
+    return () => { if (element?.contains(document.activeElement)) queueMicrotask(() => { if (document.activeElement === document.body) returnTarget(panel)?.focus({ preventScroll: true }); }); };
+    // The panel as first shown: its refs are the same for as long as the chat's page is.
   }, []);
   return <aside ref={host} id="chat-panel" aria-label="Chat panel" data-chat-panel data-panel-mode="overlay"
     className="absolute top-14 right-3 z-30 flex h-[min(44rem,calc(100%-4.5rem))] min-h-0 flex-col overflow-hidden rounded-2xl bg-popover text-popover-foreground shadow-float ring-1 ring-foreground/10 animate-in fade-in-0 zoom-in-95 slide-in-from-top-1 duration-150 motion-reduce:animate-none"
     style={{ width: wide ? "min(780px, calc(100% - 1.5rem))" : "min(400px, calc(100% - 1.5rem))" }}
-    onKeyDown={(event) => { if (!event.defaultPrevented && event.key === "Escape" && !(event.target as HTMLElement).closest('[role="application"]')) { event.stopPropagation(); panel.close(); } }}>
+    onKeyDown={(event) => { if (!event.defaultPrevented && event.key === "Escape" && !(event.target as HTMLElement).closest('[role="application"]')) { event.preventDefault(); event.stopPropagation(); panel.close(); } }}>
     {children}
   </aside>;
 }
@@ -236,13 +249,13 @@ function Docked({ panel, wide, children }: { panel: ChatPanelControl; wide: bool
     const element = host.current;
     if (!element) return;
     const active = document.activeElement;
-    if (wasOpen.current && !open && (element.contains(active) || active === document.body)) focusToggle();
+    if (wasOpen.current && !open && (element.contains(active) || active === document.body)) returnTarget(panel)?.focus({ preventScroll: true });
     wasOpen.current = open;
     element.toggleAttribute("inert", !open);
   }, [open]);
 
   return <div ref={attach} id="chat-panel" role="complementary" aria-label="Chat panel" data-chat-panel data-panel-mode="docked" data-open={open || undefined}
-    onKeyDown={(event) => { if (!event.defaultPrevented && event.key === "Escape" && !(event.target as HTMLElement).closest('[role="application"]')) { event.stopPropagation(); panel.close(); } }}
+    onKeyDown={(event) => { if (!event.defaultPrevented && event.key === "Escape" && !(event.target as HTMLElement).closest('[role="application"]')) { event.preventDefault(); event.stopPropagation(); panel.close(); } }}
     className={cn("relative flex h-full min-h-0 max-w-full min-w-0 shrink-0 flex-col self-stretch bg-background transition-[width] duration-200 ease-out motion-reduce:transition-none",
       open ? "border-l" : "pointer-events-none")}
     style={{ [WIDTH]: `${width}px`, width: open ? `var(${WIDTH})` : "0px", transitionDuration: motion.animate ? undefined : "0ms" } as CSSProperties}>
@@ -345,9 +358,22 @@ function PanelBody({ panel, mode, reasons, conversationId, project, details, wid
     panel.focus.current = null;
     const target = want === "tab" && active ? root.current?.querySelector<HTMLElement>(`[data-panel-tab="${active}"]`) : root.current?.querySelector<HTMLElement>("[data-panel-launcher]");
     target?.focus({ preventScroll: true });
-  }, [state.open, active, state.tabs.length, panel.focus]);
+    // Each change, so asking for the tab already shown focuses it too.
+  }, [state, active, panel.focus]);
 
-  const step = (event: ReactKeyboardEvent, id: SurfaceId) => {
+  // The tab shown is in sight however many there are. Only the tab bar scrolls: scrollIntoView could move the page under a panel still opening.
+  const tablist = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = tablist.current;
+    const tab = active && list?.querySelector(`[data-panel-tab="${active}"]`)?.parentElement;
+    if (!list || !tab) return;
+    // Offsets, not boxes on screen: the panel is scaled while it opens over the chat.
+    const left = tab.offsetLeft - list.offsetLeft, right = left + tab.offsetWidth;
+    if (left < list.scrollLeft) list.scrollLeft = left;
+    else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth;
+  }, [active, state.tabs.length]);
+
+  const step = (event: ReactKeyboardEvent, id: TabId) => {
     const index = state.tabs.indexOf(id);
     const next = event.key === "ArrowRight" ? state.tabs[(index + 1) % state.tabs.length] : event.key === "ArrowLeft" ? state.tabs[(index - 1 + state.tabs.length) % state.tabs.length]
       : event.key === "Home" ? state.tabs[0] : event.key === "End" ? state.tabs.at(-1) : undefined;
@@ -358,7 +384,8 @@ function PanelBody({ panel, mode, reasons, conversationId, project, details, wid
     root.current?.querySelector<HTMLElement>(`[data-panel-tab="${next}"]`)?.focus();
   };
 
-  const surface = !active ? null : reasons[active] ? <Unavailable surface={SURFACE[active]} reason={reasons[active]} />
+  const surface = !active ? null : isAgentTab(active) ? conversationId && <AgentSurface id={active} known={state.agents[active]} conversationId={conversationId} onName={panel.nameAgent} onClose={() => { panel.focus.current = "tab"; panel.closeSurface(active); }} />
+    : reasons[active] ? <Unavailable surface={SURFACE[active]} reason={reasons[active]} />
     : active === "details" ? <Details details={details} />
     : active === "files" ? <FilesSurface conversationId={conversationId} project={project} scope={state.scope} onScope={panel.setScope} />
     : active === "agents" && conversationId ? <AgentsSurface conversationId={conversationId} />
@@ -373,23 +400,28 @@ function PanelBody({ panel, mode, reasons, conversationId, project, details, wid
   return <div ref={root} className="flex min-h-0 flex-1 flex-col">
     <div className="flex h-12 shrink-0 items-center gap-1 border-b pr-1.5 pl-2" data-panel-tabbar>
       {/* Scrolls sideways when tabs run out of room, which clips anything drawn outside a tab: their focus rings are inset. */}
-      <div role="tablist" aria-label="Chat panel" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+      <div ref={tablist} role="tablist" aria-label="Chat panel" className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
         {state.tabs.map((id) => {
-          const { label, icon: Icon } = SURFACE[id];
+          const agent = isAgentTab(id);
+          const label = agent ? state.agents[id]?.title || "Agent" : SURFACE[id].label;
+          const Icon = agent ? undefined : SURFACE[id].icon;
           const selected = id === active;
           return <div key={id} className={cn("group/tab flex h-7 shrink-0 items-center rounded-md text-xs pointer-coarse:h-11", selected ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground")}
             onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
             onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); panel.closeSurface(id); } }}>
             <button type="button" role="tab" id={`chat-panel-tab-${id}`} aria-selected={selected} aria-controls="chat-panel-surface" tabIndex={selected ? 0 : -1} data-panel-tab={id}
               className="flex h-full cursor-pointer items-center gap-1.5 rounded-md pr-1 pl-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
-              onClick={() => panel.activate(id)} onKeyDown={(event) => step(event, id)}><Icon className="size-3.5 shrink-0" />{label}</button>
+              onClick={() => panel.activate(id)} onKeyDown={(event) => step(event, id)} title={agent ? label : undefined}>
+              {Icon ? <Icon className="size-3.5 shrink-0" /> : <ProviderIcon engine={agent ? state.agents[id]?.engine : undefined} className="size-3.5 shrink-0" aria-hidden />}
+              <span className="max-w-40 truncate">{label}</span></button>
             <button type="button" aria-label={`Close ${label}`} data-panel-tab-close={id}
               className={cn("mr-1 grid size-5 cursor-pointer place-items-center rounded-sm text-muted-foreground outline-none hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset [@media(hover:hover)]:opacity-0 group-hover/tab:opacity-100", selected && "[@media(hover:hover)]:opacity-100")}
               onClick={() => { panel.focus.current = "tab"; panel.closeSurface(id); }}><XIcon className="size-3" /></button>
           </div>;
         })}
-        <AddMenu open={menuOpen} onOpenChange={onMenuOpen} reasons={reasons} onPick={panel.openSurface} />
       </div>
+      <AddMenu open={menuOpen} onOpenChange={onMenuOpen} reasons={reasons} onPick={panel.openSurface} />
+      <span className="flex-1" />
       {mode !== "sheet" && <Button size="icon-sm" variant="ghost" className="text-muted-foreground" aria-label={wide ? "Narrow the panel" : "Widen the panel"} onClick={() => panel.setWide(!wide)}>{wide ? <Minimize2Icon /> : <Maximize2Icon />}</Button>}
       <Button size="icon-sm" variant="ghost" className="text-muted-foreground" aria-label="Close panel" onClick={panel.close}><XIcon /></Button>
     </div>
