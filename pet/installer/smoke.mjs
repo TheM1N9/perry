@@ -3,19 +3,16 @@
  * dist/out, its own program, run as plain Node, loads the hotkey hook, ONNX
  * Runtime, sharp and transformers.js from inside the package. A library left in
  * app.asar, built for another processor or left out fails here instead of on
- * the owner's computer. No window, no network, no Perry. ONNX Runtime ships no
- * Intel Mac library, so that app is checked without it and transformers.js.
+ * the owner's computer. No window, no network, no Perry.
  *
  * The Perry an app carries (build.mjs, PERRY_PREBUILT) is then started as the
  * app starts him, on the Node he carries, and checked end to end (scripts/smoke-artifact.mjs: the dashboard,
  * the runner, a page, a terminal) on a port of its own, in a throwaway home.
- * The app for this computer's own processor only: the other Mac one would run
- * under Rosetta, and its Perry is checked on an Intel Mac (prebuilt.yml).
  * Built with PERRY_PREBUILT, an app without him fails.
  *
  * An app that carries Perry updates itself (pet/desktop/updater.js): it is his version, its app-update.yml names that
  * version's channel, and the update files beside the installers (latest.yml, latest-mac.yml, latest-linux.yml) name
- * that version and installers that are there, by size and SHA-512, both Macs' in latest-mac.yml. On Linux, a release
+ * that version and installers that are there, by size and SHA-512, the Apple Silicon one alone in latest-mac.yml. On Linux, a release
  * is then updated as an owner's would be (artifacts/release-update): by `perry update`, from the dashboard, and by
  * an app that carries a newer one.
  *
@@ -53,7 +50,9 @@ function checkUpdateFile(version) {
     if (statSync(path).size !== file.size) throw new Error(`${name} has ${file.url} at ${file.size} bytes, not ${statSync(path).size}`);
     if (createHash("sha512").update(readFileSync(path)).digest("base64") !== file.sha512) throw new Error(`${name}'s SHA-512 for ${file.url} doesn't match it`);
   }
-  if (process.platform === "darwin" && !["arm64", "x64"].every((arch) => files.some((file) => file.url.includes(`-mac-${arch}.`)))) throw new Error(`${name} doesn't name both Macs' installers: ${files.map((file) => file.url).join(", ")}`);
+  // Only the Apple Silicon app, which electron-updater gives an Intel app run under Rosetta. An Intel app on an Intel Mac
+  // still sees the newer version, then finds no file it can run: there is no Intel Mac app any more.
+  if (process.platform === "darwin" && !files.every((file) => file.url.includes("-mac-arm64."))) throw new Error(`${name} names a Mac installer other than Apple Silicon's: ${files.map((file) => file.url).join(", ")}`);
   console.log(`  ${name}: Perry ${version}, ${files.map((file) => file.url).join(", ")}`);
 }
 
@@ -73,16 +72,12 @@ const { createRequire } = require("node:module");
 const { pathToFileURL } = require("node:url");
 const load = createRequire(require("node:path").join(process.env.PERRY_ASAR, "main.js"));
 (async () => {
-  const loaded = ["uiohook-napi", "sharp"];
   load("uiohook-napi");
   await load("sharp")({ create: { width: 2, height: 2, channels: 3, background: "#000" } }).png().toBuffer();
-  if (process.platform !== "darwin" || process.arch !== "x64") {
-    load("onnxruntime-node").listSupportedBackends();
-    const transformers = await import(pathToFileURL(load.resolve("@huggingface/transformers")).href);
-    if (typeof transformers.pipeline !== "function") throw new Error("transformers.js has no pipeline");
-    loaded.push("onnxruntime-node", "transformers.js");
-  }
-  console.log("loaded " + loaded.join(", ") + " on " + process.platform + " " + process.arch);
+  load("onnxruntime-node").listSupportedBackends();
+  const transformers = await import(pathToFileURL(load.resolve("@huggingface/transformers")).href);
+  if (typeof transformers.pipeline !== "function") throw new Error("transformers.js has no pipeline");
+  console.log("loaded uiohook-napi, sharp, onnxruntime-node, transformers.js on " + process.platform + " " + process.arch);
 })().catch((error) => { console.error(error); process.exit(1); });
 `;
 
@@ -102,12 +97,6 @@ for (const [program, asar, name] of apps) {
   const feed = readFileSync(join(dirname(asar), "app-update.yml"), "utf8");
   if (!feed.includes(`url: ${channelBase(channelOf(version))}`)) throw new Error(`${program}'s app-update.yml doesn't name ${channelBase(channelOf(version))}:\n${feed}`);
   checkUpdateFile(version);
-  // mac-universal never; mac (Intel) and mac-arm64 on a Mac; one app elsewhere.
-  const intelMacApp = process.platform === "darwin" && !name.includes("arm64");
-  if (process.platform === "darwin" && intelMacApp !== (process.arch === "x64")) {
-    console.log(`  its Perry is checked on a Mac with that processor (prebuilt.yml)`);
-    continue;
-  }
   // As pet/desktop/release.js runs him: copied out of the app (and out of this checkout, whose packages a Perry
   // missing one of his own would find), on the Node he carries. With PERRY_SMOKE_ENGINE, an engine is installed from
   // Settings too, with no Node on PATH (scripts/smoke-artifact.mjs, --engine).

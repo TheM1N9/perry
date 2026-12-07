@@ -67,9 +67,12 @@ export function channelBase(channel, releases = RELEASES) {
   return channel === "stable" ? `${base}/latest/download` : `${base}/download/nightly`;
 }
 
-/** This computer's perry command archive in a release, as scripts/pack-cli.ts names it; null where none is built. */
+/**
+ * This computer's perry command archive in a release, as scripts/pack-cli.ts names it; null where none is built, an
+ * Intel Mac among them. A program under Rosetta on an Apple Silicon Mac is given arm64 (release.js, nativeArch).
+ */
 export function archiveName(platform = process.platform, arch = process.arch) {
   const target = `${platform}-${arch}`;
-  if (!["darwin-arm64", "darwin-x64", "linux-x64", "win32-x64"].includes(target)) return null;
+  if (!["darwin-arm64", "linux-x64", "win32-x64"].includes(target)) return null;
   return platform === "win32" ? `perry-${target}.zip` : `perry-${target}.tar.gz`;
 }

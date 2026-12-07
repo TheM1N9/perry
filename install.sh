@@ -185,9 +185,12 @@ install_release() {
   printf '\n\033[1mInstalling Perry\033[0m\n'
   case "$(uname -s)" in Darwin) os=darwin ;; Linux) os=linux ;; *) fail "Unsupported system: $(uname -s). On Windows, use install.ps1." ;; esac
   case "$(uname -m)" in x86_64|amd64) arch=x64 ;; arm64|aarch64) arch=arm64 ;; *) fail "Unsupported processor: $(uname -m)." ;; esac
-  # A shell under Rosetta on an Apple Silicon Mac still gets the Apple Silicon build.
-  if [ "$os" = darwin ] && [ "$arch" = x64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then arch=arm64; fi
-  case "$os-$arch" in darwin-arm64|darwin-x64|linux-x64) ;; *) fail "There is no Perry release for $os-$arch yet. Install from source instead: add --source." ;; esac
+  # A shell under Rosetta on an Apple Silicon Mac still gets the Apple Silicon build. An Intel Mac gets none.
+  if [ "$os" = darwin ] && [ "$arch" = x64 ]; then
+    [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ] || { printf '\n  \033[31m%s\033[0m\n\n' "Perry needs a Mac with Apple Silicon (M1 or later)."; exit 1; }
+    arch=arm64
+  fi
+  case "$os-$arch" in darwin-arm64|linux-x64) ;; *) fail "There is no Perry release for $os-$arch yet. Install from source instead: add --source." ;; esac
   file="perry-$os-$arch.tar.gz"
   has curl || fail "curl is needed. Install it with your package manager, then run this again."
   has tar || fail "tar is needed. Install it with your package manager, then run this again."

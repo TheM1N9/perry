@@ -1,4 +1,4 @@
-# The Perry desktop app's installers (docs/desktop-install.md): a dmg for each Mac processor, a Windows
+# The Perry desktop app's installers (docs/desktop-install.md): a dmg for Apple Silicon Macs, a Windows
 # installer, and a Linux AppImage and deb, built by pet/installer from pet/ and kept as workflow artifacts.
 # Unsigned until the owner adds the signing certificates as repository secrets (docs/desktop-install.md, "Signing"):
 # then a build of main or a tag is signed, and the Mac app notarised, with a zip beside each dmg that the installed
@@ -73,8 +73,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # What each carries: the perry command's release, for each Mac processor, for Windows, for Linux.
-          - { name: macOS, os: macos-latest, perry: perry-cli-darwin-* }
+          # What each carries: the perry command's release, for Apple Silicon Macs, for Windows, for Linux.
+          - { name: macOS, os: macos-latest, perry: perry-cli-darwin-arm64 }
           - { name: Windows, os: windows-latest, perry: perry-cli-win32-x64 }
           - { name: Linux, os: ubuntu-latest, perry: perry-cli-linux-x64 }
     runs-on: ${{ matrix.os }}
@@ -137,14 +137,14 @@ jobs:
           AZURE_SIGNING_ACCOUNT: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_SIGNING_ACCOUNT || '' }}
           AZURE_SIGNING_PROFILE: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_SIGNING_PROFILE || '' }}
           AZURE_SIGNING_PUBLISHER: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_SIGNING_PUBLISHER || '' }}
-      # Each packaged app's own program loads its native libraries (the Intel one under Rosetta on an Apple Silicon runner).
+      # Each packaged app's own program loads its native libraries.
       # uiohook-napi needs a display to load on Linux, which the runner gets from Xvfb.
       # Pi, an npm engine that is a Node script, installed by the carried Perry with no Node on PATH (smoke-artifact.mjs).
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}pnpm --dir pet/installer run smoke
         env:
           PERRY_SMOKE_ENGINE: pi
       # The disk image itself, as a Mac owner opens it: its app carries Perry, whose own command runs on the Node he
-      # carries, with no Node on PATH (the runner's processor's image; the other is built the same way).
+      # carries, with no Node on PATH.
       - name: The disk image carries Perry
         if: runner.os == 'macOS'
         run: |
@@ -297,15 +297,13 @@ jobs:
         run: |
           set -euo pipefail
           (cd cli && cat ./*.sha256 | sha256sum -c -)
-          for target in darwin-arm64 darwin-x64 linux-x64; do test -f "cli/perry-$target.tar.gz"; done
+          for target in darwin-arm64 linux-x64; do test -f "cli/perry-$target.tar.gz"; done
           test -f cli/perry-win32-x64.zip
           version=$(tar -xzOf cli/perry-linux-x64.tar.gz perry/perry-artifact.json | jq -r .version)
-          for target in darwin-arm64 darwin-x64; do
-            test "$(tar -xzOf "cli/perry-$target.tar.gz" perry/perry-artifact.json | jq -r .version)" = "$version"
-          done
+          test "$(tar -xzOf cli/perry-darwin-arm64.tar.gz perry/perry-artifact.json | jq -r .version)" = "$version"
           test "$(unzip -p cli/perry-win32-x64.zip perry/perry-artifact.json | jq -r .version)" = "$version"
           for file in out/latest*.yml; do grep -qxF "version: $version" "$file" || { echo "::error::$file is not $version"; exit 1; }; done
-          for file in latest.yml latest-mac.yml latest-linux.yml Perry-mac-arm64.dmg Perry-mac-x64.dmg Perry-win-x64.exe; do test -f "out/$file"; done
+          for file in latest.yml latest-mac.yml latest-linux.yml Perry-mac-arm64.dmg Perry-win-x64.exe; do test -f "out/$file"; done
           cp cli/perry-*.tar.gz cli/perry-*.zip out/
           jq -n --arg version "$version" --arg commit "$GITHUB_SHA" --arg channel "$CHANNEL" '{version: $version, commit: $commit, channel: $channel}' > out/release.json
           (cd out && sha256sum -- * > SHA256SUMS)
@@ -321,7 +319,7 @@ jobs:
           STABLE: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
           set -euo pipefail
-          mac="Mac (macOS 13 or later): use the arm64 dmg on Apple Silicon and x64 on an Intel Mac."
+          mac="Mac (Apple Silicon, macOS 13 or later): use the arm64 dmg. There is no Intel Mac app."
           [ "$MAC_NOTARISED" = true ] || mac="$mac Not notarised yet: the first time it's blocked, open System Settings › Privacy & Security and choose Open Anyway."
           windows="Windows: run the exe."
           [ "$WINDOWS_SIGNED" = true ] || windows="Windows: not signed yet, so choose More info › Run anyway."
