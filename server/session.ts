@@ -35,6 +35,15 @@ const COOKIE_PATH = "/api";
 /** The cookie the dashboard used to set from script for /api/media, with the key itself in it. */
 const LEGACY_MEDIA_COOKIE = "perry_media";
 
+/**
+ * On every request a phone makes from anywhere (server/anywhere-worker.mjs), which reaches Perry from this computer's
+ * own address: the worker's mark and the phone's device id. With it, whatever its value, a request is never the
+ * owner's nor a session's, so nothing that trusts the dashboard or this computer opens to it. Its key is held to that
+ * phone's by server/devices.ts (keyIsTheirs).
+ */
+export const ANYWHERE_HEADER = "x-perry-anywhere";
+export const cameFromAnywhere = (request: Request): boolean => request.headers.has(ANYWHERE_HEADER);
+
 /** A key derived from `source` once, and again only when the source changes (a rotated key): not an HMAC per call. */
 function derived(label: string) {
   let last: { source: string; secret: Buffer } | null = null;
@@ -112,6 +121,7 @@ function tokenValid(token: string | null, now = Date.now()): boolean {
  * for every POST, so a missing Origin is refused there.
  */
 export function sessionRequestAllowed(request: Request): boolean {
+  if (cameFromAnywhere(request)) return false;
   const site = request.headers.get("sec-fetch-site");
   if (site && site !== "same-origin" && site !== "none") return false;
   if (!requestOriginAllowed(request)) return false;
@@ -131,7 +141,7 @@ export function hasSession(request: Request): boolean {
  */
 export function ownerKey(request: Request): string | null {
   const expected = process.env.DASHBOARD_KEY;
-  if (!expected) return null;
+  if (!expected || cameFromAnywhere(request)) return null;
   const bearer = request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
   for (const provided of [bearer, request.headers.get("x-perry-key")]) {
     if (provided && provided !== SESSION_KEY && sameText(provided, expected)) return expected;
