@@ -4,9 +4,10 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import type { EngineView } from "@/convex/engines";
 import { ENGINE_LABELS, RUNNABLE_ENGINES, type EngineKind } from "@/convex/lib/engines";
-import { standing, usedNow, type EngineUsage } from "@/convex/lib/usage";
+import { FRESH_MS, newestUsage, standing, usedNow, type EngineUsage } from "@/convex/lib/usage";
 import type { EngineOverview } from "@/convex/usage";
 import { errorText, useNow } from "@/lib/format";
 import { useSession } from "@/lib/session";
@@ -18,13 +19,13 @@ import { distance } from "../default-engine";
 import { ProviderIcon } from "../provider-icon";
 import { usePlans } from "./usage";
 
-type Computer = { id: string; name: string; online: boolean; engines: EngineView[] };
+type Computer = { id: Id<"runners">; name: string; online: boolean; engines: EngineView[] };
 
 /** Installed and signed in on that computer, and not too old for Perry: it can be the default, though its computer may be off now. */
 export const isConnected = (engine: EngineView) => engine.installed && engine.signedIn && engine.update?.need !== "required";
 
 /** The account an engine is signed in to there. One with no email could be any account, so it stands alone. */
-export const accountOf = (computer: { id: string }, engine: EngineView) => engine.auth.email ? `${engine.auth.label ?? ""} ${engine.auth.email}` : computer.id;
+const accountOf = (computer: { id: string }, engine: EngineView) => engine.auth.email ? `${engine.auth.label ?? ""} ${engine.auth.email}` : computer.id;
 
 /** An engine in the default's dropdown: a connected one, or the default itself, with what keeps it from answering. */
 type DefaultOption = {
@@ -40,9 +41,6 @@ type DefaultOption = {
   fix?: { label: string; href: string };
 };
 
-/** A reading older than this says nothing sure about what is left: the runner reads every five minutes. */
-const FRESH_MS = 30 * 60_000;
-
 function leftOf(usage: EngineUsage, now: number): string | undefined {
   const { limits } = usage;
   const { level, window } = standing(usage, now);
@@ -53,13 +51,13 @@ function leftOf(usage: EngineUsage, now: number): string | undefined {
 /** Of the computers an engine can't answer on, the one closest to it: what is in the way there, and its row further down. */
 function nearest(on: Array<{ computer: Computer; engine: EngineView }>): Pick<DefaultOption, "fix"> & { trouble: string } | undefined {
   // An update comes before an install, and an install before a computer it can't be installed on from here.
-  const far = ({ computer, engine }: (typeof on)[number]) => distance(engine, computer.online) + (engine.installed ? 0 : engine.installable ? 0.25 : 0.5);
+  const far = ({ computer, engine }: (typeof on)[number]) => distance(engine, computer.online) + (engine.installed || engine.update?.need === "required" ? 0 : engine.installable ? 0.25 : 0.5);
   const first = [...on].sort((a, b) => far(a) - far(b))[0];
   if (!first) return undefined;
   const { computer, engine } = first;
   const [trouble, way] = !computer.online ? [`${computer.name} offline`]
-    : !engine.installed ? ["Not installed", engine.installable && "Install"]
     : engine.update?.need === "required" ? ["Update required", "Update"]
+    : !engine.installed ? ["Not installed", engine.installable && "Install"]
     : ["Signed out", "Sign in"];
   return { trouble, fix: way ? { label: way, href: settingsHref({ section: "engines", find: `${engine.label} on ${computer.name}` }) } : undefined };
 }
@@ -75,10 +73,7 @@ function defaultOptions(computers: Computer[], plans: EngineOverview[], current:
       const usable = online.length ? online : connected;
       const names = usable.map(({ computer }) => computer.name).join(", ");
       const accounts = new Set(usable.map(({ computer, engine }) => accountOf(computer, engine)));
-      // A reading or a limit hit may be another account's, on a computer that is off now: it says nothing of this one.
-      const read = plans.find((item) => item.kind === kind);
-      const ours = (part: "limits" | "hit") => connected.some(({ computer, engine }) => computer.id === read?.from[part]?.id && accounts.has(accountOf(computer, engine)));
-      const usage: EngineUsage = { limits: ours("limits") ? read?.usage?.limits : undefined, hit: ours("hit") ? read?.usage?.hit : undefined };
+      const readings = plans.find((item) => item.kind === kind)?.readings;
       // With no email to tell them apart, two computers on the same plan are one name, not two accounts.
       const signedIn = usable.filter(({ engine: { auth } }) => auth.label || auth.type);
       const held = new Set(signedIn.map(({ engine: { auth } }) => `${auth.label ?? "Signed in"}${auth.plan ? ` ${auth.plan[0].toUpperCase()}${auth.plan.slice(1)}` : ""}`));
@@ -88,7 +83,7 @@ function defaultOptions(computers: Computer[], plans: EngineOverview[], current:
         kind, label,
         detail: usable.length < computers.length ? `${named} · ${names}` : named,
         // What is left is one account's: with two there is no one number.
-        left: accounts.size === 1 ? leftOf(usage, now) : undefined,
+        left: accounts.size === 1 ? leftOf(newestUsage(connected.filter(({ computer, engine }) => accounts.has(accountOf(computer, engine))).flatMap(({ computer }) => readings?.[computer.id] ?? [])), now) : undefined,
         trouble: online.length ? undefined : `${names} offline`,
         // It can be made ready on a computer that is on.
         fix: online.length || kind !== current ? undefined : nearest(on.filter(({ computer }) => computer.online))?.fix,
@@ -119,10 +114,10 @@ export function DefaultEngine() {
   if (current === undefined || computers === undefined) return null;
   const options = defaultOptions(computers, plans?.engines ?? [], current, now);
   const chosen = options.find((option) => option.kind === current);
-  // With nothing to choose, an engine signed in but too old for Perry is nearer than one to sign in to.
-  const old = options.length ? undefined : computers.flatMap((computer) => computer.engines.map((engine) => ({ computer, engine })))
-    .find(({ computer, engine }) => computer.online && engine.installed && engine.signedIn && engine.update?.need === "required");
-  const first = old ? { label: `Update ${old.engine.label}`, find: `${old.engine.label} on ${old.computer.name}` } : { label: "Sign in to an engine", find: "Engines" };
+  // With nothing to choose, an engine signed in but too old for Perry is nearer than one to sign in to: it is updated from here while its computer is on.
+  const old = options.length ? [] : computers.flatMap((computer) => computer.engines.map((engine) => ({ computer, engine }))).filter(({ engine }) => engine.signedIn && engine.update?.need === "required");
+  const update = old.find(({ computer }) => computer.online);
+  const first = update ? { label: `Update ${update.engine.label}`, find: `${update.engine.label} on ${update.computer.name}` } : { label: "Sign in to an engine", find: "Engines" };
   const choose = (engine: EngineKind | null) => {
     if (!engine || engine === current) return;
     void setDefault({ key: dashboardKey, engine })
@@ -132,7 +127,7 @@ export function DefaultEngine() {
     <section aria-label="Default engine" className="scroll-mt-16 rounded-sm outline-offset-8 outline-primary/50 data-found:outline-2">
       <SettingRows>
         <SettingRow label="Default engine" tip="For new chats, phone messages, schedules and tasks. Chats already started keep theirs."
-          description={old ? `${old.engine.label} is too old for Perry.` : !options.length ? "No engine is signed in." : !current ? "Choose one to start chatting." : undefined}
+          description={old.length ? `${(update ?? old[0]).engine.label} is too old for Perry.` : !options.length ? "No engine is signed in." : !current ? "Choose one to start chatting." : undefined}
           control={options.length ? (
             <>
               {chosen?.trouble && <StatusBadge tone="warning">{chosen.trouble}</StatusBadge>}

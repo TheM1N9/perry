@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFi
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { keepHomePrivate } from "../pet/private.js";
 
 /**
  * Assistant's home on this machine, the way Claude Code has ~/.claude and
@@ -31,7 +32,7 @@ import { fileURLToPath } from "node:url";
  *   phone-app/      the iPhone app's updates a checkout got from the nightly, one folder a commit (server/phone-app.ts)
  *   engines/        engines' CLIs Perry installed from Settings, one npm folder each (versions.ts, installPlan)
  *
- * PERRY_HOME moves the whole thing.
+ * PERRY_HOME moves the whole thing. On macOS and Linux only this user can open it (pet/private.js).
  */
 export const HOME = process.env.PERRY_HOME ?? join(homedir(), ".perry");
 
@@ -131,7 +132,8 @@ export function engineBins(): string[] {
 }
 
 export function ensureHome() {
-  for (const dir of [HOME, PATHS.codexResults, PATHS.uploads, PATHS.files, PATHS.skills]) mkdirSync(dir, { recursive: true });
+  for (const dir of [HOME, PATHS.codexResults, PATHS.uploads, PATHS.files, PATHS.skills]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  keepHomePrivate(HOME);
   return PATHS;
 }
 
@@ -149,6 +151,6 @@ export function readRunnerConfig(): RunnerConfig {
 }
 
 export function writeRunnerConfig(config: RunnerConfig) {
-  mkdirSync(HOME, { recursive: true });
+  mkdirSync(HOME, { recursive: true, mode: 0o700 });
   writeFileSync(PATHS.runnerConfig, JSON.stringify(config, null, 2), { encoding: "utf8", mode: 0o600 });
 }

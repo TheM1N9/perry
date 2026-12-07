@@ -1,7 +1,7 @@
 // The phone app's New chat and Chats end to end: its Expo web export in headless Chrome, against a throwaway production Perry (its own PERRY_HOME, a free port), the real runner driving the
 // fake Grok agent, and a stand-in voice worker. See README.md.
 import type { ChildProcess } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -427,6 +427,8 @@ try {
   await shot("7-voice-done");
 
   // --- A send whose answer is lost: "Checking…", then sent once (E29, E30) ----------------------------
+  // The chat lists the message only after that: listed first, there would be nothing to ask about.
+  holdMessagesMs = 2000;
   dropNextSend = 1;
   const sendsBefore = sends.length;
   await type('textarea[aria-label="Message"]', "lost answer once");
@@ -434,6 +436,7 @@ try {
   await tap('[aria-label="Send"]').catch(() => {});
   await until(async () => (await userMessages(chatId)).some((m: any) => m.text === "lost answer once"), "the message to land", 40);
   await sleep(4000);
+  holdMessagesMs = 0;
   const landed = (await userMessages(chatId)).filter((m: any) => m.text === "lost answer once").length;
   const requestIds = new Set(sends.slice(sendsBefore));
   const receipts = apiLog.filter((line) => line.includes("sendReceipt") && [...requestIds].some((id) => line.includes(id)));
@@ -580,12 +583,34 @@ try {
   await js(`history.back(), true`);
   const backAtChats = await until(async () => (await path()) === "/" && (await count('[data-testid="chat-row"]')) > 0, "Chats from New chat", 20).then(() => true, () => false);
   check("backFromNewChatIsChats", backAtChats);
+  // An answer half written stays open however long the app was away: it is nowhere else.
+  const later = `(() => { const real = Date.now; Date.now = () => real() + 16 * 60000; return true; })()`;
+  const askingChat = await call<string>("dashboard:createChat", { key: KEY });
+  await call("dashboard:sendChat", { key: KEY, id: askingChat, text: "QUIET 90 ask me" });
+  const turn = () => app.turnsOf(askingChat).find((item: any) => item.status === "running");
+  await until(() => Boolean(turn()), "the turn that asks", 40);
+  const { token } = JSON.parse(readFileSync(join(app.home, "runner.json"), "utf8")) as { token: string };
+  await call("questions:request", { token, turnId: turn()!._id, nativeId: "mobile-chats-question", questions: [{ id: "which", header: "Which", question: "Which one should go first?", options: [{ label: "This one", description: "" }] }] });
+  await go(`/chat/${askingChat}`);
+  const ownWords = '[aria-label="Your answer to Which"]';
+  await until(() => visible(ownWords), "the question", 30);
+  await type(ownWords, "the green one");
+  // Opened by its address, the page isn't yet the phone's, which is what goes to New chat.
+  await js(`(() => { window.__perryPhone = { ...window.__perryPhone, opens: true }; return true; })()`);
+  await hide("hidden");
+  await js(later);
+  await hide("visible");
+  await sleep(2000);
+  const halfWritten = { path: await path(), words: await visible(ownWords) ? await inPage<string>(`function (selector) { return document.querySelector(selector).value; }`, ownWords) : null };
+  check("halfWrittenAnswerStaysOpen", halfWritten.path === `/chat/${askingChat}` && halfWritten.words === "the green one", halfWritten);
+  await call("dashboard:stopChat", { key: KEY, id: askingChat });
+  await until(async () => !(await app.getChat(askingChat)).isRunning, "the asking reply to stop", 60);
   await launch(16, { kind: "reply", chatId });
   const fromNotification = await path();
   check("notificationOpensWhatItIsAbout", fromNotification === `/chat/${chatId}`, { fromNotification });
   // Left open in the background for longer than that: New chat when it is back, and once only.
   await hide("hidden");
-  await js(`(() => { const real = Date.now; window.__realNow = real; Date.now = () => real() + 16 * 60000; return true; })()`);
+  await js(later);
   await hide("visible");
   const backAfterLong = await until(async () => (await path()) === "/chat/new", "New chat after a long time away", 10).then(() => true, () => false);
   check("backAfterAQuarterHourIsNewChat", backAfterLong && await visible('[data-testid="new-chat-question"]'), { path: await path() });
@@ -728,7 +753,7 @@ try {
   await sleep(1500);
   const stays = await visible('[data-testid="chat-settings"] [aria-label="Runs on: Any"]');
   enginesOfFirst(desk.engines);
-  await tap('[data-testid="chat-settings"] [aria-label="Runs on: Any"]');
+  if (stays) await tap('[data-testid="chat-settings"] [aria-label="Runs on: Any"]');
   await closeSettings();
   app.sql(`DELETE FROM "doc_runners" WHERE _id = ?`, [secondId]);
   app.sql(`DELETE FROM "_ids" WHERE id = ?`, [secondId]);
@@ -790,7 +815,7 @@ try {
   listCountFrom = Infinity;
   check("coldStartPaintsKeptListBeforeLiveOne", keptFirst && lineShown && spinnerWithCache === 0, { keptFirst, lineShown, spinnerWithCache });
 
-  // --- Cold start without Perry: the last list, read only, and "Can't reach" (E49) --------------------------
+  // --- Cold start without Perry: the last list, read only, and the header saying why (E49) --------------------------
   offline = true;
   await go("/");
   await until(async () => (await text()).includes("as last seen"), "the offline list", 60);

@@ -155,7 +155,8 @@ export default function Thread() {
   const [ran, setRan] = useState<{ id: ChatId; first: number; since: number } | null>(null);
   if (replying && id && runningSince !== undefined && (ran?.id !== id || ran.since !== runningSince)) setRan({ id, first: ran?.id === id ? ran.first : runningSince, since: runningSince });
   const run = ran && ran.id === id ? ran : undefined;
-  const lastReply = run && messages.findLast((message) => message.role === "assistant" && !message.pending && message.createdAt >= run.first);
+  // A job's result can be saved meanwhile: it is of no run, and not what was being written.
+  const lastReply = run && messages.findLast((message) => message.role === "assistant" && message.runId && !message.pending && message.createdAt >= run.first);
   const landing = !replying && run !== undefined && !(lastReply && lastReply.createdAt >= run.since) && Boolean(chat && !chat.waiting && !chat.lastError);
   useEffect(() => {
     if (!landing) return;
@@ -210,9 +211,10 @@ export default function Thread() {
       list.push({ kind: "failure", key: `failure:${chat.lastErrorRunId ?? "last"}`, failure: { error: chat.lastError, errorCode: chat.lastErrorCode } });
     }
     for (const item of sending) (item.duringReply && live ? later : list).push({ kind: "outgoing", key: `sent:${item.requestId}`, outgoing: item });
-    if (live && id) list.push({ kind: "live", key: `live:${id}`, id, ...(lastReplyId ? { after: lastReplyId } : {}), ...(since !== undefined ? { since } : {}) });
+    // Once what is saved is here: what is being written comes after the last of it.
+    if (live && id && status !== "LoadingFirstPage") list.push({ kind: "live", key: `live:${id}`, id, ...(lastReplyId ? { after: lastReplyId } : {}), ...(since !== undefined ? { since } : {}) });
     return [...list, ...later];
-  }, [messages, sending, live, chat, id, runs, works, since, firstRun, lastReplyId]);
+  }, [messages, sending, live, chat, id, runs, works, since, firstRun, lastReplyId, status]);
 
   // --- The list -------------------------------------------------------------------------------------------------
   const listRef = useRef<FeedListRef>(null);
@@ -325,10 +327,10 @@ export default function Thread() {
     void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => { freeze.set(false); });
     return true;
   }, [fresh, id, needsModel, openSettings, outbox, replying, serverId, scrollMessageToEnd, freeze, reduceMotion]);
-  // Removing a new chat's failed first message (it never became a chat) frees the composer to try again.
+  // Removing a new chat's failed first message frees the composer to try again; a chat that was made stays this one.
   const discard = useCallback((requestId: string) => {
     takeBack(serverId, outbox, requestId, true);
-    setMade((current) => current?.requestId === requestId ? null : current);
+    setMade((current) => current?.requestId === requestId && !current.id ? null : current);
   }, [outbox, serverId]);
   // A starter goes in the box, under what is there, to be finished with the keyboard up: the composer opens again on it.
   const [started, setStarted] = useState(0);
@@ -361,7 +363,10 @@ export default function Thread() {
   const [composerPx, setComposerPx] = useState(0);
   const [questionPx, setQuestionPx] = useState(0);
   const asking = fresh && !made;
-  const tight = asking && questionPx > 0 && screenAreaHeight - composerPx - Math.max(0, keyboardHeight - composerBottomInset) - questionPx < 2 * QUESTION_GAP;
+  /** What a notice at the top leaves for the question. */
+  const [noticePx, setNoticePx] = useState(0);
+  const questionArea = screenAreaHeight - noticePx;
+  const tight = asking && questionPx > 0 && questionArea - composerPx - Math.max(0, keyboardHeight - composerBottomInset) - questionPx < 2 * QUESTION_GAP;
   const full = access === "full" && (fresh || Boolean(chat));
   const above = (
     <>
@@ -454,12 +459,12 @@ export default function Thread() {
     <View style={{ flex: 1, backgroundColor: theme["--color-screen"] }} onLayout={onScreenLayout}>
       {fresh ? <NewChatHeader chatKey={key} serverId={serverId} background={theme["--color-screen"]} /> : <Stack.Screen options={{
         title,
-        // What New chat had in the bar goes as it becomes this chat.
-        ...(madeHere ? { headerTitle: undefined, headerTitleAlign: undefined, unstable_headerLeftItems: undefined, unstable_headerRightItems: undefined, headerRight: undefined } : {}),
+        // What New chat had in the bar goes as its screen becomes a chat: the one it made, or one a notification opens.
+        headerTitle: undefined, headerTitleAlign: undefined, unstable_headerLeftItems: undefined, unstable_headerRightItems: undefined, headerRight: undefined,
         headerStyle: { backgroundColor: theme["--color-screen"] },
         ...(id && chat ? { headerRight: () => <SettleControl id={id} title={title} settled={chat.settledAt !== undefined} running={chat.isRunning || busy} offline={offline} /> } : {}),
       }} />}
-      <View className="px-4">
+      <View className="px-4" onLayout={(event) => { if (fresh) setNoticePx(Math.round(event.nativeEvent.layout.height)); }}>
         {/* What the line over the composer says is enough, unless there is something to do about it, or nothing to write in. */}
         {readOnly || !(fresh || writable) || connection.status === "outdated" || connection.status === "unauthorized" || (connection.status === "offline" && (connection.cause === "network" || connection.cause === "tailscale")) ? <ConnectionBanner /> : null}
         {asking && connection.status === "online" ? <NoEngineNotice serverKey={key} /> : null}
@@ -472,7 +477,7 @@ export default function Thread() {
           {...(COMPOSER_OVERLAYS ? { contentInsetEndAdjustment, keyboardOffset: composerBottomInset } : {})} />
         {/* Until a chat's first page comes (one held in memory comes at once), its layout shows with nothing in it. */}
         {asking ? (
-          <Question chatKey={key} serverId={serverId} areaHeight={screenAreaHeight} composerHeight={composerHeight} keyboardOffset={composerBottomInset} hidden={tight} onStart={start} onHeight={setQuestionPx}>
+          <Question chatKey={key} serverId={serverId} areaHeight={questionArea} composerHeight={composerHeight} keyboardOffset={composerBottomInset} hidden={tight} onStart={start} onHeight={setQuestionPx}>
             {settings.computers.length ? <WhereItRuns chat={settings} onOpen={openSettings} /> : null}
           </Question>
         ) : null}

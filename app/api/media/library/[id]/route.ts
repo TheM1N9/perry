@@ -10,7 +10,7 @@ import { dashboardKey, query, serveFile } from "../../store";
  */
 async function serve(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const key = dashboardKey(request);
+  const key = await dashboardKey(request);
   if (!key) return new Response("Unlock the dashboard first.", { status: 401 });
 
   let item: { path: string | null; name: string; contentType: string; remote?: boolean } | null;

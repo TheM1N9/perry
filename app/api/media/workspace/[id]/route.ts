@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { dashboardKey, query, serveFile } from "../../store";
 
 async function serve(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const key = dashboardKey(request);
+  const key = await dashboardKey(request);
   if (!key) return new Response("Unlock the dashboard first.", { status: 401 });
   const { id } = await params;
   const conversationId = request.nextUrl.searchParams.get("conversation");

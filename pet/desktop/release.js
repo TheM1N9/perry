@@ -19,7 +19,7 @@
  * Electron with Chromium's --no-sandbox, which Electron run as Node refuses), else on this app's Electron run as Node.
  */
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync } from "node:fs";
 import { cp, mkdir, readdir, readlink, rename, rm, symlink, unlink } from "node:fs/promises";
@@ -207,6 +207,21 @@ function run(program, args) {
 const tarProgram = (platform) => platform === "win32" ? join(process.env.SystemRoot ?? process.env.SYSTEMROOT ?? "C:\\Windows", "System32", "tar.exe") : "tar";
 
 /**
+ * This computer's processor, as releases are named: arm64 for a program run under Rosetta on an Apple Silicon Mac
+ * (an Intel build of the app, or of Node), whose process.arch says x64. Releases carry their own Node, so the arm64
+ * one runs natively whatever started it. A real Intel Mac stays x64, which no release is built for.
+ */
+export function nativeArch(platform = process.platform, arch = process.arch) {
+  if (platform !== "darwin" || arch !== "x64") return arch;
+  try {
+    return execFileSync("/usr/sbin/sysctl", ["-in", "sysctl.proc_translated"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }).trim() === "1" ? "arm64" : arch;
+  } catch {
+    // No sysctl answer: taken as an Intel Mac.
+    return arch;
+  }
+}
+
+/**
  * Release `version` from `base` (its channel's download address) in <home>/runtime/versions/<version>, unless it is
  * there already; resolves that folder. Throws, saying why, when it can't be got whole: the folder is then left as it
  * was, and nothing else is touched. `note(line)` hears each step, `onBytes(received, total)` the download.
@@ -214,8 +229,9 @@ const tarProgram = (platform) => platform === "win32" ? join(process.env.SystemR
  * @param {{ home: string, base: string, version: string, note?: (line: string) => void, onBytes?: (received: number, total: number) => void, signal?: AbortSignal, platform?: NodeJS.Platform, arch?: string }} options
  * @returns {Promise<string>}
  */
-export async function downloadRelease({ home, base, version, note = () => {}, onBytes, signal, platform = process.platform, arch = process.arch }) {
+export async function downloadRelease({ home, base, version, note = () => {}, onBytes, signal, platform = process.platform, arch = nativeArch(platform) }) {
   const name = archiveName(platform, arch);
+  if (!name && platform === "darwin" && arch === "x64") throw new Error("Perry needs a Mac with Apple Silicon (M1 or later), so there are no new releases for this Intel Mac.");
   if (!name) throw new Error(`There is no Perry release for ${platform}-${arch}.`);
   const versions = releasesDir(home);
   const target = join(versions, version);

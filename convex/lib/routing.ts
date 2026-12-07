@@ -141,7 +141,7 @@ export function roomOf(engine: EngineKind, usage: EngineUsage | undefined, now: 
   // A hit is past once limits read after it show room, or after HIT_HOLD_MS when nothing says.
   const hit = usage?.hit;
   const resetPassed = hit && windows.some(window => window.usedPercent >= 100 && window.resetsAt !== undefined && window.resetsAt <= now && window.resetsAt >= hit.at);
-  if (hit && !resetPassed && now - hit.at < HIT_HOLD_MS && !(usage?.limits && usage.limits.at > hit.at)) {
+  if (hit && !resetPassed && now - hit.at < HIT_HOLD_MS && !(windows.length && usage!.limits!.at > hit.at)) {
     return { state: "out", used, until: hit.at + HIT_HOLD_MS, why: `${label} refused a reply for its plan's limit` };
   }
   if (fullest && used !== null && used >= cap) {
