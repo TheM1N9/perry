@@ -98,18 +98,28 @@ export function madeProject(serverId: string, what: For, project: Project) {
 /** Deleted here: it goes before Perry's list says so. */
 export function removedProject(serverId: string, id: ProjectId) {
   const { projects, made, filter } = heldFor(serverId);
-  hold(serverId, { projects: projects?.filter((project) => project.id !== id) ?? null, ...(made?.id === id ? { made: null } : {}), ...(filter === id ? { filter: null } : {}) });
+  const left = projects?.filter((project) => project.id !== id) ?? null;
+  if (left) writeKept(KEPT, { serverId, projects: left });
+  hold(serverId, { projects: left, ...(made?.id === id ? { made: null } : {}), ...(filter === id ? { filter: null } : {}) });
 }
 
-/** Move a chat into a project, or out of one with null. It shows there at once; Perry's answer settles it, or puts it back. A computer picked for it stays behind, as a project can have its own. */
+/** The computer a chat ran on before a move, as Perry answered it; null from a Perry that doesn't say. */
+export type Moved = { ranOn: string | null } | null;
+
+/**
+ * Move a chat into a project, or out of one with null. It shows there at once; Perry's answer settles it, or puts it back.
+ * A computer picked for it stays behind, as a project can have its own; `undoing` a move gives the chat back its computer.
+ */
 export function useMoveChat({ key, serverId }: Server) {
   const client = useConvex();
   const move = useMutation(api.projects.moveChat);
-  return useMemo(() => async (id: Id<"conversations">, project: Project | null) => {
-    await outboxFor({ serverId, key }, client).insteadOfPicks(id, ["projectId", "runnerId"], () => move.withOptimisticUpdate((store) => {
+  return useMemo(() => async (id: Id<"conversations">, project: Project | null, undoing?: Moved): Promise<Moved> => {
+    let moved: Moved = null;
+    await outboxFor({ serverId, key }, client).insteadOfPicks(id, ["projectId", "runnerId"], async () => { moved = await move.withOptimisticUpdate((store) => {
       const { project: _was, ...chat } = store.getQuery(api.dashboard.getChat, { key, id }) ?? {} as never;
       if (chat.title !== undefined) store.setQuery(api.dashboard.getChat, { key, id }, { ...chat, ...(project ? { project } : {}) });
-    })({ key, id, projectId: project?.id ?? null }));
+    })({ key, id, projectId: project?.id ?? null, ...undoing }); });
+    return moved;
   }, [client, key, serverId, move]);
 }
 

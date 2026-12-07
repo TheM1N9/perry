@@ -159,6 +159,10 @@ Full access is for that chat only. A Perry too old to say leaves the logo out.
 Without a connection a message still sends: it says "Waiting for a connection", and goes
 when Perry is back, in order, also after the app was closed (`src/chats/outbox.ts`).
 
+Projects (`src/chats/projects.ts`) show where the paired Perry has them: a pill over the list
+shows one project's chats, with its instructions beside it; New chat started there is in it,
+and says so; a chat's ••• menu moves it, with Undo, renames it or settles it.
+
 A chat has no mic. Recording (`src/chats/voice.ts`, `voice-note.tsx`) is kept for Riff.
 
 ## The Board

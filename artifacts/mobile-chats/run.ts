@@ -734,8 +734,15 @@ try {
   const second = { ...columns, _id: secondId, doc: JSON.stringify({ ...desk, name: "Home PC", token: `e2e-${Date.now()}`, hostname: "home-pc", engines: [status("codex", "99.0.0", "GPT Test"), status("claude", "1.0.0", "Claude Test")], lastSeenAt: Date.now() + 10 * 60_000 }) };
   // Both names short enough for the buttons side by side: this computer's own could be any length.
   app.sql(`UPDATE "doc_runners" SET doc = json_set(doc, '$.name', ?) WHERE _id = ?`, ["Desk", firstId]);
-  app.sql(`INSERT INTO "doc_runners" (${Object.keys(second).map((name) => `"${name}"`).join(",")}) VALUES (${Object.keys(second).map(() => "?").join(",")})`, Object.values(second) as any[]);
-  app.sql(`INSERT INTO "_ids" (id, tbl) VALUES (?, 'runners')`, [secondId]);
+  const addSecond = () => {
+    app.sql(`INSERT INTO "doc_runners" (${Object.keys(second).map((name) => `"${name}"`).join(",")}) VALUES (${Object.keys(second).map(() => "?").join(",")})`, Object.values(second) as any[]);
+    app.sql(`INSERT INTO "_ids" (id, tbl) VALUES (?, 'runners')`, [secondId]);
+  };
+  const removeSecond = () => {
+    app.sql(`DELETE FROM "doc_runners" WHERE _id = ?`, [secondId]);
+    app.sql(`DELETE FROM "_ids" WHERE id = ?`, [secondId]);
+  };
+  addSecond();
   const offeredNow = () => js(`[...document.querySelectorAll('[data-testid="chat-settings"] [role="radio"]')].map((e) => e.getAttribute("aria-label"))`) as Promise<string[]>;
   await launch(16);
   await openSettings();
@@ -756,8 +763,7 @@ try {
   enginesOfFirst(desk.engines);
   if (stays) await tap('[data-testid="chat-settings"] [aria-label="Runs on: Any"]');
   await closeSettings();
-  app.sql(`DELETE FROM "doc_runners" WHERE _id = ?`, [secondId]);
-  app.sql(`DELETE FROM "_ids" WHERE id = ?`, [secondId]);
+  removeSecond();
   check("computerOffersOnlyWhatAnswersThere", homePcOffers.join("|") === "GPT Test" && stays, { homePcOffers, stays });
 
   // --- Projects: made here, what a new chat starts in, whose chats show; a chat moved, renamed and settled ---------
@@ -809,8 +815,9 @@ try {
   await until(async () => (await rowLabels()).length > 5, "every chat again", 15);
   const inAll = (await rowLabels()).find((label) => label.includes("Kitchen refit"));
   // Opened again, so nothing of the project is held, and Perry's answer held back: what shows is from the whole list.
+  await js(`(() => { window.beforeLaunch = true; return true; })()`);
   await go("/");
-  await until(async () => (await rowLabels()).length > 5 && Boolean((await top(pill))), "every chat after opening again", 30);
+  await until(async () => !(await js(`Boolean(window.beforeLaunch)`)) && (await rowLabels()).length > 5 && Boolean((await top(pill))), "every chat after opening again", 30);
   await sleep(1500);
   holdListMs = 6000;
   await showProject("Kitchen refit");
@@ -844,6 +851,17 @@ try {
   const takenOut = await until(() => conversation(projectChat)?.projectId === undefined, "the chat taken out", 10).then(() => true, () => false);
   await tapText("Undo");
   await until(() => conversation(projectChat)?.projectId === kitchen, "the chat back in it", 10);
+  // A project with a computer of its own: undone, the chat is back on the one it ran on.
+  const ranOn = conversation(projectChat)?.codexRunnerId;
+  addSecond();
+  app.sql(`UPDATE "doc_projects" SET doc = json_set(doc, '$.runnerId', ?) WHERE _id = ?`, [secondId, harbour]);
+  await moveTo("Harbour walk guide");
+  const onItsOwn = await until(() => conversation(projectChat)?.codexRunnerId === secondId, "the chat on the project's computer", 10).then(() => true, () => false);
+  await tapText("Undo");
+  const onItsComputer = await until(() => conversation(projectChat)?.projectId === kitchen && conversation(projectChat)?.codexRunnerId === ranOn, "the chat back on its computer", 10).then(() => true, () => false);
+  app.sql(`UPDATE "doc_projects" SET doc = json_remove(doc, '$.runnerId') WHERE _id = ?`, [harbour]);
+  removeSecond();
+  check("undoGivesTheChatItsComputerBack", Boolean(ranOn) && onItsOwn && onItsComputer, { ranOn: Boolean(ranOn), onItsOwn, onItsComputer });
   check("moveWithUndo", movedSaid.includes("Moved to Harbour walk guide") && movedThere && movedBack && takenOut, { movedSaid, movedThere, movedBack, takenOut });
 
   const nameBox = '[data-testid="chat-name"]';

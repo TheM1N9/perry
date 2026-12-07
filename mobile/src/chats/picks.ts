@@ -57,12 +57,12 @@ export function sentNewChat(serverId: string, { engine, model, effort }: Picks) 
 }
 
 /**
- * The owner takes a message back. What a chat not made yet was picked with is there for the next new one (its access only
- * on the same screen, `here`); a chat that was made keeps its own (outbox.ts).
+ * The owner takes a message back. What a chat not made yet was picked with is there for the next new one (its access and
+ * its project only on the same screen, `here`: what is typed for a new chat elsewhere isn't about them); a chat that was made keeps its own (outbox.ts).
  */
 export function takeBack(serverId: string, outbox: Outbox, requestId: string, here: boolean) {
   const item = outbox.snapshot().find((one) => one.requestId === requestId);
-  if (item?.picks && !item.chatId && Object.values(newPicks(serverId)).every((pick) => pick === undefined)) setNewPicks(serverId, here ? item.picks : { ...item.picks, access: undefined });
+  if (item?.picks && !item.chatId && Object.values(newPicks(serverId)).every((pick) => pick === undefined)) setNewPicks(serverId, here ? item.picks : { ...inProject(item.picks, undefined), access: undefined });
   outbox.discard(requestId);
 }
 

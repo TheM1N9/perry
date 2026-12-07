@@ -447,6 +447,12 @@ export class BackendClient {
     return sub.loaded && !sub.error && sub.generation !== this.unshownGeneration;
   }
 
+  /** Whether what `snapshot` gives is such an answer: shown until the new one comes, and not to be kept. */
+  isOutlived(name: string, args: unknown): boolean {
+    const sub = this.subscriptions.get(keyOf(name, args));
+    return Boolean(sub && this.outlived(sub));
+  }
+
   /** Nothing of its answer is left, and one on its way from before is not taken. */
   private empty(sub: Subscription) {
     this.backgroundDue.delete(sub);

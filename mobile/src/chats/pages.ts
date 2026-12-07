@@ -92,7 +92,7 @@ export function useChatPages(key: string, search: string, settled?: boolean, per
   const seen = new Set<string>();
   const chats = merged.filter((chat) => !seen.has(chat.id) && Boolean(seen.add(chat.id)));
   if (loaded.length) shown.current = { scope, chats };
-  if (loaded.length && !search && !inProject) whole.current = { base, generation: client.unshownGeneration, chats };
+  if (loaded.length && !search && !inProject && !chain.some((args) => client.isOutlived(NAME, args))) whole.current = { base, generation: client.unshownGeneration, chats };
 
   const done = Boolean(complete && loaded.at(-1)?.isDone);
   const loadMore = useCallback(() => {

@@ -93,7 +93,8 @@ check reads attachments from Perry's tables instead.
   empty until Perry answers → `pillNarrowsChatsToTheProject` (the argument at the proxy),
   `projectsChatsShowAtOnce` (Perry's list is held back).
 - A row doesn't say its project, or only once Perry has answered → `rowsSayTheirProject`.
-- A chat can't be moved, or Undo leaves it moved → `moveWithUndo`; renamed →
+- A chat can't be moved, or Undo leaves it moved → `moveWithUndo`, or leaves it on the
+  project's computer → `undoGivesTheChatItsComputerBack`; renamed →
   `renameFromTheMenu`; a name changed elsewhere meanwhile is overwritten →
   `renameSaysItChangedMeanwhile`.
 - Settling from the menu leaves the settled chat open, or has no Undo →
