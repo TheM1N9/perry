@@ -399,6 +399,8 @@ export default defineSchema({
     })),
     /** Where it was asked for: its question and result go back there (tasks.ts). Unset: the owner's messaging app. */
     origin: v.optional(v.id("conversations")),
+    /** When its brief was written in a turn that had read something from outside (codexTurns.outsideAt): its own turns start so too. */
+    outsideAt: v.optional(v.number()),
     /** Exact run that most recently created/updated a tracked plan, supplied by the authenticated turn. */
     originRunId: v.optional(v.id("runs")),
     /** A delivered result whose checklist was not confirmed; never authorizes work or completes prerequisites. */
@@ -1531,6 +1533,8 @@ export default defineSchema({
     summary: v.string(),
     before: v.array(v.object({ id: v.id("memories"), text: v.string() })),
     after: v.array(v.string()),
+    /** What it writes came from outside, or from lines that did: its lines are marked so (issue #136). */
+    outside: v.optional(v.boolean()),
     /** Its kind and lines, so the same is not proposed twice. */
     key: v.string(),
     status: v.union(v.literal("pending"), v.literal("applied"), v.literal("declined"), v.literal("expired"), v.literal("stale"), v.literal("undone")),

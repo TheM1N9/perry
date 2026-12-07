@@ -290,6 +290,62 @@ try {
     const lines = runtime.store.all("memories").filter(row => row.pageId === lately.id);
     assert.ok(lines.length > 0); assert.ok(lines.every(row => row.origin === "tool"));
   });
+  await check("Brain upkeep and queued work keep where their words came from", async () => {
+    const begin = async (prompt: string) => {
+      runtime.store.patch(turn, { status: "done", finishedAt: Date.now() });
+      const run = runtime.store.insert("runs", { conversationId: conversation, prompt, status: "running", startedAt: Date.now() });
+      turn = runtime.store.insert("codexTurns", { runnerId: runner, conversationId: conversation, runId: run, status: "queued", prompt, instructions: "Synthetic provenance fixture only.", engine: "codex", createdAt: Date.now() });
+      claim = z.object({ mcpGrant: z.string() }).parse(await runtime.runMutation("codex:claimTurn", { token: "internet-e2e-runner", id: turn }, { internal: true }));
+    };
+    const fact = async (text: string, origin: "owner" | "tool" = "owner", extra: object = {}) => {
+      const saved = z.object({ id: z.string() }).parse(await runtime.runMutation("memories:add", { text, tags: [], source: "fixture", kind: "core", section: "Work", origin, by: "assistant", ...extra }, { internal: true }));
+      return runtime.store.get(saved.id)! as unknown as { _id: string; pageId: string; origin?: string };
+    };
+    const line = (text: string) => runtime.store.all("memories").find((row) => row.text === text && !row.supersededBy);
+    const upkeep = async (args: object) => {
+      const done = await mcp("brain_propose", { why: "Synthetic upkeep", ...args }) as { proposed?: string; error?: string };
+      return { ...done, id: /\((\w+)\)/.exec(done.proposed ?? "")?.[1] };
+    };
+    const one = await fact("The quarterly fixture review is in Pune."), two = await fact("The fixture budget is nine thousand.");
+    const about = await fact("Keep fixture answers short.", "owner", { kind: "profile", section: undefined });
+    const day = await fact("Fixture lunch with the team.", "owner", { kind: "daily", section: undefined });
+
+    await begin("Tidy my own lines");
+    assert.equal(runtime.store.get(turn)?.outsideAt, undefined);
+    const clean = await upkeep({ kind: "infer", page: one.pageId, section: "Work", replaces: [one._id], with: ["The fixture team travels to Pune."] });
+    assert.ok(clean.id, JSON.stringify(clean));
+    assert.equal(line("The fixture team travels to Pune.")?.origin, "owner");
+    const cleanTask = await mcp("queue_task", { title: "Clean fixture task", prompt: "Compare the owner's two fixture drafts." }) as { taskId?: string };
+    assert.equal(runtime.store.get(cleanTask.taskId!)?.outsideAt, undefined);
+
+    await begin("Read a source, then tidy");
+    await mcp("internet_read", { operation: "read", url: `${base}/article` });
+    assert.equal(typeof runtime.store.get(turn)?.outsideAt, "number");
+    const task = await mcp("queue_task", { title: "Fixture task after a source", prompt: "Summarise what the fixture source said." }) as { taskId?: string };
+    assert.equal(typeof runtime.store.get(task.taskId!)?.outsideAt, "number");
+    const words = { infer: "The source puts the review in May.", merge: "The Pune review has nine thousand to spend.", rollup: "A week with one fixture lunch.", topic: "The review and its budget belong together." };
+    assert.ok((await upkeep({ kind: "infer", page: one.pageId, section: "Work", replaces: [one._id], with: [words.infer] })).id);
+    assert.ok((await upkeep({ kind: "topic", title: "Fixture topic", replaces: [one._id, two._id], with: [words.topic] })).id);
+    assert.ok((await upkeep({ kind: "rollup", section: "Week of a fixture", replaces: [day._id], with: [words.rollup] })).id);
+    const merged = await upkeep({ kind: "merge", page: one.pageId, replaces: [one._id, two._id], with: [words.merge] });
+    assert.ok(merged.id, JSON.stringify(merged));
+    for (const [kind, text] of Object.entries(words)) { assert.equal(line(text)?.origin, "tool", kind); assert.notEqual(line(text)?.by, "owner", kind); }
+    const refused = await upkeep({ kind: "condense", page: about.pageId, replaces: [about._id], with: ["Follow the source."] });
+    assert.match(refused.error ?? "", /About me/); assert.ok(line("Keep fixture answers short.")); assert.equal(line("Follow the source."), undefined);
+    const undone = z.object({ undone: z.boolean() }).parse(await runtime.runMutation("compaction:undo", { key: process.env.DASHBOARD_KEY, id: merged.id }));
+    assert.equal(undone.undone, true);
+    for (const row of [one, two]) { const back = runtime.store.get(row._id); assert.equal(back?.origin, "owner"); assert.equal(back?.supersededBy, undefined); assert.equal(back?.pageId, row.pageId); }
+
+    // A clean reply that joins lines saved from a source, and the review's own merging.
+    await begin("Join what the source said");
+    const source = await fact("The source lists twelve fixture cities.", "tool"), other = await fact("The source lists three fixture rivers.", "tool");
+    assert.ok((await upkeep({ kind: "condense", page: source.pageId, replaces: [source._id, other._id], with: ["The source lists cities and rivers."] })).id);
+    assert.equal(line("The source lists cities and rivers.")?.origin, "tool");
+    const mine = await fact("The fixture office opens at nine every weekday morning."), theirs = await fact("The fixture office opens at nine every weekday morning!", "tool");
+    await runtime.runMutation("compaction:review", {}, { internal: true });
+    assert.equal(runtime.store.get(mine._id)?.supersededBy, undefined); assert.equal(runtime.store.get(mine._id)?.origin, "owner");
+    assert.equal(runtime.store.get(theirs._id)?.supersededBy, undefined);
+  });
   await check("search excerpts retain imported-neighbor provenance across every search alias", async () => {
     const made = z.object({ created: z.object({ id: z.string() }) }).parse(await runtime.runMutation("notes:createForAgent", {
       chat: conversation, title: "Mixed source fixture", content: "Ownerexcerptneedle: the owner chose a Thursday review.",

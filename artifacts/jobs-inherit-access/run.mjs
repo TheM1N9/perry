@@ -163,6 +163,32 @@ try {
     await call("tasks:chatFor", { id, threadId: "unused" });
     assert.equal((await get(conversationId)).access, "supervised");
   });
+  for (const read of [true, false]) {
+    await check(`a task queued in a reply that ${read ? "read a source" : "read nothing"} ${read ? "keeps" : "never gets"} that mark on every turn`, async () => {
+      const marked = read ? "number" : "undefined";
+      const origin = await chat("full");
+      const runId = await insert("runs", { conversationId: origin, prompt: "Synthetic source", status: "running", startedAt: Date.now() });
+      const sourceTurnId = await insert("codexTurns", { conversationId: origin, runId, prompt: "Synthetic source", instructions: "", engine: "codex", status: "running", createdAt: Date.now(), ...(read ? { outsideAt: Date.now() } : {}) });
+      const brief = { title: "Marked work", prompt: "Verify synthetic marked work", origin, sourceTurnId };
+      const id = await call("tasks:queue", brief);
+      assert.equal(await call("tasks:queue", brief), id, "the same request is one task");
+      const saved = JSON.parse(sql.prepare("SELECT doc FROM doc_tasks WHERE _id = ?").get(id).doc);
+      assert.equal(typeof saved.outsideAt, marked, "the mark is on disk, so a restart keeps it");
+      const first = await launchTask(id);
+      assert.equal(typeof (await get(first.turn._id)).outsideAt, marked);
+      // An update sent while it works repeats the brief, so it carries the mark too.
+      await patch(id, { status: "running" });
+      const steer = await call("tasks:steerFromDashboard", { key: process.env.DASHBOARD_KEY, id, text: "Use the second draft.", requestId: "synthetic-update-1" });
+      assert.equal(typeof (await get(steer)).outsideAt, marked);
+      await runtime.exclusive(() => runtime.store.delete(steer));
+      await patch(first.turn._id, { status: "done", finishedAt: Date.now(), finalizedAt: Date.now() });
+      await patch(id, { status: "blocked", question: "Draft A or B?" });
+      assert.equal(await call("tasks:resume", { id, answer: "Draft B" }), true);
+      const second = await launchTask(id);
+      assert.notEqual(second.turn._id, first.turn._id);
+      assert.equal(typeof (await get(second.turn._id)).outsideAt, marked);
+    });
+  }
   report.passed = report.cases.every(item => item.passed);
   save();
   console.log(JSON.stringify(report, null, 2));

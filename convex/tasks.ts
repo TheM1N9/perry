@@ -183,8 +183,8 @@ export const queue = internalMutation({
     const now = Date.now();
     if (!args.prompt.trim() || args.prompt.length > 64_000) throw new Error("A task brief must be complete and fit within 64,000 characters; it was not queued or truncated.");
     const requestKey = args.sourceTurnId ? createHash("sha256").update(JSON.stringify({ ...args, title: args.title.trim(), prompt: args.prompt.trim() })).digest("hex") : undefined;
+    const source = args.sourceTurnId ? await ctx.db.get(args.sourceTurnId) : null;
     if (args.sourceTurnId) {
-      const source = await ctx.db.get(args.sourceTurnId);
       if (!source || source.status !== "running" || source.stopRequested || source.stopped || source.conversationId !== args.origin) throw new Error("The source turn has ended or was stopped.");
       const existing = await ctx.db.query("tasks").withIndex("by_request", q => q.eq("requestKey", requestKey)).unique();
       if (existing) return existing._id;
@@ -204,6 +204,7 @@ export const queue = internalMutation({
       ...(runnerId ? { runnerId } : {}),
       ...(args.goalId ? { goalId: args.goalId } : {}),
       ...(args.origin ? { origin: args.origin } : {}),
+      ...(source?.outsideAt !== undefined ? { outsideAt: source.outsideAt } : {}),
       plan: [],
       createdAt: now,
       updatedAt: now,
@@ -387,7 +388,7 @@ export const admitTurn = internalMutation({
     const preparingId = await ctx.runMutation(internal.codex.prepareTurn, { conversationId: conversation, prompt, queue: true });
     const currentChat = await ctx.db.get(conversation);
     if (currentChat) await ctx.db.patch(conversation, { pendingTurns: (currentChat.pendingTurns ?? 0) + 1 });
-    await ctx.scheduler.runAfter(0, internal.brain.handleTurn, { channel: "web", externalId: chat.externalId, text: prompt, preparingId, title: chat.title, ...(route ? { route } : {}) });
+    await ctx.scheduler.runAfter(0, internal.brain.handleTurn, { channel: "web", externalId: chat.externalId, text: prompt, preparingId, title: chat.title, ...(route ? { route } : {}), ...(task.outsideAt !== undefined ? { outside: true } : {}) });
     return null;
   },
 });
@@ -866,6 +867,8 @@ async function steerTask(ctx: MutationCtx, args: { id: string; text: string; req
     // Snapshot the owner's current setting, as claimTurn/turnAccess do; turn.access can be stale.
     // Steering cannot set access, and native engine.steer carries no access override.
     access: chat.access ?? "supervised", policy: "steer",
+    // Its prompt repeats the brief.
+    ...(task.outsideAt !== undefined ? { outside: true } : {}),
   });
   const now = Date.now();
   await ctx.db.patch(task._id, { steering: [...(task.steering ?? []), { requestId: args.requestId, text, deliveryId, createdAt: now }], updatedAt: now });
