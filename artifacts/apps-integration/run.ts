@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as forward, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { networkInterfaces, tmpdir } from "node:os";
+import { hostname, networkInterfaces, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { desktopApps, openRoom, type DesktopApp, type Room } from "../desktop-app/room";
@@ -1166,7 +1166,9 @@ try {
 
   await step("settingsAndOnYourComputer_gearOpensSettings", async () => {
     await openSettings();
-    const rowsShown = ["Perry on", "Connected", "Pause Perry", "Running", "This phone", "Notifications", "Chats", "Connection", "On your computer", "About", "Unpair this phone"];
+    // The computer's name, as the phone shows it.
+    const computer = hostname().replace(/\.local$/i, "");
+    const rowsShown = [computer, "Connected", "Pause Perry", "Running", "Check for updates", "This phone", "Notifications", "Chats", "Connection", "On your computer", "About", "Unpair this phone"];
     await until(async () => { const text = await textOf("settings"); return rowsShown.every((words) => text.includes(words)); }, "Settings' rows and where each stands", 30)
       .catch(async (error: unknown) => { throw new Error(`${String(error)}: ${await textOf("settings")}`); });
     const said = await textOf("settings");
