@@ -648,7 +648,7 @@ export class SyncEngine implements SyncControl {
   /** This computer's database and key, copied before it takes the group's data (failure-cases.md, 12–13). */
   private async backupBeforeJoin(): Promise<string> {
     const dir = join(HOME, "sync-backups", `before-sync-${new Date().toISOString().replace(/[:.]/g, "-")}`);
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
     await this.runtime.exclusive(() => this.runtime.sql.prepare("VACUUM INTO ?").run(join(dir, "perry.sqlite")));
     if (existsSync(join(HOME, "credential-key"))) copyFileSync(join(HOME, "credential-key"), join(dir, "credential-key"));
     return dir;
@@ -668,7 +668,7 @@ export class SyncEngine implements SyncControl {
     const putBack = () => { putBackMoves(moves); rmSync(JOIN_RECORD, { force: true }); };
     try {
       for (const [from, to] of moves) renameSync(from, to);
-      for (const name of ["storage", ...MIRRORED_FOLDERS]) mkdirSync(join(HOME, name), { recursive: true });
+      for (const name of ["storage", ...MIRRORED_FOLDERS]) mkdirSync(join(HOME, name), { recursive: true, mode: 0o700 });
     } catch (error) { putBack(); throw error; }
     return putBack;
   }

@@ -44,7 +44,7 @@ export async function moveVectorsOut(runtime: Runtime): Promise<{ moved: number;
   const count = await runtime.exclusive(() => waiting(runtime));
   if (!count) return { moved: 0, dropped: 0 };
   const dir = join(HOME, "backups");
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const backup = join(dir, `perry-before-brain-index-${new Date().toISOString().replace(/[:.]/g, "-")}.sqlite`);
   // The copy first; without it, nothing moves (search by meaning waits, by words works).
   await runtime.exclusive(() => runtime.sql.prepare("VACUUM INTO ?").run(backup));
@@ -102,7 +102,7 @@ export async function backupBeforeModelChange(runtime: Runtime, model: string, b
   });
   if (!due || backedUp) return null;
   const dir = join(HOME, "backups");
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const name = model.split("/").at(-1)!.replace(/[^\w.-]+/g, "-");
   const backup = join(dir, `perry-before-${name}-${new Date().toISOString().replace(/[:.]/g, "-")}.sqlite`);
   await runtime.exclusive(() => runtime.sql.prepare("VACUUM INTO ?").run(backup));

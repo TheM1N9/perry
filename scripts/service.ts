@@ -454,7 +454,7 @@ export function install({ dryRun = false } = {}): boolean {
     writeFileSync(file.path, content);
   }
   if (!dryRun) {
-    mkdirSync(dirname(ctx.logFile), { recursive: true });
+    mkdirSync(dirname(ctx.logFile), { recursive: true, mode: 0o700 });
   }
   if (!runSteps(plan.install, dryRun)) return false;
   if (dryRun) return true;

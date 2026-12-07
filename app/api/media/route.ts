@@ -8,7 +8,7 @@ import { busyResponse, requestBytes, requestOriginAllowed, requestSlot, RequestL
 /** Keep an attached file on this machine. The chat registers its path afterwards. */
 export async function POST(request: NextRequest) {
   if (!requestOriginAllowed(request)) return Response.json({ error: "This request came from another website." }, { status: 403 });
-  const key = dashboardKey(request);
+  const key = await dashboardKey(request);
   if (!key) return Response.json({ error: "Unlock the dashboard first." }, { status: 401 });
   try {
     await query("media:canStoreLocally", { key });
