@@ -6,7 +6,7 @@ change goes in through a pull request against `main`.
 
 ## Running from source
 
-You need Node.js 22.13 or newer, [pnpm](https://pnpm.io), [Bun](https://bun.sh)
+You need Node.js 22.16 or newer (not 23), [pnpm](https://pnpm.io), [Bun](https://bun.sh)
 and one engine's CLI signed in: [Codex](https://github.com/openai/codex),
 [Claude Code](https://code.claude.com) or Grok Build. `perry setup` asks which
 one Perry uses by default (`--engine <name>` answers without asking). Use
