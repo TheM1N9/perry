@@ -1444,6 +1444,11 @@ export const rewindChat = mutation({
       .withIndex("by_thread_order", (q) => q.eq("threadId", target.threadId).lte("order", target.order))
       .order("desc").filter((q) => q.eq(q.field("message.role"), "user")).first();
     if (!sent) throw new ArgumentError("That message is no longer in this chat.");
+    const replaced = await ctx.db.query("agentMessages")
+      .withIndex("by_thread_order", (q) => q.eq("threadId", sent.threadId).gte("order", sent.order)).collect();
+    if (chat.taskId && replaced.some((message) => message.message.role === "user" && updateIn(message.text ?? "", chat.taskId!) !== undefined)) {
+      throw new ArgumentError("That would remove an update you sent to this task.");
+    }
     const raw = sent.text;
     const marker = raw.match(ATTACHMENTS_MARKER);
     const originalKey = marker?.[1]?.trim();
@@ -1480,8 +1485,6 @@ export const rewindChat = mutation({
       }
     }
     await ctx.runMutation(internal.conversations.rewind, { id: chat._id });
-    const replaced = await ctx.db.query("agentMessages")
-      .withIndex("by_thread_order", (q) => q.eq("threadId", sent.threadId).gte("order", sent.order)).collect();
     await deleteMessages(ctx, replaced.map((message) => message._id));
     const prompt = attachmentIds.length ? `${text}\n\n<!-- attachments: ${messageKey} -->`.trim() : text;
     await ctx.db.patch(chat._id, {

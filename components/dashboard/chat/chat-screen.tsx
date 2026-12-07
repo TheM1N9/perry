@@ -981,7 +981,9 @@ export function ChatScreen() {
     const prompt = new Map<string | undefined, string>();
     for (const message of messages) {
       last.set(message.runId, message.id);
-      if (message.role === "user" && !message.taskUpdate && !prompt.has(message.runId)) prompt.set(message.runId, message.id);
+      // Going back to a message removes all after it: none before a task's update can be retried.
+      if (message.taskUpdate) prompt.clear();
+      else if (message.role === "user" && !prompt.has(message.runId)) prompt.set(message.runId, message.id);
     }
     return { last, prompt };
   }, [messages]);

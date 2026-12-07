@@ -47,6 +47,7 @@ export function TaskSteering({ task, compact = false }: { task: Doc<"tasks">; co
     const sent = request.current;
     if (!sent || busy.current || !task.steering?.some((update) => update.requestId === sent.id)) return;
     keep(null);
+    setError("");
     if (text.trim() === sent.text) setText("");
   }, [task.steering]);
   const canSteer = task.status === "running" && Boolean(task.conversationId && task.turns);

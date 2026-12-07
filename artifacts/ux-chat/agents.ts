@@ -580,25 +580,41 @@ try {
     });
 
     await step("updatesStayWithTheirTask", async () => {
-      // The stopped task's own chat says the update in the owner's words, with no Retry that would take the chat back to it.
-      const own = task(working).conversationId as string;
-      await browser.send("Page.navigate", { url: `${BASE}/chat/${own}` });
+      // The stopped task's own chat says the update in the owner's words. A message of theirs before it, in the same turn,
+      // has no Retry: going back to it would remove the update, and the server refuses to.
+      const stopped = task(working).conversationId as string;
+      const kept = () => app.rows("agentMessages").filter((item) => item.threadId === own(working));
+      const [first, update] = kept().filter((item) => item.message.role === "user").sort((a, b) => a.order - b.order);
+      // The update's own prompt starts with the brief too, so only the first is put in plain words.
+      patch("agentMessages", first._id, (doc) => { doc.text = doc.message.content = "Start with the shoes."; });
+      expect(update?.text.includes("Add a rain jacket") && first.runId === update.runId && first.order < update.order, "the message and the update are not of one turn");
+      await browser.send("Page.navigate", { url: `${BASE}/chat/${stopped}` });
+      await until(async () => (await text("#content")).includes("Start with the shoes."), "the message before the update", 30);
       await until(async () => (await text("#content")).includes("Add a rain jacket"), "the update in the task's own chat", 30);
       await until(async () => (await text("#content")).includes("Stopped"), "that it was stopped", 20);
       const words = await text("#content");
-      expect(!words.includes("Retry") && !/set_plan|Original task brief/.test(words), `a way back to the update, or its brief: ${words.slice(0, 600)}`);
+      expect(!words.includes("Retry") && !/set_plan|Original task brief/.test(words), `a way back past the update, or its brief: ${words.slice(0, 600)}`);
+      const count = kept().length;
+      const refused = await call("dashboard:rewindChat", { key: KEY, id: stopped, messageId: first._id, requestId: "back-past-the-update" }).then(() => "", String);
+      expect(refused.includes("remove an update") && kept().length === count, `going back past the update: ${refused || "allowed"}, ${kept().length} of ${count} messages left`);
       // With nothing to run it, a task's updates wait in its queue: one edited there changes in the briefs of those after it too.
       app.stop(runner);
       const packing = await call<string>("tasks:queue", { title: "Pack the day bag", origin: chat, prompt: "List what goes in the day bag." });
       const queued = () => task(packing).conversationId ? app.turnsOf(task(packing).conversationId).filter((item) => item.status === "queued" && !item.preparing) : [];
       await until(() => queued().length === 1, "the task's turn waiting", 60);
+      // A task that read something from outside marks its updates (tasks.steerTask), and an edit leaves the mark.
+      patch("tasks", packing, (doc) => { doc.outsideAt = Date.now(); });
       for (const [index, update] of ["Pack light", "Pack light for rain"].entries()) await call("tasks:steerFromDashboard", { key: KEY, id: packing, text: update, requestId: `update-${index}-request` });
-      const [first, second] = task(packing).steering.map((item: { deliveryId: string }) => item.deliveryId);
-      expect(await call("queue:edit", { key: KEY, conversationId: task(packing).conversationId, id: first, text: "Pack for sun" }), "the update was not edited");
+      const [edited, after] = task(packing).steering.map((item: { deliveryId: string }) => item.deliveryId);
+      const marks = () => [edited, after].map((id) => queued().find((item) => item._id === id)!.outsideAt as number | undefined);
+      const marked = marks();
+      expect(marked.every(Boolean), "the updates are not marked");
+      expect(await call("queue:edit", { key: KEY, conversationId: task(packing).conversationId, id: edited, text: "Pack for sun" }), "the update was not edited");
+      expect(marks().join() === marked.join(), "the edit changed the marks");
       const brief = (id: string) => queued().find((item) => item._id === id)!.prompt as string;
       expect(task(packing).steering.map((item: { text: string }) => item.text).join("|") === "Pack for sun|Pack light for rain", "the task's updates are not the edited ones");
-      expect(brief(first).includes("Original task brief") && brief(first).includes("Pack for sun") && !brief(first).includes("Pack light"), "the edited update lost its brief or kept its old words");
-      expect(brief(second).includes("\n- Pack for sun\n") && !brief(second).includes("\n- Pack light\n") && brief(second).includes("Pack light for rain"), "the update after it lists the old words");
+      expect(brief(edited).includes("Original task brief") && brief(edited).includes("Pack for sun") && !brief(edited).includes("Pack light"), "the edited update lost its brief or kept its old words");
+      expect(brief(after).includes("\n- Pack for sun\n") && !brief(after).includes("\n- Pack light\n") && brief(after).includes("Pack light for rain"), "the update after it lists the old words");
       return true;
     });
     check("noPageErrors", browser.errors.length === 0, browser.errors.slice(0, 5));
