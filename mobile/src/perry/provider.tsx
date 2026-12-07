@@ -9,7 +9,8 @@ import { AppState } from "react-native";
 import { BackendClient } from "@/client/backend";
 import { watchConnection, type Connection, type Found, type NetworkState } from "./connection";
 import { redeem, RedeemError, type PairPayload } from "./pairing";
-import { perryFetch, probeAddresses, type Gate } from "./server";
+import { duringUpdate } from "~/updates/perry-note";
+import { computerName, perryFetch, probeAddresses, type Gate } from "./server";
 import { clearStored, readStored, writeStored } from "./store";
 
 /** `url` is the address in use; `urls` all of the server's, in the order they are tried. */
@@ -59,7 +60,7 @@ function parseServer(stored: string | null): Server | null {
     // Before pairing by code, one address was kept.
     const urls = Array.isArray(value.urls) ? value.urls.filter((url): url is string => typeof url === "string") : value.url ? [value.url] : [];
     if (!urls.length || !value.key || !value.serverId) return null;
-    return { url: urls[0]!, urls, key: value.key, serverId: value.serverId, name: value.name ?? "", ...(value.deviceId ? { deviceId: value.deviceId } : {}) };
+    return { url: urls[0]!, urls, key: value.key, serverId: value.serverId, name: computerName(value.name ?? ""), ...(value.deviceId ? { deviceId: value.deviceId } : {}) };
   } catch {
     return null; // A stored value this app cannot read: pair again.
   }
@@ -176,7 +177,7 @@ export function PerryProvider({ children }: { children: ReactNode }) {
       url: server.url, urls: server.urls, serverId: server.serverId, key: server.key, client, gate,
       signal: controller.signal, network: () => network.current, seen: seen.current, warm: warm.current, found,
       report: (connection) => {
-        setConnection(connection);
+        setConnection(duringUpdate(connection, server.serverId));
         // An address that answered for the first time is kept, so the next cold start waits no longer for it than usual.
         if (connection.status === "online" && !controller.signal.aborted && warm.current.size > keptWarm.current) {
           keptWarm.current = warm.current.size;
@@ -204,7 +205,7 @@ export function PerryProvider({ children }: { children: ReactNode }) {
     switch (probe.kind) {
       case "outdated": throw new PairError(probe.reason, "outdated", probe.update);
       // The code is not sent to another server (E10).
-      case "other": throw new PairError(`A different Perry answers at ${probe.url}${payload.name ? `, not “${payload.name}”` : ""}. Make a new code on the computer you want to pair with.`, "unauthorized");
+      case "other": throw new PairError(`A different Perry answers at ${probe.url}${payload.name ? `, not “${computerName(payload.name)}”` : ""}. Make a new code on the computer you want to pair with.`, "unauthorized");
       case "restarting": throw new PairError(`${probe.reason} Try again in a moment.`, "restarting");
       case "blocked":
       case "unreachable": throw new PairError(probe.reason, "offline");
@@ -217,7 +218,7 @@ export function PerryProvider({ children }: { children: ReactNode }) {
     }
     const server: Server = {
       url: probe.url, urls: payload.urls, key: paired.key, serverId: probe.version.serverId,
-      name: payload.name || probe.version.name, ...(paired.device ? { deviceId: paired.device } : {}),
+      name: computerName(payload.name || probe.version.name), ...(paired.device ? { deviceId: paired.device } : {}),
     };
     await keepServer(server, warm.current);
     keptWarm.current = warm.current.size;

@@ -1,5 +1,5 @@
 // From T3 Code's apps/mobile/src/components/ui/AppSymbol.android.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
-// Perry's edits: the to-do list's flame, repeat and sparkle symbols.
+// Perry's edits: the to-do list's flame, repeat and sparkle symbols, and an arrow in a circle for arrow.down.circle.
 import type { Icon } from "@tabler/icons-react-native/types";
 /* Package-root imports eagerly register the entire Tabler icon set in Metro. */
 import IconAdjustmentsHorizontal from "@tabler/icons-react-native/IconAdjustmentsHorizontal";
@@ -15,7 +15,7 @@ import IconArrowDown from "@tabler/icons-react-native/IconArrowDown";
 import IconArrowForwardUp from "@tabler/icons-react-native/IconArrowForwardUp";
 import IconArrowLeft from "@tabler/icons-react-native/IconArrowLeft";
 import IconArrowRight from "@tabler/icons-react-native/IconArrowRight";
-import IconArrowDownCircle from "@tabler/icons-react-native/IconArrowDownCircle";
+import IconCircleArrowDown from "@tabler/icons-react-native/IconCircleArrowDown";
 import IconArrowRightCircle from "@tabler/icons-react-native/IconArrowRightCircle";
 import IconArrowUp from "@tabler/icons-react-native/IconArrowUp";
 import IconArrowUpCircle from "@tabler/icons-react-native/IconArrowUpCircle";
@@ -163,7 +163,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "arrow.left.arrow.right": IconArrowsLeftRight,
   "arrow.clockwise": IconRefresh,
   "arrow.down": IconArrowDown,
-  "arrow.down.circle": IconArrowDownCircle,
+  "arrow.down.circle": IconCircleArrowDown,
   "arrow.right.circle": IconArrowRightCircle,
   "arrow.triangle.branch": IconGitBranch,
   "arrow.triangle.merge": IconGitMerge,

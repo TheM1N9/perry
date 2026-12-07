@@ -71,7 +71,7 @@ export function Devices() {
   }, [asked, view]);
 
   return (
-    <Section title="Paired devices" tip="Phones and computers with the Perry app. Each has its own key, which can't pair or remove devices, change keys, logins or connections, sync or update Perry."
+    <Section title="Paired devices" tip="Phones and computers with the Perry app. Each has its own key, which can't pair or remove devices, change keys, logins or connections, or sync. Only a phone's can update Perry."
       actions={!pairing && view ? <Button variant="outline" disabled={making} onClick={() => void pair()}><PlusIcon />Pair a phone or computer</Button> : undefined}>
       {view === undefined ? <ListSkeleton rows={1} /> : (
         <>

@@ -76,7 +76,8 @@ const DEVICE_DENIED: ReadonlySet<string> = new Set([
   "dashboard:connectToolkit", "dashboard:connectToolkitWithToken", "dashboard:disconnectAccount",
   "engines:requestAuth",
   "whatsapp:startLinking", "whatsapp:unlink", "whatsapp:newPairingCode",
-  // Updates: Perry's own and the engines'.
+  // Updates: Perry's own and the engines'. A phone may look for Perry's and ask for it (PHONE_MAY). It may not turn the
+  // night's update off: a lost phone would leave Perry without fixes, and nothing would show it.
   "updates:update", "updates:download", "updates:check", "updates:setAuto", "engineUpdates:request", "engineUpdates:install",
   // Who can reach Perry: opening it to the network, or to the tailnet over Tailscale (convex/network.ts).
   "network:setAccess", "network:setRemote",
@@ -85,6 +86,13 @@ const DEVICE_DENIED: ReadonlySet<string> = new Set([
   // Admin: who owns Perry on Telegram, and handing it to another chat.
   "dashboard:startPairing", "dashboard:unclaim",
 ]);
+
+/**
+ * Of those, what a phone may still call: updating Perry, for an owner away from the computer. It chooses nothing:
+ * Perry moves only forward, to the newest version of the channel he already follows (convex/lib/checkout.ts), once his
+ * work is done. `expectedSha` can only refuse, when that is no longer the version it names.
+ */
+const PHONE_MAY: ReadonlySet<string> = new Set(["updates:check", "updates:update"]);
 
 /** Functions that ask which device is calling: a device's calls name it, and no other. */
 const WHICH_DEVICE = (path: string) => PET_CALLS[path] === "which pet" || path === "devices:list" || path === "pet:openRequest" || path === "approvals:decide" || path === "contacts:answerForDashboard" || path === "questions:answer" || path.startsWith("push:")
@@ -216,7 +224,7 @@ export async function asDevice(path: string, args: unknown): Promise<unknown> {
     if (path === "dashboard:sendChat" && passed.runnerId !== undefined) {
       throw new Refused("Choose the chat's computer from the dashboard.");
     }
-  } else if (DEVICE_DENIED.has(path)) {
+  } else if (DEVICE_DENIED.has(path) && !(kind === "phone" && PHONE_MAY.has(path))) {
     console.warn(`[perry] refused the ${kind} ${device.name}: it cannot call ${path}`);
     throw new Refused(DEVICE_REFUSAL);
   }

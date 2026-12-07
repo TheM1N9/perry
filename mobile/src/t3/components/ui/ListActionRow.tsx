@@ -1,5 +1,6 @@
 // From T3 Code's apps/mobile/src/components/ui/ListActionRow.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
-// Perry's edits: a test id, and an accessibility label to say more than the label (a state shown beside it).
+// Perry's edits: a test id, an accessibility label to say more than the label (a state shown beside it), and a busy row
+// keeps its full colour: its state is what there is to read.
 import { Platform } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
@@ -33,7 +34,6 @@ export function ListActionRow(
     >
       <ListRowLayout
         {...props}
-        disabled={disabled}
         accessory={
           props.loading ? (
             <AppActivityIndicator

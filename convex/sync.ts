@@ -23,6 +23,8 @@ export type SyncDeviceView = {
   main: boolean;
   actingMain: boolean;
   seenAt: number;
+  /** It runs a version this one can't sync with, as far as is known here. An older one counts while it is off, too. */
+  otherVersion: boolean;
   link: Pick<Doc<"syncLinks">, "state" | "detail" | "url" | "dials" | "heardAt" | "syncedAt" | "skewMs"> | null;
 };
 
@@ -61,17 +63,20 @@ export const status = query({
     const rows = (await ctx.db.query("syncDevices").collect()).filter((row) => !row.removedAt);
     // This computer's own row is written as it joins; until it arrives here it is still listed.
     if (!rows.some((row) => row.device === me)) rows.unshift({ device: me, name: thisName(), platform: process.platform, home: "", schema: "", joinedAt: Date.now(), seenAt: Date.now() } as Doc<"syncDevices">);
+    const schema = control().schema();
     const devices: SyncDeviceView[] = rows.map((row) => {
       const link = links.find((item) => item.device === row.device);
       return {
         device: row.device, name: row.device === me ? thisName() : link?.name ?? row.name, platform: row.platform, here: row.device === me,
         main: settings?.primary === row.device, actingMain: role.acting === row.device, seenAt: row.device === me ? Date.now() : Math.max(row.seenAt, link?.heardAt ?? 0),
+        // Its row says which it ran when the two last synced. The link alone doesn't do: one that calls here stays "ok" once it is off.
+        otherVersion: row.device !== me && (link?.state === "version" || (Boolean(row.schema) && row.schema !== schema)),
         link: link ? { state: link.state, detail: link.detail, url: link.url, dials: link.dials, heardAt: link.heardAt, syncedAt: link.syncedAt, skewMs: link.skewMs } : null,
       };
     });
     // A computer this one pairs with directly but whose own row has not arrived yet.
     for (const link of links) if (!devices.some((device) => device.device === link.device) && link.state !== "removed") {
-      devices.push({ device: link.device, name: link.name, here: false, main: settings?.primary === link.device, actingMain: role.acting === link.device, seenAt: link.heardAt ?? 0, link: { state: link.state, detail: link.detail, url: link.url, dials: link.dials, heardAt: link.heardAt, syncedAt: link.syncedAt, skewMs: link.skewMs } });
+      devices.push({ device: link.device, name: link.name, here: false, main: settings?.primary === link.device, actingMain: role.acting === link.device, seenAt: link.heardAt ?? 0, otherVersion: link.state === "version", link: { state: link.state, detail: link.detail, url: link.url, dials: link.dials, heardAt: link.heardAt, syncedAt: link.syncedAt, skewMs: link.skewMs } });
     }
     devices.sort((a, b) => Number(b.here) - Number(a.here) || a.name.localeCompare(b.name));
     return { ...base, enabled: true, device: me, takeover: settings?.takeover ?? true, devices, pairing: control().pairing(), settled: role.settled };

@@ -333,6 +333,12 @@ row a label and where it stands, the details a page down:
   own action sheet and call (`src/board/pause.tsx`, `pause:set`). Schedules
   missed while paused show under it, with "Run now or Skip them on the Board",
   and open the Board.
+- **Check for updates**, or **Update Perry** when there is a new version
+  (`src/updates/perry.tsx`, `updates:check` and `updates:update`). Perry waits for
+  his current work, installs it and restarts; the row follows him, also when the app
+  was closed meanwhile (`src/updates/perry-note.ts`), and a notice says how it went on
+  any other screen. With more than one computer, the row names the one it updates.
+  Updating overnight is set on the computer.
 - **This phone:** Notifications (On or Off), Chats ("Settle after 7 days": the
   settle and delete days, `settle:setRetention`), and Connection (Tailscale,
   Wi-Fi, which counts private and link-local addresses and names only the
@@ -389,7 +395,7 @@ share sheet need a simulator or a phone.
 | `src/todos/` | The To-dos tab's parts: sections and the badge's count (`list.ts`), days and repeats on Perry's clock, the owner's timezone (`zone.ts`), the calls with their Undo (`actions.ts`, `undo.tsx`), quick add, rows and their swipe, the kept copy, and the sheet's date and time picker (`when-field.tsx`, `.ios.tsx`, `.android.tsx`) |
 | `src/library/` | The Library tab's parts: filters, recency groups and meeting words (`list.ts`), tiles and rows, the kept lists, the downloads with their cap and share (`files.ts`, `files.web.ts` in a browser), and the meeting's header menu |
 | `src/push/` | Registering for push, taps and notification buttons |
-| `src/updates/` | The iPhone app's own updates: the check, the rows in Settings, and the notice when one was taken back |
+| `src/updates/` | The iPhone app's own updates: the check, the rows in Settings, and the notice when one was taken back. Updating Perry on his computer: the row (`perry.tsx`) and what is kept of it over his restart (`perry-note.ts`) |
 | `src/ui/` | The shared building blocks, the thin progress line and the steady status (`progress-line.tsx`, `steady.ts`) |
 | `src/theme.ts` | Colours, fonts, radius and spacing from the dashboard |
 | `metro.config.js` | Lets the app import `../client`, `../lib`, `../convex/_generated` and `../convex/lib` |

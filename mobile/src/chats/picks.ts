@@ -15,6 +15,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { chatModel, currentModel, effortUnused, type Access, type ModelOption } from "@/convex/lib/commands";
 import type { EngineKind } from "@/convex/lib/engines";
+import { computerName } from "~/perry/server";
 import { clearKept, readKeptNow, writeKept } from "./kept";
 import { outboxFor, type Outbox } from "./outbox";
 
@@ -137,7 +138,8 @@ export function useChatPicks(server: { key: string; serverId: string }, id: Id<"
   const asked = id && chat === null ? "skip" as const : scope;
   const computersRead = useQuiet(api.computers.options, asked);
   const computersNow = computersRead.gone ? null : computersRead.value;
-  const all = (computersNow === undefined ? (id ? undefined : known.computers) : computersNow && computersNow.computers as Computer[]) ?? null;
+  const listed = (computersNow === undefined ? (id ? undefined : known.computers) : computersNow && computersNow.computers as Computer[]) ?? null;
+  const all = useMemo(() => listed?.map((item) => ({ ...item, name: computerName(item.name) })) ?? null, [listed]);
   const usable = useMemo(() => all?.filter((item) => item.online && item.engines.length) ?? [], [all]);
   // A computer picked for a new chat that has gone offline since is not where it runs.
   const target = id ? undefined : usable.find((item) => item.id === (sending ?? own).runnerId);
