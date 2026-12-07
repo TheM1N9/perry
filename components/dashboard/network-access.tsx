@@ -87,7 +87,7 @@ export function NetworkAccess({ compact = false, onChange }: { compact?: boolean
   };
 
   // As tall as what comes, so the sections under it stay put.
-  if (!view) return <div className={cn("flex items-start gap-2 text-sm text-muted-foreground", !compact && "min-h-28")} data-network-access="loading"><Spinner />Checking access…</div>;
+  if (!view) return <div className={cn("flex items-start gap-2 text-sm text-muted-foreground", !compact && "min-h-44")} data-network-access="loading"><Spinner />Checking access…</div>;
   const on = wanted ? wanted.on : view.network;
   return (
     <div className="grid gap-4" data-network-access={view.network ? "network" : "local"}>

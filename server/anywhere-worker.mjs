@@ -47,7 +47,7 @@ const ROUTES = [
 /** Headers Expo's library chooses an update by, passed on for those alone. */
 const UPDATES = /^\/api\/phone-app(\/|$)/;
 /** The only headers passed on, so nothing a phone sends can pose as the dashboard or as this computer. */
-const PASS = ["accept", "authorization", "content-type", "content-length", "range", "if-none-match"];
+const PASS = ["accept", "accept-encoding", "authorization", "content-type", "content-length", "range", "if-none-match"];
 /** Headers of Perry's answer that stay here: a session is never given out, and Node frames the answer itself. */
 const KEEP = new Set(["set-cookie", "connection", "keep-alive", "transfer-encoding"]);
 

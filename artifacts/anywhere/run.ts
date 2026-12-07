@@ -477,8 +477,8 @@ try {
     await until("on in Settings", async () => await state() === "on", 60);
     await browser.evaluate(`document.querySelector("[data-anywhere]").scrollIntoView({ block: "center" })`);
     await sleep(500);
-    // This computer's own addresses stay out of the picture.
-    await browser.evaluate(`document.querySelector("[data-network-addresses]")?.remove()`);
+    // This computer's own addresses, its name and its folders stay out of the picture.
+    await browser.evaluate(`document.querySelectorAll("section, [data-network-addresses]").forEach((one) => { if (!one.contains(document.querySelector("[data-anywhere]"))) one.style.visibility = "hidden"; })`);
     await desk.shot("settings-on.png");
     await flip();
     await until("off in Settings", async () => await state() === "off", 15);
@@ -578,11 +578,11 @@ try {
   await step("10, 11 only a few headers reach Perry, each request is marked, and no cookie comes back", async () => {
     const answer = await ask(dan.port, "POST", "/api/backend/call", {
       host: "127.0.0.1:7377", origin: "http://127.0.0.1:7377", cookie: "perry_session=x", "x-forwarded-for": "127.0.0.1", "x-forwarded-host": "127.0.0.1", "x-forwarded-proto": "https", forwarded: "for=127.0.0.1", "x-perry-key": "k",
-      "x-perry-anywhere": "the-mark.dev2", "x-middleware-subrequest": "proxy", "next-action": "x", "sec-fetch-site": "same-origin", "x-real-ip": "127.0.0.1", "content-type": "application/json", authorization: "Bearer dev_x", accept: "application/json",
+      "x-perry-anywhere": "the-mark.dev2", "x-middleware-subrequest": "proxy", "next-action": "x", "sec-fetch-site": "same-origin", "x-real-ip": "127.0.0.1", "content-type": "application/json", authorization: "Bearer dev_x", accept: "application/json", "accept-encoding": "gzip",
     }, "{}");
     assert.equal(answer.status, 200);
     assert.equal(answer.headers["set-cookie"], undefined);
-    assert.deepEqual({ ...seen, connection: undefined }, { host: "phone.perry.invalid", "x-forwarded-for": "0.0.0.0", "x-perry-anywhere": "the-mark.dev1", "content-type": "application/json", "content-length": "2", authorization: "Bearer dev_x", accept: "application/json", connection: undefined });
+    assert.deepEqual({ ...seen, connection: undefined }, { host: "phone.perry.invalid", "x-forwarded-for": "0.0.0.0", "x-perry-anywhere": "the-mark.dev1", "content-type": "application/json", "content-length": "2", authorization: "Bearer dev_x", accept: "application/json", "accept-encoding": "gzip", connection: undefined });
   });
   await step("34 a request hidden in another's body never reaches Perry as one", async () => {
     const hidden = "POST /api/backend/admin HTTP/1.1\r\nhost: 127.0.0.1\r\nx-perry-key: k\r\ncontent-length: 2\r\n\r\n{}";
