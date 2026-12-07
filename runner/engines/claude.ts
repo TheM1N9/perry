@@ -1320,7 +1320,8 @@ export class ClaudeEngine implements Engine {
     });
     try {
       const usage = await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
-      if (!usage.rate_limits_available || !usage.rate_limits) return null;
+      if (!usage.rate_limits_available) return null;
+      if (!usage.rate_limits) throw new Error("Claude Code didn't say its limits.");
       const limits = usage.rate_limits;
       const windows: PlanWindow[] = [];
       const add = (id: string, label: string, minutes: number | undefined, window?: { utilization: number | null; resets_at: string | null } | null) => {

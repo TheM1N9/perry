@@ -85,7 +85,8 @@ has() { command -v "$1" >/dev/null 2>&1; }
 # After everything already here, so a tool you have always wins over one this script adds.
 add_path() { case ":$PATH:" in *":$1:"*) ;; *) PATH="$PATH:$1" ;; esac; }
 
-NODE_OK_JS='const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)'
+# The first with full-text search in its SQLite; no 23 has it.
+NODE_OK_JS='const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>23||(a===22&&b>=16)?0:1)'
 node_ok() { has node && node -e "$NODE_OK_JS" 2>/dev/null; }
 
 # Tools you already have, where a version manager or your shell's startup files keep them rather than
@@ -322,10 +323,10 @@ elif [ -x "$LOCAL_NODE/bin/node" ] && "$LOCAL_NODE/bin/node" -e "$NODE_OK_JS" 2>
   found "node $(node --version), Perry's own"
 else
   # Perry's copy is Perry's alone: the Node you have, if any, stays the one your terminal runs.
-  has node && note "Your node $(node --version) is older than Perry needs (22.13, for its built-in SQLite); Perry gets its own copy and yours is left as it is."
+  has node && note "Your node $(node --version) can't run Perry, which needs 22.16 or newer (not 23) for its built-in SQLite; Perry gets its own copy and yours is left as it is."
   printf '  installing Node.js 22\n'; install_node
   export PATH="$LOCAL_NODE/bin:$PATH"
-  node_ok || fail "Perry needs Node.js 22.13 or newer."
+  node_ok || fail "Perry needs Node.js 22.16 or newer (not 23)."
   added "node $(node --version)"
 fi
 

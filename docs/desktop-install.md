@@ -148,7 +148,7 @@ the same network). Removing the device there signs the app out.
 
 ## Build it yourself
 
-On the system you are building for, with Node.js 22.13 or newer and pnpm:
+On the system you are building for, with Node.js 22.16 or newer (not 23) and pnpm:
 
 ```bash
 pnpm install --dir pet/installer --frozen-lockfile

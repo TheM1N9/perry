@@ -40,7 +40,7 @@ command.
 From source instead, for a checkout of Perry you can change: `sh -s -- --source`
 on macOS and Linux, `Set-Item Env:PERRY_SOURCE 1` before the installer on
 Windows. Then it adds what is missing: Git (Windows, through winget), Node.js
-22.13 or newer (winget on Windows; on macOS and Linux, Node's own build in
+22.16 or newer, but not 23 (winget on Windows; on macOS and Linux, Node's own build in
 `~/.perry/node`, checked against its published checksum), pnpm and Bun. It
 clones Perry into `~/perry` (`PERRY_DIR` changes that), installs the packages,
 and runs `perry setup`, which also builds the dashboard; `perry update` updates
@@ -373,7 +373,7 @@ both.
 - **Signing in.** Perry never signs Claude Code in and never reads, copies or
   stores its credentials. Install Claude Code, then run `claude auth login` in a
   terminal on that computer; Settings → Engines shows what it says (for example "Claude
-  Max · you@example.com") and the command to run while it is signed out. Perry
+  Max", with the account's email in its menu) and the command to run while it is signed out. Perry
   doesn't sign it out either, since that would sign you out of Claude Code in
   your terminal too: run `claude auth logout` for that.
 - **Models.** Claude Code's own list for your account, as its last session
