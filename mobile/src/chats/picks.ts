@@ -68,7 +68,7 @@ export function takeBack(serverId: string, outbox: Outbox, requestId: string, he
 /** New chat opened afresh: Full access picked for one that was never sent is not still on. */
 export function forgetNewAccess(serverId: string) {
   const picks = newPicks(serverId);
-  if (picks.access) setNewPicks(serverId, { ...picks, access: undefined });
+  if (picks.access === "full") setNewPicks(serverId, { ...picks, access: undefined });
 }
 
 export function clearPicks() {
@@ -153,7 +153,8 @@ export function useChatPicks(server: { key: string; serverId: string }, id: Id<"
     named = lastKey;
     if (sent && sent.over !== lastKey) sent = null;
   }, [id, lastKey]);
-  const last = sent?.serverId === serverId && sent.over === lastKey ? sent.last : lastNamed;
+  // Perry names the last chat on the owner's engine: one on another (its computer had only that) isn't the next one's.
+  const last = sent?.serverId === serverId && sent.over === lastKey && (!lastNamed?.engine || sent.last.engine === lastNamed.engine) ? sent.last : lastNamed;
   const defaultAccess = accessRead.value ?? (accessRead.gone ? undefined : known.access);
 
   // Kept as offered to a new chat on any computer, so the next launch starts with the same.

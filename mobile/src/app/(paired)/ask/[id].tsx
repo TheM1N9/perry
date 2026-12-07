@@ -21,6 +21,7 @@ import { Proposal } from "~/needs-you/approvals";
 import { decide, describeSettled } from "~/needs-you/decide";
 import { TASK_REPLIES, useTaskAnswer, type TaskQuestionItem } from "~/needs-you/questions";
 import { usePerry } from "~/perry/provider";
+import { useUnsent } from "~/perry/unsent";
 import { usePush } from "~/push/push";
 import { AppText as Text, AppTextInput } from "~/t3/components/ui/AppText";
 import { ListRowLayout } from "~/t3/components/ui/ListRowLayout";
@@ -123,6 +124,7 @@ function TaskForm({ item, onAnswering }: { item: TaskQuestionItem; onAnswering: 
   const task = useTaskAnswer(item);
   const [choice, setChoice] = useState<string | null>(null);
   const [own, setOwn] = useState("");
+  useUnsent(own);
   const offline = connection.status !== "online";
   const options = task.expired ? ["Ask again"] : task.need.yesNo ? ["Yes", "No"] : [];
   const answer = own.trim() || (choice ? TASK_REPLIES[choice] ?? choice : "");

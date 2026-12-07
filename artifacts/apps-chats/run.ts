@@ -266,7 +266,7 @@ try {
   chosen = pickFile(join(fixtures, "photo.png"));
   await tapText("Photos");
   await chosen;
-  await until(async () => (await text()).includes("photo.png") || (await count("img")) > 0, "the photo in the composer", 20);
+  await until(() => visible('[aria-label^="Remove "]'), "the photo in the composer", 20);
   await type('textarea[aria-label="Message"]', "killed mid upload");
   await tap('[aria-label="Send"]');
   await until(async () => /Uploading/.test(await text()), "the upload under way", 20);

@@ -204,11 +204,13 @@ export class Outbox {
     // Back online: what failed only for want of a connection goes again, once.
     this.stopConnection = client.subscribeConnection(() => {
       if (client.connectionSnapshot() !== "connected") return;
-      for (const look of [...this.waking]) look();
+      for (const look of this.waking) look();
+      // Another connection, another count of how often it was cut off.
+      this.items = this.items.map((item) => isWaiting(item) && item.tries ? { ...item, tries: 0 } : item);
       this.retryTransient();
     });
-    for (const look of [...this.waking]) look();
-    this.retryTransient();
+    for (const look of this.waking) look();
+    if (client.connectionSnapshot() === "connected") this.retryTransient();
   }
 
   /** The chats whose waiting messages are going now. */
@@ -260,20 +262,34 @@ export class Outbox {
     this.items = [...this.items.filter((other) => other !== idle), item];
     this.changed();
     if (!waits) void this.deliver(requestId);
-    else if (online) this.retryTransient(chatOf(item));
+    // One before it that was cut off has its own time to be tried again.
+    else if (online && !this.items.some((other) => chatOf(other) === chatOf(item) && isWaiting(other) && other.tries)) this.retryTransient(chatOf(item));
     return requestId;
   }
 
+  /** The owner's Retry: it goes in its chat's turn, or waits for the connection. */
   retry(requestId: string) {
-    this.set(requestId, { tries: 0 });
-    void this.again(requestId);
+    const item = this.get(requestId);
+    if (this.closed || item?.stage !== "failed") return;
+    this.set(requestId, { tries: 0, error: undefined, transient: true });
+    if (this.client.connectionSnapshot() === "connected") this.retryTransient(chatOf(item));
   }
+
+  /** The chats whose settings are being changed in Perry: a message goes once Perry has answered, so it takes along what stands then. */
+  private settling = new Map<Id<"conversations">, Promise<unknown>>();
 
   /**
    * The owner changes these settings of a chat in Perry. Where Perry doesn't have yet what the chat was picked with, the
    * change stands and not the picks; refused, they are put back, unless a newer change took their place meanwhile.
    */
-  async insteadOfPicks(chatId: Id<"conversations">, names: ReadonlyArray<keyof Picks>, change: () => Promise<unknown>): Promise<void> {
+  insteadOfPicks(chatId: Id<"conversations">, names: ReadonlyArray<keyof Picks>, change: () => Promise<unknown>): Promise<void> {
+    const done = this.changePicks(chatId, names, change);
+    const all: Promise<unknown> = Promise.allSettled([this.settling.get(chatId), done]).then(() => { if (this.settling.get(chatId) === all) this.settling.delete(chatId); });
+    this.settling.set(chatId, all);
+    return done;
+  }
+
+  private async changePicks(chatId: Id<"conversations">, names: ReadonlyArray<keyof Picks>, change: () => Promise<unknown>): Promise<void> {
     const had = this.picksOf(chatId);
     if (!had) { await change(); return; }
     const edit = (next: (picks: Picks) => Picks) => {
@@ -288,11 +304,14 @@ export class Outbox {
       this.changing.set(at, entry);
       return { name, at, entry };
     });
-    edit((picks) => Object.fromEntries(Object.entries(picks).filter(([name]) => !names.includes(name as keyof Picks))));
+    const without = (picks: Picks): Picks => Object.fromEntries(Object.entries(picks).filter(([name]) => !names.includes(name as keyof Picks)));
+    edit(without);
     try {
       await change();
       // Perry has this one: a newer change it refuses goes back to it, not to the picks.
       for (const { at, entry } of mine) { const newest = this.changing.get(at); if (newest && newest !== entry) newest.was = undefined; }
+      // A newer one refused meanwhile put them back.
+      edit(without);
     } catch (error) {
       const back = mine.filter(({ at, entry }) => this.changing.get(at) === entry && entry.was !== undefined);
       if (back.length) edit((picks) => ({ ...Object.fromEntries(back.map(({ name, entry }) => [name, entry.was])), ...picks }));
@@ -385,9 +404,13 @@ export class Outbox {
       this.set(requestId, { stage: "sending", upload: undefined });
       const attachmentIds = item.uploads.map((upload) => upload.attachmentId!).filter(Boolean);
       // The picks are read for each try: the chat's settings can be changed meanwhile (insteadOfPicks).
-      const args = () => ({ key, id: chatId, text: item.text, requestId, messageKey: requestId, mode: "auto" as const, ...this.unsent.get(chatId), attachmentIds });
+      const sendOver = async (over: BackendClient) => {
+        for (let change; (change = this.settling.get(chatId));) await change;
+        signal.throwIfAborted();
+        await over.mutation(api.dashboard.sendChat, { key, id: chatId, text: item.text, requestId, messageKey: requestId, mode: "auto", ...this.unsent.get(chatId), attachmentIds });
+      };
       try {
-        await client.mutation(api.dashboard.sendChat, args());
+        await sendOver(client);
       } catch (error) {
         if (!transport(error)) throw error;
         // The answer was lost (or a gateway in front of Perry gave up): it may have been sent. Asked once the connection is back, never guessed.
@@ -397,7 +420,7 @@ export class Outbox {
           await this.connected(signal);
           signal.throwIfAborted();
           try {
-            if (!await this.client.query(api.dashboard.sendReceipt, { key, id: chatId, requestId })) await this.client.mutation(api.dashboard.sendChat, args());
+            if (!await this.client.query(api.dashboard.sendReceipt, { key, id: chatId, requestId })) await sendOver(this.client);
             break;
           } catch (again) {
             if (!transport(again)) throw again;
@@ -411,9 +434,9 @@ export class Outbox {
       const replaced = this.client !== client;
       const cutOff = !replaced && transport(error) && client.connectionSnapshot() === "connected";
       const tries = (this.get(requestId)?.tries ?? 0) + (cutOff ? 1 : 0);
-      this.set(requestId, { stage: "failed", error: message(error), tries, transient: replaced || (transport(error) && tries <= RETRIES) });
-      // Cut short by a client the session has replaced: straight on over the new one (from where it got to).
-      if (replaced) queueMicrotask(() => this.retry(requestId));
+      this.set(requestId, { stage: "failed", error: message(error), tries: replaced ? 0 : tries, transient: replaced || (transport(error) && tries <= RETRIES) });
+      // Cut short by a client the session has replaced: on over the new one (from where it got to), now or once that is connected.
+      if (replaced) queueMicrotask(() => { if (this.client.connectionSnapshot() === "connected") void this.again(requestId); });
       // Cut off while the connection stands (a gateway in front of Perry): no reconnect will come to send it, so it is tried again shortly.
       else if (cutOff && tries <= RETRIES) {
         void pause(RETRY_MS * 2 ** (tries - 1), this.life.signal).then(() => {

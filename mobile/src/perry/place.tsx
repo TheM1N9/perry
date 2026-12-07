@@ -1,7 +1,7 @@
 /**
  * Where the app opens. Back within a quarter of an hour it is where it was, also when the phone closed it meanwhile;
  * after that it opens on New chat, with what was typed there still in it. A link or a notification goes to what it is
- * about instead.
+ * about instead, and an answer half written stays open.
  */
 import { useNavigationContainerRef, usePathname, useRouter } from "expo-router";
 import { CommonActions } from "expo-router/react-navigation";
@@ -12,6 +12,7 @@ import { clearKept, readKeptNow, writeKept } from "~/chats/kept";
 import { forgetNewAccess } from "~/chats/picks";
 import { opensOnItsOwn, tapPending } from "~/push/device";
 import { sentSince } from "./sent";
+import { hasUnsent } from "./unsent";
 
 const AWAY_MS = 15 * 60_000;
 const KEPT = "place";
@@ -73,7 +74,7 @@ export function Place({ serverId }: { serverId: string }) {
       if (!opensOnItsOwn() || Date.now() - since < AWAY_MS) return;
       forgetNewAccess(serverId);
       if (sentSince(since)) return;
-      if (here.current === "/chat/new") return;
+      if (here.current === "/chat/new" || hasUnsent()) return;
       // What was open goes, so days of use don't pile screens up; the tabs stay under New chat for Back.
       const stack = pairedStack(navigation.getRootState() as State | undefined);
       const tabs = stack?.routes.find((route) => route.name === "(tabs)");

@@ -27,6 +27,7 @@ import { Elapsed, took } from "~/board/tick";
 import { newRequestId } from "~/chats/outbox";
 import { RunSteps } from "~/chats/work";
 import { usePerry } from "~/perry/provider";
+import { useUnsent } from "~/perry/unsent";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { ListRowLayout } from "~/t3/components/ui/ListRowLayout";
@@ -351,6 +352,7 @@ function Note({ label, placeholder, sent, max, onSent, send }: { label: string; 
   const sendChat = useMutation(api.dashboard.sendChat);
   const resolve = useMutation(api.tasks.resolveCompletionFromDashboard);
   const [text, setText] = useState("");
+  useUnsent(text);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ tone: "quiet" | "error"; text: string } | null>(null);
   // `tried`: the result version an earlier send of these words went with.

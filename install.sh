@@ -85,7 +85,8 @@ has() { command -v "$1" >/dev/null 2>&1; }
 # After everything already here, so a tool you have always wins over one this script adds.
 add_path() { case ":$PATH:" in *":$1:"*) ;; *) PATH="$PATH:$1" ;; esac; }
 
-NODE_OK_JS='const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)'
+# The first with full-text search in its SQLite; no 23 has it.
+NODE_OK_JS='const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>23||(a===22&&b>=16)?0:1)'
 node_ok() { has node && node -e "$NODE_OK_JS" 2>/dev/null; }
 
 # Tools you already have, where a version manager or your shell's startup files keep them rather than
@@ -184,9 +185,12 @@ install_release() {
   printf '\n\033[1mInstalling Perry\033[0m\n'
   case "$(uname -s)" in Darwin) os=darwin ;; Linux) os=linux ;; *) fail "Unsupported system: $(uname -s). On Windows, use install.ps1." ;; esac
   case "$(uname -m)" in x86_64|amd64) arch=x64 ;; arm64|aarch64) arch=arm64 ;; *) fail "Unsupported processor: $(uname -m)." ;; esac
-  # A shell under Rosetta on an Apple Silicon Mac still gets the Apple Silicon build.
-  if [ "$os" = darwin ] && [ "$arch" = x64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then arch=arm64; fi
-  case "$os-$arch" in darwin-arm64|darwin-x64|linux-x64) ;; *) fail "There is no Perry release for $os-$arch yet. Install from source instead: add --source." ;; esac
+  # A shell under Rosetta on an Apple Silicon Mac still gets the Apple Silicon build. An Intel Mac gets none.
+  if [ "$os" = darwin ] && [ "$arch" = x64 ]; then
+    [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ] || { printf '\n  \033[31m%s\033[0m\n\n' "Perry needs a Mac with Apple Silicon (M1 or later)."; exit 1; }
+    arch=arm64
+  fi
+  case "$os-$arch" in darwin-arm64|linux-x64) ;; *) fail "There is no Perry release for $os-$arch yet. Install from source instead: add --source." ;; esac
   file="perry-$os-$arch.tar.gz"
   has curl || fail "curl is needed. Install it with your package manager, then run this again."
   has tar || fail "tar is needed. Install it with your package manager, then run this again."
@@ -322,10 +326,10 @@ elif [ -x "$LOCAL_NODE/bin/node" ] && "$LOCAL_NODE/bin/node" -e "$NODE_OK_JS" 2>
   found "node $(node --version), Perry's own"
 else
   # Perry's copy is Perry's alone: the Node you have, if any, stays the one your terminal runs.
-  has node && note "Your node $(node --version) is older than Perry needs (22.13, for its built-in SQLite); Perry gets its own copy and yours is left as it is."
+  has node && note "Your node $(node --version) can't run Perry, which needs 22.16 or newer (not 23) for its built-in SQLite; Perry gets its own copy and yours is left as it is."
   printf '  installing Node.js 22\n'; install_node
   export PATH="$LOCAL_NODE/bin:$PATH"
-  node_ok || fail "Perry needs Node.js 22.13 or newer."
+  node_ok || fail "Perry needs Node.js 22.16 or newer (not 23)."
   added "node $(node --version)"
 fi
 

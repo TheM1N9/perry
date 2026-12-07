@@ -39,7 +39,7 @@ The exit code is 0 only when every check passed.
   - selects: Archive after, Daily limit, Access for new chats;
   - the Theme segmented choice;
   - the assistant's Name, a text field saved as you type;
-  - the default engine radio;
+  - the default engine dropdown;
   - a key, saved and then cleared through its confirmation;
   - the Add a login form, kept after a reload, then deleted through its
     confirmation.
