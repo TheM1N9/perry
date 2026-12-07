@@ -66,20 +66,15 @@ him from that pull request.
 | System | File |
 |---|---|
 | Mac with Apple Silicon | `Perry-mac-arm64.dmg` |
-| Mac with Intel | `Perry-mac-x64.dmg` |
 | Windows (x64) | `Perry-win-x64.exe` |
 | Linux, any distribution (x64) | `Perry-linux-x86_64.AppImage` |
 | Debian, Ubuntu (x64) | `Perry-linux-amd64.deb` |
 
 ## macOS
 
-**Perry needs macOS 13 (Ventura) or later.** Electron, which the app is made
-with, needs it too, so on an older Mac macOS itself refuses to open the app.
-
-**On an Intel Mac, Perry cannot transcribe on the computer itself**: ONNX
-Runtime, which runs Whisper, no longer ships an Intel Mac library. Talking to
-him fails with an error there, and meeting notes need the cloud transcription
-option. `perry pet` from source has the same limit.
+**Perry needs a Mac with Apple Silicon (M1 or later) and macOS 13 (Ventura)
+or later.** There is no Intel Mac app. Electron, which the app is made with,
+needs macOS 13 too, so on an older Mac macOS itself refuses to open the app.
 
 Open the dmg and drag **Perry** to Applications. Opening it the first time,
 macOS says it is from an unidentified developer, or that Apple could not verify
@@ -156,8 +151,7 @@ pnpm --dir pet/installer run dist     # installers in pet/installer/dist/out
 pnpm --dir pet/installer run smoke    # the packaged app loads its native libraries
 ```
 
-A Mac builds both processors (`run dist --arm64` for one). A deb needs `ar`
-(package `binutils`).
+A Mac builds for Apple Silicon only. A deb needs `ar` (package `binutils`).
 
 `pet/installer` has its own lockfile, so `perry pet` installs none of it. It
 uses [electron-builder](https://www.electron.build): one tool for all five
