@@ -37,7 +37,7 @@
 import { accessSync, constants, existsSync, readFileSync, realpathSync } from "node:fs";
 import { chmod, copyFile, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { carriedNewer, copyRelease, currentDir, downloadRelease, newestRelease, releaseProgram, useRelease } from "./release.js";
+import { carriedNewer, copyRelease, currentDir, downloadRelease, nativeArch, newestRelease, releaseProgram, useRelease } from "./release.js";
 import { appDir, runProgram, SetupError, toolDir, toolPath, TOOLS, withTools } from "./runtime.js";
 import { lacks, launcherCheckout } from "./server.js";
 import { archiveName, channelBase, channelFor } from "./version.js";
@@ -131,7 +131,7 @@ export async function removeOldSetup(home, platform = process.platform) {
   await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch(() => { /* in use: next time */ })));
 }
 
-export function setupFlow({ fetch, home, bundled = null, execPath = process.execPath, env = process.env, platform = process.platform, arch = process.arch, onChange, onError }) {
+export function setupFlow({ fetch, home, bundled = null, execPath = process.execPath, env = process.env, platform = process.platform, arch = nativeArch(platform), onChange, onError }) {
   /** Moving Perry from what this app's setup left before it carried him (oldSetupInUse). */
   const fromOld = Boolean(bundled) && oldSetupInUse(home, platform);
   /** Moving Perry rather than setting him up: from the old setup, or onto the newer release this app now carries. */
@@ -271,6 +271,9 @@ export function setupFlow({ fetch, home, bundled = null, execPath = process.exec
    * null when stopped.
    */
   async function download(signal) {
+    if (!archiveName(platform, arch) && platform === "darwin" && arch === "x64") {
+      throw new SetupError("Perry needs a Mac with Apple Silicon (M1 or later), so he can't be set up on this Intel Mac. Pair with a Perry on another computer instead.", { retry: false });
+    }
     if (!archiveName(platform, arch)) {
       throw new SetupError(`Perry isn't built for this computer (${platform} ${arch}) yet, so he can't be set up here. Pair with a Perry on another computer instead.`, { retry: false });
     }

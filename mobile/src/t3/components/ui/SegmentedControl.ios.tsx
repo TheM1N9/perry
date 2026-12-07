@@ -2,7 +2,7 @@
 // Perry's edits: SwiftUI's segmented picker (@expo/ui) in place of T3's own native control, which Perry doesn't ship;
 // it keeps the system's colours, tinted with the theme's accent.
 import { Host, Picker, Text } from "@expo/ui/swift-ui";
-import { pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
+import { accessibilityLabel, disabled, pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { View } from "react-native";
 
 import { SegmentedControl as FlatSegmentedControl } from "./SegmentedControl.shared";
@@ -27,10 +27,10 @@ export function SegmentedControl<Value extends string | number>(
             const option = props.options[index];
             if (option) props.onSelect(option.value);
           }}
-          modifiers={[pickerStyle("segmented")]}
+          modifiers={[pickerStyle("segmented"), disabled(props.disabled ?? false)]}
         >
           {props.options.map((option, index) => (
-            <Text key={`${typeof option.value}:${option.value}`} modifiers={[tag(index)]}>
+            <Text key={`${typeof option.value}:${option.value}`} modifiers={[tag(index), ...(option.accessibilityLabel ? [accessibilityLabel(option.accessibilityLabel)] : [])]}>
               {option.label}
             </Text>
           ))}

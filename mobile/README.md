@@ -138,6 +138,28 @@ Android. A cold start paints the list as last seen at once, with a thin line und
 the header while Perry's comes (`src/ui/progress-line.tsx`); without Perry that list
 stays, read only, and says it can't reach Perry; with nothing kept, the tab says so.
 
+## New chat
+
+The app opens on New chat (`src/perry/place.tsx`): back within 15 minutes it is where
+it was, also after the phone closed it; after that it is New chat, with what was typed
+still there. A notification or a link goes to what it is about instead. The tabs are
+under it: Back shows Chats, and the button at the right, "2 waiting", the Board.
+
+A chat has one composer (`src/chats/composer.tsx`), the same with the keyboard open or
+closed: add, the text, the engine's logo and Send on one line. A message that wraps gets
+the whole width over that row, up to six lines, then scrolls. What is typed and not sent
+is kept on the phone, for each chat (`src/chats/drafts.ts`).
+
+The logo opens Chat settings (`src/app/(paired)/chat-settings.tsx`): the model, how long
+it thinks, what it may do and, with more than one computer, where it runs, all as the
+paired Perry offers them (`src/chats/picks.ts`). A new chat's go with its first message;
+Full access is for that chat only. A Perry too old to say leaves the logo out.
+
+Without a connection a message still sends: it says "Waiting for a connection", and goes
+when Perry is back, in order, also after the app was closed (`src/chats/outbox.ts`).
+
+A chat has no mic. Recording (`src/chats/voice.ts`, `voice-note.tsx`) is kept for Riff.
+
 ## The Board
 
 The Board tab, in the desktop Board's lanes (`src/board/lanes.ts`), shows what
@@ -344,9 +366,9 @@ share sheet need a simulator or a phone.
 |---|---|
 | `src/app/` | The screens (Expo Router): pairing, then, behind the pairing (`(paired)/`), the tabs (Chats, Board, To-dos, Library), and over them Settings and its pages (`settings/`), a chat, a work item (`work/[id].tsx`), the Board's sheet (`ask/[id].tsx`), a to-do's sheet (`todo/[id].tsx`), a Library file (`file/[id].tsx`) and a meeting with its transcript (`meeting/[id]/`); `needs-you.tsx` sends older links to the Board or the To-dos tab |
 | `src/t3/` | T3 Code's mobile components, ported with its file layout; `src/t3/lib/gt.tsx` and the appearance and layout stand-ins replace T3-only modules |
-| `src/perry/` | `usePerry()`, pairing, a pairing link opened while paired (`pair-link.ts`, `pair-link-sheet.tsx`), finding the server's address, the connection, where the key is kept |
+| `src/perry/` | `usePerry()`, pairing, a pairing link opened while paired (`pair-link.ts`, `pair-link-sheet.tsx`), finding the server's address, the connection, where the key is kept, where the app opens (`place.tsx`) |
 | `src/settings/` | The Settings gear, the page frame and its words, and the Notifications and Chats pages' parts |
-| `src/chats/` | The Chats tab's parts: list pages and search (`pages.ts`), the list as last seen, painted at once and kept for offline (`cache.ts`), the outbox that sends each message once, uploads, voice notes, settling and its Undo (`settle.tsx`), states in words with what waits on the owner (`status.tsx`), and the chat screen's message list (`feed.tsx`, on Legend List: `feed-list.tsx` on the phone, `feed-list.web.tsx` in a browser), run folds (`work.tsx`), composer, and the approvals and questions docked above it (`dock.tsx`) |
+| `src/chats/` | The Chats tab's parts: list pages and search (`pages.ts`), the list as last seen, painted at once and kept for offline (`cache.ts`), the outbox that sends each message once, drafts (`drafts.ts`), New chat (`new-chat.tsx`), a chat's model, thinking, access and computer (`picks.ts`), uploads, voice notes, settling and its Undo (`settle.tsx`), states in words with what waits on the owner (`status.tsx`), and the chat screen's message list (`feed.tsx`, on Legend List: `feed-list.tsx` on the phone, `feed-list.web.tsx` in a browser), run folds (`work.tsx`), composer, and the approvals and questions docked above it (`dock.tsx`) |
 | `src/t3/features/home/` | The Chats list, T3 Code's home list: the list (`HomeScreen.tsx`, on Legend List), swipe to settle (`thread-swipe-actions.tsx`), the Undo notice, the empty states and Android's New chat button; its rows are `src/t3/features/threads/thread-list-v2-items.tsx` |
 | `src/board/` | The Board's parts: lanes from Perry's Board (`lanes.ts`), rows, the kept copy, the badge's count, Pause, the shared one-second tick, motion, and the action sheet (`ask.tsx`, drawn in the page on the web) |
 | `src/needs-you/` | The answering the Board and a chat's docked cards share (`decide.ts`, `useQuestionAnswers`, `useTaskAnswer`) |

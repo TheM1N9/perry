@@ -29,6 +29,7 @@ import { forgetMeetingPage, keepMeetingPage, readKeptMeetingPage, readKeptMeetin
 import { meetingWhen, MEETING_STATUS } from "~/library/list";
 import { MeetingMenu } from "~/library/meeting-menu";
 import { usePerry } from "~/perry/provider";
+import { useUnsent } from "~/perry/unsent";
 import { AppActivityIndicator } from "~/t3/components/ui/AppActivityIndicator";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
@@ -107,6 +108,7 @@ function MeetingDetail({ meeting, serverKey: key, serverId, offline: disconnecte
   const remove = useMutation(api.meetings.remove);
   const [ask, sheet] = useAsk();
   const [title, setTitle] = useState(meeting.title);
+  useUnsent(title === meeting.title ? "" : title);
   const [said, setSaid] = useState<string | null>(null);
   const titleBox = useRef<TextInputInstance>(null);
   const editing = useRef(false);
@@ -280,6 +282,7 @@ function AskBar({ meeting, disabled, onHeight }: { meeting: MeetingView; disable
   const outbox = outboxFor(session!.server, useConvex());
   const outgoing = useOutbox(outbox);
   const [text, setText] = useState("");
+  useUnsent(text);
   const [asking, setAsking] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const shownAsking = useSteady(asking !== null);

@@ -1,12 +1,12 @@
 import { timingSafeEqual } from "node:crypto";
 import { dashboardVersion } from "../lib/dashboard-version";
-import { asDevice, Refused } from "./devices";
+import { asDevice, keyIsTheirs, Refused } from "./devices";
 import { backend } from "./live";
 import { ArgumentError, NotFound } from "./runtime";
 import { AuthenticationError } from "../convex/lib/auth";
 import { busyResponse, requestBytes, requestOriginAllowed, requestSlotInLine, RequestLimitError } from "./request-limits";
 import { queryShare } from "./query-share";
-import { withSessionKey } from "./session";
+import { cameFromAnywhere, withSessionKey } from "./session";
 
 /**
  * What /api/backend's route handlers share: running a function by name and
@@ -27,6 +27,7 @@ export async function runCall(request: Request, options: { internal: boolean }) 
     }
     if (!body || typeof body.path !== "string" || body.path.length > 200) return Response.json({ error: "Name the function to call as path." }, { status: 400 });
     try {
+      if (!await keyIsTheirs(request, (body.args as { key?: unknown } | null | undefined)?.key)) throw new Refused("That key isn't this device's.");
       // The dashboard's session cookie stands in for the key it never holds (server/session.ts); a paired device, with
       // its own key or its own session, gets only what its kind may call (server/devices.ts).
       const args = await asDevice(body.path, withSessionKey(request, body.args ?? {}));
@@ -77,7 +78,7 @@ function statusOf(error: unknown): number {
 export function isAdmin(request: Request): boolean {
   const expected = process.env.DASHBOARD_KEY;
   const provided = request.headers.get("x-perry-key");
-  if (!expected || !provided) return false;
+  if (!expected || !provided || cameFromAnywhere(request)) return false;
   const a = Buffer.from(provided);
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);

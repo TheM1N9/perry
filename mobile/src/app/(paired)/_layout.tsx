@@ -12,10 +12,12 @@ import { clearCachedBoard } from "~/board/cache";
 import { clearCachedChats } from "~/chats/cache";
 import { clearKeptLibrary } from "~/library/cache";
 import { clearFiles } from "~/library/files";
-import { clearDrafts } from "~/chats/composer";
+import { clearDrafts } from "~/chats/drafts";
 import { outboxFor } from "~/chats/outbox";
+import { clearPicks } from "~/chats/picks";
 import { setSwitching } from "~/perry/pair-link";
 import { PairLinkWhilePaired } from "~/perry/pair-link-sheet";
+import { clearPlace, Place } from "~/perry/place";
 import { usePerry } from "~/perry/provider";
 import { forgetKeptRetention } from "~/settings/chats";
 import { clearCachedTodos } from "~/todos/cache";
@@ -39,6 +41,7 @@ export default function PairedLayout() {
         <Outbox />
         <PairLinkWhilePaired />
         <TodoNotices key={session.server.key}><Screens /></TodoNotices>
+        <Place key={`${session.server.serverId}\n${session.server.key}`} serverId={session.server.serverId} />
       </PushProvider>
     </BackendProvider>
   );
@@ -63,11 +66,13 @@ function Outbox() {
   const outbox = outboxFor(server, client);
   // The session swaps its client when the phone moves to another of the server's addresses: messages on their way go on over it.
   useEffect(() => outbox.attach(client), [outbox, client]);
-  // Unpairing ends the session: so do the messages being sent, the drafts, the chat list, Board, to-dos and Library kept
+  // Unpairing ends the session: so do the messages being sent, the drafts, a new chat's picks, where the app was, the chat list, Board, to-dos and Library kept
   // for offline, and the Library's downloads.
   useEffect(() => () => {
     outbox.close();
     clearDrafts();
+    clearPicks();
+    clearPlace();
     void clearCachedChats();
     clearCachedBoard();
     clearCachedTodos();
@@ -92,7 +97,12 @@ function Screens() {
       contentStyle: { backgroundColor: colors.background },
     }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-      <Stack.Screen name="chat/[id]" options={{ headerBackTitle: "Chats" }} />
+      {/* New chat as the app opens on it is simply there (src/perry/place.tsx); any other chat slides in. */}
+      <Stack.Screen name="chat/[id]" options={({ route }) => ({ headerBackTitle: "Back", headerBackButtonDisplayMode: "minimal", ...((route.params as { opening?: string } | undefined)?.opening ? { animation: "none" as const } : {}) })} />
+      {/* A chat's model, thinking, access and computer, as tall as what it offers. */}
+      <Stack.Screen name="chat-settings" options={Platform.OS === "android" ? { presentation: "modal", headerShown: false }
+        : { presentation: "formSheet", sheetAllowedDetents: "fitToContents", sheetGrabberVisible: false, sheetCornerRadius: 34, headerShown: false,
+          contentStyle: { backgroundColor: theme["--color-sheet-solid"] } }} />
       <Stack.Screen name="work/[id]" options={{ ...glass, title: "" }} />
       {/* A task's question or a change to Brain, over the Board: a sheet with a grabber on iPhone, at 60% first, and a
           modal on Android, whose form sheets can't keep an answer box above the keyboard (T3 presents those full screen). */}

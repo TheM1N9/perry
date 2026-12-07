@@ -17,6 +17,7 @@ import { errorText } from "@/lib/format";
 import { describeSchedule, REPEAT_NAMES, REPEATS, repeatOf, type Repeat } from "@/lib/when";
 import { useAsk } from "~/board/ask";
 import { usePerry } from "~/perry/provider";
+import { useUnsent } from "~/perry/unsent";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "~/t3/components/ui/AppText";
 import { ListActionRow } from "~/t3/components/ui/ListActionRow";
@@ -69,6 +70,7 @@ function Editor({ todo, zone, readOnly }: { todo: TodoView; zone: string; readOn
   const [ask, askSheet] = useAsk();
   // Keep edits separate from the list's optimistic title, including if the write rolls back.
   const [draft, setDraft] = useState<string | null>(null);
+  useUnsent(draft ?? "");
   const saving = useRef<{ title: string; request: Promise<unknown> } | null>(null);
   const [problem, setProblem] = useState("");
   const done = Boolean(todo.doneAt);

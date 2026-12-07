@@ -1583,11 +1583,13 @@ export const setChatAccess = mutation({
  * A new chat starts on the owner's default engine, with the model and
  * thinking level of the chat on it written in last, so a pick carries over
  * without a setting of its own. A scheduled job's chat has its own model, and
- * is passed over. No engine while the owner has not chosen one.
+ * is passed over. No engine while the owner has not chosen one. `at`: when that
+ * chat was last written in, which tells the phone whether Perry knows of the
+ * new chat it has just sent.
  */
 export const getLastPicks = query({
   args: { key: vKey },
-  handler: async (ctx, args): Promise<{ engine?: EngineKind; model?: string; effort?: string }> => {
+  handler: async (ctx, args): Promise<{ engine?: EngineKind; model?: string; effort?: string; at?: number }> => {
     assertDashboardKey(args.key);
     const engine = await defaultEngine(ctx);
     if (!engine) return {};
@@ -1597,7 +1599,7 @@ export const getLastPicks = query({
       .take(20);
     // A chat sent from the composer always has its model; the welcome chat and the like leave it unset.
     const last = recent.find((chat) => !chat.jobId && chat.model && chat.engine === engine);
-    return { engine, model: last?.model, effort: last?.effort };
+    return { engine, model: last?.model, effort: last?.effort, at: last?.lastMessageAt };
   },
 });
 

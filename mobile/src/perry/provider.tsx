@@ -4,7 +4,7 @@
  * key of this phone's own (pairing.ts).
  */
 import * as Network from "expo-network";
-import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState } from "react-native";
 import { BackendClient } from "@/client/backend";
 import { watchConnection, type Connection, type Found, type NetworkState } from "./connection";
@@ -118,28 +118,24 @@ export function PerryProvider({ children }: { children: ReactNode }) {
   const open = useCallback((server: Server) => {
     const gate: Gate = { calls: false, stream: false };
     const refused = () => { void forget({ message: REMOVED, url: server.url }); };
-    const client = new BackendClient(server.url, { fetch: perryFetch(server.key, gate, refused), idle: IDLE });
+    const client = new BackendClient(server.url, { fetch: perryFetch(server.key, gate, refused), idle: IDLE, keepShown: true });
     setNotice(null);
     setSession({ server, gate, client });
   }, [forget]);
 
-  useEffect(() => {
-    let mounted = true;
-    void readStored()
-      // A Keychain that cannot be read means pairing again, not a blank app.
-      .catch(() => null)
-      .then((stored) => {
-        if (!mounted) return;
-        // A key kept from before (iOS keeps Keychain items over a reinstall) is checked by the connection before anything shows it works (E9).
-        const server = parseServer(stored);
-        if (server) {
-          warm.current = new Set(parseWarm(stored, server.urls));
-          keptWarm.current = warm.current.size;
-          open(server);
-        }
-        setReady(true);
-      });
-    return () => { mounted = false; };
+  // Before the first frame is drawn.
+  useLayoutEffect(() => {
+    let stored: string | null = null;
+    // A Keychain that cannot be read means pairing again, not a blank app.
+    try { stored = readStored(); } catch { /* as if never paired */ }
+    // A key kept from before (iOS keeps Keychain items over a reinstall) is checked by the connection before anything shows it works (E9).
+    const server = parseServer(stored);
+    if (server) {
+      warm.current = new Set(parseWarm(stored, server.urls));
+      keptWarm.current = warm.current.size;
+      open(server);
+    }
+    setReady(true);
   }, [open]);
 
   // The client lives as long as its session.

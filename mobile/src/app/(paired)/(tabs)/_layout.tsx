@@ -78,7 +78,6 @@ function TabDock({ badges, badgeColor }: { badges: Record<string, string | undef
   const navigation = useNavigationContainerRef();
   const target = tabsKey(useRootNavigationState() as Parameters<typeof tabsKey>[0]);
   const segments = useSegments() as string[];
-  const { connection } = usePerry();
   const selected = TABS.find((tab) => segments.includes(tab.id))?.id ?? "(chats)";
   return (
     <WorkspaceTabDock
@@ -93,8 +92,7 @@ function TabDock({ badges, badgeColor }: { badges: Record<string, string | undef
         if (target) navigation.dispatch({ ...TabActions.jumpTo(tab.id), target });
         else router.navigate(tab.path);
       }}
-      // A new chat needs Perry: the button waits for the connection.
-      compose={{ label: "New chat", disabled: connection.status !== "online", onPress: () => router.push("/chat/new") }}
+      compose={{ label: "New chat", disabled: false, onPress: () => router.push("/chat/new") }}
     />
   );
 }

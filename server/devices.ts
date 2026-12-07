@@ -5,9 +5,9 @@ import { AuthenticationError } from "../convex/lib/auth";
 import { DEVICE_KEY_PREFIX, PET_KEY_PREFIX } from "../convex/lib/devices";
 import { DEVICE_REFUSAL, DEVICE_REMOVED } from "../lib/session-key";
 import { PATHS } from "../runner/home";
-import { backend } from "./live";
+import { anywhereMark, backend } from "./live";
 import type { Runtime } from "./runtime";
-import { DEVICE_SESSION_PREFIX, deviceOfSession } from "./session";
+import { ANYWHERE_HEADER, DEVICE_SESSION_PREFIX, deviceOfSession, sameSecret } from "./session";
 
 /**
  * A desktop pet on another of the owner's computers calls Perry with a key of
@@ -80,6 +80,8 @@ const DEVICE_DENIED: ReadonlySet<string> = new Set([
   "updates:update", "updates:download", "updates:check", "updates:setAuto", "engineUpdates:request", "engineUpdates:install",
   // Who can reach Perry: opening it to the network, or to the tailnet over Tailscale (convex/network.ts).
   "network:setAccess", "network:setRemote",
+  // The same from anywhere: turning it on, whose relays it uses, and the key phones know this computer by (convex/anywhere.ts).
+  "anywhere:set", "anywhere:setRelays", "anywhere:replaceKey",
   // Admin: who owns Perry on Telegram, and handing it to another chat.
   "dashboard:startPairing", "dashboard:unclaim",
 ]);
@@ -158,6 +160,24 @@ export async function authorizeDeviceKey(key: string): Promise<Doc<"petDevices">
   const keyHash = keyHashOf(key);
   return await lookUp(runtime, `key:${keyHash}`, () => runtime.store.query("petDevices").withIndex("by_key_hash", (q) => q.eq("keyHash", keyHash)).first() as Promise<Found>);
 }
+
+/**
+ * Whether a request may use `key`. Always, but for one a phone made from anywhere (server/anywhere-worker.mjs): that
+ * one only its own device's key, which the worker names by the key the phone's connection proved. So a key copied
+ * from another phone opens nothing there, nor does the dashboard key, a session or a runner's token.
+ */
+export async function keyIsTheirs(request: Request, key: unknown): Promise<boolean> {
+  const marked = request.headers.get(ANYWHERE_HEADER);
+  if (marked === null) return true;
+  const [mark, phone] = marked.split(".", 2);
+  const expected = anywhereMark();
+  // A mark that isn't the running worker's: someone posing as it, or one that has just been replaced.
+  if (!expected || !phone || !sameSecret(mark, expected)) return false;
+  return typeof key === "string" && key.startsWith(DEVICE_KEY_PREFIX) && (await authorizeDeviceKey(key))?._id === phone;
+}
+
+/** A request's `Authorization: Bearer`. */
+export const bearerOf = (request: Request): string | undefined => request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
 
 /**
  * A call's arguments as the function is to get them. Calls with the dashboard
