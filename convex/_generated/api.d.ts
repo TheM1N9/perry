@@ -4,6 +4,7 @@
  */
 
 import type * as agentStore from "../agentStore.js";
+import type * as anywhere from "../anywhere.js";
 import type * as approvals from "../approvals.js";
 import type * as archive from "../archive.js";
 import type * as assistant from "../assistant.js";
@@ -35,6 +36,7 @@ import type * as internet from "../internet.js";
 import type * as jobs from "../jobs.js";
 import type * as lib_activity from "../lib/activity.js";
 import type * as lib_agent from "../lib/agent.js";
+import type * as lib_anywhere from "../lib/anywhere.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_avatar from "../lib/avatar.js";
 import type * as lib_browser from "../lib/browser.js";
@@ -149,6 +151,7 @@ import type { ApiFromModules, FilterApi, FunctionReference } from "convex/server
 
 declare const fullApi: ApiFromModules<{
   agentStore: typeof agentStore;
+  anywhere: typeof anywhere;
   approvals: typeof approvals;
   archive: typeof archive;
   assistant: typeof assistant;
@@ -180,6 +183,7 @@ declare const fullApi: ApiFromModules<{
   jobs: typeof jobs;
   "lib/activity": typeof lib_activity;
   "lib/agent": typeof lib_agent;
+  "lib/anywhere": typeof lib_anywhere;
   "lib/auth": typeof lib_auth;
   "lib/avatar": typeof lib_avatar;
   "lib/browser": typeof lib_browser;

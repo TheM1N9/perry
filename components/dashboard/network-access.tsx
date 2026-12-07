@@ -3,7 +3,7 @@
 import { TriangleAlertIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { useAction } from "@/client/react";
+import { useAction, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { NetworkView } from "@/convex/network";
 import type { RemoteOff, RemoteResult, RemoteState } from "@/lib/tailscale-serve";
@@ -87,7 +87,7 @@ export function NetworkAccess({ compact = false, onChange }: { compact?: boolean
   };
 
   // As tall as what comes, so the sections under it stay put.
-  if (!view) return <div className={cn("flex items-start gap-2 text-sm text-muted-foreground", !compact && "min-h-28")} data-network-access="loading"><Spinner />Checking access…</div>;
+  if (!view) return <div className={cn("flex items-start gap-2 text-sm text-muted-foreground", !compact && "min-h-44")} data-network-access="loading"><Spinner />Checking access…</div>;
   const on = wanted ? wanted.on : view.network;
   return (
     <div className="grid gap-4" data-network-access={view.network ? "network" : "local"}>
@@ -121,6 +121,7 @@ export function NetworkAccess({ compact = false, onChange }: { compact?: boolean
         )}
       </div>
       {!compact && <RemoteAccess />}
+      {!compact && <Anywhere />}
       <AlertDialog open={asking} onOpenChange={setAsking}>
         <AlertDialogContent size="sm">
           <AlertDialogHeader>
@@ -207,6 +208,30 @@ function RemoteAccess() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** The same without Tailscale: paired phones reach this computer over iroh (convex/anywhere.ts). */
+function Anywhere() {
+  const { dashboardKey } = useSession();
+  const view = useQuery(api.anywhere.status, { key: dashboardKey });
+  const set = useMutation(api.anywhere.set);
+  const [busy, setBusy] = useState(false);
+  const turn = async (on: boolean) => {
+    setBusy(true);
+    try { await set({ key: dashboardKey, on }); } catch (cause) { toast.error(errorText(cause)); } finally { setBusy(false); }
+  };
+  const said = !view ? null : !view.available ? "Not available on Intel Macs yet." : view.state === "starting" ? "Connecting…" : view.problem ?? "Your phone needs a newer Perry app for this.";
+  return (
+    <div className="border-t pt-4" data-anywhere={view?.state ?? "loading"}>
+      <label className="flex items-start justify-between gap-4">
+        <span className="min-w-0">
+          <span className="block text-sm font-medium">Reach Perry without Tailscale</span>
+          {said && <span className="mt-0.5 block text-xs text-pretty text-muted-foreground" aria-live="polite">{said}</span>}
+        </span>
+        <Switch checked={view?.on ?? false} disabled={!view?.available || busy} aria-label="Reach Perry without Tailscale" onCheckedChange={(on) => void turn(on)} />
+      </label>
     </div>
   );
 }
