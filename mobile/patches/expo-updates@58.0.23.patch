@@ -1,0 +1,285 @@
+diff --git a/ios/EXUpdates/Database/UpdatesDatabase.swift b/ios/EXUpdates/Database/UpdatesDatabase.swift
+index 7e5fb88f1ab80659687f03a302fbdd61ed1d09d5..def284d1e2452d22316b62346485187aeb0847dc 100644
+--- a/ios/EXUpdates/Database/UpdatesDatabase.swift
++++ b/ios/EXUpdates/Database/UpdatesDatabase.swift
+@@ -339,6 +339,12 @@ public final class UpdatesDatabase: NSObject {
+     _ = try execute(sql: updateSql, withArgs: [update.successfulLaunchCount, update.updateId])
+   }
+ 
++  /** Perry: failed for good, however often it opened before: never launched or offered again (PerryStarts). */
++  internal func perryMarkFailed(_ updateId: UUID) throws {
++    let updateSql = "UPDATE updates SET failed_launch_count = failed_launch_count + 1, successful_launch_count = 0 WHERE id = ?1;"
++    _ = try execute(sql: updateSql, withArgs: [updateId])
++  }
++
+   public func incrementFailedLaunchCountForUpdate(_ update: Update) throws {
+     update.failedLaunchCount += 1
+     let updateSql = "UPDATE updates SET failed_launch_count = ?1 WHERE id = ?2;"
+diff --git a/ios/EXUpdates/PerryStarts.swift b/ios/EXUpdates/PerryStarts.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..e2a7944b087a0ebad577b4ac0eea609e1a504f1d
+--- /dev/null
++++ b/ios/EXUpdates/PerryStarts.swift
+@@ -0,0 +1,97 @@
++import UIKit
++
++/**
++ * Perry: Expo goes back from an update that breaks before its first screen, not from one that breaks just after it,
++ * which then closes the app at every start. So each start is written down before its JavaScript runs, and struck out
++ * once the app has stayed open or was left on purpose. Two in a row left standing: StartupProcedure marks that update
++ * failed, as Expo does its own, and the one before it opens. A file, because it must outlive a crash.
++ */
++internal final class PerryStarts {
++  private struct Started: Codable {
++    var update: UUID
++    var times: Int
++  }
++
++  private static let stayedOpen: TimeInterval = 30
++  private static let tooMany = 2
++
++  private let file: URL
++  private var observers: [NSObjectProtocol] = []
++  private var timer: Timer?
++
++  init(directory: URL) {
++    file = directory.appendingPathComponent("perry-starts.json")
++  }
++
++  /** The update that closed the app soon after it opened, each of the last two times. */
++  func keepsClosing() -> UUID? {
++    guard let started = read(), started.times >= Self.tooMany else {
++      return nil
++    }
++    return started.update
++  }
++
++  func forget() {
++    try? FileManager.default.removeItem(at: file)
++  }
++
++  /** Called before the update's JavaScript is run. */
++  func starting(_ update: UUID) {
++    if Thread.isMainThread {
++      begin(update)
++    } else {
++      DispatchQueue.main.sync { begin(update) }
++    }
++  }
++
++  private func begin(_ update: UUID) {
++    finish()
++    // Started by iOS in the background, it may be stopped there too: it counts from when it is shown.
++    if UIApplication.shared.applicationState == .background {
++      observe(UIApplication.willEnterForegroundNotification) { $0.count(update) }
++      observe(UIApplication.didBecomeActiveNotification) { $0.count(update) }
++    } else {
++      count(update)
++    }
++  }
++
++  private func count(_ update: UUID) {
++    finish()
++    let before = read().flatMap { $0.update == update ? $0.times : nil } ?? 0
++    write(Started(update: update, times: before + 1))
++    observe(UIApplication.didEnterBackgroundNotification) { $0.left(update, before) }
++    observe(UIApplication.willTerminateNotification) { $0.left(update, before) }
++    timer = Timer.scheduledTimer(withTimeInterval: Self.stayedOpen, repeats: false) { [weak self] _ in
++      self?.finish()
++      self?.forget()
++    }
++  }
++
++  /** Left on purpose: this start says nothing either way, until the app is back in front. */
++  private func left(_ update: UUID, _ before: Int) {
++    finish()
++    write(Started(update: update, times: before))
++    observe(UIApplication.willEnterForegroundNotification) { $0.count(update) }
++  }
++
++  private func finish() {
++    observers.forEach { NotificationCenter.default.removeObserver($0) }
++    observers = []
++    timer?.invalidate()
++    timer = nil
++  }
++
++  private func observe(_ name: NSNotification.Name, _ then: @escaping (PerryStarts) -> Void) {
++    observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
++      self.map(then)
++    })
++  }
++
++  private func read() -> Started? {
++    return (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Started.self, from: $0) }
++  }
++
++  private func write(_ started: Started) {
++    try? JSONEncoder().encode(started).write(to: file, options: .atomic)
++  }
++}
+diff --git a/ios/EXUpdates/Procedures/StartupProcedure.swift b/ios/EXUpdates/Procedures/StartupProcedure.swift
+index ca52648f15003c42ea52a53725e9f74132fe0d7c..000fdf3bb0fbceb762c508b26d6e85fd033865d8 100644
+--- a/ios/EXUpdates/Procedures/StartupProcedure.swift
++++ b/ios/EXUpdates/Procedures/StartupProcedure.swift
+@@ -29,6 +29,7 @@ final class StartupProcedure: StateMachineProcedure, AppLoaderTaskDelegate, AppL
+     self.controllerQueue = controllerQueue
+     self.updatesDirectory = updatesDirectory
+     self.logger = logger
++    self.perryStarts = PerryStarts(directory: updatesDirectory)
+     self.errorRecovery = ErrorRecovery(logger: logger)
+     self.errorRecovery.delegate = self
+   }
+@@ -54,6 +55,33 @@ final class StartupProcedure: StateMachineProcedure, AppLoaderTaskDelegate, AppL
+   }
+   internal func setLauncher(_ launcher: AppLauncher) {
+     self.launcher = launcher
++    perryStarting()
++  }
++
++  // Perry: goes back from an update that keeps closing the app soon after it opens (PerryStarts).
++  private let perryStarts: PerryStarts
++  private func perryStarting() {
++    if let update = launchedUpdate() {
++      perryStarts.starting(update.updateId)
++    }
++  }
++  private func perryGoBackIfItKeepsClosing() {
++    guard let failed = perryStarts.keepsClosing() else {
++      return
++    }
++    perryStarts.forget()
++    // The built-in JavaScript is the last one there is.
++    if failed == EmbeddedAppLoader.embeddedManifest(withConfig: config, database: database)?.updateId {
++      return
++    }
++    logger.warn(message: "Perry: going back, this update closed the app twice", code: .unknown, updateId: failed.uuidString, assetId: nil)
++    database.databaseQueue.sync {
++      do {
++        try database.perryMarkFailed(failed)
++      } catch {
++        logger.warn(message: "Perry: could not go back: \(error.localizedDescription)")
++      }
++    }
+   }
+ 
+   private let errorRecovery: ErrorRecovery
+@@ -87,6 +115,7 @@ final class StartupProcedure: StateMachineProcedure, AppLoaderTaskDelegate, AppL
+     self.procedureContext = procedureContext
+     procedureContext.processStateEvent(.startStartup)
+ 
++    perryGoBackIfItKeepsClosing()
+     errorRecovery.startMonitoring()
+ 
+     // swiftlint:disable force_unwrapping
+@@ -160,6 +189,7 @@ final class StartupProcedure: StateMachineProcedure, AppLoaderTaskDelegate, AppL
+     }
+ 
+     self.launcher = launcher
++    perryStarting()
+ 
+     delegate?.startupProcedureDidLaunch(self)
+   }
+diff --git a/ios/EXUpdates/SelectionPolicy/LauncherSelectionPolicyFilterAware.swift b/ios/EXUpdates/SelectionPolicy/LauncherSelectionPolicyFilterAware.swift
+index 94ae31e220ef70c4c2546713b0d5ace9b5f6f0a0..ed8c478988c60888f0988f4430496cee6e257030 100644
+--- a/ios/EXUpdates/SelectionPolicy/LauncherSelectionPolicyFilterAware.swift
++++ b/ios/EXUpdates/SelectionPolicy/LauncherSelectionPolicyFilterAware.swift
+@@ -22,7 +22,7 @@ public final class LauncherSelectionPolicyFilterAware: NSObject, LauncherSelecti
+   public func launchableUpdate(fromUpdates updates: [Update], filters: [String: Any]?) -> Update? {
+     return updates
+       .filter { runtimeVersion == $0.runtimeVersion && SelectionPolicies.doesUpdate($0, matchFilters: filters) }
+-      .filter { ($0.url == nil && $0.requestHeaders == nil) || ($0.url == config.updateUrl && $0.requestHeaders == config.requestHeaders) }
++      // Perry: whichever of Perry's addresses an update came from, it is the same signed update.
+       .sorted { $0.commitTime > $1.commitTime }.first
+   }
+ }
+diff --git a/ios/EXUpdates/SelectionPolicy/LoaderSelectionPolicyFilterAware.swift b/ios/EXUpdates/SelectionPolicy/LoaderSelectionPolicyFilterAware.swift
+index 0df4329b96d8ded7e1d113ca8dde410fd215f8d9..b03f12e5fbb312c5c45f8577bba327ba4692ef60 100644
+--- a/ios/EXUpdates/SelectionPolicy/LoaderSelectionPolicyFilterAware.swift
++++ b/ios/EXUpdates/SelectionPolicy/LoaderSelectionPolicyFilterAware.swift
+@@ -24,6 +24,11 @@ public final class LoaderSelectionPolicyFilterAware: NSObject, LoaderSelectionPo
+       return false
+     }
+ 
++    // Perry: made for another native build: never downloaded, whatever the server says.
++    guard newUpdate.runtimeVersion == config.runtimeVersion else {
++      return false
++    }
++
+     guard let launchedUpdate = launchedUpdate else {
+       return true
+     }
+@@ -34,26 +39,7 @@ public final class LoaderSelectionPolicyFilterAware: NSObject, LoaderSelectionPo
+       return true
+     }
+ 
+-    // if new update doesn't match the configured URL, don't load it
+-    if newUpdate.url != nil && newUpdate.url != config.updateUrl {
+-      return false
+-    }
+-
+-    // if new update doesn't match the configured request headers, don't load it
+-    if newUpdate.requestHeaders != nil && newUpdate.requestHeaders != config.requestHeaders {
+-      return false
+-    }
+-
+-    // if the launched update no longer matches the configured URL, we should load the new update
+-    if launchedUpdate.url != nil && launchedUpdate.url != config.updateUrl {
+-      return true
+-    }
+-
+-    // if the launched update no longer matches the configured request headers, we should load the new update
+-    if launchedUpdate.requestHeaders != nil && launchedUpdate.requestHeaders != config.requestHeaders {
+-      return true
+-    }
+-
++    // Perry: newer by its signed date only, whichever of Perry's addresses it came from, so an older one is never replayed.
+     return launchedUpdate.commitTime.compare(newUpdate.commitTime) == .orderedAscending
+   }
+ 
+diff --git a/ios/EXUpdates/UpdatesConfig.swift b/ios/EXUpdates/UpdatesConfig.swift
+index bfb41a2bc265cda2d616fc527a841d786672f3f8..673a621cc03b331ba9ff4042981422f85e7f4078 100644
+--- a/ios/EXUpdates/UpdatesConfig.swift
++++ b/ios/EXUpdates/UpdatesConfig.swift
+@@ -425,9 +425,7 @@ public final class UpdatesConfig: NSObject {
+     fromDictionary config: [String: Any],
+     configOverride: UpdatesConfigOverride?
+   ) -> Bool {
+-    if getDisableAntiBrickingMeasures(fromDictionary: config) && configOverride != nil {
+-      return false
+-    }
++    // Perry: the address changes (Wi-Fi, Tailscale), the app does not. The built-in JavaScript stays the last one to go back to.
+     return getOriginalHasEmbeddedUpdate(fromDictionary: config)
+   }
+ 
+diff --git a/utils/build/createManifestForBuildAsync.js b/utils/build/createManifestForBuildAsync.js
+index 2eb3031..cce72a2 100644
+--- a/utils/build/createManifestForBuildAsync.js
++++ b/utils/build/createManifestForBuildAsync.js
+@@ -56,6 +56,17 @@ function _interop_require_default(obj) {
+         default: obj
+     };
+ }
++// Perry: dated by its commit, as its updates are, so an app built today from an older commit isn't taken for the newest.
++function perryCommitTime(projectRoot) {
++    const git = (...args)=>require("child_process").execFileSync("git", args, { cwd: projectRoot, encoding: "utf8" }).trim();
++    try {
++        // With changes not committed, it is newer than its commit. Not for app.json's: a free Apple ID needs a bundle id of its own.
++        if (git("status", "--porcelain", "--untracked-files=no", "--", ":/", ":!app.json")) return Date.now();
++        return Number(git("show", "-s", "--format=%ct", "HEAD")) * 1000 || Date.now();
++    } catch {
++        return Date.now();
++    }
++}
+ async function createManifestForBuildAsync(platform, projectRoot, destinationDir, entryFileArg) {
+     const entryFile = entryFileArg || process.env.ENTRY_FILE || (0, _paths().resolveEntryPoint)(projectRoot, {
+         platform
+@@ -80,7 +91,7 @@ async function createManifestForBuildAsync(platform, projectRoot, destinationDir
+     }
+     const manifest = {
+         id: _crypto().default.randomUUID(),
+-        commitTime: new Date().getTime(),
++        commitTime: perryCommitTime(projectRoot),
+         assets: []
+     };
+     assets.forEach(function(asset) {

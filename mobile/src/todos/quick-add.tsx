@@ -4,11 +4,13 @@
  * the button; it shows on the list at once, and what was typed comes back if Perry refuses it. It is drawn as T3's
  * composer is (src/t3/components/ComposerSurface.tsx): one rounded field with its round send button inside.
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { errorText } from "@/lib/format";
 import { readTodo } from "@/lib/when";
+import { keepDraft, readDraft } from "~/chats/drafts";
 import { serverNow } from "~/perry/clock";
+import { usePerry } from "~/perry/provider";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "~/t3/components/ui/AppText";
 import { cn } from "~/t3/lib/cn";
@@ -17,6 +19,8 @@ import { useTodoActions } from "./actions";
 import { endOfDay } from "./list";
 
 type Draft = { text: string; literal: boolean };
+/** Kept on the phone beside the chats' own drafts, so it outlives the app's restart into an update. */
+const KEPT = "to-do";
 
 /** "Today, 2:00 PM", "Tomorrow, 9:00 AM", "Wed, 3:30 PM", "Oct 4, 9:00 AM". */
 export function readingOf(dueAt: number, now: number): string {
@@ -32,7 +36,9 @@ export function readingOf(dueAt: number, now: number): string {
 /** `zone`: Perry's timezone, for a repeat said with it (src/todos/actions.ts). */
 export function QuickAdd({ disabled, zone }: { disabled: boolean; zone: string | undefined }) {
   const actions = useTodoActions(zone);
-  const [draft, setDraft] = useState<Draft>({ text: "", literal: false });
+  const { serverId } = usePerry().session!.server;
+  const [draft, setDraft] = useState<Draft>(() => ({ text: readDraft(serverId, KEPT).text, literal: false }));
+  useEffect(() => keepDraft(serverId, KEPT, { text: draft.text, files: [] }), [serverId, draft.text]);
   const [error, setError] = useState("");
   const flight = useRef(false);
   const text = draft.text.trim();
