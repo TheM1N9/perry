@@ -5,6 +5,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { assertDashboardKey } from "./lib/auth";
 import { OUTBOX_TTL_MS } from "./conversations";
 import type { EngineKind } from "./lib/engines";
+import { acceptedUpdates, updateIn, updatePrompt } from "./lib/plain";
 
 export const MAX_QUEUED_PER_CHAT = 10;
 export const QUEUE_FULL = "This chat already has 10 messages waiting. Remove a queued message or wait for a reply before sending another.";
@@ -149,10 +150,28 @@ export const edit = mutation({
     const files = /\n?<!-- attachments:[^>]+ -->\s*$/.exec(turn.prompt)?.[0].trim();
     const text = args.text.trim();
     if (!text && !files) throw new Error("A message needs words or files. Remove it from the queue instead.");
-    const prompt = [text, files].filter(Boolean).join("\n\n");
+    // An update to a task goes with its brief and plan: only the owner's words in it change.
+    const said = chat.taskId ? updateIn(turn.prompt, chat.taskId) : undefined;
+    if (said !== undefined && text.length > 4000) throw new Error("Use between 1 and 4000 characters for the update.");
+    const prompt = said !== undefined ? turn.prompt.slice(0, turn.prompt.length - updatePrompt(chat.taskId!, said).length) + updatePrompt(chat.taskId!, text)
+      : [text, files].filter(Boolean).join("\n\n");
     await ctx.db.patch(turn._id, { prompt });
+    // The task keeps its updates for later turns and the Board, this one among them.
+    const task = said !== undefined ? await ctx.db.get(chat.taskId!) : null;
+    // Found by its run, which stays the same when it misses the reply it was meant for and waits as another turn.
+    const runs = await Promise.all((task?.steering ?? []).map(async (item) => (await ctx.db.get(item.deliveryId))?.runId));
+    const at = runs.indexOf(turn.runId);
+    if (task?.steering && at >= 0) {
+      const steering = task.steering.map((item, index) => index === at ? { ...item, text } : item);
+      await ctx.db.patch(task._id, { steering });
+      // Updates sent after it list it in their briefs: those still waiting list the new words.
+      const [was, now] = [task.steering, steering].map((items) => `${acceptedUpdates(items.slice(0, at + 1))}\n`);
+      const turns = await ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", chat._id).eq("status", "queued")).collect();
+      const steers = await ctx.db.query("codexSteers").withIndex("by_conversation_status", (q) => q.eq("conversationId", chat._id).eq("status", "pending")).collect();
+      for (const later of [...turns, ...steers]) if (later._id !== turn._id && later.prompt.includes(was)) await ctx.db.patch(later._id, { prompt: later.prompt.replace(was, () => now) });
+    }
     // Activity lists the run by what it was asked (runs.start).
-    await ctx.db.patch(turn.runId, { prompt: prompt.slice(0, 2000) });
+    await ctx.db.patch(turn.runId, { prompt: (said !== undefined ? text : prompt).slice(0, 2000) });
     return true;
   },
 });

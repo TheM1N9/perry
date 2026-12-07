@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { useMutation } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { PendingApproval } from "@/convex/approvals";
-import { errorText } from "@/lib/format";
+import { errorText, useNow } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -155,4 +155,10 @@ export function ApprovalCard({ approval, now, showChat = true, bare }: { approva
       </footer>
     </article>
   );
+}
+
+/** An approval in a chat or an agent's tab, counting down by itself so nothing around it renders each second. */
+export function LiveApproval({ approval }: { approval: PendingApproval }) {
+  const now = useNow(1000);
+  return <ApprovalCard approval={approval} now={now} showChat={false} />;
 }
