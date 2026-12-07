@@ -399,7 +399,7 @@ export default defineSchema({
     })),
     /** Where it was asked for: its question and result go back there (tasks.ts). Unset: the owner's messaging app. */
     origin: v.optional(v.id("conversations")),
-    /** When its brief was written in a turn that had read something from outside (codexTurns.outsideAt): its own turns start so too. */
+    /** When its brief was written, or it was worked on, in a turn that had read something from outside (codexTurns.outsideAt): its later turns start so too (work.markOf). */
     outsideAt: v.optional(v.number()),
     /** Exact run that most recently created/updated a tracked plan, supplied by the authenticated turn. */
     originRunId: v.optional(v.id("runs")),

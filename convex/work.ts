@@ -39,6 +39,13 @@ const vTaskStatus = v.union(
 
 // --- Tasks ---------------------------------------------------------------
 
+/**
+ * A task keeps words of the turns that work on it (its plan, question and result) and repeats them in later prompts, so
+ * once one of those turns read something from outside, the task is marked, for as long as it is kept.
+ */
+export const markOf = (task: Doc<"tasks">, turn: Doc<"codexTurns"> | null): { outsideAt?: number } =>
+  task.outsideAt === undefined && turn?.outsideAt !== undefined ? { outsideAt: turn.outsideAt } : {};
+
 export const createTask = internalMutation({
   args: {
     title: v.string(),
@@ -84,6 +91,7 @@ export const setPlan = internalMutation({
     if (args.turnId && (!turn || turn.status !== "running" || turn.stopRequested || turn.guest || turn.conversationId !== (task.conversationId ?? task.origin))) throw new ArgumentError("Update this plan from its own task or source chat.");
     await ctx.db.patch(id, {
       plan: args.plan.slice(0, 40),
+      ...markOf(task, turn),
       ...(turn && !task.conversationId && task.origin ? { originRunId: turn.runId } : {}),
       ...(task.completion ? { completion: undefined, ...(turn ? { status: "running" as const } : {}) } : {}),
       updatedAt: Date.now(),
@@ -107,8 +115,8 @@ export const updateTask = internalMutation({
     if (!id) return null;
     const task = await ctx.db.get(id);
     if (!task) return null;
+    const turn = turnId ? await ctx.db.get(turnId) : null;
     if (turnId) {
-      const turn = await ctx.db.get(turnId);
       if (!turn || turn.status !== "running" || turn.finalizedAt !== undefined || turn.stopRequested || turn.guest || turn.conversationId !== (task.conversationId ?? task.origin)) throw new ArgumentError("This turn no longer owns the task. Refresh its current state before changing it.");
       if (!task.conversationId && task.originRunId && task.originRunId !== turn.runId) {
         const applied = await ctx.db.query("codexSteers").withIndex("by_run", q => q.eq("runId", task.originRunId!)).first();
@@ -130,7 +138,7 @@ export const updateTask = internalMutation({
       await ctx.runQuery(internal.tasks.awaitingSteering, { id: taskId, ...(turnId ? { turnId } : {}) })) {
       throw new Error("The owner sent an update still awaiting delivery. Keep completed work and let its follow-up turn finish the task.");
     }
-    const patch: Record<string, unknown> = { updatedAt: Date.now() };
+    const patch: Record<string, unknown> = { ...markOf(task, turn), updatedAt: Date.now() };
     if (rest.status !== undefined || rest.question !== undefined || rest.result !== undefined || rest.error !== undefined) patch.completion = undefined;
     if (rest.status === "blocked" && (!task.decision || task.status !== "blocked" || rest.question !== undefined && rest.question !== task.question)) patch.decision = decisionReceipt();
     if (rest.status && rest.status !== "blocked") patch.decision = undefined;

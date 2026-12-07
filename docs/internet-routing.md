@@ -82,6 +82,7 @@ Where work and tidied lines came from, replay failures to cover (written before 
 
 - A task queued in a reply that read a source starts as if nothing had been read; so does its retry, its next turn, its turn after an answer, an update sent to it, or work a Heartbeat check takes on.
 - A task starts unmarked although the results of the tasks it waited for, which its prompt repeats, came from a source; so does a tracked plan continued from the Board.
+- A task that read a source itself loses the mark: in its next turn, which repeats its own question or result; once its chat is deleted; when a later reply takes over a tracked plan; or when the plan was worked on through a message that joined a reply.
 - A task queued in a reply that read nothing is marked all the same, or the same request made twice in one reply makes two tasks.
 - The mark is kept only in memory and is gone after a restart.
 - A line Brain upkeep writes in such a reply, or from lines that came from a source, is saved as the owner's own: merge, condense, infer, rollup and topic.

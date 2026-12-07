@@ -191,22 +191,51 @@ try {
     await check(`work that repeats a result ${read ? "drawn from a source" : "drawn from nothing else"} ${read ? "starts" : "never starts"} with that mark`, async () => {
       const marked = read ? "number" : "undefined";
       const origin = await chat("full");
+      const finish = async (turn, response) => { await patch(turn, { status: "done", response, finishedAt: Date.now() }); await call("codex:markFinalized", { id: turn }); };
       const earlier = await runTask(origin);
+      await patch(earlier.id, { status: "running" });
       if (read) await patch(earlier.turn._id, { outsideAt: Date.now() });
-      await patch(earlier.id, { status: "done", result: "Synthetic finding." });
+      await call("work:updateTask", { taskId: earlier.id, turnId: earlier.turn._id, status: "blocked", question: "Synthetic proposal?" });
+      await finish(earlier.turn._id, "Synthetic proposal?");
+      // Its next turn repeats the question it asked.
+      assert.equal(await call("tasks:resume", { id: earlier.id, answer: "Go on", decisionVersion: (await get(earlier.id)).decision.version }), true);
+      const resumed = await launchTask(earlier.id);
+      assert.match((await get(resumed.turn._id)).prompt, /Synthetic proposal/);
+      assert.equal(typeof (await get(resumed.turn._id)).outsideAt, marked);
+      await patch(earlier.id, { status: "running" });
+      await finish(resumed.turn._id, "Synthetic finding.");
+      assert.equal((await get(earlier.id)).status, "done");
+      // The mark outlives the turns it came from, which go with the task's chat.
+      await call("codex:pruneOrphans", { conversationId: earlier.conversationId });
       const later = await launchTask(await call("tasks:queue", { title: "Uses the finding", prompt: "Verify synthetic follow-up", origin, dependsOn: [earlier.id] }));
       assert.match((await get(later.turn._id)).prompt, /Synthetic finding/);
       assert.equal((await get(later.id)).outsideAt, undefined, "its own brief came from a clean reply");
       assert.equal(typeof (await get(later.turn._id)).outsideAt, marked);
-      // A plan tracked in the owner's chat, continued from the Board.
-      const runId = await insert("runs", { conversationId: origin, prompt: "Track it", status: "running", startedAt: Date.now() });
-      const turnId = await insert("codexTurns", { conversationId: origin, runId, prompt: "Track it", instructions: "", engine: "codex", status: "running", createdAt: Date.now(), ...(read ? { outsideAt: Date.now() } : {}) });
-      const planned = await call("work:createTask", { title: "Tracked plan", prompt: "Verify a synthetic plan", origin, turnId });
-      assert.equal(typeof (await get(planned)).outsideAt, marked);
-      await patch(runId, { status: "ok" });
-      await patch(turnId, { status: "done", finishedAt: Date.now(), finalizedAt: Date.now() });
-      await patch(planned, { status: "blocked", result: "Synthetic draft.", completion: { version: "synthetic-version", runId, turnId, createdAt: Date.now() } });
-      await call("tasks:resolveCompletionFromDashboard", { key: process.env.DASHBOARD_KEY, id: planned, version: "synthetic-version", action: "continue" });
+    });
+    for (const how of ["its own reply", "a message that joined a reply"]) await check(`a plan tracked in a chat ${read ? "keeps" : "never gets"} the mark of ${how}, through later replies`, async () => {
+      const marked = read ? "number" : "undefined";
+      const origin = await chat("full");
+      const reply = async () => {
+        const runId = await insert("runs", { conversationId: origin, prompt: "Track it", status: "running", startedAt: Date.now() });
+        return { runId, turnId: await insert("codexTurns", { conversationId: origin, runId, prompt: "Track it", instructions: "", engine: "codex", status: "running", createdAt: Date.now() }) };
+      };
+      const finish = async ({ turnId }, response) => { await patch(turnId, { status: "done", response, finishedAt: Date.now() }); await call("codex:markFinalized", { id: turnId }); };
+      const first = await reply();
+      const planned = await call("work:createTask", { title: "Tracked plan", prompt: "Verify a synthetic plan", origin, turnId: first.turnId });
+      await call("work:setPlan", { taskId: planned, turnId: first.turnId, plan: [{ title: "Synthetic step", status: "active" }] });
+      if (how !== "its own reply") {
+        const runId = await insert("runs", { conversationId: origin, prompt: "Continue it", status: "running", startedAt: Date.now() });
+        await insert("codexSteers", { turnId: first.turnId, runnerId: (await runtime.exclusive(() => runtime.store.all("runners")))[0]._id, engine: "codex", conversationId: origin, runId, prompt: "Continue it", instructions: "", status: "applied", createdAt: Date.now() });
+        await patch(planned, { originRunId: runId });
+      }
+      if (read) await patch(first.turnId, { outsideAt: Date.now() }); // it reads after it wrote the plan
+      await finish(first, "Synthetic draft.");
+      assert.equal((await get(planned)).result, "Synthetic draft."); assert.equal(typeof (await get(planned)).outsideAt, marked);
+      const second = await reply();
+      await call("work:setPlan", { taskId: planned, turnId: second.turnId, plan: [{ title: "Synthetic step", status: "active" }] });
+      await finish(second, "Synthetic draft two.");
+      const { completion } = await get(planned);
+      await call("tasks:resolveCompletionFromDashboard", { key: process.env.DASHBOARD_KEY, id: planned, version: completion.version, action: "continue" });
       assert.equal(typeof (await get((await claim(origin))._id)).outsideAt, marked);
     });
   }
