@@ -4,10 +4,14 @@ import * as SecureStore from "expo-secure-store";
 const NAME = "perry.server";
 /** Kept when unpairing, so pairing again replaces this phone's old device. */
 const INSTALL = "perry.install";
+/** This phone's iroh key and Perry's (anywhere.ts): never in a backup, so a phone set up from one is no second owner of it. */
+const ANYWHERE = "perry.anywhere";
 
 /** At once, so the app opens on its first screen, not on a wait for it. */
 export const readStored = () => SecureStore.getItem(NAME);
 export const writeStored = (value: string) => SecureStore.setItemAsync(NAME, value);
-export const clearStored = () => SecureStore.deleteItemAsync(NAME);
+export const clearStored = async () => { await Promise.all([SecureStore.deleteItemAsync(NAME), SecureStore.deleteItemAsync(ANYWHERE)]); };
+export const readAnywhere = () => SecureStore.getItem(ANYWHERE);
+export const writeAnywhere = (value: string) => SecureStore.setItemAsync(ANYWHERE, value, { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY });
 export const readInstallId = () => SecureStore.getItemAsync(INSTALL);
 export const writeInstallId = (value: string) => SecureStore.setItemAsync(INSTALL, value);

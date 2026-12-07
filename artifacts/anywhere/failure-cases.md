@@ -67,3 +67,44 @@ the worker (`server/anywhere-worker.mjs`) that answers it and passes its request
     or the rest of the upload holds its stream open for good.
 37. A router gives a phone the address and port another paired phone had. Calling again from there, it is taken for the
     other one and turned away.
+
+# The phone's half
+
+Checked by `phone-run.ts` with the phone's real Swift link, its real connection code, the real worker and a real Perry, on
+a Mac. What only a phone can show is in the final pass on a device.
+
+## Nothing changes for others
+
+P1. A phone that isn't set up for this opens a port, dials a relay, or looks for Perry differently.
+P2. At home or over Tailscale the phone goes through iroh anyway, or dials a relay it never uses.
+P3. A direct address that answers late is passed over for good, or the phone stays on iroh after coming home.
+P4. Away, the dead home addresses keep the phone waiting for longer than they must.
+
+## The port
+
+P5. Expo's check at start comes before the port is open, or while iroh is still dialling, and is refused.
+P6. The port differs after a restart, so Expo looks where nothing is.
+P7. Another app holds the port: the phone sends its key to that app, or can't reach Perry at all.
+P8. Closed and opened again at once, the app's own old connections keep it off its port.
+P9. iOS takes the port away while the app is suspended, and it isn't opened again.
+
+## The connection
+
+P10. The path dies without a word (a network that drops UDP, Perry's computer asleep): the phone waits for iroh's own
+     timeout. Or a quiet or slow Perry is taken for a dead path, and what was being sent is cut off.
+P11. Perry's worker restarts and no longer knows the phone's direct address, so a call from it is ignored for good.
+P12. A dial that gets no answer is never given up, and later requests wait on it.
+P13. Many requests at once dial many times, or the endpoint being left is still in the way of the new one.
+P14. The connection is kept, with its relay, long after the phone has stopped using it.
+
+## Requests
+
+P15. Perry stops an upload early, and his answer is lost or the app waits for ever.
+P16. The app leaves a request (a screen closes, the change stream ends) and Perry's end stays open.
+P17. A large upload or download is held whole in memory.
+P18. A request cut off half way looks like a whole answer.
+
+## The key
+
+P19. The phone's iroh key is in a log, a backup, or on another phone, or stays after unpairing.
+P20. A removed phone keeps saying it can't reach Perry, when Perry told it that it was removed.

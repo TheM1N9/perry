@@ -88,7 +88,7 @@ function holdStream(client: BackendClient, gate: Gate, signal: AbortSignal, conn
 export async function watchConnection(options: {
   /** The address the client talks to, and all of the server's addresses in the order to try them. */
   url: string;
-  urls: string[];
+  urls: () => Promise<string[]>;
   serverId: string;
   key: string;
   client: BackendClient;
@@ -107,9 +107,11 @@ export async function watchConnection(options: {
   report: (connection: Connection) => void;
   /** Another of the server's addresses answers instead: the caller opens a client for it. */
   moved: (url: string) => void;
+  /** Whether Perry has said that this phone was removed (anywhere.ts): after that he doesn't answer it at all. */
+  removed: () => Promise<boolean>;
   refused: () => void;
 }) {
-  const { url, urls, serverId, key, client, gate, signal, network, seen, warm, found, report, moved, refused } = options;
+  const { url, urls, serverId, key, client, gate, signal, network, seen, warm, found, report, moved, removed, refused } = options;
   let attempt = 0;
   let restartingSince: number | null = null;
   const restarting = (now = Date.now()) => {
@@ -128,12 +130,13 @@ export async function watchConnection(options: {
         await wait(BACKOFF_MS.at(-1)!, signal);
         continue;
       }
+      if (await removed()) return signal.aborted ? undefined : refused();
       const handed = found.current;
       found.current = null;
       const onNetwork = network().changedAt;
       const fresh = handed && handed.url === url && handed.version.serverId === serverId && handed.network === onNetwork
         && Date.now() - handed.at < FOUND_FRESH_MS;
-      const probe: AddressProbe = fresh ? { kind: "ok", url, version: handed.version } : await probeAddresses(urls, { serverId, signal, warm, paired: true,
+      const probe: AddressProbe = fresh ? { kind: "ok", url, version: handed.version } : await probeAddresses(await urls(), { serverId, signal, warm, paired: true,
         // The address in use is only worth waiting for once it has been used.
         ...(seen.at > -Infinity ? { current: url } : {}) });
       if (signal.aborted) break;

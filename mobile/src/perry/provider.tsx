@@ -7,13 +7,14 @@ import * as Network from "expo-network";
 import { createContext, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState } from "react-native";
 import { BackendClient } from "@/client/backend";
+import { anywhereAddress, forgetAnywhere, removedAnywhere, type Anywhere } from "./anywhere";
 import { watchConnection, type Connection, type Found, type NetworkState } from "./connection";
 import { redeem, RedeemError, type PairPayload } from "./pairing";
 import { perryFetch, probeAddresses, type Gate } from "./server";
-import { clearStored, readStored, writeStored } from "./store";
+import { clearStored, readAnywhere, readStored, writeStored } from "./store";
 
-/** `url` is the address in use; `urls` all of the server's, in the order they are tried. */
-export type Server = { url: string; urls: string[]; key: string; serverId: string; name: string; deviceId?: string };
+/** `url` is the address in use; `urls` all of the server's, in the order they are tried; `anywhere` the way that works from any network, tried last. */
+export type Server = { url: string; urls: string[]; key: string; serverId: string; name: string; deviceId?: string; anywhere?: Anywhere };
 type Session = { server: Server; client: BackendClient; gate: Gate };
 
 /** Why pair() did not pair, as a state the screen can show. `code`: the server turned the code down. */
@@ -65,6 +66,16 @@ function parseServer(stored: string | null): Server | null {
   }
 }
 
+/** How this phone reaches its Perry from any network, when it was set up for it. */
+function storedAnywhere(): Anywhere | undefined {
+  try {
+    const value = JSON.parse(readAnywhere() ?? "null") as Anywhere | null;
+    return value?.secret && value.perry ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The addresses that have answered before, kept with the pairing: their first https look needs no longer wait (E20). */
 function parseWarm(stored: string | null, urls: string[]): string[] {
   try {
@@ -109,6 +120,7 @@ export function PerryProvider({ children }: { children: ReactNode }) {
     warm.current = new Set();
     found.current = null;
     keptWarm.current = Infinity;
+    forgetAnywhere();
     await keeping.current;
     await clearStored();
   }, []);
@@ -120,6 +132,7 @@ export function PerryProvider({ children }: { children: ReactNode }) {
     const refused = () => { void forget({ message: REMOVED, url: server.url }); };
     const client = new BackendClient(server.url, { fetch: perryFetch(server.key, gate, refused), idle: IDLE, keepShown: true });
     setNotice(null);
+    if (!server.anywhere) forgetAnywhere();
     setSession({ server, gate, client });
   }, [forget]);
 
@@ -133,8 +146,9 @@ export function PerryProvider({ children }: { children: ReactNode }) {
     if (server) {
       warm.current = new Set(parseWarm(stored, server.urls));
       keptWarm.current = warm.current.size;
-      open(server);
-    }
+      const anywhere = storedAnywhere();
+      open(anywhere ? { ...server, anywhere } : server);
+    } else forgetAnywhere();
     setReady(true);
   }, [open]);
 
@@ -173,7 +187,13 @@ export function PerryProvider({ children }: { children: ReactNode }) {
     const controller = new AbortController();
     const { server, client, gate } = session;
     void watchConnection({
-      url: server.url, urls: server.urls, serverId: server.serverId, key: server.key, client, gate,
+      url: server.url,
+      urls: async () => {
+        const anywhere = server.anywhere && await anywhereAddress(server.anywhere);
+        return anywhere ? [...server.urls, anywhere] : server.urls;
+      },
+      removed: async () => server.anywhere ? removedAnywhere() : false,
+      serverId: server.serverId, key: server.key, client, gate,
       signal: controller.signal, network: () => network.current, seen: seen.current, warm: warm.current, found,
       report: (connection) => {
         setConnection(connection);
