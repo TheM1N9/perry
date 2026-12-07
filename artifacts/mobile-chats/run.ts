@@ -587,7 +587,7 @@ try {
   const later = `(() => { const real = Date.now; Date.now = () => real() + 16 * 60000; return true; })()`;
   const askingChat = await call<string>("dashboard:createChat", { key: KEY });
   await call("dashboard:sendChat", { key: KEY, id: askingChat, text: "QUIET 90 ask me" });
-  const turn = () => app.turnsOf(askingChat).find((item) => item.status === "running");
+  const turn = () => app.turnsOf(askingChat).find((item: any) => item.status === "running");
   await until(() => Boolean(turn()), "the turn that asks", 40);
   const { token } = JSON.parse(readFileSync(join(app.home, "runner.json"), "utf8")) as { token: string };
   await call("questions:request", { token, turnId: turn()!._id, nativeId: "mobile-chats-question", questions: [{ id: "which", header: "Which", question: "Which one should go first?", options: [{ label: "This one", description: "" }] }] });
@@ -595,11 +595,13 @@ try {
   const ownWords = '[aria-label="Your answer to Which"]';
   await until(() => visible(ownWords), "the question", 30);
   await type(ownWords, "the green one");
+  // Opened by its address, the page isn't yet the phone's, which is what goes to New chat.
+  await js(`(() => { window.__perryPhone = { ...window.__perryPhone, opens: true }; return true; })()`);
   await hide("hidden");
   await js(later);
   await hide("visible");
   await sleep(2000);
-  const halfWritten = { path: await path(), words: await visible(ownWords) ? await js(`document.querySelector(${JSON.stringify(ownWords)}).value`) : null };
+  const halfWritten = { path: await path(), words: await visible(ownWords) ? await inPage<string>(`function (selector) { return document.querySelector(selector).value; }`, ownWords) : null };
   check("halfWrittenAnswerStaysOpen", halfWritten.path === `/chat/${askingChat}` && halfWritten.words === "the green one", halfWritten);
   await call("dashboard:stopChat", { key: KEY, id: askingChat });
   await until(async () => !(await app.getChat(askingChat)).isRunning, "the asking reply to stop", 60);

@@ -108,6 +108,7 @@ function MeetingDetail({ meeting, serverKey: key, serverId, offline: disconnecte
   const remove = useMutation(api.meetings.remove);
   const [ask, sheet] = useAsk();
   const [title, setTitle] = useState(meeting.title);
+  useUnsent(title === meeting.title ? "" : title);
   const [said, setSaid] = useState<string | null>(null);
   const titleBox = useRef<TextInputInstance>(null);
   const editing = useRef(false);
