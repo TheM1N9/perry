@@ -392,8 +392,8 @@ export function version(): string | null {
 
 /**
  * Node runs the dashboard; Next.js is not built for Bun's runtime. Prebuilt, this script already runs on it. In a
- * checkout, the first on PATH that is new enough (22.13, for its built-in SQLite), as a system's own is often older
- * than the one the owner installed; null when there is none.
+ * checkout, the first on PATH that can (22.16 or newer but no 23, for full-text search in its SQLite), as a system's
+ * own is often older than the one the owner installed; null when there is none.
  */
 function findNode(): string | null {
   if (PREBUILT) return process.execPath;
@@ -402,7 +402,7 @@ function findNode(): string | null {
   return [...files].find((file) => {
     if (!existsSync(file)) return false;
     const [, major, minor] = /^v(\d+)\.(\d+)\./m.exec(exec([file, "--version"], { quiet: true }).output) ?? [];
-    return Number(major) > 22 || (Number(major) === 22 && Number(minor) >= 13);
+    return Number(major) > 23 || (Number(major) === 22 && Number(minor) >= 16);
   }) ?? null;
 }
 export const nodePath = (): string => findNode() ?? "node";
@@ -410,7 +410,7 @@ export const nodePath = (): string => findNode() ?? "node";
 /** Whether there is a Node to run the dashboard, said when there is not: the desktop app shows this line (server.js, runPerry). */
 function hasNode(): boolean {
   if (findNode()) return true;
-  say(red("Perry needs Node.js 22.13 or newer, and can't find it on this computer. Install it from nodejs.org, then try again."));
+  say(red("Perry needs Node.js 22.16 or newer (not 23), and can't find it on this computer. Install it from nodejs.org, then try again."));
   return false;
 }
 

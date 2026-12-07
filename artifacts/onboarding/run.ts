@@ -230,24 +230,27 @@ try {
 
   // 5. Grok Build: not on this computer, installed with a button into Perry's folder, signed in with a button.
   await app.page<boolean>(`(document.querySelector('[role="radio"][aria-label="Grok Build"]') ?? document.querySelector('[aria-label="Grok Build"]')).click(), true`);
-  const button = (label: string) => `[...document.querySelectorAll("button")].find((b) => b.innerText.trim() === ${JSON.stringify(label)})`;
-  await until(async () => app!.page<boolean>(`Boolean(${button("Install Grok Build")})`), "the Install button", 60);
+  // Each button by its words, the script itself constant.
+  const INSTALL = `[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Install Grok Build")`;
+  const SIGN_IN = `[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Sign in with Grok")`;
+  const START = `[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Start chatting")`;
+  await until(async () => app!.page<boolean>(`Boolean(${INSTALL})`), "the Install button", 60);
   await shot("06-install-button.png");
   texts.push(await text());
-  await app.page<boolean>(`${button("Install Grok Build")}.click(), true`);
-  await until(async () => app!.page<boolean>(`Boolean(${button("Sign in with Grok")})`), "Grok Build installed", 300);
+  await app.page<boolean>(`${INSTALL}.click(), true`);
+  await until(async () => app!.page<boolean>(`Boolean(${SIGN_IN})`), "Grok Build installed", 300);
   await shot("07-installed.png");
   const grokBin = join(PERRY, "engines", "grok", "node_modules", ".bin", "grok");
   check("engineInstalledInPerrysFolder", existsSync(grokBin) && served.includes("/registry/grok.tgz") && (await text()).includes("Installed Grok Build"), { grok: existsSync(grokBin) ? grokBin.replace(HOME, "~") : null });
-  await app.page<boolean>(`${button("Sign in with Grok")}.click(), true`);
+  await app.page<boolean>(`${SIGN_IN}.click(), true`);
   await until(async () => (await text()).includes("FAKE-1234"), "the sign-in code", 60);
   await shot("08-sign-in-code.png");
   texts.push(await text());
-  await until(async () => app!.page<boolean>(`(() => { const b = ${button("Start chatting")}; return Boolean(b && !b.disabled); })()`), "Grok Build signed in", 120);
+  await until(async () => app!.page<boolean>(`(() => { const b = ${START}; return Boolean(b && !b.disabled); })()`), "Grok Build signed in", 120);
   check("signedInFromTheApp", existsSync(join(fakeAgentHome, "grok-signed-in")));
 
   // 6. The first chat.
-  await app.page<boolean>(`${button("Start chatting")}.click(), true`);
+  await app.page<boolean>(`${START}.click(), true`);
   await until(async () => app!.page<boolean>(`Boolean(document.getElementById("composer"))`), "the composer", 60);
   await app.main(`
     const w = d.window(); const dbg = w.webContents.debugger;

@@ -103,7 +103,8 @@
   function NodeVersionOk {
     if (-not (Has node)) { return $false }
     $v = (node -p "process.versions.node") -split '\.'
-    return ([int]$v[0] -gt 22) -or ([int]$v[0] -eq 22 -and [int]$v[1] -ge 13)
+    # The first with full-text search in its SQLite; no 23 has it.
+    return ([int]$v[0] -gt 23) -or ([int]$v[0] -eq 22 -and [int]$v[1] -ge 16)
   }
 
   # The pnpm Perry's lockfiles are written with: packageManager in the folder's package.json. Asked from inside that
@@ -253,10 +254,10 @@
     if (NodeVersionOk) { Found "node $(node --version)" }
     elseif (Has node) {
       # Your Node is yours: Perry does not upgrade it behind your back.
-      throw "Perry needs Node.js 22.13 or newer, and this machine has $(node --version). Update it (winget upgrade OpenJS.NodeJS.LTS, or your version manager), then run this again."
+      throw "Perry needs Node.js 22.16 or newer (not 23), and this machine has $(node --version). Update it (winget upgrade OpenJS.NodeJS.LTS, or your version manager), then run this again."
     } else {
       FromWinget 'OpenJS.NodeJS.LTS' 'Node.js'
-      if (-not (NodeVersionOk)) { throw 'Node.js did not install. Install Node.js 22.13 or newer, then run this again.' }
+      if (-not (NodeVersionOk)) { throw 'Node.js did not install. Install Node.js 22.16 or newer (not 23), then run this again.' }
       Added "node $(node --version)"
     }
     # The pet alone needs neither: Perry thinks and works on its own computer.

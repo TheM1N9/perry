@@ -60,7 +60,7 @@ Your computer needs to stay on and connected for Perry to answer or run schedule
 <details>
 <summary>Install from source or on a server</summary>
 
-For a checkout you can change, `sh -s -- --source` (macOS, Linux) or `Set-Item Env:PERRY_SOURCE 1` (Windows) makes the installer clone Perry into `~/perry` and install Git, Node.js, pnpm and Bun where missing. Or install Git, Node.js 22.13 or newer, pnpm and Bun yourself, then run:
+For a checkout you can change, `sh -s -- --source` (macOS, Linux) or `Set-Item Env:PERRY_SOURCE 1` (Windows) makes the installer clone Perry into `~/perry` and install Git, Node.js, pnpm and Bun where missing. Or install Git, Node.js 22.16 or newer (not 23), pnpm and Bun yourself, then run:
 
 ```sh
 git clone https://github.com/TheM1N9/perry.git

@@ -384,7 +384,8 @@ async function main() {
       try {
         let limits;
         try {
-          limits = await engine.limits!(fresh);
+          // A sign-in with none (an API key) is a reading too: it replaces what the account before it had.
+          limits = await engine.limits!(fresh) ?? { windows: [], at: Date.now() };
         } catch (error) {
           console.log(dim(`  could not read ${engine.label}'s plan limits: ${message(error)}`));
           // Said on Settings → Engines too, which would otherwise wait for limits that are not coming (an expired sign-in).
@@ -392,7 +393,7 @@ async function main() {
           return;
         }
         // Read but not reported (the backend away): tried again on the next read, never shown as a failed read.
-        if (limits) await client.mutation(api.usage.report, { token, engine: engine.kind, limits })
+        await client.mutation(api.usage.report, { token, engine: engine.kind, limits })
           .catch((error) => console.log(dim(`  could not report ${engine.label}'s plan limits: ${message(error)}`)));
       } finally {
         readingLimits.delete(engine.kind);
@@ -770,6 +771,8 @@ async function main() {
         await flow.done;
       }
       await refreshEngines(true);
+      // Another account may have signed in: its limits, not the last one's.
+      if (request.kind === "login") void readLimits(engine, true);
       await update({ status: "done" });
     } catch (error) {
       await update({ status: "error", error: message(error) });
