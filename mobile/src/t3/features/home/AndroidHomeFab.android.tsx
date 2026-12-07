@@ -2,7 +2,7 @@
 // Perry's edits: the button is T3's extended FloatingActionButton (components/ui) with the compose icon and the
 // caller's label, collapsing to its icon on scrolling down as T3's ScrollComposeButton does; Perry's tabs are the
 // system's bottom bar, which the screen already ends above, so there are no floating tabs, workspace or sidebar to
-// make room for; and a disabled button (no connection) is hidden.
+// make room for; and a disabled button is hidden.
 import { useRef, useState, type ComponentProps } from "react";
 import { View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";

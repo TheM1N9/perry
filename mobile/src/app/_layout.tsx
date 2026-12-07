@@ -48,7 +48,7 @@ function Navigation() {
   const { ready, session } = usePerry();
   const switching = useSwitching();
   const colors = useColors();
-  if (!ready) return <View style={{ flex: 1, backgroundColor: colors.background }}><Loading label="Opening Perry" /></View>;
+  if (!ready) return null;
   const animation = switching ? "none" : undefined;
   return (
     <View style={styles.root}>

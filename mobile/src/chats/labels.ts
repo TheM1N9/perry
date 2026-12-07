@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ChatMessage, ChatSummary, MessageDelivery } from "@/convex/dashboard";
 import { ENGINE_LABELS } from "@/convex/lib/engines";
 import { serverNow } from "~/perry/clock";
-import type { Outgoing } from "./outbox";
+import { isWaiting, type Outgoing } from "./outbox";
 
 /** components/dashboard/chat/message-delivery.tsx's words; "transcribing" is a voice note being written down first (C9). */
 export function deliveryLabel(delivery: MessageDelivery | undefined, queued?: ChatMessage["queued"]): string | null {
@@ -26,14 +26,14 @@ export function deliveryLabel(delivery: MessageDelivery | undefined, queued?: Ch
   }
 }
 
-export function outgoingLabel(item: Outgoing): string {
+export function outgoingLabel(item: Outgoing, connected: boolean): string {
   switch (item.stage) {
     case "uploading": return item.upload ? `Uploading ${item.upload.index} of ${item.upload.total}` : "Uploading";
     case "creating":
     case "sending": return "Sending…";
     case "checking": return "Checking…";
     case "sent": return item.files.some((file) => file.voice) ? "Transcribing…" : "Sent";
-    case "failed": return "Not sent";
+    case "failed": return isWaiting(item) ? connected ? "Waiting to send" : "Waiting for a connection" : `Not sent${item.error ? `: ${item.error}` : ""}`;
   }
 }
 

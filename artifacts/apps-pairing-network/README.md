@@ -24,7 +24,7 @@ stand-in ts.net certificate, and an IPv4 address on a local network.
 Perry listens on loopback only, with `PERRY_HOST` unset, so its own pairing QR
 lists no address (E3). Every address the apps are given is a proxy on this
 computer's LAN address, each with a mode the check switches: passing calls to
-Perry, gone (connections dropped), restarting (502), another Perry (its own
+Perry, gone (connections dropped), asleep (the request taken, never answered), restarting (502), another Perry (its own
 `serverId`), busy (429 with `Retry-After` on the change stream), a Wi-Fi
 sign-in page (a redirect, or HTML), or dropping one answer after its headers.
 
@@ -66,10 +66,13 @@ Phone:
    the background; one again on return.
 9. `restartingBannerAndBackoff` (E15, E14): "Perry is restarting", the chat
    list still shown, and looks after about 1, 2, 5 and 10 s, with jitter.
+   Then `asleepIsNotRestarting`: no answer at all says Perry can't be reached,
+   after the first look's 3 s.
 10. `sendWaitsThenGoesOnce` (E15): sent as Perry goes away, "Checking…" until
     it is back, then one copy.
 11. `lostAnswerCheckedBeforeSendingAgain` (E16): `sendChat`'s answer cut after
-    its headers; `sendReceipt` is asked and nothing is sent twice.
+    its headers; `sendReceipt` is asked, unless the chat lists the message first,
+    and nothing is sent twice.
 12. `retryAfterHonoured` (E17): 429 with `Retry-After: 6` on the stream.
 13. `movesToAnotherAddress` (E4, E14): the LAN address gone, a network change,
     the stream and Settings on the next address.

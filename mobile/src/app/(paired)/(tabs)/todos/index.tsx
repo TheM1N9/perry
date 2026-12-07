@@ -29,7 +29,8 @@ import { Section, Streak, TodoRow, type RowActions } from "~/todos/rows";
 import { closeOpenRow } from "~/todos/swipe";
 import { useSayTodo, TodoUndoNotice } from "~/todos/undo";
 import { ConnectionBanner } from "~/ui";
-import { UnderBar } from "~/ui/header";
+import { useKeepTop } from "~/ui/keep-top";
+import { BehindBar, tabTitle, UnderBar, useAwayTitle } from "~/ui/header";
 import { ProgressLine } from "~/ui/progress-line";
 import { useSteady } from "~/ui/steady";
 
@@ -93,9 +94,11 @@ export default function Todos() {
     open: (todo) => router.push({ pathname: "/todo/[id]", params: { id: todo.id } }),
   }));
 
+  const away = useAwayTitle();
   const sayTodo = useSayTodo();
   const viewport = useRef<ComponentRef<typeof View>>(null);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const { props: keepTop, moved, settle } = useKeepTop((y) => scroll.current?.scrollTo({ y, animated: false }), Boolean(params.todo));
   const targetRow = useRef<ComponentRef<typeof View>>(null);
   const headerHeight = useHeaderHeight();
   const insets = useSafeAreaInsets();
@@ -116,7 +119,7 @@ export default function Todos() {
         setLit({ id: target });
         router.setParams({ todo: undefined });
       };
-      const frame = requestAnimationFrame(() => viewport.current?.measureInWindow((_x, top, _width, height) => {
+      const look = () => viewport.current?.measureInWindow((_x, top, _width, height) => {
         if (!current) return;
         const row = targetRow.current;
         const view = scroll.current;
@@ -130,14 +133,19 @@ export default function Todos() {
             highlight();
             return;
           }
-          row.measureLayout(content, (_contentX, rowY) => {
+          row.measureLayout(content, (_contentX, rowY) => content.measureInWindow((_listX, _listY, _listWidth, listHeight) => {
             if (!current) return;
             const center = (topInset + height - bottomInset - rowHeight) / 2;
-            view.scrollTo({ y: rowY - center, animated: false });
+            // Not past either end: the list allows that (keep-top.ts).
+            const end = Math.max(-topInset, listHeight + bottomInset - height);
+            view.scrollTo({ y: Math.min(end, Math.max(-topInset, rowY - center)), animated: false });
+            moved();
             highlight();
-          }, highlight);
+          }), highlight);
         });
-      }));
+      });
+      // The rows are where they stay once the list is back at its top, if that is where it was.
+      let frame = requestAnimationFrame(() => { settle(); frame = requestAnimationFrame(look); });
       return () => { current = false; cancelAnimationFrame(frame); };
     }
     if (!loaded) return;
@@ -147,7 +155,7 @@ export default function Todos() {
       router.setParams({ todo: undefined });
     }, GONE_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [focused, target, hasTarget, loaded, topInset, bottomInset, sayTodo]);
+  }, [focused, target, hasTarget, loaded, topInset, bottomInset, sayTodo, moved, settle]);
   useEffect(() => {
     if (!lit) return;
     const timer = setTimeout(() => setLit(null), LIT_MS);
@@ -161,11 +169,11 @@ export default function Todos() {
 
   return (
     <View ref={viewport} collapsable={false} className="flex-1 bg-screen">
-      <Stack.Screen options={{ headerRight: shown?.streak ? () => <Streak days={shown.streak} bare={Platform.OS === "ios"} /> : undefined }} />
-      <ScrollView ref={scroll} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets onScrollBeginDrag={closeOpenRow}
+      <Stack.Screen options={{ ...tabTitle("To-dos", away), headerRight: shown?.streak ? () => <Streak days={shown.streak} bare={Platform.OS === "ios"} /> : undefined }} />
+      <ScrollView ref={scroll} {...keepTop} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets onScrollBeginDrag={closeOpenRow}
         contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-28 pt-2">
         <ConnectionBanner />
-        {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">Can't reach Perry. This is your list as last seen, and nothing can be changed until Perry is back.</Text> : null}
+        {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">This is your list as last seen. Nothing can be changed until Perry is back.</Text> : null}
         {failed ? <Text accessibilityRole="alert" className="px-2 text-sm text-foreground-muted">Perry can't show your to-dos right now{shown ? ". This is your list as last seen." : "."}</Text> : null}
         <QuickAdd disabled={readOnly} zone={shown?.timezone} />
         {!sections ? checking ? <Text accessibilityLiveRegion="polite" className="px-2 text-sm text-foreground-muted">Loading your to-dos…</Text> : null : (
@@ -178,6 +186,7 @@ export default function Todos() {
           </LayoutAnimationConfig>
         )}
       </ScrollView>
+      <BehindBar />
       {lining ? <UnderBar><ProgressLine label="Updating your to-dos" /></UnderBar> : null}
       <TodoUndoNotice />
     </View>

@@ -54,7 +54,7 @@ owner.
    install replaces its row (E8); the link never holds the owner key (E74).
 3. `sendAndWatchItStream`, `steerWhileReplying`, `stopTheReply`.
 4. `attachAPhoto`: through `generateUploadUrl` and `dashboard:attachStorage` (C8).
-5. `voiceNoteTranscribed`: hold the mic, "Transcribing…", the transcript in
+5. `voiceNoteTranscribed`: no mic in a chat; a voice note attached as a file, "Transcribing…", the transcript in
    the message and in the turn (C9).
 6. `dashboardTabGoneAndNoWebView`: the tab bar is Chats, Board, To-dos and
    Library, and neither the web export nor an iPhone export (`expo export

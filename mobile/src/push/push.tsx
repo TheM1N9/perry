@@ -16,6 +16,7 @@ import { api } from "@/convex/_generated/api";
 import { errorText } from "@/lib/format";
 import { answerFromNotification, type Outcome } from "~/needs-you/decide";
 import { usePerry, type Server } from "~/perry/provider";
+import { sentSomewhere } from "~/perry/sent";
 import { perryFetch } from "~/perry/server";
 import * as device from "./device";
 import { hrefFor, payloadOf } from "./payload";
@@ -161,6 +162,7 @@ export function PushProvider({ children }: { children: ReactNode }) {
     const payload = payloadOf(tap.data);
     if (!payload) return;
     say(null);
+    sentSomewhere();
     router.navigate(hrefFor(payload, tap.action !== "open"));
     const { approvalId } = payload;
     if (tap.action !== "open" && payload.kind === "approval" && approvalId) {

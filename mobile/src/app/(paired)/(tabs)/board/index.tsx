@@ -10,7 +10,7 @@
  * (~/board/motion.tsx), so nothing ever draws over anything else.
  */
 import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 import { functionName } from "@/client/backend";
@@ -32,7 +32,8 @@ import { usePush } from "~/push/push";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { EmptyState } from "~/t3/components/ui/EmptyState";
 import { ConnectionBanner } from "~/ui";
-import { tabTitle, UnderBar } from "~/ui/header";
+import { BehindBar, tabTitle, UnderBar, useAwayTitle } from "~/ui/header";
+import { useKeepTop } from "~/ui/keep-top";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -166,14 +167,18 @@ export default function Board() {
   const openedSettling = shownApproval ? settling.get(shownApproval.id) : undefined;
   const empty = lanes !== null && !shownApproval && !needs.length && !lanes.working.length && !lanes.next.length && !lanes.done.length && !lanes.failed.length;
 
+  const away = useAwayTitle();
+  const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const { props: keepTop } = useKeepTop((y) => list.current?.scrollTo({ y, animated: false }));
+
   return (
     <View className="flex-1 bg-screen">
       <Stack.Screen options={{
-        // While Perry is paused the title says so, in place of "Board".
-        ...tabTitle("Board", control.paused ? { title: "Perry is paused", tone: "warning", testID: "board-paused" } : undefined),
+        // While Perry is paused or out of reach the title says so, in place of "Board".
+        ...tabTitle("Board", away ?? (control.paused ? { title: "Perry is paused", tone: "warning", testID: "board-paused" } : undefined)),
         headerRight: () => control.button,
       }} />
-      <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
+      <ScrollView ref={list} {...keepTop} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
         contentContainerClassName="w-full max-w-[640px] self-center gap-5 px-4 pb-10 pt-2">
         {/* Lanes there at first paint just show; ones that come later fade in where they land; going, they collapse. */}
         <LayoutAnimationConfig skipEntering>
@@ -237,6 +242,7 @@ export default function Board() {
             )}
         </LayoutAnimationConfig>
       </ScrollView>
+      <BehindBar />
       <UnderBar><ProgressLine active={updating} /></UnderBar>
       {control.sheet}
     </View>
@@ -331,7 +337,7 @@ function useOpened(focus: Focus, key: string, focused: boolean) {
     } else if (focus.question && focus.chat) {
       // An older link to a chat's question: the chat docks it.
       router.setParams({ question: undefined, chat: undefined });
-      router.push({ pathname: "/chat/[id]", params: { id: focus.chat, from: "board", question: focus.question } });
+      router.push({ pathname: "/chat/[id]", params: { id: focus.chat, question: focus.question } });
     } else if (approval && (approval.proposal || !approval.chat) && !focus.answering && done.current !== `approval:${approval.id}`) {
       done.current = `approval:${approval.id}`;
       router.setParams({ approval: undefined });
