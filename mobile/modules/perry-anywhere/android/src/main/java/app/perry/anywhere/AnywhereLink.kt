@@ -60,7 +60,11 @@ class AnywhereLink(val setup: AnywhereSetup, ports: List<Int>) {
   init {
     scope.launch(io) {
       while (true) {
-        val socket = try { listener.accept() } catch (_: IOException) { break }
+        val socket = try { listener.accept() } catch (_: IOException) {
+          if (listener.isClosed) break
+          delay(100) // Too many files open, say: it passes.
+          continue
+        }
         scope.launch { carry(socket) }
       }
     }

@@ -8,7 +8,8 @@
  *   bun artifacts/anywhere/phone-run.ts <outDir>
  *
  * PERRY_LINK=<command> runs another program as the link: phone-link.kt compiled with Android's AnywhereLink.kt, against
- * computer.iroh:iroh 1.2.0, jna 5.15.0 and kotlinx-coroutines-core-jvm 1.9.0.
+ * computer.iroh:iroh 1.2.0, jna 5.15.0 and kotlinx-coroutines-core-jvm 1.9.0. Give Java a small heap
+ * (-Xmx64m), or P17 measures what it hasn't cleaned up yet.
  */
 import assert from "node:assert/strict";
 import { execFileSync, fork, spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -62,17 +63,22 @@ const links: Link[] = [];
 class Link {
   child: ChildProcess;
   private asked = 0;
-  private waiting = new Map<number, (said: Said) => void>();
+  private waiting = new Map<number, { done: (said: Said) => void; fail: (error: Error) => void }>();
+  private over = false;
   constructor() {
     const [command, ...args] = LINK ?? [join(ROOT, ".build", "release", "link")];
     this.child = spawn(command!, args, { stdio: ["pipe", "pipe", "inherit"] });
     let rest = "";
-    this.child.stdout!.on("data", (chunk) => { const lines = (rest + chunk).split("\n"); rest = lines.pop()!; for (const line of lines) { const said = JSON.parse(line) as Said; this.waiting.get(said.n)?.(said); this.waiting.delete(said.n); } });
+    this.child.stdout!.on("data", (chunk) => { const lines = (rest + chunk).split("\n"); rest = lines.pop()!; for (const line of lines) { const said = JSON.parse(line) as Said; this.waiting.get(said.n)?.done(said); this.waiting.delete(said.n); } });
+    const over = () => { this.over = true; for (const { fail } of this.waiting.values()) fail(new Error("the link ended")); this.waiting.clear(); };
+    this.child.on("error", over).on("exit", over);
+    this.child.stdin!.on("error", () => {});
     links.push(this);
   }
   async tell(what: string, more: object = {}) {
+    if (this.over) throw new Error("the link ended");
     const n = ++this.asked;
-    const said = await new Promise<Said>((done) => { this.waiting.set(n, done); this.child.stdin!.write(`${JSON.stringify({ n, what, ...more })}\n`); });
+    const said = await new Promise<Said>((done, fail) => { this.waiting.set(n, { done, fail }); this.child.stdin!.write(`${JSON.stringify({ n, what, ...more })}\n`); });
     if (said.error) throw new Error(said.error);
     return said;
   }
@@ -112,9 +118,11 @@ const [perryId, phoneId] = [idOf(perrySecret), idOf(phoneSecret)];
 let worker: ChildProcess;
 async function startWorker() {
   worker = fork(WORKER, [], { cwd: REPO, execPath: "node", execArgv: [], stdio: ["ignore", "ignore", "ignore", "ipc"], env: { PATH: process.env.PATH!, HOME: process.env.HOME! }, serialization: "json" });
-  const online = new Promise<void>((done) => worker.on("message", (message: { connected?: boolean }) => { if (message.connected) done(); }));
+  let connected = false, over = false;
+  worker.on("message", (message: { type?: string; connected?: boolean }) => { connected ||= Boolean(message.connected); over ||= message.type === "failed"; }).on("exit", () => { over = true; });
   worker.send({ type: "start", key: perrySecret, relays: null, host: "127.0.0.1", port: (standIn.address() as { port: number }).port, header: "x-perry-anywhere", mark: "m", phones: [[phoneId, "dev1"]] });
-  await online;
+  await until("the worker reaches a relay", () => connected || over, 60);
+  if (!connected) throw new Error("the worker ended");
 }
 const endWorker = async (signal: NodeJS.Signals = "SIGKILL") => { worker.kill(signal); await until("the worker ends", () => worker.signalCode !== null || worker.exitCode !== null, 5); };
 
@@ -280,6 +288,23 @@ try {
     assert.equal((await ask(port)).status, 200);
     return { ms };
   });
+  await step("P14 an http connection kept open for another request doesn't hold it", async () => {
+    const started = performance.now();
+    let heard = "", closed = 0;
+    const kept = connect(port, "127.0.0.1", () => kept.write("GET /api/version HTTP/1.1\r\nhost: a\r\n\r\n"));
+    kept.on("data", (part) => { heard += part; }).on("error", () => {}).on("close", () => { closed = performance.now() - started; });
+    await until("answered", () => heard.includes("200 OK"), 10);
+    await sleep(2_500);
+    heard = "";
+    // Longer than it is kept unused: what is being answered isn't cut off.
+    kept.write("GET /api/backend/storage/slow HTTP/1.1\r\nhost: a\r\n\r\n");
+    await until("answered again", () => heard.includes("slow"), 20);
+    const answered = performance.now() - started;
+    await until("let go", async () => !(await phone.status()).path, 60);
+    const ms = Math.round(performance.now() - started - answered);
+    within("the http connection closed", Math.round(closed - answered), 4_000, 8_000);
+    return { ms };
+  });
   await step("P20 a removed phone knows it was", async () => {
     assert.equal((await ask(port)).status, 200);
     assert.equal((await phone.status()).removed, false);
@@ -292,6 +317,7 @@ try {
 
   // --- The app's own code, with a real Perry --------------------------------------------------------------------------
 
+  const TAILSCALE = "http://100.100.77.1:7377";
   let link = new Link();
   let starts = 0;
   Bun.plugin({
@@ -303,13 +329,16 @@ try {
         stop: () => link.tell("stop"),
         status: async () => { const { path = null, removed } = await link.status(); return { path, removed }; },
       }) } }));
-      build.module("expo/fetch", () => ({ loader: "object", exports: { fetch } }));
+      // A Wi-Fi address, which is home here, and a Tailscale one with Tailscale off: nothing comes back.
+      build.module("expo/fetch", () => ({ loader: "object", exports: { fetch: (url: string, init: RequestInit) => url.startsWith(TAILSCALE)
+        ? new Promise((_, fail) => init.signal!.addEventListener("abort", () => fail(init.signal!.reason)))
+        : fetch(url.replace("//192.168.77.1:", "//127.0.0.1:"), init) } }));
       build.module("react-native", () => ({ loader: "object", exports: { Platform: { OS: "ios" } } }));
     },
   });
   const mobile = (name: string) => import(join(REPO, "mobile", "src", "perry", `${name}.ts`));
   const { watchConnection } = await mobile("connection");
-  const { perryFetch, addressKind } = await mobile("server");
+  const { perryFetch, addressKind, unencrypted } = await mobile("server");
   const { anywhereAddress, forgetAnywhere, removedAnywhere } = await mobile("anywhere");
   const { BackendClient } = await import(join(REPO, "client", "backend.ts"));
 
@@ -413,6 +442,25 @@ try {
     app.close();
     assert.ok(starts > 0);
   });
+  const roaming = { ...server, urls: [TAILSCALE, homeUrl.replace("127.0.0.1", "192.168.77.1")], anywhere };
+  await step("P2 at home with Tailscale off: the Wi-Fi is used, and iroh isn't called while Tailscale is waited for", async () => {
+    const app = new App(roaming);
+    const { ms, kind } = await app.online();
+    assert.equal(kind, "Wi-Fi");
+    assert.equal((await link.status()).path, undefined);
+    app.close();
+    return { onlineMs: ms };
+  });
+  await step("P4 away with Tailscale off: iroh counts as encrypted, and no dead address is waited out", async () => {
+    home.leave();
+    const app = new App(roaming);
+    const { ms, kind } = await app.online();
+    assert.equal(kind, "Anywhere");
+    assert.equal(unencrypted(app.url), false);
+    app.close();
+    within("online", ms, 0, 2_900);
+    return { onlineMs: ms };
+  });
   await step("P4 opened away from home: online over iroh without waiting out the dead address", async () => {
     home.leave();
     await link.end();
@@ -445,6 +493,14 @@ try {
     home.leave();
     const app = new App({ ...server, anywhere });
     assert.equal((await app.online()).kind, "Anywhere");
+    const shown: boolean[] = [];
+    const stop = app.client.onUpdate("pause:status", { key: paired.key }, (value: { paused: object | null }) => shown.push(Boolean(value.paused)));
+    await until("the first answer", () => shown.length, 10);
+    for (const paused of [true, false]) {
+      await desk.call("pause:set", { key: desk.KEY, paused });
+      await until("the change arrives", () => shown.at(-1) === paused, 5);
+    }
+    stop();
     const port = Number(new URL(app.url).port);
     const content = randomBytes(3_000_000);
     const ticket = (await app.client.call("dashboard:generateUploadUrl", { key: paired.key })).value as string;
@@ -464,7 +520,11 @@ try {
     const ms = Math.round(performance.now() - from);
     forgetAnywhere();
     app.close();
-    await until("the port closed", () => fetch(app.url).then(() => false, () => true), 6);
+    // Refused, not taken and cut off: that is what an open port does with a removed phone's requests.
+    await until("the port closed", () => new Promise<boolean>((done) => {
+      const socket = connect(Number(new URL(app.url).port), "127.0.0.1", () => { socket.destroy(); done(false); });
+      socket.on("error", (error: NodeJS.ErrnoException) => done(error.code === "ECONNREFUSED"));
+    }), 6);
     return { ms };
   });
   home.close();
@@ -479,7 +539,7 @@ try {
   standIn.close();
   Object.assign(desk.checks, checks);
   await desk.finish();
-  const passed = Object.values(checks).every(Boolean);
+  const passed = Object.keys(checks).length > 0 && Object.values(checks).every(Boolean);
   writeFileSync(join(OUT, "result.json"), `${redact(JSON.stringify({ ranAt: new Date().toISOString(), platform: `${process.platform}-${process.arch}`, passed, checks, notes }, null, 2))}\n`);
   console.log(`${passed ? "PASSED" : "FAILED"}: ${Object.values(checks).filter(Boolean).length} of ${Object.keys(checks).length}`);
   process.exit(passed ? 0 : 1);

@@ -44,10 +44,10 @@ export function serverUrl(typed: string): string | null {
   }
 }
 
-/** Plain HTTP to anything but this device or a Tailscale address (Tailscale encrypts everything it carries) (E21). */
+/** Plain HTTP to anything but this device or a Tailscale address (Tailscale encrypts everything it carries, as iroh does) (E21). */
 export function unencrypted(url: string): boolean {
   const kind = addressKind(url);
-  return url.startsWith("http:") && kind !== "This device" && kind !== "Tailscale";
+  return url.startsWith("http:") && kind !== "This device" && kind !== "Tailscale" && kind !== "Anywhere";
 }
 
 export const UNENCRYPTED_WARNING = "This address is not encrypted (http): others on this network could read your key and messages. Use it only on a network you trust, or pair over Tailscale.";
@@ -183,6 +183,7 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
   signal?.addEventListener("abort", stop);
   if (signal?.aborted) stop();
   const probes: (Probe | undefined)[] = urls.map(() => undefined);
+  const isPerry = (probe: Probe | undefined) => probe?.kind === "ok" && (!serverId || probe.version.serverId === serverId);
   /** Each answer's clock, noted only for the address taken: another Perry answering meanwhile must not set it. */
   const clocks: (() => void)[] = [];
   /**
@@ -198,7 +199,7 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
       const probe = probes[index];
       const open = unencrypted(urls[index]!);
       if (probe === undefined) { if (!graceOver) return null; asking = true; askingEncrypted ||= !open; continue; }
-      if (probe.kind === "ok" && (!serverId || probe.version.serverId === serverId) && !(open && askingEncrypted)) return index;
+      if (isPerry(probe) && !(open && askingEncrypted)) return index;
       if (probe.kind === "outdated" && !asking) return index;
     }
     return null;
@@ -236,7 +237,8 @@ export async function probeAddresses(urls: string[], options: { serverId?: strin
           .then((probe) => { probes[index] = probe; look(); });
         if (!isAnywhere(url) || url === current || urls.length === 1) return ask();
         askLast = () => { askLast = undefined; clearTimeout(headStart); ask(); };
-        headStart = setTimeout(() => askLast?.(), ANYWHERE_HEAD_START_MS);
+        // Perry already answered on the Wi-Fi, and only a better address is waited for: this one isn't needed.
+        headStart = setTimeout(() => { if (!probes.some(isPerry)) askLast?.(); }, ANYWHERE_HEAD_START_MS);
       });
       controller.signal.addEventListener("abort", () => finish(null), { once: true });
     });

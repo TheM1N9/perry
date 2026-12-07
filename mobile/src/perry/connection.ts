@@ -130,7 +130,9 @@ export async function watchConnection(options: {
         await wait(BACKOFF_MS.at(-1)!, signal);
         continue;
       }
-      if (await removed()) return signal.aborted ? undefined : refused();
+      const gone = await removed();
+      if (signal.aborted) break;
+      if (gone) return refused();
       const handed = found.current;
       found.current = null;
       const onNetwork = network().changedAt;

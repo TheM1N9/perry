@@ -76,9 +76,11 @@ a Mac. What only a phone can show is in the final pass on a device.
 ## Nothing changes for others
 
 P1. A phone that isn't set up for this opens a port, dials a relay, or looks for Perry differently.
-P2. At home or over Tailscale the phone goes through iroh anyway, or dials a relay it never uses.
+P2. At home or over Tailscale the phone goes through iroh anyway, or dials a relay it never uses, also while a silent
+    Tailscale address is waited for.
 P3. A direct address that answers late is passed over for good, or the phone stays on iroh after coming home.
-P4. Away, the dead home addresses keep the phone waiting for longer than they must.
+P4. Away, the dead home addresses keep the phone waiting for longer than they must, or iroh's address is taken for an
+    unencrypted one, as it is http.
 
 ## The port
 
@@ -95,7 +97,8 @@ P10. The path dies without a word (a network that drops UDP, Perry's computer as
 P11. Perry's worker restarts and no longer knows the phone's direct address, so a call from it is ignored for good.
 P12. A dial that gets no answer is never given up, and later requests wait on it.
 P13. Many requests at once dial many times, or the endpoint being left is still in the way of the new one.
-P14. The connection is kept, with its relay, long after the phone has stopped using it.
+P14. The connection is kept, with its relay, long after the phone has stopped using it: an http client keeps its own
+     connections open for minutes in case of another request.
 
 ## Requests
 

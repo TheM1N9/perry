@@ -112,10 +112,11 @@ A phone set up for it also has a way that needs neither (`src/perry/anywhere.ts`
 used only when none of those addresses answers. The native module
 `modules/perry-anywhere` opens `http://127.0.0.1:47377` on the phone and carries what
 comes in there to Perry over [iroh](https://iroh.computer), encrypted, directly or
-through a relay. If another app has that port it takes the next free one, up to 47386,
-and keeps to it, as the app's updates are asked for at that address too, before any
-JavaScript runs. No phone is set up for it yet: that comes with pairing.
-`artifacts/anywhere/phone-run.ts` checks all of it on a Mac, without building the app.
+through a relay. If another app has that port it takes the next free one, up to 47386.
+An iPhone keeps to the one it took and opens it before any JavaScript runs, as the
+app's updates are asked for at that address too. No phone is set up for it yet: that
+comes with pairing. `artifacts/anywhere/phone-run.ts` checks the link and how the app
+uses it on a Mac, without building the app; the module around it needs a phone.
 
 A pairing link opened while the phone is already paired asks first, in an
 action sheet (`src/perry/pair-link-sheet.tsx`; `src/app/+native-intent.tsx`

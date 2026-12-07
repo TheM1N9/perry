@@ -53,6 +53,9 @@ const IDLE = { ttlMs: 20 * 60_000, limit: 150 };
 
 const REMOVED = "This phone was removed from Perry. To use it again, make a new code in Perry's Settings → Devices.";
 
+/** With an address to pair at again: the port on this phone (anywhere.ts) closes with the pairing. */
+const removedFrom = ({ url, urls }: Server) => ({ message: REMOVED, url: urls.includes(url) ? url : urls[0]! });
+
 function parseServer(stored: string | null): Server | null {
   if (!stored) return null;
   try {
@@ -129,7 +132,7 @@ export function PerryProvider({ children }: { children: ReactNode }) {
   // change it missed. What the phone keeps on disk still paints the lists at once.
   const open = useCallback((server: Server) => {
     const gate: Gate = { calls: false, stream: false };
-    const refused = () => { void forget({ message: REMOVED, url: server.url }); };
+    const refused = () => { void forget(removedFrom(server)); };
     const client = new BackendClient(server.url, { fetch: perryFetch(server.key, gate, refused), idle: IDLE, keepShown: true });
     setNotice(null);
     if (!server.anywhere) forgetAnywhere();
@@ -205,7 +208,7 @@ export function PerryProvider({ children }: { children: ReactNode }) {
       },
       // Another address answers (the phone left the Wi-Fi): the same server over it, with a client of its own.
       moved: (url) => { if (!controller.signal.aborted) open({ ...server, url }); },
-      refused: () => { void forget({ message: REMOVED, url: server.url }); },
+      refused: () => { void forget(removedFrom(server)); },
     });
     return () => controller.abort();
   }, [session, active, attempt, open, forget]);
