@@ -18,7 +18,7 @@ powershell -c "irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.
 ```
 
 The installer downloads Perry's prebuilt release for this computer (macOS on
-Apple Silicon or Intel, Linux x64, Windows x64) from GitHub: the dashboard, its
+Apple Silicon, Linux x64, Windows x64) from GitHub: the dashboard, its
 server, the runner and the `perry` command, with a Node.js and npm of their own.
 It checks the download against the release's `SHA256SUMS`, puts it in
 `~/.perry/runtime/versions/<version>`, points `~/.perry/runtime/current` at it,

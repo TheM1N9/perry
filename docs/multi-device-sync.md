@@ -39,7 +39,8 @@ notes, to-dos, jobs and tasks, the Library and chat files, settings, contacts,
 saved logins and service keys, and scheduled work.
 
 Each computer keeps its own: its engines and their sign-ins, its runner, its
-dashboard key, its Perry updates, its desktop pet's setup, and WhatsApp's session.
+dashboard key, its Perry updates, its desktop pet's setup, WhatsApp's session, and
+whether phones reach it without Tailscale.
 
 Files in Perry's own folders (`uploads`, `files`, `steps`) and stored files are
 copied to every computer before the change that names them arrives, and their
