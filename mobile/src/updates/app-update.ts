@@ -61,12 +61,12 @@ function why(error: unknown): string {
 /**
  * Where updates come from, kept by expo-updates between launches: it looks there itself at each start, before any of this
  * runs (app.config.ts), so a fixed one still arrives when this one is stuck. With "Update automatically" off, it is sent
- * nowhere again by an app that works; after Update is tapped, only once the new one does.
+ * nowhere again by an app that works; with one downloaded, only once that one does, so a fix for it can arrive.
  */
 const lookAt = (updateUrl: string) => Updates.setUpdateURLAndRequestHeadersOverride({ updateUrl, requestHeaders: {} });
 const nowhere = () => lookAt("https://perry.invalid/api/phone-app/manifest");
 const from = (url: string) => lookAt(`${url}/api/phone-app/manifest`);
-const park = () => { if (!auto && UPDATES) nowhere(); };
+const park = () => { if (!auto && UPDATES && !is("downloading", "ready", "waiting")) nowhere(); };
 
 /** Where the paired Perry is now; null while there is none. What was asked of an address since left changes nothing. */
 let perry: string | null = null;
@@ -114,7 +114,12 @@ let checking: Promise<void> | null = null;
 let byHand = false;
 
 export function check(tapped: boolean): void {
-  if (!UPDATES || is("downloading", "ready", "waiting", "restarting")) return;
+  if (!UPDATES) return;
+  if (is("downloading", "ready", "waiting", "restarting")) {
+    // A fix for the one that opens next comes from where Perry is now, also when paired anew.
+    if (perry) from(perry);
+    return;
+  }
   if (tapped) { byHand = true; set({ kind: "checking" }); }
   checking ??= checkAll().finally(() => { checking = null; byHand = false; });
 }
@@ -187,7 +192,7 @@ export async function install() {
       } catch (error) {
         set({ kind: "failed", why: why(error) });
       }
-      if (!is("ready")) park();
+      park();
     }
   }
   if (is("ready") && inFront) set({ kind: "waiting" });

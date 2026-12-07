@@ -3,7 +3,7 @@
 // the computer, About, Unpair); no search, sidebar or environment filter.
 /**
  * Settings, opened from the gear on Chats: Perry on the computer and whether it is reachable, Pause, this phone's
- * Notifications, Chats and Connection, what is only on the computer, About, and Unpair. Each row is a label and where
+ * Notifications, Chats and Connection, the app's own update, what is only on the computer, About, and Unpair. Each row is a label and where
  * it stands; the details are a page down.
  */
 import Constants from "expo-constants";
