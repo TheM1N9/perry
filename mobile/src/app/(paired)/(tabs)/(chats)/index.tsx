@@ -220,8 +220,9 @@ export default function Chats() {
     void writeCachedChats(serverId, kept);
     setCached(kept);
   }, [serverId, firstPageKey]);
-  // The kept list stands in for Perry's only until Perry's first page has come since the screen opened; a later
-  // reload (a search cleared) keeps what it showed (pages.ts) rather than going back to it.
+  // The kept list stands in for Perry's until Perry's first page has come since the screen opened. A later reload (a
+  // search cleared, a project chosen) keeps what it showed (pages.ts), and goes back to the kept one only where there is
+  // nothing of that: the change stream came back meanwhile, say.
   const [firstCame, setFirstCame] = useState(false);
   if (!firstCame && !search && chats.length > 0) setFirstCame(true);
   // The top chats, and what the other tabs open with, made ready in memory (warm-up.ts); from the kept list until Perry's comes.
@@ -234,7 +235,8 @@ export default function Chats() {
   if (!isDown && connection.status !== "connecting" && down !== null) setDown(null);
   const seen = connection.status === "connecting" && down ? down : connection;
   const offline = seen.status !== "online" && seen.status !== "connecting";
-  const showCached = Boolean(!search && cached?.length && chats.length === 0 && (offline || error || (loadingFirst && !firstCame)));
+  const keptRows = project ? cached?.filter((chat) => chat.projectId === project.id) : cached;
+  const showCached = Boolean(!search && cached?.length && chats.length === 0 && (offline || error || (loadingFirst && (!firstCame || keptRows?.length))));
   // Without Perry the list is read only, the kept one and one loaded before alike; while Perry's list comes the kept
   // one opens chats, with a line saying it updates.
   const readOnly = offline && (showCached || chats.length > 0);
@@ -269,7 +271,6 @@ export default function Chats() {
   useEffect(() => onSettle((chat) => latestSettle.current(chat)), []);
   const unsettleRow = (chat: ChatListItem) => void withThreadDismissal(chat.id, () => unsettle(chat), (ok) => ok);
 
-  const keptRows = project ? cached?.filter((chat) => chat.projectId === project.id) : cached;
   const rows = (showCached ? keptRows! : chats).map((chat: ChatListItem | CachedChat): HomeListRow => {
     const full = "status" in chat ? chat : null;
     // Under its project's own name the project needn't be said on each.
