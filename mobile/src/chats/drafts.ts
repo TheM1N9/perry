@@ -5,7 +5,8 @@
 import { moved, onPhone, type LocalFile } from "./files";
 import { clearKept, readKeptNow, writeKept } from "./kept";
 
-export type Draft = { text: string; files: LocalFile[] };
+/** `literal`: a to-do whose words hold no time ("Use text only"). */
+export type Draft = { text: string; files: LocalFile[]; literal?: boolean };
 type Kept = { serverId: string; drafts: Array<[string, Draft]> };
 
 const KEPT = "drafts";
@@ -29,7 +30,7 @@ function draftsOf(serverId: string): Map<string, Draft> {
 export function readDraft(serverId: string, chat: string): Draft {
   const draft = draftsOf(serverId).get(chat);
   // A photo or file can have been cleared from the phone's cache since.
-  return { text: draft?.text ?? "", files: draft?.files.filter((file) => onPhone(file.uri)) ?? [] };
+  return { text: draft?.text ?? "", files: draft?.files.filter((file) => onPhone(file.uri)) ?? [], ...(draft?.literal ? { literal: true } : {}) };
 }
 
 /** The draft as it is held now, the same object until it changes. */

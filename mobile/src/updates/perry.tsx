@@ -28,12 +28,14 @@ const JUST_MS = 10 * 60_000;
 const RECENT_MS = 24 * 60 * 60_000;
 /** Perry says an update waits or runs well within this of being asked for it. */
 const TOLD_MS = 60_000;
+/** And this long after reconnecting, what is shown is his again. */
+const FRESH_MS = 10_000;
 /** How often the note of an update is kept fresh while Perry is connected. */
 const HEARD_MS = 60_000;
 
 type Row = { label: typeof CHECK | typeof UPDATE; detail?: string; calls?: boolean; busy?: boolean; off?: boolean; footer?: string };
 
-function rowOf(view: UpdateView | undefined, connection: Connection, note: UpdateNote | null, name: string, apart: string[]): Row {
+function rowOf(view: UpdateView | undefined, connection: Connection, note: UpdateNote | null, name: string, apart: string[], computers: number): Row {
   if (connection.status !== "online") {
     if (note && connection.status === "restarting") return { label: UPDATE, detail: "Restarting…", busy: true };
     if (updatingNow(note) && (connection.status === "connecting" || connection.status === "offline")) return { label: UPDATE, detail: "Installing…", busy: true };
@@ -57,7 +59,7 @@ function rowOf(view: UpdateView | undefined, connection: Connection, note: Updat
     return last && !last.ok && (last.to ? last.to === view.latest?.sha : serverNow() - last.at < RECENT_MS) ? { label: UPDATE, detail: "Didn't install" } : { label: UPDATE, detail: "New version", calls: true };
   }
   // Which of them is behind isn't known here: this one last looked hours ago, perhaps.
-  if (apart.length) return { label: CHECK, detail: "Not syncing", footer: `${apart.join(" and ")} ${apart.length > 1 ? "have" : "has"} another version of Perry. Update ${apart.length > 1 ? "all your computers" : "both"} to sync again.` };
+  if (apart.length) return { label: CHECK, detail: "Not syncing", footer: `${apart.join(" and ")} ${apart.length > 1 ? "have" : "has"} another version of Perry. Update ${computers > 2 ? "all your computers" : "both"} to sync again.` };
   return { label: CHECK, detail: last?.ok && serverNow() - last.at < JUST_MS ? "Updated" : view.checkedAt ? "Up to date" : undefined };
 }
 
@@ -94,7 +96,7 @@ export function usePerryUpdate() {
   const stands = [view?.state, view?.behind, view?.checkedAt, before].join();
   useEffect(() => { if (begun) keepNote({ serverId, at: Date.now(), before, seen: true }); }, [begun, serverId, before]);
   const name = nameOf(connection, pairedName);
-  const { label, detail: stand, calls, busy, off, footer } = rowOf(view, connection, note, name, apart);
+  const { label, detail: stand, calls, busy, off, footer } = rowOf(view, connection, note, name, apart, computers.length);
   const told = error.stood === stands && error.text;
   // A check that failed says nothing of where Perry stands.
   const detail = told && label === CHECK && !busy ? undefined : stand;
@@ -147,10 +149,9 @@ export function PerryUpdateWatch() {
     }
     const ended = view.last && view.last.id !== kept.before ? view.last : null;
     // An answer from before the tap, or an update Perry let go of.
-    const left = kept.at + TOLD_MS - Date.now();
-    if (!ended && !kept.seen && left > 0) {
-      // He may never have heard of it: then nothing else comes to end the note.
-      const timer = setTimeout(() => { if (!currentNote()?.seen) clearNote(); }, left);
+    if (!ended && !kept.seen) {
+      // He may never have heard of it: then nothing else comes to end the note. Just reconnected, his answer is on its way.
+      const timer = setTimeout(() => { if (!currentNote()?.seen) clearNote(); }, Math.max(kept.at + TOLD_MS - Date.now(), FRESH_MS));
       return () => clearTimeout(timer);
     }
     clearNote();

@@ -327,7 +327,7 @@ ignore it.
 Settings is a grouped list in T3 Code's look (`src/t3/features/settings`), each
 row a label and where it stands, the details a page down:
 
-- **Perry on <the computer's name>**, Connected, Reconnecting… or Can't reach;
+- **The computer's name**, Connected, Reconnecting… or Can't reach;
   it opens Connection.
 - **Pause Perry** (Running) or **Resume Perry** (Paused), through the Board's
   own action sheet and call (`src/board/pause.tsx`, `pause:set`). Schedules
