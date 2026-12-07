@@ -536,7 +536,7 @@ async function runForeground(background = false) {
   const MOVING = "Starting the dashboard again on its new address";
   let dashboardWasUp = false;
   let missedDashboardChecks = 0;
-  mkdirSync(dirname(PATHS.status), { recursive: true });
+  mkdirSync(dirname(PATHS.status), { recursive: true, mode: 0o700 });
   let lastState = "";
   /** When the state last said began. */
   let since = Date.now();
@@ -1263,12 +1263,16 @@ async function start({ pet = true, unlessStopped = false } = {}): Promise<boolea
   return true;
 }
 
-/** `pet: false` leaves the desktop pet as it is: `perry update` restarts Perry under him and reloads his page. */
-async function stop({ quiet = false, pet = true } = {}) {
+/**
+ * `pet: false` leaves the desktop pet as it is: `perry update` restarts Perry under him and reloads his page. `failed` is
+ * called when the service manager refused, and Perry still runs.
+ */
+async function stop({ quiet = false, pet = true, failed = () => {} } = {}) {
   const { serviceContext, servicePlan, serviceState, runSteps, endServiceProcess } = await import("./service");
   const ctx = serviceContext();
-  runSteps(servicePlan(ctx).stop, false);
+  const ok = runSteps(servicePlan(ctx).stop, false);
   if (ctx.platform === "win32") endServiceProcess();
+  if (!ok && serviceState(ctx).running) failed();
   // launchctl kill returns before Perry is gone, and a start right after (the app's Restart) would find him running.
   if (ctx.platform === "darwin") await waitFor(async () => !serviceState(ctx).running, 20);
   killPort(PORT);
@@ -1655,8 +1659,7 @@ async function main() {
     // --quit: the app's own Quit (quit, above).
     case "stop":
       if (rest.includes("--quit")) return process.exit((await quit()) ? 0 : 1);
-      noteStopped("stop");
-      return stop({ pet: !rest.includes("--keep-pet") });
+      return stop({ pet: !rest.includes("--keep-pet"), failed: noteStopped("stop") });
     case "status": return status();
     case "logs": return process.exit(exec(perryScript("service", ["logs", ...rest]), { env: withSettings() }).code);
     case "open": return process.exit((await open()) ? 0 : 1);

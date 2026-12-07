@@ -54,6 +54,8 @@ const NO_REASON = "Something keeps it from starting. To see what, choose Trouble
 const PLACES = [["Chats", "/chat"], ["Board", "/board"], ["To-dos", "/todos"], ["Riff", "/live"], ["Meetings", "/meetings"], ["Library", "/library"]];
 /** How long Perry gets to say what he is in the middle of, when the owner quits. */
 const WORKING_MS = 2000;
+/** And, when he doesn't, how long `perry running` gets to say whether an update has him stopped (slower on Windows). */
+const STANDING_MS = 5000;
 /** What the tray's chores say while they run. The first two have Perry stopped: nothing else starts him meanwhile. */
 const STOPS_PERRY = ["restarting", "updating"];
 const CHORES = { restarting: "Restarting Perry…", updating: "Updating Perry…", checking: "Checking for problems…", logs: "Reading the logs…", linking: "Adding the perry command…" };
@@ -160,7 +162,7 @@ export function createDesktop(host) {
     const window = win?.window();
     if (!window) return;
     signedIn = false;
-    if (window.webContents.getURL().startsWith("file:") && !window.webContents.isLoadingMainFrame()) window.webContents.send("desktop:screen", screenState);
+    if (window.webContents.getURL().startsWith("file:") && !window.webContents.isLoadingMainFrame() && !window.webContents.isCrashed()) window.webContents.send("desktop:screen", screenState);
     // The page asks for what to show as it loads.
     else void window.loadFile(SCREEN_FILE).catch((error) => { if (error?.code !== "ERR_ABORTED" && !window.isDestroyed()) reportError("Could not show the desktop screen", error); });
   };
@@ -208,7 +210,7 @@ export function createDesktop(host) {
       // his server is someone's to start, and only Try again does.
       if (runsPerry() && again) {
         keeper.down(true);
-        return onKept(keeper.state(), {});
+        return onKept(keeper.state(), lastFailure);
       }
       if (runsPerry()) return bringBack();
       return showScreen("down", { reason: `Nothing answers at ${new URL(connection.base).host}.` });
@@ -652,6 +654,8 @@ export function createDesktop(host) {
     if (win?.window()) showScreen(keeper.state());
   }
 
+  /** Why he last couldn't start, for a window that shows it again. */
+  let lastFailure = {};
   /** What became of Perry. A page of his on the window stays there while he is away, and goes on where it was. */
   function onKept(kept, result) {
     if (!enabled) return;
@@ -664,6 +668,7 @@ export function createDesktop(host) {
       if (window && onDashboard()) void signInAgain();
       else if (window) void load(wantedRoute, { again: true });
     } else if (kept === "failed") {
+      lastFailure = result;
       const reason = result.needs ?? NO_REASON;
       if (window) showScreen("down", { reason, details: result.needs ? undefined : result.output || undefined });
       else notify({ id: "down", title: "Perry couldn't open", body: reason });
@@ -677,25 +682,31 @@ export function createDesktop(host) {
   // --- Quit ----------------------------------------------------------------------
 
   /**
-   * What a Quit would cut off: "update", or how many chats and jobs, as Perry says, or, if he doesn't in time, as was
-   * last heard.
+   * What a Quit would cut off, or null: { update } (or this app moving Perry onto the release it carries), or { chats,
+   * meeting }, how many chats and jobs and whether a meeting is recorded, as Perry says, or, if he doesn't in time, as
+   * was last heard.
    */
   async function working() {
-    if (chore?.what === "updating" || keeper.state() === "updating") return "update";
-    if (["stopped", "failed"].includes(keeper.state())) return 0;
+    const moving = setup?.state();
+    if (chore?.what === "updating" || keeper.state() === "updating" || (moving?.running && moving.moving)) return { update: true };
+    if (["stopped", "failed"].includes(keeper.state())) return null;
     try {
       const { value } = await call(fetch, connection, "updates:working", {}, AbortSignal.timeout(WORKING_MS));
-      if (Number.isInteger(value)) return value;
+      if (Number.isInteger(value?.chats)) return value.chats || value.meeting ? value : null;
     } catch { /* hung, or from before he could say */ }
     // An update has him stopped from its first seconds, before the keeper knows.
-    if ((await standing(AbortSignal.timeout(WORKING_MS))).updating) return "update";
-    return (snapshot.chats ?? []).filter((chat) => chat.status === "running" || chat.status === "needs-approval").length;
+    if ((await standing(AbortSignal.timeout(STANDING_MS))).updating) return { update: true };
+    const chats = (snapshot.chats ?? []).filter((chat) => chat.status === "running" || chat.status === "needs-approval").length;
+    return chats ? { chats } : null;
   }
 
-  async function sureToQuit(count) {
+  async function sureToQuit({ update, chats, meeting }) {
     const options = {
-      type: "warning", title: "Quit Perry", message: count === "update" ? "Quit while Perry is updating?" : "Quit while Perry is working?",
-      detail: count === "update" ? "Quitting now can leave the update half done." : `Perry is in the middle of ${count === 1 ? "a reply or job. It stops" : `${count} replies or jobs. They stop`} if you quit now. What's done so far is kept, but you'll have to ask again for the rest.`,
+      type: "warning", title: "Quit Perry", message: update ? "Quit while Perry is updating?" : "Quit while Perry is working?",
+      detail: update ? "Quitting now can leave the update half done." : [
+        meeting && "Perry is recording a meeting. The recording stops if you quit now.",
+        chats && `Perry is in the middle of ${chats === 1 ? "a reply or job. It stops" : `${chats} replies or jobs. They stop`} if you quit now. What's done so far is kept, but you'll have to ask again for the rest.`,
+      ].filter(Boolean).join(" "),
       buttons: ["Quit", "Cancel"], defaultId: 1, cancelId: 1, noLink: true,
     };
     app.focus({ steal: true });
@@ -714,8 +725,8 @@ export function createDesktop(host) {
     quitting = "asking";
     const mine = life;
     void (async () => {
-      const count = await working();
-      const sure = !count || await sureToQuit(count);
+      const cutOff = await working();
+      const sure = !cutOff || await sureToQuit(cutOff);
       if (mine !== life) return;
       quitting = sure ? "off" : null;
       if (!sure) return;
@@ -1230,7 +1241,7 @@ export function createDesktop(host) {
       const next = resolveConnection({ repo, home });
       if (changed(next)) use(next, { reload: !newKey });
       else if (newKey) void signInAgain();
-      else if (win.window()) void load(currentRoute());
+      else if (win.window()) void load(currentRoute(), { again: true });
     },
     /** For the end-to-end check (artifacts/desktop-app): what the tray offers and what is up, as the owner would see them. */
     inspect: () => ({

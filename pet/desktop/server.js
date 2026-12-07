@@ -338,11 +338,11 @@ export const unpair = (home) => desktopState(home).save({ server: undefined, ser
 
 /**
  * Perry's own command for this home (written by `perry setup`), else Bun running this checkout's CLI, else the release
- * in use (release.js); `args` what it is asked. [program, args, env it needs besides].
+ * in use (release.js); `args` what it is asked, `direct` not by that command. [program, args, env it needs besides].
  */
-export function perryCommand({ repo, home, env = process.env, platform = process.platform, args = ["start"], execPath = process.execPath }) {
+export function perryCommand({ repo, home, env = process.env, platform = process.platform, args = ["start"], execPath = process.execPath, direct = false }) {
   const launcher = launcherFile(home, platform);
-  if (existsSync(launcher)) {
+  if (!direct && existsSync(launcher)) {
     return platform === "win32" ? [env.COMSPEC || "cmd.exe", ["/d", "/s", "/c", `""${launcher}" ${args.join(" ")}"`]] : [launcher, args];
   }
   // A checkout's own CLI first, as its .env.local is the settings read (settingsFile); else the release in use.
@@ -384,15 +384,22 @@ function commandEnv(home, command) {
  * from before --quit only stops.
  */
 export function quitPerry({ repo, home }) {
-  const command = perryCommand({ repo, home, args: ["stop", "--keep-pet", "--quit"] });
+  // On Windows the release in use is run without its launcher: cmd.exe, on its own, has no console, and the Node it
+  // starts would open one on screen.
+  const direct = process.platform === "win32" && launcherCheckout(home) === null && existsSync(join(currentDir(home), "scripts", "perry.mjs"));
+  const command = perryCommand({ repo, home, args: ["stop", "--keep-pet", "--quit"], direct });
   if (!command) return;
   // Not in the app's folder: an AppImage's is a mount that goes with the app.
   spawn(command[0], command[1], { cwd: home, env: commandEnv(home, command), windowsHide: true, windowsVerbatimArguments: command[0].endsWith("cmd.exe"), stdio: "ignore", detached: true })
     .on("error", () => { /* the app is going; Perry is left running */ }).unref();
 }
 
+/** What a command printed, without its colours. */
+// eslint-disable-next-line no-control-regex
+const plain = (said) => said.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
+
 /** What `perry start` said this computer lacks (Node, a free port), or undefined. */
-export const lacks = (said) => /^\s*(Perry needs .+)$/m.exec(said)?.[1];
+export const lacks = (said) => /^\s*(Perry needs .+)$/m.exec(plain(said))?.[1];
 
 /**
  * One of Perry's own commands run for the owner, from the tray (start, stop, update, doctor, logs), so nobody
@@ -423,8 +430,7 @@ export function runPerry({ repo, home, signal, args = ["start"], timeoutMs = STA
       child.stdout.destroy();
       child.stderr.destroy();
       child.unref();
-      // eslint-disable-next-line no-control-regex
-      const said = output.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim();
+      const said = plain(output).trim();
       resolve({ ok, output: said.split(/\r?\n/).slice(-lines).join("\n"), needs: ok ? undefined : lacks(said) });
     };
     const stop = () => { endTree(child); finish(false); };

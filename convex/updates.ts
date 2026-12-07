@@ -82,12 +82,13 @@ async function busyWith(ctx: QueryCtx): Promise<string | undefined> {
 }
 
 /**
- * How many chats and jobs would be cut off if Perry quit now, for the desktop app to ask first. Fewer than busyWith
- * counts: what is only queued, or waits for a limit to reset, goes on when Perry is opened again.
+ * How many chats and jobs would be cut off if Perry quit now, and whether a meeting's recording would, for the desktop
+ * app to ask first. Fewer than busyWith counts: what is only queued, or waits for a limit to reset, goes on when Perry
+ * is opened again.
  */
 export const working = query({
   args: { key: v.string() },
-  handler: async (ctx, args): Promise<number> => {
+  handler: async (ctx, args): Promise<{ chats: number; meeting: boolean }> => {
     assertDashboardKey(args.key);
     const chats = new Set<string>();
     for (const runner of await ctx.db.query("runners").collect()) {
@@ -96,7 +97,7 @@ export const working = query({
     for (const chat of await ctx.db.query("conversations").collect()) {
       if (chat.providerAgent?.status === "running" && Date.now() - (chat.providerAgent.updatedAt ?? chat.providerAgent.startedAt) < HOUR_MS) chats.add(chat._id);
     }
-    return chats.size;
+    return { chats: chats.size, meeting: await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "listening")).first() !== null };
   },
 });
 

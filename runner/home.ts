@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -161,8 +161,13 @@ export function writeRunnerConfig(config: RunnerConfig) {
   writeFileSync(PATHS.runnerConfig, JSON.stringify(config, null, 2), { encoding: "utf8", mode: 0o600 });
 }
 
-/** Noted before the owner stops Perry: whatever would start him again (the service manager, an update, the app) sees it. */
-export function noteStopped(how: "stop" | "quit") {
+/**
+ * Noted before the owner stops Perry: whatever would start him again (the service manager, an update, the app) sees it.
+ * Returns what puts it back as it was, for a stop that failed.
+ */
+export function noteStopped(how: "stop" | "quit"): () => void {
+  const before = existsSync(PATHS.stopped) ? readFileSync(PATHS.stopped, "utf8") : null;
   mkdirSync(dirname(PATHS.stopped), { recursive: true, mode: 0o700 });
   writeFileSync(PATHS.stopped, `${process.pid}\n${how}\n`);
+  return () => before === null ? rmSync(PATHS.stopped, { force: true }) : writeFileSync(PATHS.stopped, before);
 }

@@ -1,6 +1,6 @@
 /**
  * A small read-only window of text: what Perry's logs say, or what checking
- * Perry found (the tray's Show logs and Check Perry for problems), in place of
+ * Perry found (the tray's Show logs and Check for problems), in place of
  * a terminal. One window per kind, shown again with the newer text. The text
  * is put in as text, never as markup, and the page runs no script.
  */
