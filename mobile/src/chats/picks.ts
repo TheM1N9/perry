@@ -68,7 +68,7 @@ export function takeBack(serverId: string, outbox: Outbox, requestId: string, he
 /** New chat opened afresh: Full access picked for one that was never sent is not still on. */
 export function forgetNewAccess(serverId: string) {
   const picks = newPicks(serverId);
-  if (picks.access) setNewPicks(serverId, { ...picks, access: undefined });
+  if (picks.access === "full") setNewPicks(serverId, { ...picks, access: undefined });
 }
 
 export function clearPicks() {

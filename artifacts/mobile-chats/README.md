@@ -68,7 +68,8 @@ check reads attachments from Perry's tables instead.
   the phone with `window.__perryPhone.opens`; what it kept is made 5 or 16 minutes old
   before the app starts), `backAfterAQuarterHourIsNewChat` (left in the background);
   New chat can't be left → `backFromNewChatIsChats`; it takes the place of what a
-  notification is about → `notificationOpensWhatItIsAbout`.
+  notification is about → `notificationOpensWhatItIsAbout`; it takes away an answer half
+  written → `halfWrittenAnswerStaysOpen`.
 - What was typed in New chat is gone after a restart → `draftSurvivesARestart`.
 - A long message is squeezed between the buttons, hides its own lines, or moves the
   buttons → `longMessageGoesOverTheRowOfControls` (and back on one line when emptied).

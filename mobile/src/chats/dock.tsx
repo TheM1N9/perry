@@ -14,6 +14,7 @@ import type { PendingApproval } from "@/convex/approvals";
 import { decide, describeSettled, type Outcome } from "~/needs-you/decide";
 import { TASK_REPLIES, useQuestionAnswers, useTaskAnswer, type TaskQuestionItem } from "~/needs-you/questions";
 import { usePerry } from "~/perry/provider";
+import { useUnsent } from "~/perry/unsent";
 import { PendingApprovalCard, type ApprovalDecision, type PendingApprovalCardProps } from "~/t3/features/threads/PendingApprovalCard";
 import { PendingUserInputCard, type PendingUserInputCardProps, type PendingUserInputQuestion } from "~/t3/features/threads/PendingUserInputCard";
 import { USER_INPUT_TOGGLE_DURATION_MS } from "~/t3/features/threads/pendingUserInputLayout";
@@ -130,6 +131,7 @@ export function QuestionDock({ asked, layout, onAnswering, onAnswered }: { asked
 
 function ReplyQuestion({ request, layout, onAnswering, onAnswered }: { request: Doc<"userQuestions">; layout: Layout; onAnswering: (id: string) => void; onAnswered: () => void }) {
   const form = useQuestionAnswers(request);
+  useUnsent(request.questions.map(form.textFor).join(""));
   const questions = request.questions.map((question): PendingUserInputQuestion & { source: typeof question } => ({
     id: question.id, header: question.header, question: question.question, options: question.options, multiSelect: question.multiple === true, source: question,
   }));
@@ -150,6 +152,7 @@ function TaskQuestion({ item, layout, onAnswered }: { item: TaskQuestionItem; la
   const task = useTaskAnswer(item);
   const [choice, setChoice] = useState<string | null>(null);
   const [own, setOwn] = useState("");
+  useUnsent(own);
   const sending = useRef(false);
   const options = task.expired ? [{ label: "Ask again" }] : task.need.yesNo ? [{ label: "Yes" }, { label: "No" }] : [];
   const question: PendingUserInputQuestion = { id: "answer", header: task.title, question: task.need.question, ...(task.need.details ? { details: task.need.details } : {}), options };

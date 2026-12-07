@@ -221,6 +221,7 @@ export const Composer = memo(function Composer({ serverId, draftKey, busy, reply
     changeFiles(() => []);
     onChangeText("");
     setProblem(null);
+    setAttaching(false);
     tapFeedback();
   };
 

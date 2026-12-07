@@ -210,7 +210,7 @@ export class Outbox {
       this.retryTransient();
     });
     for (const look of this.waking) look();
-    this.retryTransient();
+    if (client.connectionSnapshot() === "connected") this.retryTransient();
   }
 
   /** The chats whose waiting messages are going now. */
@@ -435,8 +435,8 @@ export class Outbox {
       const cutOff = !replaced && transport(error) && client.connectionSnapshot() === "connected";
       const tries = (this.get(requestId)?.tries ?? 0) + (cutOff ? 1 : 0);
       this.set(requestId, { stage: "failed", error: message(error), tries: replaced ? 0 : tries, transient: replaced || (transport(error) && tries <= RETRIES) });
-      // Cut short by a client the session has replaced: straight on over the new one (from where it got to).
-      if (replaced) queueMicrotask(() => void this.again(requestId));
+      // Cut short by a client the session has replaced: on over the new one (from where it got to), now or once that is connected.
+      if (replaced) queueMicrotask(() => { if (this.client.connectionSnapshot() === "connected") void this.again(requestId); });
       // Cut off while the connection stands (a gateway in front of Perry): no reconnect will come to send it, so it is tried again shortly.
       else if (cutOff && tries <= RETRIES) {
         void pause(RETRY_MS * 2 ** (tries - 1), this.life.signal).then(() => {
