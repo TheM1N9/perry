@@ -39,13 +39,13 @@ export function deriveHomeEmptyState(input: {
   if (input.search) {
     return {
       title: "Nothing found",
-      detail: `No chat has “${input.search}” in its title or messages.`,
+      detail: `No chat${input.project ? ` in ${input.project}` : ""} has “${input.search}” in its title or messages.`,
       loading: false,
     };
   }
 
   if (input.project) {
-    return { title: "No chats yet", detail: `New chats you start here stay in ${input.project}.`, loading: false };
+    return { title: input.settledCount > 0 ? "All settled" : "No chats yet", detail: `New chats you start here stay in ${input.project}.`, loading: false };
   }
 
   if (input.settledCount > 0) {

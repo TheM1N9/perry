@@ -23,6 +23,8 @@ const REFUSED = /Unexpected argument (settled|personal|preview|projectId)/;
 type Known = { key: string; settled: boolean; personal: boolean; preview: boolean; projectId: boolean };
 const NONE = { settled: false, personal: false, preview: false, projectId: false };
 let refused: Known = { key: "", ...NONE };
+/** Whether the paired Perry has settling, as far as its chat list has said. */
+export const canSettle = (key: string) => refused.key !== key || !refused.settled;
 
 /**
  * `settled`: only settled chats (true), only the rest (false), or all (unset, as while searching). `settledKnown`

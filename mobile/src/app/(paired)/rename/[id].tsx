@@ -21,8 +21,8 @@ export default function RenameChat() {
   // Open under this, so it is there at once.
   const chat = useOptionalQuery(api.dashboard.getChat, { key, id }).value;
   const rename = useMutation(api.dashboard.renameChat);
-  /** What was typed, over the name it was typed over. */
-  const [typed, setTyped] = useState<{ title: string; over: string } | null>(null);
+  /** What was typed, over the name it was typed over; unset once Perry refused it, which the owner has read: saving again means it. */
+  const [typed, setTyped] = useState<{ title: string; over?: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState("");
   const shown = useRef(true);
@@ -38,12 +38,11 @@ export default function RenameChat() {
       await rename.withOptimisticUpdate((store, args) => {
         const now = store.getQuery(api.dashboard.getChat, { key, id });
         if (now) store.setQuery(api.dashboard.getChat, { key, id }, { ...now, title: args.title });
-      })({ key, id, title: typed.title.trim(), previous: typed.over });
+      })({ key, id, title: typed.title.trim(), previous: typed.over ?? chat.title });
       if (shown.current) router.back();
     } catch (cause) {
       setProblem(errorText(cause));
-      // Read: saving again means it.
-      setTyped({ ...typed, over: chat.title });
+      setTyped({ title: typed.title });
       setSaving(false);
     }
   };
@@ -51,7 +50,7 @@ export default function RenameChat() {
     <Sheet title="Rename chat" testID="rename-chat">
       <ListSection>
         <AppTextInput testID="chat-name" className="min-h-[48px] rounded-none border-0 bg-transparent px-[14px]" accessibilityLabel="Chat name" value={title} maxLength={100} autoFocus selectTextOnFocus returnKeyType="done"
-          onChangeText={(next) => setTyped({ title: next, over: typed?.over ?? chat?.title ?? "" })} onSubmitEditing={() => void save()} />
+          onChangeText={(next) => setTyped({ title: next, ...(typed ? { over: typed.over } : { over: chat?.title ?? "" }) })} onSubmitEditing={() => void save()} />
       </ListSection>
       {problem ? <Text accessibilityRole="alert" className="px-1 text-sm text-danger-foreground">{problem}</Text> : null}
       <Button label="Save" tone="primary" fullWidth loading={saving} disabled={!ready} onPress={() => void save()} />

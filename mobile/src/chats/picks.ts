@@ -75,11 +75,14 @@ export function openNewChat(serverId: string, projectId?: Id<"projects">) {
   const draft = readDraft(serverId, "new");
   const next = projectId ?? (draft.text.trim() || draft.files.length ? picks.projectId : undefined);
   const access = picks.access === "full" ? undefined : picks.access;
-  if (access !== picks.access || next !== picks.projectId) setNewPicks(serverId, { ...picks, access, projectId: next });
+  if (access !== picks.access || next !== picks.projectId) setNewPicks(serverId, { ...inProject(picks, next), access });
 }
 
+/** A project can have a computer of its own: one picked before goes with the project it was picked in. */
+const inProject = (picks: Picks, projectId: Id<"projects"> | undefined): Picks => projectId === picks.projectId ? picks : { ...picks, projectId, runnerId: undefined };
+
 /** The project the next new chat starts in. */
-export const pickNewProject = (serverId: string, projectId: Id<"projects"> | undefined) => setNewPicks(serverId, { ...newPicks(serverId), projectId });
+export const pickNewProject = (serverId: string, projectId: Id<"projects"> | undefined) => setNewPicks(serverId, inProject(newPicks(serverId), projectId));
 export const useNewProject = (serverId: string) => useSyncExternalStore(subscribe, () => newPicks(serverId).projectId, () => newPicks(serverId).projectId);
 
 export function clearPicks() {
@@ -149,7 +152,9 @@ export function useChatPicks(server: { key: string; serverId: string }, id: Id<"
   const asked = id && chat === null ? "skip" as const : scope;
   const computersRead = useQuiet(api.computers.options, asked);
   const computersNow = computersRead.gone ? null : computersRead.value;
-  const all = (computersNow === undefined ? (id ? undefined : known.computers) : computersNow && computersNow.computers as Computer[]) ?? null;
+  // Until Perry says which a project's chats can use, only the one picked in it is known to be among them.
+  const before = project ? known.computers?.filter((item) => item.id === (sending ?? own).runnerId) : known.computers;
+  const all = (computersNow === undefined ? (id ? undefined : before) : computersNow && computersNow.computers as Computer[]) ?? null;
   const usable = useMemo(() => all?.filter((item) => item.online && item.engines.length) ?? [], [all]);
   // A computer picked for a new chat that has gone offline since is not where it runs.
   const target = id ? undefined : usable.find((item) => item.id === (sending ?? own).runnerId);

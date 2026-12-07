@@ -1,5 +1,6 @@
-import { Stack, useRouter } from "expo-router";
+import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { View } from "react-native";
+import type { Id } from "@/convex/_generated/dataModel";
 import { deletesIn } from "@/lib/settled";
 import type { ChatListItem } from "~/chats/contract";
 import { chatLabel, chatLine, when } from "~/chats/labels";
@@ -25,14 +26,15 @@ export { ScreenError as ErrorBoundary } from "~/ui";
 /**
  * Settled chats, newest settled first as Perry pages them, each a swipe from coming back (convex/settle.ts), in the
  * Chats tab's rows (T3 Code's, src/t3), under the tab's glass header. A settled chat Perry deletes after the owner's
- * days says when. Only the owner's own chats, as on Chats: a schedule's are on the Board.
+ * days says when. Only the owner's own chats, as on Chats: a schedule's are on the Board. `project`: only that one's, from its chats.
  */
 export default function Settled() {
+  const { project } = useLocalSearchParams<{ project?: Id<"projects"> }>();
   const { session, connection } = usePerry();
   const { key } = session!.server;
   const router = useRouter();
   const theme = useUniwindTheme();
-  const { chats, loadingFirst, loadingMore, error, loadMore } = useChatPages(key, "", true, true);
+  const { chats, loadingFirst, loadingMore, error, loadMore } = useChatPages(key, "", true, true, project);
   const projects = useProjects(session!.server);
   const { unsettle, undo, dismiss } = useSettleChat(key);
   const offline = connection.status !== "online" && connection.status !== "connecting";

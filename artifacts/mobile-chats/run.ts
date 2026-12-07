@@ -860,8 +860,11 @@ try {
   await tap('[data-testid="rename-chat"] [aria-label="Save"]');
   const renameSaid = await until(async () => (await text()).includes("renamed to “Renamed elsewhere” meanwhile"), "what happened to the name", 10).then(() => true, () => false);
   check("renameSaysItChangedMeanwhile", renameSaid && conversation(projectChat)?.title === "Renamed elsewhere" && await visible(nameBox), { title: conversation(projectChat)?.title });
-  await tap('[data-testid="rename-chat"] [aria-label="Close"]');
+  // Said once: saving again means it.
+  await tap('[data-testid="rename-chat"] [aria-label="Save"]');
   await sheet("rename-chat", false);
+  check("savingTheNameAgainMeansIt", conversation(projectChat)?.title === "Typed here", { title: conversation(projectChat)?.title });
+  await call("dashboard:renameChat", { key: KEY, id: projectChat, title: "Renamed elsewhere" });
 
   // Opened from Chats, so Settle goes back there.
   await go("/");
@@ -892,6 +895,23 @@ try {
   await tap('[data-testid="project"] [aria-label="Save"]');
   await sheet("project", false);
   check("instructionsSavedAndAskedAbout", instructionsThere === "Prices always include fitting." && askedFirst && projectNamed("Kitchen refit")?.instructions === "Keep the budget under 9,000.", { instructionsThere, askedFirst, now: projectNamed("Kitchen refit")?.instructions });
+
+  // Its one chat settled: the project says so and leads to it, and a search in it says where it looked.
+  await call("settle:settleChat", { key: KEY, id: projectChat });
+  const saysSettled = await until(async () => (await text()).includes("All settled") && Boolean((await top('[data-testid="settled-row"]'))?.includes("Settled (1)")), "the project's settled chat", 15).then(() => true, () => false);
+  await shot("25j-project-all-settled");
+  await tap('[role="button"][aria-label="Search chats"]');
+  await until(() => visible('input[aria-label="Search chats"]'), "the search field", 10);
+  await type('input[aria-label="Search chats"]', "zebra");
+  const saysWhere = await until(async () => (await text()).includes("No chat in Kitchen refit has “zebra”"), "where it looked", 15).then(() => true, () => false);
+  await tap('[role="button"][aria-label="Close search"]');
+  await until(() => visible('[data-testid="settled-row"]'), "Settled again", 15);
+  await tap('[data-testid="settled-row"]');
+  const onlyIts = await until(async () => await js(`[...document.querySelectorAll('[data-testid="settled-chat"]')].filter((e) => e.checkVisibility()).length`) === 1, "only the project's settled chat", 15).then(() => true, () => false);
+  await shot("25k-project-settled");
+  check("projectLeadsToItsSettledChats", saysSettled && saysWhere && onlyIts, { saysSettled, saysWhere, onlyIts });
+  await call("settle:unsettleChat", { key: KEY, id: projectChat });
+  await toChats();
 
   // A message written for the project without a connection, the project deleted elsewhere meanwhile.
   await tap('[aria-label="New chat"]');

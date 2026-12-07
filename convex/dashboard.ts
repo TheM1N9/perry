@@ -257,12 +257,17 @@ async function riffChats(ctx: QueryCtx): Promise<Set<Id<"conversations">>> {
  * reading about as many rows as it gives: the pinned few, then a merge of each channel's newest-first index that
  * stops once the page is full. listChats' order, without collecting every chat. `wanted` narrows it (settled or not).
  */
-async function listedPage(ctx: QueryCtx, after: ChatPlace | undefined, limit: number, wanted: (chat: Doc<"conversations">) => boolean = () => true, newest = false): Promise<Doc<"conversations">[]> {
+async function listedPage(ctx: QueryCtx, after: ChatPlace | undefined, limit: number, wanted: (chat: Doc<"conversations">) => boolean = () => true, newest = false, projectId?: Id<"projects">): Promise<Doc<"conversations">[]> {
   const riff = await riffChats(ctx);
   const listed = (chat: Doc<"conversations">) => (LISTED as readonly string[]).includes(chat.channel) && !riff.has(chat._id) && wanted(chat);
   // `newest`: by last activity alone, pinned chats among the rest (the first page only).
   const place = newest ? (chat: Doc<"conversations">): ChatPlace => [0, chat.lastMessageAt, chat._id] : placeOf;
   const later = (chat: Doc<"conversations">) => !after || byPlace(place(chat), after) > 0;
+  // One project's are few: all of them, rather than every chat there is.
+  if (projectId) {
+    return (await ctx.db.query("conversations").withIndex("by_project", (q) => q.eq("projectId", projectId)).collect())
+      .filter((chat) => listed(chat) && later(chat)).sort((a, b) => byPlace(place(a), place(b))).slice(0, limit);
+  }
   const page: Doc<"conversations">[] = [];
   if (!newest && (!after || after[0] > 0)) {
     const pinned = (await ctx.db.query("conversations").withIndex("by_pinned", (q) => q.gt("pinnedAt", 0)).order("desc").collect())
@@ -408,7 +413,7 @@ export const listChatsPage = query({
     const search = args.search?.trim().slice(0, 200) ?? "";
     if (!search) {
       // One more than asked says whether another page follows.
-      const found = await listedPage(ctx, after, args.numItems + 1, wanted, args.newest === true);
+      const found = await listedPage(ctx, after, args.numItems + 1, wanted, args.newest === true, args.projectId ?? undefined);
       const shown = found.slice(0, args.numItems);
       return { page: await withPreviews(await chatSummaries(ctx, shown), shown), isDone: found.length <= args.numItems, continueCursor: shown.length ? placeOf(shown[shown.length - 1]).join(":") : args.cursor ?? "" };
     }

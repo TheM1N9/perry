@@ -144,13 +144,15 @@ export class Outbox {
     if (this.client.connectionSnapshot() === "connected") this.retryTransient();
   }
 
-  /** Asks Perry whether it has a message, until it answers, or the message is removed or sent again meanwhile. */
+  /** Asks Perry whether it has a message, until it answers, or the message is sent again meanwhile. One removed meanwhile may have taken its chat's picks along already. */
   private async confirm(requestId: string, chatId: Id<"conversations">) {
     for (;;) {
       await this.connected(this.life.signal);
-      if (this.closed || this.get(requestId)?.stage !== "failed") return;
+      const item = this.get(requestId);
+      if (this.closed || (item && item.stage !== "failed")) return;
       try {
         const sent = await this.client.query(api.dashboard.sendReceipt, { key: this.key, id: chatId, requestId });
+        if (sent && !this.closed && !this.get(requestId) && this.unsent.delete(chatId)) this.changed();
         if (sent && this.get(requestId)?.stage === "failed" && !this.running.has(requestId)) this.reached(requestId, chatId);
         return;
       } catch (error) {

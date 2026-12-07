@@ -299,7 +299,7 @@ function AskBar({ meeting, disabled, onHeight }: { meeting: MeetingView; disable
     if (item?.chatId) {
       setAsking(null);
       setText("");
-      router.push({ pathname: "/chat/[id]", params: { id: item.chatId } });
+      router.push({ pathname: "/chat/[id]", params: { id: item.chatId, from: "library" } });
     } else if (item?.stage === "failed" && !item.transient) {
       // A new chat that never became one is taken back, and the question stays in the field to try again. One cut off
       // by the connection stays asking: the outbox sends it again once Perry is back.

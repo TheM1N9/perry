@@ -101,6 +101,9 @@ check reads attachments from Perry's tables instead.
 - Instructions can't be changed, or typed ones go without a word →
   `instructionsSavedAndAskedAbout`; deleting a project takes its chats along, or leaves
   Chats empty on it → `deletedProjectKeepsItsChats`.
+- A project whose chats are all settled says it has none, shows no way to them, or lists other
+  projects' settled chats; a search in it says no chat has the words → `projectLeadsToItsSettledChats`.
+- A name refused once is refused again when saved on purpose → `savingTheNameAgainMeansIt`.
 - A new chat's project is deleted before its message goes, and the message is stuck →
   `messageForADeletedProjectStillGoes`.
 - A Perry from before these settings shows a broken control, or refuses the message →

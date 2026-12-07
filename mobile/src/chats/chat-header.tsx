@@ -10,6 +10,7 @@ import { AppText as Text } from "~/t3/components/ui/AppText";
 import { Toast } from "~/t3/components/ui/Toast";
 import type { Id } from "@/convex/_generated/dataModel";
 import { ChatMenu } from "./chat-menu";
+import { canSettle } from "./pages";
 import { onMove, useMoveChat, type Project } from "./projects";
 import { settleInList, useSettleChat } from "./settle";
 
@@ -68,7 +69,7 @@ export function ChatOptions({ chatKey, id, chat, busy, projects, offline, inList
   const running = chat.isRunning || busy;
   return (
     <ChatMenu projects={chat.channel === "web" && !chat.contact ? projects : null} project={chat.project} movable={!running}
-      settled={settled} settleable={settled || !running} disabled={offline} renames={!chat.contact}
+      settled={settled} settleable={canSettle(chatKey) ? settled || !running : undefined} disabled={offline} renames={!chat.contact}
       onMove={onMoveTo}
       onPickProject={() => router.push({ pathname: "/pick-project", params: { chat: id } })}
       onRename={() => router.push({ pathname: "/rename/[id]", params: { id } })}
@@ -83,7 +84,7 @@ export function ChatOptions({ chatKey, id, chat, busy, projects, offline, inList
 /** Moves the open chat and says so over its composer, with Undo. */
 export function useMoving(server: { key: string; serverId: string }, id: ChatId | undefined, project: Project | undefined): [(to: Project | null) => void, ReactNode] {
   const move = useMoveChat(server);
-  const [said, setSaid] = useState<{ message: string; back?: Project | null } | null>(null);
+  const [said, setSaid] = useState<{ id: ChatId; message: string; back?: Project | null } | null>(null);
   useEffect(() => {
     if (!said) return;
     const timer = setTimeout(() => setSaid(null), said.back === undefined ? FAILED_MS : UNDO_MS);
@@ -92,15 +93,17 @@ export function useMoving(server: { key: string; serverId: string }, id: ChatId 
   // One after another: an Undo never reaches Perry before what it undoes.
   const last = useRef<Promise<void>>(Promise.resolve());
   const go = (to: Project | null, undoing = false) => {
-    if (!id || to?.id === project?.id) return;
-    setSaid(undoing ? null : { message: to ? `Moved to ${to.name}` : "Taken out of the project", back: project ?? null });
-    last.current = last.current.then(() => move(id, to)).catch((cause: unknown) => setSaid({ message: `Couldn't move it: ${errorText(cause)}` }));
+    // Undo goes even when the chat still shows where it was: the move it undoes may be waiting its turn.
+    if (!id || (!undoing && to?.id === project?.id)) return;
+    setSaid(undoing ? null : { id, message: to ? `Moved to ${to.name}` : "Taken out of the project", back: project ?? null });
+    last.current = last.current.then(() => move(id, to)).catch((cause: unknown) => setSaid({ id, message: `Couldn't move it: ${errorText(cause)}` }));
   };
   const latest = useRef(go);
   useEffect(() => { latest.current = go; });
   useEffect(() => id ? onMove(id, (to) => latest.current(to)) : undefined, [id]);
   const back = said?.back;
-  return [go, said ? (
+  // The screen can go on to another chat (a notification): what was said is not about that one.
+  return [go, said && said.id === id ? (
     <View key={said.message} testID="moved" className="px-4 pb-2" pointerEvents="box-none">
       {back === undefined ? <Toast message={said.message} tone="danger" dismissMode="button" onDismiss={() => setSaid(null)} opaque />
         : <Toast message={said.message} dismissMode="swipe" onDismiss={() => setSaid(null)} opaque action={{ label: "Undo", onPress: () => go(back, true) }} />}

@@ -9,7 +9,7 @@
  * Without a connection a message can still be written and sent; a line over the composer says it waits.
  */
 import * as Haptics from "expo-haptics";
-import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
+import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Platform, useColorScheme, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -71,7 +71,7 @@ function waitingLine(connection: Connection): string | null {
 const CONTENT_MAX_WIDTH = 720;
 
 export default function Thread() {
-  // `approval`, `question`: what a notification opened the chat for (src/push/payload.ts). `from`: the Board or its work.
+  // `approval`, `question`: what a notification opened the chat for (src/push/payload.ts). `from`: the Board, its work, or the Library.
   const { id: param, approval: focusApproval, question: focusQuestion, from, opening } = useLocalSearchParams<{ id: string; approval?: string; question?: string; from?: string; opening?: string }>();
   const fresh = param === "new";
   const { session, connection } = usePerry();
@@ -401,7 +401,7 @@ export default function Thread() {
   const title = fresh ? "New chat" : chat?.title ?? (id ? knownTitle(client, id) : undefined) ?? kept?.title ?? "";
   if (!fresh && chat === null) {
     return <View style={{ flex: 1, backgroundColor: theme["--color-screen"] }}>
-      <Stack.Screen options={{ title: "Chat" }} />
+      <ChatHeader title="Chat" background={theme["--color-screen"]} menu={null} />
       <Empty title="This chat isn't here" message="It may have been deleted, or not synced to this computer yet." />
     </View>;
   }

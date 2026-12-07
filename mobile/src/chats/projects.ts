@@ -48,8 +48,8 @@ export function useProjects({ key, serverId }: Server): Project[] | null {
   useEffect(() => {
     if (!live || live === JSON.stringify(heldFor(serverId).projects)) return;
     const projects = JSON.parse(live) as Project[];
-    const { made } = heldFor(serverId);
-    hold(serverId, { projects, ...(made && projects.some((project) => project.id === made.id) ? { made: null } : {}) });
+    // Perry's list, newer than one just made here, says whether that is there.
+    hold(serverId, { projects, made: null });
     writeKept(KEPT, { serverId, projects });
   }, [live, serverId]);
   const { gone } = read;
@@ -83,12 +83,15 @@ export function chooseProject(serverId: string, what: For, id: ProjectId | undef
   else hold(serverId, { filter: id ?? null });
 }
 
-/** The project the Chats tab shows now, for the New chat button beside the tabs. */
-export const shownProjectId = (serverId: string): ProjectId | undefined => heldFor(serverId).filter ?? undefined;
+/** The project the Chats tab shows now, for the New chat button beside the tabs; none once it is deleted. */
+export function shownProjectId(serverId: string): ProjectId | undefined {
+  const { projects, made, filter } = heldFor(serverId);
+  return filter && (made?.id === filter || projects?.some((project) => project.id === filter)) ? filter : undefined;
+}
 
 /** Made here: chosen at once for what it was made for. */
 export function madeProject(serverId: string, what: For, project: Project) {
-  hold(serverId, { made: project });
+  if (!heldFor(serverId).projects?.some((other) => other.id === project.id)) hold(serverId, { made: project });
   chooseProject(serverId, what, project.id);
 }
 
@@ -112,10 +115,14 @@ export function useMoveChat({ key, serverId }: Server) {
 
 // --- What a chat asks of, and is asked by, the screens around it ------------------------------------------------------
 
-/** The open chats that can be moved, each by its own screen, which says so with Undo: for the list of projects over it. */
-const movers = new Map<string, (project: Project | null) => void>();
+/** The open chats that can be moved, each by its own screens, the newest last, which say so with Undo: for the list of projects over them. */
+const movers = new Map<string, Array<(project: Project | null) => void>>();
 export function onMove(chat: string, move: (project: Project | null) => void): () => void {
-  movers.set(chat, move);
-  return () => { if (movers.get(chat) === move) movers.delete(chat); };
+  movers.set(chat, [...movers.get(chat) ?? [], move]);
+  return () => {
+    const left = movers.get(chat)?.filter((other) => other !== move);
+    if (left?.length) movers.set(chat, left);
+    else movers.delete(chat);
+  };
 }
-export const moveOpenChat = (chat: string, project: Project | null) => movers.get(chat)?.(project);
+export const moveOpenChat = (chat: string, project: Project | null) => movers.get(chat)?.at(-1)?.(project);

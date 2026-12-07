@@ -157,7 +157,7 @@ export default function Chats() {
   const project = projectsKnown ? picked : undefined;
   // Read ahead, so Instructions opens on them.
   useQuiet(api.projects.get, project ? { key, id: project.id } : "skip");
-  const ownSettled = useLiveMaybe<number>(settledCountName, settledKnown ? { key, personal: true } : null);
+  const ownSettled = useLiveMaybe<number>(settledCountName, settledKnown ? { key, personal: true, ...(project ? { projectId: project.id } : {}) } : null);
   // A Perry from before `personal` counts every settled chat, as it did.
   const ownRefused = Boolean(ownSettled.error?.message.includes("personal"));
   const allSettled = useLiveMaybe<number>(settledCountName, settledKnown && ownRefused ? { key } : null);
@@ -386,13 +386,13 @@ export default function Chats() {
     </View>
   );
   // Settled is a shelf at the end with its count, there from the first page on.
-  const settledShown = !readOnly && !search && !project && Boolean(settledCount.value);
+  const settledShown = !readOnly && !search && Boolean(settledCount.value);
   const footer = loadingMoreShown || settledShown ? (
     <View>
       {loadingMoreShown ? <View className="items-center py-4"><AppActivityIndicator colorClassName="accent-icon-muted" accessibilityLabel="Loading more chats" /></View> : null}
       {settledShown ? (
         <ThreadListV2SectionLink testID="settled-row" label={`Settled (${settledCount.value})`}
-          accessibilityLabel={`Settled, ${settledCount.value} ${settledCount.value === 1 ? "chat" : "chats"}`} onPress={() => router.push("/settled")} />
+          accessibilityLabel={`Settled, ${settledCount.value} ${settledCount.value === 1 ? "chat" : "chats"}`} onPress={() => router.push({ pathname: "/settled", params: project ? { project: project.id } : {} })} />
       ) : null}
     </View>
   ) : null;
