@@ -46,7 +46,7 @@ E-numbers (E1–E78) are the apps plan's edge cases. Where a scenario is one of 
 | P3.1 | The connection drops every few seconds through a reply | Reconnects by itself (backoff 1, 2, 5, 10, 30 s, E14). The reply ends up complete on screen, nothing doubled (E23). | B17 | not yet run |
 | P3.2 | Steers in a gap between drops | The steer reaches Perry once, whatever answer is lost. | B17 | not yet run |
 | P3.3 | The answer to a send is lost in a tunnel | "Checking…", then sent or "Not sent" with Retry. Never sent twice (E30). | B16 | not yet run |
-| P3.4 | Types a message offline | It can be sent: the chat says it waits, and it goes once, by itself, when the connection is back. Unsent, the draft stays. | B18 | not yet run |
+| P3.4 | Types a message offline | It can be sent: the chat says it waits, and it goes once, by itself, when the connection is back. Unsent, the draft stays. | B18 (the draft); mobile-chats `offlineMessagesWaitAndGoInOrder` (sending) | not yet run |
 | P3.5 | Train Wi-Fi's sign-in page answers instead of Perry | The banner names the sign-in page, not "Perry is down" (E19). Recovers by itself once signed in. | B31 | not yet run |
 | P3.6 | Garbage in place of an answer: HTML with a 200, half a JSON body | No crash, no "Unexpected token". A read is asked again; a write is checked. | B30 | not yet run |
 | P3.7 | Every answer takes 6 seconds | Screens load slowly but load; one tap sends one message. | B32 | not yet run |
@@ -124,7 +124,7 @@ E-numbers (E1–E78) are the apps plan's edge cases. Where a scenario is one of 
 | A20 | The server answering with garbage | P3.6. | B30 | not yet run |
 | A21 | A 60 MB file | Refused before upload, with the 50 MB limit named (E34). | covered: chats area (pick.ts `admit`) | covered |
 | A22 | 11 attachments | Refused, "up to 10" (E34). | covered: chats area | covered |
-| A23 | Holding the mic and getting a phone call | The partial recording is kept (E38). | not run: needs a real phone | not run |
+| A23 | Holding the mic and getting a phone call | The partial recording is kept (E38). | not run: needs a real phone | not run: a chat has no mic for now (E38 is set aside) |
 | A24 | A pairing link opened from another app with a server id that doesn't match | "A different Perry answers…". The code is never sent to it (E10). | covered: pairing/network area | covered |
 | A25 | 10 wrong codes in a row | The code closes; a fresh one on demand (E2, E73). | covered: pairing/network area | covered |
 | A26 | Opening a deep link to a chat that was deleted | "This chat isn't here". | covered: chats area | covered |

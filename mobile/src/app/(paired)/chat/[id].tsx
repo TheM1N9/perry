@@ -211,9 +211,10 @@ export default function Thread() {
       list.push({ kind: "failure", key: `failure:${chat.lastErrorRunId ?? "last"}`, failure: { error: chat.lastError, errorCode: chat.lastErrorCode } });
     }
     for (const item of sending) (item.duringReply && live ? later : list).push({ kind: "outgoing", key: `sent:${item.requestId}`, outgoing: item });
-    if (live && id) list.push({ kind: "live", key: `live:${id}`, id, ...(lastReplyId ? { after: lastReplyId } : {}), ...(since !== undefined ? { since } : {}) });
+    // Once what is saved is here: what is being written comes after the last of it.
+    if (live && id && status !== "LoadingFirstPage") list.push({ kind: "live", key: `live:${id}`, id, ...(lastReplyId ? { after: lastReplyId } : {}), ...(since !== undefined ? { since } : {}) });
     return [...list, ...later];
-  }, [messages, sending, live, chat, id, runs, works, since, firstRun, lastReplyId]);
+  }, [messages, sending, live, chat, id, runs, works, since, firstRun, lastReplyId, status]);
 
   // --- The list -------------------------------------------------------------------------------------------------
   const listRef = useRef<FeedListRef>(null);
