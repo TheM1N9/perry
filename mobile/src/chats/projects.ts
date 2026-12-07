@@ -101,12 +101,12 @@ export function removedProject(serverId: string, id: ProjectId) {
   hold(serverId, { projects: projects?.filter((project) => project.id !== id) ?? null, ...(made?.id === id ? { made: null } : {}), ...(filter === id ? { filter: null } : {}) });
 }
 
-/** Move a chat into a project, or out of one with null. It shows there at once; Perry's answer settles it, or puts it back. */
+/** Move a chat into a project, or out of one with null. It shows there at once; Perry's answer settles it, or puts it back. A computer picked for it stays behind, as a project can have its own. */
 export function useMoveChat({ key, serverId }: Server) {
   const client = useConvex();
   const move = useMutation(api.projects.moveChat);
   return useMemo(() => async (id: Id<"conversations">, project: Project | null) => {
-    await outboxFor({ serverId, key }, client).insteadOfPicks(id, ["projectId"], () => move.withOptimisticUpdate((store) => {
+    await outboxFor({ serverId, key }, client).insteadOfPicks(id, ["projectId", "runnerId"], () => move.withOptimisticUpdate((store) => {
       const { project: _was, ...chat } = store.getQuery(api.dashboard.getChat, { key, id }) ?? {} as never;
       if (chat.title !== undefined) store.setQuery(api.dashboard.getChat, { key, id }, { ...chat, ...(project ? { project } : {}) });
     })({ key, id, projectId: project?.id ?? null }));

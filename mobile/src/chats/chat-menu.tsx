@@ -47,7 +47,12 @@ export function ChatMenu({ projects, project, movable, settled, settleable, disa
       onPressAction={({ nativeEvent: { event } }) => {
         if (event === "rename") onRename();
         else if (event === "settle") onSettle();
-        else if (event.startsWith("to:")) onMove(projects?.find((item) => `to:${item.id}` === event) ?? null);
+        else if (event === "to:") onMove(null);
+        else {
+          // One deleted while the menu was open is nowhere to move to.
+          const to = projects?.find((item) => `to:${item.id}` === event);
+          if (to) onMove(to);
+        }
       }}>
       <Pressable testID="chat-menu" accessibilityRole="button" accessibilityLabel="Chat options" hitSlop={4} className="size-[36px] items-center justify-center">
         <SymbolView name="ellipsis" size={20} tintColorClassName="accent-icon" type="monochrome" />

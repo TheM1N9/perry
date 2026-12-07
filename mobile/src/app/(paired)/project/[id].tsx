@@ -14,6 +14,7 @@ import { useAsk } from "~/board/ask";
 import { useQuiet } from "~/chats/picks";
 import { madeProject, removedProject, useProjects, type For } from "~/chats/projects";
 import { usePerry } from "~/perry/provider";
+import { useUnsent } from "~/perry/unsent";
 import { AppText as Text, AppTextInput } from "~/t3/components/ui/AppText";
 import { Button } from "~/t3/components/ui/Button";
 import { ListSection } from "~/t3/components/ui/ListSection";
@@ -55,6 +56,7 @@ export default function ProjectSheet() {
 
   // Swiped down over something typed, it asks; saved, deleted or let go of, it closes.
   const typed = nextName !== wasName || (instructions !== null && instructions.trim() !== (project?.instructions ?? ""));
+  useUnsent(typed && !done && !gone ? `${nextName} ${instructions ?? ""}` : "");
   usePreventRemove(!done && !gone && (typed || busy !== null), () => {
     if (!busy) ask({ title: fresh ? "Discard this project?" : "Discard your changes?", choice: { label: "Discard", destructive: true }, onChoose: () => setDone(true) });
   });

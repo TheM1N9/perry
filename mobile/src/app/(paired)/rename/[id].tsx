@@ -1,11 +1,13 @@
 /** A chat's name, from its menu. Renamed elsewhere meanwhile (or by Perry, naming it), it says so instead of replacing that. */
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
+import { BackendError } from "@/client/backend";
 import { useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { errorText } from "@/lib/format";
 import { usePerry } from "~/perry/provider";
+import { useUnsent } from "~/perry/unsent";
 import { AppText as Text, AppTextInput } from "~/t3/components/ui/AppText";
 import { Button } from "~/t3/components/ui/Button";
 import { ListSection } from "~/t3/components/ui/ListSection";
@@ -28,6 +30,7 @@ export default function RenameChat() {
   const shown = useRef(true);
   useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
   const title = typed?.title ?? chat?.title ?? "";
+  useUnsent(typed && title !== chat?.title ? title : "");
   const ready = Boolean(chat && title.trim()) && connection.status === "online" && !saving;
   const save = async () => {
     if (!ready || !chat) return;
@@ -42,14 +45,14 @@ export default function RenameChat() {
       if (shown.current) router.back();
     } catch (cause) {
       setProblem(errorText(cause));
-      setTyped({ title: typed.title });
+      if (cause instanceof BackendError && cause.status === 400) setTyped({ title: typed.title });
       setSaving(false);
     }
   };
   return (
     <Sheet title="Rename chat" testID="rename-chat">
       <ListSection>
-        <AppTextInput testID="chat-name" className="min-h-[48px] rounded-none border-0 bg-transparent px-[14px]" accessibilityLabel="Chat name" value={title} maxLength={100} autoFocus selectTextOnFocus returnKeyType="done"
+        <AppTextInput testID="chat-name" className="min-h-[48px] rounded-none border-0 bg-transparent px-[14px]" accessibilityLabel="Chat name" value={title} maxLength={100} autoFocus selectTextOnFocus editable={!saving} returnKeyType="done"
           onChangeText={(next) => setTyped({ title: next, ...(typed ? { over: typed.over } : { over: chat?.title ?? "" }) })} onSubmitEditing={() => void save()} />
       </ListSection>
       {problem ? <Text accessibilityRole="alert" className="px-1 text-sm text-danger-foreground">{problem}</Text> : null}

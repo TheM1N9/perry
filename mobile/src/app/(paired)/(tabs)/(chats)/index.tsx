@@ -21,9 +21,8 @@ import { readCachedChats, writeCachedChats, type CachedChat } from "~/chats/cach
 import type { ChatListItem } from "~/chats/contract";
 import { chatLabel, chatLine, when } from "~/chats/labels";
 import { isWaiting, outboxFor, useOutbox } from "~/chats/outbox";
-import { takeBack } from "~/chats/picks";
 import { useChatPages } from "~/chats/pages";
-import { openNewChat, useQuiet } from "~/chats/picks";
+import { openNewChat, takeBack, useQuiet } from "~/chats/picks";
 import { NO_PROJECT, Pill, ProjectMenu } from "~/chats/project-menu";
 import { useProjects, useShownProject } from "~/chats/projects";
 import { onSettle, settledCountName, useLiveMaybe, useSettleChat } from "~/chats/settle";

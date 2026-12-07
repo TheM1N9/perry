@@ -14,7 +14,7 @@ export function MicButton({ voice, disabled }: { voice: ReturnType<typeof useVoi
   return (
     <View {...(disabled ? {} : voice.responder)} accessible accessibilityRole="button" accessibilityLabel="Voice note"
       accessibilityHint="Hold to record, release to send. Slide left to cancel. Tap to record hands-free."
-      accessibilityActions={[{ name: "activate" }]} onAccessibilityAction={() => voice.toggle()}
+      accessibilityState={{ disabled }} accessibilityActions={disabled ? [] : [{ name: "activate" }]} onAccessibilityAction={disabled ? undefined : () => voice.toggle()}
       className="size-[44px] shrink-0 items-center justify-center" style={{ opacity: disabled ? 0.4 : 1 }}>
       <View className={voice.state.phase === "idle" ? "size-[30px] items-center justify-center rounded-full" : "size-[30px] items-center justify-center rounded-full bg-danger"}>
         <SymbolView name="mic" size={18} tintColorClassName={voice.state.phase === "idle" ? "accent-icon" : "accent-danger-foreground"} type="monochrome" />

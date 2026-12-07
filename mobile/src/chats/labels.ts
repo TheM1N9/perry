@@ -44,7 +44,7 @@ function ordinal(position: number): string {
 }
 
 /**
- * Job, task, agent and project chats are labelled (E33); a messaging app's chat says which. Perry's chats with
+ * Job, task and agent chats are labelled (E33), a project's by chatLine; a messaging app's chat says which. Perry's chats with
  * other people come first: the owner only reads those (E31, E32).
  */
 export function chatLabel(chat: Pick<ChatSummary, "channel" | "jobId" | "systemJob" | "taskId" | "isAgent" | "contact">): string | undefined {

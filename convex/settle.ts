@@ -243,7 +243,7 @@ export const setRetention = mutation({
  * only the owner's own, without a schedule's (the phone's Chats leaves those to the Board). `projectId`: that project's.
  */
 export const settledCount = query({
-  args: { key: v.string(), personal: v.optional(v.boolean()), projectId: v.optional(v.id("projects")) },
+  args: { key: v.string(), personal: v.optional(v.boolean()), projectId: v.optional(v.string()) },
   returns: v.number(),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);

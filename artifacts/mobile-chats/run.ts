@@ -808,7 +808,10 @@ try {
   await showProject("All projects");
   await until(async () => (await rowLabels()).length > 5, "every chat again", 15);
   const inAll = (await rowLabels()).find((label) => label.includes("Kitchen refit"));
-  // Perry's answer held back: what shows is what the phone has.
+  // Opened again, so nothing of the project is held, and Perry's answer held back: what shows is from the whole list.
+  await go("/");
+  await until(async () => (await rowLabels()).length > 5 && Boolean((await top(pill))), "every chat after opening again", 30);
+  await sleep(1500);
   holdListMs = 6000;
   await showProject("Kitchen refit");
   const atOnce = await rowLabels();

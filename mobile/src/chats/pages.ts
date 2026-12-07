@@ -84,14 +84,15 @@ export function useChatPages(key: string, search: string, settled?: boolean, per
   const fresh = loaded.flatMap((page) => page.page);
   const complete = loaded.length === chain.length;
   // One project's chats before Perry has sent them, or all of them again after: from the whole list as it last showed.
-  const whole = useRef<{ base: string; chats: ChatListItem[] }>({ base, chats: [] });
-  const every = whole.current.base === base && !search ? whole.current.chats : [];
+  // Not once the vault has changed since: what it hides now may be in its previews.
+  const whole = useRef<{ base: string; generation: number; chats: ChatListItem[] }>({ base, generation: 0, chats: [] });
+  const every = whole.current.base === base && whole.current.generation === client.unshownGeneration && !search ? whole.current.chats : [];
   const previous = shown.current.scope === scope ? shown.current.chats : inProject ? every.filter((chat) => chat.projectId === inProject) : every;
   const merged = complete || previous.length <= fresh.length ? fresh : [...fresh, ...previous.slice(fresh.length)];
   const seen = new Set<string>();
   const chats = merged.filter((chat) => !seen.has(chat.id) && Boolean(seen.add(chat.id)));
   if (loaded.length) shown.current = { scope, chats };
-  if (loaded.length && !search && !inProject) whole.current = { base, chats };
+  if (loaded.length && !search && !inProject) whole.current = { base, generation: client.unshownGeneration, chats };
 
   const done = Boolean(complete && loaded.at(-1)?.isDone);
   const loadMore = useCallback(() => {

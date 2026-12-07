@@ -227,7 +227,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     <Text className={cn("text-xs tabular-nums", tone.time)}>{props.timeLabel}</Text>
   ) : null;
   // T3's mobile layout: the title and the time on top, the run status in the time's place; under it the chat's kind or
-  // what an approval wants after its small icon, and the last message.
+  // project, or what an approval wants, after its small icon, then the last message, and the engine at the end.
   const words = props.asks ?? props.preview;
   const secondLine = Boolean(props.label || words || props.engine);
   const cardContent = (

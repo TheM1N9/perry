@@ -142,7 +142,8 @@ stays, read only, and says it can't reach Perry; with nothing kept, the tab says
 
 The app opens on New chat (`src/perry/place.tsx`): back within 15 minutes it is where
 it was, also after the phone closed it; after that it is New chat, with what was typed
-still there. A notification or a link goes to what it is about instead. The tabs are
+still there, unless an answer, a note or a title is half typed: that screen stays
+(`src/perry/unsent.ts`). A notification or a link goes to what it is about instead. The tabs are
 under it: Back shows Chats, and the button at the right, "2 waiting", the Board.
 
 A chat has one composer (`src/chats/composer.tsx`), the same with the keyboard open or

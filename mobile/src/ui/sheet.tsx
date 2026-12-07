@@ -1,6 +1,6 @@
 /**
  * A sheet of Perry's own over a screen: its name and Close, which stay in reach, over what scrolls. As tall as what it
- * holds on iPhone (sheetOptions, (paired)/_layout.tsx) and kept above the keyboard; a page of its own on Android.
+ * holds on iPhone (`sheet`, (paired)/_layout.tsx) and kept above the keyboard; a page of its own on Android.
  */
 import { router } from "expo-router";
 import type { ReactNode } from "react";

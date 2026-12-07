@@ -19,7 +19,7 @@ const DESKTOP_AREAS: ReadonlyArray<{ title?: string; areas: readonly Area[] }> =
   { areas: [
     { label: "Riff", line: "Dictate and edit documents", icon: "mic" },
     { label: "Brain", line: "What Perry knows, as pages you can read and write", icon: "brain" },
-    { label: "Projects", line: "Instructions and project memory", icon: "folder" },
+    { label: "Projects", line: "What Perry remembers for each", icon: "folder" },
     { label: "Apps & skills", line: "Connectors and skills", icon: "square.grid.2x2" },
     { label: "Tasks and schedules", line: "Making and changing them", icon: "calendar.badge.clock" },
     { label: "Meeting recording", line: "Taking notes of a call, and note templates", icon: "headphones" },
