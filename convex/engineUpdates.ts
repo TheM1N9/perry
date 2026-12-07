@@ -128,7 +128,7 @@ export const recover = mutation({
       if (row.status === "running") {
         await ctx.db.patch(row._id, {
           status: "error", finishedAt: Date.now(),
-          error: `Perry restarted on this computer during the update. ${ENGINE_LABELS[row.engine]}'s version above is what it has now; try again if it is still old.`,
+          error: `Perry restarted on this computer during the update. If ${ENGINE_LABELS[row.engine]} is still old, try again.`,
         });
       }
     }

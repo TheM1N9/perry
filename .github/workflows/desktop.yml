@@ -1,4 +1,4 @@
-# The Perry desktop app's installers (docs/desktop-install.md): a dmg for each Mac processor, a Windows
+# The Perry desktop app's installers (docs/desktop-install.md): a dmg for Apple Silicon Macs, a Windows
 # installer, and a Linux AppImage and deb, built by pet/installer from pet/ and kept as workflow artifacts.
 # Unsigned until the owner adds the signing certificates as repository secrets (docs/desktop-install.md, "Signing"):
 # then a build of main or a tag is signed, and the Mac app notarised, with a zip beside each dmg that the installed
@@ -14,7 +14,11 @@
 # no GitHub login and stay the same from build to build: releases/download/nightly/<file>. The perry command's release
 # archives (prebuilt.yml, called here) go up with them, from the same commit, so the app and the command in a nightly
 # are the same version, with SHA256SUMS over every file, which install.sh and install.ps1 check. So every push to main
-# that changes Perry, not only the app, builds a nightly.
+# that changes Perry or his phone app, not only the desktop app, builds a nightly.
+#
+# A nightly also carries the phone app's JavaScript as a signed update for the iPhone app already installed
+# (phone-app.tar.gz, mobile/README.md, "Updates"), and each Perry in it carries the same one to serve. It never holds a
+# nightly back: when it can't be built or signed, the nightly goes out without one.
 #
 # A v1.2.0 tag publishes the stable release the same way, as GitHub's latest release (releases/latest/download/<file>).
 # Each version is named in prebuilt.yml (pet/desktop/version.js): 1.2.0 from the tag, 1.2.0-nightly.<run> from main.
@@ -38,7 +42,6 @@ on:
     paths-ignore:
       - 'docs/**'
       - 'site/**'
-      - 'mobile/**'
       - 'film/**'
       - '**/*.md'
   workflow_dispatch:
@@ -53,18 +56,25 @@ concurrency:
 
 jobs:
   # Perry prebuilt and the perry command's release archives, which the installers carry and the nightly publishes.
+  # On main they wait for the phone app's update, which Perry carries, and are built without it when there is none.
   prebuilt:
+    needs: phone-sign
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/prebuilt.yml
+    with:
+      phone-app: ${{ needs.phone-sign.result == 'success' }}
 
   build:
     name: installers (${{ matrix.name }})
     needs: prebuilt
+    # Said, as a job is skipped by default when one anywhere before it was: the phone update's are, off main.
+    if: ${{ !cancelled() && needs.prebuilt.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # What each carries: the perry command's release, for each Mac processor, for Windows, for Linux.
-          - { name: macOS, os: macos-latest, perry: perry-cli-darwin-* }
+          # What each carries: the perry command's release, for Apple Silicon Macs, for Windows, for Linux.
+          - { name: macOS, os: macos-latest, perry: perry-cli-darwin-arm64 }
           - { name: Windows, os: windows-latest, perry: perry-cli-win32-x64 }
           - { name: Linux, os: ubuntu-latest, perry: perry-cli-linux-x64 }
     runs-on: ${{ matrix.os }}
@@ -127,14 +137,14 @@ jobs:
           AZURE_SIGNING_ACCOUNT: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_SIGNING_ACCOUNT || '' }}
           AZURE_SIGNING_PROFILE: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_SIGNING_PROFILE || '' }}
           AZURE_SIGNING_PUBLISHER: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name != 'pull_request' && runner.os == 'Windows' && secrets.AZURE_SIGNING_PUBLISHER || '' }}
-      # Each packaged app's own program loads its native libraries (the Intel one under Rosetta on an Apple Silicon runner).
+      # Each packaged app's own program loads its native libraries.
       # uiohook-napi needs a display to load on Linux, which the runner gets from Xvfb.
       # Pi, an npm engine that is a Node script, installed by the carried Perry with no Node on PATH (smoke-artifact.mjs).
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}pnpm --dir pet/installer run smoke
         env:
           PERRY_SMOKE_ENGINE: pi
       # The disk image itself, as a Mac owner opens it: its app carries Perry, whose own command runs on the Node he
-      # carries, with no Node on PATH (the runner's processor's image; the other is built the same way).
+      # carries, with no Node on PATH.
       - name: The disk image carries Perry
         if: runner.os == 'macOS'
         run: |
@@ -188,10 +198,70 @@ jobs:
           # Installers are compressed already.
           compression-level: 0
 
+  # The phone app's JavaScript as an update. Packages run here, so the key to sign it with isn't here. Only in this
+  # repository: a fork has no key, and GitHub would make it an environment open to every branch.
+  phone:
+    name: phone update
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'TheM1N9/perry'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: pnpm --dir mobile install --frozen-lockfile
+      # Without push, as the app is built with a free Apple ID: an update is only for a build like it.
+      - run: node scripts/app-update.mjs "$RUNNER_TEMP/phone-app"
+        working-directory: mobile
+        env:
+          PERRY_IOS_PUSH: 'off'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: phone-app-unsigned
+          path: ${{ runner.temp }}/phone-app
+          retention-days: 1
+          if-no-files-found: error
+
+  # Signed with the key in the phone-app-signing environment, which only main may use. Nothing is installed here: the key is
+  # handed to one step, which runs Node and nothing else.
+  phone-sign:
+    name: phone update, signed
+    needs: phone
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: phone-app-signing
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: phone-app-unsigned
+          path: ${{ runner.temp }}/phone-app
+      - run: node mobile/scripts/sign-app-update.mjs "$RUNNER_TEMP/phone-app" mobile/certs/phone-updates.crt "$GITHUB_SHA"
+        env:
+          PHONE_UPDATE_KEY: ${{ secrets.PHONE_UPDATE_KEY }}
+      - run: tar -czf "$RUNNER_TEMP/phone-app.tar.gz" -C "$RUNNER_TEMP" phone-app
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: phone-app
+          path: ${{ runner.temp }}/phone-app.tar.gz
+          retention-days: 14
+          if-no-files-found: error
+          compression-level: 0
+
   publish:
     name: ${{ startsWith(github.ref, 'refs/tags/v') && 'stable release' || 'nightly pre-release' }}
-    needs: [build, prebuilt]
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: [build, prebuilt, phone, phone-sign]
+    # Not held back by the phone update: a tag has none, and one that fails is left out.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.prebuilt.result == 'success' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -211,6 +281,13 @@ jobs:
           path: cli
           pattern: perry-cli-*
           merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.phone-sign.result == 'success'
+        with:
+          name: phone-app
+          path: out
+      - if: needs.phone.result != 'skipped' && needs.phone-sign.result != 'success'
+        run: echo "::warning::This nightly carries no phone update, which couldn't be built or signed."
       # The perry command's archives (perry-<target>.tar.gz, perry-win32-x64.zip), each checked against the checksum it
       # was packed with; every one, and every installer and update file, of the one version; then release.json naming
       # it, and one SHA256SUMS for every file in the release.
@@ -220,15 +297,13 @@ jobs:
         run: |
           set -euo pipefail
           (cd cli && cat ./*.sha256 | sha256sum -c -)
-          for target in darwin-arm64 darwin-x64 linux-x64; do test -f "cli/perry-$target.tar.gz"; done
+          for target in darwin-arm64 linux-x64; do test -f "cli/perry-$target.tar.gz"; done
           test -f cli/perry-win32-x64.zip
           version=$(tar -xzOf cli/perry-linux-x64.tar.gz perry/perry-artifact.json | jq -r .version)
-          for target in darwin-arm64 darwin-x64; do
-            test "$(tar -xzOf "cli/perry-$target.tar.gz" perry/perry-artifact.json | jq -r .version)" = "$version"
-          done
+          test "$(tar -xzOf cli/perry-darwin-arm64.tar.gz perry/perry-artifact.json | jq -r .version)" = "$version"
           test "$(unzip -p cli/perry-win32-x64.zip perry/perry-artifact.json | jq -r .version)" = "$version"
           for file in out/latest*.yml; do grep -qxF "version: $version" "$file" || { echo "::error::$file is not $version"; exit 1; }; done
-          for file in latest.yml latest-mac.yml latest-linux.yml Perry-mac-arm64.dmg Perry-mac-x64.dmg Perry-win-x64.exe; do test -f "out/$file"; done
+          for file in latest.yml latest-mac.yml latest-linux.yml Perry-mac-arm64.dmg Perry-win-x64.exe; do test -f "out/$file"; done
           cp cli/perry-*.tar.gz cli/perry-*.zip out/
           jq -n --arg version "$version" --arg commit "$GITHUB_SHA" --arg channel "$CHANNEL" '{version: $version, commit: $commit, channel: $channel}' > out/release.json
           (cd out && sha256sum -- * > SHA256SUMS)
@@ -244,7 +319,7 @@ jobs:
           STABLE: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
           set -euo pipefail
-          mac="Mac (macOS 13 or later): use the arm64 dmg on Apple Silicon and x64 on an Intel Mac."
+          mac="Mac (Apple Silicon, macOS 13 or later): use the arm64 dmg. There is no Intel Mac app."
           [ "$MAC_NOTARISED" = true ] || mac="$mac Not notarised yet: the first time it's blocked, open System Settings › Privacy & Security and choose Open Anyway."
           windows="Windows: run the exe."
           [ "$WINDOWS_SIGNED" = true ] || windows="Windows: not signed yet, so choose More info › Run anyway."

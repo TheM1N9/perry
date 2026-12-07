@@ -13,6 +13,7 @@
  *   scripts/perry.mjs …         the perry command and the scripts it runs (setup, service, doctor, pair)
  *   server/*-worker.mjs         the dashboard's model workers, started from its folder
  *   skills/                     the skills Perry ships with
+ *   phone-app/                  the iPhone app's update from the same commit, signed, when there is one
  *   perry-artifact.json         which Perry this is, and what it was built for
  *
  * Perry's own code is bundled; every package stays a package, loaded from node_modules the way it was written to be.
@@ -43,7 +44,7 @@ const ENTRIES = [
   "scripts/perry.ts", "scripts/setup.ts", "scripts/service.ts", "scripts/doctor.ts", "scripts/pair.ts", "scripts/telemetry.ts",
 ];
 /** Files used as they are: started by path, or read from Perry's folder. */
-const AS_IS = ["runner/pty-host.cjs", "runner/engines/opencode-permissions", "skills", "server/embed-worker.mjs", "server/dictation-worker.mjs", "server/whatsapp-voice-worker.mjs", "scripts/windows-launcher.cs", "scripts/windows-browser-import.cs", "LICENSE", "NOTICE"];
+const AS_IS = ["runner/pty-host.cjs", "runner/engines/opencode-permissions", "skills", "server/embed-worker.mjs", "server/dictation-worker.mjs", "server/whatsapp-voice-worker.mjs", "server/anywhere-worker.mjs", "scripts/windows-launcher.cs", "scripts/windows-browser-import.cs", "LICENSE", "NOTICE"];
 
 /**
  * The packages Next's server leaves external, each found by a hashed name in <dir>/.next/node_modules linked to the
@@ -175,6 +176,9 @@ console.log(`  ${added} files added to node_modules`);
 for (const entry of ENTRIES) cpSync(join(STAGE, entry.replace(/\.ts$/, ".mjs")), join(OUT, entry.replace(/\.ts$/, ".mjs")));
 rmSync(STAGE, { recursive: true, force: true });
 for (const path of AS_IS) cpSync(join(ROOT, path), join(OUT, path), { recursive: true });
+
+// The iPhone app's update (desktop.yml's phone jobs), which this Perry serves as it is (server/phone-app.ts).
+if (process.env.PERRY_PHONE_APP) cpSync(process.env.PERRY_PHONE_APP, join(OUT, "phone-app"), { recursive: true });
 
 // --- This system only -------------------------------------------------------------
 

@@ -1,169 +1,158 @@
 "use client";
 
 import Link from "next/link";
-import { RefreshCwIcon } from "lucide-react";
+import { CircleXIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { useMutation, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { ENGINE_LABELS } from "@/convex/lib/engines";
-import { resetsText, standing, usedNow, WARN_PERCENT, type PlanWindow } from "@/convex/lib/usage";
+import { ENGINE_LABELS, type EngineKind } from "@/convex/lib/engines";
+import { evenLeft, FRESH_MS, standing, usedNow, WARN_PERCENT, type EngineUsage, type PlanWindow } from "@/convex/lib/usage";
 import type { EngineOverview, ShareItem, UsageOverview as UsageView } from "@/convex/usage";
-import { ago, fullDate, plural, timeOf, useNow } from "@/lib/format";
+import { ago, plural, timeOf, useNow } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ChannelIcon, EmptyState, List, ListSkeleton, Section, type Tone } from "../common";
+import { EmptyState, InfoTip, ListSkeleton, Section, TextTip } from "../common";
 
 const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 /** "1.2M tokens", "840 tokens". */
-export const tokens = (count: number) => `${compact.format(count)} ${count === 1 ? "token" : "tokens"}`;
+const tokens = (count: number) => `${compact.format(count)} ${count === 1 ? "token" : "tokens"}`;
+/** "730K tokens, 21 replies", or only the replies of an engine that counts no tokens. */
+export const usedText = ({ tokens: count, turns }: { tokens: number; turns: number }) => [count > 0 && tokens(count), plural(turns, "reply", "replies")].filter(Boolean).join(", ");
 
 const KINDS: Record<ShareItem["kind"], string> = { chat: "Chat", contact: "With someone", job: "Schedule", task: "Background task" };
 
-/** Settings → Engines' plans: each engine's limits as it reports them, and Perry's share of them. Unreadable, the engines still show. */
+/** Settings → Engines' plans: what each computer read of them, and what Perry used. Unreadable, the engines still show. */
 export function usePlans() {
   const { dashboardKey } = useSession();
   return useOptionalQuery(api.usage.overview, { key: dashboardKey });
 }
 
-/** Asks the computers to read every plan again, spinning while they do. */
-export function RefreshPlans({ overview, now }: { overview: UsageView; now: number }) {
+const DAY_MS = 24 * 60 * 60_000;
+/** The time alone today, "Wed 09:00" within the week, and "Dec 27" beyond it, where a weekday would read as this week's. */
+const resetTime = (at: number, now: number) => new Date(at).toDateString() === new Date(now).toDateString() ? timeOf(at)
+  : new Date(at).toLocaleString(undefined, Math.abs(at - now) < 6 * DAY_MS ? { weekday: "short", hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric" });
+
+/** How long ago, for the middle of a sentence. */
+const agoInWords = (at: number, now: number) => ago(at, now).replace(/^now$/, "just now");
+
+/** When this computer last read its plans, and on the first one, having every computer read them again. */
+export function PlansRead({ overview, runnerId, signedIn, refresh, now }: { overview: UsageView; runnerId: Id<"runners">; signedIn: EngineKind[]; refresh: boolean; now: number }) {
   const { dashboardKey } = useSession();
-  const refresh = useMutation(api.usage.requestRefresh);
+  const request = useMutation(api.usage.requestRefresh);
+  // The newest reading that came through: `overview.readAt` counts the failed ones too.
+  const readAt = Math.max(0, ...overview.engines.map((engine) => signedIn.includes(engine.kind) && engine.readings[runnerId]?.limits?.at || 0));
+  const { refreshAt } = overview;
   // Reading: asked for within the last half minute and no computer has read since; then it stops spinning either way.
-  const reading = Boolean(overview.refreshAt && (overview.readAt ?? 0) < overview.refreshAt && Date.now() - overview.refreshAt < 30_000);
-  if (overview.computers === 0) return null;
+  const reading = Boolean(refreshAt && Math.max(0, ...Object.values(overview.readAt)) < refreshAt && Date.now() - refreshAt < 30_000);
   return (
-    <Tooltip>
-      <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Refresh usage" aria-busy={reading || undefined} disabled={reading}
-        onClick={() => void refresh({ key: dashboardKey }).catch(() => toast.error("Couldn't ask for a refresh."))} />}>
-        <RefreshCwIcon className={cn(reading && "animate-spin")} />
-      </TooltipTrigger>
-      <TooltipContent>{reading ? "Reading your plans…" : overview.readAt ? `Refresh usage · read ${ago(overview.readAt, now)}` : "Refresh usage"}</TooltipContent>
-    </Tooltip>
+    <span className="flex items-center gap-1 text-xs text-muted-foreground">
+      {readAt > 0 && <span>Read {agoInWords(readAt, now)}</span>}
+      {refresh && (
+        <Tooltip>
+          <TooltipTrigger render={<Button variant="ghost" size="icon-sm" className="relative touch-manipulation before:absolute before:-inset-1.5" aria-label="Read usage again" aria-busy={reading || undefined} aria-disabled={reading || undefined}
+            onClick={() => !reading && void request({ key: dashboardKey }).catch(() => toast.error("Couldn't read usage again."))} />}>
+            <RefreshCwIcon className={cn(reading && "animate-spin")} />
+          </TooltipTrigger>
+          <TooltipContent>{reading ? "Reading your plans…" : "Read usage again"}</TooltipContent>
+        </Tooltip>
+      )}
+    </span>
   );
 }
 
-/** Only a plan running out says so; one with room left needs no word. */
-export function planState(engine: EngineOverview, now: number): { tone: Tone; label: string } | null {
-  const { level } = standing(engine.usage, now);
-  return level === "out" ? { tone: "danger", label: "Used up" } : level === "low" ? { tone: "warning", label: "Running low" } : null;
+/** A few words with the icon of their kind, so colour is never the only sign. */
+export function Note({ tone, children }: { tone: "warning" | "danger"; children: ReactNode }) {
+  const Icon = tone === "danger" ? CircleXIcon : TriangleAlertIcon;
+  return <span className={cn("inline-flex items-center gap-1 text-xs", tone === "danger" ? "text-destructive" : "text-warning")}><Icon aria-hidden className="size-3.5 shrink-0" />{children}</span>;
 }
 
-/**
- * One engine's plan, under its row in Settings → Engines: each of its windows, how full, when it resets, and
- * Perry's part of it. All of the owner's use counts, not only Perry's. The last reading stays while its computer is
- * offline or the engine is signed out; with nothing to tell, there is nothing here. The reading's plan is named when
- * it isn't `accountPlan`, the one the row says: another computer's account, or one since signed out. What went wrong on
- * a computer other than the row's, `runnerId`, says which.
- */
-export function PlanUsage({ engine, runnerId, accountPlan, now }: { engine: EngineOverview; runnerId: Id<"runners">; accountPlan?: string; now: number }) {
-  const limits = engine.usage?.limits;
-  const unread = engine.usage?.unread;
-  const { hit } = standing(engine.usage, now);
-  const elsewhere = (part: "hit" | "unread") => engine.from[part]?.id !== runnerId ? engine.from[part]?.name : undefined;
-  const unreadOn = elsewhere("unread");
-  const hitOn = elsewhere("hit");
-  const week = engine.share.week;
-  const plan = limits?.plan && limits.plan.toLowerCase() !== accountPlan?.toLowerCase() ? limits.plan : undefined;
-  const windows = engine.reportsLimits ? limits?.windows ?? [] : [];
-  const reading = engine.reportsLimits && engine.signedIn;
-  if (!windows.length && !reading && !hit && !week.turns) return null;
+/** What to say beside an engine's account about its limits, when there is something: the read failed, it refused a reply, or it reports none. */
+export function planNote(engine: EngineOverview, usage: EngineUsage | undefined, online: boolean, now: number): ReactNode {
+  const { hit } = standing(usage, now);
+  if (hit) return <Note tone="danger">Hit its limit {new Date(hit.at).toDateString() === new Date(now).toDateString() ? "at " : ""}{resetTime(hit.at, now)}<InfoTip>{`“${hit.message.slice(0, 300)}”`}</InfoTip></Note>;
+  if (usage?.unread) return <Note tone="warning">Couldn&apos;t read its limits{usage.limits && `, last read ${agoInWords(usage.limits.at, now)}`}<InfoTip>{`“${usage.unread.message.slice(0, 300)}”${engine.kind === "claude" ? "" : " If it keeps happening, sign out and in again."}`}</InfoTip></Note>;
+  if (!engine.reportsLimits) return "Doesn't report its limits";
+  // A computer that is off reads nothing until it is back.
+  if (!usage?.limits) return online ? "Reading its limits…" : null;
+  if (!usage.limits.windows.length) return "No plan limits";
+  return now - usage.limits.at > FRESH_MS ? `Read ${ago(usage.limits.at, now)}` : null;
+}
+
+/** An engine's plan on one computer, as that computer last read it: what is left of each limit. All of the owner's use counts, not only Perry's. */
+export function PlanLeft({ engine, usage, now }: { engine: EngineOverview; usage?: EngineUsage; now: number }) {
+  const limits = usage?.limits;
+  if (!engine.reportsLimits || !limits?.windows.length) return null;
+  const old = now - limits.at > FRESH_MS;
   return (
-    <div className="mt-3 grid gap-2.5" data-plan={engine.kind}>
-      {windows.map((window) => <WindowRow key={window.id} window={window} share={engine.share.windows[window.id]} now={now} />)}
-      {reading && !windows.length && !unread && <p className="text-xs text-muted-foreground">Waiting for {engine.label} to report its limits…</p>}
-      {reading && unread && (
-        <p className="text-xs text-pretty text-muted-foreground">Couldn&apos;t read its limits{unreadOn && ` on ${unreadOn}`}: “{unread.message.slice(0, 300)}” If it keeps happening, sign in again{unreadOn && " there"}.</p>
-      )}
-      {hit && (
-        <p className="text-sm text-pretty text-destructive" role="alert">
-          {engine.label}{hitOn && ` on ${hitOn}`} refused a reply for your plan&apos;s limit at {new Date(hit.at).toDateString() === new Date(now).toDateString() ? timeOf(hit.at) : fullDate(hit.at)}: “{hit.message.slice(0, 300)}”
-        </p>
-      )}
-      <p className="text-xs text-muted-foreground">
-        {week.turns > 0
-          ? `Perry this week: ${engine.tokens === "none" ? plural(week.turns, "reply", "replies") : `${tokens(week.tokens)} over ${plural(week.turns, "reply", "replies")}`}`
-          : "Perry this week: nothing yet"}
-        {limits && ` · ${plan ? `${plan[0].toUpperCase()}${plan.slice(1)} plan, ` : ""}read ${ago(limits.at, now)}`}
-      </p>
-    </div>
+    <ul aria-label={`${ENGINE_LABELS[engine.kind]} limits`} className="mt-3 grid grid-cols-2 gap-x-7 gap-y-4 sm:grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))]" data-plan={engine.kind}>
+      {limits.windows.map((window) => <li key={window.id} className="min-w-0" data-window={window.id}><WindowLeft window={window} old={old} now={now} /></li>)}
+    </ul>
   );
 }
 
-/** One limit window: how full, how much is left and when it resets. */
-function WindowRow({ window, share, now }: { window: PlanWindow; share?: { tokens: number; turns: number }; now: number }) {
+/** One limit: what is left, beside what an even pace would have left, and when it resets. */
+function WindowLeft({ window, old, now }: { window: PlanWindow; old: boolean; now: number }) {
+  const name = <span className="text-xs text-muted-foreground">{window.label}</span>;
+  if (window.resetsAt && window.resetsAt <= now) return <>{name}<p className="mt-1 text-sm text-muted-foreground">Has reset since</p></>;
   const used = usedNow(window, now);
-  const resets = resetsText(window, now);
-  const bar = used >= 100 ? "[&_[data-slot=progress-indicator]]:bg-destructive" : used >= WARN_PERCENT ? "[&_[data-slot=progress-indicator]]:bg-warning" : "";
-  return (
-    <div>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
-        <span className="font-medium">{window.label}</span>
-        <span className={cn("nums", used >= 100 ? "font-medium text-destructive" : used >= WARN_PERCENT ? "font-medium text-warning" : "text-muted-foreground")}>
-          {Math.round(used)}% used · {Math.max(0, 100 - Math.round(used))}% left{resets ? ` · ${resets}` : window.resetsAt ? " · reset since" : ""}
-        </span>
-      </div>
-      <Progress value={used} aria-label={`${window.label}: ${Math.round(used)}% used`} className={cn("mt-1", bar)} />
-      {/* Nothing yet is said once, for the week, under the windows. */}
-      {share && share.turns > 0 && (
-        <p className="mt-1 text-xs text-muted-foreground">Perry in this window: {tokens(share.tokens)} over {plural(share.turns, "reply", "replies")}</p>
-      )}
-    </div>
-  );
-}
-
-/** Perry's own use: each engine's total this week, then what used the most. */
-function Share({ engines, items, now }: { engines: EngineOverview[]; items: ShareItem[]; now: number }) {
-  const used = engines.filter((engine) => engine.share.week.turns > 0);
-  if (!used.length) {
-    return <EmptyState title="Nothing yet this week" />;
-  }
+  const out = used >= 100;
+  // The last of it still shows as 1%: only what is gone reads as none.
+  const left = out ? 0 : Math.max(1, Math.round(100 - used));
+  const low = !out && used >= WARN_PERCENT;
+  const even = old ? undefined : evenLeft(window, now);
+  const pace = even === undefined ? `${left}% left` : `${left}% left. An even pace would leave ${Math.round(even)}%.`;
   return (
     <>
-      <div className="mb-4 flex flex-wrap gap-x-10 gap-y-3">
-        {used.map((engine) => (
-          <div key={engine.kind}>
-            <p className="text-xs text-muted-foreground">{engine.label}</p>
-            <p className="mt-0.5 text-lg font-semibold nums">{engine.tokens === "none" ? "—" : compact.format(engine.share.week.tokens)}</p>
-            <p className="text-xs text-muted-foreground">{engine.tokens === "none" ? `${plural(engine.share.week.turns, "reply", "replies")}; it reports no tokens` : `tokens over ${plural(engine.share.week.turns, "reply", "replies")}`}</p>
-          </div>
-        ))}
-      </div>
-      <List label="What used the most">
-        {items.map((item) => (
-          <li key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3">
-            {item.channel !== "deleted" && <ChannelIcon channel={item.channel} className="size-4 shrink-0 text-muted-foreground" />}
-            <div className="min-w-0 flex-1">
-              {item.channel === "deleted"
-                ? <p className="truncate text-sm font-medium text-muted-foreground">{item.title}</p>
-                : <Link href={`/chat/${item.id}`} className="block truncate text-sm font-medium hover:underline">{item.title}</Link>}
-              <p className="text-xs text-muted-foreground">
-                {KINDS[item.kind]} · {item.engines.map((kind) => ENGINE_LABELS[kind]).join(", ")} · last {ago(item.lastAt, now)}
-              </p>
-            </div>
-            <div className="text-right text-sm nums">
-              <p className="font-medium">{item.tokens ? tokens(item.tokens) : "No token count"}</p>
-              <p className="text-xs text-muted-foreground">{plural(item.turns, "reply", "replies")}</p>
-            </div>
-          </li>
-        ))}
-      </List>
+      <div className="flex min-h-4 flex-wrap items-center justify-between gap-x-2">{name}{low && <Note tone="warning">Running low</Note>}</div>
+      <p className={cn("mt-0.5 flex items-center gap-1.5 text-2xl leading-8 font-semibold tracking-tight nums", out && "text-destructive")}>
+        {out ? <><CircleXIcon aria-hidden className="size-5" />Used up</> : <span>{left}%<span className="text-sm font-medium tracking-normal"> left</span></span>}
+      </p>
+      <TextTip tip={pace} className="mt-1 block py-1">
+        <span className="sr-only">{pace}</span>
+        <span aria-hidden className={cn("relative block h-2 rounded-full", old ? "bg-muted" : out ? "bg-destructive/25" : low ? "bg-warning/25" : "bg-primary/20")}>
+          <span className={cn("absolute inset-y-0 left-0 rounded-full", old ? "bg-muted-foreground" : low ? "bg-warning" : "bg-primary")} style={{ width: `${left}%` }} />
+          {even !== undefined && <span className="absolute -inset-y-1 w-[3px] -translate-x-1/2 rounded-full bg-foreground ring-2 ring-background" style={{ left: `${even}%` }} data-even={Math.round(even)} />}
+        </span>
+      </TextTip>
+      {window.resetsAt && <p className="text-xs text-muted-foreground nums">{out ? "Back" : "Resets"} {resetTime(window.resetsAt, now)}</p>}
     </>
   );
 }
 
-/** Settings → Engines, last: what Perry's chats, schedules and background tasks used in the last 7 days. */
-export function PerryShare() {
+/** What the mark on the bars is. */
+export const EvenPaceKey = () => <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><span aria-hidden className="h-3.5 w-[3px] rounded-full bg-foreground" />Even pace</span>;
+
+/** Settings → Engines, last: which chats, schedules and background tasks used the most in the last 7 days. */
+export function PerryUsed() {
   const { value: overview, unavailable } = usePlans();
   const now = useNow(30_000);
+  const most = Math.max(1, ...(overview?.items ?? []).map((item) => item.tokens));
   return (
-    <Section title="Perry's share this week" tip="What Perry's chats, schedules and background tasks used in the last 7 days, as each engine reported it.">
-      {overview ? <Share engines={overview.engines} items={overview.items} now={now} />
-        : unavailable ? <EmptyState title="Couldn't read usage" /> : <ListSkeleton rows={3} />}
+    <Section title="What Perry used this week" className="mt-10 border-t-0 pt-0" actions={overview?.week.tokens ? <span className="text-xs text-muted-foreground nums">{tokens(overview.week.tokens)}</span> : undefined}>
+      {!overview ? unavailable ? <EmptyState title="Couldn't read usage" /> : <ListSkeleton rows={3} />
+        : !overview.items.length ? <p className="text-sm text-muted-foreground">Nothing yet</p>
+        : (
+          <ul aria-label="What used the most" className="grid gap-3">
+            {overview.items.map((item) => (
+              <li key={item.id} className="grid items-center gap-x-4 gap-y-1 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
+                <div className="min-w-0">
+                  {item.channel === "deleted" ? <p className="truncate text-sm font-medium text-muted-foreground">{item.title}</p>
+                    : <Link href={`/chat/${item.id}`} className="block truncate text-sm font-medium hover:underline">{item.title}</Link>}
+                  <p className="truncate text-xs text-muted-foreground">{KINDS[item.kind]}, {item.engines.map((kind) => ENGINE_LABELS[kind]).join(", ")}</p>
+                </div>
+                <TextTip tip={`${usedText(item)}. Last used ${agoInWords(item.lastAt, now)}.`} className="flex items-center gap-2 text-sm nums">
+                  {item.tokens > 0
+                    ? <><span aria-hidden className="h-3 min-w-0.5 rounded-r-sm bg-primary" style={{ width: `calc((100% - 4rem) * ${item.tokens / most})` }} />{compact.format(item.tokens)}<span className="sr-only"> tokens</span></>
+                    : <span className="text-xs text-muted-foreground">{plural(item.turns, "reply", "replies")}</span>}
+                </TextTip>
+              </li>
+            ))}
+          </ul>
+        )}
     </Section>
   );
 }

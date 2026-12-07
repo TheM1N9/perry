@@ -57,6 +57,28 @@ Android: `pnpm exec expo run:android` with Android Studio's SDK.
 Once installed, `pnpm --dir mobile start` serves the JavaScript to it; native
 changes (a new native module, `app.json`) need the build again.
 
+### Updates
+
+Each nightly carries the app's JavaScript and assets as an update for the iPhone
+app already installed (`phone-app.tar.gz`). `scripts/app-update.mjs` makes it and
+`scripts/sign-app-update.mjs` signs it, in two jobs of `desktop.yml`: the one that
+runs packages never has the key. An update is only for a build whose native side has
+the same hash (`fingerprint.config.js`); a change to a native module, a permission
+or `app.json` needs the app built again. Nightlies make it for an iPhone app built
+with `PERRY_IOS_PUSH=off`, so one built with push gets none.
+
+Perry serves it at `/api/phone-app` (`server/phone-app.ts`). A nightly of Perry
+carries the one made from its own commit. A stable release carries none yet, as the
+key is only for `main`. A Perry run from git gets the nightly's once an iPhone
+is paired, and only one no newer than himself.
+
+The app doesn't install updates yet. When it does, it will check them with the
+certificate it was built with, `certs/phone-updates.crt`, valid until December
+2046. Its private key is the secret `PHONE_UPDATE_KEY` of the GitHub environment
+`phone-app-signing`, which only `main` may use. A new certificate, or a lost key,
+means installing the app again. Without the key, or when the update can't be made,
+the nightly goes out without one.
+
 ### Pairing with Perry
 
 On the computer, open Perry's Settings → Devices and make a pairing code. On the

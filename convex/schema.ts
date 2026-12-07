@@ -597,7 +597,27 @@ export default defineSchema({
     })),
     /** The pet on a synced computer itself (server/sync): that computer's id. It has no key and cannot be removed. */
     host: v.optional(v.string()),
+    /** The phone's iroh public key: who it is when it reaches Perry from anywhere (anywhere.ts). Unset, it can't come that way. */
+    endpoint: v.optional(v.string()),
   }).index("by_key_hash", ["keyHash"]).index("by_install", ["installId"]),
+
+  /**
+   * One row: reaching this computer's Perry from anywhere (anywhere.ts, server/anywhere.ts). Never synced
+   * (server/sync/core.ts, LOCAL_TABLES): `key` is who this computer is, and two computers with one key would be taken
+   * for each other.
+   */
+  anywhere: defineTable({
+    on: v.boolean(),
+    /** The relays to use instead of iroh's public ones. */
+    relays: v.optional(v.array(v.string())),
+    /** This computer's private key, sealed like a saved credential (lib/credential-encryption.ts); made when first turned on. */
+    key: v.optional(v.string()),
+    /** Its public key, which phones dial. */
+    endpoint: v.optional(v.string()),
+    /** How the worker is doing while this is on; unset, it is starting. */
+    state: v.optional(v.union(v.literal("on"), v.literal("problem"))),
+    problem: v.optional(v.string()),
+  }),
 
   /**
    * Where to send a paired phone's notifications: its Expo push token

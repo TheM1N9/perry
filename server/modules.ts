@@ -3,6 +3,7 @@
 // Every module in convex/, by the name its functions are called by.
 
 import * as agentStore from "../convex/agentStore";
+import * as anywhere from "../convex/anywhere";
 import * as approvals from "../convex/approvals";
 import * as archive from "../convex/archive";
 import * as assistant from "../convex/assistant";
@@ -34,6 +35,7 @@ import * as internet from "../convex/internet";
 import * as jobs from "../convex/jobs";
 import * as lib_activity from "../convex/lib/activity";
 import * as lib_agent from "../convex/lib/agent";
+import * as lib_anywhere from "../convex/lib/anywhere";
 import * as lib_auth from "../convex/lib/auth";
 import * as lib_avatar from "../convex/lib/avatar";
 import * as lib_browser from "../convex/lib/browser";
@@ -108,6 +110,7 @@ import * as pages from "../convex/pages";
 import * as pause from "../convex/pause";
 import * as persona from "../convex/persona";
 import * as pet from "../convex/pet";
+import * as phoneApp from "../convex/phoneApp";
 import * as phoneInbox from "../convex/phoneInbox";
 import * as projects from "../convex/projects";
 import * as push from "../convex/push";
@@ -145,6 +148,7 @@ import * as workspace from "../convex/workspace";
 
 export const modules: Record<string, Record<string, unknown>> = {
   "agentStore": agentStore,
+  "anywhere": anywhere,
   "approvals": approvals,
   "archive": archive,
   "assistant": assistant,
@@ -176,6 +180,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "jobs": jobs,
   "lib/activity": lib_activity,
   "lib/agent": lib_agent,
+  "lib/anywhere": lib_anywhere,
   "lib/auth": lib_auth,
   "lib/avatar": lib_avatar,
   "lib/browser": lib_browser,
@@ -250,6 +255,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "pause": pause,
   "persona": persona,
   "pet": pet,
+  "phoneApp": phoneApp,
   "phoneInbox": phoneInbox,
   "projects": projects,
   "push": push,

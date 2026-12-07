@@ -13,6 +13,11 @@ name: Perry prebuilt
 
 on:
   workflow_call:
+    inputs:
+      phone-app:
+        description: This run has the phone app's signed update (its phone-app artifact), for Perry to carry
+        type: boolean
+        default: false
   workflow_dispatch:
 
 permissions:
@@ -31,7 +36,6 @@ jobs:
       matrix:
         include:
           - { target: darwin-arm64, os: macos-latest }
-          - { target: darwin-x64, os: macos-15-intel }
           - { target: linux-x64, os: ubuntu-latest }
           - { target: win32-x64, os: windows-latest }
     runs-on: ${{ matrix.os }}
@@ -73,6 +77,18 @@ jobs:
               echo "PERRY_VERSION=$version" >> "$GITHUB_ENV" ;;
             refs/heads/main) echo "PERRY_VERSION=$base-nightly.$RUN" >> "$GITHUB_ENV" ;;
           esac
+      # Perry serves it to the iPhone app (server/phone-app.ts), made from the same commit as he is.
+      - if: inputs.phone-app
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: phone-app
+          path: ${{ runner.temp }}/phone
+      - name: Unpack the phone app's update
+        if: inputs.phone-app
+        run: |
+          set -euo pipefail
+          tar -xzf "$TEMP_DIR/phone/phone-app.tar.gz" -C "$TEMP_DIR/phone"
+          echo "PERRY_PHONE_APP=$RUNNER_TEMP/phone/phone-app" >> "$GITHUB_ENV"
       - run: bun scripts/build-artifact.ts --out "$RUNNER_TEMP/build/perry"
       - name: Pack
         run: |
