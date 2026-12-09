@@ -804,10 +804,8 @@ async function serve() {
       authenticated = false;
       return {};
     })
-    .onRequest("session/new", loose<{ cwd: string; mcpServers: McpServer[]; _meta?: Record<string, unknown> }>, async ({ params }) => {
+    .onRequest("session/new", loose<{ cwd: string; mcpServers: McpServer[]; _meta?: Record<string, unknown> }>, ({ params }) => {
       log({ method: "session/new", cwd: params.cwd, mcpServers: params.mcpServers, meta: params._meta });
-      // FAKE_ACP_HOME/slow-session: an agent slow to start a session, so the turn stays "starting" for 8 s.
-      if (existsSync(join(HOME, "slow-session"))) await sleep(8000);
       if (profile === "droid" && !authenticated) {
         // Factory's pairing: a session asked for before it is turned away with a code, until the owner confirms it.
         const pairing = join(HOME, "droid-pairing");
