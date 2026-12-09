@@ -73,7 +73,7 @@ function Pet({ a }: { a: number }) {
       </Win>
       {a === 1 ? <div aria-hidden className="swap absolute left-[5.4%] top-[8%] z-10 h-[30%] w-[59.2%] rounded-[18px] shadow-[0_0_0_2.5px_var(--color-teal),0_0_40px_rgb(27_156_144/0.35)]"><span className="absolute -top-7 left-0 flex items-center gap-1.5 rounded-full bg-teal px-2.5 py-0.5 text-[11.5px] font-semibold text-white"><Eye size={12} />Perry is looking</span></div> : null}
       <Show when={a === 0} className="bottom-[10%] left-[8%]">
-        <Sticker className="flex items-center gap-2.5 rounded-full py-2 pl-2 pr-4"><kbd className="rounded-md bg-ink px-2 py-0.5 font-sans text-[12.5px] font-bold text-white">hold ⌥</kbd><span className="text-ink-2">“what&apos;s wrong with this?”</span></Sticker>
+        <Sticker className="flex items-center gap-2.5 rounded-full py-2 pl-2 pr-4"><kbd className="rounded-md bg-ink px-2 py-0.5 font-sans text-[12.5px] font-bold text-white">hold ⌘⇧Space</kbd><span className="text-ink-2">“what&apos;s wrong with this?”</span></Sticker>
       </Show>
       <Show when={a >= 1} className="right-[30%] top-[44%]">
         <Sticker className="w-[250px] rounded-br-md">{a === 1 ? "Line 42 maps over items before they’ve loaded. Want me to fix it?" : "Fixed. The build passes now."}
@@ -152,37 +152,37 @@ export function Features() {
   return (
     <div id="features">
       <Seen className="px-5 pb-6 pt-28 text-center md:pt-36">
-        <h2 className="serif text-[48px] md:text-[72px]"><span className="rise block">Not a chat window.</span><i className="rise block" style={d(80)}>A second pair of hands.</i></h2>
+        <h2 className="rise serif mx-auto max-w-[17ch] text-[48px] md:text-[72px]">Other assistants tell you how. Perry just does it.</h2>
         <p className="rise mt-5 text-[18px] text-ink-3" style={d(160)}>Perry works on your computer, with your files, apps and accounts.</p>
       </Seen>
-      <Chapter id="computers" label="All your computers" backdrop="/v7/panel-sky.jpg" title={<>Start on your Mac.<br /><i>Finish on your PC.</i></>}
+      <Chapter id="computers" label="All your computers" backdrop="/v7/panel-sky.jpg" title="Ask from your laptop. Let the gaming PC do the heavy lifting."
         notes={[{ title: "Ask on any of them", line: "Pair your computers once. Each runs all of Perry, synced both ways." },
           { title: "Say “do this on my PC”", line: "The chat moves to the computer that has what the job needs, files and all." },
           { title: "Get the result anywhere", line: "When it's done, the link lands on your phone." }]}
         peek={<Obj i={2} width={170} className="absolute -bottom-10 -left-10 rotate-[-8deg]" />}>
         {(a) => <Computers a={a} />}
       </Chapter>
-      <Chapter id="pet" flip label="A Pet on your desktop" backdrop="/v7/panel-desk.jpg" title={<>He sits in the corner<br /><i>of your screen.</i></>}
-        notes={[{ title: "Talk to him", line: "Hold a key and speak. Your voice is transcribed on your computer." },
+      <Chapter id="pet" flip label="A Pet on your desktop" backdrop="/v7/panel-desk.jpg" title={<>Stuck? Hold <span className="whitespace-nowrap">⌘⇧Space</span> and ask.</>}
+        notes={[{ title: "Talk to him", line: "Hold ⌘⇧Space (Ctrl+Shift+Space on Windows) and speak. Your voice is transcribed on your computer." },
           { title: "Show him what you're stuck on", line: "He looks at the window and tells you what he sees." },
           { title: "Let him fix it", line: "Say yes and he does it, right there." }]}
         peek={<Clay src="/v7/perry-fedora-laptop.png" width={280} className="pointer-events-none absolute -bottom-12 -right-10 w-[clamp(170px,26%,280px)]" />}>
         {(a) => <Pet a={a} />}
       </Chapter>
-      <Chapter id="meetings" label="Meeting notes" backdrop="/v7/panel-meadow.jpg" title={<>Your calls,<br /><i>written down.</i></>}
+      <Chapter id="meetings" label="Meeting notes" backdrop="/v7/panel-meadow.jpg" title="Stop being the note-taker."
         notes={[{ title: "It notices the call", line: "When your mic is in use, the Pet offers to take notes. You decide." },
           { title: "It transcribes on your computer", line: "Nothing is sent anywhere to be transcribed." },
           { title: "It writes it up", line: "A summary and who's doing what, before you've closed the tab." }]}
         peek={<Obj i={4} width={150} className="absolute -right-8 -top-12 rotate-[10deg]" />}>
         {(a) => <Meetings a={a} />}
       </Chapter>
-      <Chapter id="brain" flip label="A memory you can see" backdrop="/v7/panel-dusk.jpg" title={<>It remembers.<br /><i>You can look.</i></>}
+      <Chapter id="brain" flip label="A memory you can see" backdrop="/v7/panel-dusk.jpg" title="Its memory is a folder you can open."
         notes={[{ title: "Everything becomes a page", line: "Tell Perry something once and it keeps it, in a page you can read." },
           { title: "Linked to what it's about", line: "People, projects and days, on one map you can explore." },
           { title: "Yours to edit", line: "Open any page, fix it, or take it out." }]}>
         {(a) => <Brain a={a} />}
       </Chapter>
-      <Chapter id="board" label="Starts the work itself" backdrop="/v7/panel-paper.jpg" title={<>Hand it the work.<br /><i>Keep the yes.</i></>}
+      <Chapter id="board" label="Starts the work itself" backdrop="/v7/panel-paper.jpg" title="It drafts the reply. You hit send."
         notes={[{ title: "It finds what needs doing", line: "In your email and calendar, and gets it ready." },
           { title: "Nothing leaves without your yes", line: "Sending, publishing, deleting and spending always ask first, even on WhatsApp." },
           { title: "Then it's done", line: "Every step is on the card. Accept it, or ask for changes." }]}

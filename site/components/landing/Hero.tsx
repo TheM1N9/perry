@@ -94,7 +94,7 @@ export function Hero() {
 
         {/* the line, and the way in */}
         <div className="absolute inset-x-0 bottom-[9%] px-5 text-center">
-          <p className="enter text-[22px] font-medium tracking-[-0.01em] md:text-[27px]" style={d(300)}>The AI assistant that lives on your computer.</p>
+          <p className="enter text-[22px] font-medium tracking-[-0.01em] md:text-[27px]" style={d(300)}>Your computer, now taking requests.</p>
           <p className="enter mx-auto mt-3 max-w-[52ch] text-[16px] text-ink-3 md:text-[18px]" style={d(380)}>Message it from anywhere. It does the work on your machine, and asks before anything leaves.</p>
           <div className="enter mt-8" style={d(460)}><Downloads from="hero" /></div>
         </div>

@@ -27,25 +27,25 @@ function Card({ title, line, image, pos = "50% 50%", children, delay }: { title:
 export function Everyday() {
   return (
     <Seen as="section" id="everyday" aria-labelledby="everyday-title" className="mx-auto max-w-[1320px] px-5 pb-10 pt-24 md:px-10">
-      <h2 id="everyday-title" className="serif text-center text-[44px] md:text-[60px]"><span className="rise block">And the everyday things,</span><i className="rise block" style={d(80)}>done properly.</i></h2>
+      <h2 id="everyday-title" className="rise serif text-center text-[44px] md:text-[60px]">Plus the chores you keep putting off.</h2>
       <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-        <Card delay={120} title="Message it from anywhere" line="WhatsApp, Telegram, the phone app or the web. A few messages in a row read as one ask." image="/v7/panel-meadow.jpg" pos="50% 80%">
+        <Card delay={120} title="Text it like a friend" line="WhatsApp, Telegram, the phone app or the web. A few messages in a row read as one ask." image="/v7/panel-meadow.jpg" pos="50% 80%">
           <div className="flex gap-2"><Sticker className="flex items-center gap-2 rounded-full py-2 font-medium"><Logo icon={siWhatsapp} />WhatsApp</Sticker><Sticker className="flex items-center gap-2 rounded-full py-2 font-medium"><Logo icon={siTelegram} />Telegram</Sticker></div>
         </Card>
-        <Card delay={180} title="A browser signed in as you" line="Portals and dashboards with no API. Watch it work, and take over any time." image="/v7/panel-desk.jpg" pos="60% 60%">
+        <Card delay={180} title="Handles the sites with no API" line="Portals and dashboards with no API. Watch it work, and take over any time." image="/v7/panel-desk.jpg" pos="60% 60%">
           <Sticker className="w-[270px] p-0"><div className="border-b border-hair px-3 py-2 text-[12px] text-ink-3">billing.yourmobile.com</div>
             {["March invoice", "April invoice"].map((t) => <div key={t} className="flex justify-between px-3 py-2 text-[13px]">{t}<b className="flex items-center gap-1 text-teal"><Check size={13} strokeWidth={3} />Saved</b></div>)}</Sticker>
         </Card>
-        <Card delay={240} title="Catches you up" line="Ask what people are saying about anything. Perry reads the internet and groups it into stories." image="/v7/panel-sky.jpg" pos="30% 40%">
+        <Card delay={240} title="What’s the internet arguing about today?" line="Ask what people are saying about anything. Perry reads the internet and groups it into stories." image="/v7/panel-sky.jpg" pos="30% 40%">
           <Sticker className="w-[260px]"><b>Labs pause junior hiring</b><p className="mt-1 flex items-center gap-1.5 text-[12.5px] text-ink-3"><Logo icon={siYcombinator} size={12} /><Logo icon={siReddit} size={12} />148 posts · last 24 hours</p></Sticker>
         </Card>
-        <Card delay={120} title="Runs on a schedule" line="“Every weekday at 8, brief me.” Reminders stay until they're done." image="/v7/panel-paper.jpg" pos="40% 40%">
+        <Card delay={120} title="Your 8am brief, every weekday" line="“Every weekday at 8, brief me.” Reminders stay until they're done." image="/v7/panel-paper.jpg" pos="40% 40%">
           <div className="relative h-[150px] w-[200px]"><Obj i={5} width={150} className="absolute left-6 top-0 rotate-[-6deg]" /><Sticker className="absolute -right-6 bottom-2 rounded-full py-2 font-semibold">Morning brief · 08:00</Sticker></div>
         </Card>
-        <Card delay={180} title="Writes by talking" line="Riff: dictate a document, then ask for edits out loud." image="/v7/panel-dusk.jpg" pos="60% 70%">
+        <Card delay={180} title="Dictate the draft, then edit out loud" line="Riff: dictate a document, then ask for edits out loud." image="/v7/panel-dusk.jpg" pos="60% 70%">
           <Sticker className="w-[250px]"><p className="serif text-[20px]">Three days in Lisbon</p><p className="mt-1 text-[12.5px] text-ink-3">🎙 “make day two more relaxed”</p></Sticker>
         </Card>
-        <Card delay={240} title="Runs on the AI you pay for" line="Claude Code, Codex, Cursor, Gemini and 11 more. No new subscription." image="/v7/hero-wash.jpg" pos="70% 50%">
+        <Card delay={240} title="Bring your own Claude, Codex or Gemini" line="Claude Code, Codex, Cursor, Gemini and 11 more. No new subscription." image="/v7/hero-wash.jpg" pos="70% 50%">
           <div className="flex gap-2"><Sticker className="flex items-center gap-2 rounded-full py-2 font-medium"><Logo icon={siClaude} />Claude Code</Sticker><Sticker className="rounded-full py-2 font-medium">Codex</Sticker></div>
         </Card>
       </div>
@@ -58,8 +58,8 @@ export function Privacy() {
   return (
     <Seen as="section" id="privacy" aria-labelledby="privacy-title" className="px-5 py-28 text-center">
       <div className="rise relative mx-auto h-[150px] w-[170px]"><Obj i={3} width={140} className="absolute left-3 top-0 rotate-[-6deg]" /></div>
-      <h2 id="privacy-title" className="serif mt-4 text-[44px] md:text-[60px]"><span className="rise block" style={d(60)}>Everything stays</span><i className="rise block" style={d(120)}>on your computer.</i></h2>
-      <p className="rise mx-auto mt-5 max-w-[620px] text-[18px] leading-relaxed text-ink-3" style={d(180)}>Your chats, memory and files live in one folder on your disk. Perry asks before it sends, publishes, deletes or spends anything, and shows every step it took.</p>
+      <h2 id="privacy-title" className="serif mt-4 text-[44px] md:text-[60px]"><span className="rise block" style={d(60)}>No Perry servers.</span><i className="rise block" style={d(120)}>Your files stay on your disk.</i></h2>
+      <p className="rise mx-auto mt-5 max-w-[620px] text-[18px] leading-relaxed text-ink-3" style={d(180)}>Your chats, memory and files live in one folder on your computer, and there’s no Perry cloud in between. Only what you ask about goes to the model you pick. Perry asks before it sends, publishes, deletes or spends anything, and shows every step it took.</p>
       <div className="rise mt-8 flex flex-wrap justify-center gap-2.5" style={d(240)}>
         {["Open source, MIT", "Asks before it acts", "Nothing tracked by default"].map((t) => <span key={t} className="rounded-full bg-white px-4 py-2 text-[14px] font-medium shadow-[0_0_0_1px_var(--color-hair)]">{t}</span>)}
       </div>
@@ -92,7 +92,7 @@ export function Close() {
       <Image src="/v7/hero-wash.jpg" alt="" fill sizes="100vw" className="object-cover" style={{ objectPosition: "50% 80%" }} />
       <div aria-hidden className="absolute inset-0 bg-[linear-gradient(var(--color-paper),rgb(246_243_236/0.15)_42%,rgb(246_243_236/0))]" />
       <div className="relative px-5 pt-28 text-center md:pt-32">
-        <h2 id="install-title" className="rise serif text-[48px] md:text-[72px]">Ready to meet Perry?</h2>
+        <h2 id="install-title" className="rise serif text-[48px] md:text-[72px]">Give your computer something to do.</h2>
         <div className="rise mt-8" style={d(100)}><Downloads from="close" /></div>
         <div className="rise mt-5" style={d(160)}><p className="mb-2 text-[13px] text-ink-3">or, in a terminal</p><CopyInstall /></div>
       </div>

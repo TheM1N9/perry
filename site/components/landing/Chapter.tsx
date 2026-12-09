@@ -35,7 +35,7 @@ export function Chapter({ id, label, title, notes, backdrop, flip = false, child
       className={`mx-auto flex max-w-[1320px] flex-col gap-10 overflow-x-clip px-5 py-20 md:px-10 lg:items-center lg:gap-16 lg:py-24 ${flip ? "lg:flex-row-reverse" : "lg:flex-row"}`}>
       <div className="lg:w-[380px] lg:shrink-0">
         <p className="rise text-[14px] font-semibold text-ink-3">{label}</p>
-        <h2 id={`${id}-title`} className="rise serif mt-3.5 text-[44px] md:text-[54px]" style={d(60, { "--y": "26px" })}>{title}</h2>
+        <h2 id={`${id}-title`} className="rise serif mt-3.5 text-[38px] md:text-[46px]" style={d(60, { "--y": "26px" })}>{title}</h2>
         <ol className="mt-8">
           {notes.map((n, i) => {
             const on = i === active;
