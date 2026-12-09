@@ -88,7 +88,7 @@ function headerStatus(connection: Connection, paused: boolean, wasOnline: boolea
 function unreachable(connection: Connection, kept: boolean): { lead: string; message: string; why: string; retry: boolean } | null {
   if (connection.status !== "offline" && connection.status !== "restarting") return null;
   const phone = connection.status === "offline" && connection.cause === "phone";
-  const lead = phone ? "You're offline." : "Can't reach Perry.";
+  const lead = phone ? "You're offline." : connection.status === "restarting" ? "Perry is restarting." : "Can't reach Perry.";
   const list = !kept ? "" : phone ? "These are your chats as last seen; they open when you're back online." : "These are your chats as last seen; they open when Perry is back.";
   // The box's own words when they name something to do (a Wi-Fi sign-in, Tailscale), not an address that didn't answer.
   const why = connection.status === "restarting" ? "It reconnects on its own."

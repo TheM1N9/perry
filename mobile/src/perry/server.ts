@@ -19,6 +19,9 @@ const ANYWHERE_HEAD_START_MS = 500;
 /** The change stream carries a comment every 15 s; this long without a byte means it has stalled. */
 const STREAM_STALL_MS = 40_000;
 
+/** A computer's name as people know it: a Mac's own ends in ".local", which belongs to its address. */
+export const computerName = (name: string) => name.replace(/\.local$/i, "");
+
 export type ServerVersion = { apiVersion: number; perryVersion: string; commit: string; serverId: string; name: string };
 
 export type Probe =
@@ -133,7 +136,7 @@ export async function probeServer(url: string, options: { signal?: AbortSignal; 
     else if (options.clock !== false) noteServerTime(version.now, sentAt, receivedAt);
     if (version.apiVersion < MIN_API_VERSION) return { kind: "outdated", reason: OUTDATED_PERRY, update: "perry" };
     if (version.apiVersion > MAX_API_VERSION) return { kind: "outdated", reason: "Update the app: Perry on your computer is newer than it understands.", update: "app" };
-    return { kind: "ok", version: { apiVersion: version.apiVersion, serverId: version.serverId, perryVersion: String(version.perryVersion ?? ""), commit: String(version.commit ?? ""), name: String(version.name ?? "") } };
+    return { kind: "ok", version: { apiVersion: version.apiVersion, serverId: version.serverId, perryVersion: String(version.perryVersion ?? ""), commit: String(version.commit ?? ""), name: computerName(String(version.name ?? "")) } };
   } catch (error) {
     if (timedOut) return { kind: "unreachable", silent: true, reason: `No answer from ${named(url)} after ${timeoutMs / 1000} seconds.` };
     const message = error instanceof Error ? error.message : String(error);

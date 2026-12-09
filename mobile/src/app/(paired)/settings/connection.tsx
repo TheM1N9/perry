@@ -24,7 +24,7 @@ export default function Connection() {
   return (
     <SettingsPage testID="settings-connection-page">
       <ListSection footer={why}>
-        <ListRowLayout icon="desktopcomputer" label={name ? `Perry on ${name}` : "Perry on your computer"} detail={connectionWord(connection)} />
+        <ListRowLayout icon="desktopcomputer" label={name || "Perry on your computer"} detail={connectionWord(connection)} />
         {connection.status === "unauthorized" ? <ListActionRow icon="qrcode.viewfinder" label="Pair again" onPress={() => void unpair()} />
           : connection.status === "outdated" ? <ListActionRow icon="arrow.clockwise" label={trying ? "Checking…" : "Check again"} loading={trying} onPress={retry} />
           : connection.status === "online" || (connection.status === "offline" && connection.cause === "phone") ? null

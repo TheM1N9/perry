@@ -37,8 +37,11 @@ export function readingOf(dueAt: number, now: number): string {
 export function QuickAdd({ disabled, zone }: { disabled: boolean; zone: string | undefined }) {
   const actions = useTodoActions(zone);
   const { serverId } = usePerry().session!.server;
-  const [draft, setDraft] = useState<Draft>(() => ({ text: readDraft(serverId, KEPT).text, literal: false }));
-  useEffect(() => keepDraft(serverId, KEPT, { text: draft.text, files: [] }), [serverId, draft.text]);
+  const [draft, setDraft] = useState<Draft>(() => {
+    const kept = readDraft(serverId, KEPT);
+    return { text: kept.text, literal: kept.literal ?? false };
+  });
+  useEffect(() => keepDraft(serverId, KEPT, { text: draft.text, files: [], literal: draft.literal }), [serverId, draft]);
   const [error, setError] = useState("");
   const flight = useRef(false);
   const text = draft.text.trim();
