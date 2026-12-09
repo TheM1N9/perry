@@ -13,7 +13,7 @@ import { d } from "./bits";
  */
 
 export type Note = { title: string; line: string };
-const STEP = 5200;
+const STEP = 3400;
 
 export function Chapter({ id, label, title, notes, backdrop, flip = false, children, peek }: {
   id: string; label: string; title: ReactNode; notes: Note[]; backdrop: string; flip?: boolean;

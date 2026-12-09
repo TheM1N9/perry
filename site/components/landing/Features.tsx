@@ -73,7 +73,7 @@ function Pet({ a }: { a: number }) {
       </Win>
       {a === 1 ? <div aria-hidden className="swap absolute left-[5.4%] top-[8%] z-10 h-[30%] w-[59.2%] rounded-[18px] shadow-[0_0_0_2.5px_var(--color-teal),0_0_40px_rgb(27_156_144/0.35)]"><span className="absolute -top-7 left-0 flex items-center gap-1.5 rounded-full bg-teal px-2.5 py-0.5 text-[11.5px] font-semibold text-white"><Eye size={12} />Perry is looking</span></div> : null}
       <Show when={a === 0} className="bottom-[10%] left-[8%]">
-        <Sticker className="flex items-center gap-2.5 rounded-full py-2 pl-2 pr-4"><kbd className="rounded-md bg-ink px-2 py-0.5 font-sans text-[12.5px] font-bold text-white">hold ⌘⇧Space</kbd><span className="text-ink-2">“what&apos;s wrong with this?”</span></Sticker>
+        <Sticker className="flex items-center gap-2.5 rounded-full py-2 pl-2 pr-4"><kbd className="rounded-md bg-ink px-2 py-0.5 font-sans text-[12.5px] font-bold text-white">hold ⌥Space</kbd><span className="text-ink-2">“what&apos;s wrong with this?”</span></Sticker>
       </Show>
       <Show when={a >= 1} className="right-[30%] top-[44%]">
         <Sticker className="w-[250px] rounded-br-md">{a === 1 ? "Line 42 maps over items before they’ve loaded. Want me to fix it?" : "Fixed. The build passes now."}
@@ -162,8 +162,8 @@ export function Features() {
         peek={<Obj i={2} width={170} className="absolute -bottom-10 -left-10 rotate-[-8deg]" />}>
         {(a) => <Computers a={a} />}
       </Chapter>
-      <Chapter id="pet" flip label="A Pet on your desktop" backdrop="/v7/panel-desk.jpg" title={<>Stuck? Hold <span className="whitespace-nowrap">⌘⇧Space</span> and ask.</>}
-        notes={[{ title: "Talk to him", line: "Hold ⌘⇧Space (Ctrl+Shift+Space on Windows) and speak. Your voice is transcribed on your computer." },
+      <Chapter id="pet" flip label="A Pet on your desktop" backdrop="/v7/panel-desk.jpg" title={<>Stuck? Hold <span className="whitespace-nowrap">⌥Space</span> and ask.</>}
+        notes={[{ title: "Talk to him", line: "Hold ⌥Space (Alt+Space on Windows) and speak. Your voice is transcribed on your computer." },
           { title: "Show him what you're stuck on", line: "He looks at the window and tells you what he sees." },
           { title: "Let him fix it", line: "Say yes and he does it, right there." }]}
         peek={<Clay src="/v7/perry-fedora-laptop.png" width={280} className="pointer-events-none absolute -bottom-12 -right-10 w-[clamp(170px,26%,280px)]" />}>
