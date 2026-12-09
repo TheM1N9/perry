@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { v } from "convex/values";
-import { HOME } from "../runner/home";
+import { HOME, perryFile } from "../runner/home";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { action, internalMutation, mutation, query, type ActionCtx, type QueryCtx } from "./_generated/server";
@@ -139,10 +139,10 @@ export const finish = internalMutation({
  * is what the page shows if it fails.
  */
 function perryPet(args: string[], onStep: (text: string) => void): Promise<{ code: number | null; output: string }> {
-  // The dashboard's server runs in the checkout (perry run starts it there), and `perry run` says where Bun is.
+  // The dashboard's server runs in Perry's folder (perry run starts it there), and `perry run` says what runs his scripts.
   const repo = process.cwd();
   return new Promise((resolve) => {
-    const child = spawn(/*turbopackIgnore: true*/ process.env.PERRY_BUN || "bun", [join(repo, "scripts", "perry.ts"), "pet", ...args], {
+    const child = spawn(/*turbopackIgnore: true*/ process.env.PERRY_BUN || "bun", [perryFile("scripts", "perry", repo), "pet", ...args], {
       cwd: repo,
       env: { ...process.env, PERRY_PROGRESS: "1" },
       stdio: ["ignore", "pipe", "pipe"],
@@ -160,7 +160,7 @@ function perryPet(args: string[], onStep: (text: string) => void): Promise<{ cod
       }
     });
     child.stderr.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
-    child.on("error", (error) => resolve({ code: null, output: `Could not run perry: ${error.message}` }));
+    child.on("error", (error) => resolve({ code: null, output: `Could not start the desktop pet: ${error.message}` }));
     child.on("close", (code) => resolve({ code, output: output + partial }));
   });
 }
@@ -172,7 +172,7 @@ async function run(ctx: ActionCtx, which: "on" | "off"): Promise<null> {
   if (!(await ctx.runMutation(internal.pet.begin, { action: which }))) return null;
   const result = await perryPet(which === "on" ? [] : ["off"], (text) => void ctx.runMutation(internal.pet.step, { text }).catch(() => {}));
   await ctx.runMutation(internal.pet.finish, {
-    ...(result.code === 0 ? {} : { error: ending(result.output) || `perry pet${which === "off" ? " off" : ""} stopped (${result.code ?? "did not start"}).` }),
+    ...(result.code === 0 ? {} : { error: ending(result.output) || `The desktop pet ${which === "off" ? "didn't stop" : "stopped"} (${result.code ?? "did not start"}).` }),
     ...(which === "off" ? { gone: true } : {}),
   });
   return null;
@@ -279,7 +279,7 @@ export type PetDeviceView = {
   running: boolean;
   /** Of those running, the one the owner touched last: where the screen is looked at. */
   current: boolean;
-  /** The pet of another synced computer itself (Settings → Computers): it has no key to take away. */
+  /** The pet of another synced computer itself (Settings → Devices): it has no key to take away. */
   synced?: boolean;
 };
 
@@ -368,7 +368,7 @@ export const redeem = mutation({
   args: { code: v.string(), name: v.string(), platform: v.optional(v.string()) },
   returns: v.union(v.object({ key: v.string(), device: v.id("petDevices"), name: v.string() }), v.object({ error: v.string() })),
   handler: async (ctx, args) => {
-    if (await takePairingCode(ctx, args.code) !== true) {
+    if (await takePairingCode(ctx, args.code, "pet") !== true) {
       return { error: "That pairing code is wrong, already used, or expired. Make a new one in Perry's Settings → Desktop pet." };
     }
     const key = newKey(PET_KEY_PREFIX);
@@ -387,7 +387,7 @@ export const removeDevice = mutation({
     const device = await ctx.db.get(args.id);
     if (!device) return null;
     // Once this computer no longer syncs, another computer's pet is an ordinary leftover, removed like any other.
-    if (device.host && sync()) throw new ArgumentError("That is the pet of a computer you sync with. Remove that computer in Settings → Computers instead.");
+    if (device.host && sync()) throw new ArgumentError("That is the pet of a computer you sync with. Remove that computer in Settings → Devices instead.");
     await forgetDevice(ctx, args.id, "That computer was removed from Perry.");
     return null;
   },

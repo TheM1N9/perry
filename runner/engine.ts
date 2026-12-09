@@ -170,6 +170,8 @@ export type EngineStatus = {
   update?: string;
   /** capabilities.guestLockdown, as the runner reports it with the status. */
   guestLockdown?: boolean;
+  /** The ways in the owner picks from in Settings, when there are several (login's `method`). */
+  methods?: Array<{ id: string; label: string }>;
 };
 
 export type LoginFlow = {
@@ -327,6 +329,12 @@ export type TurnInput = {
   projectId?: string;
   /** One of the engine's models. Unset leaves the engine's own. */
   model?: string;
+  /**
+   * `model` is routing's pick, not the owner's (convex/lib/routing.ts): should the engine no longer offer it (the
+   * list Perry has is older than the engine), the turn runs on the engine's own model rather than fail. Read by the
+   * ACP agents that check a model against their session's list (engines/acp.ts).
+   */
+  modelFallback?: boolean;
   /** A reasoning effort the model takes. Unset leaves the session's own. */
   effort?: string;
   access: Access;
@@ -431,7 +439,7 @@ export interface Engine {
   /** For `quickTurns`. Throws on failure or when out of time; the error may carry the `model` it tried. */
   quickTurn?(turn: QuickTurn): Promise<{ text: string; model?: string }>;
   /** The plan's limits, read without spending any of them; null when this sign-in has none (an API key). */
-  /** `fresh`: read now, not a reading from the last minute (the Usage page's refresh). */
+  /** `fresh`: read now, not a reading from the last minute (Settings → Engines's refresh). */
   limits?(fresh?: boolean): Promise<PlanLimits | null>;
   /** End its processes, the whole group. Whatever runs fails; the next call starts it again. */
   kill(): void;

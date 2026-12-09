@@ -25,6 +25,8 @@ const config = {
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          // Over plain HTTP a browser looks up the site of every link on a page, before any is clicked.
+          { key: "X-DNS-Prefetch-Control", value: "off" },
         ],
       },
       {
@@ -61,7 +63,10 @@ const config = {
       { source: "/apps", destination: "/apps/connectors", permanent: false },
       { source: "/connectors", destination: "/apps/connectors", permanent: false },
       { source: "/skills", destination: "/apps/skills", permanent: false },
-      { source: "/computer", destination: "/settings/computers", permanent: false },
+      { source: "/computer", destination: "/settings/devices", permanent: false },
+      // Usage joined Engines, and Computers joined Devices: their old addresses (the pet's, notifications', bookmarks') land there.
+      { source: "/settings/usage", destination: "/settings/engines?find=Engines", permanent: false },
+      { source: "/settings/computers", destination: "/settings/devices", permanent: false },
       { source: "/activity", destination: "/settings/activity", permanent: false },
     ];
   },
@@ -81,6 +86,14 @@ export default function nextConfig(phase) {
     : "";
   return {
     ...config,
+    // Perry prebuilt (scripts/build-artifact.ts): a server.js that runs with only the files it needs beside it, and
+    // nothing to install. Folders the dashboard never loads stay out of the trace however its code reads files.
+    ...(process.env.PERRY_STANDALONE === "1" ? {
+      output: "standalone",
+      outputFileTracingExcludes: {
+        "/*": ["pet/**", "site/**", "mobile/**", "docs/**", "film/**", "evals/**", "artifacts/**", "licenses/**", "dist/**", ".git/**", "node_modules/typescript/**", "node_modules/electron/**"],
+      },
+    } : {}),
     env: { PERRY_UI_BUILD_ID: uiBuildId },
     // Reuse the identity as Next's native build ID. When a deploymentId is
     // supplied Next uses a constant BUILD_ID instead; our compiled token still

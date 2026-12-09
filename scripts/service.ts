@@ -25,27 +25,34 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { dirname, join, posix, resolve, win32 } from "node:path";
-import { fileURLToPath } from "node:url";
-import { HOME, PATHS } from "../runner/home";
-import { bold, dim, green, red, yellow } from "./lib";
+import { dirname, join, posix, win32 } from "node:path";
+import { HOME, PATHS, perryFile, steady } from "../runner/home";
+import { bold, dim, green, isEntry, red, yellow } from "./lib";
 
 export const LABEL = "com.perry.runner";
 export const UNIT = "perry-runner.service";
 export const TASK = process.env.PERRY_SERVICE_TASK ?? "Perry runner";
 
 /** Settings a service does not inherit from the shell it was installed from. */
-const CARRIED_ENV = ["PERRY_HOME", "PERRY_PORT", "PERRY_HOST", "PERRY_SERVICE_TASK", "PERRY_CODEX_SANDBOX", "PERRY_CODEX_WINDOWS_SANDBOX", "CODEX_HOME"];
+// ELECTRON_RUN_AS_NODE and PERRY_ENV_FILE: a prebuilt Perry run by Electron's Node, with his settings in his home.
+const CARRIED_ENV = ["PERRY_HOME", "PERRY_PORT", "PERRY_HOST", "PERRY_SERVICE_TASK", "PERRY_CODEX_SANDBOX", "PERRY_CODEX_WINDOWS_SANDBOX", "CODEX_HOME", "PERRY_NPM_REGISTRY", "ELECTRON_RUN_AS_NODE", "PERRY_ENV_FILE"];
 
 type Step = { argv: string[]; mayFail?: boolean; retries?: number };
 export type ServiceFile = { path: string; content: string; encoding?: "utf8" | "utf16le" };
-export type ServiceState = { installed: boolean; running: boolean; detail: string };
+/**
+ * `running`: the service manager runs Perry now. `held`: it runs him, or will start him again by itself, or is still
+ * stopping him (launchd's restart scheduled after a failed exit, a systemd unit activating or deactivating): what a
+ * new release waits out before it takes over (`perry running`).
+ */
+export type ServiceState = { installed: boolean; running: boolean; held: boolean; detail: string };
 
 /** Everything a service needs to know about this machine and checkout; the plan is built from it alone. */
 export type ServiceContext = {
   platform: NodeJS.Platform;
   repo: string;
   bun: string;
+  /** The script `run` is given to: scripts/perry.ts in a checkout, scripts/perry.mjs prebuilt. Absent, the checkout's. */
+  entry?: string;
   home: string;
   userHome: string;
   logFile: string;
@@ -67,13 +74,18 @@ export type ServicePlan = {
 
 export function serviceContext(): ServiceContext {
   const env: Record<string, string> = {};
-  // launchd and systemd start services with a bare PATH, where bun and codex are not.
-  if (process.platform !== "win32" && process.env.PATH) env.PATH = process.env.PATH;
+  // launchd and systemd start services with a bare PATH, where bun and codex are not. So does the desktop app start
+  // this command, which has made its PATH the owner's by now (path.ts).
+  // A release's own Node is on it by the link to the release in use, like the rest, not by a folder a later one removes.
+  if (process.platform !== "win32" && process.env.PATH) env.PATH = process.env.PATH.split(":").map(steady).join(":");
   for (const name of CARRIED_ENV) if (process.env[name]) env[name] = process.env[name]!;
   return {
     platform: process.platform,
-    repo: process.cwd(),
-    bun: process.execPath,
+    // A release of the perry command by the link to the release in use (steady), so the service runs a newer one once
+    // it is installed. Not on Windows, whose launcher checks the program a process was started from by its path.
+    repo: process.platform === "win32" ? process.cwd() : steady(process.cwd()),
+    bun: process.platform === "win32" ? process.execPath : steady(process.execPath),
+    entry: process.platform === "win32" ? perryFile("scripts", "perry", process.cwd()) : steady(perryFile("scripts", "perry", process.cwd())),
     home: HOME,
     userHome: homedir(),
     logFile: join(PATHS.logs, "runner.log"),
@@ -95,7 +107,7 @@ export function servicePlan(ctx: ServiceContext): ServicePlan {
   // The target OS's separators, so a plan for any OS can be built and checked on any other.
   const { join } = ctx.platform === "win32" ? win32 : posix;
   // The runner and the dashboard together. No policy flag: the access chosen on the dashboard stands across restarts.
-  const args = [join(ctx.repo, "scripts", "perry.ts"), "run"];
+  const args = [ctx.entry ?? join(ctx.repo, "scripts", "perry.ts"), "run"];
 
   if (ctx.platform === "darwin") {
     const plist = join(ctx.userHome, "Library", "LaunchAgents", `${LABEL}.plist`);
@@ -278,7 +290,7 @@ function exec(argv: string[], quiet = true) {
 export function supervisorIdentity(pid: number, ctx = serviceContext(), verifyCommand = true): string | null {
   if (!Number.isSafeInteger(pid) || pid <= 0) return null;
   const quote = (text: string) => `'${text.replace(/'/g, "''")}'`;
-  const command = !verifyCommand ? "" : ` -and $p.CommandLine.Contains(${quote(win32.join(ctx.repo, "scripts", "perry.ts"))}) -and $p.CommandLine -match '(?:^|\\s)"?run"?(?:\\s|$)'`;
+  const command = !verifyCommand ? "" : ` -and $p.CommandLine.Contains(${quote(ctx.entry ?? win32.join(ctx.repo, "scripts", "perry.ts"))}) -and $p.CommandLine -match '(?:^|\\s)"?run"?(?:\\s|$)'`;
   const script = `$ProgressPreference = 'SilentlyContinue'; $p = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}'; if ($p -and $p.ExecutablePath -eq ${quote(ctx.bun)}${command}) { '${pid} ' + $p.CreationDate.ToUniversalTime().Ticks }`;
   const found = exec(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")]);
   return found.code === 0 && /^\d+ \d+$/.test(found.output) ? found.output : null;
@@ -308,16 +320,49 @@ export function servicePid(ctx = serviceContext(), file = join(ctx.home, "servic
   }
 }
 
+/**
+ * Whether the service written on this computer is the one this Perry would write: its files as servicePlan has them.
+ * One written by another Perry (an earlier setup that ran a checkout on Bun, before the desktop app carried Perry)
+ * starts that one, so it is written again rather than started.
+ */
+export function serviceCurrent(ctx = serviceContext()): boolean {
+  return servicePlan(ctx).files.every((file) => {
+    try {
+      const written = readFileSync(file.path);
+      const content = file.encoding === "utf16le" ? written.toString("utf16le").replace(/^\ufeff/, "") : written.toString("utf8");
+      return content === file.content;
+    } catch {
+      // Not there (or unreadable): not this one.
+      return false;
+    }
+  });
+}
+
+/** The PATH in the service file on this computer, whichever Perry wrote it; "" when there is none (always, on Windows). */
+export function writtenPath(ctx = serviceContext()): string {
+  if (ctx.platform === "win32") return "";
+  let text: string;
+  try { text = readFileSync(servicePlan(ctx).files[0].path, "utf8"); } catch { return ""; }
+  // Undoing xml() and unitWord().
+  if (ctx.platform === "darwin") {
+    const entities: Record<string, string> = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
+    return (/<key>PATH<\/key>\s*<string>([^<]*)<\/string>/.exec(text)?.[1] ?? "").replace(/&(lt|gt|quot|apos|amp);/g, (_, name: string) => entities[name]);
+  }
+  return (/^Environment="PATH=((?:[^"\\]|\\.)*)"$/m.exec(text)?.[1] ?? "").replace(/%%/g, "%").replace(/\\(.)/g, "$1");
+}
+
 /** What the service manager says, in a word or two. Reads only. */
 export function serviceState(ctx = serviceContext()): ServiceState {
   const plan = servicePlan(ctx);
   const installed = existsSync(plan.files[0].path);
   if (ctx.platform === "darwin") {
     const printed = exec(["launchctl", "print", `gui/${ctx.user}/${LABEL}`]);
-    if (printed.code !== 0) return { installed, running: false, detail: installed ? "installed, not loaded" : "not installed" };
-    const state = printed.output.match(/^\s*state = (\S+)/m)?.[1] ?? "unknown";
+    if (printed.code !== 0) return { installed, running: false, held: false, detail: installed ? "installed, not loaded" : "not installed" };
+    // The whole state: "spawn scheduled" (a restart after a failed exit, ThrottleInterval away) is not "spawn".
+    const state = printed.output.match(/^\s*state = (.+?)\s*$/m)?.[1] ?? "unknown";
     const pid = printed.output.match(/^\s*pid = (\d+)/m)?.[1];
-    return { installed: true, running: state === "running", detail: pid ? `${state}, pid ${pid}` : state };
+    // Loaded, only "not running" leaves it nothing to do: any other state (running, spawn scheduled, exiting) holds.
+    return { installed: true, running: state === "running", held: state !== "not running", detail: pid ? `${state}, pid ${pid}` : state };
   }
   if (ctx.platform === "win32") {
     const registered = exec(["schtasks", "/Query", "/TN", TASK]).code === 0;
@@ -326,17 +371,19 @@ export function serviceState(ctx = serviceContext()): ServiceState {
     return {
       installed: registered,
       running: registered && pid !== null,
+      held: registered && pid !== null,
       detail: !registered ? "not installed" : pid ? `running, pid ${pid}` : "installed, not running",
     };
   }
   const shown = exec(["systemctl", "--user", "show", UNIT, "-p", "LoadState", "-p", "ActiveState", "-p", "SubState", "-p", "MainPID"]);
-  if (shown.code !== 0) return { installed, running: false, detail: `systemctl --user is unavailable: ${shown.output.split("\n")[0]}` };
+  if (shown.code !== 0) return { installed, running: false, held: false, detail: `systemctl --user is unavailable: ${shown.output.split("\n")[0]}` };
   const field = (name: string) => shown.output.match(new RegExp(`^${name}=(.*)$`, "m"))?.[1] ?? "";
   const loaded = field("LoadState") === "loaded";
   const pid = field("MainPID");
   return {
     installed: loaded,
     running: field("ActiveState") === "active",
+    held: ["active", "activating", "deactivating", "reloading"].includes(field("ActiveState")),
     detail: loaded ? `${field("ActiveState")} (${field("SubState")})${pid && pid !== "0" ? `, pid ${pid}` : ""}` : "not installed",
   };
 }
@@ -407,7 +454,7 @@ export function install({ dryRun = false } = {}): boolean {
     writeFileSync(file.path, content);
   }
   if (!dryRun) {
-    mkdirSync(dirname(ctx.logFile), { recursive: true });
+    mkdirSync(dirname(ctx.logFile), { recursive: true, mode: 0o700 });
   }
   if (!runSteps(plan.install, dryRun)) return false;
   if (dryRun) return true;
@@ -508,7 +555,7 @@ async function main() {
 }
 
 // Imported by connect, doctor and the smoke test for its parts; run only as a script.
-if (resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
+if (isEntry(import.meta.url, "service")) {
   main().catch((error) => {
     console.error(error);
     process.exit(1);

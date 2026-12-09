@@ -35,7 +35,7 @@
   const FEWEST_SPOKEN = 4;
   /** How often the window hears how much sound there has been. */
   const REPORT_MS = 1_000;
-  /** The live meter: levels this often, while something is listening. */
+  /** Hold-to-talk's waveform (desktop/talk-preload.cjs): levels this often, where the page's bridge takes them. */
   const LEVEL_MS = 100;
   /** A microphone that went is tried again after these waits, then every last one. */
   const REOPEN_MS = [500, 1_000, 2_000, 5_000];
@@ -299,10 +299,13 @@
         bridge.status({ heard: { ...heardAt }, signal: { ...signalAt }, peak: { ...peak }, runningMs: Date.now() - startedAt, ...(mic ? { muted: mic.track.muted } : {}) });
         peak = { mic: 0, system: 0 };
       }, REPORT_MS);
-      levelTimer = window.setInterval(() => {
-        bridge.level({ ...level });
-        level = { mic: 0, system: 0 };
-      }, LEVEL_MS);
+      // Only hold-to-talk's page draws them; the meetings' pill has its own meter, from the per-second report.
+      if (bridge.level) {
+        levelTimer = window.setInterval(() => {
+          bridge.level({ ...level });
+          level = { mic: 0, system: 0 };
+        }, LEVEL_MS);
+      }
       navigator.mediaDevices.addEventListener("devicechange", onDeviceChange);
       if (blocked) return { mic: "NotAllowedError: The system blocks the microphone." };
       try {

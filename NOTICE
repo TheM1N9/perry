@@ -29,3 +29,11 @@ scroll skill (skills/scroll/SKILL.md) and internet_scroll's merge
 (convex/lib/scroll/merge.ts, from the skill's doomscroll.py). Files that contain
 adapted material say so, and were modified for Perry. Perry does not depend on
 treg; its optional treg source calls treg's public API with the owner's token.
+
+The Gemini CLI, GitHub Copilot, Factory Droid and Kimi Code marks in
+components/dashboard/provider-icon.tsx are the icons in the Agent Client
+Protocol registry (https://github.com/agentclientprotocol/registry, the
+gemini, github-copilot-cli, factory-droid and kimi-code entries' icon.svg),
+licensed under the Apache License, Version 2.0 (see
+licenses/acp-registry-LICENSE), as T3 Code shows them. Each mark belongs to its
+company and is used only to name its engine.

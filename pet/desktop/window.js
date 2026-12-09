@@ -7,12 +7,13 @@
  * the last move, nothing read from a minimized window.
  */
 
-import { BrowserWindow, screen, session, shell } from "electron";
+import { BrowserWindow, ipcMain, nativeTheme, screen, session, shell, systemPreferences } from "electron";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 export const SCREEN_FILE = join(HERE, "screen.html");
+const PRELOAD = join(HERE, "preload.cjs");
 const SCREEN_URL = pathToFileURL(SCREEN_FILE).href;
 /** The dashboard's cookies and storage, apart from the pet page's. */
 const PARTITION = "persist:perry-desktop";
@@ -21,6 +22,65 @@ const MIN_SIZE = { width: 480, height: 400 };
 const SAVE_AFTER_MS = 500;
 /** What the dashboard may use: the microphone for voice, and the clipboard. */
 const PERMISSIONS = new Set(["media", "clipboard-read", "clipboard-sanitized-write", "fullscreen", "notifications"]);
+
+/**
+ * The window's own title bar, as T3 Code's desktop app has it (apps/desktop, DesktopWindow): none on top of the
+ * page, which draws its own top bars and is dragged by them. macOS keeps its traffic lights, inside the
+ * sidebar's top row; Windows and Linux draw their caption buttons over the page's top right. Only for a
+ * dashboard that makes room for them (`desktopFrame` in /api/version), which the app's preload marks for it.
+ * Whether a window has one is fixed when it is made.
+ */
+/** The height of the dashboard's top bars (TopBar in components/dashboard/common.tsx), which the buttons sit in. */
+const BAR_HEIGHT = 48;
+/** macOS's buttons are 14 points across at any zoom: their top, to centre them in the bar. */
+const MAC_BUTTON = { x: 16, radius: 7 };
+/** Perry's colours (app/globals.css): the window's own until the page paints, and the caption buttons' on it. */
+const LOOK = { light: { background: "#ffffff", symbols: "#1d1d1f" }, dark: { background: "#0c0c0e", symbols: "#f2f2f4" } };
+/** The window's background in the theme now: what shows before a page draws. */
+export const windowBackground = () => LOOK[nativeTheme.shouldUseDarkColors ? "dark" : "light"].background;
+/** How the preload names the platform to the page, as `<html data-desktop>`. */
+export const FRAME_NAMES = { darwin: "mac", win32: "windows", linux: "linux" };
+
+const overlay = (dark) => ({
+  // Transparent, so the page shows behind the buttons; #00000000 is drawn wrongly on Linux (T3 Code).
+  color: "#01000000",
+  symbolColor: LOOK[dark ? "dark" : "light"].symbols,
+  height: BAR_HEIGHT,
+});
+const macButtons = (zoom) => ({ x: MAC_BUTTON.x, y: Math.round((BAR_HEIGHT * zoom) / 2 - MAC_BUTTON.radius) });
+
+/** The BrowserWindow options for a window with no title bar of its own, on `platform`. */
+export function frameOptions(platform, dark) {
+  if (platform === "darwin") return { titleBarStyle: "hiddenInset", trafficLightPosition: macButtons(1) };
+  return { titleBarStyle: "hidden", titleBarOverlay: overlay(dark) };
+}
+
+/**
+ * Back and forward from the mouse, in a window showing Perry's pages: its side buttons on Windows and Linux, which
+ * come as `app-command`, and on a Mac the swipe a trackpad (set to swipe between pages with three fingers) or some
+ * mice send, as T3 Code's app hears it. The page goes as far as its own history lets it (preload.cjs). The
+ * listeners are the window's, and go with it.
+ */
+export function historyGestures(window) {
+  const go = (direction) => { if (!window.isDestroyed()) window.webContents.send("desktop:history", direction); };
+  if (process.platform === "darwin") {
+    window.on("swipe", (_event, direction) => {
+      if (direction === "left") go("back");
+      else if (direction === "right") go("forward");
+    });
+  } else {
+    window.on("app-command", (_event, command) => {
+      if (command === "browser-backward") go("back");
+      else if (command === "browser-forward") go("forward");
+    });
+  }
+}
+
+/**
+ * A window the dashboard opens of Perry's own (a file, a preview): the app's preload too, which Electron does not
+ * pass on to a window a page opens, so it has back and forward as the main one does. Its session is the opener's.
+ */
+export const openedWindowOptions = (icon) => ({ autoHideMenuBar: true, icon, webPreferences: { preload: PRELOAD, contextIsolation: true, sandbox: true } });
 
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
 
@@ -52,11 +112,22 @@ const isScreen = (url) => String(url).split(/[?#]/)[0] === SCREEN_URL;
  */
 export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed, onCrashed }) {
   let win = null;
+  /** Whether `win` was made without a title bar of its own. */
+  let framed = false;
   let saveTimer = null;
 
   const partition = session.fromPartition(PARTITION);
   const allowed = (permission, url) => PERMISSIONS.has(permission) && origin(url) === origin(base());
-  partition.setPermissionRequestHandler((_contents, permission, callback, details) => callback(allowed(permission, details.requestingUrl)));
+  partition.setPermissionRequestHandler((_contents, permission, callback, details) => {
+    if (!allowed(permission, details.requestingUrl)) { callback(false); return; }
+    // The microphone for the first time on a Mac (Riff's dictation, voice notes): macOS asks the person, once, for
+    // the whole app, rather than the page being told no without anyone being asked.
+    if (permission === "media" && process.platform === "darwin" && details.mediaTypes?.includes("audio") && systemPreferences.getMediaAccessStatus("microphone") === "not-determined") {
+      systemPreferences.askForMediaAccess("microphone").then(callback, () => callback(false));
+      return;
+    }
+    callback(true);
+  });
   partition.setPermissionCheckHandler((_contents, permission, requestingOrigin) => allowed(permission, requestingOrigin));
 
   const external = (url) => {
@@ -94,9 +165,34 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
   screen.on("display-removed", refit);
   screen.on("display-metrics-changed", refit);
 
+  /** The page of the main window itself (not a window it opened, nor a frame in it), asking the preload's questions. */
+  const fromPage = (event) => {
+    const window = live();
+    return window && event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame ? window : null;
+  };
+  const placeButtons = (window) => {
+    if (framed && process.platform === "darwin" && !window.isFullScreen()) window.setWindowButtonPosition(macButtons(window.webContents.getZoomFactor()));
+  };
+  /** Asked as each page starts: what to mark on it. Nothing for a window with its own title bar. */
+  const onFrame = (event) => {
+    const window = fromPage(event);
+    event.returnValue = window && framed ? { name: FRAME_NAMES[process.platform] ?? "linux", fullscreen: window.isFullScreen() } : null;
+  };
+  /** Told by the page whether it is dark, and when its zoom changes: the buttons follow it. */
+  const onLook = (event, dark) => {
+    const window = fromPage(event);
+    if (!window) return;
+    window.setBackgroundColor(LOOK[dark === true ? "dark" : "light"].background);
+    if (framed && process.platform !== "darwin") window.setTitleBarOverlay(overlay(dark === true));
+    placeButtons(window);
+  };
+  ipcMain.on("desktop:frame", onFrame);
+  ipcMain.on("desktop:look", onLook);
+
   function make() {
     const saved = state.read();
     const bounds = fitBounds(saved.bounds, areas(), screen.getPrimaryDisplay().workArea);
+    const own = saved.ownFrame === true;
     const window = new BrowserWindow({
       ...bounds,
       minWidth: MIN_SIZE.width,
@@ -105,13 +201,23 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
       icon,
       show: false,
       autoHideMenuBar: true,
-      webPreferences: { preload: join(HERE, "preload.cjs"), partition: PARTITION, contextIsolation: true, sandbox: true },
+      backgroundColor: LOOK[nativeTheme.shouldUseDarkColors ? "dark" : "light"].background,
+      ...(own ? frameOptions(process.platform, nativeTheme.shouldUseDarkColors) : {}),
+      webPreferences: { preload: PRELOAD, partition: PARTITION, contextIsolation: true, sandbox: true },
     });
     win = window;
+    framed = own;
     if (saved.maximized) window.maximize();
     window.once("ready-to-show", () => { if (!window.isDestroyed()) window.show(); });
     for (const event of ["resize", "move", "maximize", "unmaximize"]) window.on(event, saveLater);
     window.on("close", save);
+    historyGestures(window);
+    // macOS hides the traffic lights in full screen, so the page stops making room for them.
+    window.on("enter-full-screen", () => window.webContents.send("desktop:fullscreen", true));
+    window.on("leave-full-screen", () => {
+      placeButtons(window);
+      window.webContents.send("desktop:fullscreen", false);
+    });
     window.on("closed", () => {
       clearTimeout(saveTimer);
       saveTimer = null;
@@ -121,7 +227,7 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
     });
     window.webContents.setWindowOpenHandler(({ url }) => {
       // Perry's own files and previews open in a window of the app's, signed in like this one.
-      if (origin(url) === origin(base())) return { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true, icon } };
+      if (origin(url) === origin(base())) return { action: "allow", overrideBrowserWindowOptions: openedWindowOptions(icon) };
       external(url);
       return { action: "deny" };
     });
@@ -143,6 +249,30 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
   return {
     window: live,
     ensure: () => live() ?? make(),
+    /**
+     * The window, with no title bar of its own or with one, as the dashboard about to be loaded can take; made
+     * again in its place when it has the other (a title bar can't be added or taken away). Remembered for the
+     * next window, so a dashboard that has not changed opens in the right one straight away.
+     */
+    frame(own) {
+      if (state.read().ownFrame !== own) {
+        try {
+          state.save({ ownFrame: own });
+        } catch (error) {
+          onError("Could not save the window's title bar", error);
+        }
+      }
+      const window = live();
+      if (!window || framed === own) return window;
+      save();
+      const shown = window.isVisible();
+      const next = make();
+      // Its "closed" sees another window in `win`: not the window closing, as far as the app is concerned.
+      window.destroy();
+      if (!shown) return next;
+      next.once("ready-to-show", () => { if (!next.isDestroyed()) next.focus(); });
+      return next;
+    },
     reveal() {
       const window = live();
       if (!window) return;
@@ -155,6 +285,8 @@ export function mainWindow({ state, base, icon, onError, onClosed, onLoadFailed,
       save();
       screen.off("display-removed", refit);
       screen.off("display-metrics-changed", refit);
+      ipcMain.off("desktop:frame", onFrame);
+      ipcMain.off("desktop:look", onLook);
       partition.setPermissionRequestHandler(null);
       partition.setPermissionCheckHandler(null);
       const window = live();

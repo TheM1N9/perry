@@ -378,11 +378,11 @@ export function VideoPlayer({ src, name, download, className }: { src: string; n
           <PlayIcon className="translate-x-px fill-current" />
         </button>
       )}
-      <div data-controls className={cn("absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/35 to-transparent px-2 pt-8 pb-1.5 transition-opacity duration-300",
+      <div data-controls className={cn("absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/35 to-transparent px-2 pt-8 pb-1.5 transition-opacity duration-slow",
         shown ? "opacity-100" : "pointer-events-none opacity-0", !started && media.paused && "from-black/50")}>
         <div className="relative px-1">
           {hoverAt && media.duration > 0 && (
-            <span className="pointer-events-none absolute -top-6 -translate-x-1/2 rounded bg-black/80 px-1.5 py-0.5 text-2xs nums" style={{ left: hoverAt.x + 4 }}>{clock(hoverAt.at)}</span>
+            <span className="pointer-events-none absolute -top-6 -translate-x-1/2 rounded bg-black/80 px-1.5 py-0.5 text-xs nums" style={{ left: hoverAt.x + 4 }}>{clock(hoverAt.at)}</span>
           )}
           <Bar label="Seek" value={media.time} max={media.duration} step={0.1} buffered={media.buffered} onChange={media.seek}
             valueText={`${spoken(media.time)} of ${spoken(media.duration)}`} onHover={(at, x) => setHoverAt(at === null ? null : { at, x })} />

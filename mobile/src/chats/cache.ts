@@ -1,34 +1,43 @@
 /**
- * The chat list as last seen, kept on the phone, so a cold start with no
- * connection still shows it, read only (E49). Titles and times only, for the
- * server it came from.
+ * The chat list as last seen, kept on the phone, so a cold start paints it at
+ * once and one with no connection still shows it, read only (E49). Titles,
+ * times, kinds and New reply, for the server it came from: never a message's
+ * words, which Perry's vault can redact after the phone kept them.
  */
-import { File, Paths } from "expo-file-system";
-import type { CachedChat } from "./cache.shared";
+import { clearKept, readKept, readKeptNow, writeKept } from "./kept";
 
-export type { CachedChat };
+/** A chat as the offline list keeps it. */
+export type CachedChat = { id: string; title: string; lastMessageAt: number; label?: string; unseen?: boolean };
 
-const file = () => new File(Paths.document, "perry-chats.json");
+/** Only the fields above: an earlier build kept each chat's last message too. */
+const rowOf = ({ id, title, lastMessageAt, label, unseen }: CachedChat): CachedChat =>
+  ({ id, title, lastMessageAt, ...(label ? { label } : {}), ...(unseen ? { unseen: true } : {}) });
+
+/** Writes so far, so a read's rewrite never lands over a list written while it read. */
+let writes = 0;
 
 export async function readCachedChats(serverId: string): Promise<CachedChat[] | null> {
-  try {
-    const saved = JSON.parse(await file().text()) as { serverId?: string; chats?: CachedChat[] };
-    return saved.serverId === serverId && Array.isArray(saved.chats) ? saved.chats : null;
-  } catch {
-    return null;
-  }
+  const before = writes;
+  const saved = await readKept<{ serverId?: string; chats?: CachedChat[] }>("chats");
+  if (!saved || !Array.isArray(saved.chats)) return null;
+  const chats = saved.chats.map(rowOf);
+  // A copy an earlier build saved with messages in it is saved again without them, whichever Perry it came from.
+  if (writes === before && saved.chats.some((chat) => "preview" in chat)) writeKept("chats", { serverId: saved.serverId, chats });
+  return saved.serverId === serverId ? chats : null;
+}
+
+/** One chat of that list, for its screen before Perry has answered. */
+export function cachedChat(serverId: string, id: string): CachedChat | undefined {
+  const saved = readKeptNow<{ serverId?: string; chats?: CachedChat[] }>("chats");
+  const chat = saved?.serverId === serverId && Array.isArray(saved.chats) ? saved.chats.find((item) => item.id === id) : undefined;
+  return chat && rowOf(chat);
 }
 
 export async function writeCachedChats(serverId: string, chats: CachedChat[]) {
-  try {
-    const target = file();
-    if (!target.exists) target.create();
-    target.write(JSON.stringify({ serverId, chats }));
-  } catch {
-    // Without a saved copy a cold start offline shows nothing, as before.
-  }
+  writes++;
+  writeKept("chats", { serverId, chats: chats.map(rowOf) });
 }
 
 export async function clearCachedChats() {
-  try { const target = file(); if (target.exists) target.delete(); } catch { /* Nothing saved, or already gone: either way no chat list is kept. */ }
+  clearKept("chats");
 }

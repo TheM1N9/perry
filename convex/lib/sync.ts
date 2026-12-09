@@ -67,6 +67,12 @@ export function fileHere(id: string, path: string, field = "localPath"): boolean
   return !writer || writer === found.device();
 }
 
+/** The computer acting as main while synced, as this one sees it; unset unsynced or when none is. */
+export function mainDevice(): string | undefined {
+  if (!sync()) return undefined;
+  try { return control().roleView().acting ?? undefined; } catch { return undefined; }
+}
+
 /** This computer's id while synced, for rows that say which computer they belong to. */
 export function thisDevice(): string | undefined {
   return sync()?.device();

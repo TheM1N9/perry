@@ -16,18 +16,19 @@
 
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { platform, release, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { ENGINE_LABELS, updateOf, versionIn, type EngineKind } from "../convex/lib/engines";
 import { antigravityDirs } from "../runner/engines/antigravity";
 import { commandOf } from "../runner/engines/process";
 import { sandboxMode } from "../runner/codex";
-import { HOME, readRunnerConfig } from "../runner/home";
+import { envFile, HOME, readRunnerConfig } from "../runner/home";
 import { latestVersionNow, updateCommand } from "../runner/versions";
 import { megabytes, processTree, type ProcessMemory } from "../lib/process-memory";
 import { dim, green, INSTALL_COMMANDS, red, run, runCodex, runOnPath, yellow } from "./lib";
+import { nodePath } from "./perry";
 import { serviceState } from "./service";
 
-const ENV_FILE = resolve(process.cwd(), ".env.local");
+const ENV_FILE = envFile();
 
 let failures = 0;
 
@@ -54,12 +55,13 @@ const installedHere = new Set<EngineKind>();
 async function checkMachine() {
   note("machine", `${platform()} ${release()}`);
   ok("bun", process.versions.bun ?? process.version);
-  // Perry's server runs on Node, and keeps its data with Node's built-in SQLite (22.13 and later).
-  const node = await run("node", ["-p", "process.versions.node"]);
+  // Perry's server runs on Node, and keeps its data with Node's built-in SQLite, which has full-text search from 22.16
+  // on, but in no 23.
+  const node = await run(nodePath(), ["-p", "process.versions.node"]);
   const [major = 0, minor = 0] = node.output.trim().split(".").map(Number);
-  if (node.code !== 0) bad("node", `not found on PATH. Perry's server needs Node.js 22.13 or newer`);
-  else if (major > 22 || (major === 22 && minor >= 13)) ok("node", node.output.trim());
-  else bad("node", `${node.output.trim()} is too old: Perry's server needs 22.13 or newer, for its built-in SQLite`);
+  if (node.code !== 0) bad("node", `not found on PATH. Perry's server needs Node.js 22.16 or newer (not 23)`);
+  else if (major > 23 || (major === 22 && minor >= 16)) ok("node", node.output.trim());
+  else bad("node", `${node.output.trim()} can't run Perry's server, which needs 22.16 or newer (not 23), for its built-in SQLite`);
 
   // Each engine's newest release, looked up at once while the rest is checked; offline, what was found last.
   const latest = { codex: latestVersionNow("codex"), claude: latestVersionNow("claude"), grok: latestVersionNow("grok") };
@@ -115,7 +117,7 @@ async function checkMachine() {
   const opencode = await runOnPath(opencodeCli.command, [...opencodeCli.args, "--version"]);
   if (opencode.code === 0 && opencode.output.trim()) { installedHere.add("opencode"); ok("opencode", opencode.output.trim().split("\n")[0]); }
   else note("opencode", `not installed (optional). To use it: ${INSTALL_COMMANDS.opencode}`);
-  if (!installedHere.size) bad("engines", "none installed here, so Perry has nothing to think with. Run perry setup to choose one and install it");
+  if (!installedHere.size) bad("engines", "none installed here, so Perry has nothing to think with. Run Perry's installer again to choose one and install it");
 
   try {
     const mode = sandboxMode();
@@ -126,12 +128,12 @@ async function checkMachine() {
 
   const runner = readRunnerConfig();
   if (runner.url && runner.token) ok("runner", `${runner.name ?? "this machine"}, working in ${runner.dir ?? "the folder it starts in"}`);
-  else warn("runner", "not connected yet; Perry's server connects it when it starts (perry start)");
+  else warn("runner", "not connected yet; Perry's server connects it when it starts (Start Perry, in the Perry app's menu)");
 
   const service = serviceState();
   if (service.running) ok("background service", service.detail);
-  else if (service.installed) warn("background service", `${service.detail}. Run: pnpm run service start`);
-  else note("background service", "not installed (optional): pnpm run service install");
+  else if (service.installed) warn("background service", `${service.detail}. To start it, choose Start Perry in the Perry app's menu`);
+  else note("background service", "not installed (optional): Start Perry, in the Perry app's menu, installs it");
 }
 
 async function main() {
@@ -144,19 +146,19 @@ async function main() {
 
   // Local env
   if (!existsSync(ENV_FILE)) {
-    bad(".env.local", "missing. Run: pnpm run setup");
+    bad(".env.local", "missing: Perry isn't set up on this computer. Run Perry's installer");
   } else {
     ok(".env.local");
   }
 
   if (env.DASHBOARD_KEY) ok("dashboard key");
-  else bad("dashboard key", "DASHBOARD_KEY not set in .env.local. Run: perry setup");
+  else bad("dashboard key", "DASHBOARD_KEY not set in .env.local. Run Perry's installer again");
 
   // Perry's server: the dashboard and the backend, one process.
   const port = Number(env.PERRY_PORT ?? 7377);
   const health = await fetch(`http://127.0.0.1:${port}/api/backend/http/health`).then((r) => (r.ok ? r.json() : null), () => null);
   if (health?.ok) ok("perry server", `http://127.0.0.1:${port}`);
-  else bad("perry server", "not answering. Run: perry start");
+  else bad("perry server", "not answering. To start it, choose Start Perry in the Perry app's menu");
 
   // The desktop pet: what the server knows of it, and what a first talk would need.
   if (health?.ok && env.DASHBOARD_KEY) {
@@ -209,8 +211,8 @@ async function main() {
     // The engine Perry thinks with unless a chat picks another: the owner's choice, never assumed.
     const chosen = status?.value?.defaultEngine;
     if (!status?.value) warn("default engine", "could not read");
-    else if (!chosen) warn("default engine", "none chosen yet, so Perry asks before answering. Choose one in Settings → Engines, or run: perry setup");
-    else if (!installedHere.has(chosen)) warn("default engine", `${ENGINE_LABELS[chosen]}, which is not installed on this computer. Run perry setup to install it, or choose another in Settings → Engines`);
+    else if (!chosen) warn("default engine", "none chosen yet, so Perry asks before answering. Choose one in Settings → Engines");
+    else if (!installedHere.has(chosen)) warn("default engine", `${ENGINE_LABELS[chosen]}, which is not installed on this computer. Run Perry's installer again to install it, or choose another in Settings → Engines`);
     else ok("default engine", ENGINE_LABELS[chosen]);
   }
 

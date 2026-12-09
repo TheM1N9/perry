@@ -780,7 +780,7 @@ export function GraphView({
       />
       <div ref={tipRef} hidden aria-hidden className="pointer-events-none absolute top-0 left-0 z-10 max-w-60 rounded-lg bg-popover px-2.5 py-1.5 text-popover-foreground shadow-float ring-1 ring-foreground/10" data-map-tip>
         <p className="truncate text-xs font-medium" data-tip-title />
-        <p className="truncate text-2xs text-muted-foreground" data-tip-meta />
+        <p className="truncate text-xs text-muted-foreground" data-tip-meta />
       </div>
       <div className="absolute right-3 bottom-3 z-10 flex flex-col overflow-hidden rounded-lg bg-background/90 shadow-raised ring-1 ring-foreground/10 backdrop-blur" data-map-controls>
         <Button size="icon-sm" variant="ghost" className="rounded-none" aria-label="Zoom in" onClick={() => zoomBy(1.4)}><PlusIcon /></Button>

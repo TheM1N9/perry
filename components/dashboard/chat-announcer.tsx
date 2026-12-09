@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import type { ChatStatus, ChatSummary } from "@/convex/dashboard";
+import type { ChatStatus } from "@/convex/dashboard";
+import { useChats } from "./chat-list";
 
 /*
  * What a screen reader hears as chats change state, after T3 Code's ThreadActivityAnnouncer and useLiveRegion
@@ -59,8 +60,12 @@ export function ChatAnnouncer({ chatId, status }: { chatId: string | null; statu
 }
 
 /** Other chats finishing, failing or needing you, said wherever you are, sidebar open or not. */
-/** `quiet`: a page that already shows chats finishing (the Board) gets no toast over it; the spoken line stays. */
-export function ChatsAnnouncer({ chats, openId, quiet = false }: { chats: ChatSummary[] | undefined; openId: string | null; quiet?: boolean }) {
+/**
+ * `quiet`: a page that already shows chats finishing (the Board) gets no toast over it; the spoken line stays.
+ * It reads the chat list itself, so a chat changing re-renders this region alone, never the shell around it.
+ */
+export function ChatsAnnouncer({ openId, quiet = false }: { openId: string | null; quiet?: boolean }) {
+  const chats = useChats();
   const { region, announce } = useLiveRegion();
   const router = useRouter();
   // Replaced whole each time, so a deleted chat leaves nothing behind.
@@ -73,7 +78,9 @@ export function ChatsAnnouncer({ chats, openId, quiet = false }: { chats: ChatSu
     const lines = chats.flatMap((chat) => {
       const from = before.get(chat.id);
       if (from === undefined || from === chat.status) return [];
-      if (!quiet && chat.status === "idle" && chat.replyCompleted && (from === "running" || from === "needs-approval")) {
+      // An agent of the open chat is shown finishing there, in its row and its tab, which a toast would cover.
+      const shown = quiet || Boolean(chat.isAgent && openId && chat.parentConversationId === openId);
+      if (!shown && chat.status === "idle" && chat.replyCompleted && (from === "running" || from === "needs-approval")) {
         toast.success("Reply ready", {
           id: `chat-done:${chat.id}`,
           description: chat.title || "Your chat",

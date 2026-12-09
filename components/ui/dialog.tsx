@@ -3,6 +3,7 @@
 import * as React from "react"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
+import { originFromOpener } from "@/lib/motion"
 
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
@@ -43,14 +44,22 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  ref,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
 }) {
+  // Grows from what opened it (lib/motion.ts), and still hands the node to a ref passed in.
+  const popupRef = React.useCallback((node: HTMLDivElement | null) => {
+    originFromOpener(node)
+    if (typeof ref === "function") return ref(node)
+    if (ref) ref.current = node
+  }, [ref])
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Popup
+        ref={popupRef}
         data-slot="dialog-content"
         className={cn(
           "popup-motion fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 outline-none sm:max-w-sm",

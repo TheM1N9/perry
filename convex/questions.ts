@@ -1,4 +1,5 @@
 import { ArgumentError } from "../server/validate";
+import { deciderOf, sameDecider, whereAnswered, type Decider } from "./lib/idempotency";
 import { v } from "convex/values";
 import { internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -11,6 +12,7 @@ import { authenticate } from "./runner";
 import { assertDashboardKey } from "./lib/auth";
 import { pushReplaces } from "./push";
 import { saveMessages } from "./lib/agent";
+import { titleOf } from "./dashboard";
 
 const question = v.object({ id: v.string(), header: v.string(), question: v.string(), options: v.array(v.object({ label: v.string(), description: v.string() })), multiple: v.optional(v.boolean()) });
 
@@ -54,8 +56,9 @@ export async function phonePrompt(ctx: QueryCtx, id: Id<"userQuestions">, index:
   return { channel: request.phone.channel, externalId: request.phone.externalId, text: hide(text, await savedValues(ctx)) };
 }
 
-async function settle(ctx: MutationCtx, request: Doc<"userQuestions">, answers: Record<string, string[]>) {
-  await ctx.db.patch(request._id, { answers, status: "answered" });
+/** `decider`: the device that answered, or the messaging channel, so a later answer elsewhere hears where it went. */
+async function settle(ctx: MutationCtx, request: Doc<"userQuestions">, answers: Record<string, string[]>, decider?: Decider | { by: "telegram" | "whatsapp" }) {
+  await ctx.db.patch(request._id, { answers, status: "answered", ...(decider ? { answeredBy: { ...decider, at: Date.now() } } : {}) });
   const chat = await ctx.db.get(request.conversationId);
   if (chat) await saveMessages(ctx, { threadId: chat.threadId, userId: chat.channel === "web" ? "web:dashboard" : `${chat.channel}:${chat.externalId}`, messages: [{ role: "user", content: `Answers to Perry's questions:\n${request.questions.map(q => `${q.question}\n${answers[q.id].join(", ")}`).join("\n\n")}` }] });
 }
@@ -99,6 +102,20 @@ export const pending = query({
     return live.filter(row => row !== null);
   },
 });
+/**
+ * Every question waiting on the owner, with its chat: the same set pendingCount counts, so the desktop tray lists
+ * each one it counts, whichever chat it is in.
+ */
+export const pendingForOwner = query({
+  args: { key: v.string() },
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    return await Promise.all((await pendingOwnerQuestions(ctx)).map(async (row) => {
+      const chat = await ctx.db.get(row.conversationId);
+      return { id: row._id, chatId: row.conversationId, chat: chat ? titleOf(chat) : "Chat", text: row.questions[0]?.question ?? "" };
+    }));
+  },
+});
 export const pendingCount = query({
   args: { key: v.string() },
   handler: async (ctx, args) => {
@@ -107,13 +124,20 @@ export const pendingCount = query({
   },
 });
 export const answer = mutation({
-  args: { key: v.string(), id: v.id("userQuestions"), answers: v.record(v.string(), v.array(v.string())) },
+  /** `device`: set by server/devices.ts for a paired phone or desktop app, so its answer says which. */
+  args: { key: v.string(), id: v.id("userQuestions"), answers: v.record(v.string(), v.array(v.string())), device: v.optional(v.id("petDevices")) },
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const request = await ctx.db.get(args.id), turn = request ? await ctx.db.get(request.turnId) : null;
+    const decider = await deciderOf(ctx, args.device);
+    if (request?.status === "answered") {
+      // The same answers from the same caller again: its retry, already saved. Anyone else is told who answered.
+      if (sameDecider(request.answeredBy, decider) && JSON.stringify(request.answers) === JSON.stringify(args.answers)) return;
+      throw new ArgumentError(`Already answered${whereAnswered(request.answeredBy?.by, request.answeredBy?.name)}.`);
+    }
     if (!request || request.status !== "pending" || turn?.status !== "running" || !await active(ctx, request)) throw new ArgumentError("This question is no longer waiting.");
     if (Object.keys(args.answers).some(id => !request.questions.some(q => q.id === id)) || request.questions.some(q => !answerValues(args.answers, q.id).length || (!q.multiple && answerValues(args.answers, q.id).length > 1)) || JSON.stringify(args.answers).length > 16000) throw new ArgumentError("Answer every question before continuing.");
-    await settle(ctx, request, args.answers);
+    await settle(ctx, request, args.answers, decider);
   },
 });
 export const response = query({
@@ -224,7 +248,7 @@ export const answerFromPhone = internalMutation({
     if (!values[0] || JSON.stringify(answers).length > 16000) return "Please send a non-empty answer under 16,000 characters.";
     const remaining = request.questions.filter(question => !answerValues(answers, question.id).length).length;
     if (remaining) await ctx.db.patch(request._id, { answers });
-    else await settle(ctx, request, answers);
+    else await settle(ctx, request, answers, { by: args.channel });
     return remaining ? `Answer saved. ${remaining} ${remaining === 1 ? "question still needs" : "questions still need"} your answer.` : "Answered. I’ll continue the same work.";
   },
 });

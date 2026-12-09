@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { PlusIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -12,12 +13,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { ActionButton, CopyButton, List, ListSkeleton, RelativeTime, Section, StatusBadge, type Tone } from "./common";
+import { ActionButton, CopyButton, List, ListSkeleton, RelativeTime, Section, SettingRow, StatusBadge, type Tone } from "./common";
 
 const PLATFORMS: Record<string, string> = { win32: "Windows", darwin: "macOS", linux: "Linux" };
 
 /**
- * Settings → Computers → Sync (convex/sync.ts, server/sync/engine.ts): Perry on
+ * Settings → Devices → Sync (convex/sync.ts, server/sync/engine.ts): Perry on
  * two or more of the owner's computers, each with the whole of it, kept the same
  * both ways. One computer shows a code; the other pastes it and takes that
  * computer's data (its own is backed up first). Then each lists the others, how
@@ -28,7 +29,7 @@ export function SyncDevices() {
   const view = useQuery(api.sync.status, { key: dashboardKey });
   if (view === undefined) return <Section title="Sync"><ListSkeleton rows={1} /></Section>;
   return (
-    <Section title="Sync" tip="Each computer keeps all of Perry and works on its own; changes go both ways whenever they can reach each other.">
+    <Section title="Sync" tip="Use Perry on another computer with the same chats, memory, notes and files. Each works on its own and they catch up whenever they can reach each other: on the same network, or on Tailscale.">
       {view.notice && (
         <p className="mb-3 flex items-start gap-1.5 text-sm text-muted-foreground" role="status">
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" />{view.notice}
@@ -43,10 +44,6 @@ function NotSynced({ view }: { view: SyncView }) {
   const [joining, setJoining] = useState(false);
   return (
     <div className="grid gap-4">
-      <p className="text-sm text-pretty text-muted-foreground">
-        Use Perry on another computer too, with the same chats, memory, notes, to-dos and files, and have Perry work on either one.
-        Both computers need to be on the same network, or on Tailscale.
-      </p>
       <div className="flex flex-wrap gap-2">
         <PairButton view={view} label="Show a code for another computer" />
         {!joining && <Button variant="outline" onClick={() => setJoining(true)}>Join with a code</Button>}
@@ -72,12 +69,13 @@ function PairButton({ view, label }: { view: SyncView; label: string }) {
     else if (!view.pairing && seen.current) setCode(null);
   }, [code, view.pairing]);
 
+  // Its switch is up in Paired devices (#reach), in the same section: one switch, not two that disagree.
   if (view.loopbackOnly) {
     return (
-      <p className="flex items-start gap-1.5 text-sm text-muted-foreground">
-        <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" />
-        Perry listens on this computer alone, so no other computer can reach it to sync. To let them in, put PERRY_HOST=0.0.0.0 in Perry's .env.local, then run perry stop and perry start.
-      </p>
+      <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2">
+        <Button variant="outline" disabled><PlusIcon />{label}</Button>
+        <span className="text-xs text-muted-foreground">First turn on <Link href="#reach" className="link">Let other devices reach Perry</Link>.</span>
+      </div>
     );
   }
   if (!code) {
@@ -94,7 +92,7 @@ function PairButton({ view, label }: { view: SyncView; label: string }) {
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="text-sm font-medium">Sync code</p>
         <p className="nums text-sm text-muted-foreground">
-          {left > 0 ? `Works once, for ${Math.floor(left / 60_000)}:${String(Math.floor(left / 1000) % 60).padStart(2, "0")} more` : "Expired: make a new one"}
+          {left > 0 ? `Expires in ${Math.floor(left / 60_000)}:${String(Math.floor(left / 1000) % 60).padStart(2, "0")}` : "Expired"}
         </p>
       </div>
       <div className="mt-2 flex items-start gap-2">
@@ -102,9 +100,8 @@ function PairButton({ view, label }: { view: SyncView; label: string }) {
         <CopyButton value={code.code} label="Copy sync code" />
       </div>
       <p className="mt-2 text-xs text-pretty text-muted-foreground">
-        On the other computer, open Perry's dashboard, go to Settings → Computers and choose Join with a code.
-        {view.addresses.length ? ` It reaches this one at ${view.addresses.map((address) => address.address).join(" or ")}.` : " No network address was found here: connect this computer to your network or Tailscale."}
-        {" "}What the two say to each other is encrypted, on any network.
+        On the other computer: Settings → Devices → Join with a code.
+        {view.addresses.length ? "" : " No network address here: connect this computer to your network or Tailscale."}
       </p>
       <Button variant="ghost" size="sm" className="mt-2" onClick={() => { setCode(null); void cancel({ key: dashboardKey }).catch(() => {}); }}>{left > 0 ? "Cancel" : "Close"}</Button>
     </div>
@@ -124,7 +121,7 @@ function JoinForm({ onDone }: { onDone: () => void }) {
           success="Joined. This computer is catching up now."
           confirm={{
             title: "Replace this computer's Perry with the other one's?",
-            body: "This computer takes the other computer's chats, memory, notes, to-dos, settings and saved logins, and then keeps them in step with it. What Perry had here is backed up first, in ~/.perry/sync-backups, and is not merged in.",
+            body: "This computer takes the other's chats, memory, notes, settings and logins, and stays in step with it. What's here now is backed up first, not merged.",
             label: "Join and replace",
           }}>
           Join
@@ -145,17 +142,10 @@ function Synced({ view }: { view: SyncView }) {
       <List label="Synced computers">
         {view.devices.map((device) => <DeviceRow key={device.device} device={device} />)}
       </List>
-      {view.devices.length < 2 && <p className="text-sm text-muted-foreground">Waiting for the other computer to finish joining…</p>}
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <label className="text-sm font-medium" htmlFor="sync-takeover">Take over while the main computer is off</label>
-          <p className="mt-0.5 text-sm text-pretty text-muted-foreground">
-            {main ? `${main.name} runs schedules, reminders, Telegram and checks. ` : "The main computer runs schedules, reminders, Telegram and checks. "}
-            With this on, another computer does them after two minutes without hearing from it. If the two are both on but cannot reach each other, both may do them until they reconnect.
-          </p>
-        </div>
-        <Switch id="sync-takeover" checked={view.takeover} onCheckedChange={(checked) => void setTakeover({ key: dashboardKey, takeover: checked }).catch((cause) => toast.error(errorText(cause)))} />
-      </div>
+      {view.devices.length < 2 && <p className="text-sm text-muted-foreground">Waiting for the other computer to join…</p>}
+      <SettingRow label="Take over while the main computer is off" htmlFor="sync-takeover" className="py-0"
+        tip={`${main ? main.name : "The main computer"} runs schedules, reminders, Telegram and checks. With this on, another computer does them after two minutes without hearing from it. Two that are both on but can't reach each other may both do them until they reconnect.`}
+        control={<Switch id="sync-takeover" checked={view.takeover} onCheckedChange={(checked) => void setTakeover({ key: dashboardKey, takeover: checked }).catch((cause) => toast.error(errorText(cause)))} />} />
       <div className="flex flex-wrap gap-2">
         <PairButton view={view} label="Add another computer" />
         <ActionButton variant="ghost" className="text-muted-foreground hover:text-destructive" action={() => leave({ key: dashboardKey })} success="This computer no longer syncs. It keeps its copy."
@@ -198,7 +188,7 @@ function DeviceRow({ device }: { device: SyncDeviceView }) {
         </div>
         <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted-foreground">
           {device.platform && <span>{PLATFORMS[device.platform] ?? device.platform}</span>}
-          {!device.here && device.link?.url && <span className="font-mono text-xs leading-5">{device.link.url}</span>}
+          {!device.here && device.link?.url && <span className="max-w-full truncate font-mono text-xs leading-5">{device.link.url}</span>}
           {!device.here && device.link?.syncedAt ? <span>Synced <RelativeTime at={device.link.syncedAt} /></span> : !device.here && device.seenAt ? <span>Seen <RelativeTime at={device.seenAt} /></span> : null}
         </p>
         {device.link?.detail && device.link.state !== "ok" && <p className="mt-1 text-sm text-pretty text-muted-foreground">{device.link.detail}</p>}

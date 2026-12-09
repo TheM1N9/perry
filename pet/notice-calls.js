@@ -33,29 +33,75 @@ const HOLDERS = {
 const meetingTab = (title) => /Google Meet|^Meet [-–] /i.test(title) ? "Google Meet" : /Zoom Meeting|Zoom Workplace/i.test(title) ? "Zoom"
   : /Microsoft Teams/i.test(title) ? "Microsoft Teams" : /Webex/i.test(title) ? "Webex" : undefined;
 const platformOf = (keys) => keys.map((key) => HOLDERS[String(key).toLowerCase()]).find(Boolean);
+/** A calling app must hold the microphone this long: a mic test, a permission check or a level meter is brief. */
+const HOLD_MS = 8_000;
+/** These also record voice notes, which rarely run past a minute; a call does. */
+const VOICE_NOTES = new Set(["slack", "discord", "whatsapp", "lark"]);
+const VOICE_NOTE_MS = 60_000;
+/** A call off the microphone for less than this (a device switch, a reconnect) is the same call, already answered. */
+const GAP_MS = 15_000;
 
-/** `tab` remembers the browser that showed a meeting, so switching tabs mid-call doesn't end it while that browser keeps the mic. */
+/**
+ * What one probe answer shows: a call only with evidence of one, never a guess.
+ * `tab` remembers the browser that showed a meeting, so switching tabs mid-call doesn't end it while that browser keeps the mic.
+ */
 function classify(result, tab) {
   const unavailable = result.unavailable ? { unavailable: result.unavailable } : {};
-  // Each holder is a list of names for one process; without a process list, macOS can only guess the frontmost app.
-  const holders = Array.isArray(result.holders) ? result.holders.map((holder) => Array.isArray(holder) ? holder : [holder])
-    : result.active === true && result.front ? [[result.front]] : [];
+  const windows = Array.isArray(result.windows) ? result.windows : [];
+  const owned = (platform) => windows.filter((window) => HOLDERS[String(window?.owner).toLowerCase()] === platform);
+  const showing = (platform) => owned(platform).map((window) => meetingTab(String(window.title ?? ""))).find(Boolean);
+  // Without a process list (macOS before 14.2), the frontmost app is only a guess: it counts while it shows a meeting.
+  if (!Array.isArray(result.holders)) {
+    const platform = result.active === true && result.front ? platformOf([result.front]) : undefined;
+    const app = platform && showing(platform);
+    return app ? { call: { active: true, app }, platform, tab: null } : { call: { active: false, ...unavailable }, tab: null };
+  }
+  // Each holder is a list of names for one process. Windows keeps an entry "in use" after its app crashed; that app is not running.
+  const running = Array.isArray(result.running) ? new Set(result.running.map((name) => String(name).toLowerCase())) : null;
+  const holders = result.holders.map((holder) => Array.isArray(holder) ? holder : [holder])
+    .filter((names) => !running || names.some((name) => !/\.exe$/i.test(String(name)) || running.has(String(name).toLowerCase())));
   const platforms = holders.map(platformOf).filter(Boolean);
   const calling = platforms.find((platform) => !BROWSERS.has(platform));
-  if (calling) return { call: { active: true, app: APPS[calling] }, tab: null };
-  const windows = Array.isArray(result.windows) ? result.windows : [];
+  if (calling) return { call: { active: true, app: APPS[calling] }, platform: calling, tab: null };
+  let hidden = false;
   for (const platform of platforms) {
-    const own = windows.filter((window) => HOLDERS[String(window?.owner).toLowerCase()] === platform);
-    const app = own.map((window) => meetingTab(String(window.title ?? ""))).find(Boolean) ?? (tab?.platform === platform ? tab.app : undefined);
-    if (app) return { call: { active: true, app }, tab: { platform, app } };
-    // macOS hides other apps' window titles until Perry has Screen Recording, so ask rather than guess.
-    if (!own.some((window) => window.title)) return { call: { active: true }, tab: null };
+    const app = showing(platform) ?? (tab?.platform === platform ? tab.app : undefined);
+    if (app) return { call: { active: true, app }, platform, tab: { platform, app } };
+    // A browser with the microphone and no meeting on screen is dictation, voice search or a recorder until shown otherwise.
+    // macOS hides other apps' window titles until Perry has Screen Recording; say so rather than guess.
+    if (!owned(platform).some((window) => window.title)) hidden = true;
   }
-  return { call: { active: false, ...unavailable }, tab: null };
+  return { call: { active: false, ...(hidden ? { unavailable: "screen-recording" } : unavailable) }, tab: null };
+}
+
+/**
+ * Probe answers in, the call the owner is on out. A call counts once its app has held the microphone long enough,
+ * and ends only after it has been off the microphone for a moment, so a brief drop is not a new call to ask about again.
+ */
+export function callTracker() {
+  let tab = null;
+  let held = null;
+  let lostAt = null;
+  let call = { active: false };
+  return (result, now) => {
+    const seen = classify(result, tab);
+    tab = seen.tab;
+    if (seen.call.active) {
+      lostAt = null;
+      if (held?.platform !== seen.platform) held = { platform: seen.platform, since: now };
+      if (call.active || now - held.since >= (VOICE_NOTES.has(seen.platform) ? VOICE_NOTE_MS : HOLD_MS)) call = seen.call;
+      return call;
+    }
+    held = null;
+    if (call.active && (lostAt ??= now) > now - GAP_MS) return call;
+    lostAt = null;
+    call = seen.call;
+    return call;
+  };
 }
 
 // String.raw preserves the registry separators when JavaScript constructs the command.
-const WINDOWS = String.raw`$root = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'; $holders = @(Get-ChildItem -LiteralPath $root -Recurse -ErrorAction SilentlyContinue | Get-ItemProperty -ErrorAction SilentlyContinue | Where-Object { $_.LastUsedTimeStart -gt 0 -and $_.LastUsedTimeStop -eq 0 } | ForEach-Object { $_.PSChildName.Split('#')[-1] }); $windows = @(); if ($holders.Count) { $windows = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | ForEach-Object { @{ owner = $_.ProcessName + '.exe'; title = $_.MainWindowTitle } }) }; @{ holders = $holders; windows = $windows } | ConvertTo-Json -Compress -Depth 4`;
+const WINDOWS = String.raw`$root = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'; $holders = @(Get-ChildItem -LiteralPath $root -Recurse -ErrorAction SilentlyContinue | Get-ItemProperty -ErrorAction SilentlyContinue | Where-Object { $_.LastUsedTimeStart -gt 0 -and $_.LastUsedTimeStop -eq 0 } | ForEach-Object { $_.PSChildName.Split('#')[-1] }); $windows = @(); $running = @(); if ($holders.Count) { $processes = @(Get-Process -ErrorAction SilentlyContinue); $windows = @($processes | Where-Object { $_.MainWindowTitle } | ForEach-Object { @{ owner = $_.ProcessName + '.exe'; title = $_.MainWindowTitle } }); $running = @($processes | ForEach-Object { $_.ProcessName + '.exe' } | Sort-Object -Unique) }; @{ holders = $holders; windows = $windows; running = $running } | ConvertTo-Json -Compress -Depth 4`;
 
 // CoreAudio lists the processes using audio on macOS 14.2+. Its C structs cross the JXA bridge as base64 NSData.
 const address = (selector) => {
@@ -160,7 +206,7 @@ export function noticeCalls(changed, onFailure) {
   let timer = null;
   let previous = "";
   let failed = 0;
-  let tab = null;
+  let track = callTracker();
   let degraded = false;
   const poll = () => {
     const windows = process.platform === "win32";
@@ -172,7 +218,7 @@ export function noticeCalls(changed, onFailure) {
       let next;
       let result;
       if (!error) {
-        try { result = JSON.parse(stdout.trim()); if (result && typeof result === "object") ({ call: next, tab } = classify(result, tab)); } catch { /* counted as a failure and reported just below */ }
+        try { result = JSON.parse(stdout.trim()); if (result && typeof result === "object") next = track(result, Date.now()); } catch { /* counted as a failure and reported just below */ }
       }
       failed = next ? 0 : failed + 1;
       if (!next && failed === 1) {
@@ -180,7 +226,7 @@ export function noticeCalls(changed, onFailure) {
         console.warn("Meeting detection probe failed:", issue);
         onFailure?.(issue);
       }
-      // Before macOS 14.2 there is no process list; the frontmost-app guess still works, but say so once.
+      // Before macOS 14.2 there is no process list; the frontmost app counts only while it shows a meeting. Say so once.
       if (result?.processError && !degraded) {
         degraded = true;
         const issue = { message: `CoreAudio process list unavailable: ${result.processError}`, stdout: stdout.slice(0, 2_000), stderr: stderr.slice(0, 2_000) };
@@ -188,7 +234,7 @@ export function noticeCalls(changed, onFailure) {
         onFailure?.(issue);
       }
       // Do not leave a detected call stuck on after the OS probe stops answering.
-      if (!next && failed >= 3) next = { active: false };
+      if (!next && failed >= 3) { next = { active: false }; track = callTracker(); }
       if (next && JSON.stringify(next) !== previous) { previous = JSON.stringify(next); changed(next); }
       timer = setTimeout(poll, 10_000);
     });

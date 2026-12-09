@@ -1,4 +1,4 @@
-/** The pieces Needs you is made of, beside the shared ones in ~/ui. */
+/** The pieces the to-do list is made of, beside the shared ones in ~/ui. */
 import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { radius, space, useColors } from "~/theme";

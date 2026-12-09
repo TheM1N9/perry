@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HOME } from "../runner/home";
+import { isEntry } from "./lib";
 
 type Milestone = "Installation completed" | "Setup configured";
 type Receipt = { uuid: string; timestamp: string; sent?: boolean };
@@ -12,7 +13,7 @@ export async function trackInstallation(event: Milestone): Promise<void> {
   if (process.env.PERRY_TELEMETRY_ENABLED !== "1" || process.env.PERRY_TELEMETRY_DISABLED === "1" || process.env.NEXT_PUBLIC_POSTHOG_ENABLED === "false") return;
   try {
     const file = join(HOME, "analytics.json");
-    mkdirSync(HOME, { recursive: true });
+    mkdirSync(HOME, { recursive: true, mode: 0o700 });
     const ledger: Ledger = existsSync(file)
       ? JSON.parse(readFileSync(file, "utf8"))
       : { installationId: randomUUID(), events: {} };
@@ -53,7 +54,8 @@ export async function trackInstallation(event: Milestone): Promise<void> {
   }
 }
 
-if (import.meta.main) {
+// Run by the installers after they install; setup imports it, bundled with it prebuilt (isEntry tells them apart).
+if (isEntry(import.meta.url, "telemetry")) {
   const event = process.argv[2];
   if (event === "Installation completed" || event === "Setup configured") await trackInstallation(event);
 }

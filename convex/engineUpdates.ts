@@ -3,7 +3,7 @@ import { mutation, query, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { isOnline, statusesOf } from "./engines";
 import { assertDashboardKey } from "./lib/auth";
-import { CLI_PACKAGES, ENGINE_LABELS, updateOf, type EngineKind } from "./lib/engines";
+import { canInstall, CLI_SOURCES, ENGINE_LABELS, updateOf, type CliSource, type EngineKind } from "./lib/engines";
 import { authenticate } from "./runner";
 import { vEngine, vEngineUpdateStatus } from "./schema";
 import { ArgumentError } from "../server/validate";
@@ -24,6 +24,11 @@ import { ArgumentError } from "../server/validate";
  *
  * Antigravity has none: Perry downloads the one version it pins, and a newer
  * one comes with an update to Perry itself.
+ *
+ * An engine that isn't on a computer at all is installed the same way
+ * (install, below): a row marked `install`, which the runner fills from the
+ * CLI's source (npm, the ACP registry or its maker's installer script) into
+ * Perry's own folder for it.
  */
 
 type EngineUpdateStatus = Infer<typeof vEngineUpdateStatus>;
@@ -48,7 +53,7 @@ export const request = mutation({
     const runner = await ctx.db.get(args.runnerId);
     const label = ENGINE_LABELS[args.engine];
     if (!runner || runner.revoked) throw new ArgumentError("That computer isn't connected to Perry.");
-    if (!CLI_PACKAGES[args.engine]) throw new ArgumentError(`${label} comes with Perry, which downloads the version it works with. A newer one comes with an update to Perry.`);
+    if (!CLI_SOURCES[args.engine]) throw new ArgumentError(`${label} comes with Perry, which downloads the version it works with. A newer one comes with an update to Perry.`);
     if (!isOnline(runner)) throw new ArgumentError(`Start Perry on ${runner.name} to update ${label} there.`);
     const status = statusesOf(runner).find((item) => item.kind === args.engine);
     if (!status?.installed && !status?.version) throw new ArgumentError(`${label} isn't installed on ${runner.name}.`);
@@ -64,14 +69,48 @@ export const request = mutation({
   },
 });
 
+/**
+ * Install an engine's CLI on a computer where it isn't, from Settings or the dashboard's first page: its runner
+ * puts the CLI from its source (npm, the ACP registry or its maker's installer) in a folder of Perry's own
+ * (runner/versions.ts, installPlan), as T3 Code manages its Codex,
+ * so nobody opens a terminal and nothing needs admin rights. Settings shows how it goes, as for an update.
+ */
+export const install = mutation({
+  args: { key: v.string(), runnerId: v.id("runners"), engine: vEngine },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const runner = await ctx.db.get(args.runnerId);
+    const label = ENGINE_LABELS[args.engine];
+    const source = CLI_SOURCES[args.engine];
+    if (!runner || runner.revoked) throw new ArgumentError("That computer isn't connected to Perry.");
+    if (!source) throw new ArgumentError(`${label} can't be installed from Perry.`);
+    if (!canInstall(args.engine, runner.platform as NodeJS.Platform | undefined)) throw new ArgumentError(`${label} isn't made for ${runner.name}'s system.`);
+    if (!isOnline(runner)) throw new ArgumentError(`Start Perry on ${runner.name} to install ${label} there.`);
+    if (statusesOf(runner).find((item) => item.kind === args.engine)?.installed) throw new ArgumentError(`${label} is already installed on ${runner.name}.`);
+    const rows = await rowsOf(ctx, runner._id, args.engine);
+    if (rows.some((row) => OPEN.includes(row.status))) throw new ArgumentError(`${label} is already being installed on ${runner.name}.`);
+    for (const row of rows) await ctx.db.delete(row._id);
+    await ctx.db.insert("engineUpdates", { runnerId: runner._id, engine: args.engine, status: "queued", install: true, command: shownInstall(source), requestedAt: Date.now() });
+    return null;
+  },
+});
+
+/** What Settings shows for an install until the runner says the exact command it runs. Nothing here is ever run. */
+function shownInstall(source: CliSource): string {
+  if (source.type === "npm") return `npm install ${[source.package, ...source.with ?? []].join(" ")}`;
+  if (source.type === "registry") return `download ${source.id} from the ACP registry`;
+  return `curl -fsSL ${source.url} | bash`;
+}
+
 // --- Runner side ------------------------------------------------------------
 
 /** Updates the owner asked of this runner, waiting for it. */
 export const queued = query({
   args: { token: v.string() },
-  handler: async (ctx, args): Promise<Array<{ id: Id<"engineUpdates">; engine: EngineKind }>> => {
+  handler: async (ctx, args): Promise<Array<{ id: Id<"engineUpdates">; engine: EngineKind; install?: boolean }>> => {
     const runner = await authenticate(ctx, args.token);
-    return (await rowsOf(ctx, runner._id)).filter((row) => row.status === "queued").map((row) => ({ id: row._id, engine: row.engine }));
+    return (await rowsOf(ctx, runner._id)).filter((row) => row.status === "queued").map((row) => ({ id: row._id, engine: row.engine, ...(row.install ? { install: true } : {}) }));
   },
 });
 
@@ -89,7 +128,7 @@ export const recover = mutation({
       if (row.status === "running") {
         await ctx.db.patch(row._id, {
           status: "error", finishedAt: Date.now(),
-          error: `Perry restarted on this computer during the update. ${ENGINE_LABELS[row.engine]}'s version above is what it has now; try again if it is still old.`,
+          error: `Perry restarted on this computer during the update. If ${ENGINE_LABELS[row.engine]} is still old, try again.`,
         });
       }
     }

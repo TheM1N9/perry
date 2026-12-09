@@ -4,6 +4,9 @@
 # The replays (scripts/ci-replays.ts holds the list) run after the build in each check job. Windows has the most
 # of them and the slowest machine, so a second Windows job builds on its own and runs the other half; the split
 # accounts for the check job's setup and the second job's browser replay (--start).
+#
+# A job GitHub cancels because it had no runner to give it (macOS arm64, at busy times) is re-run by
+# rerun-unstarted.yml once CI finishes; a job that ran and failed is not.
 name: CI
 
 on:
@@ -70,6 +73,41 @@ jobs:
             node_modules/.cache/performance-backend/results/result.json
             artifacts/orphan-tasks/result.json
             artifacts/security-audit-20261028/*result.json
+          if-no-files-found: ignore
+
+  # Back and forward in the desktop app on each system (artifacts/desktop-history/platform.mjs): the app's preload and
+  # mouse wiring in a real Electron window. Only the pet's packages, so it is quick.
+  desktop-history:
+    name: desktop history (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pet/pnpm-lock.yaml
+      - run: pnpm install --dir pet --frozen-lockfile
+      - run: pnpm --dir pet exec node node_modules/electron/install.js
+      # Ubuntu's runner allows no sandbox for an unpackaged Electron, and has no display but Xvfb.
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a pnpm --dir pet exec electron --no-sandbox ../artifacts/desktop-history/platform.mjs "$RUNNER_TEMP/desktop-history"
+      - if: runner.os != 'Linux'
+        run: pnpm --dir pet exec electron ../artifacts/desktop-history/platform.mjs "${{ runner.temp }}/desktop-history"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: 14
+          name: desktop-history-${{ runner.os }}
+          path: ${{ runner.temp }}/desktop-history
           if-no-files-found: ignore
 
   # The other half of the Windows replays (see the top of this file).
@@ -155,3 +193,21 @@ jobs:
       - run: pnpm --dir mobile install --frozen-lockfile
       - run: pnpm --dir mobile typecheck
       - run: pnpm --dir mobile export
+      # The update a nightly carries for the phone app (desktop.yml), signed with a key made here and thrown away, then
+      # checked with another program than the one that signed it. A key that isn't the certificate's is refused.
+      - name: The phone app's update, built and signed
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          for name in app other; do
+            openssl req -x509 -newkey rsa:2048 -nodes -keyout "$name.pem" -out "$name.crt" -days 2 -subj "/CN=Thrown away" \
+              -addext keyUsage=critical,digitalSignature -addext extendedKeyUsage=critical,codeSigning 2>/dev/null
+          done
+          (cd "$GITHUB_WORKSPACE/mobile" && PERRY_IOS_PUSH=off node scripts/app-update.mjs "$RUNNER_TEMP/phone-app")
+          sign() { PHONE_UPDATE_KEY=$(cat "$1") node "$GITHUB_WORKSPACE/mobile/scripts/sign-app-update.mjs" phone-app app.crt; }
+          if sign other.pem; then echo "::error::A key that isn't the certificate's was taken"; exit 1; fi
+          sign app.pem
+          update=$(dirname phone-app/ios/*/manifest.json)
+          sed -E 's/^sig="([^"]+)".*/\1/' "$update/signature" | base64 -d > signature
+          openssl x509 -in app.crt -pubkey -noout > app.pub
+          openssl dgst -sha256 -verify app.pub -signature signature "$update/manifest.json"

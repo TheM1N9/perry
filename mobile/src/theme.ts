@@ -38,13 +38,17 @@ export const space = { 1: 4, 2: 8, 3: 12, 4: 16, 6: 24, 8: 32 };
 /** The smallest touch target. */
 export const TARGET = 44;
 
-/** Sizes before Dynamic Type, which React Native applies to every Text. Inputs stay at 16. */
+/**
+ * Sizes before Dynamic Type, which React Native applies to every Text. Inputs stay at 16.
+ * Body text is 16 (T3 Code's phone body), muted and secondary text 14 (its footnote), meta 12 (its caption).
+ */
 export const size = { xs: 12, sm: 14, md: 15, base: 16, lg: 18, xl: 22 };
 
 export const fonts = {
   regular: "InterTight_400Regular",
   medium: "InterTight_500Medium",
   semibold: "InterTight_600SemiBold",
+  bold: "InterTight_700Bold",
   mono: "JetBrainsMono_400Regular",
 };
 
@@ -52,6 +56,7 @@ const fallback: Record<keyof typeof fonts, TextStyle> = {
   regular: { fontWeight: "400" },
   medium: { fontWeight: "500" },
   semibold: { fontWeight: "600" },
+  bold: { fontWeight: "700" },
   mono: { fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }) },
 };
 

@@ -1,11 +1,12 @@
 import { timingSafeEqual } from "node:crypto";
 import { dashboardVersion } from "../lib/dashboard-version";
-import { asDevice, Refused } from "./devices";
+import { asDevice, keyIsTheirs, Refused } from "./devices";
 import { backend } from "./live";
 import { ArgumentError, NotFound } from "./runtime";
 import { AuthenticationError } from "../convex/lib/auth";
-import { busyResponse, requestBytes, requestOriginAllowed, requestSlot, RequestLimitError } from "./request-limits";
-import { withSessionKey } from "./session";
+import { busyResponse, requestBytes, requestOriginAllowed, requestSlotInLine, RequestLimitError } from "./request-limits";
+import { queryShare } from "./query-share";
+import { cameFromAnywhere, withSessionKey } from "./session";
 
 /**
  * What /api/backend's route handlers share: running a function by name and
@@ -15,21 +16,33 @@ import { withSessionKey } from "./session";
 
 export async function runCall(request: Request, options: { internal: boolean }) {
   if (!requestOriginAllowed(request)) return Response.json({ error: "This request came from another website." }, { status: 403 });
-  const release = requestSlot("call");
-  if (!release) return busyResponse();
+  const release = await requestSlotInLine("call", request.signal);
+  if (!release) return request.signal.aborted ? new Response(null, { status: 499 }) : busyResponse();
+  let shared = false;
   try {
-    let body: { path?: unknown; args?: unknown };
+    let body: { path?: unknown; args?: unknown; have?: unknown };
     try { body = JSON.parse(new TextDecoder().decode(await requestBytes(request, 2 * 1024 * 1024))); }
     catch (error) {
       return Response.json({ error: error instanceof RequestLimitError ? error.message : "The request body is not JSON." }, { status: error instanceof RequestLimitError ? error.status : request.signal.aborted ? 499 : 400 });
     }
     if (!body || typeof body.path !== "string" || body.path.length > 200) return Response.json({ error: "Name the function to call as path." }, { status: 400 });
     try {
+      if (!await keyIsTheirs(request, (body.args as { key?: unknown } | null | undefined)?.key)) throw new Refused("That key isn't this device's.");
       // The dashboard's session cookie stands in for the key it never holds (server/session.ts); a paired device, with
       // its own key or its own session, gets only what its kind may call (server/devices.ts).
       const args = await asDevice(body.path, withSessionKey(request, body.args ?? {}));
-      const result = await backend().call(body.path, args, options);
-      return Response.json({ value: result.value ?? null, ...(result.reads ? { reads: result.reads } : {}), ...(result.writes ? { writes: result.writes } : {}) });
+      const runtime = backend();
+      if (runtime.kindOf(body.path) === "query") {
+        // Devices asking the same thing after one change share one run and one serialised answer (server/query-share.ts).
+        const share = queryShare(runtime);
+        const key = `${options.internal ? "i" : "p"}\u0000${body.path}\u0000${JSON.stringify(args)}`;
+        const path = body.path;
+        const answered = await share.answer(key, (started) => runtime.runQuery(path, args, { ...options, started }));
+        shared = answered.reused;
+        return new Response(share.body(key, answered.shared, body.have), { headers: ANSWER_HEADERS });
+      }
+      const result = await runtime.call(body.path, args, options);
+      return Response.json({ value: result.value ?? null, ...(result.reads ? { reads: result.reads } : {}), ...(result.writes ? { writes: result.writes } : {}), now: Date.now() });
     } catch (error) {
       const status = statusOf(error);
       if (status === 500) {
@@ -42,8 +55,10 @@ export async function runCall(request: Request, options: { internal: boolean }) 
         status, ...(version ? { headers: { "x-perry-dashboard-version": version } } : {}),
       });
     }
-  } finally { release(); }
+  } finally { release({ shared }); }
 }
+
+const ANSWER_HEADERS = { "content-type": "application/json" };
 
 /**
  * The status an expected failure answers with. Its class is known by name as well: in a production build the
@@ -63,7 +78,7 @@ function statusOf(error: unknown): number {
 export function isAdmin(request: Request): boolean {
   const expected = process.env.DASHBOARD_KEY;
   const provided = request.headers.get("x-perry-key");
-  if (!expected || !provided) return false;
+  if (!expected || !provided || cameFromAnywhere(request)) return false;
   const a = Buffer.from(provided);
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);

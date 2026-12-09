@@ -102,7 +102,11 @@ export const vCodexModel = v.object({
   defaultEffort: v.optional(v.string()),
 });
 /** The engine a chat, turn or job runs on (lib/engines.ts). */
-export const vEngine = v.union(v.literal("codex"), v.literal("claude"), v.literal("grok"), v.literal("cursor"), v.literal("antigravity"), v.literal("opencode"));
+export const vEngine = v.union(
+  v.literal("codex"), v.literal("claude"), v.literal("grok"), v.literal("cursor"), v.literal("antigravity"), v.literal("opencode"),
+  v.literal("fx"), v.literal("kiro"), v.literal("muse"), v.literal("pi"), v.literal("copilot"), v.literal("droid"), v.literal("kimi"),
+  v.literal("devin"), v.literal("gemini"),
+);
 /** What the owner does to finish signing an engine in (lib/engines.ts, LoginInteraction). */
 export const vLoginInteraction = v.union(
   v.object({ type: v.literal("browser"), url: v.string() }),
@@ -131,6 +135,8 @@ export const vEngineStatus = v.object({
   update: v.optional(v.string()),
   /** It can be locked down for a chat with someone else (runner/engine.ts, guestLockdown). Unset from a runner from before it said. */
   guestLockdown: v.optional(v.boolean()),
+  /** The ways in, for an engine with more than one (fx's providers, Gemini's key or Google): Settings shows a button each. */
+  methods: v.optional(v.array(v.object({ id: v.string(), label: v.string() }))),
 });
 /** An engine's plan limits, as it reports them (lib/usage.ts, PlanLimits). */
 export const vPlanLimits = v.object({
@@ -219,8 +225,15 @@ export default defineSchema({
    * owner, and the owner is whoever answered the code first.
    */
   installation: defineTable({
-    /** When the owner last asked from the Usage page for every plan's limits to be read again (usage.requestRefresh). */
+    /** When the owner last asked from Settings → Engines for every plan's limits to be read again (usage.requestRefresh). */
     usageRefreshAt: v.optional(v.number()),
+    /**
+     * Settled chats (settle.ts): after how many idle days a chat settles by itself (unset: 7, T3 Code's default; null: never),
+     * after how many days settled it is deleted for good (unset or null: never), and what the last clean-up deleted.
+     */
+    autoSettleDays: v.optional(v.union(v.number(), v.null())),
+    deleteSettledDays: v.optional(v.union(v.number(), v.null())),
+    settledCleanup: v.optional(v.object({ at: v.number(), chats: v.number(), bytes: v.number() })),
     /**
      * "undone" once the owner moved memories back out of pages (pages.undoMigration, `perry brain move-back`):
      * Perry then no longer moves them in when it starts, until `perry brain move-in`.
@@ -386,6 +399,8 @@ export default defineSchema({
     })),
     /** Where it was asked for: its question and result go back there (tasks.ts). Unset: the owner's messaging app. */
     origin: v.optional(v.id("conversations")),
+    /** When its brief was written, or it was worked on, in a turn that had read something from outside (codexTurns.outsideAt): its later turns start so too (work.markOf). */
+    outsideAt: v.optional(v.number()),
     /** Exact run that most recently created/updated a tracked plan, supplied by the authenticated turn. */
     originRunId: v.optional(v.id("runs")),
     /** A delivered result whose checklist was not confirmed; never authorizes work or completes prerequisites. */
@@ -564,6 +579,8 @@ export default defineSchema({
     appVersion: v.optional(v.string()),
     /** The app's own id for this install: pairing again with the same one replaces this row instead of adding another. */
     installId: v.optional(v.string()),
+    /** The pairing's request id with its code, hashed: the same pairing asked again (its answer lost) gets a key, not "code used" (devices.ts). */
+    pairRequest: v.optional(v.string()),
     keyHash: v.string(),
     pairedAt: v.number(),
     /** When it last called in (devices:checkIn), for the list in Settings. */
@@ -582,7 +599,27 @@ export default defineSchema({
     })),
     /** The pet on a synced computer itself (server/sync): that computer's id. It has no key and cannot be removed. */
     host: v.optional(v.string()),
+    /** The phone's iroh public key: who it is when it reaches Perry from anywhere (anywhere.ts). Unset, it can't come that way. */
+    endpoint: v.optional(v.string()),
   }).index("by_key_hash", ["keyHash"]).index("by_install", ["installId"]),
+
+  /**
+   * One row: reaching this computer's Perry from anywhere (anywhere.ts, server/anywhere.ts). Never synced
+   * (server/sync/core.ts, LOCAL_TABLES): `key` is who this computer is, and two computers with one key would be taken
+   * for each other.
+   */
+  anywhere: defineTable({
+    on: v.boolean(),
+    /** The relays to use instead of iroh's public ones. */
+    relays: v.optional(v.array(v.string())),
+    /** This computer's private key, sealed like a saved credential (lib/credential-encryption.ts); made when first turned on. */
+    key: v.optional(v.string()),
+    /** Its public key, which phones dial. */
+    endpoint: v.optional(v.string()),
+    /** How the worker is doing while this is on; unset, it is starting. */
+    state: v.optional(v.union(v.literal("on"), v.literal("problem"))),
+    problem: v.optional(v.string()),
+  }),
 
   /**
    * Where to send a paired phone's notifications: its Expo push token
@@ -612,6 +649,8 @@ export default defineSchema({
     codeHash: v.string(),
     expiresAt: v.number(),
     misses: v.number(),
+    /** A code made for one kind of app (devices.pairStart) pairs only that kind; unset, any (the desktop pet's codes). */
+    kind: v.optional(v.union(v.literal("phone"), v.literal("desktop"))),
   }),
 
   /**
@@ -690,6 +729,8 @@ export default defineSchema({
     milestones: v.array(v.object({ title: v.string(), done: v.boolean() })),
     createdAt: v.number(),
     updatedAt: v.number(),
+    /** Set aside by the owner from the Board: off it, kept as it was, and brought back with the same switch. */
+    archivedAt: v.optional(v.number()),
   }).index("by_status", ["status"]),
 
   /**
@@ -756,7 +797,7 @@ export default defineSchema({
     engineAuth: v.optional(v.record(v.string(), vEngineAuth)),
     /** How much of each engine's plan is used, by engine, as this computer last read it (usage.ts). */
     usage: v.optional(v.record(v.string(), v.object({ limits: v.optional(vPlanLimits), hit: v.optional(vLimitHit), unread: v.optional(vLimitHit) }))),
-    /** When this computer last read any engine's plan limits (usage.ts report), for the Usage page's refresh. */
+    /** When this computer last read any engine's plan limits (usage.ts report), for Settings → Engines's refresh. */
     usageReadAt: v.optional(v.number()),
     /**
      * Codex's state from before engines. Still written from Codex's entry in
@@ -802,6 +843,8 @@ export default defineSchema({
     requestedAt: v.number(),
     startedAt: v.optional(v.number()),
     finishedAt: v.optional(v.number()),
+    /** Installing a CLI that isn't on that computer, into Perry's own folder for it (runner/versions.ts, installPlan). */
+    install: v.optional(v.boolean()),
   }).index("by_runner_engine", ["runnerId", "engine"]),
 
   /**
@@ -887,6 +930,19 @@ export default defineSchema({
      * while no turn has taken them: the next mention brings those along, and a line that drops off deletes its own.
      */
     recent: v.optional(v.array(v.object({ text: v.string(), from: v.string(), at: v.number(), files: v.optional(v.array(vStoredFile)) }))),
+    /** Their picture in People (avatars.ts): kept in Perry's own storage, never linked to. */
+    avatar: v.optional(v.object({
+      /** Their own photo on WhatsApp or Telegram, as last fetched; none while they have none or hide it. */
+      photo: v.optional(v.id("_storage")),
+      /** When to ask the app for their photo again. */
+      nextCheck: v.optional(v.number()),
+      /** A picture the owner uploaded. */
+      upload: v.optional(v.id("_storage")),
+      /** Which generated picture, once the owner picked another. */
+      seed: v.optional(v.number()),
+      /** What shows. Unset: their photo when there is one, else the generated picture. */
+      show: v.optional(v.union(v.literal("upload"), v.literal("generated"))),
+    })),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
@@ -920,6 +976,8 @@ export default defineSchema({
     questions: v.array(v.object({ id: v.string(), header: v.string(), question: v.string(), options: v.array(v.object({ label: v.string(), description: v.string() })), multiple: v.optional(v.boolean()) })),
     answers: v.optional(v.record(v.string(), v.array(v.string()))),
     status: v.union(v.literal("pending"), v.literal("answered")), createdAt: v.number(),
+    /** Who answered, when it was a person in an app: where, which device and its name then (lib/idempotency.ts). */
+    answeredBy: v.optional(v.object({ by: v.string(), device: v.optional(v.id("petDevices")), name: v.optional(v.string()), at: v.number() })),
     phone: v.optional(v.object({
       channel: v.union(v.literal("telegram"), v.literal("whatsapp")), externalId: v.string(), code: v.string(),
       whatsapp: v.optional(v.array(v.object({ index: v.number(), messageIds: v.array(v.string()), sentIds: v.array(v.string()) }))),
@@ -1197,12 +1255,35 @@ export default defineSchema({
      * is saved, so without this a message vanishes on reload until then.
      */
     outbox: v.optional(v.array(v.object({ text: v.string(), at: v.number() }))),
+    /**
+     * Settled (settle.ts, after T3 Code's settled threads): done with, so the lists fold it under Settled. It counts
+     * only while nothing newer happened in the chat: a message after it (lastMessageAt past settledAt) unsettles it
+     * without anything having to clear this. `settledBy` says who: the owner (and on which device), an agent from a
+     * chat, or Perry itself after the chat sat idle.
+     */
+    settledAt: v.optional(v.number()),
+    settledBy: v.optional(v.object({
+      by: v.union(v.literal("owner"), v.literal("agent"), v.literal("auto")),
+      device: v.optional(v.id("petDevices")),
+      name: v.optional(v.string()),
+      chatId: v.optional(v.id("conversations")),
+    })),
+    /** When the owner last unsettled it by hand. */
+    unsettledAt: v.optional(v.number()),
+    /** Kept out of settling by itself after days idle, since then (T3's autoSettleDisabledAt). */
+    autoSettleOff: v.optional(v.number()),
+    /** An agent settled its own chat mid-reply: it settles when that reply ends well and nothing else waits (codex.markFinalized). */
+    settleAtTurnEnd: v.optional(v.object({ at: v.number(), chatId: v.optional(v.id("conversations")), name: v.optional(v.string()) })),
   })
     .index("by_create_request", ["createRequestId"])
     .index("by_channel_external", ["channel", "externalId"])
     .index("by_channel_last", ["channel", "lastMessageAt"])
     .index("by_project", ["projectId", "lastMessageAt"])
-    .index("by_parent", ["parentConversationId", "lastMessageAt"]),
+    .index("by_parent", ["parentConversationId", "lastMessageAt"])
+    // The pinned few, at the top of the chat list, without reading every chat (dashboard.ts, listedPage).
+    .index("by_pinned", ["pinnedAt"])
+    // Settled chats oldest first, for deleting those settled longer than the owner keeps them (settle.ts).
+    .index("by_settled", ["settledAt"]),
 
   /**
    * Files attached to a chat turn. The bytes live either in the server's file
@@ -1452,6 +1533,8 @@ export default defineSchema({
     summary: v.string(),
     before: v.array(v.object({ id: v.id("memories"), text: v.string() })),
     after: v.array(v.string()),
+    /** What it writes came from outside, or from lines that did: its lines are marked so (issue #136). */
+    outside: v.optional(v.boolean()),
     /** Its kind and lines, so the same is not proposed twice. */
     key: v.string(),
     status: v.union(v.literal("pending"), v.literal("applied"), v.literal("declined"), v.literal("expired"), v.literal("stale"), v.literal("undone")),
@@ -1570,6 +1653,10 @@ export default defineSchema({
     prompt: v.string(),
     enabled: v.boolean(),
     builtin: v.optional(v.union(v.literal("heartbeat"), v.literal("daily-summary"), v.literal("consolidate"), v.literal("brain-review"))),
+    /** A second copy of a built-in job, retired: the one kept (jobs.oneOfEach). Its chat and history stay. */
+    duplicateOf: v.optional(v.id("jobs")),
+    /** Which built-in job a retired copy was: a heartbeat's chat holds text from outside, so it keeps the heartbeat's limits (jobs.isHeartbeat). */
+    duplicateKind: v.optional(v.union(v.literal("heartbeat"), v.literal("daily-summary"), v.literal("consolidate"), v.literal("brain-review"))),
     /** The model its runs use, picked on the Work page. Unset means the account's default. */
     model: v.optional(v.string()),
     /** The engine `model` is one of, set with it. */
@@ -1582,6 +1669,8 @@ export default defineSchema({
     route: v.optional(vRoute),
     /** A run waiting for an engine's plan to reset (lib/routing.ts): until when, and why. */
     waiting: v.optional(vWaiting),
+    /** A built-in job's last time came with no engine ready for it (jobs.noEngine): why, until a run goes through. */
+    noEngine: v.optional(v.string()),
     /** A limit stopped it and Perry is getting it going again: told once, cleared when a run goes through. */
     recovery: v.optional(v.object({ at: v.number(), tries: v.number() })),
     /** The chat it was set up in, where its results go (channels.ts). Unset: the owner's messaging channel. */
@@ -1789,6 +1878,8 @@ export default defineSchema({
     decidedBy: v.optional(v.union(
       v.literal("terminal"), v.literal("dashboard"), v.literal("timeout"), v.literal("telegram"), v.literal("whatsapp"),
       v.literal("rule"), v.literal("reviewer"), v.literal("trust"),
+      // Answered from a paired phone or desktop app, or its dashboard tab (server/devices.ts names the device).
+      v.literal("phone"), v.literal("desktop"),
     )),
     /** The rule that allowed it, or the rule an "Always allow" answer created. */
     ruleId: v.optional(v.id("approvalRules")),
@@ -1806,6 +1897,9 @@ export default defineSchema({
     whatsappChatId: v.optional(v.string()),
     createdAt: v.number(),
     decidedAt: v.optional(v.number()),
+    /** Which paired phone or desktop app answered, and its name then, for "Answered on Mani's iPhone" (lib/idempotency.ts). */
+    decidedDevice: v.optional(v.id("petDevices")),
+    decidedByName: v.optional(v.string()),
   }).index("by_status", ["status", "createdAt"]).index("by_connected_request", ["conversationId", "connectedAction.requestId"]),
 
   /**
@@ -1928,6 +2022,11 @@ export default defineSchema({
     unresponsiveAt: v.optional(v.number()),
     /** The reply so far, while Codex is still writing it. */
     partial: v.optional(v.string()),
+    /**
+     * When its streamed reply first had text (lib/turn-stream.ts), set once: what the chat and its activity read for
+     * "writing" instead of turnStreams, which every chunk rewrites, so a chunk refetches only the stream itself.
+     */
+    streamingAt: v.optional(v.number()),
     /** Telegram: the message that shows the reply as it streams, edited as it grows. */
     telegramMessageId: v.optional(v.number()),
     telegramEditedAt: v.optional(v.number()),

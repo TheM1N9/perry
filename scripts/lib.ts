@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { basename, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { EngineKind } from "../convex/lib/engines";
 
 /** What the install scripts share. Bun loads .env.local into process.env on its own. */
@@ -139,4 +142,17 @@ export async function callPerry<T>(path: string, args: object = {}): Promise<{ v
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether the module at `url`, scripts/<name>.ts, is the script that was run rather than one imported. Prebuilt, a
+ * script is bundled with what it imports, and every module's import.meta.url is the bundle's: the name tells them apart.
+ * Run by a link (a release by ~/.perry/runtime/current), the module's own path has the links resolved and argv[1] not.
+ */
+export function isEntry(url: string, name: string): boolean {
+  const file = fileURLToPath(url);
+  if (basename(file).replace(/\.(ts|mjs)$/, "") !== name || !process.argv[1]) return false;
+  const run = resolve(process.argv[1]);
+  if (run === file) return true;
+  try { return realpathSync(run) === realpathSync(file); } catch { return false; }
 }

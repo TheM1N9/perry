@@ -284,13 +284,15 @@ export const dismissUpcoming = mutation({
 
 export const list = query({
   args: { key: vKey },
-  handler: async (ctx, args): Promise<MeetingSummary[]> => {
+  handler: async (ctx, args): Promise<Array<MeetingSummary & { stopAsked?: true }>> => {
     assertDashboardKey(args.key);
     const rows = await ctx.db.query("meetings").withIndex("by_started").order("desc").take(200);
     return await Promise.all(rows.filter((row) => row.status !== "asked" || row.startedAt > Date.now() - ASK_WAIT_MS).map(async (row) => {
       const note = row.noteId ? await ctx.db.get(row.noteId) : null;
-      const preview = note?.content.replace(/[#*_`>-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 140);
-      return { ...summaryOf(row), ...(preview ? { preview } : {}) };
+      // The words, not the headings ("Summary", "Next steps") that every write-up starts with.
+      const preview = note?.content.replace(/^#{1,6} .*$/gm, " ").replace(/[#*_`>-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 140);
+      // The live card's Stop says so once it was pressed anywhere.
+      return { ...summaryOf(row), ...(preview ? { preview } : {}), ...(row.stopAsked ? { stopAsked: true as const } : {}) };
     }));
   },
 });
@@ -347,7 +349,7 @@ export const ask = mutation({
     const waiting = await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "asked").gt("startedAt", Date.now() - ASK_WAIT_MS)).first();
     if (waiting) return { id: waiting._id };
     const [pet] = await runningPets(ctx);
-    if (!pet) return { error: "The desktop pet does the listening, and it isn't running. Turn it on in Settings → Desktop pet." };
+    if (!pet) return { error: "Open the Perry desktop app on the computer you take calls on. It does the listening, with or without the pet on screen." };
     const now = Date.now();
     const event = args.eventId ? await ctx.db.query("upcomingMeetings").withIndex("by_event", (q) => q.eq("eventId", args.eventId!)).first() : null;
     if (args.eventId && (!event || event.endsAt <= now)) return { error: "This calendar meeting has ended or is no longer available. Refresh your calendar." };
@@ -700,6 +702,7 @@ export const syncCalendar = internalAction({
     try {
       if (connected.configured && connected.error) throw new Error("Calendar connections could not be read. Check Composio in Apps & skills and refresh.");
       const events: Upcoming[] = [];
+      const copies = new Set<string>();
       const pages = async (slug: string, input: Record<string, unknown>, tokenName: string) => {
         const items: Record<string, unknown>[] = [];
         let token: string | undefined;
@@ -722,7 +725,12 @@ export const syncCalendar = internalAction({
       for (const source of sources) {
         const google = source === "googlecalendar";
         const calendars = await pages(google ? "GOOGLECALENDAR_LIST_CALENDARS" : "OUTLOOK_LIST_CALENDARS", google ? { max_results: 250, min_access_role: "reader" } : { user_id: "me", top: 100 }, "page_token");
-        const selected = calendars.filter((calendar) => typeof calendar.id === "string" && !calendar.deleted && (!google || calendar.selected !== false));
+        // Hidden calendars, and other people's calendars the owner can only read, are not the owner's meetings:
+        // an invite the owner has is on the owner's own calendar too.
+        const selected = calendars.filter((calendar) => typeof calendar.id === "string" && !calendar.deleted
+          && (google ? calendar.selected !== false && calendar.accessRole !== "reader" : calendar.canEdit !== false))
+          // In the same order every refresh, so a meeting on two calendars keeps the copy its dismissal was saved on.
+          .sort((a, b) => Number(b.primary === true) - Number(a.primary === true) || String(a.id).localeCompare(String(b.id)));
         if (selected.length > 30) throw new Error("More than 30 calendars are selected. Reduce the visible calendars and refresh.");
         for (const calendar of selected) {
           const start = new Date(now - 60 * 60_000).toISOString();
@@ -731,6 +739,10 @@ export const syncCalendar = internalAction({
             ? { calendarId: calendar.id, timeMin: start, timeMax: end, singleEvents: true, orderBy: "startTime", maxResults: 250 }
             : { user_id: "me", calendar_id: calendar.id, startDateTime: start, endDateTime: end, top: 100, select: ["id", "subject", "start", "end", "attendees", "isCancelled", "isAllDay", "responseStatus", "onlineMeeting", "onlineMeetingUrl", "bodyPreview"] }, google ? "pageToken" : "page_token");
           for (const event of meetingsIn(rows).filter((event) => event.endsAt > now && event.startsAt < now + LOOK_AHEAD_MS)) {
+            // One Google meeting on two of the owner's calendars keeps one ID; it is one heads-up, not one per calendar.
+            const copy = JSON.stringify([source, event.eventId, event.startsAt]);
+            if (google && copies.has(copy)) continue;
+            copies.add(copy);
             events.push({ ...event, eventId: JSON.stringify([source, calendar.id, event.eventId]) });
           }
         }

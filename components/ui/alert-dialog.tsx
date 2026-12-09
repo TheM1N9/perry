@@ -3,6 +3,7 @@
 import * as React from "react"
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog"
 import { cn } from "cn"
+import { originFromOpener } from "@/lib/motion"
 
 import { Button } from "@/components/ui/button"
 
@@ -41,14 +42,22 @@ function AlertDialogOverlay({
 function AlertDialogContent({
   className,
   size = "default",
+  ref,
   ...props
 }: AlertDialogPrimitive.Popup.Props & {
   size?: "default" | "sm"
 }) {
+  // Grows from what opened it (lib/motion.ts), and still hands the node to a ref passed in.
+  const popupRef = React.useCallback((node: HTMLDivElement | null) => {
+    originFromOpener(node)
+    if (typeof ref === "function") return ref(node)
+    if (ref) ref.current = node
+  }, [ref])
   return (
     <AlertDialogPortal>
       <AlertDialogOverlay />
       <AlertDialogPrimitive.Popup
+        ref={popupRef}
         data-slot="alert-dialog-content"
         data-size={size}
         className={cn(

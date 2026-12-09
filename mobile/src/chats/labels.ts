@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChatMessage, ChatSummary, MessageDelivery } from "@/convex/dashboard";
 import { ENGINE_LABELS } from "@/convex/lib/engines";
-import type { Outgoing } from "./outbox";
+import { serverNow } from "~/perry/clock";
+import { isWaiting, type Outgoing } from "./outbox";
 
 /** components/dashboard/chat/message-delivery.tsx's words; "transcribing" is a voice note being written down first (C9). */
 export function deliveryLabel(delivery: MessageDelivery | undefined, queued?: ChatMessage["queued"]): string | null {
@@ -25,14 +26,14 @@ export function deliveryLabel(delivery: MessageDelivery | undefined, queued?: Ch
   }
 }
 
-export function outgoingLabel(item: Outgoing): string {
+export function outgoingLabel(item: Outgoing, connected: boolean): string {
   switch (item.stage) {
     case "uploading": return item.upload ? `Uploading ${item.upload.index} of ${item.upload.total}` : "Uploading";
     case "creating":
     case "sending": return "Sending…";
     case "checking": return "Checking…";
     case "sent": return item.files.some((file) => file.voice) ? "Transcribing…" : "Sent";
-    case "failed": return "Not sent";
+    case "failed": return isWaiting(item) ? connected ? "Waiting to send" : "Waiting for a connection" : `Not sent${item.error ? `: ${item.error}` : ""}`;
   }
 }
 
@@ -42,8 +43,12 @@ function ordinal(position: number): string {
   return `${n}${suffix}`;
 }
 
-/** Job, task, agent and project chats are labelled (E33); a messaging app's chat says which. */
-export function chatLabel(chat: Pick<ChatSummary, "channel" | "jobId" | "systemJob" | "taskId" | "isAgent" | "projectId">): string | undefined {
+/**
+ * Job, task, agent and project chats are labelled (E33); a messaging app's chat says which. Perry's chats with
+ * other people come first: the owner only reads those (E31, E32).
+ */
+export function chatLabel(chat: Pick<ChatSummary, "channel" | "jobId" | "systemJob" | "taskId" | "isAgent" | "projectId" | "contact">): string | undefined {
+  if (chat.contact) return `${chat.contact.group ? "Group" : "Guest"} · read only`;
   if (chat.jobId) return chat.systemJob ? "Perry job" : "Scheduled job";
   if (chat.isAgent) return chat.taskId ? "Task" : "Agent";
   if (chat.channel === "telegram") return "Telegram";
@@ -52,7 +57,23 @@ export function chatLabel(chat: Pick<ChatSummary, "channel" | "jobId" | "systemJ
   return undefined;
 }
 
-export function when(at: number, now = Date.now()): string {
+/**
+ * The small icon before a chat's label on its row, as T3's metadata line has its computer's: who the chat is with,
+ * what started it, or where it lives. It reads the label, so the kept list (which keeps only the label) shows it too.
+ */
+export function chatLabelIcon(label: string | undefined): "person.crop.circle" | "person.2" | "clock" | "robot" | "bubble.left" | "folder" | undefined {
+  if (!label) return undefined;
+  if (label.startsWith("Guest")) return "person.crop.circle";
+  if (label.startsWith("Group")) return "person.2";
+  if (label === "Perry job" || label === "Scheduled job") return "clock";
+  if (label === "Task" || label === "Agent") return "robot";
+  if (label === "Telegram" || label === "WhatsApp") return "bubble.left";
+  if (label === "Project") return "folder";
+  return undefined;
+}
+
+/** When something happened, by Perry's clock (E22). */
+export function when(at: number, now = serverNow()): string {
   const date = new Date(at);
   const today = new Date(now);
   if (date.toDateString() === today.toDateString()) return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });

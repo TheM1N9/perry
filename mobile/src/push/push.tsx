@@ -16,6 +16,7 @@ import { api } from "@/convex/_generated/api";
 import { errorText } from "@/lib/format";
 import { answerFromNotification, type Outcome } from "~/needs-you/decide";
 import { usePerry, type Server } from "~/perry/provider";
+import { sentSomewhere } from "~/perry/sent";
 import { perryFetch } from "~/perry/server";
 import * as device from "./device";
 import { hrefFor, payloadOf } from "./payload";
@@ -38,8 +39,9 @@ type Push = {
   status: PushStatus;
   /** Ask the phone for permission, then register. */
   turnOn: () => Promise<void>;
+  /** Shows previews or not; on a refusal the switch goes back and the refusal is thrown, for the caller to say. */
   setPreviews: (previews: boolean) => Promise<void>;
-  /** The last thing an answer led to, shown on Needs you until dismissed. */
+  /** The last thing an answer led to, shown on the Board in a line: a quiet one goes by itself, a warning when dismissed. */
   outcome: Outcome | null;
   say: (outcome: Outcome | null) => void;
 };
@@ -63,7 +65,7 @@ type Prefs = { notify?: { previews?: boolean } } | null;
 /** Why registering failed, as the owner should hear it. */
 function refusal(error: unknown): PushStatus {
   if (error instanceof PushUnavailable) return { kind: "unavailable", reason: error.message };
-  if (error instanceof BackendError && error.status === 404) return { kind: "server", reason: "Perry on your computer can't send push notifications yet. Update Perry." };
+  if (error instanceof BackendError && error.status === 404) return { kind: "server", reason: "Perry on your computer can't send push notifications yet. Update it from its dashboard: Updates, in Settings." };
   // The dashboard key is not a phone: push goes to paired devices.
   if (error instanceof BackendError && /paired phone/i.test(error.message)) return { kind: "server", reason: "Pair this phone with a code from Settings → Devices on your computer to get push notifications." };
   return { kind: "error", reason: errorText(error) };
@@ -108,6 +110,13 @@ export function PushProvider({ children }: { children: ReactNode }) {
     void (async () => {
       try {
         await device.setup();
+        // A build that can never have a token is not asked for permission it could not use (E43).
+        const never = device.unavailable();
+        if (never) {
+          report({ kind: "unavailable", reason: never });
+          if (reachable()) await call(client, "push:unregister", { key }).catch(() => {});
+          return;
+        }
         const permission = await device.permission();
         if (permission !== "granted") {
           report({ kind: permission === "undetermined" ? "ask" : "denied" });
@@ -144,7 +153,7 @@ export function PushProvider({ children }: { children: ReactNode }) {
       await call(client, "push:setPrefs", { key, notify: { previews } });
     } catch (error) {
       setStatus({ kind: "on", previews: !previews });
-      say({ tone: "warning", text: `Couldn't change notification previews: ${errorText(error)}` });
+      throw error;
     }
   }, [client, key]);
 
@@ -153,7 +162,8 @@ export function PushProvider({ children }: { children: ReactNode }) {
     const payload = payloadOf(tap.data);
     if (!payload) return;
     say(null);
-    router.navigate(hrefFor(payload));
+    sentSomewhere();
+    router.navigate(hrefFor(payload, tap.action !== "open"));
     const { approvalId } = payload;
     if (tap.action !== "open" && payload.kind === "approval" && approvalId) {
       setActions((queue) => [...queue, { approvalId, approved: tap.action === "approve" }]);
@@ -166,11 +176,11 @@ export function PushProvider({ children }: { children: ReactNode }) {
     const next = actions[0];
     if (!next || sending.current) return;
     if (!reachable()) {
-      say({ tone: "quiet", text: "Your answer is sent when Perry is connected." });
+      say({ tone: "quiet", text: "Your answer is sent when Perry is connected.", pending: true });
       return;
     }
     sending.current = true;
-    say({ tone: "quiet", text: "Sending your answer…" });
+    say({ tone: "quiet", text: "Sending your answer…", pending: true });
     void answerFromNotification(client, key, next.approvalId, next.approved)
       .then(say)
       .finally(() => {

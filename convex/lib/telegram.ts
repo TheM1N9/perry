@@ -6,6 +6,7 @@ import { setTimeout as waitForRetry } from "node:timers/promises";
  * and sends outbound requests without a separate bot framework.
  */
 
+import { readCapped } from "./avatar";
 import { balanceFences, toTelegramHtml } from "./telegramFormat";
 
 /**
@@ -38,7 +39,7 @@ const MAX_RETRY_AFTER_S = 30;
 function requireToken(token: string | null): string {
   if (!token) {
     throw new Error(
-      "No Telegram bot token. Set one in Settings → Telegram, or run perry setup.",
+      "No Telegram bot token. Set one in Settings → Telegram.",
     );
   }
   return token;
@@ -444,6 +445,33 @@ export async function downloadFile(token: string | null, fileId: string): Promis
   const response = await fetch(`${api()}/file/bot${requireToken(token)}/${file.file_path}`, { signal: AbortSignal.timeout(30_000) });
   if (!response.ok) throw new Error(`Could not download a file from Telegram (${response.status}).`);
   return await response.arrayBuffer();
+}
+
+/**
+ * Someone's profile photo, as the bot may see it: a person's latest, or a group's. The size nearest
+ * 320 px wide, enough for an avatar. Null when they have none, or their privacy settings hide it from bots.
+ */
+export async function profilePhoto(token: string | null, chatId: string, kind: "person" | "group"): Promise<{ fileId: string; size?: number } | null> {
+  if (kind === "group") {
+    const chat = await call(token, "getChat", { chat_id: chatId }) as { photo?: { big_file_id?: string; small_file_id?: string } };
+    const fileId = chat.photo?.big_file_id ?? chat.photo?.small_file_id;
+    return fileId ? { fileId } : null;
+  }
+  const photos = await call(token, "getUserProfilePhotos", { user_id: Number(chatId), limit: 1 }) as { photos?: Array<Array<{ file_id: string; width: number; file_size?: number }>> };
+  const sizes = photos.photos?.[0];
+  if (!sizes?.length) return null;
+  const best = [...sizes].sort((a, b) => Math.abs(a.width - 320) - Math.abs(b.width - 320))[0];
+  return { fileId: best.file_id, ...(best.file_size ? { size: best.file_size } : {}) };
+}
+
+/** A small file, such as a profile photo, refused past `limit` bytes before or while it downloads. */
+export async function downloadSmallFile(token: string | null, fileId: string, limit: number): Promise<Uint8Array> {
+  const file = await call(token, "getFile", { file_id: fileId }) as { file_path?: string; file_size?: number };
+  if (!file.file_path) throw new Error("Telegram did not return a path for that file.");
+  if ((file.file_size ?? 0) > limit) throw new Error("That file is too big.");
+  const response = await fetch(`${api()}/file/bot${requireToken(token)}/${file.file_path}`, { signal: AbortSignal.timeout(20_000) });
+  if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(`Could not download a file from Telegram (${response.status}).`); }
+  return await readCapped(response, limit);
 }
 
 /**

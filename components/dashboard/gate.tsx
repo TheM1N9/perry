@@ -2,11 +2,11 @@
 
 import { useState, type FormEvent } from "react";
 import { errorText } from "@/lib/format";
-import { startSession } from "@/lib/session";
+import { DEVICE_REMOVED, startSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
-import { CommandLine, PerryMark, SecretInput } from "./common";
+import { PerryMark, SecretInput } from "./common";
 import { trackDashboardEvent } from "@/lib/analytics";
 
 /** The locked door: one field, given to the server, which keeps this browser signed in with a cookie scripts can't read. */
@@ -29,7 +29,8 @@ export function Gate({ onUnlock }: { onUnlock: () => void }) {
         return;
       }
       trackDashboardEvent("Dashboard unlock failed");
-      setError(result === "wrong" ? "That key doesn't match this Perry. Copy it again and try once more." : result.error);
+      // A removed phone's or desktop app's own key is told so (DEVICE_REMOVED), never asked for the dashboard key.
+      setError(result === "wrong" ? "That key doesn't match this Perry. Copy it again and try once more." : result === "removed" ? DEVICE_REMOVED : result.error);
     } catch (cause) {
       trackDashboardEvent("Dashboard unlock failed");
       setError(`Perry's server didn't answer: ${errorText(cause)}`);
@@ -59,8 +60,7 @@ export function Gate({ onUnlock }: { onUnlock: () => void }) {
           </Button>
         </form>
         <div className="mt-6 space-y-2 px-1">
-          <FieldDescription>Or open it already unlocked from a terminal on this computer:</FieldDescription>
-          <CommandLine>perry open</CommandLine>
+          <FieldDescription>On Perry&apos;s computer, choose Open in browser from the Perry app&apos;s menu to open it already unlocked. On a phone or another computer, use the Perry app and pair it from Settings → Devices.</FieldDescription>
         </div>
       </div>
     </main>

@@ -6,6 +6,7 @@ import { parseTarget } from "./lib/price";
 import { pausedAt } from "./pause";
 import { decisionReceipt } from "./taskDecisions";
 import { ArgumentError } from "../server/validate";
+import { clip } from "./lib/plain";
 
 /**
  * Tasks, goals and monitors: the things that outlive a single message.
@@ -38,6 +39,13 @@ const vTaskStatus = v.union(
 
 // --- Tasks ---------------------------------------------------------------
 
+/**
+ * A task keeps words of the turns that work on it (its plan, question and result) and repeats them in later prompts, so
+ * once one of those turns read something from outside, the task is marked, for as long as it is kept.
+ */
+export const markOf = (task: Doc<"tasks">, turn: Doc<"codexTurns"> | null): { outsideAt?: number } =>
+  task.outsideAt === undefined && turn?.outsideAt !== undefined ? { outsideAt: turn.outsideAt } : {};
+
 export const createTask = internalMutation({
   args: {
     title: v.string(),
@@ -52,12 +60,13 @@ export const createTask = internalMutation({
     const turn = args.turnId ? await ctx.db.get(args.turnId) : null;
     if (args.turnId && (!turn || turn.conversationId !== args.origin || turn.status !== "running" || turn.stopRequested || turn.guest)) throw new ArgumentError("This turn cannot create a tracked plan for that chat.");
     return await ctx.db.insert("tasks", {
-      title: args.title.slice(0, 160),
+      title: clip(args.title, 160),
       prompt: args.prompt.slice(0, 12000),
       status: "running",
       goalId: args.goalId,
       ...(args.origin ? { origin: args.origin } : {}),
       ...(turn ? { originRunId: turn.runId } : {}),
+      ...(turn?.outsideAt !== undefined ? { outsideAt: turn.outsideAt } : {}),
       plan: [],
       createdAt: now,
       updatedAt: now,
@@ -82,6 +91,7 @@ export const setPlan = internalMutation({
     if (args.turnId && (!turn || turn.status !== "running" || turn.stopRequested || turn.guest || turn.conversationId !== (task.conversationId ?? task.origin))) throw new ArgumentError("Update this plan from its own task or source chat.");
     await ctx.db.patch(id, {
       plan: args.plan.slice(0, 40),
+      ...markOf(task, turn),
       ...(turn && !task.conversationId && task.origin ? { originRunId: turn.runId } : {}),
       ...(task.completion ? { completion: undefined, ...(turn ? { status: "running" as const } : {}) } : {}),
       updatedAt: Date.now(),
@@ -105,8 +115,8 @@ export const updateTask = internalMutation({
     if (!id) return null;
     const task = await ctx.db.get(id);
     if (!task) return null;
+    const turn = turnId ? await ctx.db.get(turnId) : null;
     if (turnId) {
-      const turn = await ctx.db.get(turnId);
       if (!turn || turn.status !== "running" || turn.finalizedAt !== undefined || turn.stopRequested || turn.guest || turn.conversationId !== (task.conversationId ?? task.origin)) throw new ArgumentError("This turn no longer owns the task. Refresh its current state before changing it.");
       if (!task.conversationId && task.originRunId && task.originRunId !== turn.runId) {
         const applied = await ctx.db.query("codexSteers").withIndex("by_run", q => q.eq("runId", task.originRunId!)).first();
@@ -128,7 +138,7 @@ export const updateTask = internalMutation({
       await ctx.runQuery(internal.tasks.awaitingSteering, { id: taskId, ...(turnId ? { turnId } : {}) })) {
       throw new Error("The owner sent an update still awaiting delivery. Keep completed work and let its follow-up turn finish the task.");
     }
-    const patch: Record<string, unknown> = { updatedAt: Date.now() };
+    const patch: Record<string, unknown> = { ...markOf(task, turn), updatedAt: Date.now() };
     if (rest.status !== undefined || rest.question !== undefined || rest.result !== undefined || rest.error !== undefined) patch.completion = undefined;
     if (rest.status === "blocked" && (!task.decision || task.status !== "blocked" || rest.question !== undefined && rest.question !== task.question)) patch.decision = decisionReceipt();
     if (rest.status && rest.status !== "blocked") patch.decision = undefined;
@@ -200,7 +210,7 @@ export const createGoal = internalMutation({
   handler: async (ctx, args) => {
     const now = Date.now();
     return await ctx.db.insert("goals", {
-      title: args.title.slice(0, 160),
+      title: clip(args.title, 160),
       description: args.description,
       status: "active",
       milestones: args.milestones
@@ -257,7 +267,7 @@ export const saveGoal = internalMutation({
   },
   returns: v.id("goals"),
   handler: async (ctx, args) => {
-    const title = args.title.trim().slice(0, 160);
+    const title = clip(args.title, 160);
     if (!title) throw new ArgumentError("Give the goal a title.");
     const fields = {
       title,
@@ -325,7 +335,7 @@ export const updateMonitor = internalMutation({
     if (problem) throw new Error(problem);
     const fresh = args.url !== monitor.url || args.condition !== monitor.condition || value !== monitor.value;
     await ctx.db.patch(args.id, {
-      title: args.title.trim().slice(0, 160) || monitor.title,
+      title: clip(args.title, 160) || monitor.title,
       url: args.url,
       condition: args.condition,
       value,
@@ -355,7 +365,7 @@ export const createMonitor = internalMutation({
   handler: async (ctx, args) => {
     const interval = Math.min(Math.max(Math.floor(args.intervalMinutes), 5), 10080);
     return await ctx.db.insert("monitors", {
-      title: args.title.slice(0, 160),
+      title: clip(args.title, 160),
       url: args.url,
       condition: args.condition,
       value: args.value,
@@ -490,7 +500,8 @@ export const snapshot = internalQuery({
     const [recent, page, goals, monitors] = await Promise.all([
       ctx.db.query("tasks").withIndex("by_updated").order("desc").take(10),
       ctx.db.query("tasks").withIndex("by_status", q => q.eq("status", "blocked")).order("desc").paginate({ numItems: 20, cursor: args.decisionCursor ?? null }),
-      ctx.db.query("goals").order("desc").take(10),
+      // Archived goals are set aside; read past them so they never crowd the live ones out.
+      ctx.db.query("goals").order("desc").take(200).then(all => all.filter(goal => !goal.archivedAt).slice(0, 10)),
       ctx.db.query("monitors").order("desc").take(10),
     ]);
     const tasks = [...page.page, ...recent.filter(task => !page.page.some(waiting => waiting._id === task._id))];

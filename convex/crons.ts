@@ -41,11 +41,21 @@ crons.interval("recover turns", { seconds: 30 }, internal.recovery.sweep, {});
 // Perry's own updates: the day's check, the night's update, and how the last one went (updates.ts).
 crons.interval("keep Perry up to date", { minutes: 1 }, internal.updates.tick, {});
 
+// The iPhone app's updates, for a Perry run from git: a release carries its own (phoneApp.ts).
+crons.interval("get the phone app's update", { minutes: 1 }, internal.phoneApp.tick, {});
+
 // The Library: files Perry wrote in his files folder, and letting go of files no longer here (library.ts).
 crons.interval("keep the Library up to date", { minutes: 10 }, internal.library.sync, {});
 
 // Meetings: one a pet stopped listening to, an ask nobody took, and the calendar for the pet's heads-up (meetings.ts).
 crons.interval("look after meetings", { minutes: 1 }, internal.meetings.sweep, {});
 crons.interval("read the calendar for meetings", { minutes: 5 }, internal.meetings.syncCalendar, {});
+
+// Settled chats (settle.ts): settle chats idle past the owner's days, and delete settled ones kept past theirs.
+crons.interval("settle idle chats", { hours: 1 }, internal.settle.sweep, {});
+
+// People's Telegram photos, kept in Perry's storage and asked for again now and then (avatars.ts). WhatsApp's come
+// over its own connection (server/whatsapp.ts).
+crons.interval("refresh people's photos", { minutes: 5 }, internal.avatars.refreshTelegram, {});
 
 export default crons;

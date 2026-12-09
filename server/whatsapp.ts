@@ -8,6 +8,7 @@ import { FILE_TRANSFER_LIMIT } from "../lib/media-limits";
 import type { Runtime } from "./runtime";
 import { setTimeout as delay } from "node:timers/promises";
 import { clearWhatsAppAuth, whatsappAuth } from "./whatsapp-auth";
+import { photoType, readCapped } from "../convex/lib/avatar";
 import type { proto, WAMessage } from "baileys";
 
 /**
@@ -56,6 +57,8 @@ const LINK_WINDOW_MS = Number(process.env.PERRY_WHATSAPP_LINK_MINUTES ?? 10) * 6
 const RESTART_REQUIRED = 515;
 /** A pause between messages, so a long reply does not arrive as a burst. */
 const PACE_MS = 900;
+/** How long WhatsApp has to answer about someone's photo. */
+const PHOTO_WAIT_MS = 15_000;
 /**
  * In the owner's own "Message yourself" chat Perry writes as them, so its
  * messages start with this: they can tell which are Perry's, and so can this,
@@ -79,6 +82,8 @@ export type Socket = {
   /** Every group this account is in. */
   groupFetchAllParticipating?(): Promise<Record<string, { id: string; subject?: string }>>;
   phoneForLid?(jid: string): Promise<string | null>;
+  /** Someone's profile photo, or a group's: an address to fetch it from, or undefined when there is none or WhatsApp did not answer in time. Refused, it throws with the code as `data`: 401 hidden from this account, 404 none. */
+  profilePictureUrl?(jid: string, type?: "image" | "preview", timeoutMs?: number): Promise<string | undefined>;
   logout(): Promise<void>;
   end(error?: Error): void;
 };
@@ -276,6 +281,52 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
     map.set(id, Date.now());
     if (map.size > 2000) for (const [key, at] of map) if (Date.now() - at > 20 * 60_000 || map.size > 2000) map.delete(key); else break;
   };
+
+  let fetchingPhotos: Promise<void> | null = null;
+  /**
+   * People's WhatsApp photos that are due (convex/avatars.ts): asked for over this connection, then copied into
+   * Perry's storage, so the dashboard never links to WhatsApp's servers. A few at a time, unhurried.
+   */
+  function refreshPhotos(current: Socket, isCurrent: () => boolean): void {
+    if (fetchingPhotos || !current.profilePictureUrl || !connected || !isCurrent()) return;
+    fetchingPhotos = (async () => {
+      const due = await runtime.runMutation("avatars:claimPhotos", { channel: "whatsapp" }, internal) as Array<{ id: string; externalId: string }>;
+      for (const contact of due) {
+        if (!isCurrent()) return;
+        let outcome: "photo" | "none" | "failed" = "failed";
+        let storageId: string | undefined;
+        try {
+          const asked = performance.now();
+          const url = await current.profilePictureUrl!(contact.externalId, "image", PHOTO_WAIT_MS);
+          const protocol = url ? new URL(url).protocol : "";
+          // No address: an answer that there is no photo, or, once the wait is used up, Baileys' timeout. That is no
+          // answer, so the photo kept stays, and it is asked for again later.
+          if (!url && performance.now() - asked < PHOTO_WAIT_MS - 1000) outcome = "none";
+          if (url && protocol !== "https:" && protocol !== "data:") throw new Error(`Unexpected photo address (${protocol}).`);
+          if (url) {
+            const response = await fetch(url, { signal: AbortSignal.any([stop.signal, AbortSignal.timeout(20_000)]) });
+            if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(`The photo could not be fetched (${response.status}).`); }
+            const bytes = await readCapped(response);
+            const type = photoType(bytes);
+            // Not a picture: no answer about the photo either, so the one kept stays.
+            if (type) { storageId = await runtime.storeFile(new Blob([bytes as BlobPart], { type })); outcome = "photo"; }
+          }
+        } catch (error) {
+          // Hidden from this account (401) or never set (404): no photo. Anything else is tried again later.
+          // WhatsApp's own code is the error's `data` (Baileys, assertNodeErrorFree); output.statusCode is 500 for any of them.
+          const code = (error as { data?: unknown } | null)?.data;
+          if (code === 401 || code === 404) outcome = "none";
+        }
+        try {
+          await runtime.runMutation("avatars:setPhoto", { id: contact.id, outcome, ...(storageId ? { storageId } : {}) }, internal);
+        } catch (error) {
+          console.error(`[perry] WhatsApp photos: ${String(error)}`);
+          if (storageId) await runtime.runMutation("avatars:discardPhoto", { id: contact.id, storageId }, internal);
+        }
+        await sleep(PACE_MS, stop.signal);
+      }
+    })().catch((error) => console.error(`[perry] WhatsApp photos: ${String(error)}`)).finally(() => { fetchingPhotos = null; });
+  }
 
   function flush(): Promise<void> {
     if (flushing || !socket || !connected || stop.signal.aborted) return flushing ?? Promise.resolve();
@@ -621,6 +672,7 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
               learn(Object.values(groups).map((group) => ({ externalId: group.id, kind: "group" as const, name: group.subject })));
             }).catch(() => {});
             void report("connected", { me: current.user?.id ?? "" }).then(() => { if (isCurrent()) return flush(); });
+            refreshPhotos(current, isCurrent);
           }
           if (update.connection === "close") {
             connected = false;
@@ -709,6 +761,8 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
           void link().then((now) => { if (isCurrent() && (!now?.wanted || now.mode !== wanted.mode || now.phone !== wanted.phone)) closed("unlinked"); }).catch(() => {});
           if (connected && Date.now() - lastEvent > QUIET_MS) { console.warn("[perry] WhatsApp: quiet for too long; reconnecting"); closed("dropped"); }
         }, 5_000);
+        // Photos that came due since: someone new in People, or one a week old.
+        const photos = setInterval(() => refreshPhotos(current, isCurrent), 60_000);
         const onAbort = () => closed("unlinked");
         stop.signal.addEventListener("abort", onAbort, { once: true });
         if (stop.signal.aborted) onAbort();
@@ -716,6 +770,7 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
         try { reason = await ended; }
         finally {
           clearInterval(watch);
+          clearInterval(photos);
           stop.signal.removeEventListener("abort", onAbort);
           active = false;
           for (const remove of listeners.splice(0)) remove();
@@ -779,6 +834,6 @@ export function runWhatsApp(runtime: Runtime): () => Promise<void> {
     seen.clear();
     groupNames.clear();
     socket?.end();
-    await Promise.allSettled([loop, inboundLoop, recovered, ...incoming, ...(flushing ? [flushing] : [])]);
+    await Promise.allSettled([loop, inboundLoop, recovered, ...incoming, ...(flushing ? [flushing] : []), ...(fetchingPhotos ? [fetchingPhotos] : [])]);
   };
 }

@@ -1,8 +1,12 @@
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { ACCESSES } from "../../convex/lib/commands";
+import { compareVersions, versionIn } from "../../convex/lib/engines";
 import type { EngineModel, EngineStatus, LoginFlow } from "../engine";
 import { AcpEngine, modelsOr, waitForSignIn, type AcpLaunch } from "./acp";
 import { updateCommand } from "../versions";
 import { commandOf, runCli } from "./process";
+import { perryRoot } from "../home";
 import { DEFAULT_MODEL } from "./acp";
 
 /**
@@ -17,7 +21,7 @@ import { DEFAULT_MODEL } from "./acp";
 
 const INSTALL = "Install OpenCode on this computer (see https://opencode.ai), then sign in here if you want a paid model.";
 
-type Provider = { id: string; connections: Array<{ type: string; id?: string; name?: string }> };
+type Provider = { id: string; name?: string; connections: Array<{ type: string; id?: string; name?: string }> };
 
 /** Parse `opencode models`: one model id per line, named by its last segment. What each takes comes from ACP. */
 export function parseModels(output: string): EngineModel[] {
@@ -54,7 +58,7 @@ export class OpenCodeEngine extends AcpEngine {
     // including on resumed sessions. A config-only "ask" can be overridden by
     // per-agent rules or saved approvals, so it cannot enforce Perry's access.
     const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}");
-    const plugin = new URL("./opencode-permissions/", import.meta.url).href;
+    const plugin = `${pathToFileURL(join(perryRoot(), "runner", "engines", "opencode-permissions")).href}/`;
     return {
       command: this.cli.command, args: [...this.cli.args, "acp"],
       env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...config, plugins: [...(config.plugins ?? []), plugin] }) },
@@ -72,10 +76,15 @@ export class OpenCodeEngine extends AcpEngine {
 
   /** Whether a provider account or key is connected, as `opencode auth list` says. The free models need none. */
   private async authenticated(): Promise<boolean> {
+    return (await this.connected()).length > 0;
+  }
+
+  /** The providers with an account or key connected, by name ("Claude Agent", "OpenRouter"). */
+  private async connected(): Promise<string[]> {
     try {
-      return (await this.providers()).some((item) => item.connections.length > 0);
+      return (await this.providers()).filter((item) => item.connections.length > 0).map((item) => item.name || item.id);
     } catch {
-      return false;
+      return [];
     }
   }
 
@@ -95,8 +104,13 @@ export class OpenCodeEngine extends AcpEngine {
     try {
       const ran = await runCli(this.cli, ["--version"]);
       if (ran.code !== 0) return { ...base, installed: false, signedIn: false, message: INSTALL, error: ran.stderr.trim().split("\n")[0] || undefined };
-      version = ran.stdout.trim().split("\n")[0];
-      if (!/^v?2\./.test(version)) return { ...base, installed: true, version, signedIn: false, message: "Perry requires OpenCode 2.x for approval routing. Update OpenCode on this computer." };
+      // OpenCode 2 prints "opencode v2.4.5": the number in it, as the other engines report theirs.
+      // Only a version known to predate the permission hook (OpenCode 1) is turned away; a newer or
+      // unrecognised one is let through, so a future release or a new --version format keeps working.
+      const printed = ran.stdout.trim().split("\n")[0];
+      const number = versionIn(printed);
+      version = number ?? printed;
+      if (number && compareVersions(number, "2.0.0") < 0) return { ...base, installed: true, version, signedIn: false, message: "Perry needs OpenCode 2 or later to route approvals. Update OpenCode on this computer." };
     } catch (error) {
       return { ...base, installed: false, signedIn: false, message: INSTALL, error: error instanceof Error ? error.message : String(error) };
     }
@@ -131,10 +145,11 @@ export class OpenCodeEngine extends AcpEngine {
       // `opencode auth list`'s answer, which login() starts from and the
       // message below tells apart.
       const signedIn = models.some((model) => model.id !== DEFAULT_MODEL);
-      const connected = signedIn && (await this.authenticated());
+      const providers = signedIn ? await this.connected() : [];
+      const connected = providers.length > 0;
       return {
         ...base, installed: true, version, signedIn,
-        auth: connected ? { type: "opencode", label: "OpenCode" } : {},
+        auth: connected ? { type: "opencode", label: providers.join(", ") } : {},
         models: signedIn ? modelsOr(models, this.label) : [],
         message: signedIn ? connected ? undefined : "Free models need no account. Run `opencode auth login` on this computer to use your own providers."
           : "Run `opencode auth login` on this computer to sign in.",

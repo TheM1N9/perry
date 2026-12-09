@@ -57,7 +57,6 @@ import { hostname, platform } from "node:os";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { approvalPath } from "./approval-path";
 import { createInterface } from "node:readline/promises";
-import { fileURLToPath } from "node:url";
 import { BackendClient } from "../client/backend";
 import { getFunctionName, type FunctionArgs, type FunctionReference, type FunctionReturnType } from "convex/server";
 import type { Doc, Id } from "../convex/_generated/dataModel";
@@ -75,10 +74,10 @@ import { readable } from "./readable";
 import { review } from "./review";
 import { writeUpMeeting } from "./meeting-notes";
 import { nameChat } from "./title";
-import { ensureHome, HOME, PATHS, readRunnerConfig, writeRunnerConfig, type RunnerConfig } from "./home";
+import { asNode, ensureHome, HOME, isPrebuilt, PATHS, perryFile, readRunnerConfig, steady, writeRunnerConfig, type RunnerConfig } from "./home";
 import { installCoreSkills } from "./core-skills";
 import { TurnTrace } from "./trace";
-import { runUpdate, updatePlan, withVersions } from "./versions";
+import { addEngineBins, installPlan, runUpdate, updatePlan, withVersions } from "./versions";
 import { TURN_IDLE_MIN, TURN_MAX_MIN } from "../convex/lib/turnLimits";
 import { LIMIT_HIT, LIMITS_EVERY_MS } from "../convex/lib/usage";
 
@@ -107,7 +106,7 @@ const WATCHDOG_TICK_MS = 5_000;
 const COMPACT_TIMEOUT_MS = 11 * 60_000;
 const KILL_GRACE_MS = 30_000;
 /** Perry's tools over stdio, for engines that take MCP servers only as a command. */
-const MCP_BRIDGE = fileURLToPath(new URL("./mcp-bridge.ts", import.meta.url));
+const MCP_BRIDGE = perryFile("runner", "mcp-bridge");
 
 const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 const bold = (s: string) => `\x1b[1m${s}\x1b[0m`;
@@ -183,7 +182,7 @@ async function main() {
   if (flags.help) {
     console.log(
       `\n${bold("Assistant runner")}  ${dim(`${platform()}, home ${HOME}`)}\n\n` +
-        `  bun runner/index.ts [--url <convex url>] [--token <token>] [--dir <folder>] [--name <name>] [--policy ask|review|trust]\n\n` +
+        `  ${process.versions.bun ? "bun runner/index.ts" : "node runner/index.mjs"} [--url <convex url>] [--token <token>] [--dir <folder>] [--name <name>] [--policy ask|review|trust]\n\n` +
         dim(`  Flags are saved to ${PATHS.runnerConfig}; later runs need none.\n`),
     );
     return;
@@ -196,7 +195,8 @@ async function main() {
   // On the machine Perry is installed on, its server connects this runner as it starts (server/index.ts).
   if (!url || !token) {
     console.log(dim("  Waiting for Perry's server to connect this computer…"));
-    console.log(dim(`  On another machine: ${bold("pnpm run connect -- --url <server url> --token <token>")}`));
+    // Prebuilt there is no pnpm: another computer joins from its own Perry app (Settings → Devices).
+    if (!isPrebuilt()) console.log(dim(`  On another machine: ${bold("pnpm run connect -- --url <server url> --token <token>")}`));
     while (!url || !token) {
       await new Promise((resolve) => setTimeout(resolve, 2_000));
       const fresh = readRunnerConfig();
@@ -221,7 +221,9 @@ async function main() {
     writeFileSync(pidFile, String(process.pid));
   }
 
-  const workdir = resolve(flags.dir ?? stored.dir ?? process.cwd());
+  // Inside a release (its folder is where `perry run` starts it), by the link to the release in use: a version's own
+  // folder goes once a newer release replaces it, and one kept from before is put right here.
+  const workdir = steady(resolve(flags.dir ?? stored.dir ?? process.cwd()));
   if (!existsSync(workdir)) {
     console.error(`\n${red(`No such directory: ${workdir}`)}\n`);
     process.exit(1);
@@ -265,7 +267,8 @@ async function main() {
   console.log(dim(`  directory  ${workdir}`));
   console.log(dim("  access     set per chat: Ask, Auto or Full access, from the chat or Settings"));
   console.log(dim(`  connection outbound only, nothing is listening here`));
-  console.log(dim(`\n  ${process.stdin.isTTY ? "Ctrl-C" : "`pnpm run service stop`"} takes Assistant's hands away.\n`));
+  const stopWith = process.stdin.isTTY ? "Ctrl-C" : isPrebuilt() ? "Stop Perry (the Perry app's menu, or `perry stop`)" : "`pnpm run service stop`";
+  console.log(dim(`\n  ${stopWith} takes Assistant's hands away.\n`));
 
   /**
    * Subscribe for as long as the runner lives. A query can fail for a moment
@@ -381,15 +384,16 @@ async function main() {
       try {
         let limits;
         try {
-          limits = await engine.limits!(fresh);
+          // A sign-in with none (an API key) is a reading too: it replaces what the account before it had.
+          limits = await engine.limits!(fresh) ?? { windows: [], at: Date.now() };
         } catch (error) {
           console.log(dim(`  could not read ${engine.label}'s plan limits: ${message(error)}`));
-          // Said on the Usage page too, which would otherwise wait for limits that are not coming (an expired sign-in).
+          // Said on Settings → Engines too, which would otherwise wait for limits that are not coming (an expired sign-in).
           await client.mutation(api.usage.report, { token, engine: engine.kind, unread: { at: Date.now(), message: message(error) } }).catch(() => {});
           return;
         }
         // Read but not reported (the backend away): tried again on the next read, never shown as a failed read.
-        if (limits) await client.mutation(api.usage.report, { token, engine: engine.kind, limits })
+        await client.mutation(api.usage.report, { token, engine: engine.kind, limits })
           .catch((error) => console.log(dim(`  could not report ${engine.label}'s plan limits: ${message(error)}`)));
       } finally {
         readingLimits.delete(engine.kind);
@@ -408,7 +412,7 @@ async function main() {
     }, wait));
   };
   const readAllLimits = () => { for (const engine of engines.values()) void readLimits(engine); };
-  /** The Usage page's refresh: every engine read now. The first answer is where things stand at start, not a request. */
+  /** Settings → Engines' refresh: every engine read now. The first answer is where things stand at start, not a request. */
   let refreshSeen: number | null | undefined;
   watch(api.usage.refreshAt, { token }, (at) => {
     if (refreshSeen !== undefined && at && at !== refreshSeen) for (const engine of engines.values()) void readLimits(engine, true);
@@ -767,6 +771,8 @@ async function main() {
         await flow.done;
       }
       await refreshEngines(true);
+      // Another account may have signed in: its limits, not the last one's.
+      if (request.kind === "login") void readLimits(engine, true);
       await update({ status: "done" });
     } catch (error) {
       await update({ status: "error", error: message(error) });
@@ -891,7 +897,7 @@ ${text}` } : asked;
     return {
       name: "assistant",
       http: { url: address, headers: { Authorization: `Bearer ${token}`, "X-Perry-Chat": chat, "X-Perry-Grant": grant } },
-      stdio: { command: process.execPath, args: [MCP_BRIDGE], env: { PERRY_MCP_URL: address, PERRY_MCP_TOKEN: token, PERRY_MCP_CHAT: chat, PERRY_MCP_GRANT: grant } },
+      stdio: { command: process.execPath, args: [MCP_BRIDGE], env: { ...asNode(), PERRY_MCP_URL: address, PERRY_MCP_TOKEN: token, PERRY_MCP_CHAT: chat, PERRY_MCP_GRANT: grant } },
       chat,
       grant,
     };
@@ -1151,7 +1157,11 @@ ${text}` } : asked;
           // Until when the engine waits to try the turn again (onRetry): the watchdog lets it, as it does take_longer.
           let retryingUntil = 0;
           const sink: TurnSink = {
-            onHistory: async () => (await client.query(api.codex.sessionHistory, { token, id: job._id })) ?? undefined,
+            // Defused for someone else's turn, like the history it is sent with (below).
+            onHistory: async () => {
+              const history = (await client.query(api.codex.sessionHistory, { token, id: job._id })) ?? undefined;
+              return job.guest && history ? defuse(history) : history;
+            },
             onSession: (cursor, replaces) => client.mutation(api.codex.setResume, { token, id: job._id, cursor, ...(replaces ? { replaces } : {}) }),
             onAgents: (agents) => {
               void client.mutation(api.codex.agentProgress, { token, id: job._id, agents })
@@ -1227,6 +1237,7 @@ ${text}` } : asked;
             cwd: job.guest || job.preparation ? guestDir() : job.cwd ?? (job.projectId ? projectDirectory(job.projectId) : workdir),
             ...(job.projectId ? { projectId: job.projectId } : {}),
             model: job.requestedModel,
+            ...(job.modelFallback ? { modelFallback: true } : {}),
             effort: job.requestedEffort,
             access: job.access ?? "supervised",
             tools: toolsFor(job.mcpUrl, job.conversationId, job.mcpGrant),
@@ -1363,7 +1374,7 @@ ${text}` } : asked;
    * and it waits for the ones running, saying so. One that would need admin
    * rights is not run: the owner is shown the command to run themselves.
    */
-  const handleUpdate = async (request: { id: Id<"engineUpdates">; engine: EngineKind }) => {
+  const handleUpdate = async (request: { id: Id<"engineUpdates">; engine: EngineKind; install?: boolean }) => {
     if (updating.has(request.engine)) return;
     if (!await client.mutation(api.engineUpdates.claim, { token, id: request.id }).catch(() => false)) return;
     const kind = request.engine;
@@ -1385,9 +1396,10 @@ ${text}` } : asked;
     }));
     updating.add(kind);
     try {
+      // Not on this computer at all: installed into Perry's own folder for it (versions.ts, installPlan).
       const where = engine?.where?.();
-      const plan = where ? updatePlan(kind, where) : undefined;
-      if (!engine || !plan) throw new Error(`${label} can't be updated from Perry on this computer.`);
+      const plan = request.install ? installPlan(kind) : where ? updatePlan(kind, where) : undefined;
+      if (!engine || !plan) throw new Error(`${label} can't be ${request.install ? "installed" : "updated"} from Perry on this computer.`);
       if (plan.locked.length) {
         console.log(yellow(`  ${label}'s update needs admin rights here (it writes to ${plan.locked.join(", ")}), so it was not run`));
         await progress({
@@ -1408,7 +1420,7 @@ ${text}` } : asked;
       // A look at the engines already under way ends first; after it, nothing looks at this one until it is done.
       await refreshEngines();
       const before = versionIn(statuses.get(kind)?.version);
-      console.log(dim(`  updating ${label}: ${plan.command}`));
+      console.log(dim(`  ${request.install ? "installing" : "updating"} ${label}: ${plan.command}`));
       // Its processes hold the old CLI's files: they end first.
       replacing.add(kind);
       engine.reload?.();
@@ -1422,8 +1434,12 @@ ${text}` } : asked;
         later ??= setTimeout(() => { later = undefined; sent = Date.now(); void progress({ status: "running", output: latest }); }, Math.max(0, sent + 500 - Date.now()));
       });
       clearTimeout(later);
+      // A CLI just installed into Perry's folder is found from now on.
+      addEngineBins();
       engine.reload?.();
       replacing.delete(kind);
+      // Done with its files: a sign-in asked for the moment Settings shows it installed goes ahead.
+      updating.delete(kind);
       await refreshEngines(true);
       const after = versionIn(statuses.get(kind)?.version);
       if (ran.timedOut || ran.code !== 0) {
@@ -1435,7 +1451,7 @@ ${text}` } : asked;
         console.log(yellow(`  ${label}'s update finished, but it is still ${after ?? "not answering"}`));
         await progress({ status: "error", output: ran.output, error: after ? `It finished, but ${label} still says ${after}.` : `It finished, but ${label} doesn't answer now.` });
       } else {
-        console.log(green(`  updated ${label} from ${before ?? "?"} to ${after}`));
+        console.log(green(request.install ? `  installed ${label} ${after}` : `  updated ${label} from ${before ?? "?"} to ${after}`));
         await progress({ status: "done", output: ran.output, to: after });
       }
     } catch (error) {

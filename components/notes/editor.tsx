@@ -1,21 +1,33 @@
 "use client";
 
 // Adapted from CopilotKit/OpenDots (MIT): src/client/editor/RichEditor.tsx
+import Image from "@tiptap/extension-image";
 import { Placeholder } from "@tiptap/extensions";
 import { Markdown } from "@tiptap/markdown";
-import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
+import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, useEditorState, type Editor, type NodeViewProps } from "@tiptap/react";
 import {
   BoldIcon, CodeIcon, Heading2Icon, ItalicIcon, Link2Icon, ListChecksIcon, ListIcon, ListOrderedIcon, QuoteIcon, Redo2Icon, Undo2Icon,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { pictureSite, WebPicture } from "@/components/dashboard/chat/web-picture";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { documentExtensions } from "./markdown";
 import { SlashCommands } from "./slash-commands";
+
+/** A note's picture: one from the web waits for a tap, as in a chat. Only what is shown changes, never the note. */
+function NotePicture({ node }: NodeViewProps) {
+  const { src, alt, title } = node.attrs as { src: string | null; alt: string | null; title: string | null };
+  const site = src ? pictureSite(src) : null;
+  return <NodeViewWrapper data-drag-handle>
+    {src && site ? <WebPicture key={src} src={src} alt={alt ?? ""} site={site} /> : <img src={src ?? undefined} alt={alt ?? ""} title={title ?? undefined} loading="lazy" />}
+  </NodeViewWrapper>;
+}
+const NoteImage = Image.extend({ addNodeView: () => ReactNodeViewRenderer(NotePicture) });
 
 /**
  * A note's words in TipTap, read and written as Markdown. "/" at the start of
@@ -48,7 +60,7 @@ export function NoteEditor({ value, onChange, onBlur, label, toolbar = true, pla
   const emitted = useRef(value);
   const editor = useEditor({
     extensions: [
-      ...documentExtensions(),
+      ...documentExtensions(NoteImage),
       Markdown,
       Placeholder.configure({ placeholder }),
       SlashCommands,
@@ -113,7 +125,7 @@ export function NoteEditor({ value, onChange, onBlur, label, toolbar = true, pla
   const run = (action: (chain: ReturnType<Editor["chain"]>) => ReturnType<Editor["chain"]>) => () => void action(editor.chain().focus()).run();
   return (
     <div>
-      <div role="toolbar" aria-label="Formatting" className="sticky top-12 z-10 -mx-1 mb-4 flex flex-wrap items-center gap-0.5 bg-background/85 py-1 backdrop-blur-md">
+      <div role="toolbar" aria-label="Formatting" className="sticky top-[calc(3rem+var(--note-toolbar-offset,0px))] z-10 -mx-1 mb-4 flex flex-wrap items-center gap-0.5 bg-background/85 py-1 backdrop-blur-md">
         <Tool label="Bold (Ctrl+B)" active={state?.bold} onClick={run((c) => c.toggleBold())}><BoldIcon /></Tool>
         <Tool label="Italic (Ctrl+I)" active={state?.italic} onClick={run((c) => c.toggleItalic())}><ItalicIcon /></Tool>
         <Tool label="Heading" active={state?.heading} onClick={run((c) => c.toggleHeading({ level: 2 }))}><Heading2Icon /></Tool>

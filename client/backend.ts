@@ -57,6 +57,8 @@ type Subscription = {
   reads: string[] | null;
   loaded: boolean;
   listeners: Set<Listener>;
+  /** The listeners among them that only keep it ready (subscribe's `background`): it is asked again after the others. */
+  background?: Set<Listener>;
   inFlight: Promise<void> | null;
   controller?: AbortController;
   retry?: ReturnType<typeof setTimeout>;
@@ -67,9 +69,20 @@ type Subscription = {
   idleAt?: number;
   expiry?: ReturnType<typeof setTimeout>;
   revision: number;
+  /** The client's `unshownGeneration` when the answer held was asked for: from before it moved, it is not kept unshown. */
+  generation?: number;
+  /** The last ask did not reach the server: a screen that takes it up from the background asks again. */
+  missed?: boolean;
+  /** Answered since a listener took it up, not kept from when the last one left (isCurrent). */
+  current?: boolean;
   retainedBytes?: number;
   /** A value shown before the server confirms it (withOptimisticUpdate). */
   override?: { value: unknown };
+  /** The server's id for this answer and its JSON text, so the next fetch can be sent only what changed (server/query-share.ts). */
+  etag?: string;
+  text?: string;
+  /** When the server read this answer, by its own clock; with `serverOffset`, how old it is. */
+  at?: number;
   optimisticBase?: { value: unknown };
 };
 
@@ -100,8 +113,38 @@ function anySignal(sources: AbortSignal[]) {
   return { signal: controller.signal, release };
 }
 
+/**
+ * How long a query nobody shows keeps its last answer: going back to a screen within it shows that answer at once
+ * while it is asked again (stale-while-revalidate). Nothing is fetched for it meanwhile.
+ */
+const IDLE_QUERY_TTL = 60_000;
+/** `keepShown`: how often a read may meet a gateway's error while the change stream is open before it fails; about half a minute. */
+const AWAY_TRIES = 10;
+
+/** A change asks again the queries kept only in the background this long after it, or after their last round. */
+const BACKGROUND_PAUSE_MS = 2_000;
+
+
 export const functionName = (ref: AnyFunction | string) => typeof ref === "string" ? ref : getFunctionName(ref);
 const keyOf = (name: string, args: unknown) => `${name}\u0000${JSON.stringify(args ?? {})}`;
+
+/** A wait before asking again, spread out so many devices told to wait the same time don't all come back at once. */
+const jittered = (ms: number) => Math.round(ms * (0.5 + Math.random()));
+
+/** The server's update did not fit the answer this device holds; the whole answer is asked for instead. */
+class PatchMismatch extends Error { override name = "PatchMismatch"; }
+
+/** The answer's JSON text, from the text the client holds and the server's `[keep, middle, end]` (server/query-share.ts). */
+function patched(held: string, patch: unknown): { text: string; value: unknown } {
+  const [keep, middle, end] = Array.isArray(patch) ? patch as unknown[] : [];
+  if (typeof keep !== "number" || typeof end !== "number" || !Number.isSafeInteger(keep) || !Number.isSafeInteger(end) || keep < 0 || end < 0
+    || keep + end > held.length || typeof middle !== "string") throw new PatchMismatch("The update does not fit what this device holds.");
+  const text = held.slice(0, keep) + middle + held.slice(held.length - end);
+  try { return { text, value: JSON.parse(text) }; }
+  catch { throw new PatchMismatch("The update does not fit what this device holds."); }
+}
+
+type Answer<T> = { value: T; reads?: string[]; writes?: string[]; etag?: string; text?: string; same?: boolean; at?: number; now?: number };
 
 export class BackendClient {
   private subscriptions = new Map<string, Subscription>();
@@ -112,19 +155,45 @@ export class BackendClient {
   private readonly base: string;
   private readonly adminKey?: string;
   private readonly fetcher: BackendFetch;
+  /** How long a query nobody shows keeps its last answer, and how many such queries are kept at most (oldest go first). */
+  private readonly idleTtl: number;
+  private readonly idleLimit: number;
+  private readonly keepShown: boolean;
   /** What the change stream is opened with; the dashboard needs none, its cookie goes along. */
   private streamKey?: string;
   private hoverTimer?: ReturnType<typeof setTimeout>;
   private prefetching = false;
   private activeQueries = 0;
   private queryWaiters = new Set<() => void>();
+  /** Background queries a change left to ask again, and the round that asks them (askInBackground). */
+  private backgroundDue = new Set<Subscription>();
+  private backgroundTimer?: ReturnType<typeof setTimeout>;
+  private backgroundRunning = false;
   private refreshPending?: { due: Map<Subscription, number>; promise: Promise<unknown>; resolve: (value: unknown) => void; timer?: ReturnType<typeof setTimeout> };
   /** Lets pagination discard its load-more fallback on redaction/session changes. */
   chatCacheGeneration = 0;
+  /**
+   * Moves on whenever what no screen shows is let go of for what the vault may now hide (a vault change, a lock, the
+   * change stream back after missing changes): anything kept beside the client from its answers goes with it.
+   */
+  unshownGeneration = 0;
+  /**
+   * How often that was for a vault change or the change stream back, when reads made ready ahead are worth asking
+   * again (useDropped). Not for a refused call or a lock: asked again, a refused read would go round and round.
+   */
+  private dropped = 0;
+  private droppedListeners = new Set<Listener>();
+  droppedSnapshot = () => this.dropped;
+  subscribeDropped = (listener: Listener) => {
+    this.droppedListeners.add(listener);
+    return () => { this.droppedListeners.delete(listener); };
+  };
   /** Called when the change stream connects or drops, for anything that shows it. */
   onConnection?: (connected: boolean) => void;
   private connection: "connecting" | "connected" | "disconnected" = "connecting";
   private connectionListeners = new Set<Listener>();
+  /** The server's clock minus this one's, from the last answer that said (`now`); 0 until then. */
+  serverOffset = 0;
 
   connectionSnapshot = () => this.connection;
   subscribeConnection = (listener: Listener) => {
@@ -142,8 +211,18 @@ export class BackendClient {
   /** Browser analytics receives only the operation name, outcome and duration. */
   onOperation?: (name: string, kind: "mutation" | "action", success: boolean, durationMs: number) => void;
 
-  constructor(base = "", options: { adminKey?: string; key?: string; fetch?: BackendFetch } = {}) {
+  /**
+   * `idle`: how long a query nobody shows keeps its last answer (IDLE_QUERY_TTL by default) and how many are kept at
+   * most, for a client whose screens come and go more than a page's do (the phone app). Chat payloads keep their own
+   * rules (recent-chat.ts).
+   * `keepShown`: while a gateway in front of Perry answers for it (502, 503, 504), a live query keeps what it shows,
+   * if anything yet, and goes on asking, rather than failing after three: the phone app says by itself that Perry is away.
+   */
+  constructor(base = "", options: { adminKey?: string; key?: string; fetch?: BackendFetch; idle?: { ttlMs: number; limit: number }; keepShown?: boolean } = {}) {
     this.base = base.replace(/\/+$/, "");
+    this.idleTtl = options.idle?.ttlMs ?? IDLE_QUERY_TTL;
+    this.idleLimit = options.idle?.limit ?? Infinity;
+    this.keepShown = options.keepShown ?? false;
     this.adminKey = options.adminKey;
     this.streamKey = options.key ?? options.adminKey;
     // The global one is looked up on each request, as before.
@@ -164,7 +243,11 @@ export class BackendClient {
     return /^https?:\/\//.test(path) ? path : `${this.base}${path}`;
   }
 
-  async call<T = unknown>(ref: AnyFunction | string, args: unknown = {}, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<{ value: T; reads?: string[]; writes?: string[] }> {
+  /**
+   * One call. `have` is the answer this device holds for the same query; the server may then answer `same` (the value
+   * returned is undefined) or only what changed, which is applied to `have.text` here. Older servers ignore it.
+   */
+  async call<T = unknown>(ref: AnyFunction | string, args: unknown = {}, options: { signal?: AbortSignal; timeoutMs?: number; have?: { etag: string; text: string } } = {}): Promise<Answer<T>> {
     if (this.closed) throw new BackendError("This backend connection is closed.", 499);
     const deadline = new AbortController();
     const timer = setTimeout(() => deadline.abort(new DOMException("The backend request timed out.", "TimeoutError")), options.timeoutMs ?? 30_000);
@@ -173,14 +256,14 @@ export class BackendClient {
       const response = await this.fetcher(this.resolve(this.adminKey ? "/api/backend/admin" : "/api/backend/call"), {
         method: "POST",
         headers: { "content-type": "application/json", ...(this.adminKey ? { "x-perry-key": this.adminKey } : {}) },
-        body: JSON.stringify({ path: functionName(ref), args: args ?? {} }),
+        body: JSON.stringify({ path: functionName(ref), args: args ?? {}, ...(options.have ? { have: options.have.etag } : {}) }),
         signal,
       });
       const body = await response.json().catch((error: unknown) => {
         signal.throwIfAborted();
         if (response.ok) throw new ConnectionLostError(error);
         return { error: `The server answered ${response.status}.` };
-      }) as { value?: T; reads?: string[]; writes?: string[]; error?: string };
+      }) as { value?: T; reads?: string[]; writes?: string[]; error?: string; etag?: string; same?: boolean; patch?: [number, string, number]; at?: number; now?: number };
       if (!response.ok || body.error) {
         if (typeof window !== "undefined" && (response.status === 400 || response.status === 404)
           && dashboardVersionDiffers(dashboardVersion(), response.headers.get("x-perry-dashboard-version"))) {
@@ -194,7 +277,15 @@ export class BackendClient {
         if (response.status === 401 || response.status === 403 || /dashboard key|DASHBOARD_KEY/i.test(error.message)) this.clearChatCache(error);
         throw error;
       }
-      return { value: body.value as T, reads: body.reads, writes: body.writes };
+      if (typeof body.now === "number") this.serverOffset = body.now - Date.now();
+      const etag = typeof body.etag === "string" ? body.etag : undefined;
+      const at = typeof body.at === "number" ? body.at : undefined;
+      if (body.same && options.have) return { value: undefined as T, reads: body.reads, etag, same: true, text: options.have.text, at };
+      if (body.patch && options.have) {
+        const { text, value } = patched(options.have.text, body.patch);
+        return { value: value as T, reads: body.reads, etag, text, at };
+      }
+      return { value: body.value as T, reads: body.reads, writes: body.writes, etag, at };
     } finally { clearTimeout(timer); release(); }
   }
 
@@ -202,25 +293,53 @@ export class BackendClient {
     return (await this.admittedCall<FunctionReturnType<Q>>(ref as AnyFunction, args, {}, true)).value;
   }
 
-  private async admittedCall<T>(ref: AnyFunction, args: unknown, options: { timeoutMs?: number }, read = false) {
+  /**
+   * A call that is asked again, after a short random wait, while Perry is too busy to take it (429): nobody is shown
+   * "too many requests" for a moment's backlog, only once it lasts past the call's deadline. Reads are also asked
+   * again after a server error, and `retryLost` calls (writes that carry their own request id, so running twice is
+   * harmless) after the connection drops.
+   */
+  private async admittedCall<T>(ref: AnyFunction, args: unknown, options: { timeoutMs?: number; retryLost?: boolean }, read = false) {
     const stableArgs: unknown = JSON.parse(JSON.stringify(args ?? {}));
     const until = Date.now() + (options.timeoutMs ?? 30_000);
+    // A write whose connection dropped may have been saved. Until an answer says otherwise, that is what the caller
+    // hears, even when a later attempt is turned away as busy (trackedCall: WriteOutcomeUnknownError).
+    let unsure: unknown;
+    const fail = (error: unknown) => unsure !== undefined && error instanceof BackendError && (error.status === 429 || error.status >= 500) ? unsure : error;
     for (let attempt = 0; ; attempt++) {
       try { return await this.call<T>(ref, stableArgs, { timeoutMs: Math.max(1, until - Date.now()) }); }
       catch (error) {
-        const serverRetry = read && retryableReadError(error);
-        if (!(error instanceof BackendError) || (!serverRetry && (error.status !== 429 || (!read && !error.admission))) || attempt >= 2) throw error;
-        const delay = error.retryAfterMs ?? (serverRetry ? 500 * 2 ** attempt : 1000);
-        if (this.closed || Date.now() + delay >= until) throw error;
-        await new Promise<void>((resolve, reject) => {
-          const done = () => { clearTimeout(timer); this.lifetime.signal.removeEventListener("abort", abort); resolve(); };
-          const abort = () => { clearTimeout(timer); this.lifetime.signal.removeEventListener("abort", abort); reject(error); };
-          const timer = setTimeout(done, delay);
-          this.lifetime.signal.addEventListener("abort", abort, { once: true });
-          if (this.lifetime.signal.aborted) abort();
-        });
+        const serverRetry = read && retryableReadError(error) && attempt < 2;
+        const lost = (read || options.retryLost) && !(error instanceof BackendError) && !(error instanceof Error && error.name === "TimeoutError") && !this.closed && attempt < 4;
+        const busy = error instanceof BackendError && error.status === 429 && (read || error.admission);
+        if (lost) {
+          if (!read) unsure = error;
+          const delay = jittered(250 * 2 ** attempt);
+          if (Date.now() + delay >= until) throw error;
+          await this.pause(delay, error);
+          continue;
+        }
+        if (!(error instanceof BackendError) || (!serverRetry && !busy)) throw fail(error);
+        // A server's own Retry-After on a failure is kept as given; a busy wait, and our own backoff, are spread out.
+        const own = error.retryAfterMs ?? (serverRetry ? 500 * 2 ** attempt : Math.min(1000 * 2 ** attempt, 5_000));
+        const delay = busy || error.retryAfterMs === undefined ? jittered(own) : own;
+        const room = until - Date.now();
+        if (this.closed || own >= room) throw fail(error);
+        // Jitter may stretch the wait by at most half the time the wait as asked leaves, so the retry keeps real time.
+        await this.pause(Math.min(delay, (own + room) / 2), error);
       }
     }
+  }
+
+  /** Wait `delay`, or fail with `error` once the client is closed. */
+  private pause(delay: number, error: unknown) {
+    return new Promise<void>((resolve, reject) => {
+      const done = () => { clearTimeout(timer); this.lifetime.signal.removeEventListener("abort", abort); resolve(); };
+      const abort = () => { clearTimeout(timer); this.lifetime.signal.removeEventListener("abort", abort); reject(error); };
+      const timer = setTimeout(done, delay);
+      this.lifetime.signal.addEventListener("abort", abort, { once: true });
+      if (this.lifetime.signal.aborted) abort();
+    });
   }
 
   /**
@@ -228,9 +347,13 @@ export class BackendClient {
    * fetched again (up to 250 ms later, batched). `waitForQueries: false`
    * settles with its result at once and lets them refresh behind it, for a
    * caller whose next step does not read them (the runner's claim).
+   *
+   * `idempotent`: running it twice changes nothing more than once (it carries a request id, or sets a state rather
+   * than toggling one; see SERVER-CONTRACT in convex/lib/idempotency.ts), so a dropped connection is retried instead
+   * of ending in "could not confirm".
    */
-  async mutation<M extends FunctionReference<"mutation", any>>(ref: M, args?: FunctionArgs<M>, options: { waitForQueries?: boolean } = {}): Promise<FunctionReturnType<M>> {
-    const result = await this.trackedCall<M>(ref, args, "mutation");
+  async mutation<M extends FunctionReference<"mutation", any>>(ref: M, args?: FunctionArgs<M>, options: { waitForQueries?: boolean; idempotent?: boolean } = {}): Promise<FunctionReturnType<M>> {
+    const result = await this.trackedCall<M>(ref, args, "mutation", options.idempotent);
     const refreshed = this.refresh(result.writes);
     if (options.waitForQueries === false) refreshed.catch(() => { /* each query reports its own failure */ });
     else await refreshed;
@@ -243,15 +366,15 @@ export class BackendClient {
     return value;
   }
 
-  private async trackedCall<F extends FunctionReference<"mutation" | "action", any>>(ref: F, args: unknown, kind: "mutation" | "action") {
+  private async trackedCall<F extends FunctionReference<"mutation" | "action", any>>(ref: F, args: unknown, kind: "mutation" | "action", retryLost = false) {
     const started = performance.now();
     let success = false;
     try {
-      const result = await this.admittedCall<FunctionReturnType<F>>(ref as AnyFunction, args, { timeoutMs: kind === "action" ? 120_000 : 30_000 });
+      const result = await this.admittedCall<FunctionReturnType<F>>(ref as AnyFunction, args, { timeoutMs: kind === "action" ? 120_000 : 30_000, retryLost });
       success = true;
       return result;
     } catch (error) {
-      // Never replay writes after transport loss; retries need durable operation IDs.
+      // Writes are replayed after transport loss only when they say they are idempotent (above).
       if (!(error instanceof BackendError)) throw new WriteOutcomeUnknownError(error);
       throw error;
     } finally {
@@ -270,7 +393,21 @@ export class BackendClient {
     return { value: sub.value, error: sub.error, loaded: sub.loaded };
   }
 
-  subscribe(name: string, args: unknown, listener: Listener): () => void {
+  /**
+   * When what a live query shows was read on the server, by this device's clock (the server's `at`, less the clock
+   * difference): for "Offline — showing what Perry had at 3:04". Undefined until the server has said (older servers).
+   */
+  asOf(name: string, args: unknown): number | undefined {
+    const at = this.subscriptions.get(keyOf(name, args))?.at;
+    return at === undefined ? undefined : at - this.serverOffset;
+  }
+
+  /**
+   * `background`: this listener only keeps the answer ready for a screen that may open (the phone's chats made ready
+   * ahead). While nothing else listens, a change Perry reports asks it again only after a pause, one such query at a
+   * time, so what is on screen is asked first; a screen that takes it up asks it again at once if it went stale.
+   */
+  subscribe(name: string, args: unknown, listener: Listener, options: { background?: boolean } = {}): () => void {
     if (this.closed) return () => {};
     this.pruneRecentChats();
     const stableArgs: unknown = JSON.parse(JSON.stringify(args ?? {}));
@@ -281,19 +418,52 @@ export class BackendClient {
       this.subscriptions.set(key, sub);
     }
     const wasIdle = sub.listeners.size === 0;
+    const wasBackground = !wasIdle && this.inBackground(sub);
     clearTimeout(sub.expiry);
     sub.idleAt = undefined;
     sub.listeners.add(listener);
+    if (options.background) (sub.background ??= new Set()).add(listener);
+    // A screen takes up a query kept only in the background, which a change has left to ask again later: now.
+    const due = !options.background && wasBackground && (this.backgroundDue.delete(sub) || (sub.missed && !sub.inFlight));
     // A prefetch's listener can span lock/re-unlock. Its invalidated request
     // cannot satisfy a new subscriber, even though the subscription is active.
-    if (wasIdle || (!sub.loaded && sub.revision > 0)) void this.fetch(sub);
+    if (wasIdle || due || (!sub.loaded && sub.revision > 0)) void this.fetch(sub);
     this.connect();
     return () => {
       sub!.listeners.delete(listener);
+      sub!.background?.delete(listener);
       if (sub!.listeners.size === 0) {
         this.keepIdle(key, sub!);
+      } else if (!this.closed && this.inBackground(sub!) && this.outlived(sub!)) {
+        // The screen closed before its new answer came, and only the background keeps it now.
+        this.empty(sub!);
+        void this.fetch(sub!);
       }
     };
+  }
+
+  /** An answer from before a vault change (or a gap in the change stream): it may hold words the vault now hides. */
+  private outlived(sub: Subscription) {
+    return sub.loaded && !sub.error && sub.generation !== this.unshownGeneration;
+  }
+
+  /** Nothing of its answer is left, and one on its way from before is not taken. */
+  private empty(sub: Subscription) {
+    this.backgroundDue.delete(sub);
+    sub.revision++;
+    sub.value = undefined;
+    sub.etag = undefined;
+    sub.text = undefined;
+    sub.retainedBytes = 0;
+    sub.override = undefined;
+    sub.loaded = false;
+    this.notify(sub);
+  }
+
+  /** Whether what `snapshot` gives was read since a screen took it up, rather than kept from before it opened. */
+  isCurrent(name: string, args: unknown): boolean {
+    const sub = this.subscriptions.get(keyOf(name, args));
+    return Boolean(sub?.loaded && sub.current && !sub.missed && !this.backgroundDue.has(sub));
   }
 
   private keepIdle(key: string, sub: Subscription) {
@@ -304,7 +474,9 @@ export class BackendClient {
     sub.retryAt = undefined;
     sub.serverFailures = undefined;
     this.refreshPending?.due.delete(sub);
+    this.backgroundDue.delete(sub);
     sub.again = false;
+    sub.current = false;
     sub.controller?.abort();
     sub.idleAt = Date.now();
     // Map insertion order is the LRU order, including visits in the same millisecond.
@@ -312,7 +484,7 @@ export class BackendClient {
     this.subscriptions.set(key, sub);
     const retained = !sub.error && sub.retainedBytes;
     // A failed snapshot would throw before a retry can mount and subscribe.
-    const ttl = sub.error ? 0 : isChatHistory(sub.name) ? (retained ? RECENT_CHAT_TTL : 0) : isChatPayload(sub.name) ? 0 : 5_000;
+    const ttl = sub.error || this.outlived(sub) ? 0 : isChatHistory(sub.name) ? (retained ? RECENT_CHAT_TTL : 0) : isChatPayload(sub.name) ? 0 : this.idleTtl;
     if (!ttl) {
       if (this.subscriptions.get(key) === sub) this.subscriptions.delete(key);
       return;
@@ -321,6 +493,16 @@ export class BackendClient {
       if (sub.listeners.size === 0 && this.subscriptions.get(key) === sub) this.subscriptions.delete(key);
     }, ttl);
     this.pruneRecentChats();
+    if (Number.isFinite(this.idleLimit)) this.pruneIdle();
+  }
+
+  /** Past `idle.limit` idle queries (chat history has its own bound), the least recently shown go. */
+  private pruneIdle() {
+    const idle = [...this.subscriptions.entries()].filter(([, sub]) => sub.idleAt !== undefined && !sub.listeners.size && !isChatHistory(sub.name) && !sub.inFlight);
+    for (const [key, sub] of idle.slice(0, Math.max(0, idle.length - this.idleLimit))) {
+      clearTimeout(sub.expiry);
+      this.subscriptions.delete(key);
+    }
   }
 
   private pruneRecentChats() {
@@ -335,6 +517,16 @@ export class BackendClient {
         clearTimeout(sub.expiry);
         this.subscriptions.delete(key);
       } else bytes += size;
+    }
+  }
+
+  /** Every answer no screen shows: any may hold words the vault now hides (a Board item's replies, say). */
+  private discardIdle() {
+    this.unshownGeneration++;
+    for (const [key, sub] of this.subscriptions) {
+      if (sub.listeners.size) continue;
+      clearTimeout(sub.expiry);
+      this.subscriptions.delete(key);
     }
   }
 
@@ -370,7 +562,9 @@ export class BackendClient {
     clearTimeout(this.hoverTimer);
     const optimistic = this.discardOptimisticUpdates();
     for (const [key, sub] of this.subscriptions) {
-      if (!isChatPayload(sub.name)) continue;
+      // What only the background keeps goes too: a read asked ahead (a Board item's replies) may hold the same words.
+      if (!isChatPayload(sub.name) && !this.inBackground(sub)) continue;
+      this.backgroundDue.delete(sub);
       clearTimeout(sub.expiry);
       sub.revision++;
       clearTimeout(sub.retry);
@@ -381,6 +575,8 @@ export class BackendClient {
       sub.controller?.abort();
       sub.again = false;
       sub.value = undefined;
+      sub.etag = undefined;
+      sub.text = undefined;
       sub.retainedBytes = 0;
       sub.override = undefined;
       sub.error = error;
@@ -389,6 +585,7 @@ export class BackendClient {
       else this.notify(sub);
     }
     for (const sub of optimistic) if (!isChatPayload(sub.name)) this.notify(sub);
+    this.discardIdle();
   }
 
   /** Like Convex's onUpdate: call back with every new result until unsubscribed. */
@@ -440,34 +637,59 @@ export class BackendClient {
       do {
         sub.again = false;
         const revision = sub.revision;
+        const generation = this.unshownGeneration;
         const controller = new AbortController();
         sub.controller = controller;
         let release: (() => void) | undefined;
         const waiting = anySignal([this.lifetime.signal, controller.signal]);
         try {
           release = await this.querySlot(waiting.signal);
-          const result = await this.call(sub.name, sub.args, { signal: controller.signal });
+          const have = sub.loaded && !sub.error && sub.etag && sub.text !== undefined ? { etag: sub.etag, text: sub.text } : undefined;
+          let result: Answer<unknown>;
+          try { result = await this.call(sub.name, sub.args, { signal: controller.signal, have }); }
+          catch (error) {
+            // An update that does not fit what is held: ask for the whole answer.
+            if (!(error instanceof PatchMismatch)) throw error;
+            result = await this.call(sub.name, sub.args, { signal: controller.signal });
+          }
           if (revision !== sub.revision || this.closed) continue;
-          const changed = !sub.loaded || sub.error || JSON.stringify(result.value) !== JSON.stringify(sub.value);
+          const text = result.text ?? JSON.stringify(result.value);
+          const changed = !sub.loaded || sub.error || text !== (sub.text ?? JSON.stringify(sub.value));
+          const confirmed = !sub.current || sub.missed;
           sub.reads = result.reads ?? null;
           sub.error = undefined;
           sub.retryDelay = undefined;
           sub.serverFailures = undefined;
+          sub.missed = false;
+          sub.current = sub.listeners.size > 0;
+          sub.generation = generation;
           sub.loaded = true;
-          if (changed) sub.value = result.value;
-          sub.retainedBytes = retainedChatBytes(sub.name, sub.args, result.value);
+          sub.etag = result.etag;
+          sub.text = result.etag ? text : undefined;
+          sub.at = result.at;
+          if (changed) sub.value = result.same ? JSON.parse(text) : result.value;
+          sub.retainedBytes = retainedChatBytes(sub.name, sub.args, sub.value);
           const optimistic = this.replayOptimisticUpdates();
-          if (changed && !optimistic.has(sub)) this.notify(sub);
+          // The same answer as the one kept is told too: it is now the current one (isCurrent).
+          if ((changed || confirmed) && !optimistic.has(sub)) this.notify(sub);
         } catch (error) {
           if (revision !== sub.revision || this.closed) continue;
           if (controller.signal.aborted) continue;
-          const serverRetry = retryableReadError(error) && (sub.serverFailures ?? 0) < 2;
+          // With the change stream open Perry is there, so one read that goes on failing says so in the end.
+          const streaming = this.connection === "connected";
+          const away = this.keepShown && !sub.error && retryableReadError(error) && error.status !== 500 && (!streaming || (sub.serverFailures ?? 0) < AWAY_TRIES);
+          if (away) sub.missed = true;
+          const serverRetry = retryableReadError(error) && (away || (sub.serverFailures ?? 0) < 2);
           if ((error instanceof Error && error.name === "TimeoutError" || error instanceof ConnectionLostError || error instanceof BackendError && error.status === 429 || serverRetry) && sub.listeners.size) {
-            const delay = error instanceof BackendError && error.retryAfterMs !== undefined ? error.retryAfterMs
-              : serverRetry ? 500 * 2 ** (sub.serverFailures ?? 0) : sub.retryDelay ?? 500;
+            // Spread out: ten phones told "1 s" must not all come back in the same millisecond. A failure's own
+            // Retry-After is kept as the server gave it.
+            const given = error instanceof BackendError ? error.retryAfterMs : undefined;
+            const base = given ?? (serverRetry && !away ? 500 * 2 ** (sub.serverFailures ?? 0) : sub.retryDelay ?? 500);
+            const spread = given === undefined || error instanceof BackendError && error.status === 429;
+            const delay = Number.isFinite(base) && spread ? jittered(base) : base;
             if (!Number.isFinite(delay)) { sub.error = error; sub.loaded = true; this.notify(sub); break; }
-            if (serverRetry) sub.serverFailures = (sub.serverFailures ?? 0) + 1;
-            sub.retryDelay = Math.min(delay * 2, 10_000);
+            if (serverRetry && (!away || streaming)) sub.serverFailures = (sub.serverFailures ?? 0) + 1;
+            sub.retryDelay = Math.min(delay * 2, away ? 4_000 : 10_000);
             sub.retryAt = Date.now() + delay;
             sub.again = false;
             sub.retry = setTimeout(() => {
@@ -479,7 +701,7 @@ export class BackendClient {
           }
           // The server unreachable (restarting, say) is not the query's error: what is shown stays,
           // and the change stream fetches everything again once it reconnects.
-          if (!(error instanceof BackendError)) break;
+          if (!(error instanceof BackendError)) { sub.missed = true; break; }
           sub.error = error;
           sub.loaded = true;
           this.notify(sub);
@@ -491,32 +713,88 @@ export class BackendClient {
     return sub.inFlight;
   }
 
-  /** Re-run the live queries that read any of these tables; all of them when not known. */
-  refresh(tables?: string[]): Promise<unknown> {
+  /**
+   * Ask now the live queries that have no answer and none on its way: those a fetch that could not leave yet turned
+   * away (the phone's, until its server is known: mobile/src/perry/server.ts, perryFetch). The change stream's own
+   * refresh comes once it opens; this does not wait for it.
+   */
+  askUnanswered() {
+    if (this.closed) return;
+    for (const sub of this.subscriptions.values()) if (sub.listeners.size && !sub.loaded && !sub.inFlight && !sub.retry) void this.fetch(sub);
+  }
+
+  /** Only background listeners keep it (subscribe's `background`). */
+  private inBackground(sub: Subscription) {
+    return sub.listeners.size > 0 && sub.background !== undefined && sub.background.size === sub.listeners.size;
+  }
+
+  /** Ask these again after BACKGROUND_PAUSE_MS, one at a time, and again only that long after the last round ended. */
+  private askInBackground(subs: Subscription[]) {
+    for (const sub of subs) this.backgroundDue.add(sub);
+    if (this.backgroundTimer || this.backgroundRunning || this.closed) return;
+    this.backgroundTimer = setTimeout(() => {
+      this.backgroundTimer = undefined;
+      this.backgroundRunning = true;
+      void (async () => {
+        try {
+          // Those due when the round began: what changes meanwhile waits for the next round, after the pause.
+          for (const sub of [...this.backgroundDue]) {
+            if (this.closed) break;
+            // Gone already: a screen asked for it at once (subscribe), or it closed.
+            if (!this.backgroundDue.delete(sub)) continue;
+            if (!this.inBackground(sub) || this.subscriptions.get(keyOf(sub.name, sub.args)) !== sub) continue;
+            await this.fetch(sub).catch(() => { /* each query keeps its own failure */ });
+          }
+        } finally {
+          this.backgroundRunning = false;
+          if (this.backgroundDue.size) this.askInBackground([]);
+        }
+      })();
+    }, BACKGROUND_PAUSE_MS);
+  }
+
+  /**
+   * Re-run the live queries that read any of these tables; all of them when not known. `reopened`: the change stream
+   * has just opened again, after a time it heard nothing, so a vault change may have gone by unheard.
+   */
+  refresh(tables?: string[], reopened = false): Promise<unknown> {
+    // A mutation that wrote nothing (the dashboard's timezone, unchanged, on every page load) changed no answer.
+    // Asking again would fetch every query still loading a second time once its first answer came.
+    if (tables?.length === 0) return Promise.resolve();
     const wanted = tables ? new Set(tables) : null;
     // Inactive history is disposable. A write/reconnect must not resurrect a deleted,
     // rewound or newly redacted message; active ordinary updates keep their paint.
     const sensitive = wanted?.has("vault") || wanted?.has("secrets");
     const optimistic = sensitive ? this.discardOptimisticUpdates() : [];
     if (sensitive) this.chatCacheGeneration++;
+    // What no screen shows is let go of, and what only the background keeps (chats made ready, reads asked ahead) is
+    // emptied and asked again: any of it may hold words the vault now hides. What a screen shows stays until its
+    // new answer comes, as before.
+    if (sensitive || reopened) this.discardIdle();
+    const scrubbed = (sub: Subscription) => (sensitive && isChatPayload(sub.name)) || ((sensitive || reopened) && this.inBackground(sub));
     for (const [key, sub] of this.subscriptions) {
-      if (!(isChatHistory(sub.name) || (sensitive && isChatPayload(sub.name))) || (wanted && sub.reads !== null && !readsChanged(sub.reads, wanted) && !sensitive)) continue;
+      if (!(isChatHistory(sub.name) || scrubbed(sub)) || (wanted && sub.reads !== null && !readsChanged(sub.reads, wanted) && !sensitive)) continue;
       if (!sub.listeners.size) {
         clearTimeout(sub.expiry);
         this.subscriptions.delete(key);
-      } else if (sensitive) {
-        sub.revision++;
-        sub.value = undefined;
-        sub.retainedBytes = 0;
-        sub.override = undefined;
-        sub.loaded = false;
-        this.notify(sub);
+      } else if (sensitive || scrubbed(sub)) {
+        this.empty(sub);
       }
     }
     for (const sub of optimistic) if (!isChatPayload(sub.name)) this.notify(sub);
     if (this.closed) return Promise.resolve();
-    const due = [...this.subscriptions.values()].filter(sub => sub.listeners.size > 0
-      && (!wanted || sub.reads === null || readsChanged(sub.reads, wanted) || (sensitive && isChatPayload(sub.name))));
+    if (sensitive || reopened) {
+      this.dropped++;
+      for (const listener of [...this.droppedListeners]) listener();
+    }
+    // A vault change asks every live query again: Perry hides the saved value wherever it may show.
+    const changed = [...this.subscriptions.values()].filter(sub => sub.listeners.size > 0
+      && (!wanted || sub.reads === null || readsChanged(sub.reads, wanted) || sensitive));
+    // Kept only in the background: asked again later, unless emptied above, which is asked now, after what is on screen.
+    const later = changed.filter((sub) => this.inBackground(sub) && !scrubbed(sub));
+    if (later.length) this.askInBackground(later);
+    const now = changed.filter((sub) => !later.includes(sub));
+    const due = [...now.filter((sub) => !this.inBackground(sub)), ...now.filter((sub) => this.inBackground(sub))];
     if (!due.length) return Promise.resolve();
     if (this.refreshPending) { for (const sub of due) this.refreshPending.due.set(sub, sub.revision); return this.refreshPending.promise; }
     let resolve!: (value: unknown) => void;
@@ -616,10 +894,21 @@ export class BackendClient {
     void (async () => {
       let delay = 1_000;
       let refused = false;
-      while (!controller.signal.aborted) {
+      // The browser hears first when the network goes or comes back: a stream already open can hang quietly
+      // instead of failing, and a reconnect waiting out its backoff would wait for nothing.
+      let attempt: AbortController | undefined;
+      let wake: (() => void) | undefined;
+      const offline = () => attempt?.abort();
+      const online = () => { delay = 1_000; wake?.(); };
+      // React Native (the phone app shares this client) has a window without its events.
+      const browser = typeof window !== "undefined" && typeof window.addEventListener === "function";
+      if (browser) { window.addEventListener("offline", offline); window.addEventListener("online", online); }
+      try { while (!controller.signal.aborted) {
         let retryAfter = 0;
+        attempt = new AbortController();
+        const { signal, release } = anySignal([controller.signal, attempt.signal]);
         try {
-          const response = await this.fetcher(this.resolve("/api/backend/events"), { signal: controller.signal,
+          const response = await this.fetcher(this.resolve("/api/backend/events"), { signal,
             headers: { accept: "text/event-stream", ...(this.streamKey ? { authorization: `Bearer ${this.streamKey}` } : {}) } });
           if (!response.ok || !response.body) {
             if (response.status === 429) retryAfter = Number(response.headers.get("retry-after")) * 1000 || 0;
@@ -632,7 +921,7 @@ export class BackendClient {
           this.setConnection(true);
           delay = 1_000;
           // Whatever changed while disconnected is unknown, so everything is fetched again.
-          void this.refresh();
+          void this.refresh(undefined, true);
           // Decoded by hand: pipeThrough(new TextDecoderStream()) needs TransformStream, which not every runtime has.
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
@@ -654,16 +943,21 @@ export class BackendClient {
           }
         } catch {
           if (controller.signal.aborted) break;
-        }
+        } finally { release(); }
         this.setConnection(false);
         if (controller.signal.aborted || this.closed) break;
+        // The next wait doubles now, so the network coming back mid-wait (online) resets it for good.
+        const wait = Math.max(delay, retryAfter);
+        delay = Math.min(delay * 2, 10_000);
         await new Promise<void>((resolve) => {
-          const done = () => { clearTimeout(timer); controller.signal.removeEventListener("abort", done); resolve(); };
-          const timer = setTimeout(done, Math.max(delay, retryAfter));
+          const done = () => { clearTimeout(timer); wake = undefined; controller.signal.removeEventListener("abort", done); resolve(); };
+          const timer = setTimeout(done, wait);
+          wake = done;
           controller.signal.addEventListener("abort", done, { once: true });
           if (controller.signal.aborted) done();
         });
-        delay = Math.min(delay * 2, 10_000);
+      } } finally {
+        if (browser) { window.removeEventListener("offline", offline); window.removeEventListener("online", online); }
       }
     })();
   }
@@ -689,6 +983,8 @@ export class BackendClient {
     this.closed = true;
     this.lifetime.abort();
     clearTimeout(this.hoverTimer);
+    clearTimeout(this.backgroundTimer);
+    this.backgroundDue.clear();
     if (this.refreshPending) { clearTimeout(this.refreshPending.timer); this.refreshPending.resolve(undefined); this.refreshPending = undefined; }
     for (const sub of this.subscriptions.values()) { clearTimeout(sub.expiry); clearTimeout(sub.retry); }
     this.stream?.abort();

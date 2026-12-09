@@ -5,19 +5,15 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   CheckIcon, FolderIcon, FolderInputIcon, FolderOpenIcon, FolderOutputIcon, FolderPlusIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, SquarePenIcon, Trash2Icon,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { useMutation, useQuery } from "@/client/react";
+import { useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { ChatStatus, ChatSummary } from "@/convex/dashboard";
 import type { ProjectSummary } from "@/convex/projects";
 import { errorText } from "@/lib/format";
 import { useSession } from "@/lib/session";
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
-  AlertDialogHeader, AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -27,6 +23,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { StatusIndicator, statusLabel } from "@/components/dashboard/status-indicator";
+import { removeWithUndo, useRemoving } from "./undo-remove";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -55,6 +52,7 @@ export function ProjectFolders({ chats, row, onNewProject }: {
   const projects = useQuery(api.projects.list, { key: dashboardKey });
   const [renaming, setRenaming] = useState<ProjectSummary | null>(null);
   const [removing, setRemoving] = useState<ProjectSummary | null>(null);
+  const deleting = useRemoving();
   if (!projects) return null;
   return (
     <SidebarGroup className="py-1 group-data-[collapsible=icon]:hidden">
@@ -64,7 +62,7 @@ export function ProjectFolders({ chats, row, onNewProject }: {
         <TooltipContent side="right">New project</TooltipContent>
       </Tooltip>
       <SidebarMenu aria-label="Projects">
-        {projects.map((project) => (
+        {projects.filter((project) => !deleting.has(project.id)).map((project) => (
           <Folder key={project.id} project={project} chats={(chats ?? []).filter((chat) => chat.projectId === project.id)} row={row}
             onRename={() => setRenaming(project)} onDelete={() => setRemoving(project)} />
         ))}
@@ -96,8 +94,11 @@ function Folder({ project, chats, row, onRename, onDelete }: {
   return (
     <Collapsible open={open} onOpenChange={setOpen} render={<SidebarMenuItem />}>
       <CollapsibleTrigger render={<SidebarMenuButton className="group-has-data-[sidebar=menu-action]/menu-item:pr-14" isActive={pathname === `/projects/${project.id}`} aria-label={`${project.name}, a project${label ? `, ${label}` : ""}`} />}>
-        <StatusIndicator status={status} unseen={unseen} fallback={open ? <FolderOpenIcon /> : <FolderIcon />} />
-        <span>{project.name}</span>
+        {open ? <FolderOpenIcon /> : <FolderIcon />}
+        <span className="min-w-0 flex-1 truncate">{project.name}</span>
+        {/* Closed, it says what its chats are doing, in the chats' column; open, each chat says it. Its menu covers it on hover. */}
+        {!open && <StatusIndicator status={status} unseen={unseen} tip={false}
+          className="-mr-6 transition-opacity group-hover/menu-item:opacity-0 group-has-focus-visible/menu-item:opacity-0 motion-reduce:transition-none" />}
       </CollapsibleTrigger>
       <Tooltip>
         <TooltipTrigger render={<SidebarMenuAction showOnHover className="right-7 after:inset-x-0" aria-label={`New chat in ${project.name}`} render={<Link href={`/chat?project=${project.id}`} />} />}>
@@ -207,7 +208,7 @@ export function NewProjectDialog({ open, chat, onClose }: { open: boolean; chat?
           <Input aria-label="Project name" placeholder="Website launch" value={name} maxLength={80} autoFocus required pattern=".*\S.*" title="Enter a project name with at least one non-space character." onChange={(event) => setName(event.target.value)} />
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={saving} aria-busy={saving || undefined}>{saving && <Spinner />}Create</Button>
+            <Button type="submit" disabled={saving || !name.trim()} aria-busy={saving || undefined}>{saving && <Spinner />}Create</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -243,7 +244,7 @@ export function RenameProjectDialog({ project, onClose }: { project: { id: Proje
           <Input aria-label="Project name" value={name} maxLength={80} autoFocus required pattern=".*\S.*" title="Enter a project name with at least one non-space character." onChange={(event) => setName(event.target.value)} onFocus={(event) => event.currentTarget.select()} />
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={saving} aria-busy={saving || undefined}>{saving && <Spinner />}Rename</Button>
+            <Button type="submit" disabled={saving || !name.trim()} aria-busy={saving || undefined}>{saving && <Spinner />}Rename</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -251,51 +252,39 @@ export function RenameProjectDialog({ project, onClose }: { project: { id: Proje
   );
 }
 
-/** Deleting a project keeps its chats, back in the chat list, and deletes what Perry remembered for it. */
-export function DeleteProjectDialog({ project, onClose }: { project: { id: ProjectId; name: string } | null; onClose: () => void }) {
+/**
+ * Delete a project with Undo (undo-remove.ts). Its chats come back to the chat list and what Perry remembered
+ * for it goes, once the Undo runs out; until then nothing has changed on the server.
+ */
+export function useDeleteProject() {
   const { dashboardKey } = useSession();
+  const client = useConvex();
   const router = useRouter();
   const pathname = usePathname();
-  const view = useQuery(api.projects.get, project ? { key: dashboardKey, id: project.id } : "skip");
-  const remove = useMutation(api.projects.remove);
-  const [deleting, setDeleting] = useState(false);
-  const chats = view?.chats.length ?? 0;
-  const memories = view?.memories ?? 0;
-  const notes = view?.notes ?? 0;
+  return useCallback((project: { id: ProjectId; name: string }) => {
+    const open = pathname === `/projects/${project.id}`;
+    if (open) router.replace("/chat");
+    removeWithUndo(client, {
+      id: project.id,
+      path: "projects:remove",
+      args: { key: dashboardKey, id: project.id },
+      message: `Deleted “${project.name}”. Its chats are back in your list.`,
+      onUndo: () => { if (open) router.push(`/projects/${project.id}`); },
+    });
+  }, [client, dashboardKey, pathname, router]);
+}
 
-  const confirm = async () => {
-    if (!project) return;
-    setDeleting(true);
-    try {
-      await remove({ key: dashboardKey, id: project.id });
-      if (pathname === `/projects/${project.id}`) router.replace("/chat");
-      toast.success("Project deleted. Its chats are back in your chat list.");
-      onClose();
-    } catch (cause) {
-      toast.error(`Couldn't delete it: ${errorText(cause)}`);
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  return (
-    <AlertDialog open={project !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <AlertDialogContent size="sm">
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete this project?</AlertDialogTitle>
-          <AlertDialogDescription>
-            {chats ? `Its ${chats === 1 ? "chat stays" : `${chats} chats stay`}, back in your chat list, without the project's instructions. ` : ""}
-            {memories
-              ? `What Perry remembered for “${project?.name}” (${memories === 1 ? "one memory" : `${memories} memories`}) is deleted with it, so none of it reaches your other chats.`
-              : `“${project?.name}” and its instructions go for good.`}
-            {notes ? ` Its ${notes === 1 ? "page stays" : `${notes} pages stay`} in Brain, where all your chats can reach ${notes === 1 ? "it" : "them"}.` : ""}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={deleting || view === undefined} onClick={() => void confirm()}>Delete</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
+/** A project's Delete, in the sidebar and on its page: no question first any more, it goes with Undo. */
+export function DeleteProjectDialog({ project, onClose }: { project: { id: ProjectId; name: string } | null; onClose: () => void }) {
+  const remove = useDeleteProject();
+  const asked = project?.id;
+  const latest = useRef({ project, remove, onClose });
+  latest.current = { project, remove, onClose };
+  useEffect(() => {
+    if (!asked) return;
+    const { project: now, remove: run, onClose: close } = latest.current;
+    if (now) run(now);
+    close();
+  }, [asked]);
+  return null;
 }

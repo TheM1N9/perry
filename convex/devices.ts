@@ -42,8 +42,11 @@ export type DeviceView = {
 export type DevicesView = {
   /** Newest first. */
   devices: DeviceView[];
-  /** A pairing code still open: when it stops working. The code itself is shown once, as it is made. */
-  pairing: { expiresAt: number } | null;
+  /**
+   * The pairing code last made and not yet used or cancelled: when it stops working, and whether 10 wrong tries
+   * closed it first (E2), so Settings can say why it no longer works. The code itself is shown once, as it is made.
+   */
+  pairing: { expiresAt: number; closed: boolean } | null;
 };
 
 const isApp = (device: Doc<"petDevices">): device is Doc<"petDevices"> & { kind: AppKind } => device.kind === "phone" || device.kind === "desktop";
@@ -55,15 +58,17 @@ const openPairing = async (ctx: MutationCtx) => {
 
 /**
  * Trade a pairing code: true when it is the open one, which is used up; otherwise why not, with the wrong try
- * counted against the open code (E1, E2). Shared with the desktop pet's pairing (pet.ts).
+ * counted against the open code (E1, E2). Shared with the desktop pet's pairing (pet.ts). A code made for a phone
+ * or a computer (C2) is kept, not used up, when another kind of app brings it.
  */
-export async function takePairingCode(ctx: MutationCtx, code: string): Promise<true | "expired" | "wrong" | "closed"> {
+export async function takePairingCode(ctx: MutationCtx, code: string, kind?: AppKind | "pet"): Promise<true | "expired" | "wrong" | "closed" | "kind"> {
   const open = await openPairing(ctx);
   if (!open) return "expired";
   if (open.codeHash !== await hashOf(plainCode(code))) {
     await ctx.db.patch(open._id, { misses: open.misses + 1 });
     return open.misses + 1 >= PAIRING_MISSES ? "closed" : "wrong";
   }
+  if (open.kind && open.kind !== kind) return "kind";
   await ctx.db.delete(open._id);
   return true;
 }
@@ -86,7 +91,6 @@ export const list = query({
   args: { key: v.string(), device: v.optional(v.id("petDevices")) },
   handler: async (ctx, args): Promise<DevicesView> => {
     assertDashboardKey(args.key);
-    const now = Date.now();
     const pairing = await ctx.db.query("petPairing").first();
     return {
       devices: (await ctx.db.query("petDevices").order("desc").collect()).filter(isApp).map((device) => ({
@@ -99,18 +103,18 @@ export const list = query({
         lastSeenAt: device.lastSeenAt,
         you: device._id === args.device,
       })),
-      pairing: pairing && pairing.expiresAt > now && pairing.misses < PAIRING_MISSES ? { expiresAt: pairing.expiresAt } : null,
+      pairing: pairing ? { expiresAt: pairing.expiresAt, closed: pairing.misses >= PAIRING_MISSES } : null,
     };
   },
 });
 
 /** A new pairing code, in place of any still open (the desktop pet's too). */
 export const makeCode = internalMutation({
-  args: {},
+  args: { kind: v.optional(KINDS) },
   returns: v.object({ code: v.string(), expiresAt: v.number() }),
-  handler: async (ctx) => {
+  handler: async (ctx, args) => {
     const code = newCode();
-    const row = { codeHash: await hashOf(code), expiresAt: Date.now() + PAIRING_MS, misses: 0 };
+    const row = { codeHash: await hashOf(code), expiresAt: Date.now() + PAIRING_MS, misses: 0, ...(args.kind ? { kind: args.kind } : {}) };
     const existing = await ctx.db.query("petPairing").first();
     if (existing) await ctx.db.replace(existing._id, row);
     else await ctx.db.insert("petPairing", row);
@@ -128,12 +132,16 @@ export type PairStart = {
   qrImage: string | null;
   /** Where the app will look for this Perry, best first. */
   urls: Array<{ url: string; via: "tailscale-https" | "tailscale" | "lan" }>;
+  /** Those of them that answered Perry's own knock as the code was made: Settings shows the QR only once one has (E3). */
+  answered?: string[];
   name: string;
   serverId: string;
+  /** This computer's clock as the code was made, so the countdown runs on Perry's time, not the browser's (E22). */
+  now: number;
 };
 
 /**
- * "Pair a phone or computer": a one-time code, and the link holding it with this Perry's addresses (https through
+ * "Pair a phone or computer": a one-time code, for that kind of app when `kind` is given (any app without it), and the link holding it with this Perry's addresses (https through
  * `tailscale serve` first, then its Tailscale address, then its local network's), its id and its name. The link
  * never holds the owner's key (E74).
  */
@@ -143,15 +151,20 @@ export const pairStart = action({
     assertDashboardKey(args.key);
     const server = serverId();
     if (!server) throw new Error("Perry's server has not started yet.");
-    const [{ code, expiresAt }, urls] = await Promise.all([ctx.runMutation(internal.devices.makeCode, {}), pairingUrls()]);
+    const [{ code, expiresAt }, urls] = await Promise.all([ctx.runMutation(internal.devices.makeCode, args.kind ? { kind: args.kind } : {}), pairingUrls()]);
     const name = hostname();
+    // Each address is tried once, briefly, as an app would (its /api/version): a QR naming only addresses that
+    // don't answer would send a phone nowhere (E3). The app still gets every one, in order.
+    const answers = await Promise.all(urls.map((url) => fetch(`${url.url}/api/version`, { signal: AbortSignal.timeout(1500), redirect: "manual" })
+      .then((response) => response.ok, () => false)));
+    const answered = urls.filter((_, index) => answers[index]).map((url) => url.url);
     const qr = urls.length ? pairingLink(code, urls.map((url) => url.url), server, name) : null;
     let qrImage: string | null = null;
     if (qr) {
       const QR = await import("qrcode");
       qrImage = await QR.toDataURL(qr, { errorCorrectionLevel: "M", margin: 1, width: 240 });
     }
-    return { code: `${code.slice(0, 4)}-${code.slice(4)}`, expiresAt, qr, qrImage, urls, name, serverId: server };
+    return { code: `${code.slice(0, 4)}-${code.slice(4)}`, expiresAt, qr, qrImage, urls, answered, name, serverId: server, now: Date.now() };
   },
 });
 
@@ -172,6 +185,9 @@ const REDEEM_ERRORS = {
   wrong: "That pairing code is wrong. Check it and try again.",
   closed: "Too many wrong codes were tried, so that one is closed. Make a new one in Perry's Settings → Devices.",
 } as const;
+/** How long a pairing asked again with the same code and request id still gets its device a key. */
+const REDEEM_RETRY_MS = 5 * 60_000;
+const KIND_ERROR = { phone: "That pairing code is for a phone.", desktop: "That pairing code is for a computer." } as const;
 
 /**
  * A phone or desktop app pairing, with the code and nothing else: no dashboard key. Its key is given here once
@@ -186,15 +202,34 @@ export const redeem = mutation({
     platform: v.optional(v.string()),
     appVersion: v.optional(v.string()),
     installId: v.optional(v.string()),
+    /**
+     * A random id the app makes for this pairing and keeps until it has its key. Asked again with the same code and
+     * id within REDEEM_RETRY_MS (the first answer lost on the way), the same device is given a fresh key instead of
+     * "this code was used": the key that never arrived stops working (lib/idempotency.ts).
+     */
+    requestId: v.optional(v.string()),
   },
   returns: v.union(
     v.object({ key: v.string(), device: v.id("petDevices"), name: v.string() }),
-    v.object({ error: v.string(), reason: v.union(v.literal("expired"), v.literal("wrong"), v.literal("closed")) }),
+    v.object({ error: v.string(), reason: v.union(v.literal("expired"), v.literal("wrong"), v.literal("closed"), v.literal("kind")) }),
   ),
   handler: async (ctx, args) => {
     const installId = args.installId?.trim() || undefined;
     if (installId && installId.length > 128) throw new ArgumentError("installId is longer than 128 characters.");
-    const taken = await takePairingCode(ctx, args.code);
+    const requestId = args.requestId?.trim() || undefined;
+    if (requestId && (requestId.length < 16 || requestId.length > 128)) throw new ArgumentError("requestId must be 16 to 128 characters.");
+    const pairRequest = requestId ? await hashOf(`${requestId}\n${plainCode(args.code)}`) : undefined;
+    if (pairRequest) {
+      for (const device of await ctx.db.query("petDevices").collect()) {
+        if (device.pairRequest !== pairRequest || device.kind !== args.kind || Date.now() - device.pairedAt > REDEEM_RETRY_MS) continue;
+        const key = newKey(DEVICE_KEY_PREFIX);
+        await ctx.db.patch(device._id, { keyHash: await hashOf(key), lastSeenAt: Date.now() });
+        return { key, device: device._id, name: device.name };
+      }
+    }
+    const made = (await ctx.db.query("petPairing").first())?.kind;
+    const taken = await takePairingCode(ctx, args.code, args.kind);
+    if (taken === "kind") return { error: `${KIND_ERROR[made ?? args.kind]} Make one for this ${args.kind === "phone" ? "phone" : "computer"} in Perry's Settings → Devices.`, reason: taken };
     if (taken !== true) return { error: REDEEM_ERRORS[taken], reason: taken };
     if (installId) {
       for (const old of await ctx.db.query("petDevices").withIndex("by_install", (q) => q.eq("installId", installId)).collect()) {
@@ -210,6 +245,7 @@ export const redeem = mutation({
       platform: args.platform?.trim().slice(0, 40) || undefined,
       appVersion: args.appVersion?.trim().slice(0, 40) || undefined,
       installId,
+      ...(pairRequest ? { pairRequest } : {}),
       keyHash: await hashOf(key),
       pairedAt: now,
       lastSeenAt: now,

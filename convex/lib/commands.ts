@@ -140,6 +140,13 @@ export function runLabel(model: string | undefined, effort: string | undefined, 
     .filter(Boolean).join(" · ");
 }
 
+/** A run label's model, as its engine names it ("claude/opus · high" → "opus"), and what follows it. A plain model id is itself; a run on the engine's default has none. */
+export function modelOfRun(label: string | undefined, engine: EngineKind | undefined): { model?: string; rest: string[] } {
+  const [first = "", ...rest] = label?.split(" · ") ?? [];
+  const model = engine && first.startsWith(`${engine}/`) ? first.slice(engine.length + 1) : first === "no engine" || first === `${engine} subscription` ? "" : first;
+  return { ...(model ? { model } : {}), rest };
+}
+
 export { modelKey, parseModelKey };
 
 // --- Thinking level (/think) ----------------------------------------------

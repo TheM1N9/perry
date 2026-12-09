@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { backend } from "@/server/live";
 import { isInlineMedia } from "@/lib/media-content";
-import { authorizeDeviceKey } from "@/server/devices";
+import { authorizeDeviceKey, bearerOf, keyIsTheirs } from "@/server/devices";
 import { deviceSessionToken, ownerKey } from "@/server/session";
 import { storageSignatureValid } from "@/server/storage-url";
 
@@ -20,8 +20,8 @@ async function allowed(request: NextRequest, id: string): Promise<boolean> {
   // A paired phone or desktop app: its dashboard view's session, or its own key (server/devices.ts).
   const session = deviceSessionToken(request);
   if (session && await authorizeDeviceKey(session)) return true;
-  const token = request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
-  if (!token) return false;
+  const token = bearerOf(request);
+  if (!token || !await keyIsTheirs(request, token)) return false;
   const device = await authorizeDeviceKey(token);
   if (device !== undefined) return Boolean(device && device.kind && device.kind !== "pet");
   return Boolean((await backend().runQuery("runner:tokenValid", { token }, { internal: true }).catch(() => null))?.value);

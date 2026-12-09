@@ -38,18 +38,28 @@ export function payloadOf(data: unknown): Payload | null {
   return payload;
 }
 
-/** The screen for a notification. `/chat/<id>` is the chats tab's own route. */
-export function hrefFor({ kind, chatId, approvalId, questionId, todoId, meetingId }: Payload): Href {
+/**
+ * The screen for a notification. `/chat/<id>` opens the chat full screen, over the tabs ((paired)/chat/[id].tsx). An
+ * approval or a question in a chat opens that chat, where it waits above the composer; a task's question or a change to
+ * Brain opens the Board with it in a sheet; Approve or Deny pressed on the notification itself (`answering`) opens the
+ * Board, which says what became of the answer. A to-do's reminder opens the To-dos tab on that to-do, and "Meeting
+ * notes ready" that meeting's notes, over the Library tab.
+ */
+export function hrefFor({ kind, chatId, approvalId, questionId, todoId, meetingId }: Payload, answering = false): Href {
   switch (kind) {
     case "approval":
-      return { pathname: "/needs-you", params: { approval: approvalId ?? "" } };
+      return chatId && !answering
+        ? { pathname: "/chat/[id]", params: { id: chatId, approval: approvalId ?? "" } }
+        : { pathname: "/board", params: { approval: approvalId ?? "", ...(answering ? { answering: "1" } : {}) } };
     case "question":
-      return { pathname: "/needs-you", params: { question: questionId ?? "", chat: chatId ?? "" } };
+      return chatId
+        ? { pathname: "/chat/[id]", params: { id: chatId, question: questionId ?? "" } }
+        : { pathname: "/board", params: { question: questionId ?? "" } };
     case "todo":
-      return { pathname: "/needs-you", params: { todo: todoId ?? "" } };
+      return { pathname: "/todos", params: { todo: todoId ?? "" } };
     case "reply":
       return (chatId ? `/chat/${chatId}` : "/") as Href;
     case "meeting":
-      return { pathname: "/dashboard", params: { meeting: meetingId ?? "" } };
+      return meetingId ? { pathname: "/meeting/[id]", params: { id: meetingId } } : { pathname: "/library", params: { view: "meetings" } };
   }
 }

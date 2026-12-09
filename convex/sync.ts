@@ -4,11 +4,11 @@ import { ArgumentError } from "../server/validate";
 import { action, internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { assertDashboardKey } from "./lib/auth";
-import { listensOnNetwork, NETWORK_ACCESS_HINT, reachableAddresses } from "./lib/devices";
+import { listensOnNetwork, networkAccessHint, reachableAddresses } from "./lib/devices";
 import { control, handle } from "./lib/sync";
 
 /**
- * Settings → Computers → Sync: two-way sync between the owner's computers
+ * Settings → Devices → Sync: two-way sync between the owner's computers
  * (server/sync/engine.ts does the work; docs/multi-device-sync.md says how).
  * Each computer keeps a full copy and works on its own; changes flow both ways
  * whenever they can reach each other.
@@ -87,7 +87,7 @@ export const pair = mutation({
   args: { key: v.string() },
   handler: async (_ctx, args): Promise<{ code: string; expiresAt: number }> => {
     assertDashboardKey(args.key);
-    if (!listensOnNetwork()) throw new ArgumentError(`Perry listens on this computer alone, so no other computer can reach it to sync. ${NETWORK_ACCESS_HINT}`);
+    if (!listensOnNetwork()) throw new ArgumentError(`Perry listens on this computer alone, so no other computer can reach it to sync. ${networkAccessHint()}`);
     return control().createPairing();
   },
 });

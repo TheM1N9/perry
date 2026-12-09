@@ -14,6 +14,8 @@ type Phone = {
   presented?: Presented[];
   /** The tap that opened the app, if one did. */
   launched?: Tap;
+  /** Opens as on a phone: where it was, or on New chat. Without it the browser's address says where to open. */
+  opens?: boolean;
   tap?: (tap: Tap) => void;
 };
 
@@ -29,9 +31,14 @@ export async function requestPermission(): Promise<Permission> {
   return permission();
 }
 
+const BROWSER = "This build of the app can't receive them: a browser is not a phone.";
+
+/** A stand-in phone with no token to give is a build that can't have one, as an iPhone app built without push is. */
+export const unavailable = (): string | null => phone()?.token ? null : BROWSER;
+
 export async function pushToken(): Promise<string> {
   const token = phone()?.token;
-  if (!token) throw new PushUnavailable("This build of the app can't receive them: a browser is not a phone.");
+  if (!token) throw new PushUnavailable(BROWSER);
   return token;
 }
 
@@ -53,3 +60,7 @@ export async function dismiss(id: string): Promise<void> {
   const stand = phone();
   if (stand) stand.presented = stand.presented?.filter((notification) => notification.id !== id);
 }
+
+export const tapPending = () => Boolean(phone()?.launched);
+
+export const opensOnItsOwn = () => Boolean(phone()?.opens);

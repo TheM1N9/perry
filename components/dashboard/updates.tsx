@@ -8,7 +8,7 @@ import { useAction, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { UpdateView } from "@/convex/updates";
 import { ago, errorText, useNow } from "@/lib/format";
-import { useDashboardKey } from "@/lib/session";
+import { DEVICE_REFUSAL, useDashboardKey, useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -16,7 +16,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ActionButton, ListSkeleton, Section } from "./common";
+import { ActionButton, ListSkeleton, Section, SettingRow, SettingRows } from "./common";
 import { useVersionNotice } from "./version-notice";
 
 const RELOAD = "perry.update.reload";
@@ -82,8 +82,12 @@ export function useUpdates() {
   return { view, update, download, install, reloadRequired };
 }
 
-/** A compact update control beside the account and notification buttons. */
-export function UpdateControl() {
+/** A compact update control beside the account and notification buttons; none in a paired device's dashboard view, which may not update Perry. */
+export function UpdateControl({ className }: { className?: string }) {
+  return useSession().device ? null : <OwnerUpdateControl className={className} />;
+}
+
+function OwnerUpdateControl({ className }: { className?: string }) {
   const { view, download, install, reloadRequired } = useUpdates();
   const key = useDashboardKey();
   const check = useAction(api.updates.check);
@@ -111,8 +115,8 @@ export function UpdateControl() {
   return <Tooltip>
     <TooltipTrigger render={<Button type="button" variant="ghost" size="icon" disabled={!view || busy} aria-label={label}
       data-update-control data-update-state={view?.state ?? "loading"} aria-busy={busy} onClick={() => void activate()}
-      className={cn("relative shrink-0 touch-manipulation text-muted-foreground before:absolute before:-inset-1.5",
-        available && !busy && !ready && "text-destructive hover:text-destructive")} />}>
+      className={cn("shrink-0 touch-manipulation rounded-full text-muted-foreground max-md:size-9",
+        (available || ready) && "bg-foreground/10 text-foreground hover:bg-foreground/15 dark:hover:bg-foreground/15", className)} />}>
       {busy ? <Spinner className="size-4" /> : !ready && available ? <DownloadIcon className="size-4" /> : <RefreshCwIcon className="size-4" />}
     </TooltipTrigger>
     <TooltipContent side="top">{label}</TooltipContent>
@@ -120,6 +124,13 @@ export function UpdateControl() {
 }
 
 export function Updates() {
+  const { device } = useSession();
+  // Perry updates only from its own computer (server/devices.ts): a paired device is told so, not offered buttons that fail.
+  if (device) return <Section title="Updates"><p className="text-sm text-pretty text-muted-foreground" data-device-refused>{DEVICE_REFUSAL}</p></Section>;
+  return <OwnerUpdates />;
+}
+
+function OwnerUpdates() {
   const key = useDashboardKey();
   const { view, update, reloadRequired } = useUpdates();
   const setAuto = useMutation(api.updates.setAuto).withOptimisticUpdate((store, args) => {
@@ -129,23 +140,19 @@ export function Updates() {
   const check = useAction(api.updates.check);
   const now = useNow();
   const busy = !reloadRequired && (view?.state === "downloading" || view?.state === "waiting" || view?.state === "updating");
-  return <Section title="Updates" icon={<DownloadIcon />} tip="Updates download while you work. Choose Reload to install when you’re ready.">
-    {view === undefined ? <ListSkeleton rows={1} /> : <div className="grid gap-3">
-      <div className="flex flex-wrap items-center gap-3" data-update-state={view.state}>
-        <div className="min-w-0 flex-1">
-          <h3 className="flex items-center gap-2 text-sm font-medium">{busy && <Spinner className="size-4" />}{headline(view, reloadRequired)}</h3>
-          <p className="mt-0.5 text-xs text-pretty text-muted-foreground">{detail(view, now, reloadRequired)}</p>
-        </div>
-        {reloadRequired || updateReady(view)
+  return <Section title="Updates">
+    {view === undefined ? <ListSkeleton rows={1} /> : <SettingRows>
+      <SettingRow data-update-state={view.state}
+        label={<span className="flex items-center gap-2">{busy && <Spinner className="size-4" />}{headline(view, reloadRequired)}</span>}
+        description={detail(view, now, reloadRequired) || undefined}
+        control={reloadRequired || updateReady(view)
           ? <ActionButton size="sm" className="min-h-11 sm:min-h-9" action={async () => toast.success(await update())}>{reloadRequired || view.state === "ready" ? <RefreshCwIcon /> : <DownloadIcon />}{reloadRequired || view.state === "ready" ? "Reload to install" : "Download"}</ActionButton>
-          : !busy && <ActionButton variant="outline" size="sm" className="min-h-11 sm:min-h-9" aria-label="Check for updates" action={() => check({ key })}><RefreshCwIcon />Check</ActionButton>}
-      </div>
-      <label className="flex min-h-11 items-center justify-between gap-3 border-t pt-3 text-sm">
-        Install overnight
-        <Switch checked={view.auto} aria-label="Install updates overnight" onCheckedChange={(on) => void setAuto({ key, on }).catch((cause) => toast.error(errorText(cause)))} />
-      </label>
-      {view.last && !view.last.ok && <LastUpdate last={view.last} now={now} />}
-    </div>}
+          : !busy && <ActionButton variant="outline" size="sm" className="min-h-11 sm:min-h-9" aria-label="Check for updates" action={() => check({ key })}><RefreshCwIcon />Check</ActionButton>}>
+        {view.last && !view.last.ok && <div className="mt-2"><LastUpdate last={view.last} now={now} /></div>}
+      </SettingRow>
+      <SettingRow label="Install overnight" htmlFor="updates-auto"
+        control={<Switch id="updates-auto" checked={view.auto} aria-label="Install updates overnight" onCheckedChange={(on) => void setAuto({ key, on }).catch((cause) => toast.error(errorText(cause)))} />} />
+    </SettingRows>}
   </Section>;
 }
 

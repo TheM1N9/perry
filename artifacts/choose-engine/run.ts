@@ -5,6 +5,7 @@ import { hostname, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { FAKE_AGENT, REPO, perry, redact, sleep } from "../engine-acp/harness";
+import { ENGINE_LABELS, RUNNABLE_ENGINES } from "../../convex/lib/engines";
 
 // bun artifacts/choose-engine/run.ts <outDir> [--setup-only]
 // Issue #190: Perry never chooses its default engine for the owner. `perry setup`'s questions (scripts/setup.ts)
@@ -81,8 +82,10 @@ const tailOf = (text: string, lines = 6) => text.trim().split("\n").slice(-lines
 type Standing = "missing" | "signed-out" | "signed-in";
 type World = { root: string; bin: string; state: string; acp: string; env: Record<string, string> };
 const PATH_KEY = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
-const ENGINE_CLIS = ["codex", "claude", "grok", "opencode"];
-/** This machine's PATH without any folder that holds a real codex, claude or grok. */
+// Every engine CLI with a name of its own. Cursor's "agent", "pi" and "fx" are left out: dropping each folder that holds
+// a command so generic could drop /usr/bin; the runners have none of them.
+const ENGINE_CLIS = ["codex", "claude", "grok", "opencode", "gemini", "copilot", "cursor-agent", "devin", "droid", "kimi", "kiro-cli", "muse"];
+/** This machine's PATH without any folder that holds a real engine CLI. */
 const cleanPath = (process.env[PATH_KEY] ?? "").split(delimiter).filter((dir) => dir && !ENGINE_CLIS.some((name) =>
   ["", ".cmd", ".exe", ".bat", ".ps1"].some((ext) => existsSync(join(dir, name + ext))))).join(delimiter);
 let worlds = 0;
@@ -134,7 +137,7 @@ const forRunner = (w: World) => { const { PERRY_HOME: _home, ...env } = w.env; r
 const logOf = (dir: string): Array<Record<string, any>> => existsSync(join(dir, "log.jsonl"))
   ? readFileSync(join(dir, "log.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 
-/** Where codex, claude and grok resolve with this world's PATH: only its own stand-ins, or nowhere. */
+/** Where each engine CLI resolves with this world's PATH: only its own stand-ins, or nowhere. */
 function resolved(w: World): Record<string, string[]> {
   const found: Record<string, string[]> = {};
   for (const name of ENGINE_CLIS) {
@@ -200,7 +203,7 @@ const choiceFile = (home: string) => join(home, "default-engine.json");
 const choiceIn = (home: string): string | undefined => existsSync(choiceFile(home)) ? JSON.parse(readFileSync(choiceFile(home), "utf8")).engine : undefined;
 const envWritten = (w: World) => existsSync(join(w.root, "checkout", ".env.local"));
 /** The list as setup shows it: "    3  Codex        0.177.7, signed in with ChatGPT Plus". */
-const listOf = (output: string) => [...output.matchAll(/^ {4}(\d+) {2}(\S.*?) {2,}(\S.*)$/gm)].map((match) => ({ n: match[1], engine: match[2].trim(), standing: match[3].trim() }));
+const listOf = (output: string) => [...output.matchAll(/^ {4} *(\d+) {2}(\S.*?) {2,}(\S.*)$/gm)].map((match) => ({ n: match[1], engine: match[2].trim(), standing: match[3].trim() }));
 const numberOf = (output: string, engine: string) => listOf(output).find((item) => item.engine === engine)?.n ?? "";
 
 /** The test Perrys' homes: each names its own wake timer (server/wake.ts), taken away at the end if one is left. */
@@ -214,7 +217,7 @@ async function terminal() {
   const two = world({ codex: "signed-in", claude: "signed-in" });
   const refused = await setup(two);
   transcript("setup-refused", refused.output);
-  check("refusesWithoutChoice", refused.code === 1 && refused.output.includes("there is no one here to answer") && refused.output.includes("--engine <codex|claude|grok|antigravity|opencode>")
+  check("refusesWithoutChoice", refused.code === 1 && refused.output.includes("there is no one here to answer") && refused.output.includes(`--engine <${RUNNABLE_ENGINES.join("|")}>`)
     && !envWritten(two) && choiceIn(two.env.PERRY_HOME) === undefined && !/default engine (Codex|Claude Code|Grok Build|Antigravity)/.test(refused.output)
     && !logOf(two.state).some((entry) => entry.cli === "npm" || entry.cli === "installer" || (entry.args ?? []).includes("login") && (entry.args ?? [])[1] !== "status"),
     tailOf(refused.output));
@@ -230,8 +233,8 @@ async function terminal() {
   check("oneReadyNotTakenUnconfirmed", alone.code === 1 && alone.output.includes("Enter for Codex") && !envWritten(one) && choiceIn(one.env.PERRY_HOME) === undefined, tailOf(alone.output, 4));
 
   // --- 2. A name that is not an engine; the flag; a label through PERRY_ENGINE -----------------------------------
-  const unknown = await setup(one, { args: ["--engine", "gemini"] });
-  check("unknownEngineRefused", unknown.code === 1 && unknown.output.includes(`"gemini" is not an engine Perry runs`) && !envWritten(one), tailOf(unknown.output, 2));
+  const unknown = await setup(one, { args: ["--engine", "notepad"] });
+  check("unknownEngineRefused", unknown.code === 1 && unknown.output.includes(`"notepad" is not an engine Perry runs`) && !envWritten(one), tailOf(unknown.output, 2));
 
   const grokOnly = world({ grok: "signed-in" });
   const flagged = await setup(grokOnly, { args: ["--engine", "grok"] });
@@ -259,10 +262,12 @@ async function terminal() {
   transcript("setup-asked", asked.output);
   const list = listOf(asked.output);
   const npm = logOf(fresh.state).filter((entry) => entry.cli === "npm");
-  check("listSaysHowEachStands", list.map((item) => item.engine).join(",") === "Grok Build,Antigravity,Claude Code,Codex,OpenCode"
+  // Ready first, then experimental or a sign-in away, then every runnable engine not installed, by name.
+  const absent = RUNNABLE_ENGINES.filter((kind) => !["grok", "antigravity", "claude"].includes(kind)).map((kind) => ENGINE_LABELS[kind]).sort((a, b) => a.localeCompare(b));
+  check("listSaysHowEachStands", list.map((item) => item.engine).join(",") === ["Grok Build", "Antigravity", "Claude Code", ...absent].join(",")
     && /^1\.0\.42-fake, signed in with Grok account/.test(list[0]?.standing ?? "") && list[1]?.standing.startsWith("experimental, not turned on")
-    && list[2]?.standing === "2.1.277, not signed in" && list[3]?.standing === "not installed" && list[4]?.standing === "not installed"
-    && asked.output.includes("[1-5, Enter for Grok Build]"), list);
+    && list[2]?.standing === "2.1.277, not signed in" && list.slice(3).every((item) => item.standing === "not installed")
+    && asked.output.includes(`[1-${RUNNABLE_ENGINES.length}, Enter for Grok Build]`), list);
   check("installsTheChosenOne", asked.code === 0 && npm.some((entry) => entry.args.join(" ") === "install -g @openai/codex")
     && !logOf(fresh.state).some((entry) => entry.cli === "installer") && existsSync(join(fresh.bin, WINDOWS ? "codex.cmd" : "codex")),
     { npm: npm.map((entry) => entry.args.join(" ")) });
@@ -335,19 +340,20 @@ async function dashboard() {
     const early = await a.call<string>("dashboard:createChat", { key: a.KEY });
     await a.call("dashboard:sendChat", { key: a.KEY, id: early, text: "Hello before choosing" });
     await a.until(async () => (await a.runsOf(early))[0]?.status === "error", "the message to be refused", 60);
-    type Job = { id: string; builtin?: string; chatId?: string };
+    type Job = { id: string; builtin?: string; chatId?: string; noEngine?: string };
     let heartbeat: Job | undefined;
     await a.until(async () => Boolean(heartbeat = (await a.call<Job[]>("jobs:list")).find((job) => job.builtin === "heartbeat")), "the built-in jobs", 90);
     if (heartbeat) await a.call("jobs:runNow", { key: a.KEY, id: heartbeat.id });
-    let heartbeatChat: string | undefined;
-    if (heartbeat) await a.until(async () => Boolean(heartbeatChat = (await a.call<Job[]>("jobs:list")).find((job) => job.id === heartbeat!.id)?.chatId), "the schedule's chat", 60);
-    if (heartbeatChat) await a.until(async () => (await a.runsOf(heartbeatChat!))[0]?.status === "error", "the schedule to be refused", 60);
+    // A built-in schedule waits, with no chat and no turn, and says why on the Board (jobs.noEngine).
+    const heartbeatNow = async () => (await a.call<Job[]>("jobs:list")).find((job) => job.id === heartbeat?.id);
+    if (heartbeat) await a.until(async () => Boolean((await heartbeatNow())?.noEngine), "the schedule to wait for an engine", 60);
+    const waiting = await heartbeatNow();
     const earlyRun = (await a.runsOf(early))[0] as { status: string; error?: string; model?: string };
     const turnsBefore = a.rows("codexTurns");
     check("noTurnWithoutChoice", earlyRun.error === NO_ENGINE && earlyRun.model === "no engine" && turnsBefore.every((turn) => turn.status === "error" && !turn.runnerId)
       && !logOf(runnerWorld.state).some((entry) => entry.method === "turn/start") && !logOf(runnerWorld.acp).some((entry) => entry.prompt !== undefined)
-      && Boolean(heartbeatChat) && (await a.runsOf(heartbeatChat!))[0]?.status === "error",
-      { earlyRun, turns: turnsBefore.length, heartbeatChat: heartbeatChat ? (await a.runsOf(heartbeatChat))[0] : null });
+      && Boolean(waiting?.noEngine) && !waiting?.chatId,
+      { earlyRun, turns: turnsBefore.length, heartbeat: waiting });
 
     // 10. The welcome page asks first.
     const browser = await a.openBrowser();
@@ -378,9 +384,9 @@ async function dashboard() {
     const cards = await browser.evaluate(`[...document.querySelectorAll('[role="radiogroup"][aria-label="Default engine"] [role="radio"]')].map((el) => ({ label: el.getAttribute("aria-label"), checked: el.getAttribute("aria-checked") === "true", text: el.innerText }))`) as Array<{ label: string; checked: boolean; text: string }>;
     const heading = await browser.evaluate(`document.querySelector("h1")?.innerText`) as string;
     await shoot(a, "onboarding-engine.png", "main");
-    check("welcomeAsksWithOneOffered", heading === "Start with something useful" && cards.map((card) => card.label).join(",") === "Grok Build,Antigravity,Claude Code,Codex,OpenCode"
+    check("welcomeAsksWithOneOffered", heading === "Start with something useful" && cards.map((card) => card.label).join(",") === ["Grok Build", ...RUNNABLE_ENGINES.filter((kind) => kind !== "grok").map((kind) => ENGINE_LABELS[kind]).sort((x, y) => x.localeCompare(y))].join(",")
       && cards.filter((card) => card.checked).map((card) => card.label).join(",") === "Grok Build"
-      && /Signed in with Grok account/.test(cards[0].text) && /not signed in/.test(cards[3].text), { heading, cards });
+      && /Signed in with Grok account/.test(cards[0].text) && /not signed in/.test(cards.find((card) => card.label === "Codex")?.text ?? ""), { heading, cards });
 
     // The owner picks Codex, which is not signed in, and signs in from here.
     await browser.evaluate(click('[role="radio"][aria-label="Codex"]'));
@@ -429,21 +435,33 @@ async function dashboard() {
 
     // 12. Settings changes it: new chats and schedules follow, chats already started keep theirs.
     await browser.send("Page.navigate", { url: `${a.BASE}/settings/engines` });
-    await a.until(() => browser.evaluate(`Boolean(document.querySelector('section[aria-label="Default engine"] [role="radio"][aria-label="Codex"]'))`), "Settings' default engine", 30);
+    await a.until(() => browser.evaluate(`Boolean(document.querySelector('section[aria-label="Default engine"] [role="combobox"]'))`), "Settings' default engine", 30);
     await sleep(500);
-    const marked = await browser.evaluate(`document.querySelector('section[aria-label="Default engine"] [role="radio"][aria-checked="true"]')?.innerText ?? ""`) as string;
+    const marked = await browser.evaluate(`document.querySelector('section[aria-label="Default engine"] [role="combobox"]')?.innerText ?? ""`) as string;
     await shoot(a, "settings-default-engine.png", 'section[aria-label="Default engine"]');
-    await browser.evaluate(click('section[aria-label="Default engine"] [role="radio"][aria-label="Grok Build"]'));
+    // By keyboard, as the owner may: open it, type the engine's name, Enter.
+    const press = async (key: string, code: number, text?: string) => {
+      await browser.send("Input.dispatchKeyEvent", { type: "keyDown", key, windowsVirtualKeyCode: code, ...(text ? { text } : {}) });
+      await browser.send("Input.dispatchKeyEvent", { type: "keyUp", key, windowsVirtualKeyCode: code });
+    };
+    await browser.evaluate(`document.querySelector('section[aria-label="Default engine"] [role="combobox"]').focus()`);
+    await press("ArrowDown", 40);
+    await a.until(() => browser.evaluate(`document.querySelectorAll('[role="listbox"] [role="option"]').length > 0`), "the connected engines", 10);
+    await sleep(300);
+    for (const letter of "grok") await press(letter, letter.toUpperCase().charCodeAt(0), letter);
+    await press("Enter", 13, "\r");
     await a.until(async () => (await a.call<string | null>("dashboard:getDefaultEngine", { key: a.KEY })) === "grok", "Grok Build to be the default", 30);
     await a.until(() => browser.evaluate(`document.body.innerText.includes("Perry now uses Grok Build by default.")`), "the toast", 15);
     await sleep(500);
     await shoot(a, "settings-default-engine-changed.png", 'section[aria-label="Default engine"]');
-    check("settingsShowsDefault", marked.startsWith("Codex") && marked.includes("Default"), marked);
+    check("settingsShowsDefault", marked.trim() === "Codex", marked);
     const later = await a.call<string>("dashboard:createChat", { key: a.KEY });
     const grokReply = await a.exchange(later, "Hello Grok by default");
     const earlyAgain = await a.exchange(early, "Still on Codex?");
+    let heartbeatChat = (await heartbeatNow())?.chatId;
     const runsBefore = heartbeatChat ? (await a.runsOf(heartbeatChat)).length : 0;
     if (heartbeat) await a.call("jobs:runNow", { key: a.KEY, id: heartbeat.id });
+    if (heartbeat) await a.until(async () => Boolean(heartbeatChat = (await heartbeatNow())?.chatId), "the schedule's chat", 60);
     if (heartbeatChat) await a.until(async () => (await a.runsOf(heartbeatChat!)).length > runsBefore && (await a.runsOf(heartbeatChat!))[0].status !== "running", "the schedule to run", 90);
     const heartbeatTurn = heartbeatChat ? a.turnsOf(heartbeatChat).at(-1) : undefined;
     const heartbeatRoute = a.rows("jobs").find(job => job._id === heartbeat?.id)?.route as { movedFrom?: { engine?: string; why?: string } } | undefined;

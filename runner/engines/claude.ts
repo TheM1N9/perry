@@ -65,12 +65,29 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
  */
 const SEED_MODELS: EngineModel[] = [
   { id: "default", name: "Default (recommended)", isDefault: true, efforts: EFFORTS, defaultEffort: "high" },
-  { id: "sonnet", name: "Sonnet", isDefault: false, efforts: EFFORTS, defaultEffort: "high" },
-  { id: "opus", name: "Opus", isDefault: false, efforts: EFFORTS, defaultEffort: "high" },
-  { id: "haiku", name: "Haiku", isDefault: false },
-  { id: "claude-sonnet-5", name: "Sonnet 5", isDefault: false, efforts: EFFORTS, defaultEffort: "high" },
-  { id: "claude-haiku-4-5", name: "Haiku 4.5", isDefault: false },
+  { id: "claude-fable-5-2", name: "Fable 5.2", isDefault: false, efforts: EFFORTS, defaultEffort: "medium" },
+  { id: "claude-opus-5-5", name: "Opus 5.5", isDefault: false, efforts: EFFORTS, defaultEffort: "medium" },
+  { id: "claude-sonnet-5-5", name: "Sonnet 5.5", isDefault: false, efforts: EFFORTS, defaultEffort: "high" },
+  { id: "claude-haiku-5-5", name: "Haiku 5.5", isDefault: false, efforts: EFFORTS, defaultEffort: "medium" },
 ];
+
+/**
+ * Claude Code's own thinking level for a model when none is picked, where it
+ * is not "high" (T3 Code's model manifest, apps/server/src/provider/model-manifest.json).
+ * Aliases name the current model of their line.
+ */
+const DEFAULT_EFFORTS: Record<string, string> = {
+  "claude-fable-5-2": "medium", fable: "medium",
+  "claude-opus-5-5": "medium", opus: "medium",
+  "claude-haiku-5-5": "medium", haiku: "medium",
+  "claude-opus-4-7": "xhigh",
+};
+
+/** The level a model starts at: its own, if it offers it, else high. */
+function defaultEffortOf(id: string, levels: readonly string[]): string | undefined {
+  const own = DEFAULT_EFFORTS[id.replace(/\[1m\]$/i, "").toLowerCase()];
+  return own && levels.includes(own) ? own : levels.includes("high") ? "high" : undefined;
+}
 
 /**
  * Tools that need someone at Claude Code's own prompt, or a session that
@@ -291,7 +308,7 @@ const modelOf = (model: ModelInfo): EngineModel => ({
   id: model.value,
   name: model.displayName,
   isDefault: model.value === "default",
-  ...(model.supportedEffortLevels?.length ? { efforts: [...model.supportedEffortLevels], defaultEffort: model.supportedEffortLevels.includes("high") ? "high" : undefined } : {}),
+  ...(model.supportedEffortLevels?.length ? { efforts: [...model.supportedEffortLevels], defaultEffort: defaultEffortOf(model.value, model.supportedEffortLevels) } : {}),
 });
 
 /** A message the owner sent while the turn runs, until Claude has read it or the turn ended without. */
@@ -392,6 +409,14 @@ const RETRY_BUDGET_MS = Number(process.env.PERRY_CLAUDE_RETRY_BUDGET_MS) || 30 *
 const RETRY_LOGS_KEPT = 10;
 /** What Claude Code says when it couldn't connect, as the result's text; its `api_error` says so too, where it is set. */
 const CONNECTION_FAILED = /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|Connection error/;
+/**
+ * Claude Code has no session by the chat's id (`--resume` of one it never had or no longer has): its sessions are
+ * files on the computer that ran them, so a chat moved to another computer, or a cleared Claude config, finds none.
+ * It says so at once and does nothing else ("No conversation found with session ID: …", startup_failure_reason
+ * resume_target_not_found), and would again at every turn.
+ */
+const SESSION_GONE = /No conversation found with session ID|resume_target_not_found/i;
+
 /** A truncating resume Claude Code refused; per the SDK it always will be, so it is never sent again. */
 const RESUME_REJECTED = "Resume rejected by --resume-drops-turn:";
 /** What a retry sends when the owner's message is already in the session, unanswered. */
@@ -532,7 +557,7 @@ export class ClaudeEngine implements Engine {
     if (!binary) {
       return {
         kind: "claude", installed: false, signedIn: false, auth: {}, models: [],
-        message: "Install Claude Code on this computer (https://code.claude.com), then run “claude auth login” there.",
+        message: "Install Claude Code on this computer with the Install button, then sign in here.",
       };
     }
     try {
@@ -783,6 +808,17 @@ export class ClaudeEngine implements Engine {
       sent = randomUUID();
       turn = this.begin(live, sink, { ...await userMessage(prompt, attachments, { recalled, history }), uuid: sent });
       await turn.finished;
+    }
+
+    // The chat's session is gone: a new one takes over from it, seeded with the chat so far as a chat's first
+    // session is, instead of the same missing one being asked for at every turn (as Codex and ACP agents do).
+    // Not for /compact, which has nothing to do in a new one: it fails, and the chat lets go of the session (codex.finishTurn).
+    if (resumeCursor && prompt !== COMPACT && !turn.interrupted && !turn.progressed && !turn.replies.length
+      && [...turn.failures, live.error ?? "", live.stderr].some((text) => SESSION_GONE.test(text))) {
+      this.close(live);
+      this.warn(`Claude Code has no session ${resumeCursor} for this chat any more; starting a new one with the chat so far.`);
+      const earlier = await sink.onHistory?.() ?? history;
+      return this.runTurn({ ...input, resumeCursor: undefined, ...(earlier ? { history: earlier } : {}) }, { ...sink, onSession: (next) => sink.onSession(next, resumeCursor) });
     }
 
     /**
@@ -1284,7 +1320,8 @@ export class ClaudeEngine implements Engine {
     });
     try {
       const usage = await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
-      if (!usage.rate_limits_available || !usage.rate_limits) return null;
+      if (!usage.rate_limits_available) return null;
+      if (!usage.rate_limits) throw new Error("Claude Code didn't say its limits.");
       const limits = usage.rate_limits;
       const windows: PlanWindow[] = [];
       const add = (id: string, label: string, minutes: number | undefined, window?: { utilization: number | null; resets_at: string | null } | null) => {

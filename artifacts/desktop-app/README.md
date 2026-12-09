@@ -52,7 +52,7 @@ Tray
 5. An item is missing, or the Needs you count does not follow approvals as they come and go.
 6. Needs you opens the wrong page, or nothing when the window was closed.
 7. Pause or Resume does not reach Perry, or the label does not follow it (including a pause made elsewhere).
-8. Desktop pet on makes no pet window; off leaves one loaded.
+8. Show pet on makes no pet window; off leaves one loaded.
 9. Open at login writes nothing, or leaves it behind when unticked. In an
    AppImage it names the temporary mount instead of the file (`$APPIMAGE`), or
    takes an `$APPIMAGE` inherited from another program.
@@ -113,27 +113,40 @@ Raised in review (CodeRabbit on #421)
 45. The hotkey that brings the pet back is not heard, or one he was sent home
     from starts the microphone later.
 
+The window's own title bar (none for a dashboard that makes room, as T3 Code's app)
+46. The window keeps a title bar this dashboard makes room for, or the options for
+    macOS, Windows or Linux differ from what window.js should make.
+47. A top bar does not drag the window, or a button in it does (a real X press on
+    the bar's middle reaches the page, or one on the sidebar toggle does not).
+48. The bars run under the caption buttons, or the buttons keep the light theme's
+    colours on a dark page.
+49. On macOS the name sits under the traffic lights, or is not level with them;
+    folded to icons the top bar's toggle is under them; full screen keeps the room.
+50. A browser sees any of it: a mark, a drag region or other spacing.
+51. An older Perry (no `desktopFrame` in /api/version) gets a window without a title
+    bar, or a window-only app loses its menu; going back and forth is not remembered.
+
 Hold-to-talk (`talk…` checks)
-46. The keys are not registered, or the tray does not say which they are.
-47. Holding them records nothing, the pill does not show or takes the focus,
+52. The keys are not registered, or the tray does not say which they are.
+53. Holding them records nothing, the pill does not show or takes the focus,
     its waveform does not move, or letting go does not send the words.
-48. What is said goes to a new chat although one is open, or to the wrong one.
-49. A tap sends something, or Esc does not cancel (with the keys still held).
-50. A second press while the last is on its way starts another recording or is
+54. What is said goes to a new chat although one is open, or to the wrong one.
+55. A tap sends something, or Esc does not cancel (with the keys still held).
+56. A second press while the last is on its way starts another recording or is
     silently dropped.
-51. With no hold (the tray, the pill's tick) there is no way to send.
-52. A refused, missing or silent microphone sends something, or says nothing
+57. With no hold (the tray, the pill's tick) there is no way to send.
+58. A refused, missing or silent microphone sends something, or says nothing
     that helps.
-53. Words are lost when Perry is not running as they are sent.
-54. Keys changed in Settings are not taken, or the old ones are kept as well.
-55. Keys another app holds leave no way to talk; on Wayland nothing says why
+59. Words are lost when Perry is not running as they are sent.
+60. Keys changed in Settings are not taken, or the old ones are kept as well.
+61. Keys another app holds leave no way to talk; on Wayland nothing says why
     there is no hotkey.
-56. Talking many times piles up windows or listeners; quitting mid-recording
+62. Talking many times piles up windows or listeners; quitting mid-recording
     leaves a process.
-57. A different Perry at a paired address is sent the key when talking (checked
+63. A different Perry at a paired address is sent the key when talking (checked
     in the pairing step).
 
-Not checked here: the paired app's five-minute check-in (only the one on
+Not checked here: how macOS draws the traffic lights and zooms on a double-click (its layout is drawn on Linux, marked as on a Mac), Windows' caption buttons, the paired app's five-minute check-in (only the one on
 connecting), letting go of the hotkey before the pet's page is there, the 15
 seconds after which a waiting talk is dropped, a device-key pet's meeting
 calls to another Perry, how a real tray draws and is clicked (Xvfb has none),

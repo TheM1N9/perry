@@ -31,14 +31,14 @@ const HEARD = "text-foreground/55";
  * The dictation not yet in the document: sent and settling, unsent, and still being heard. While it grows it stays
  * in view above the dock (`clearance`, the dock's height), when it was already near the bottom of the screen.
  */
-export function Ghost({ settling, unsent, heard, startsSentence, clearance = 0 }: { settling: string; unsent: string; heard: string; startsSentence: boolean; clearance?: number }) {
+export function Ghost({ settling, unsent, heard, writing = false, startsSentence, clearance = 0 }: { settling: string; unsent: string; heard: string; writing?: boolean; startsSentence: boolean; clearance?: number }) {
   const ref = useRef<HTMLParagraphElement>(null);
   const parts = [
     { key: "settling", text: tidy(settling, startsSentence), tone: SENT },
     { key: "unsent", text: tidy(unsent, startsSentence && !settling.trim()), tone: SENT },
     { key: "heard", text: tidy(heard, startsSentence && !settling.trim() && !unsent.trim()), tone: HEARD },
   ].filter((part) => part.text);
-  const shown = parts.map((part) => part.text).join(" ");
+  const shown = parts.map((part) => part.text).join(" ") + (writing ? " …" : "");
   useLayoutEffect(() => {
     const ghost = ref.current;
     if (!ghost) return;
@@ -49,10 +49,12 @@ export function Ghost({ settling, unsent, heard, startsSentence, clearance = 0 }
     // Only when its end has slipped under the dock, not when the owner has scrolled up to read.
     if (rect.bottom > limit && rect.top < limit + 120) ghost.scrollIntoView({ block: "end" });
   }, [shown, clearance]);
-  if (!parts.length) return null;
+  if (!parts.length && !writing) return null;
   return (
     <p ref={ref} data-riff-ghost aria-live="off" style={{ scrollMarginBottom: clearance + 8 }} className="prose-note riff-text mt-3 transition-opacity duration-200 ease-out">
       {parts.map((part, index) => <span key={part.key} data-part={part.key} className={part.tone}>{index ? " " : ""}{part.text}</span>)}
+      {/* What was just said is being written down: where its words will appear, not a spinner somewhere else. */}
+      {writing && <span data-part="writing" className="ml-1 inline-flex items-center gap-1 align-middle text-sm text-muted-foreground"><span className="size-1.5 rounded-full bg-current motion-safe:animate-pulse" aria-hidden />Transcribing…</span>}
     </p>
   );
 }

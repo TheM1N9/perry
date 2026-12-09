@@ -1,7 +1,6 @@
 "use client";
 
-import Link from "next/link";
-import { CheckIcon, KeyboardIcon, TriangleAlertIcon } from "lucide-react";
+import { CheckIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useMutation, useQuery } from "@/client/react";
@@ -29,13 +28,13 @@ export function Shortcuts() {
   const [recording, setRecording] = useState<ShortcutId | null>(null);
 
   return (
-    <Section id="shortcuts" title="Keyboard shortcuts" icon={<KeyboardIcon />} tip="Click a shortcut, then press its new keys. Escape cancels.">
+    <Section id="shortcuts" title="Keyboard shortcuts" tip="Click a shortcut, then press its new keys. Escape cancels.">
       {data === undefined ? <ListSkeleton rows={SHORTCUT_IDS.length} /> : (
         <List label="Keyboard shortcuts">
           {SHORTCUT_IDS.map((id) => (
-            <li key={id} className="flex flex-col gap-2 px-4 py-4 sm:flex-row sm:items-center sm:gap-4">
+            <li key={id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:gap-4">
               <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-2 font-medium">{SHORTCUTS[id].label}{SHORTCUTS[id].description && <InfoTip>{SHORTCUTS[id].description}</InfoTip>}</p>
+                <p className="flex items-center gap-1.5 text-sm font-medium">{SHORTCUTS[id].label}{SHORTCUTS[id].description && <InfoTip>{SHORTCUTS[id].description}</InfoTip>}</p>
                 {SHORTCUTS[id].global && id !== "desktopTalk" && <PetStatus pet={{ running: data.pet.running, ...data.pet.keys[id] }} wanted={data.shortcuts[id]} mac={mac} />}
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -117,34 +116,32 @@ function ResetButton({ id }: { id: ShortcutId }) {
 function PetStatus({ pet, wanted, mac }: { pet: { running: boolean; hotkey?: string; error?: string; hold?: string }; wanted: string; mac: boolean }) {
   if (!pet.running) {
     return (
-      <p className="mt-1.5 text-sm text-muted-foreground">
-        The desktop pet isn't on. <Link href="/settings/desktop-pet" className="link">Turn him on above</Link>.
-      </p>
+      <p className="mt-0.5 text-xs text-muted-foreground">Needs the desktop pet on.</p>
     );
   }
   if (pet.error) {
     const still = pet.hotkey ? ` He's still on ${describe(pet.hotkey, mac)}.` : "";
     return (
-      <p className="mt-1.5 flex items-start gap-1.5 text-sm text-pretty text-warning">
-        <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
+      <p className="mt-0.5 flex items-start gap-1.5 text-xs text-pretty text-warning">
+        <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
         {pet.error === "restart" ? "Restart the desktop pet for this one: Quit from his tray icon, then turn him on again."
-          : <>{pet.error === "taken" ? `Another app on this computer already uses ${describe(wanted, mac)}.` : `The desktop pet can't use ${describe(wanted, mac)}.`}{still} Pick other keys.</>}
+          : <>{pet.error === "taken" ? `Another app already uses ${describe(wanted, mac)}.` : `The desktop pet can't use ${describe(wanted, mac)}.`}{still} Pick other keys.</>}
       </p>
     );
   }
-  if (pet.hotkey !== wanted) return <p className="mt-1.5 text-sm text-muted-foreground">The desktop pet is changing over…</p>;
+  if (pet.hotkey !== wanted) return <p className="mt-0.5 text-xs text-muted-foreground">Updating the desktop pet…</p>;
   const tapOnly = holdProblem(pet.hold);
   if (tapOnly) {
     return (
-      <p className="mt-1.5 flex items-start gap-1.5 text-sm text-pretty text-warning">
-        <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
-        Working in the desktop pet, by tapping: tap, speak, and tap again. {tapOnly}
+      <p className="mt-0.5 flex items-start gap-1.5 text-xs text-pretty text-warning">
+        <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
+        <span>Tap only: tap, speak, tap again. {tapOnly}</span>
       </p>
     );
   }
   return (
-    <p className="mt-1.5 flex items-center gap-1.5 text-sm text-success">
-      <CheckIcon className="size-4 shrink-0" />Working in the desktop pet.
+    <p className="mt-0.5 flex items-center gap-1.5 text-xs text-success">
+      <CheckIcon className="size-3.5 shrink-0" />Working
     </p>
   );
 }

@@ -14,8 +14,12 @@
  * it lists each one as installed and signed in or not, asks which should be
  * the default, and offers to install and sign in to that one. With exactly
  * one ready it is offered first, and still confirmed. Without a terminal to
- * ask in, `--engine <codex|claude|grok|antigravity>` or PERRY_ENGINE says
+ * ask in, `--engine <kind>` or PERRY_ENGINE says
  * which, and without either it stops rather than guess.
+ *
+ * `--from-app` is the desktop app setting Perry up (pet/desktop/setup.js), with
+ * no one at a terminal: no engine is asked for, as the dashboard's first page
+ * chooses, installs and signs in to one.
  *
  * The dashboard listens on this computer alone unless the owner lets their
  * phone and other computers in: asked once, and kept in .env.local as
@@ -25,20 +29,20 @@
 
 import { randomBytes } from "node:crypto";
 import { trackInstallation } from "./telemetry";
-import { accessSync, chmodSync, constants, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { listensOnNetwork } from "../convex/lib/devices";
 import { ENGINE_LABELS, isRunnable, RUNNABLE_ENGINES, updateOf, type EngineKind } from "../convex/lib/engines";
 import type { Engine, EngineStatus } from "../runner/engine";
 import { createEngines } from "../runner/engines";
 import { findClaude } from "../runner/engines/claude";
 import { commandOf } from "../runner/engines/process";
-import { ensureHome, HOME, PATHS } from "../runner/home";
+import { ensureHome, envFile, HOME, isPrebuilt, PATHS } from "../runner/home";
 import { latestVersionNow, updateCommand } from "../runner/versions";
 import { bold, callPerry, dim, done, INSTALL_COMMANDS, run, runOnPath, runShell, spinner, yellow } from "./lib";
 
-const ENV_FILE = resolve(process.cwd(), ".env.local");
+const ENV_FILE = envFile();
 
 function say(text = "") {
   console.log(text);
@@ -108,6 +112,8 @@ function writeEnvFile(values: Record<string, string | undefined>) {
   for (const [key, value] of Object.entries(values)) {
     if (value !== undefined && value !== "") lines.push(`${key}=${value}`);
   }
+  // Prebuilt, it is in Perry's home, which a first setup has not made yet.
+  mkdirSync(dirname(ENV_FILE), { recursive: true });
   // Restrict an existing file before placing any new key in it.
   if (existsSync(ENV_FILE)) chmodSync(ENV_FILE, 0o600);
   writeFileSync(ENV_FILE, lines.join("\n") + "\n", { encoding: "utf8", mode: 0o600 });
@@ -254,8 +260,9 @@ async function chooseEngine(): Promise<{ engine: EngineKind; chosen: boolean; li
     const listed = [...statuses.values()].sort((a, b) => rank(a) - rank(b) || ENGINE_LABELS[a.kind].localeCompare(ENGINE_LABELS[b.kind]));
     const width = Math.max(...listed.map((item) => ENGINE_LABELS[item.kind].length));
     say(`  Perry thinks with a coding agent on this computer, signed in with your own subscription.`);
+    const digits = String(listed.length).length;
     for (const [index, item] of listed.entries()) {
-      say(`    ${bold(String(index + 1))}  ${ENGINE_LABELS[item.kind].padEnd(width)}  ${dim(standing(item))}`);
+      say(`    ${bold(String(index + 1).padStart(digits))}  ${ENGINE_LABELS[item.kind].padEnd(width)}  ${dim(standing(item))}`);
     }
     const readyOnes = listed.filter(ready);
     const offered = readyOnes.length === 1 ? readyOnes[0].kind : undefined;
@@ -404,8 +411,12 @@ async function main() {
 
   // --- The default engine ------------------------------------------------------
 
-  const choice = await chooseEngine();
-  if (!choice) process.exit(1);
+  // From the desktop app's setup (pet/desktop/setup.js), the engine is chosen on the dashboard's first page, where
+  // it is installed and signed in with buttons; one named all the same is taken as here.
+  const fromApp = process.argv.includes("--from-app") && engineFlag() === undefined && process.env.PERRY_ENGINE === undefined;
+  const choice = fromApp ? null : await chooseEngine();
+  if (!choice && !fromApp) process.exit(1);
+  if (fromApp) say(dim("  The engine Perry thinks with is chosen on the dashboard's first page."));
 
   // --- Who can open the dashboard ------------------------------------------------
 
@@ -423,9 +434,11 @@ async function main() {
   ensureHome();
   // A new choice goes to the running server, or waits in Perry's home for it to start (server/index.ts).
   // Once the running server has the choice, one left waiting from before would only undo it at the next start.
-  const saved = choice.chosen ? Boolean(await callPerry("installation:setDefaultEngine", { engine: choice.engine })) : choice.live;
-  if (saved) rmSync(PATHS.engineChoice, { force: true });
-  else if (choice.chosen) writeFileSync(PATHS.engineChoice, JSON.stringify({ engine: choice.engine }), "utf8");
+  if (choice) {
+    const saved = choice.chosen ? Boolean(await callPerry("installation:setDefaultEngine", { engine: choice.engine })) : choice.live;
+    if (saved) rmSync(PATHS.engineChoice, { force: true });
+    else if (choice.chosen) writeFileSync(PATHS.engineChoice, JSON.stringify({ engine: choice.engine }), "utf8");
+  }
 
   input.close();
   say(dim("  Optional analytics are off unless enabled. Dashboard diagnostics: Settings > General > Privacy. Installer counts: PERRY_TELEMETRY_ENABLED=1."));
@@ -434,9 +447,10 @@ async function main() {
   if (process.argv.includes("--from-perry")) return;
 
   say(bold("\nNext"));
-  say(`  ${bold("pnpm perry start")}  runs Perry in the background`);
+  const perry = isPrebuilt() ? "perry" : "pnpm perry";
+  say(`  ${bold(`${perry} start`)}  runs Perry in the background`);
   say(`  dashboard key: ${dashboardKey}`);
-  say(dim("\n  (also saved in .env.local; `pnpm perry doctor` checks everything)\n"));
+  say(dim(`\n  (also saved in ${ENV_FILE}; \`${perry} doctor\` checks everything)\n`));
 }
 
 main().then(() => process.exit(0), (error) => {

@@ -11,6 +11,9 @@ export const streamState = (ctx: Reader, turnId: Id<"codexTurns">) => ctx.db.que
 const chunksOf = (ctx: Reader, turnId: Id<"codexTurns">) => ctx.db.query("turnStreamChunks")
   .withIndex("by_turn_offset", (q) => q.eq("turnId", turnId)).collect();
 
+/** Whether a running turn's reply has started to come in: its stage, without reading the stream (no dependency on each chunk). */
+export const streaming = (turn: Pick<Doc<"codexTurns">, "partial" | "streamingAt">) => Boolean(turn.partial || turn.streamingAt !== undefined);
+
 /** Strip the private footer after assembly, including one split across chunks. */
 export const visibleStream = (text: string) => text.replace(/\n[ \t]*m(?:e(?:m(?:o(?:r(?:i(?:e(?:s(?::[^\n]*)?)?)?)?)?)?)?)?[ \t]*$/i, "").slice(0, STREAM_LIMIT);
 
@@ -58,6 +61,8 @@ export async function appendStream(ctx: MutationCtx, turn: Doc<"codexTurns">, of
   const conversation = await ctx.db.get(turn.conversationId);
   const edit = conversation?.channel === "telegram" && !turn.flush && !turn.checkpoint && !state.telegramEditing
     && Date.now() - (state.telegramEditedAt ?? 0) >= TELEGRAM_EDIT_MS;
+  // Once per turn: "writing" now, without the chat's queries reading turnStreams (see streaming()).
+  if (nextLength > 0 && turn.streamingAt === undefined) await ctx.db.patch(turn._id, { streamingAt: Date.now() });
   await ctx.db.patch(state._id, {
     length: nextLength,
     ...(resetKey ? { resetKey } : {}),

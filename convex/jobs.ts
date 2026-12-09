@@ -15,6 +15,7 @@ import type { Choice } from "./lib/routing";
 import { choose, jobAsk, routeOf, type Route } from "./routing";
 import { assertRunning, missedPatch, pausedAt } from "./pause";
 import { ArgumentError } from "../server/validate";
+import { clip } from "./lib/plain";
 
 /**
  * Proactivity: named jobs that run a prompt as a Codex turn, either on a cron
@@ -219,15 +220,88 @@ async function insertJob(ctx: MutationCtx, job: { name: string; schedule?: strin
   });
 }
 
+/** The heartbeat, or a retired copy of it (oneOfEach): what its chat read came from outside, so its turns stay locked down. */
+export const isHeartbeat = (job: Pick<Doc<"jobs">, "builtin" | "duplicateKind"> | null | undefined) => job?.builtin === "heartbeat" || job?.duplicateKind === "heartbeat";
+
+/** A job a broken copy is weighed by: one that ran into trouble last time. */
+const troubled = (job: Doc<"jobs">) => Boolean(job.lastError || job.noEngine || job.waiting || job.recovery);
+
 /**
- * Every minute: start whatever is due, and make sure the built-in jobs exist
- * with the prompts this version of the code gives them.
+ * Which of two copies of a built-in job stays: one that runs (the owner may have paused the other while trying to
+ * be rid of it), then one that worked last time, then one with a chat, then the older; the id breaks a tie, so
+ * every computer picks the same one.
+ */
+const keepFirst = (a: Doc<"jobs">, b: Doc<"jobs">) => Number(!a.enabled) - Number(!b.enabled)
+  || Number(troubled(a)) - Number(troubled(b))
+  || Number(!a.conversationId) - Number(!b.conversationId)
+  || a.createdAt - b.createdAt
+  || (a._id < b._id ? -1 : a._id > b._id ? 1 : 0);
+
+/**
+ * Each built-in job is one job. A second copy came from a computer that joined sync and ran the minute cron
+ * before the group's jobs reached it (server/sync/engine.ts holds main duties back until it has caught up now),
+ * and each copy ran on its own, with its own chat. The copy that works stays; each other one is retired: no longer
+ * built-in, paused, named as a duplicate, and nothing waiting for it or left to make good, while its chat and what
+ * it said are kept for the owner to read or delete. A schedule, model or note the owner set on it goes to the copy
+ * kept, where that still has none of its own. Returns the jobs as they stand.
+ */
+async function oneOfEach(ctx: MutationCtx, jobs: Doc<"jobs">[]): Promise<Doc<"jobs">[]> {
+  const retired = new Set<Id<"jobs">>();
+  const timezone = await timezoneOf(ctx);
+  for (const { builtin, schedule } of BUILTINS) {
+    const [kept, ...extra] = jobs.filter((job) => job.builtin === builtin).sort(keepFirst);
+    const own = (job: Doc<"jobs">) => job.schedule !== schedule && job.schedule !== OLD_HEARTBEAT_SCHEDULE;
+    const picked = (job: Doc<"jobs">) => Boolean(job.model || job.engine || job.stay || job.pick);
+    const timed = extra.length && !own(kept) ? extra.find(own) : undefined;
+    const modelled = extra.length && !picked(kept) ? extra.find(picked) : undefined;
+    const noted = extra.length && !kept.noteId ? extra.find((job) => job.noteId) : undefined;
+    if (timed || modelled || noted) await ctx.db.patch(kept._id, {
+      ...(timed ? { schedule: timed.schedule, nextRunAt: upcoming(timed, timezone) } : {}),
+      ...(modelled ? { model: modelled.model, engine: modelled.engine, stay: modelled.stay, pick: modelled.pick } : {}),
+      ...(noted ? { noteId: noted.noteId } : {}),
+    });
+    for (const job of extra) {
+      const name = `${job.name} (duplicate)`.slice(0, 80);
+      await ctx.db.patch(job._id, {
+        builtin: undefined, duplicateOf: kept._id, duplicateKind: builtin, name, enabled: false, nextRunAt: NEVER,
+        waiting: undefined, noEngine: undefined, recovery: undefined, missed: undefined, lastError: undefined,
+      });
+      const chat = job.conversationId ? await ctx.db.get(job.conversationId) : null;
+      if (chat) await ctx.db.patch(chat._id, { title: `⏰ ${name}` });
+      retired.add(job._id);
+      console.log(`[perry] jobs: retired a duplicate of the built-in job ${builtin} (${job._id}); kept ${kept._id}`);
+    }
+  }
+  return retired.size ? (await ctx.db.query("jobs").collect()) : jobs;
+}
+
+/** Where the job would run now. Null when nothing can take it, the heartbeat with no engine to lock down included: one job's trouble must not stop the tick for the others. */
+async function chooseJob(ctx: MutationCtx, job: Doc<"jobs">, avoid?: EngineKind[]): Promise<Choice | null> {
+  const ask = await jobAsk(ctx, job, avoid);
+  try { return await choose(ctx, ask); } catch (error) {
+    if (error instanceof ArgumentError) return null;
+    throw error;
+  }
+}
+
+/** Whether routing would start the job now rather than have it wait for a reset. */
+async function runsNow(ctx: MutationCtx, job: Doc<"jobs">): Promise<boolean> {
+  const choice = await chooseJob(ctx, job);
+  return Boolean(choice && !choice.wait);
+}
+
+/** Why a retired copy of a built-in job (oneOfEach) is not run or resumed. */
+const DUPLICATE = "This is a spare copy of a built-in job, kept for its chat. The built-in job runs instead; delete this one when you no longer need its chat.";
+
+/**
+ * Every minute: start whatever is due, and make sure the built-in jobs exist,
+ * once each, with the prompts this version of the code gives them.
  */
 export const tick = internalMutation({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
-    const jobs = await ctx.db.query("jobs").collect();
+    const jobs = await oneOfEach(ctx, await ctx.db.query("jobs").collect());
     const timezone = await timezoneOf(ctx);
     for (const builtin of BUILTINS) {
       const existing = jobs.find((job) => job.builtin === builtin.builtin);
@@ -260,8 +334,9 @@ export const tick = internalMutation({
         await ctx.db.patch(job._id, { ...next, ...missedPatch(job) });
         continue;
       }
-      // A run already waiting for an engine's reset covers this one too.
-      if (job.waiting && job.waiting.until > Date.now()) {
+      // A run already waiting for an engine's reset covers this one too. Not the heartbeat's, once routing would run
+      // it now (ESSENTIAL_CAP, lib/routing.ts; a wait from before that): it runs at its time, and the wait is let go.
+      if (job.waiting && job.waiting.until > Date.now() && !(job.builtin === "heartbeat" && await runsNow(ctx, job))) {
         await ctx.db.patch(job._id, next);
         continue;
       }
@@ -331,6 +406,8 @@ export const run = internalAction({
       const found: { job: Doc<"jobs">; timezone: string } | null = await ctx.runQuery(internal.jobs.get, { id: args.id });
       if (!found) return null;
       const { job, timezone } = found;
+      // A duplicate built-in job retired since this run was started (oneOfEach): the one kept runs instead.
+      if (job.duplicateOf) return null;
       // A run that waited goes ahead only while it is still waited for: pausing the job calls it off.
       if (args.waited && !job.waiting) return null;
       // Perry paused since it was started: it is missed, not run (pause.ts).
@@ -338,8 +415,19 @@ export const run = internalAction({
         await ctx.runMutation(internal.pause.missedJob, { id: job._id, ...(args.event !== undefined ? { event: args.event } : {}) });
         return null;
       }
+      // A built-in job is Perry's own upkeep, which nobody asked for: until an engine that can take it is installed
+      // and signed in, it makes no turn (a new install would show a failed chat its owner never started) and waits
+      // for its next time, saying why on the Board.
+      if (job.builtin) {
+        const why: string | null = await ctx.runQuery(internal.routing.jobBlocked, { id: job._id });
+        if (why) {
+          await ctx.runMutation(internal.jobs.noEngine, { id: job._id, why, ...(args.since ? { since: args.since } : {}) });
+          return null;
+        }
+      }
       // Where it runs, on what and why; or, with no engine that has room, when it runs instead. With no engine to
-      // route to (no model of its own and no default chosen), it goes on unrouted and is refused there, asking for one.
+      // route to (no model of its own and no default chosen), the owner's own job goes on unrouted and is refused
+      // there, asking for one.
       const choice: Choice | null = await ctx.runQuery(internal.routing.forJob, { id: job._id, ...(args.avoid?.length ? { avoid: args.avoid } : {}) });
       if (choice?.wait) {
         await ctx.runMutation(internal.jobs.wait, { id: job._id, until: choice.wait.until, why: choice.wait.why, ...(args.since ? { since: args.since } : {}), ...(args.event !== undefined ? { event: args.event } : {}) });
@@ -452,7 +540,7 @@ export const failedStart = internalMutation({
       const chat = await ctx.db.get(job.conversationId);
       if (chat) await ctx.db.patch(chat._id, { pendingTurns: Math.max(0, (chat.pendingTurns ?? 0) - 1) });
     }
-    await ctx.db.patch(job._id, { lastRunAt: Date.now(), lastError: args.error.slice(0, 500), waiting: undefined });
+    await ctx.db.patch(job._id, { lastRunAt: Date.now(), lastError: clip(args.error, 500), waiting: undefined });
     return null;
   },
 });
@@ -462,12 +550,29 @@ const RECOVER_WITHIN_MS = 24 * 60 * 60_000;
 /** Its runs give up after this many limits in a row, until one goes through: a plan that keeps refusing is not chased forever. */
 const MAX_RECOVERIES = 3;
 
+/**
+ * A built-in job with no engine ready for it: no turn and no chat, and it
+ * waits for its next time, saying why on the Board. When it last ran stays as
+ * it was, so the run that goes through covers the time since.
+ */
+export const noEngine = internalMutation({
+  args: { id: v.id("jobs"), why: v.string(), since: v.optional(v.number()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const job = await ctx.db.get(args.id);
+    if (!job) return null;
+    // A reset it was waiting for no longer matters: the engine itself isn't ready, which the Board says instead.
+    await ctx.db.patch(job._id, { lastRunAt: args.since, noEngine: args.why.slice(0, 500), waiting: undefined });
+    return null;
+  },
+});
+
 /** What its run will be given; a run that waited no longer waits. */
 export const routed = internalMutation({
   args: { id: v.id("jobs"), route: vRoute },
   returns: v.null(),
   handler: async (ctx, args) => {
-    if (await ctx.db.get(args.id)) await ctx.db.patch(args.id, { route: args.route, waiting: undefined });
+    if (await ctx.db.get(args.id)) await ctx.db.patch(args.id, { route: args.route, waiting: undefined, noEngine: undefined });
     return null;
   },
 });
@@ -505,10 +610,12 @@ async function tellOnce(ctx: MutationCtx, job: Doc<"jobs">, text: string, tries 
  * been reported yet (codex.finishTurn, runner/index.ts).
  */
 export async function recoverJob(ctx: MutationCtx, job: Doc<"jobs">): Promise<boolean> {
+  // A retired copy of a built-in job never runs again (oneOfEach), whatever its last run ran into.
+  if (job.duplicateOf) return false;
   const tries = job.recovery?.tries ?? 0;
   if (tries >= MAX_RECOVERIES) return false;
   const refused = job.route?.engine;
-  const choice = await choose(ctx, await jobAsk(ctx, job, refused ? [refused] : undefined));
+  const choice = await chooseJob(ctx, job, refused ? [refused] : undefined);
   if (!choice) return false;
   const what = `${refused ? ENGINE_LABELS[refused] : "Its engine"} refused it for its plan's limit`;
   if (choice.wait) {
@@ -553,7 +660,7 @@ export const finished = internalMutation({
       if (thread && !thread.tags.includes("asked")) await ctx.db.patch(thread._id, { tags: [...thread.tags, "asked"] });
     }
     const report = files.length ? `Files prepared; delivery is not confirmed yet.\n\nRun report (written before delivery):\n${result}` : result;
-    await ctx.db.patch(job._id, { lastResult: report?.slice(0, 500), lastError: args.error?.slice(0, 500), ...(args.error ? {} : { recovery: undefined }) });
+    await ctx.db.patch(job._id, { lastResult: report === undefined ? undefined : clip(report, 500), lastError: args.error === undefined || job.duplicateOf ? undefined : clip(args.error, 500), ...(args.error ? {} : { recovery: undefined }) });
     // Stopped by a plan's limit: it runs again where there is room, or after the reset.
     const recovering = args.error && LIMIT_HIT.test(args.error) && await recoverJob(ctx, (await ctx.db.get(job._id))!);
     if (job.activeFiles?.length && !recovering) {
@@ -564,7 +671,7 @@ export const finished = internalMutation({
       await queueFolder(ctx, (await ctx.db.get(job._id))!);
     }
     if (result && result !== QUIET) {
-      if (job.builtin === "heartbeat") {
+      if (isHeartbeat(job)) {
         const alerts = await ctx.runQuery(internal.memories.alertsSince, { since: Date.now() - 86_400_000 });
         const normalized = result.replace(/\s+/g, " ");
         // Alert memory keeps 600 characters; a shared prefix cannot establish a duplicate.
@@ -575,7 +682,7 @@ export const finished = internalMutation({
       if (job.noteId && !args.error && !kept) await ctx.db.patch(job._id, { noteId: undefined });
       const noted = kept ? `\n\n_Added to your note “${kept.title}”._` : "";
       // Back to the chat it was set up in; the heartbeat and the others to the messaging channel (channels.ts).
-      await ctx.scheduler.runAfter(0, internal.notify.deliver, { text: `⏰ **${job.name}**\n\n${report}${noted}`, ...(job.origin ? { origin: job.origin } : {}), from: { kind: "job", id: job._id, name: job.name }, ...(args.turnId ? { jobTurnId: args.turnId } : {}), ...(files.length ? { attachmentIds: files.map(file => file._id) } : {}), ...(job.builtin === "heartbeat" ? { heartbeatAlert: result } : {}) });
+      await ctx.scheduler.runAfter(0, internal.notify.deliver, { text: `⏰ **${job.name}**\n\n${report}${noted}`, ...(job.origin ? { origin: job.origin } : {}), from: { kind: "job", id: job._id, name: job.name }, ...(args.turnId ? { jobTurnId: args.turnId } : {}), ...(files.length ? { attachmentIds: files.map(file => file._id) } : {}), ...(isHeartbeat(job) ? { heartbeatAlert: result } : {}) });
     }
     return null;
   },
@@ -604,6 +711,8 @@ export type JobView = {
   route?: Route;
   /** A run waiting for an engine's reset. */
   waiting?: Doc<"jobs">["waiting"];
+  /** A built-in job waiting for an engine that can take it: why (jobs.noEngine). */
+  noEngine?: string;
   nextRunAt: number;
   lastRunAt?: number;
   lastResult?: string;
@@ -628,6 +737,7 @@ const view = (job: Doc<"jobs">): JobView => ({
   ...(job.pick ? { pick: job.pick } : {}),
   ...(job.route ? { route: job.route } : {}),
   ...(job.waiting ? { waiting: job.waiting } : {}),
+  ...(job.noEngine ? { noEngine: job.noEngine } : {}),
   nextRunAt: job.nextRunAt,
   lastRunAt: job.lastRunAt,
   lastResult: job.lastResult,
@@ -691,11 +801,13 @@ export const update = internalMutation({
     if (job.builtin && (args.name || args.prompt || args.at)) {
       return { updated: false, error: "A built-in job can only be put on another cron schedule, paused or resumed." };
     }
+    // Thrown, not returned: the dashboard's Resume reads no answer.
+    if (job.duplicateOf && (args.enabled || args.schedule || args.at)) throw new ArgumentError(DUPLICATE);
     if (job.trigger && (args.schedule || args.at)) {
       return { updated: false, error: "A job an event starts keeps its event. To run it on a time instead, delete it and make a new one." };
     }
     const timezone = await timezoneOf(ctx);
-    const patch: Partial<Pick<Doc<"jobs">, "name" | "prompt" | "schedule" | "runAt" | "enabled" | "nextRunAt" | "pick" | "waiting" | "noteId" | "activeFiles" | "pendingFiles">> = {};
+    const patch: Partial<Pick<Doc<"jobs">, "name" | "prompt" | "schedule" | "runAt" | "enabled" | "nextRunAt" | "pick" | "waiting" | "noEngine" | "noteId" | "activeFiles" | "pendingFiles">> = {};
     if (args.noteId !== undefined) patch.noteId = args.noteId ?? undefined;
     if (args.pick !== undefined) patch.pick = args.pick && Object.keys(args.pick).length ? args.pick : undefined;
     if (args.name?.trim()) patch.name = args.name.trim().slice(0, 80);
@@ -712,9 +824,10 @@ export const update = internalMutation({
       // Resuming schedules from now, so a paused job does not fire for the runs it missed.
       patch.enabled = args.enabled;
       if (args.enabled) patch.nextRunAt = upcoming(job, timezone);
-      // Paused, a run waiting for an engine's reset is called off.
+      // Paused, a run waiting for an engine's reset is called off, and what it waited for no longer said.
       else {
         patch.waiting = undefined;
+        patch.noEngine = undefined;
         if (job.waiting && job.activeFiles?.length) {
           patch.pendingFiles = [...new Set([...job.activeFiles, ...(job.pendingFiles ?? [])])];
           patch.activeFiles = undefined;
@@ -738,7 +851,7 @@ export const remove = internalMutation({
     const job = id ? await ctx.db.get(id) : null;
     if (!job) return false;
     // Built-in jobs are paused rather than deleted, or the next tick would recreate them.
-    if (job.builtin) await ctx.db.patch(job._id, { enabled: false });
+    if (job.builtin) await ctx.db.patch(job._id, { enabled: false, waiting: undefined, noEngine: undefined });
     else await ctx.db.delete(job._id);
     // Composio would go on sending its events, and a trigger no job uses is only noise.
     if (job.trigger?.kind === "app") await ctx.scheduler.runAfter(0, internal.composio.deleteTrigger, { instanceId: job.trigger.instanceId });
@@ -870,7 +983,9 @@ export const trigger = internalMutation({
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const id = ctx.db.normalizeId("jobs", args.id);
-    if (!id || !(await ctx.db.get(id))) return false;
+    const job = id ? await ctx.db.get(id) : null;
+    if (!id || !job) return false;
+    if (job.duplicateOf) throw new ArgumentError(DUPLICATE);
     await assertRunning(ctx);
     await ctx.db.patch(id, { lastRunAt: Date.now(), lastResult: undefined, lastError: undefined });
     await ctx.scheduler.runAfter(0, internal.jobs.run, { id });

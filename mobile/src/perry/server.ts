@@ -2,6 +2,7 @@
 import { fetch as expoFetch } from "expo/fetch";
 import { Platform } from "react-native";
 import type { BackendFetch } from "@/client/backend";
+import { noteServerTime } from "./clock";
 
 /** The oldest and newest server API this app speaks (apiVersion from /api/version). */
 const MIN_API_VERSION = 1;
@@ -21,9 +22,10 @@ export type Probe =
   | { kind: "outdated"; reason: string; update: "perry" | "app" }
   /** Something answers at the address, but Perry behind it is not ready (502, 503, 504, 429). */
   | { kind: "restarting"; reason: string; retryAfterMs?: number }
-  /** A sign-in page, a name that does not resolve: the network is in the way, not Perry. */
-  | { kind: "blocked"; reason: string }
-  | { kind: "unreachable"; reason: string };
+  /** A sign-in page, a name that does not resolve (`dns`): the network is in the way, not Perry. */
+  | { kind: "blocked"; reason: string; dns?: boolean }
+  /** `silent`: nothing came back at all in time, as from a sleeping computer; one that is only restarting refuses at once. */
+  | { kind: "unreachable"; reason: string; silent?: boolean };
 
 /** An address as typed to an origin, or null. A ts.net name defaults to https, anything else to http. */
 export function serverUrl(typed: string): string | null {
@@ -37,36 +39,62 @@ export function serverUrl(typed: string): string | null {
   }
 }
 
-/** Plain HTTP to anything but this device. */
+/** Plain HTTP to anything but this device or a Tailscale address (Tailscale encrypts everything it carries) (E21). */
 export function unencrypted(url: string): boolean {
-  return url.startsWith("http:") && !/^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(url);
+  const kind = addressKind(url);
+  return url.startsWith("http:") && kind !== "This device" && kind !== "Tailscale";
 }
 
-export const UNENCRYPTED_WARNING = "This address is not encrypted (http). Unless it is a Tailscale address, others on the network can read your key and messages.";
+export const UNENCRYPTED_WARNING = "This address is not encrypted (http): others on this network could read your key and messages. Use it only on a network you trust, or pair over Tailscale.";
 
-const host = (url: string) => url.replace(/^[a-z]+:\/\//i, "").replace(/[:/].*$/, "").replace(/^\[|\]$/g, "");
+/** The host of an address, lower case: a name, an IPv4 address, or an IPv6 address without its brackets. */
+const host = (url: string) => {
+  const rest = url.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/^[^/?#]*@/, "");
+  const ipv6 = /^\[([^\]]+)\]/.exec(rest);
+  return (ipv6 ? ipv6[1]! : rest.replace(/[:/?#].*$/, "")).toLowerCase();
+};
+
+const ipv4 = (name: string) => /^\d+\.\d+\.\d+\.\d+$/.test(name) ? name.split(".").map(Number) : null;
 
 /** A ts.net name, or an address in Tailscale's 100.64.0.0/10 or fd7a:115c:a1e0::/48. */
 export function tailnet(url: string): boolean {
-  const name = host(url).toLowerCase();
+  const name = host(url);
   if (name.endsWith(".ts.net") || name.startsWith("fd7a:115c:a1e0:")) return true;
-  const [a, b] = name.split(".").map(Number);
-  return a === 100 && b !== undefined && b >= 64 && b < 128 && /^\d+\.\d+\.\d+\.\d+$/.test(name);
+  const four = ipv4(name);
+  return four !== null && four[0] === 100 && four[1]! >= 64 && four[1]! < 128;
 }
 
-/** 10/8, 172.16/12, 192.168/16, or a .local name. */
-function privateAddress(url: string): boolean {
-  const name = host(url).toLowerCase();
-  if (name.endsWith(".local")) return true;
-  const [a, b] = name.split(".").map(Number);
-  return /^\d+\.\d+\.\d+\.\d+$/.test(name) && (a === 10 || (a === 172 && b! >= 16 && b! < 32) || (a === 192 && b === 168));
+/**
+ * The local network: 10/8, 172.16/12, 192.168/16 and link-local 169.254/16; IPv6's unique local fc00::/7 and link-local
+ * fe80::/10; and a name only the local network knows (one without a dot, .local, .lan, .home.arpa, .internal).
+ */
+function localNetwork(name: string): boolean {
+  const four = ipv4(name);
+  if (four) {
+    const [a, b] = four as [number, number];
+    return a === 10 || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168) || (a === 169 && b === 254);
+  }
+  if (name.includes(":")) return /^f[cd][0-9a-f]{0,2}:/.test(name) || /^fe[89ab][0-9a-f]?:/.test(name);
+  return !name.includes(".") || /\.(local|lan|home\.arpa|internal)$/.test(name);
+}
+
+/** How this phone reaches Perry at `url`, in a word: over Tailscale, the Wi-Fi it shares with the computer, or the internet. */
+export function addressKind(url: string): "Tailscale" | "Wi-Fi" | "This device" | "Internet" {
+  if (tailnet(url)) return "Tailscale";
+  const name = host(url);
+  if (name === "localhost" || name === "::1" || ipv4(name)?.[0] === 127) return "This device";
+  return localNetwork(name) ? "Wi-Fi" : "Internet";
 }
 
 const tsNet = (url: string) => /^https:\/\/[^/]+\.ts\.net(:|$)/i.test(url);
 
-const OUTDATED_PERRY = "Update Perry on your computer: this version does not work with the app. Run perry update there.";
+const OUTDATED_PERRY = "Update Perry on your computer: this version does not work with the app. To update, open Perry's dashboard there, find Updates in its Settings, and install the update.";
 
-export async function probeServer(url: string, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<Probe> {
+/**
+ * `clock: false`: a Perry that may not be the paired one, whose clock is not taken as Perry's (clock.ts). A function:
+ * handed the noting of its clock, for the caller to do only if it takes this address.
+ */
+export async function probeServer(url: string, options: { signal?: AbortSignal; timeoutMs?: number; clock?: boolean | ((note: () => void) => void) } = {}): Promise<Probe> {
   const { signal } = options;
   const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
   const controller = new AbortController();
@@ -77,6 +105,7 @@ export async function probeServer(url: string, options: { signal?: AbortSignal; 
   if (signal?.aborted) stop();
   try {
     // No key goes with this request, so a redirect can be looked at instead of refused: Perry never redirects it, a sign-in page does.
+    const sentAt = Date.now();
     const response = await expoFetch(`${url}/api/version`, { signal: controller.signal, redirect: "manual", headers: { accept: "application/json" } });
     if (response.status === 0 || (response.status >= 300 && response.status < 400)) {
       return { kind: "blocked", reason: `This network sends ${host(url)} to a sign-in page. Sign in to the Wi-Fi, or switch networks.` };
@@ -86,19 +115,22 @@ export async function probeServer(url: string, options: { signal?: AbortSignal; 
       const seconds = Number(response.headers.get("retry-after"));
       return { kind: "restarting", reason: `Perry is not ready yet (${response.status}).`, ...(seconds > 0 ? { retryAfterMs: Math.min(seconds, 300) * 1000 } : {}) };
     }
-    const version = await response.json().catch(() => null) as Partial<ServerVersion> | null;
+    const version = await response.json().catch(() => null) as (Partial<ServerVersion> & { now?: unknown }) | null;
     if (!response.ok || typeof version?.apiVersion !== "number" || typeof version.serverId !== "string") {
       return { kind: "blocked", reason: `${host(url)} answered, but not as Perry. A sign-in page on this network may be in the way.` };
     }
+    const receivedAt = Date.now();
+    if (typeof options.clock === "function") options.clock(() => noteServerTime(version.now, sentAt, receivedAt));
+    else if (options.clock !== false) noteServerTime(version.now, sentAt, receivedAt);
     if (version.apiVersion < MIN_API_VERSION) return { kind: "outdated", reason: OUTDATED_PERRY, update: "perry" };
     if (version.apiVersion > MAX_API_VERSION) return { kind: "outdated", reason: "Update the app: Perry on your computer is newer than it understands.", update: "app" };
     return { kind: "ok", version: { apiVersion: version.apiVersion, serverId: version.serverId, perryVersion: String(version.perryVersion ?? ""), commit: String(version.commit ?? ""), name: String(version.name ?? "") } };
   } catch (error) {
-    if (timedOut) return { kind: "unreachable", reason: `No answer from ${host(url)} after ${timeoutMs / 1000} seconds.` };
+    if (timedOut) return { kind: "unreachable", silent: true, reason: `No answer from ${host(url)} after ${timeoutMs / 1000} seconds.` };
     const message = error instanceof Error ? error.message : String(error);
     // iOS, Android and browsers each word a name that does not resolve differently.
     if (/hostname could not be found|unable to resolve host|unknownhost|name_not_resolved|getaddrinfo|enotfound|no address associated/i.test(message)) {
-      return { kind: "blocked", reason: `${host(url)} cannot be found (DNS). ${tailnet(url) ? "Is Tailscale on?" : "Check the address and the network."}` };
+      return { kind: "blocked", dns: true, reason: `${host(url)} cannot be found (DNS). ${tailnet(url) ? "Is Tailscale on?" : "Check the address and the network."}` };
     }
     return { kind: "unreachable", reason: `Can't reach ${host(url)}.` };
   } finally {
@@ -114,45 +146,125 @@ export type AddressProbe =
   | { kind: "other"; url: string; reason: string }
   | { kind: "restarting"; reason: string; retryAfterMs?: number }
   | { kind: "blocked"; reason: string }
-  /** No address answered. `tailnet`: all of them were Tailscale addresses (E5). */
-  | { kind: "unreachable"; reason: string; tailnet: boolean };
+  /** No address answered. `tailnet`: all of them were Tailscale addresses (E5). `silent`: the one in use did not even refuse. */
+  | { kind: "unreachable"; reason: string; tailnet: boolean; silent: boolean };
+
+/** How long an address that answered waits for a better one (earlier in the list) still asking before it is taken. */
+const BETTER_ADDRESS_GRACE_MS = 250;
+/** The same while the address in use is the one still asking: a move to another starts over with nothing in memory. */
+const CURRENT_ADDRESS_GRACE_MS = 1_500;
 
 /**
- * Tries each address in order and takes the first that answers as the
- * expected server (any server when `serverId` is not known yet, as when an
- * address is typed). Nothing but this keyless request goes to an address
- * before it has answered with the right server id.
+ * Asks every address at once and takes the best that answers as the expected
+ * server (any server when `serverId` is not known yet, as when an address is
+ * typed): the earliest in the list, so an address that answers waits a moment
+ * (BETTER_ADDRESS_GRACE_MS; longer for `current`, the one in use) for a better
+ * one still asking, and no longer. An unencrypted address (Wi-Fi, over http)
+ * waits for every encrypted one before it to answer or time out.
+ * Nothing but this keyless request goes to an address before it has answered
+ * with the right server id. The rest are let go once one is taken.
  */
-export async function probeAddresses(urls: string[], options: { serverId?: string; signal?: AbortSignal; warm?: Set<string> } = {}): Promise<AddressProbe> {
-  const { serverId, signal, warm } = options;
-  const failures: { url: string; probe: Exclude<Probe, { kind: "ok" }> }[] = [];
-  let other: string | null = null;
-  for (const url of urls) {
-    if (signal?.aborted) break;
-    const probe = await probeServer(url, { signal, timeoutMs: tsNet(url) && !warm?.has(url) ? FIRST_HTTPS_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS });
+export async function probeAddresses(urls: string[], options: { serverId?: string; signal?: AbortSignal; warm?: Set<string>; current?: string; paired?: boolean } = {}): Promise<AddressProbe> {
+  const { serverId, signal, warm, current } = options;
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  signal?.addEventListener("abort", stop);
+  if (signal?.aborted) stop();
+  const probes: (Probe | undefined)[] = urls.map(() => undefined);
+  /** Each answer's clock, noted only for the address taken: another Perry answering meanwhile must not set it. */
+  const clocks: (() => void)[] = [];
+  /**
+   * The address to take: the first in order that answered as the server or as outdated, once every better one has
+   * answered. Once the grace has passed, a better one still asking is passed over for the server, never for outdated
+   * (any web server answers 404), and never by an unencrypted address while an encrypted one is still asked: the key
+   * and messages go over the one that is.
+   */
+  const decided = (graceOver: boolean) => {
+    let asking = false;
+    let askingEncrypted = false;
+    for (let index = 0; index < urls.length; index++) {
+      const probe = probes[index];
+      const open = unencrypted(urls[index]!);
+      if (probe === undefined) { if (!graceOver) return null; asking = true; askingEncrypted ||= !open; continue; }
+      if (probe.kind === "ok" && (!serverId || probe.version.serverId === serverId) && !(open && askingEncrypted)) return index;
+      if (probe.kind === "outdated" && !asking) return index;
+    }
+    return null;
+  };
+  const inUse = current === undefined ? -1 : urls.indexOf(current);
+  /** Longer only for the address in use still asking, and better than the one that answered (`index`). */
+  const graceMs = (index: number) => inUse >= 0 && inUse < index && probes[inUse] === undefined ? CURRENT_ADDRESS_GRACE_MS : BETTER_ADDRESS_GRACE_MS;
+  let taken: number | null = null;
+  try {
+    taken = await new Promise<number | null>((resolve) => {
+      let grace: ReturnType<typeof setTimeout> | undefined;
+      let since: number | undefined;
+      let settled = false;
+      const finish = (index: number | null) => { if (settled) return; settled = true; clearTimeout(grace); resolve(index); };
+      const look = () => {
+        if (settled) return;
+        const index = decided(false);
+        if (index !== null) return finish(index);
+        if (probes.every((probe) => probe !== undefined)) return finish(decided(true));
+        // An answer from a worse address: taken after the grace unless a better one answers first.
+        const next = decided(true);
+        if (next === null) return;
+        // Counted from the first such answer, and looked at again with each one: the address in use may have answered.
+        since ??= performance.now();
+        clearTimeout(grace);
+        grace = setTimeout(() => { const index = decided(true); if (index !== null) finish(index); }, Math.max(0, since + graceMs(next) - performance.now()));
+      };
+      if (!urls.length || signal?.aborted) return finish(null);
+      urls.forEach((url, index) => {
+        void probeServer(url, { signal: controller.signal, timeoutMs: tsNet(url) && !warm?.has(url) ? FIRST_HTTPS_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS, clock: (note) => { clocks[index] = note; } })
+          .then((probe) => { probes[index] = probe; look(); });
+      });
+      controller.signal.addEventListener("abort", () => finish(null), { once: true });
+    });
+  } finally {
+    // The addresses still asking are let go: the one taken is all that is needed.
+    signal?.removeEventListener("abort", stop);
+    stop();
+  }
+  if (taken !== null) {
+    const url = urls[taken]!;
+    const probe = probes[taken]!;
+    clocks[taken]?.();
     if (probe.kind === "ok") {
-      if (serverId && probe.version.serverId !== serverId) { other ??= url; continue; }
       warm?.add(url);
       return { kind: "ok", url, version: probe.version };
     }
     if (probe.kind === "outdated") return { kind: "outdated", url, reason: probe.reason, update: probe.update };
-    failures.push({ url, probe });
   }
+  const failures: { url: string; probe: Exclude<Probe, { kind: "ok" }> }[] = [];
+  let other: string | null = null;
+  urls.forEach((url, index) => {
+    const probe = probes[index];
+    if (!probe) return;
+    if (probe.kind === "ok") other ??= url;
+    else failures.push({ url, probe });
+  });
   const restarting = failures.find((failure) => failure.probe.kind === "restarting")?.probe as Extract<Probe, { kind: "restarting" }> | undefined;
   if (restarting) return { kind: "restarting", reason: restarting.reason, retryAfterMs: restarting.retryAfterMs };
   if (other) return { kind: "other", url: other, reason: `A different Perry answers at ${host(other)}. Pair again to use it.` };
-  const blocked = failures.find((failure) => failure.probe.kind === "blocked");
+  // A ts.net name that does not resolve is Tailscale (MagicDNS) being off on this phone, not the network in the way.
+  const blocked = failures.find(({ url, probe }) => probe.kind === "blocked" && !(probe.dns && tailnet(url)));
   if (blocked) return { kind: "blocked", reason: blocked.probe.reason };
   const allTailnet = urls.length > 0 && urls.every(tailnet);
   // iOS asks once before the app may reach the local network; turned down, every LAN address fails like a dead one (E21).
-  const localNetwork = Platform.OS === "ios" && urls.some((url) => !tailnet(url) && privateAddress(url))
+  const localHint = Platform.OS === "ios" && urls.some((url) => addressKind(url) === "Wi-Fi")
     ? " If you turned off Local Network for Perry, turn it on in the iPhone's Settings → Perry." : "";
+  // Away from home, only the Tailscale addresses can work: worth saying when the phone has some to try (E5).
+  const awayHint = !allTailnet && urls.some(tailnet) ? " Away from your home network? Turn on Tailscale on this phone." : "";
   return {
     kind: "unreachable",
     tailnet: allTailnet,
+    silent: failures.some(({ url, probe }) => url === current && probe.kind === "unreachable" && probe.silent),
     reason: allTailnet ? "Can't reach Perry over Tailscale. Turn on Tailscale on this phone."
-      : (urls.length === 1 ? failures[0]?.probe.reason ?? `Can't reach ${host(urls[0]!)}.`
-        : "Can't reach Perry at any of its addresses. Check that your computer is on and Perry is running.") + localNetwork,
+      // Once paired, the address says nothing to the owner; what to look at does.
+      : (urls.length === 1 && options.paired ? "No answer from your computer. Check that it's awake and Perry is running."
+        : urls.length === 1 ? failures[0]?.probe.reason ?? `Can't reach ${host(urls[0]!)}.`
+        : "Can't reach Perry at any of its addresses. Check that your computer is on and Perry is running.") + awayHint + localHint,
   };
 }
 

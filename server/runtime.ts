@@ -23,7 +23,7 @@ export type Roles = {
   silentPeers(graceMs: number): string[];
 };
 /** Crons that look after one computer only: its own updates and its own files folder. */
-const PER_COMPUTER_CRONS = new Set(["updates:tick", "library:sync"]);
+const PER_COMPUTER_CRONS = new Set(["updates:tick", "library:sync", "phoneApp:tick"]);
 /** A call scheduled this soon runs on the computer that made it, next to the data it was made with. */
 export const SHORT_SCHEDULE_MS = 60_000;
 /** How long past its time a silent computer's short call waits before the main computer takes it over. */
@@ -141,7 +141,7 @@ export class Runtime {
     sql.exec(`CREATE INDEX IF NOT EXISTS _file_deletions_by_time ON _file_deletions (createdAt)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS _uploads (ticket TEXT PRIMARY KEY, expiresAt REAL NOT NULL)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS _kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
-    mkdirSync(options.storageDir, { recursive: true });
+    mkdirSync(options.storageDir, { recursive: true, mode: 0o700 });
     this.collectDeletedFiles();
     for (const [module, exports] of Object.entries(modules)) {
       for (const [name, value] of Object.entries(exports)) {
@@ -291,10 +291,12 @@ export class Runtime {
     if (def.visibility === "internal" && !internal) throw new NotFound(`No public function named ${name}.`);
   }
 
-  async runQuery(name: string, args: unknown, options: { internal?: boolean } = {}): Promise<{ value: unknown; reads: string[] }> {
+  /** `started` is called in the query's own turn of the connection, from when nothing it reads can change until it ends (server/query-share.ts). */
+  async runQuery(name: string, args: unknown, options: { internal?: boolean; started?: () => void } = {}): Promise<{ value: unknown; reads: string[] }> {
     const def = this.def(name, "query");
     this.visible(def, options.internal, name);
     return this.exclusive(async () => {
+      options.started?.();
       validateArgs(args, def.args, (id) => this.store.idTable(id));
       const tx: Tx = { reads: new Set(), writes: new Set(), scheduled: false };
       const value = await def.handler(this.queryCtx(tx), args);
