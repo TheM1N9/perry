@@ -305,8 +305,9 @@ export function YourAssistant() {
   const { dashboardKey } = useSession();
   const persona = useQuery(api.dashboard.getPersona, { key: dashboardKey });
   const saveIdentity = useMutation(api.dashboard.saveIdentity);
-  const name = useAutosave({ draftKey: "identity.name", saved: persona?.name ?? "", save: (text) => saveIdentity({ key: dashboardKey, name: text }) });
-  const personality = useAutosave({ draftKey: "identity.personality", saved: persona?.personality ?? "", save: (text) => saveIdentity({ key: dashboardKey, personality: text }) });
+  // Undefined while the persona loads, so a draft left from an earlier visit is checked against what the server has.
+  const name = useAutosave({ draftKey: "identity.name", saved: persona && (persona.name ?? ""), save: (text, onWritten) => saveIdentity({ key: dashboardKey, name: text }, { onWritten }) });
+  const personality = useAutosave({ draftKey: "identity.personality", saved: persona && (persona.personality ?? ""), save: (text, onWritten) => saveIdentity({ key: dashboardKey, personality: text }, { onWritten }) });
   // The two fields save on their own; one line says how both went.
   const both = [name.state, personality.state];
   const identity: SaveState = both.find((state) => state.status === "error") ?? both.find((state) => state.status === "recovered") ?? both.find((state) => state.status === "saving")
