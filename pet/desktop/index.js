@@ -14,7 +14,7 @@
 
 import { app, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, shell, Tray } from "electron";
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { alertTracker, needsYouCount, routes } from "./alerts.js";
 import { watchPerry } from "./live.js";
@@ -206,6 +206,8 @@ export function createDesktop(host) {
     warm = null;
     const found = await (fresh ?? locate(fetch, connection));
     if (ask !== loads || window.isDestroyed()) return;
+    // Opened while the Quit before is still stopping him: the Perry who answers is going, and the next is started.
+    if (found.state === "ok" && runsPerry() && !again && quitPending()) return bringBack();
     if (found.state === "ok" && found.base !== connection.base) return moved(found.base);
     if (found.state === "down" && connection.mode === "local") {
       // A setup that stopped partway says why, and goes on from there.
@@ -509,7 +511,8 @@ export function createDesktop(host) {
   function onAway() {
     // Setup starts him itself, and one that stopped partway is the owner's to go on with.
     if (!runsPerry() || setup) return;
-    if (looked) keeper.down();
+    // Gone for the Quit before this app was opened again: he is wanted back, as when he wasn't there at all.
+    if (looked && !quitPending()) keeper.down();
     else keeper.ask();
   }
 
@@ -622,12 +625,29 @@ export function createDesktop(host) {
     standing,
     busy: () => STOPS_PERRY.includes(chore?.what) || setup?.state().running === true,
     start: startPerry,
+    leaving: quitPending,
     onChange: onKept,
     onError: reportError,
   });
   /** Installed on Perry's own computer, the app is Perry: it keeps him up, and he goes when it is quit. */
   const runsPerry = () => app.isPackaged && connection.mode === "local";
   const comingUp = () => ["starting", "updating"].includes(keeper.state());
+
+  /**
+   * Whether a Quit (`perry stop --quit`, scripts/perry.ts) is still stopping Perry: its note names the Quit's own
+   * process, which is there until he is gone. This app quit with it, so here, now, it was opened again meanwhile.
+   */
+  function quitPending() {
+    try {
+      const [pid, how] = readFileSync(join(home, "service", "stopped"), "utf8").split("\n");
+      if (how !== "quit" || !/^\d+$/.test(pid)) return false;
+      process.kill(Number(pid), 0);
+      return true;
+    } catch (error) {
+      // No note, or its process is gone; one that is there but not this user's to signal is there.
+      return error?.code === "EPERM";
+    }
+  }
 
   /** What `perry running` says: who runs Perry, or is about to, and whether the owner stopped him. Nothing, when it can't say. */
   async function standing(signal) {
@@ -689,29 +709,37 @@ export function createDesktop(host) {
 
   /**
    * What a Quit would cut off, or null: { update } (or this app moving Perry onto the release it carries), or { chats,
-   * meeting }, how many chats and jobs and whether a meeting is recorded, as Perry says, or, if he doesn't in time, as
-   * was last heard.
+   * meeting, talking }, how many chats and jobs, whether a meeting is recorded and whether the owner is talking to him,
+   * as Perry says, or, if he doesn't in time, as was last heard.
    */
   async function working() {
     const moving = setup?.state();
     if (chore?.what === "updating" || keeper.state() === "updating" || (moving?.running && moving.moving)) return { update: true };
-    // This app records it, and goes on while Perry is away.
+    // This app records it, and goes on while Perry is away; and what is said to its talk pill is here until it is sent.
     const meeting = Boolean(snapshot.meetings?.listening);
-    if (["stopped", "failed"].includes(keeper.state())) return meeting ? { meeting } : null;
+    const talking = talk?.talking() === true;
+    const cutOff = (chats) => chats || meeting || talking ? { chats, meeting, talking } : null;
     try {
+      // Asked also when he was last seen stopped: he may have been started in a terminal since, and be at work.
       const { value } = await call(fetch, connection, "updates:working", {}, AbortSignal.timeout(WORKING_MS));
-      if (Number.isInteger(value?.chats)) return value.chats || value.meeting ? value : null;
-    } catch { /* hung, or from before he could say */ }
+      if (Number.isInteger(value?.chats)) {
+        const said = { chats: value.chats, meeting: value.meeting === true, talking: value.talking === true || talking };
+        return said.chats || said.meeting || said.talking ? said : null;
+      }
+    } catch { /* away, hung, or from before he could say */ }
+    // Still away: nothing of his runs.
+    if (["stopped", "failed"].includes(keeper.state())) return cutOff(0);
     // An update has him stopped from its first seconds, before the keeper knows.
     if ((await standing(AbortSignal.timeout(STANDING_MS))).updating) return { update: true };
-    const chats = (snapshot.chats ?? []).filter((chat) => chat.status === "running" || chat.status === "needs-approval").length;
-    return chats || meeting ? { chats, meeting } : null;
+    return cutOff((snapshot.chats ?? []).filter((chat) => chat.status === "running" || chat.status === "needs-approval").length);
   }
 
-  async function sureToQuit({ update, chats, meeting }) {
+  async function sureToQuit({ update, chats, meeting, talking }) {
     const options = {
-      type: "warning", title: "Quit Perry", message: update ? "Quit while Perry is updating?" : "Quit while Perry is working?",
+      type: "warning", title: "Quit Perry",
+      message: update ? "Quit while Perry is updating?" : talking && !chats && !meeting ? "Quit while you're talking to Perry?" : "Quit while Perry is working?",
       detail: update ? "Quitting now can leave the update half done." : [
+        talking && "What you're saying to Perry hasn't been sent yet, and is lost if you quit now.",
         meeting && "Perry is recording a meeting. The recording stops if you quit now.",
         chats && `Perry is in the middle of ${chats === 1 ? "a reply or job. It stops" : `${chats} replies or jobs. They stop`} if you quit now. What's done so far is kept, but you'll have to ask again for the rest.`,
       ].filter(Boolean).join(" "),
@@ -806,16 +834,22 @@ export function createDesktop(host) {
     } catch {
       // An older Perry, or one that stopped answering: updated with his own command instead.
     }
-    // Turned off (or off and on again) while Perry was asked: this update is not the new app's to run.
-    if (mine !== life || !enabled) return;
+    // Turned off (or off and on again) while Perry was asked: this update is not the new app's to run. Nor is it once
+    // something else took him over meanwhile (he went down and is being started, setup, another chore).
+    if (mine !== life || !enabled || connection.mode !== "local" || chore || comingUp() || setup?.state().running) return;
     if (win?.window()) showScreen("updating");
     await runChore("updating", ["update"], { timeoutMs: UPDATE_TIMEOUT_MS, lines: 12 }, async (result, gone) => {
       const up = await healthy(fetch, connection.base);
       if (gone()) return;
       if (result.ok) notify({ id: "update", title: "Perry is up to date", body: result.output.split("\n").filter(Boolean).at(-1) ?? "", route: "/settings/general" });
       else notify({ id: "update", title: "Perry didn't update", body: result.output.split("\n").at(-1) || "Troubleshooting → Show logs, in Perry's menu, says why.", route: "/settings/general" });
-      // `perry update` leaves Perry as he was when a step fails.
-      if (!up) return bringBack();
+      // Updated, he is wanted up. `perry update` leaves Perry as he was when a step fails: one stopped in a terminal
+      // stays so, and one it had stopped is started as after any outage (the keeper reads the stop the owner made).
+      if (!up && result.ok) return bringBack();
+      if (!up) {
+        keeper.down(true);
+        return onKept(keeper.state(), lastFailure);
+      }
       connect();
       if (win?.window()) void load(wantedRoute);
     });

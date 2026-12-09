@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -164,11 +165,19 @@ export function writeRunnerConfig(config: RunnerConfig) {
 /**
  * Noted before the owner stops Perry: whatever would start him again (the service manager, an update, the app) sees it.
  * Returns what puts it back as it was, for a stop that failed. One who was quit stays so: a stop after it adds nothing.
+ * A stop or Quit noted since is theirs, and is left: only this note is taken back.
  */
 export function noteStopped(how: "stop" | "quit"): () => void {
-  const before = existsSync(PATHS.stopped) ? readFileSync(PATHS.stopped, "utf8") : null;
+  const read = () => { try { return readFileSync(PATHS.stopped, "utf8"); } catch { return null; } };
+  const before = read();
   if (how === "stop" && before?.split("\n")[1] === "quit") return () => {};
   mkdirSync(dirname(PATHS.stopped), { recursive: true, mode: 0o700 });
-  writeFileSync(PATHS.stopped, `${process.pid}\n${how}\n`);
-  return () => before === null ? rmSync(PATHS.stopped, { force: true }) : writeFileSync(PATHS.stopped, before);
+  // Readers look at the first two lines only; the third tells this note from a later one by the same process.
+  const mine = `${process.pid}\n${how}\n${randomUUID()}\n`;
+  writeFileSync(PATHS.stopped, mine);
+  return () => {
+    if (read() !== mine) return;
+    if (before === null) rmSync(PATHS.stopped, { force: true });
+    else writeFileSync(PATHS.stopped, before);
+  };
 }
