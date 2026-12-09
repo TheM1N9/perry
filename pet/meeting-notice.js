@@ -286,15 +286,16 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
     else if (undoing) {
       prompt = { id: `undo:${undoing}`, undoing, size: "open", title: "Recording discarded", detail: "Its notes won't be written.", closable: true,
         primary: { name: "undo", label: "Undo" } };
-    } else if (ended) {
-      prompt = { id: `mistake:${ended.id}`, ended: ended.id, size: "open", icon: "ring", title: "Started by mistake?", closable: true, timeoutMs: MISTAKE_MS, timeoutAction: "keep",
-        detail: ended.words === 0 ? "Nothing was heard." : `Only ${ended.words} word${ended.words === 1 ? " was" : "s were"} heard.`,
-        secondary: { name: "discard", label: "Discard" }, primary: { name: "keep", label: "Keep" } };
     } else if (failure) {
+      // Before the short-recording question: a failure says why, with Try again; that question can follow it.
       const fixing = fixButton(failure.fix);
       prompt = { id: `failed:${failure.failedAt ?? failure.error}`, failed: true, size: "open", icon: "warning", warning: true, closable: true,
         title: failure.ended ? "Notes stopped" : "Couldn't start notes", detail: failure.error, timeoutMs: FAILED_MS, timeoutAction: "dismiss",
         primary: fixing ? { ...fixing, label: "Open Settings" } : { name: "retry", label: "Try again" }, ...(fixing ? { secondary: { name: "retry", label: "Try again" } } : {}) };
+    } else if (ended) {
+      prompt = { id: `mistake:${ended.id}`, ended: ended.id, size: "open", icon: "ring", title: "Started by mistake?", closable: true, timeoutMs: MISTAKE_MS, timeoutAction: "keep",
+        detail: ended.words === 0 ? "Nothing was heard." : `Only ${ended.words} word${ended.words === 1 ? " was" : "s were"} heard.`,
+        secondary: { name: "discard", label: "Discard" }, primary: { name: "keep", label: "Keep" } };
     } else if (ready && !config?.paused) {
       prompt = { id: `ready:${ready.id}`, meeting: ready.id, size: "open", icon: "perry", title: "Notes ready", detail: ready.title, closable: true, body: "view",
         timeoutMs: READY_MS, timeoutAction: "dismiss", primary: { name: "view", label: "View notes" } };

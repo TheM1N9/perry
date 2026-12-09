@@ -186,6 +186,8 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
         paused: value("pause") ? Boolean(value("pause").paused) : undefined,
         shortcuts: value("shortcuts"),
         meetings: value("meetings"),
+        // Hold-to-talk's keys, as Settings has them.
+        talkHotkey: value("shortcuts")?.shortcuts?.desktopTalk,
       });
     } catch (error) {
       if (closed || refused(error)) return;

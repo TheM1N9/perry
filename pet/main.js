@@ -19,13 +19,13 @@
  * dashboard key changed), anything else shows it.
  *
  * With --desktop (`perry desktop`, or Perry.app) this is also the Perry
- * desktop app (pet/desktop): the dashboard in a window, a tray and
- * notifications, with him an optional window of it ("Show pet"). The
- * Notetaker, its calendar heads-ups and Perry's knowing this computer is
- * there then run here (duties.js), whether or not he is on screen. One
- * process: whoever holds the lock is told what a later start asked for,
- * and says who it is in desktop.json (`holder`), so `perry start` can see
- * the app is running and start nothing more (scripts/pet.ts).
+ * desktop app (pet/desktop): the dashboard in a window, a tray,
+ * notifications and hold-to-talk, with him an optional window of it ("Show
+ * pet"). The Notetaker, its calendar heads-ups and Perry's knowing this
+ * computer is there then run here (duties.js), whether or not he is on
+ * screen. One process: whoever holds the lock is told what a later start
+ * asked for, and says who it is in desktop.json (`holder`), so `perry start`
+ * can see the app is running and start nothing more (scripts/pet.ts).
  */
 
 import { app, autoUpdater, BrowserWindow, Menu, Notification, Tray, ipcMain, nativeImage, nativeTheme, net, powerMonitor, screen, shell } from "electron";
@@ -765,6 +765,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
 
   desktop = createDesktop({
     petDir: HERE, repo: REPO, home: HOME, reportError: reportPetError, quit: () => app.quit(), leave,
+    // For hold-to-talk: the same speech models, and the microphone chosen for him and for meetings.
+    models: MODELS, microphone: () => readState().meetingMicrophone ?? "",
     connectionChanged: () => { if (reconnect()) void load(); },
     otherPerry: () => { if (SERVER_ID) void load(); },
     pet: {

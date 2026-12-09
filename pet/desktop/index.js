@@ -1,11 +1,12 @@
 /**
  * The Perry desktop app: the pet's Electron process (pet/main.js), grown a
- * main window with the dashboard, a tray, and notifications for what waits on
- * the owner. Turned on by `--desktop` (`perry desktop`); the pet is then a
+ * main window with the dashboard, a tray, notifications for what waits on
+ * the owner, and hold-to-talk (talk.js). Turned on by `--desktop` (`perry desktop`); the pet is then a
  * mode of it, on or off from the tray.
  *
- * `host` is what pet/main.js lends it: where things are, the pet (isOn, setOn,
- * menu), the app's own items for the menu (the Notetaker: `items`), quit, error
+ * `host` is what pet/main.js lends it: where things are, the speech models and
+ * the chosen microphone (for hold-to-talk), the pet (isOn, setOn, menu), the
+ * app's own items for the menu (the Notetaker: `items`), quit, error
  * reporting, a callback for a changed connection, and `perryChanged`, told what
  * the stream read each time, which runs what the pet's page used to (pet/duties.js).
  * Everything made here is taken down by dispose().
@@ -25,6 +26,7 @@ import { bundledPerry } from "./release.js";
 import { oldSetupInUse, releaseMoveDue, removeOldSetup, setupFlow } from "./setup.js";
 import { appUpdates } from "./updater.js";
 import { call, desktopState, healthy, launcherFile, locate, moveTo, pair, quitPerry, resolveConnection, runPerry, serverVersion, settingsFile, unencrypted, unpair } from "./server.js";
+import { createTalk } from "./talk.js";
 import { watchPath } from "./watch.js";
 import { coverWhileLoading } from "./cover.js";
 import { frameOptions, mainWindow, SCREEN_FILE, windowBackground } from "./window.js";
@@ -89,6 +91,8 @@ export function createDesktop(host) {
   /** The windows its dashboard opens, and its downloads (pages.js). */
   let pages = null;
   let tray = null;
+  /** Hold-to-talk (talk.js), while the app is on. */
+  let talk = null;
   /** The app's own updates (updater.js), while it is on: null for an app with no update feed. */
   let updates = null;
   /** Null until known; false is window-only mode, with the menu in the window. */
@@ -477,6 +481,7 @@ export function createDesktop(host) {
 
   function onData(next) {
     snapshot = next;
+    if (next.talkHotkey) talk?.setHotkey(next.talkHotkey);
     if (wasRefused) {
       wasRefused = false;
       void signInAgain();
@@ -556,6 +561,7 @@ export function createDesktop(host) {
     connection = next;
     screenState = null;
     connect();
+    talk?.reset();
     host.connectionChanged();
     if (!win.window()) signedIn = false;
     else if (samePlace && !reload) void signInAgain();
@@ -926,8 +932,8 @@ export function createDesktop(host) {
       ...(trouble ? [{ label: downReason && status === "down" ? `${trouble}: ${downReason}`.slice(0, 120) : trouble, enabled: false }] : []),
       ...(plain ? [{ label: plain, enabled: false }] : []),
       { type: "separator" },
-      // Hold-to-talk gives the host a `talk`; until then the item says where it will be.
-      { label: "Talk to Perry", enabled: Boolean(host.talk), click: () => host.talk?.() },
+      // Hold-to-talk's own items: Talk to Perry, and while it records, send or cancel.
+      ...(talk?.menu() ?? []),
       { label: snapshot.paused ? "Resume Perry" : "Pause Perry", enabled: connected && snapshot.paused !== undefined, click: togglePause },
       ...(host.items?.() ?? []),
       { type: "separator" },
@@ -1150,6 +1156,15 @@ export function createDesktop(host) {
       notify({ id: "welcome", title: "Perry", body: "Approvals, questions and finished replies will show up here.", route: "/" });
     }
     connect();
+    talk = createTalk({
+      petDir, models: host.models, state, fetch, microphone: host.microphone, reportError, onChange: refreshMenu, open,
+      connection: () => connection,
+      // The dashboard page on screen: what is said while it shows a chat goes into that chat.
+      openRoute: () => {
+        const window = win?.window();
+        return window?.isVisible() && !window.isMinimized() && onDashboard() ? currentRoute() : null;
+      },
+    });
     updates = appUpdates({
       onError: reportError,
       onChange: ({ version, ready }) => {
@@ -1201,6 +1216,8 @@ export function createDesktop(host) {
     watcher?.close();
     watcher = null;
     clearNotifications();
+    talk?.dispose();
+    talk = null;
     envWatch?.close();
     envWatch = null;
     envPath = null;
@@ -1253,6 +1270,7 @@ export function createDesktop(host) {
       reports: () => shown?.windows() ?? new Map(), chore: () => chore?.what ?? null, kept: () => keeper.state(),
       /** The app's own screen as it shows `view` (artifacts/ux-desktop photographs each), and whether the owner counts as at the desk. */
       showScreen: (view, extra) => showScreen(view, extra), atDesk, appMenu,
+      talk: () => talk?.inspect() ?? null,
     }),
   };
 }

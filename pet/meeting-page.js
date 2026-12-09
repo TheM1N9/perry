@@ -35,6 +35,8 @@
   const FEWEST_SPOKEN = 4;
   /** How often the window hears how much sound there has been. */
   const REPORT_MS = 1_000;
+  /** Hold-to-talk's waveform (desktop/talk-preload.cjs): levels this often, where the page's bridge takes them. */
+  const LEVEL_MS = 100;
   /** A microphone that went is tried again after these waits, then every last one. */
   const REOPEN_MS = [500, 1_000, 2_000, 5_000];
   /** No audio block for this long means the audio thread stalled: the context is woken again. */
@@ -55,12 +57,16 @@
   /** When each source last sent anything but digital silence. */
   let signalAt = { mic: 0, system: 0 };
   let peak = { mic: 0, system: 0 };
+  let level = { mic: 0, system: 0 };
   let lastBlockAt = 0;
   let reportTimer = 0;
+  let levelTimer = 0;
   let reopenTimer = 0;
   let reopenTries = 0;
   let deviceTimer = 0;
   let clock = 0;
+  /** Hold-to-talk (desktop/talk.js) keeps a shorter word than a call's chunks need: "yes" is one. */
+  let fewestSpoken = FEWEST_SPOKEN;
 
   const rms = (samples) => {
     let squares = 0;
@@ -77,7 +83,7 @@
 
     const cut = () => {
       const blocks = open.blocks.slice(0, open.blocks.length - Math.min(Math.max(0, quiet - 2), open.blocks.length));
-      if (open.spoken >= FEWEST_SPOKEN && blocks.length) {
+      if (open.spoken >= fewestSpoken && blocks.length) {
         const samples = new Float32Array(blocks.length * blocks[0].length);
         blocks.forEach((block, index) => samples.set(block, index * block.length));
         bridge.chunk({ seq: seq++, source, startMs: open.startMs, endMs: open.startMs + blocks.length * BLOCK_MS, samples });
@@ -131,6 +137,8 @@
     if (systemLevel > DEAD_FLOOR) signalAt.system = now;
     peak.mic = Math.max(peak.mic, micLevel);
     peak.system = Math.max(peak.system, systemLevel);
+    level.mic = Math.max(level.mic, micLevel);
+    level.system = Math.max(level.system, systemLevel);
   }
 
   const says = (error) => `${error?.name ?? "Error"}: ${error?.message ?? error}`;
@@ -168,8 +176,14 @@
     }
     const node = context.createMediaStreamSource(stream);
     node.connect(mixer, 0, 0);
+    const label = await defaultLabel();
+    // Read after that wait: another open may have finished meanwhile, and its source is the one this replaces.
     const previous = mic;
-    mic = { stream, node, track, device: nameOf(track), chosen: Boolean(deviceId), defaultLabel: await defaultLabel() };
+    if (stopped) {
+      drop({ stream, node, track });
+      throw new DOMException("Listening stopped.", "AbortError");
+    }
+    mic = { stream, node, track, device: nameOf(track), chosen: Boolean(deviceId), defaultLabel: label };
     // The old one goes only once the new one is feeding the mixer, so a switch loses as little as it can.
     if (previous) drop(previous);
     track.addEventListener("ended", onMicEnded);
@@ -191,7 +205,7 @@
     return (await microphones()).find((device) => device.deviceId === "default")?.label ?? "";
   }
 
-  const micStatus = () => mic ? { mic: mic.track.readyState === "live" ? "live" : "ended", device: mic.device, muted: mic.track.muted } : { mic: "off" };
+  const micStatus = () => mic ? { mic: mic.track.readyState === "live" ? "live" : "ended", device: mic.device, muted: mic.track.muted, fallback: Boolean(preferred) && !mic.chosen } : { mic: "off" };
   function reportMic() { if (!stopped) bridge.status(micStatus()); }
 
   /** The microphone went (unplugged, or the system took it back): open one again, the chosen one or the default. */
@@ -245,9 +259,13 @@
   /** What the computer plays. The picture Chromium insists on comes with it, and goes at once. */
   const openSystem = async () => {
     let timer = 0;
+    let late = false;
+    const capture = navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+    // One that arrives after the timeout is stopped, as nothing else would ever hold it.
+    capture.then((stream) => { if (late) for (const track of stream.getTracks()) track.stop(); }, () => { /* The race below reports it. */ });
     const stream = await Promise.race([
-      navigator.mediaDevices.getDisplayMedia({ video: true, audio: true }),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new DOMException("The computer's sound didn't start in time.", "TimeoutError")), SYSTEM_TIMEOUT_MS); }),
+      capture,
+      new Promise((_, reject) => { timer = setTimeout(() => { late = true; reject(new DOMException("The computer's sound didn't start in time.", "TimeoutError")); }, SYSTEM_TIMEOUT_MS); }),
     ]).finally(() => clearTimeout(timer));
     for (const track of stream.getVideoTracks()) {
       track.stop();
@@ -266,7 +284,8 @@
      * the reports start at once. `microphone` is the name of the one the owner chose, if any; `blocked`, that the
      * system has already said no, so asking again would only give silence.
      */
-    async start({ microphone, blocked } = {}) {
+    async start({ microphone, blocked, shortest } = {}) {
+      if (Number.isInteger(shortest) && shortest > 0) fewestSpoken = shortest;
       preferred = typeof microphone === "string" ? microphone : "";
       context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: "playback" });
       await context.audioWorklet.addModule("meeting-worklet.js");
@@ -280,6 +299,13 @@
         bridge.status({ heard: { ...heardAt }, signal: { ...signalAt }, peak: { ...peak }, runningMs: Date.now() - startedAt, ...(mic ? { muted: mic.track.muted } : {}) });
         peak = { mic: 0, system: 0 };
       }, REPORT_MS);
+      // Only hold-to-talk's page draws them; the meetings' pill has its own meter, from the per-second report.
+      if (bridge.level) {
+        levelTimer = window.setInterval(() => {
+          bridge.level({ ...level });
+          level = { mic: 0, system: 0 };
+        }, LEVEL_MS);
+      }
       navigator.mediaDevices.addEventListener("devicechange", onDeviceChange);
       if (blocked) return { mic: "NotAllowedError: The system blocks the microphone." };
       try {
@@ -343,6 +369,7 @@
     async stop() {
       stopped = true;
       window.clearInterval(reportTimer);
+      window.clearInterval(levelTimer);
       clearTimeout(reopenTimer);
       clearTimeout(deviceTimer);
       navigator.mediaDevices.removeEventListener("devicechange", onDeviceChange);
