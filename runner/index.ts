@@ -485,7 +485,12 @@ async function main() {
     if (!engine) return work();
     quickRunning.set(engine.kind, (quickRunning.get(engine.kind) ?? 0) + 1);
     try { return await work(); }
-    finally { quickRunning.set(engine.kind, (quickRunning.get(engine.kind) ?? 1) - 1); }
+    finally {
+      quickRunning.set(engine.kind, (quickRunning.get(engine.kind) ?? 1) - 1);
+      // A chat may have waited for it on an engine that runs one turn at a time: once the engine is free (a quick turn
+      // given up on included), the queue is looked at again rather than at its next change.
+      if (!engine.capabilities.concurrentTurns) void (engine.whenQuickIdle?.() ?? Promise.resolve()).then(() => { if (!quickBusy(engine)) void pumpTurns(); });
+    }
   };
   /** Until when each running turn may go past its limits, by turn: the agent asked (take_longer). */
   let patience: Record<string, number> = {};

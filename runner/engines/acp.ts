@@ -951,7 +951,12 @@ ${line}`.slice(-4000); this.onText(line); });
    */
   /** Quick turns under way here, counted until each turn itself ends (quickBusy). */
   private quickTurns = 0;
+  /** Who waits for the last quick turn here to end: let go, and the list emptied, as it does. */
+  private quickIdle: Array<() => void> = [];
   quickBusy(): boolean { return this.quickTurns > 0; }
+  whenQuickIdle(): Promise<void> {
+    return this.quickTurns ? new Promise((done) => { this.quickIdle.push(done); }) : Promise.resolve();
+  }
 
   async quickTurn(turn: QuickTurn): Promise<{ text: string; model?: string }> {
     const cwd = mkdtempSync(join(tmpdir(), "perry-quick-"));
@@ -991,6 +996,7 @@ ${line}`.slice(-4000); this.onText(line); });
     }).finally(() => {
       // When the turn itself is over, even one that outlived its time: its session and folder go with it.
       this.quickTurns -= 1;
+      if (!this.quickTurns) for (const done of this.quickIdle.splice(0)) done();
       if (cursor) this.conn?.sessions.delete(cursor);
       rmSync(cwd, { recursive: true, force: true });
     });

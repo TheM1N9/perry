@@ -445,6 +445,8 @@ export interface Engine {
    * time takes nothing else until it ends.
    */
   quickBusy?(): boolean;
+  /** Resolves once no quick turn runs on it any more (quickBusy false): the runner then starts what waited for it. */
+  whenQuickIdle?(): Promise<void>;
   /** The plan's limits, read without spending any of them; null when this sign-in has none (an API key). */
   /** `fresh`: read now, not a reading from the last minute (Settings → Engines's refresh). */
   limits?(fresh?: boolean): Promise<PlanLimits | null>;
