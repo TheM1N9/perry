@@ -97,7 +97,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm install --dir pet --frozen-lockfile
       - run: pnpm --dir pet exec node node_modules/electron/install.js
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/meeting-models
           key: meeting-whisper-small-q8-${{ runner.os }}-v1
@@ -139,7 +139,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm install --dir pet --frozen-lockfile
       - run: pnpm --dir pet exec node node_modules/electron/install.js
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/meeting-models
           key: meeting-whisper-small-q8-${{ runner.os }}-v1
