@@ -2,7 +2,7 @@
 // Perry's edits: no file embeds, model references, skill links, link chips or composer context clipboard (Perry's
 // replies have none of them); no Mermaid diagrams or HighlightedCodeBlock, so code blocks are the library's own,
 // which colours the languages it knows, with darker light-theme colours that stay readable in a light user bubble;
-// links open in the browser; a `streaming` prop for the reply being written.
+// links open in the browser; a `streaming` prop for the reply being written; a picture from the web waits for a tap.
 import { useGT } from "../lib/gt";
 import { useMemo, type ReactElement } from "react";
 import { Linking, StyleSheet, useWindowDimensions, View } from "react-native";
@@ -15,6 +15,7 @@ import {
 } from "react-native-enriched-markdown";
 import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types";
 
+import { openPicture, pictureBlock, pictureSource } from "~/chats/web-picture";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 
 function enrichedStyle(
@@ -170,6 +171,7 @@ function codeBlockElement(
         markdown={`$$\n${block.code.replace(/\n\s*\n/g, "\n").trim()}\n$$`}
         markdownStyle={markdownStyle}
         md4cFlags={{ latexMath: true }}
+        resolveImageSource={pictureSource}
         containerStyle={{ flexShrink: 1, minWidth: 0 }}
         flavor="github"
         selectable
@@ -231,6 +233,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   }, [props.textStyle, props.textAlign, themeAppearance, fontScale]);
   const renderers = useMemo(
     () => ({
+      image: pictureBlock,
       code: (block: MarkdownCodeBlock) =>
         codeBlockElement(
           block,
@@ -276,6 +279,8 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         spoilerOverlay="solid"
         streaming={props.streaming ?? false}
         onLinkPress={({ url }) => onLinkPress(url)}
+        resolveImageSource={pictureSource}
+        onImagePress={openPicture}
         accessibilityLabels={accessibilityLabels}
       />
     </View>

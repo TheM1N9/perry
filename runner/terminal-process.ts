@@ -7,8 +7,9 @@ import { perryRoot } from "./home";
 /**
  * node-pty's Windows pipes require Node; the runner may be Bun (a checkout), which then starts the Node on PATH.
  * Prebuilt, the runner already runs on Node (or Electron's, with ELECTRON_RUN_AS_NODE inherited), which runs it.
+ * `args` as one string is the Windows command line, which node-pty passes as is.
  */
-export async function openTerminalProcess(file: string, args: string[], options: IPtyForkOptions) {
+export async function openTerminalProcess(file: string, args: string[] | string, options: IPtyForkOptions) {
   const node = process.versions.bun ? "node" : process.execPath;
   const child = spawn(node, [join(perryRoot(), "runner", "pty-host.cjs")], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });

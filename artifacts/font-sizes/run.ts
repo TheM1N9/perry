@@ -55,13 +55,13 @@ const probes = (chat: string): Probe[] => [
   { name: "Settings nav item", page: "/settings/general", find: { css: "main a", text: "Engines" }, t3: 14, t3Class: "text-sm", viewports: ["desktop"] },
   { name: "Settings section title", page: "/settings/general", find: { css: "main section h2", text: "Assistant" }, t3: 16, t3Class: "text-base" },
   { name: "Settings row label", page: "/settings/general", find: { css: "main label", text: "Name" }, t3: 14, t3Class: "text-sm" },
-  { name: "Settings description", page: "/settings/general", find: { css: "main", text: "Start Perry in the background" }, t3: 12, t3Class: "text-xs" },
+  { name: "Settings description", page: "/settings/general", find: { css: "main", text: "To update, choose Update Perry" }, t3: 12, t3Class: "text-xs" },
   { name: "Small button", page: "/settings/general", find: { css: "main button", text: "Check" }, t3: 14, t3Class: "Button sm (text-sm)" },
   // Board.
   { name: "Board card title", page: "/board", find: { css: "main h3", text: "Sort the receipts" }, t3: 14, t3Class: "text-sm" },
-  { name: "Board card body", page: "/board", find: { css: "main h3 + p" }, t3: 14, t3Class: "text-sm" },
+  { name: "Board card body", page: "/board", find: { css: "main h3 + p" }, t3: 13, t3Class: "the Board's own 13px" },
   { name: "Board card meta", page: "/board", find: { css: "main h3 ~ div [data-age]" }, t3: 12, t3Class: "text-xs" },
-  { name: "Board header button", page: "/board", find: { css: "main button", text: "New task" }, t3: 12, t3Class: "Button compact (text-xs)" },
+  { name: "Board header button", page: "/board", find: { css: "main button", text: "New task" }, t3: 12, t3Class: "Button compact (text-xs)", viewports: ["desktop"] },
   { name: "Board list row meta", page: "/board?layout=list", find: { css: "main [data-line], main [data-age]" }, t3: 12, t3Class: "text-xs", viewports: ["desktop"] },
   // Popups.
   { name: "Menu item", page: `/chat/${chat}`, steps: [{ click: { css: "[aria-label='Account options']" } }], find: { css: "[data-slot=dropdown-menu-item]" }, t3: 14, t3Class: "text-sm (sm:)", viewports: ["desktop"] },

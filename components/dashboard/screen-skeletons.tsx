@@ -6,19 +6,22 @@ import { Skeleton } from "@/components/ui/skeleton";
  * purpose: a fallback inside the screen's own client module would wait for that same code.
  */
 
+/** The Board's columns while its work loads, under the toolbar. */
+export function BoardColumnsSkeleton() {
+  return <div role="status" aria-label="Loading" className="flex min-h-0 flex-1 gap-2 overflow-hidden px-3 pt-2.5 pb-3">{[4, 3, 2, 3].map((cards, index) => <div key={index} className="max-w-82.5 min-w-60 flex-1 space-y-1.5 rounded-xl bg-sidebar p-1.5">
+    <Skeleton className="m-1.5 h-4 w-24" />{Array.from({ length: cards }, (_, card) => <Skeleton key={card} className="h-21 rounded-lg" />)}
+  </div>)}</div>;
+}
+
 export function BoardSkeleton() {
   return (
-    <div className="flex h-svh min-w-0 flex-1 flex-col" role="status" aria-label="Loading">
-      {/* The Board's 3rem top bar with its title, its row of views, then the search row. */}
-      <div className="shrink-0 border-b">
-        <div className="flex h-12 items-center gap-2 pl-[calc(0.75rem+var(--desktop-inset-left,0px))] pr-[calc(0.75rem+var(--desktop-inset-right,0px))]">
-          <span className="size-7 shrink-0" />{/* where the sidebar toggle goes */}
-          <span className="text-sm font-medium">Board</span>
-        </div>
-        <div className="flex gap-2 px-4 pb-2 sm:px-6">{[0, 1, 2].map((index) => <Skeleton key={index} className="h-8 w-20" />)}</div>
+    <div className="flex h-svh min-w-0 flex-1 flex-col">
+      {/* The Board's one toolbar, then its columns. */}
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b pl-[calc(0.75rem+var(--desktop-inset-left,0px))] pr-[calc(0.75rem+var(--desktop-inset-right,0px))]">
+        <span className="size-7 shrink-0" />{/* where the sidebar toggle goes */}
+        <span className="rounded-lg bg-accent px-2.25 py-1 text-sm leading-5 font-medium">Board</span>
       </div>
-      <div className="shrink-0 border-b px-4 py-3 sm:px-6"><Skeleton className="h-9 w-full max-w-md" /></div>
-      <div className="space-y-3 px-4 py-4">{[0, 1, 2, 3].map((index) => <Skeleton key={index} className="h-9" />)}</div>
+      <BoardColumnsSkeleton />
     </div>
   );
 }

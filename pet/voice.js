@@ -49,11 +49,11 @@ const hookName = (name) => HOOK_NAMES[name] ?? (name.length === 1 ? name.toUpper
  * otherwise.
  */
 const FAKE_KEYS = process.env.PERRY_PET_FAKE_KEYS;
-function fakeKeys() {
+function fakeKeys(name) {
   const { UiohookKey } = require("uiohook-napi");
   const uIOhook = Object.assign(new EventEmitter(), { start() {}, stop() {} });
   const event = (name) => ({ keycode: UiohookKey[hookName(name)] });
-  const controls = globalThis.perryFakeKeys = {
+  const controls = globalThis[name] = {
     shortcut: () => {}, escape: () => {},
     down: (name) => uIOhook.emit("keydown", event(name)),
     up: (name) => uIOhook.emit("keyup", event(name)),
@@ -75,6 +75,12 @@ function fakeKeys() {
  *   start()              start listening, as a tap does (his tray menu)
  *   done()               the page stopped listening on its own (its stop
  *                        button), so the next press starts again
+ *   dispose()            give the keys back and stop hearing them
+ *
+ * The desktop app's hold-to-talk (desktop/talk.js) is a second one of these,
+ * with its own keys: there a tap shorter than `holdMs` cancels (`tap:
+ * "cancel"`) rather than carrying on listening, and Esc cancels while the keys
+ * are still held.
  *
  * Electron's shortcut says the keys went down, never that they came up, and
  * may say it again and again while they are held, as the keyboard repeats.
@@ -86,12 +92,16 @@ function fakeKeys() {
  * the hook did not hear at all (on Windows, while an app run as
  * administrator is in front, whose keys it cannot see) is a tap.
  */
-export function hotkeys(send) {
+export function hotkeys(send, { holdMs = HOLD_MS, tap = "listen", fakeName = "perryFakeKeys" } = {}) {
   let hotkey = null;
   let listening = false;
   let pressedAt = 0;
   /** Whether the press that started listening is still down: its key coming up, after a hold, sends. */
   let holding = false;
+  /** That press's key, by the hook's name: new keys from Settings mid-hold apply to the next press, not this release. */
+  let holdKey = null;
+  /** Whether this one has Esc: with two of these and one Esc, only the one that got it gives it back. */
+  let ownsEscape = false;
   /** Why holding does not work, or null (hold() above); the hook's names for keys, once it runs; the hotkey's last key, by that name. */
   let hold = null;
   let names = null;
@@ -104,10 +114,14 @@ export function hotkeys(send) {
   /** Whether a modifier was down at the last key event, so pasting can wait for its shortcut to be let go. */
   let modifiersDown = false;
   let hookApi = null;
-  const fake = FAKE_KEYS ? fakeKeys() : null;
+  const fake = FAKE_KEYS ? fakeKeys(fakeName) : null;
   const escape = fake
     ? { on: (cancel) => { fake.controls.escape = cancel; }, off: () => { fake.controls.escape = () => {}; } }
     : { on: (cancel) => globalShortcut.register("Escape", cancel), off: () => globalShortcut.unregister("Escape") };
+  const releaseEscape = () => {
+    if (ownsEscape) escape.off();
+    ownsEscape = false;
+  };
 
   const cancel = () => { if (listening) finish("cancel"); };
   const finish = (type) => {
@@ -116,15 +130,16 @@ export function hotkeys(send) {
     // A press still waiting to be heard would start listening again after this.
     clearTimeout(waiting);
     waiting = null;
-    escape.off();
+    releaseEscape();
     send(type);
   };
   const begin = (held) => {
     listening = true;
     pressedAt = Date.now();
     holding = held;
-    // Esc is Perry's while he listens, and everyone's again after.
-    escape.on(cancel);
+    holdKey = key;
+    // Esc is Perry's while he listens, and everyone's again after; the other one may already have it.
+    if (!ownsEscape) ownsEscape = escape.on(cancel) !== false;
     send("start");
   };
   /** One press of the hotkey: it starts listening, or, listening, sends. */
@@ -141,6 +156,8 @@ export function hotkeys(send) {
   };
 
   const keyDown = (event) => {
+    // Esc with the hotkey still held is Ctrl+Alt+Esc to the system, which the Esc shortcut does not hear.
+    if (holding && tap === "cancel" && event.keycode === names?.Escape) return cancel();
     if (key === null || event.keycode !== key) return;
     const now = Date.now();
     if (!stroke?.down) {
@@ -157,11 +174,15 @@ export function hotkeys(send) {
     }
   };
   const keyUp = (event) => {
-    if (key === null || event.keycode !== key) return;
-    if (stroke) Object.assign(stroke, { down: false, upAt: Date.now() });
+    // The hold's own key coming up ends it, also when Settings changed the keys during it.
+    const ownRelease = holding && holdKey !== null && event.keycode === holdKey;
+    if (!ownRelease && (key === null || event.keycode !== key)) return;
+    if (stroke && event.keycode === key) Object.assign(stroke, { down: false, upAt: Date.now() });
     if (!holding) return;
     holding = false;
-    if (listening && Date.now() - pressedAt >= HOLD_MS) finish("stop");
+    if (!listening) return;
+    if (Date.now() - pressedAt >= holdMs) finish("stop");
+    else if (tap === "cancel") finish("cancel");
   };
   const shortcut = () => {
     const now = Date.now();
@@ -170,6 +191,11 @@ export function hotkeys(send) {
     // Heard going down a moment ago, the usual order; already used, it is the key repeating.
     if (stroke?.down && now - stroke.heardAt < HEAR_MS) {
       if (!stroke.used) use();
+      return;
+    }
+    // Heard going down and already up before the shortcut came: where a tap cancels, that press starts nothing.
+    if (tap === "cancel" && stroke && !stroke.down && !stroke.used && now - stroke.upAt < HEAR_MS) {
+      stroke.used = true;
       return;
     }
     if (waiting) return;
@@ -184,6 +210,8 @@ export function hotkeys(send) {
   };
   if (fake) fake.controls.shortcut = shortcut;
 
+  let watch = null;
+  const stopHook = () => hookApi?.uIOhook.stop();
   /** The key hook, where it can run: on a Mac only once Perry has Accessibility, which each press asks again until he does. */
   function startHook() {
     if (process.platform === "darwin" && !fake && !systemPreferences.isTrustedAccessibilityClient(false)) {
@@ -193,14 +221,14 @@ export function hotkeys(send) {
     try {
       if (FAKE_KEYS === "off") throw new Error("there is no key hook (PERRY_PET_FAKE_KEYS=off)");
       const { uIOhook, UiohookKey } = fake?.hook ?? require("uiohook-napi");
-      const watch = (event) => { modifiersDown = Boolean(event.ctrlKey || event.altKey || event.shiftKey || event.metaKey); };
+      watch = (event) => { modifiersDown = Boolean(event.ctrlKey || event.altKey || event.shiftKey || event.metaKey); };
       uIOhook.on("keydown", watch);
       uIOhook.on("keyup", watch);
       uIOhook.on("keydown", keyDown);
       uIOhook.on("keyup", keyUp);
       hookApi = { uIOhook, UiohookKey };
       uIOhook.start();
-      app.on("will-quit", () => uIOhook.stop());
+      app.on("will-quit", stopHook);
       names = UiohookKey;
       hold = null;
       if (hotkey) key = names[hookName(hotkey.split("+").pop())] ?? null;
@@ -229,11 +257,22 @@ export function hotkeys(send) {
     return { hotkey };
   };
   const done = () => {
+    // Only the one that got Esc gives it back: there are two of these (the pet's, and hold-to-talk's), and one Esc.
+    releaseEscape();
     listening = false;
     holding = false;
     clearTimeout(waiting);
     waiting = null;
-    escape.off();
+  };
+  const dispose = () => {
+    done();
+    if (hotkey) globalShortcut.unregister(hotkey);
+    hotkey = null;
+    key = null;
+    app.off("will-quit", stopHook);
+    // The hook itself is the process's, and may be hearing another hotkey: only these ears go.
+    if (hookApi) for (const [event, listener] of [["keydown", watch], ["keyup", watch], ["keydown", keyDown], ["keyup", keyUp]]) hookApi.uIOhook.off(event, listener);
+    hookApi = null;
   };
   /** Put text into whatever app has the keyboard: "pasted", or "copied" where keys cannot be pressed for the owner. */
   const paste = async (text) => {
@@ -254,7 +293,7 @@ export function hotkeys(send) {
     return "pasted";
   };
   return {
-    change, done, paste,
+    change, done, paste, dispose,
     current: () => hotkey,
     // A key the hook has no name for cannot be heard coming up either.
     hold: () => hold ?? (hotkey && key === null ? "off" : null),

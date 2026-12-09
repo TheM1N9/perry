@@ -5,6 +5,7 @@ import { ACCESSES } from "../../convex/lib/commands";
 import type { LoginFlow, PerryTools } from "../engine";
 import { asNode, engineBin, engineDir, perryFile } from "../home";
 import { onPath } from "../versions";
+import type { ToolCall } from "@agentclientprotocol/sdk";
 import type { AcpLaunch } from "./acp";
 import { CliAcpEngine, type Account, type Cli } from "./cli-acp";
 import { commandOf } from "./process";
@@ -60,7 +61,7 @@ export default function (pi) {
     if (!asks.has(event.toolName) || !ctx.hasUI) return;
     const input = event.input || {};
     const title = event.toolName === "bash" ? "Run: " + input.command : (event.toolName === "edit" ? "Edit " : "Write ") + (input.path || input.file_path || "a file");
-    const ok = await ctx.ui.confirm(title, event.toolName === "bash" ? String(input.command || "") : String(input.path || ""));
+    const ok = await ctx.ui.confirm(title, event.toolName === "bash" ? String(input.command || "") : String(input.path || input.file_path || ""));
     if (!ok) return { block: true, reason: "The owner declined this." };
   });
 }
@@ -136,12 +137,23 @@ export class PiEngine extends CliAcpEngine {
     try { return Object.keys(JSON.parse(readFileSync(join(dir, "auth.json"), "utf8")) as Record<string, unknown>); } catch { return []; }
   }
 
-  /** Signed in: a provider in Pi's auth.json, or a provider's key. */
+  /** Signed in: a provider in Pi's auth.json, or a provider's key the agent has not turned away. */
   protected async account(): Promise<Account> {
     const providers = this.signedInTo();
     if (providers.length) return { signedIn: true, label: `Pi (${providers.join(", ")})` };
     const key = this.key();
-    return key ? { signedIn: true, label: key } : { signedIn: false };
+    return key && this.seen() !== false ? { signedIn: true, label: key } : { signedIn: false };
+  }
+
+  /**
+   * Perry's extension asks before an edit or write with a yes-or-no confirm, which pi-acp sends as a tool call of
+   * kind "other" with the confirm's title and message (the file). Taken as the file change it is, so the owner
+   * sees the file and a saved rule for its folder answers it; a command stays a command.
+   */
+  protected callOf(call: ToolCall): ToolCall {
+    const raw = call.rawInput as { method?: unknown; message?: unknown } | undefined;
+    const path = raw?.method === "confirm" && /^(Edit|Write) /.test(call.title ?? "") && typeof raw.message === "string" ? raw.message.trim() : "";
+    return path && (!call.kind || call.kind === "other") ? { ...call, kind: "edit", locations: [{ path }] } : call;
   }
 
   protected signIn(cli: Cli, method?: string): Promise<LoginFlow> {

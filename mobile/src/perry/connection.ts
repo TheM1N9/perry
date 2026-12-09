@@ -215,7 +215,7 @@ export async function watchConnection(options: {
           // It fell asleep in between: no answer at all, where one that restarts refuses.
           const silent = error instanceof Error && error.name === "TimeoutError";
           report(serverDown || (justSeen() && !silent) ? { status: "restarting" }
-            : { status: "offline", cause: "server", reason: silent ? "No answer from your computer. Check that it's awake and Perry is running." : error instanceof Error ? error.message : String(error) });
+            : { status: "offline", cause: "server", reason: silent ? "No answer from your computer. Check that it's awake and Perry is open." : error instanceof Error ? error.message : String(error) });
           if (error instanceof BackendError && error.retryAfterMs && Number.isFinite(error.retryAfterMs)) delay = error.retryAfterMs;
         } finally {
           signal.removeEventListener("abort", release);

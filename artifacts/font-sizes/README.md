@@ -45,7 +45,8 @@ built CSS (`apps/web/src`):
 | Settings description | `text-xs`, 12px |
 | Small button | `Button size="sm"`: the base `sm:text-sm`, 14px |
 | Compact header button | `Button size="compact"`: `text-xs`, 12px |
-| Board card title, body | `text-sm`, 14px |
+| Board card title | `text-sm`, 14px |
+| Board card body | the Board's own 13px |
 | Board card and list meta | `text-xs`, 12px |
 | Menu item | `sm:text-sm`, 14px (`ui/menu.tsx`) |
 | Toast | `text-sm`, 14px (`ui/toast.tsx`) |

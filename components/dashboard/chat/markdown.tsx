@@ -14,6 +14,7 @@ import { useHighlightedCode } from "@/hooks/use-highlighted-code";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { streamingMarkdown } from "./streaming-markdown";
 import { growMarkdownBlocks, type BlockCache } from "./markdown-blocks";
+import { pictureSite, WebPicture } from "./web-picture";
 
 /** The text of a React node tree, for copying a code block. */
 function textOf(node: ReactNode): string {
@@ -47,12 +48,16 @@ function FileLink({ path, children }: { path: string; children: ReactNode }) {
 
 /**
  * A reply's picture. One on this computer (a chart it saved, a screenshot) is shown from the media server when it is
- * one of the chat's files, and named like any other path when it is not; a path in an <img> would only break.
+ * one of the chat's files, and named like any other path when it is not; a path in an <img> would only break. One on
+ * the web waits for a tap (web-picture.tsx).
  */
 function ChatImage({ src, alt }: { src: string; alt?: string }) {
   const files = useContext(ChatFiles);
   const path = filePath(src);
-  if (path === null) return <img src={src} alt={alt ?? ""} loading="lazy" decoding="async" />;
+  if (path === null) {
+    const site = pictureSite(src);
+    return site ? <WebPicture key={src} src={src} alt={alt ?? ""} site={site} /> : <img src={src} alt={alt ?? ""} loading="lazy" decoding="async" />;
+  }
   const file = chatFile(files, path);
   if (file) return <img src={file.url} alt={alt ?? ""} title={file.path} loading="lazy" decoding="async" />;
   return <FileLink path={path}>{alt || path}</FileLink>;

@@ -66,6 +66,10 @@
     @keyframes breathe { 50% { opacity: .55; } }
   }
   @media (max-width: 720px) { #skeleton { grid-template-columns: 1fr; } #skeleton aside { display: none; } }
+  /* Only once it takes more than a moment, and quietly: the dashboard is on its way. */
+  #note { position: fixed; inset: auto 0 136px; margin: 0; text-align: center; animation: note .4s 1.5s both; }
+  @media (min-width: 721px) { #note { left: 256px; } }
+  @keyframes note { from { opacity: 0; } }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 </style>
 </head>
@@ -85,6 +89,7 @@
     <div class="composer"></div>
   </section>
 </div>
+<p id="note" aria-hidden="true" hidden>Starting Perry…</p>
 <main id="message">
   <h1 id="title" aria-live="polite">Opening Perry…</h1>
   <p id="text"></p>
@@ -112,7 +117,6 @@
     <button class="primary" id="pair" type="submit">Pair this computer</button>
   </form>
   <div class="actions">
-    <button class="primary" id="start" hidden>Start Perry</button>
     <button id="retry" hidden>Try again</button>
     <button id="pair-again" hidden>Pair again</button>
     <button class="primary" id="setup-retry" hidden>Try again</button>
@@ -135,14 +139,14 @@
   function render(state) {
     if (!state) return;
     const paired = state.mode === "paired";
-    const loading = state.view === "loading";
+    const starting = state.view === "starting";
+    const loading = state.view === "loading" || starting;
     // What happened, in a line; then the one thing to do about it.
     const [title, text] = {
       loading: ["Opening Perry…", ""],
       down: paired ? ["Can't reach Perry", `Your Perry at ${host(state.address)} didn't answer. Check that its computer is on, and that this one is on the same network.`]
-        : state.canStart ? ["Perry isn't running", state.needs ?? "Start it to open your dashboard."]
-        : ["Perry isn't running", "Start Perry on this computer, then try again."],
-      starting: ["Starting Perry…", "This usually takes under a minute."],
+        : ["Perry couldn't open", ""],
+      starting: ["Starting Perry…", ""],
       updating: ["Updating Perry…", "Perry opens again by itself when it's done. This can take a few minutes."],
       other: ["This isn't your Perry", `The Perry at ${host(state.address)} isn't the one this computer is paired with, so nothing was sent to it. Pair again to use it.`],
       pair: state.canSetUp ? ["Welcome to Perry", "Perry runs on one of your computers, and you reach him from the others and your phone."]
@@ -150,6 +154,7 @@
       setup: setupWords(state.setup),
     }[state.view] ?? ["Opening Perry…", ""];
     el("skeleton").hidden = !loading;
+    el("note").hidden = !starting;
     el("message").className = loading ? "sr" : "";
     el("title").textContent = title;
     el("text").textContent = [state.notice, state.view === "pair" ? "" : state.reason, text].filter(Boolean).join(" ");
@@ -157,9 +162,7 @@
     if (state.view === "pair" && !el("address").value) el("address").value = state.address ?? "";
     el("pair").disabled = Boolean(state.busy);
     const down = state.view === "down";
-    const start = down && !paired && state.canStart;
-    button("start", start, true);
-    button("retry", (down && !start) || state.view === "other", !(state.view === "other"));
+    button("retry", down || state.view === "other", !(state.view === "other"));
     button("pair-again", paired && (down || state.view === "other"), state.view === "other");
     const choosing = state.view === "pair" && state.canSetUp;
     el("here").hidden = el("or").hidden = el("elsewhere").hidden = !choosing;
@@ -227,7 +230,6 @@
     addEventListener("pagehide", off, { once: true });
     void bridge.state().then(render);
   }
-  el("start").addEventListener("click", () => void bridge.start());
   el("retry").addEventListener("click", () => void bridge.retry());
   el("pair-again").addEventListener("click", () => void bridge.pairAgain());
   el("set-up").addEventListener("click", () => void bridge.setUp());

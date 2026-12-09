@@ -51,10 +51,11 @@ const RETRY_AFTER_MAX_MS = 5 * 60_000;
  * `onData(snapshot)` after each refetch; `onStatus(status, reason)` with
  * "connected", "down" (with why, when known) or "other" (another Perry at a
  * paired address); `onRefused()` when the server no longer takes the key;
- * `onMoved(base)` when another of a paired Perry's addresses answers instead,
+ * `onAway()` each time he is tried and doesn't answer, so also while the status
+ * stays "down"; `onMoved(base)` when another of a paired Perry's addresses answers instead,
  * for the caller to connect over it. `close()` ends everything.
  */
-export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onError, onMoved = () => {} }) {
+export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onError, onAway = () => {}, onMoved = () => {} }) {
   const lifetime = new AbortController();
   const results = new Map();
   let status = null;
@@ -70,6 +71,7 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
   const refusedHere = new Set();
 
   const say = (next, why) => {
+    if (!closed && next === "down") onAway();
     if (closed || (next === status && why === reason)) return;
     status = next;
     reason = why;
@@ -184,6 +186,8 @@ export function watchPerry({ fetch, connection, onData, onStatus, onRefused, onE
         paused: value("pause") ? Boolean(value("pause").paused) : undefined,
         shortcuts: value("shortcuts"),
         meetings: value("meetings"),
+        // Hold-to-talk's keys, as Settings has them.
+        talkHotkey: value("shortcuts")?.shortcuts?.desktopTalk,
       });
     } catch (error) {
       if (closed || refused(error)) return;

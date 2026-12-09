@@ -314,9 +314,9 @@ Windows background logs omit detailed child output, which can contain private
 chat titles, commands or credentials. For full troubleshooting output, run
 `perry stop`, then `perry run` in your own terminal; it uses the same checkout,
 configuration and environment. An existing instance must be stopped first.
-Perry never hides that terminal. After ten consecutive short-lived child
-failures, automatic retries stop; the tray and logs report the failure. Use
-`perry stop` then `perry start` after fixing it.
+Perry never hides that terminal. A child that keeps failing is started again
+after longer and longer waits, up to five minutes; the logs report each failure.
+Use `perry stop` then `perry start` after fixing it to try at once.
 
 The service remembers the `PATH` it was installed from (launchd and systemd
 start services with a bare one), and any `PERRY_HOME`, `PERRY_PORT`, `PERRY_HOST`, `PERRY_CODEX_SANDBOX`,
@@ -377,8 +377,9 @@ both.
   doesn't sign it out either, since that would sign you out of Claude Code in
   your terminal too: run `claude auth logout` for that.
 - **Models.** Claude Code's own list for your account, as its last session
-  gave it; until one has run, its aliases (`default`, `sonnet`, `opus`, `haiku`).
-  Chat names and the reviewer use `haiku` on a Claude chat
+  gave it; until one has run, a starting list (Default, Fable 5.2, Opus 5.5,
+  Sonnet 5.5, Haiku 5.5).
+  Chat names and the reviewer use its Haiku model on a Claude chat
   (`PERRY_CLAUDE_TITLE_MODEL`, `PERRY_CLAUDE_REVIEW_MODEL` pick another).
 - **Access.** Ask uses Claude Code's default mode: anything that is not
   read-only is asked, in the dashboard or the runner's terminal. On macOS, Linux
@@ -444,9 +445,10 @@ Perry's saved memories with Telegram while keeping their histories separate.
 
 The sidebar holds New chat, Search, Board, To-dos, Riff, Meetings, Library,
 your projects and your chats. Board brings together work, schedules and
-decisions that need you. Open Brain and Apps & skills from your account menu
-or Settings. At the bottom are the desktop pet and your account menu, which
-also opens Usage, the theme, Settings and Sign out. Settings
+decisions that need you. At the bottom are the desktop pet and one row: your
+avatar, which opens the account menu (Pause, the theme, Report a problem and Sign
+out), icons for Settings, Brain, Apps & skills and Usage, and the update button.
+With the sidebar folded to icons, the avatar's menu also holds those four. Settings
 puts everything else in sections down its left: General, Engines, Devices,
 Access & approvals, Notifications, Telegram, WhatsApp, Desktop pet,
 People, Logins & secrets, Dashboard key, Internet and Activity log. Each key is entered
@@ -577,9 +579,9 @@ them. Check `perry logs` and **Settings → Activity log** for details.
 you. Choose one in Settings → Engines, or pick a model for that chat,
 and send the message again.
 
-**"The runner for this chat is offline" in chat.** Every reply comes from an
-engine on a connected machine. Start Perry with `perry start` (or the runner on
-the other machine) and check the engine's account in Settings → Engines.
+**"This chat's computer is offline" in chat.** Every reply comes from an engine
+on a connected machine. Open Perry on that computer (or run `perry start` there,
+where he runs without the app) and check the engine's account in Settings → Engines.
 
 **Codex's commands all fail on Linux.** Its sandbox needs user namespaces; see
 "Codex's sandbox" above, and run `pnpm run doctor -- --machine`.

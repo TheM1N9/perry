@@ -45,7 +45,12 @@ end run`;
   <key>OSAAppletShowStartupScreen</key><false/>
 </dict></plist>
 `);
-  execFileSync("/usr/bin/sips", ["-s", "format", "icns", join(config.pet, "icon@2x.png"), "--out", join(contents, "Resources", "applet.icns")], { stdio: "pipe" });
+  // The app's icon on Apple's grid, its rounded square at 412 of 512 with a clear margin: sips pads with
+  // transparency, and writes an icon no larger than 512.
+  const icon = join(contents, "Resources", "applet.png");
+  execFileSync("/usr/bin/sips", ["-Z", "412", "-p", "512", "512", join(config.pet, "app-icon.png"), "--out", icon], { stdio: "pipe" });
+  execFileSync("/usr/bin/sips", ["-s", "format", "icns", icon, "--out", join(contents, "Resources", "applet.icns")], { stdio: "pipe" });
+  rmSync(icon);
   writeFileSync(marker(app), JSON.stringify(config));
   execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", app], { stdio: "pipe" });
 }

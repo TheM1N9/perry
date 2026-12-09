@@ -111,28 +111,6 @@ const MEMORIES_MARKER = /\n?<!-- memories: ([^>]+) -->/;
 
 const ATTACHMENTS_MARKER = /\n?<!-- attachments:([^>]+) -->\s*$/;
 
-function assistantMedia(text: string): Array<{ url: string; fileName: string; contentType: string }> {
-  const found = new Set<string>();
-  const result: Array<{ url: string; fileName: string; contentType: string }> = [];
-  const pattern = /(?:!\[[^\]]*\]|\[[^\]]*\])\((https?:\/\/[^)\s]+)\)|(?<![\w"'=])(https?:\/\/[^\s)]+\.(?:png|jpe?g|gif|webp|svg|mp4|webm|mov|mp3|wav|m4a)(?:\?[^\s)]*)?)/gi;
-  for (const match of text.matchAll(pattern)) {
-    const url = match[1] ?? match[2];
-    if (!url || found.has(url)) continue;
-    found.add(url);
-    const clean = url.split("?")[0];
-    const extension = clean.split(".").pop()?.toLowerCase() ?? "";
-    // A link to a page is just a link; only real media files become players.
-    const contentType = ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(extension)
-      ? `image/${extension === "jpg" ? "jpeg" : extension}`
-      : ["mp4", "webm", "mov"].includes(extension) ? `video/${extension === "mov" ? "quicktime" : extension}`
-        : ["mp3", "wav", "m4a"].includes(extension) ? `audio/${extension === "mp3" ? "mpeg" : extension === "m4a" ? "mp4" : extension}`
-          : null;
-    if (!contentType) continue;
-    result.push({ url, fileName: clean.split("/").pop() || "shared media", contentType });
-  }
-  return result;
-}
-
 function webChat(conversation: Doc<"conversations"> | null) {
   if (!conversation || conversation.channel !== WEB_CHANNEL) {
     throw new Error("Chat not found.");
@@ -1133,7 +1111,7 @@ export const getChatMessages = query({
             ? attachmentMap.get(messageKey) ?? []
             : recovered
               ? attachmentMap.get(`codex-${recovered._id}`) ?? []
-              : doc.message?.role === "assistant" ? assistantMedia(raw) : [],
+              : [],
         };
       }).filter((message) => (message.text.trim().length > 0 || message.attachments.length > 0)
         && !taskBrief(conversation, message.role, message.text));
@@ -2236,7 +2214,7 @@ export const deleteMonitor = mutation({
   },
 });
 
-/** Set a goal aside from the Board, or bring it back: Undo is the same call with `archived` false. */
+/** Set a goal aside from the Board, or bring it back with `archived` false. */
 export const archiveGoal = mutation({
   args: { key: vKey, id: v.id("goals"), archived: v.boolean() },
   returns: v.null(),
@@ -2359,7 +2337,7 @@ export const getInbox = query({
       if (!turn.deliverySeenAt && turn.deliveryError) items.push({ kind: "delivery", id: turn._id, title: "WhatsApp reply needs attention", text: turn.deliveryError, at: turn.outgoingQueuedAt ?? turn.createdAt, revision: deliveryRevision(turn.deliveryError), chatId: turn.conversationId });
     }
     for (const row of await ctx.db.query("scheduledFailures").withIndex("by_created").order("desc").filter(q => q.eq(q.field("seenAt"), undefined)).take(100)) {
-      if (!row.seenAt) items.push({ kind: "delivery", id: row._id, title: `Scheduled work ${row.state}`, text: `${row.functionName} (${row.scheduleId}). Inspect the existing task and server log before retrying; an uncertain action may already have happened.`, at: row.createdAt, revision: deliveryRevision(row.state, row.functionName, row.scheduleId), system: true });
+      if (!row.seenAt) items.push({ kind: "delivery", id: row._id, title: `Scheduled work ${row.state}`, text: row.state === "failed" ? `${row.functionName} (${row.scheduleId}) stopped with an error. Inspect the server log before retrying.` : `${row.functionName} (${row.scheduleId}). Inspect the existing task and server log before retrying; an uncertain action may already have happened.`, at: row.createdAt, revision: deliveryRevision(row.state, row.functionName, row.scheduleId), system: true });
     }
     for (const row of await ctx.db.query("whatsappInbox").withIndex("by_state", q => q.eq("state", "failed")).order("desc").filter(q => q.eq(q.field("seenAt"), undefined)).take(100)) {
       if (!row.seenAt) items.push({ kind: "delivery", id: row._id, title: "WhatsApp input could not be accepted", text: row.error ?? "Intake failed after five attempts. Resend this message after checking the connection.", at: row.createdAt, revision: deliveryRevision(row.state, row.error) });

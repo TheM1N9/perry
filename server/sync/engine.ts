@@ -599,7 +599,7 @@ export class SyncEngine implements SyncControl {
       if (!reply.credentialKey) throw new ArgumentError(`${payload.n} did not send its credential key.`);
       const backup = await this.backupBeforeJoin();
       if (setupCopy) {
-        if (readFileSync(settingsFile, "utf8") !== envText) throw new ArgumentError("Perry's settings changed during pairing. Choose Restart Perry in the Perry app's menu, then try a new sync code.");
+        if (readFileSync(settingsFile, "utf8") !== envText) throw new ArgumentError("Perry's settings changed during pairing. In the Perry app's menu, choose Troubleshooting, then Restart Perry. Then try a new sync code.");
         const next = `${settingsFile}.${randomUUID()}.tmp`;
         try {
           writeFileSync(next, withoutSetupKey, { mode: 0o600, flag: "wx", flush: true });
