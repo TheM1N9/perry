@@ -22,7 +22,7 @@ function Shot({ src, title, focus }: { src: string; title: string; focus: { x: n
 
 /** A card that swaps in when its note is active. */
 function Show({ when, children, className = "" }: { when: boolean; children: ReactNode; className?: string }) {
-  return when ? <div className={`swap absolute z-10 ${className}`}>{children}</div> : null;
+  return when ? <div className={`swap-in absolute z-10 ${className}`}>{children}</div> : null;
 }
 
 /* ───────── 01 · all your computers ───────── */
@@ -93,7 +93,7 @@ function Meetings({ a }: { a: number }) {
       <Show when={a === 0} className="bottom-[7%] right-[7%]">
         <div className="flex items-end gap-2"><Sticker className="mb-14 w-[220px] rounded-br-md"><b>You&apos;re in a call. Take notes?</b><p className="flex items-center gap-1.5 text-[12.5px] text-ink-3"><Logo icon={siGooglemeet} size={12} />Launch sync</p>
           <div className="mt-2 flex gap-1.5 text-[12.5px] font-semibold"><span className="rounded-lg bg-ink px-3 py-1 text-white">Take notes</span><span className="rounded-lg bg-black/[0.06] px-2.5 py-1">Not now</span></div></Sticker>
-          <Clay width={110} className="w-[110px]" /></div>
+          <Clay width={110} className="fade w-[110px]" /></div>
       </Show>
       <Show when={a === 1} className="bottom-[7%] left-[9%] right-[9%]">
         <Sticker className="px-4 py-3.5">
@@ -155,7 +155,7 @@ export function Features() {
         <h2 className="rise serif mx-auto max-w-[17ch] text-[48px] md:text-[72px]">Other assistants tell you how. Perry just does it.</h2>
         <p className="rise mt-5 text-[18px] text-ink-3" style={d(160)}>Perry works on your computer, with your files, apps and accounts.</p>
       </Seen>
-      <Chapter id="computers" label="All your computers" backdrop="/v7/panel-sky.jpg" title="Ask from your laptop. Let the gaming PC do the heavy lifting."
+      <Chapter id="computers" label="All your computers" backdrop="/v7/panel-sky.jpg" title="Ask from your laptop. Let your PC or server do the heavy lifting."
         notes={[{ title: "Ask on any of them", line: "Pair your computers once. Each runs all of Perry, synced both ways." },
           { title: "Say “do this on my PC”", line: "The chat moves to the computer that has what the job needs, files and all." },
           { title: "Get the result anywhere", line: "When it's done, the link lands on your phone." }]}

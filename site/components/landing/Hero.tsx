@@ -65,30 +65,30 @@ export function Hero() {
         {/* frosted cards: what he does, front layer */}
         <div className="hidden lg:block">
           <Layer x={x} y={y} depth={22} style={{ left: "6%", top: "20%" }}>
-            <div className="enter" style={piece(820)}><div className="glass drift w-[230px] rotate-[-6deg] rounded-[18px] px-3.5 py-3 text-[14px]" style={{ ["--t" as string]: "9s" }}>
+            <div className="drift" style={{ ["--t" as string]: "9s" }}><div className="glass enter w-[230px] rotate-[-6deg] rounded-[18px] px-3.5 py-3 text-[14px]" style={piece(820)}>
               <p className="flex items-center gap-2 text-[12.5px] font-semibold"><Logo icon={siWhatsapp} size={15} />Perry<span className="ml-auto font-normal text-ink-3">now</span></p>
               <p className="mt-1">Done. 212 files sorted, nothing deleted.</p></div></div>
           </Layer>
           <Layer x={x} y={y} depth={26} style={{ left: "5%", top: "54%" }}>
-            <div className="enter" style={piece(880)}><div className="drift w-[220px] rotate-[5deg] rounded-[18px] bg-[#fff4d6]/85 px-3.5 py-3 text-[14px] shadow-[inset_0_1px_0_#fff,0_0_0_1px_rgb(0_0_0/0.06),0_30px_60px_-24px_rgb(70_50_15/0.45)] backdrop-blur-xl" style={{ ["--t" as string]: "8s", ["--p" as string]: "-2s" }}>
+            <div className="drift" style={{ ["--t" as string]: "8s", ["--p" as string]: "-2s" }}><div className="enter w-[220px] rotate-[5deg] rounded-[18px] bg-[#fff4d6]/85 px-3.5 py-3 text-[14px] shadow-[inset_0_1px_0_#fff,0_0_0_1px_rgb(0_0_0/0.06),0_30px_60px_-24px_rgb(70_50_15/0.45)] backdrop-blur-xl" style={piece(880)}>
               <p className="text-[11.5px] font-bold tracking-wide text-amber">NEEDS YOU</p><p className="mt-1 font-semibold">Send the reply to Dana?</p>
               <div className="mt-2.5 flex gap-1.5 text-[12.5px] font-semibold"><span className="rounded-lg bg-ink px-3 py-1 text-white">Allow</span><span className="rounded-lg bg-black/[0.06] px-2.5 py-1">Edit</span></div></div></div>
           </Layer>
           <Layer x={x} y={y} depth={24} style={{ right: "4%", top: "21%" }}>
-            <div className="enter" style={piece(940)}><div className="glass drift rotate-[6deg] rounded-[18px] px-3.5 py-3 text-[13px]" style={{ ["--t" as string]: "8.5s", ["--p" as string]: "-1s" }}>
+            <div className="drift" style={{ ["--t" as string]: "8.5s", ["--p" as string]: "-1s" }}><div className="glass enter rotate-[6deg] rounded-[18px] px-3.5 py-3 text-[13px]" style={piece(940)}>
               <b>Moved to Gaming PC</b><p className="text-ink-3">Rendering · 77%</p>
               <div className="mt-2 h-1.5 w-40 rounded-full bg-black/[0.07]"><div className="h-full w-[77%] rounded-full bg-teal" /></div></div></div>
           </Layer>
           <Layer x={x} y={y} depth={28} style={{ right: "6%", top: "53%" }}>
-            <div className="enter" style={piece(1000)}><div className="drift w-[230px] rotate-[-4deg] rounded-[18px] bg-[#eaf4f2]/85 px-3.5 py-3 text-[13px] shadow-[inset_0_1px_0_#fff,0_0_0_1px_rgb(0_0_0/0.06),0_30px_60px_-24px_rgb(70_50_15/0.45)] backdrop-blur-xl" style={{ ["--t" as string]: "9.5s", ["--p" as string]: "-3s" }}>
+            <div className="drift" style={{ ["--t" as string]: "9.5s", ["--p" as string]: "-3s" }}><div className="enter w-[230px] rotate-[-4deg] rounded-[18px] bg-[#eaf4f2]/85 px-3.5 py-3 text-[13px] shadow-[inset_0_1px_0_#fff,0_0_0_1px_rgb(0_0_0/0.06),0_30px_60px_-24px_rgb(70_50_15/0.45)] backdrop-blur-xl" style={piece(1000)}>
               <p className="flex items-center gap-2 text-[12.5px] font-semibold"><Logo icon={siGooglemeet} size={15} />Launch sync · notes</p>
               <p className="mt-1.5 leading-relaxed">☐ Sam: QA plan by Fri<br />☐ Dana: press note, Dec 12</p></div></div>
           </Layer>
           <Layer x={x} y={y} depth={16} style={{ left: "27%", top: "12%" }}>
-            <div className="enter" style={piece(1060)}><span className="glass drift inline-flex rotate-[-6deg] items-center gap-2 rounded-full px-3.5 py-2 text-[13px] font-semibold" style={{ ["--t" as string]: "7s" }}><Logo icon={siGooglecalendar} size={14} />Thu 14:00 · Dana</span></div>
+            <div className="drift" style={{ ["--t" as string]: "7s" }}><span className="glass enter inline-flex rotate-[-6deg] items-center gap-2 rounded-full px-3.5 py-2 text-[13px] font-semibold" style={piece(1060)}><Logo icon={siGooglecalendar} size={14} />Thu 14:00 · Dana</span></div>
           </Layer>
           <Layer x={x} y={y} depth={18} style={{ right: "25%", top: "11%" }}>
-            <div className="enter" style={piece(1100)}><span className="drift inline-flex rotate-[-7deg] items-center gap-2 rounded-full bg-[#f0ecff]/85 px-3.5 py-2 text-[13px] font-semibold shadow-[inset_0_1px_0_#fff,0_0_0_1px_rgb(0_0_0/0.06),0_24px_48px_-20px_rgb(70_50_15/0.4)] backdrop-blur-xl" style={{ ["--t" as string]: "8s", ["--p" as string]: "-2s" }}>🧠 Remembered: aisle seats</span></div>
+            <div className="drift" style={{ ["--t" as string]: "8s", ["--p" as string]: "-2s" }}><span className="enter inline-flex rotate-[-7deg] items-center gap-2 rounded-full bg-[#f0ecff]/85 px-3.5 py-2 text-[13px] font-semibold shadow-[inset_0_1px_0_#fff,0_0_0_1px_rgb(0_0_0/0.06),0_24px_48px_-20px_rgb(70_50_15/0.4)] backdrop-blur-xl" style={piece(1100)}>🧠 Remembered: aisle seats</span></div>
           </Layer>
         </div>
 

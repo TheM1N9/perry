@@ -15,8 +15,8 @@ export function AppLogo({ size = 32, className = "" }: { size?: number; classNam
 /** Perry's clay face in a circle: his avatar in chats and on cards. */
 export function Face({ size = 24, className = "" }: { size?: number; className?: string }) {
   return (
-    <span aria-hidden className={`inline-block shrink-0 overflow-hidden rounded-full bg-teal-soft ${className}`} style={{ width: size, height: size }}>
-      <Image src="/v7/perry-fedora-face.png" alt="" width={size * 2} height={size * 2} className="h-full w-full scale-[1.9] object-cover" style={{ objectPosition: "50% 50%", transformOrigin: "50% 48%" }} />
+    <span aria-hidden className={`inline-block shrink-0 overflow-hidden rounded-full bg-[#14213a] ${className}`} style={{ width: size, height: size }}>
+      <Image src="/v7/logo.png" alt="" width={size * 2} height={size * 2} className="h-full w-full scale-[1.14] object-cover" />
     </span>
   );
 }
