@@ -402,8 +402,8 @@ try {
     // --- Every screen the window can show instead of the dashboard ---
     const screens: Array<[string, string, object]> = [
       ["loading", "screen-loading.png", {}],
-      ["down", "screen-not-running.png", { canStart: true }],
-      ["down", "screen-not-running-cannot-start.png", { canStart: false, reason: "Perry didn't start.", details: "perry start\nerror: port 7377 is in use by another program" }],
+      ["down", "screen-could-not-open.png", { reason: "Perry needs port 7377, and another program on this computer is using it. Quit that program, then try again." }],
+      ["down", "screen-could-not-open-details.png", { reason: "Something keeps it from starting. To see what, choose Troubleshooting → Check for problems in Perry's menu.", details: "perry start\nthe dashboard exited (1)" }],
       ["down", "screen-unreachable.png", { mode: "paired", address: "https://perry-desk.example.ts.net" }],
       ["starting", "screen-starting.png", {}],
       ["updating", "screen-updating.png", {}],

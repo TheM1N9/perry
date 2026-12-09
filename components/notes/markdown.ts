@@ -11,7 +11,7 @@ import Image from "@tiptap/extension-image";
  * with anything else (HTML, footnotes, front matter) opens as its
  * Markdown instead, so nothing in it is lost on the way through the editor.
  */
-export const documentExtensions = () => [
+export const documentExtensions = (image = Image) => [
   StarterKit.configure({
     underline: false,
     link: { openOnClick: false, autolink: false },
@@ -20,7 +20,7 @@ export const documentExtensions = () => [
   TableKit.configure({ table: { resizable: false } }),
   TaskList,
   TaskItem.configure({ nested: true }),
-  Image.configure({ HTMLAttributes: { loading: "lazy", referrerpolicy: "no-referrer" } }),
+  image.configure({ HTMLAttributes: { loading: "lazy", referrerpolicy: "no-referrer" } }),
 ];
 
 let manager: MarkdownManager | null = null;

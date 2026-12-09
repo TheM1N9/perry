@@ -38,6 +38,7 @@ import { pictureOf, stepCard, type StepCard } from "./lib/steps";
 import { diagnostics } from "./lib/internet";
 import { choiceForChat } from "./routing";
 import { questionAnswerText } from "../lib/interactive";
+import { updateIn } from "./lib/plain";
 import { citedMemories } from "../lib/reply-text";
 import { recheckInternetConnections } from "./composio";
 import { findBrowser } from "./lib/browser";
@@ -69,6 +70,8 @@ export type ChatMessage = {
   failure?: TurnFailure;
   role: string;
   text: string;
+  /** An update to a running task, shown as the owner's words: its task carries on from it, so the chat never goes back to it. */
+  taskUpdate?: true;
   createdAt: number;
   /** Its files; one deleted from the Library is `removed`, with no address. */
   attachments: Array<{ id?: Id<"chatAttachments">; url: string; fileName: string; contentType: string; removed?: true }>;
@@ -107,28 +110,6 @@ export type QueuedTurn = {
 const MEMORIES_MARKER = /\n?<!-- memories: ([^>]+) -->/;
 
 const ATTACHMENTS_MARKER = /\n?<!-- attachments:([^>]+) -->\s*$/;
-
-function assistantMedia(text: string): Array<{ url: string; fileName: string; contentType: string }> {
-  const found = new Set<string>();
-  const result: Array<{ url: string; fileName: string; contentType: string }> = [];
-  const pattern = /(?:!\[[^\]]*\]|\[[^\]]*\])\((https?:\/\/[^)\s]+)\)|(?<![\w"'=])(https?:\/\/[^\s)]+\.(?:png|jpe?g|gif|webp|svg|mp4|webm|mov|mp3|wav|m4a)(?:\?[^\s)]*)?)/gi;
-  for (const match of text.matchAll(pattern)) {
-    const url = match[1] ?? match[2];
-    if (!url || found.has(url)) continue;
-    found.add(url);
-    const clean = url.split("?")[0];
-    const extension = clean.split(".").pop()?.toLowerCase() ?? "";
-    // A link to a page is just a link; only real media files become players.
-    const contentType = ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(extension)
-      ? `image/${extension === "jpg" ? "jpeg" : extension}`
-      : ["mp4", "webm", "mov"].includes(extension) ? `video/${extension === "mov" ? "quicktime" : extension}`
-        : ["mp3", "wav", "m4a"].includes(extension) ? `audio/${extension === "mp3" ? "mpeg" : extension === "m4a" ? "mp4" : extension}`
-          : null;
-    if (!contentType) continue;
-    result.push({ url, fileName: clean.split("/").pop() || "shared media", contentType });
-  }
-  return result;
-}
 
 function webChat(conversation: Doc<"conversations"> | null) {
   if (!conversation || conversation.channel !== WEB_CHANNEL) {
@@ -441,7 +422,7 @@ async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolea
     return words.length > 120 ? `${words.slice(0, 119).trimEnd()}…` : words;
   };
   // The words alone, as getChatMessages shows them: no attachments or cited-memories marker, a question's answer as its words.
-  const words = (text: string) => line(questionAnswerText(text.replace(ATTACHMENTS_MARKER, "").replace(MEMORIES_MARKER, "").trimEnd()));
+  const words = (text: string) => line(shownText(chat, text.replace(ATTACHMENTS_MARKER, "").replace(MEMORIES_MARKER, "").trimEnd()));
   if (chat.providerAgent) return chat.providerAgent.text ? words(chat.providerAgent.text) || undefined : undefined;
   const sent = (chat.outbox ?? []).filter((item) => item.at > Date.now() - OUTBOX_TTL_MS).map((item) => ({ text: item.text, at: item.at }));
   if (busy) {
@@ -457,7 +438,7 @@ async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolea
   let saved: Doc<"agentMessages"> | undefined;
   if (threadId) for await (const message of ctx.db.query("agentMessages").withIndex("by_thread_order", (q) => q.eq("threadId", threadId)).order("desc")) {
     recent.push(message);
-    if ((message.message.role === "user" || message.message.role === "assistant") && !taskBrief(chat, message.message.role, message.text) && words(message.text)) { saved = message; break; }
+    if ((message.message.role === "user" || message.message.role === "assistant") && !taskBrief(chat, message.message.role, shownText(chat, message.text ?? "")) && words(message.text)) { saved = message; break; }
     if (recent.length >= PREVIEW_SCAN) break;
   }
   // What is not saved yet is newest, as getChatMessages shows it after the history, whatever its time says. One whose
@@ -468,6 +449,9 @@ async function previewOf(ctx: QueryCtx, chat: Doc<"conversations">, busy: boolea
   if (newest) return words(newest.text);
   return saved ? words(saved.text) : undefined;
 }
+
+/** A message's words as its chat shows them: an owner's update to a task without the brief sent along with it. */
+const shownText = (chat: Doc<"conversations">, text: string) => (chat.taskId && updateIn(text, chat.taskId)) ?? questionAnswerText(text);
 
 /** A task chat's brief, the prompt its background task was started with: kept out of what the chat shows. */
 function taskBrief(chat: Doc<"conversations">, role: string | undefined, text: string) {
@@ -495,7 +479,7 @@ async function matching(searchThreads: (args: { text: string; threadIds: string[
   return {
     chats: matched,
     snippets: new Map(matched.map((chat) => {
-      const text = questionAnswerText(found.get(chat.threadId) ?? "");
+      const text = shownText(chat, found.get(chat.threadId) ?? "");
       const start = Math.max(0, text.toLocaleLowerCase().indexOf(needle) - 50);
       return [chat._id, text.slice(start, start + 160)];
     })),
@@ -1111,7 +1095,7 @@ export const getChatMessages = query({
               attachmentMap.has(`codex-${turn._id}`),
             )
           : undefined;
-        const text = questionAnswerText((marker ? raw.slice(0, marker.index) : raw).replace(MEMORIES_MARKER, "").trimEnd());
+        const text = shownText(conversation, (marker ? raw.slice(0, marker.index) : raw).replace(MEMORIES_MARKER, "").trimEnd());
         return {
           id: doc._id,
           ...(doc.ownerReaction || doc.perryReaction ? { reactions: { owner: doc.ownerReaction, perry: doc.perryReaction } } : {}),
@@ -1120,13 +1104,14 @@ export const getChatMessages = query({
           role: doc.message?.role ?? "assistant",
           text: doc.message?.role === "assistant" && failureRuns.get(doc.runId ?? "")?.error === STOPPED
             ? text.replace(/\n*_Stopped\._$/, "").trimEnd() : text,
+          ...(conversation.taskId && updateIn(raw, conversation.taskId) !== undefined ? { taskUpdate: true as const } : {}),
           createdAt: doc._creationTime,
           ...(memories.length ? { memories } : {}),
           attachments: messageKey
             ? attachmentMap.get(messageKey) ?? []
             : recovered
               ? attachmentMap.get(`codex-${recovered._id}`) ?? []
-              : doc.message?.role === "assistant" ? assistantMedia(raw) : [],
+              : [],
         };
       }).filter((message) => (message.text.trim().length > 0 || message.attachments.length > 0)
         && !taskBrief(conversation, message.role, message.text));
@@ -1187,7 +1172,7 @@ async function steersOf(ctx: QueryCtx, turns: Doc<"codexTurns">[]): Promise<Doc<
  * it) until its reply is saved with it.
  */
 function inFlight(conversation: Doc<"conversations">, turns: Doc<"codexTurns">[], steers: Doc<"codexSteers">[], activeOutput: ReadonlySet<string>): InFlight[] {
-  const entry = (prompt: string, at: number): InFlight => ({ prompt, at, text: questionAnswerText(prompt.replace(ATTACHMENTS_MARKER, "").trimEnd()) });
+  const entry = (prompt: string, at: number): InFlight => ({ prompt, at, text: shownText(conversation, prompt.replace(ATTACHMENTS_MARKER, "").trimEnd()) });
   const running = turns.find((turn) => turn.status === "running") ?? null;
   const byId = new Map(turns.map((turn) => [turn._id, turn]));
   const next = running ? undefined : turns.filter((turn) => turn.status === "queued" && !turn.waiting && turn.finalizedAt === undefined).sort(byQueuePosition)[0];
@@ -1437,6 +1422,11 @@ export const rewindChat = mutation({
       .withIndex("by_thread_order", (q) => q.eq("threadId", target.threadId).lte("order", target.order))
       .order("desc").filter((q) => q.eq(q.field("message.role"), "user")).first();
     if (!sent) throw new ArgumentError("That message is no longer in this chat.");
+    const replaced = await ctx.db.query("agentMessages")
+      .withIndex("by_thread_order", (q) => q.eq("threadId", sent.threadId).gte("order", sent.order)).collect();
+    if (chat.taskId && replaced.some((message) => message.message.role === "user" && updateIn(message.text ?? "", chat.taskId!) !== undefined)) {
+      throw new ArgumentError("That would remove an update you sent to this task.");
+    }
     const raw = sent.text;
     const marker = raw.match(ATTACHMENTS_MARKER);
     const originalKey = marker?.[1]?.trim();
@@ -1473,8 +1463,6 @@ export const rewindChat = mutation({
       }
     }
     await ctx.runMutation(internal.conversations.rewind, { id: chat._id });
-    const replaced = await ctx.db.query("agentMessages")
-      .withIndex("by_thread_order", (q) => q.eq("threadId", sent.threadId).gte("order", sent.order)).collect();
     await deleteMessages(ctx, replaced.map((message) => message._id));
     const prompt = attachmentIds.length ? `${text}\n\n<!-- attachments: ${messageKey} -->`.trim() : text;
     await ctx.db.patch(chat._id, {
@@ -2226,7 +2214,7 @@ export const deleteMonitor = mutation({
   },
 });
 
-/** Set a goal aside from the Board, or bring it back: Undo is the same call with `archived` false. */
+/** Set a goal aside from the Board, or bring it back with `archived` false. */
 export const archiveGoal = mutation({
   args: { key: vKey, id: v.id("goals"), archived: v.boolean() },
   returns: v.null(),
@@ -2349,7 +2337,7 @@ export const getInbox = query({
       if (!turn.deliverySeenAt && turn.deliveryError) items.push({ kind: "delivery", id: turn._id, title: "WhatsApp reply needs attention", text: turn.deliveryError, at: turn.outgoingQueuedAt ?? turn.createdAt, revision: deliveryRevision(turn.deliveryError), chatId: turn.conversationId });
     }
     for (const row of await ctx.db.query("scheduledFailures").withIndex("by_created").order("desc").filter(q => q.eq(q.field("seenAt"), undefined)).take(100)) {
-      if (!row.seenAt) items.push({ kind: "delivery", id: row._id, title: `Scheduled work ${row.state}`, text: `${row.functionName} (${row.scheduleId}). Inspect the existing task and server log before retrying; an uncertain action may already have happened.`, at: row.createdAt, revision: deliveryRevision(row.state, row.functionName, row.scheduleId), system: true });
+      if (!row.seenAt) items.push({ kind: "delivery", id: row._id, title: `Scheduled work ${row.state}`, text: row.state === "failed" ? `${row.functionName} (${row.scheduleId}) stopped with an error. Inspect the server log before retrying.` : `${row.functionName} (${row.scheduleId}). Inspect the existing task and server log before retrying; an uncertain action may already have happened.`, at: row.createdAt, revision: deliveryRevision(row.state, row.functionName, row.scheduleId), system: true });
     }
     for (const row of await ctx.db.query("whatsappInbox").withIndex("by_state", q => q.eq("state", "failed")).order("desc").filter(q => q.eq(q.field("seenAt"), undefined)).take(100)) {
       if (!row.seenAt) items.push({ kind: "delivery", id: row._id, title: "WhatsApp input could not be accepted", text: row.error ?? "Intake failed after five attempts. Resend this message after checking the connection.", at: row.createdAt, revision: deliveryRevision(row.state, row.error) });

@@ -45,6 +45,8 @@ const PET_CALLS: Record<string, "which pet" | true> = {
   "usage:limits": true,
   // His pictures of the screen, sent into a chat and shown in it (app/api/media).
   "media:canStoreLocally": true, "media:localAttachment": true,
+  // A picture from the web in a reply, when the owner asks to see it.
+  "web:picture": true,
   // What his page also asks, and was refused on another computer: a reply as it streams, the owner's timezone,
   // and opening a dashboard page in a tab already open.
   "turnStreams:getChatStream": true, "jobs:setTimezone": true, "pet:askToOpen": true, "pet:claimOpen": true,

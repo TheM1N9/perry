@@ -54,6 +54,19 @@ harness's `finish` is the verdict: `passed` is true only when every check passed
     one message.
 12. `veryLongContentFits`: a 3,000-character message with an unbroken 640-character word scrolls nothing sideways.
 
+## A chat's agents
+
+`bun artifacts/ux-chat/agents.ts /tmp/ux-agents` is a run of its own, with a Perry of its own: a chat with every kind of
+agent it can have (a sub-agent of the engine's own, told to Perry as the runner tells it; background tasks with a chat
+of their own that finish, fail, ask, stream and wait for an approval; a task tracked in the chat's own turn; an agent
+with nothing recorded), each opened from the chat. It checks that a click opens the agent's tab in the chat's panel and
+leaves the address, the place in the chat and the draft alone; that each agent has one tab, kept per chat and over a
+reload, at most twelve, and said to be deleted when it is; that a tab updates while its agent works, and answers,
+updates, approves, retries and stops it; that Cmd or Ctrl+click and a middle click stay links; that Enter, the arrow keys,
+Delete and Escape work and focus returns to the row; that Escape in the panel leaves the chat's reply going, and in the
+chat still stops it; that an update stays with its task, edited or stopped; that nothing jumps as a tab loads; and the panel in a narrow window and on a phone, light and dark.
+`--label before` only photographs where a click goes on a build of the code before.
+
 ## Before and after
 
 The before numbers come from the same run on a build of `origin/main` before this change (`--only perf --label

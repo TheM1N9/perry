@@ -609,7 +609,7 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
         {preview ? <h1 className="mb-6 text-[1.625rem] font-semibold leading-tight tracking-[-0.02em] md:text-[2rem]">{preview.title}</h1>
           : proposal?.title && proposal.title !== draft.title ? <h1 className="mb-6 text-[1.625rem] font-semibold leading-tight tracking-[-0.02em] md:text-[2rem]"><del className="text-muted-foreground">{draft.title}</del> <ins className="rounded-[3px] bg-primary/12 no-underline">{proposal.title}</ins></h1>
           : <input aria-label="Title" value={UNTITLED.has(draft.title) ? "" : draft.title} maxLength={160} placeholder="Untitled" data-riff-title
-            className="mb-6 w-full rounded-sm bg-transparent text-[1.625rem] font-semibold leading-tight tracking-[-0.02em] outline-none placeholder:text-muted-foreground/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 md:text-[2rem]"
+            className="mb-6 w-full rounded-sm bg-transparent text-[1.625rem] font-semibold leading-tight tracking-[-0.02em] outline-none placeholder:text-muted-foreground/50 md:text-[2rem]"
             onChange={(event) => controller.edit({ title: event.target.value || "Untitled" })} onBlur={() => void controller.flush()} />}
         <section aria-label="Document" className="min-w-0 flex-1 cursor-text" onMouseDown={(event) => {
           // The blank page below the words is part of the page: a click there writes at the end.

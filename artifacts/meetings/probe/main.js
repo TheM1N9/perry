@@ -6,6 +6,7 @@ import { listener } from "../../../pet/listen.js";
 import { noticeFlow } from "./notice-flow.js";
 import { callScenarios } from "./call-scenarios.js";
 import { cloudErrors } from "./cloud-errors.js";
+import { realMicrophone } from "./real-mic.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const home = process.env.PERRY_HOME;
@@ -21,8 +22,13 @@ let ears;
 let player;
 let finishing = false;
 let fixturePreload;
+let spyPreload;
+/** Real-microphone mode: the system's default input is a pipe source fed a known recording; getUserMedia is not replaced. */
+const realMic = process.env.PERRY_MEETING_REAL_MIC === "1";
+const youPhrase = process.env.PERRY_MEETING_YOU_PHRASE ?? "I will send the revised proposal on Friday. Please confirm the proposal delivery date.";
+let microphone;
 /** Whether sound reached the capture page at all, and whether the fixture's clock ran: what tells a silent run from a transcription fault. */
-const heard = { reports: 0, loudestMic: 0, loudestSystem: 0, fixture: [] };
+const heard = { reports: 0, loudestMic: 0, loudestSystem: 0, fixture: [], levels: 0, loudestLevel: 0 };
 const hearReport = (_event, status) => {
   if (!status?.peak) return;
   heard.reports += 1;
@@ -45,6 +51,8 @@ async function finish(error) {
   ipcMain.off("meeting:status", hearReport);
   report.heard = heard;
   if (fixturePreload) session.fromPartition("perry-listening").unregisterPreloadScript(fixturePreload);
+  if (spyPreload) session.fromPartition("perry-listening").unregisterPreloadScript(spyPreload);
+  if (microphone) { report.microphone = microphone.stats(); microphone.dispose(); }
   ipcMain.removeAllListeners("ci:microphone-fixture");
   if (player && !player.isDestroyed()) player.destroy();
   for (let at = 0; at < 40 && app.getAppMetrics().some((item) => item.name === "Perry listening"); at++) await sleep(50);
@@ -57,6 +65,41 @@ async function finish(error) {
   app.exit(report.passed ? 0 : 1);
 }
 save();
+
+/**
+ * The real microphone, through the production capture path: digital silence is reported as such, speech shows as
+ * heard and moves the meter, a track that ends is opened again, and pulling the device out and back in loses nothing
+ * said afterwards. The page's own constraints are read back from the real track.
+ */
+async function realMicrophoneFlow() {
+  const until = async (read, ms) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) { const value = await read(); if (value) return value; } return null; };
+  const page = webContents.getAllWebContents().find((contents) => contents.session === session.fromPartition("perry-listening"));
+  const inPage = (code) => page.executeJavaScript(code);
+  report.realMic = { device: ears.state().device };
+  report.realMic.constraints = await inPage("window.ciConstraints");
+  report.realMic.settings = await inPage("(({ echoCancellation, noiseSuppression, autoGainControl, sampleRate, channelCount }) => ({ echoCancellation, noiseSuppression, autoGainControl, sampleRate, channelCount }))(window.ciTracks[0].getSettings())");
+  report.checks.realMicrophoneOpenedRaw = report.realMic.settings.echoCancellation === false && report.realMic.settings.autoGainControl === false && report.realMic.settings.noiseSuppression === false;
+  report.checks.realMicrophoneNamed = typeof report.realMic.device === "string" && report.realMic.device.length > 0;
+  report.checks.silentMicrophoneReported = Boolean(await until(() => ears.state().hearing === "silent", 10_000));
+  const spoken = microphone.say();
+  report.checks.speechShowsHearing = Boolean(await until(() => ears.state().hearing === "hearing", 10_000));
+  await spoken;
+  report.checks.liveMeterMoves = heard.levels > 5 && heard.loudestLevel > 0.02;
+  await sleep(1_500);
+  // The system takes the microphone away (a headset switching profile, a USB hub resetting): its track ends.
+  await inPage("window.ciTracks.at(-1).dispatchEvent(new Event('ended'))");
+  report.checks.endedMicrophoneShowsReconnecting = Boolean(await until(() => ears.state().hearing === "reconnecting" || ears.state().mic === "reconnecting", 3_000));
+  report.checks.endedMicrophoneReopens = Boolean(await until(async () => ears.state().mic === "live" && await inPage("window.ciTracks.length") >= 2, 10_000));
+  // Pulled out and plugged back in, then spoken to again.
+  microphone.unplug();
+  await sleep(2_000);
+  microphone.plug();
+  await sleep(1_000);
+  await microphone.say();
+  report.realMic.states = report.states.map(({ at, phase, mic, hearing, device }) => ({ at, phase, mic, hearing, device }));
+  await sleep(1_000);
+  save();
+}
 
 app.whenReady().then(async () => {
   try {
@@ -102,7 +145,19 @@ app.whenReady().then(async () => {
       if (event.sender.session === hearing) event.returnValue = readFileSync(join(home, "you.wav")).toString("base64");
       else event.returnValue = null;
     });
-    fixturePreload = hearing.registerPreloadScript({ type: "frame", filePath: join(root, "artifacts/meetings/probe/microphone.cjs") });
+    if (realMic) {
+      microphone = realMicrophone({ dir: home, wav: join(home, "you.wav") });
+      microphone.plug();
+      spyPreload = hearing.registerPreloadScript({ type: "frame", filePath: join(root, "artifacts/meetings/probe/track-spy.cjs") });
+    } else {
+      fixturePreload = hearing.registerPreloadScript({ type: "frame", filePath: join(root, "artifacts/meetings/probe/microphone.cjs") });
+      // The synthetic microphone needs no system permission; the real-microphone job covers the system's own path.
+      if (process.platform === "darwin" || process.platform === "win32") {
+        report.microphoneAccess = systemPreferences.getMediaAccessStatus("microphone");
+        const status = systemPreferences.getMediaAccessStatus.bind(systemPreferences);
+        systemPreferences.getMediaAccessStatus = (type) => type === "microphone" ? "granted" : status(type);
+      }
+    }
     const fault = { kind: null, attempts: 0 };
     const call = async (path, args) => {
       if (path === "speech:transcribe" && fault.kind) {
@@ -123,6 +178,11 @@ app.whenReady().then(async () => {
       return body.value;
     };
     ears = listener({ here: join(root, "pet"), models: process.env.PERRY_MODELS_DIR, call, tell: (state) => {
+      // The pill's sound meter: what was heard in the last second, 0 (silence) to 1 (talking).
+      if (state.phase === "listening") {
+        heard.levels += 1;
+        heard.loudestLevel = Math.max(heard.loudestLevel, state.level ?? 0);
+      }
       report.state = state;
       report.states.push({ at: Date.now(), ...state });
       if (report.states.length > 30) report.states.shift();
@@ -132,11 +192,18 @@ app.whenReady().then(async () => {
     ipcMain.on("meeting:status", hearReport);
     report.phase = "opening-capture";
     save();
-    report.phase = "call-scenarios";
-    save();
-    await callScenarios({ root, report, save });
-    const state = await noticeFlow({ root, output, call, ears, report, save });
-    report.initial = state;
+    if (!realMic) {
+      report.phase = "call-scenarios";
+      save();
+      await callScenarios({ root, report, save });
+    }
+    const opened = realMic ? await ears.start({ title: "CI real microphone" }) : await noticeFlow({ root, output, call, ears, report, save });
+    report.initial = opened;
+    // Listening begins with the microphone; the computer's sound answers in its own time and never holds it up.
+    report.checks.microphoneDoesNotWaitForSystemAudio = opened.phase === "listening" && opened.mic === "live";
+    for (let at = 0; at < 120 && ears.state().system === "starting"; at++) await sleep(250);
+    const state = { ...opened, system: ears.state().system };
+    report.settled = state;
     if (state.phase !== "listening" || state.mic !== "live") throw new Error(`Microphone capture did not start: ${JSON.stringify(state)}`);
     if (process.platform === "win32" && state.system !== "live") throw new Error(`WASAPI loopback did not start: ${state.system}`);
 
@@ -146,18 +213,21 @@ app.whenReady().then(async () => {
     report.checks.survivesPetReload = ears.state().phase === "listening";
     report.phase = "capturing";
     save();
+    if (realMic) await realMicrophoneFlow();
     // Remote audio starts while the synthetic microphone is still speaking.
-    await sleep(2_000);
+    else await sleep(2_000);
     if (state.system === "live") {
       player = new BrowserWindow({ show: false, webPreferences: { backgroundThrottling: false, autoplayPolicy: "no-user-gesture-required" } });
       await player.loadURL("data:text/html,<title>Remote speech through the OS output</title>");
       const audio = `data:audio/wav;base64,${readFileSync(join(home, "them.wav")).toString("base64")}`;
       await player.webContents.executeJavaScript(`window.audio = new Audio(${JSON.stringify(audio)}); window.audio.play()`);
     }
-    await fixtureClock();
-    await sleep(2_000);
-    await fixtureClock();
-    await sleep(10_000);
+    if (!realMic) {
+      await fixtureClock();
+      await sleep(2_000);
+      await fixtureClock();
+      await sleep(10_000);
+    }
     if (player) { player.destroy(); player = null; }
     // The call app lets go of the microphone. Perry confirms it, waits for quiet, and counts down where the owner can
     // pause it (pointer resting on it) or keep going; a later call ending stops the notes by itself. Stopping must
@@ -205,14 +275,19 @@ app.whenReady().then(async () => {
       }
       return row[target.length] / target.length;
     };
-    report.wordErrorRate = { you: wer(you, "I will send the revised proposal on Friday. Please confirm the proposal delivery date."), them: wer(them, "The approved budget is five thousand dollars. We agreed to keep the budget at five thousand dollars.") };
-    report.checks.microphoneTranscribed = /proposal|friday/i.test(you);
+    // The real microphone says its phrase twice: before and after it is unplugged and plugged back in.
+    report.wordErrorRate = { you: wer(you, realMic ? `${youPhrase} ${youPhrase}` : youPhrase), them: wer(them, "The approved budget is five thousand dollars. We agreed to keep the budget at five thousand dollars.") };
+    report.checks.microphoneTranscribed = realMic ? (you.match(/country/gi)?.length ?? 0) >= 4 : /proposal|friday/i.test(you);
     report.checks.microphonePhraseAccuracy = report.wordErrorRate.you <= 0.2;
     if (state.system === "live") {
       report.checks.loopbackTranscribed = /budget|thousand|5[,.]?000/i.test(them);
       report.checks.loopbackPhraseAccuracy = report.wordErrorRate.them <= 0.2;
       report.checks.sourcesDistinct = !/proposal|friday/i.test(them) && !/budget|thousand|5[,.]?000/i.test(you);
       report.loopbackCoverage = report.checks.loopbackTranscribed ? "verified" : "failed";
+    } else if (process.platform === "linux") {
+      // Electron cannot hear what Linux plays; the owner is told, and only the microphone is covered.
+      report.loopbackCoverage = "unsupported";
+      report.checks.partialCaptureExplained = state.system === "unsupported";
     } else {
       report.loopbackCoverage = "permission-blocked";
       report.checks.partialCaptureExplained = process.platform === "darwin" && /notallowed|permission|denied|no audio|ended/i.test(state.system);

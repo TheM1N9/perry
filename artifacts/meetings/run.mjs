@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
@@ -63,6 +64,17 @@ function fixtures() {
     header.write("data", 36); header.writeUInt32LE(padded.length, 40);
     writeFileSync(path, Buffer.concat([header, padded]));
   }
+}
+
+/** A public-domain recording of human speech, pinned by checksum, for the real-microphone job (artifacts/meetings/probe/real-mic.js). */
+const SPEECH_SAMPLE = { url: "https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav", sha256: "aa81c2552465568567e670f3823117e633900d16bd6202346a72f3c8464c74c8", text: "And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country." };
+const realMicMode = process.argv.includes("--real-mic");
+async function speechSample() {
+  const response = await fetch(SPEECH_SAMPLE.url, { signal: AbortSignal.timeout(60_000) });
+  if (!response.ok) throw new Error(`Speech sample download failed: ${response.status}`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), SPEECH_SAMPLE.sha256, "Speech sample checksum changed");
+  writeFileSync(join(scratch, "you.wav"), bytes);
 }
 
 let runtime;
@@ -136,9 +148,13 @@ try {
     ] });
     await call("meetings:finish", { key, id });
   } else {
-    fixtures();
+    if (realMicMode) {
+      report.scope = "real default microphone: a system pipe source; getUserMedia is not replaced";
+      await speechSample();
+    }
+    else fixtures();
     const executable = createRequire(join(root, "pet/package.json"))("electron");
-    const env = { ...process.env, PERRY_URL: `http://127.0.0.1:${server.address().port}`, PERRY_MEETING_PROBE_OUT: join(output, "electron.json"), PERRY_MODELS_DIR: process.env.PERRY_MODELS_DIR ?? join(scratch, "models"), PERRY_MEETING_LARGE_PROBE: process.argv.includes("--large") ? "1" : "0", PERRY_MEETING_CLOUD_PROBE: cloudFixture ? "1" : "0" };
+    const env = { ...process.env, PERRY_URL: `http://127.0.0.1:${server.address().port}`, PERRY_MEETING_PROBE_OUT: join(output, "electron.json"), PERRY_MODELS_DIR: process.env.PERRY_MODELS_DIR ?? join(scratch, "models"), PERRY_MEETING_LARGE_PROBE: process.argv.includes("--large") ? "1" : "0", PERRY_MEETING_CLOUD_PROBE: cloudFixture ? "1" : "0", PERRY_MEETING_REAL_MIC: realMicMode ? "1" : "0", ...(realMicMode ? { PERRY_MEETING_YOU_PHRASE: SPEECH_SAMPLE.text } : {}) };
     delete env.ELECTRON_RUN_AS_NODE;
     const app = join(root, "artifacts/meetings/probe");
     const bundle = executable.match(/^(.*\.app)\/Contents\/MacOS\//)?.[1];
@@ -170,7 +186,7 @@ try {
     id = probe.meetingId;
   }
   const transcript = await call("meetings:transcript", { key, id });
-  check("both transcript sources persisted", transcript.some((part) => part.source === "you") && (report.loopbackCoverage === "permission-blocked" || probe?.loopbackCoverage === "permission-blocked" || transcript.some((part) => part.source === "them")));
+  check("both transcript sources persisted", transcript.some((part) => part.source === "you") && (["permission-blocked", "unsupported"].includes(report.loopbackCoverage) || transcript.some((part) => part.source === "them")));
   check("segments are idempotent", new Set(transcript.map((part) => part.seq)).size === transcript.length);
   const meeting = await call("meetings:get", { key, id });
   const own = await call("notes:get", { key, id: meeting.noteId });

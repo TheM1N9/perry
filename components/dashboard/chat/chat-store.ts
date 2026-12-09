@@ -1,5 +1,7 @@
 "use client";
 
+import { useCallback, useState } from "react";
+
 /**
  * What the chat keeps on this computer so a reload, a crash or closing the window never loses work: each chat's
  * draft (localStorage, small and read at once), and the files attached to a draft and the messages not yet sent
@@ -66,6 +68,13 @@ export function writeDraftJson(key: string, value: unknown | null) {
 }
 
 export const draftKey = (scope: string) => `${DRAFT_PREFIX}${scope}`;
+
+/** A small box's words (an answer or an update to an agent), kept like a chat's draft: closing its tab or pane loses nothing. */
+export function useDraft(scope: string) {
+  const key = draftKey(scope);
+  const [text, setText] = useState(() => readDraft(key));
+  return [text, useCallback((next: string) => { setText(next); writeDraft(key, next); }, [key])] as const;
+}
 
 // --- IndexedDB ---------------------------------------------------------------------------------------------------
 

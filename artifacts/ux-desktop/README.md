@@ -31,7 +31,7 @@ runs), and never touches your display, `~/.perry` or the owner's Perry.
 - `cold-start-skeleton.png`: what the window shows while Perry is looked for.
 - `restored-window.png`: the window reopened where and on the page it was left.
 - `screen-*.png`: every screen the window shows instead of the dashboard
-  (loading, not running, not running and can't start, unreachable, starting,
+  (loading, could not open with and without details, unreachable, starting,
   updating, a different Perry, pairing with a wrong code).
 
 ## The checks

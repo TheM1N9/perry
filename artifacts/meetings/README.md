@@ -12,9 +12,21 @@ Cloud checks substitute Groq's external response and exercise the real authoriza
 
 Native cloud runs also inject key, validation, and transient failures at the pet's HTTP boundary to check capture shutdown and queue recovery, including a key failure during Stop. Reports keep native loopback coverage separate from cloud transport coverage.
 
-The Windows job installs Scream 4.0 on the disposable GitHub-hosted VM to supply a real WASAPI rendering endpoint. A test preload supplies only `getUserMedia` with a synthetic microphone stream from Web Audio. A different recording plays through the Windows output device. Whisper must transcribe both independently through the production capture window, worklet, utility process and backend. `getDisplayMedia`, loopback capture, chunking, IPC and transcription are unchanged. Chromium's global fake-device flags are deliberately avoided because they also replace loopback input.
+The Windows job installs Scream 4.0 on the disposable GitHub-hosted VM to supply a real WASAPI rendering endpoint. A test preload supplies only `getUserMedia` with a synthetic microphone stream from Web Audio. A different recording plays through the Windows output device. Whisper must transcribe both independently through the production capture window, worklet, utility process and backend. `getDisplayMedia`, loopback capture, chunking, IPC and transcription are unchanged. Chromium's global fake-device flags are deliberately avoided because they also replace loopback input. Because the synthetic microphone needs no system permission, these runs record the real microphone permission (`microphoneAccess`) and then treat it as granted, so an unanswered macOS prompt cannot hang a hosted job.
 
 The macOS job runs the same Electron pipeline. A system-audio permission refusal must be reported clearly while microphone transcription continues. This is recorded as `permission-blocked`, not successful loopback coverage. A live system-audio track that transcribes nothing fails the job. Passing a hosted job cannot establish physical microphone quality, echo cancellation, or macOS permission behavior on every user's machine.
+
+## Real default microphone
+
+`… artifacts/meetings/run.mjs <output-directory> --real-mic` (Linux, with PulseAudio or PipeWire running; the CI job wraps it in `xvfb-run`)
+
+The synthetic-microphone runs above replace `getUserMedia`, so they never exercise the system's microphone: permission, device choice, constraints, resampling from the device's rate, or a device going away. This mode replaces nothing in Chromium. `probe/real-mic.js` adds a pipe source, makes it the system's default input, and feeds it in real time from a public-domain recording (`jfk.wav`, pinned by SHA-256). Silence is digital zeros, as a muted or blocked microphone sends. `probe/track-spy.cjs` only records what the page asks for and the tracks it gets.
+
+It checks that listening starts without waiting for system audio; that the track opens with echo cancellation, noise suppression and gain control off; that digital silence is reported as `silent`, and speech as `hearing`, with the live meter moving; that a track ending is shown as reconnecting and is opened again; that unplugging and replugging the source loses nothing said afterwards; and that both phrases are transcribed with a word error rate under 20%. The rest of the listener journey (call-end countdown, Stop draining the queue, cleanup) runs as on the other platforms. Linux has no system-audio capture, so loopback coverage is `unsupported`.
+
+Failure modes this covers, written down before the check: a track that is open but silent reported as hearing; mic capture waiting on, or failing with, system audio; Chromium processing (AGC moving the system input level, echo cancellation) left on; the device's 44.1/48 kHz stream not reaching the 16 kHz context; a lost track leaving the meeting deaf; a reopened track duplicating or dropping speech; timers, listeners or the pipe source left behind.
+
+What it still cannot show: macOS and Windows permission prompts and privacy switches, Bluetooth profile switching, exclusive-mode capture on Windows, and real acoustic quality. Those were checked by hand on a Mac (see the pull request that added this mode) and are covered in code by `micTrouble` and `micAllowed` in `pet/listen.js`.
 
 ## Failure inventory, before implementing the checks
 

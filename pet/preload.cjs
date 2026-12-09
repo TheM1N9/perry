@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld("perryPet", {
   stopMeeting: () => ipcRenderer.invoke("pet:meeting-stop"),
   meetingWritten: (meeting) => ipcRenderer.send("pet:meeting-written", meeting),
   setLastHeard: (text) => ipcRenderer.send("pet:last-heard", String(text)),
+  setMicrophone: (name) => ipcRenderer.send("pet:microphone", String(name)),
   setPasteHotkey: (accelerator) => ipcRenderer.invoke("pet:set-paste-hotkey", String(accelerator)),
   onPasted: (listener) => {
     const handler = (_event, how) => listener(how);

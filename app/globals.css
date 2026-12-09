@@ -184,25 +184,80 @@
   --sidebar-ring: #5fd4c8;
 }
 
-[data-kanban-column] {
-  --board-accent: var(--muted-foreground);
-  background-color: color-mix(in oklab, var(--board-accent) 6%, var(--background));
-  border: 1px solid color-mix(in oklab, var(--board-accent) 25%, var(--border));
-  border-block-start: 3px solid var(--board-accent);
+/*
+ * The Board (components/dashboard/screens/board*.tsx). Columns and cards are neutral: the status ring is the colour.
+ * A card's answers take the place of its footer's words on hover and keyboard focus; its logo and age never move.
+ */
+[data-board] {
+  --board-column: var(--sidebar);
+  --board-card: var(--card);
+
+  [data-desktop-bar] :is(button, a), [data-task-block] :is(button, a) { column-gap: 0.375rem; }
+  [data-desktop-bar] :is(button, a) > svg:not([class*="size-"]) { width: 1rem; height: 1rem; }
+  [data-kanban-column] { background-color: var(--board-column); }
+  [data-surface] {
+    border-color: var(--border);
+    transition: background-color 100ms, border-color 100ms;
+  }
+  [data-surface=""], [data-surface="true"] {
+    background-color: var(--board-card);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+    &[data-current] { background-color: var(--accent); }
+  }
+  [data-surface="row"]:is(:hover, [data-selected], [data-looked]) { background-color: color-mix(in oklab, var(--foreground) 5%, transparent); }
+  [data-surface]:is(:hover, [data-current]) { border-color: color-mix(in oklab, var(--foreground) 20%, transparent); }
+  [data-surface]:not([data-surface="row"])[data-looked] { outline: 2px solid color-mix(in oklab, var(--foreground) 45%, transparent); outline-offset: -1px; }
+  [data-surface][data-selected] {
+    outline: 2px solid var(--primary);
+    outline-offset: -1px;
+    background-color: color-mix(in oklab, var(--primary) 8%, var(--board-card));
+  }
+  [data-surface]:has([data-card-link]:focus-visible) { outline: 2px solid var(--ring); outline-offset: -1px; }
+
+  [data-quick-actions], [data-meta] { transition: opacity 100ms; }
+  @media (hover: hover) {
+    [data-quick-actions] { opacity: 0; pointer-events: none; }
+    [data-surface]:is(:hover, :has(:focus-visible)) {
+      [data-quick-actions] { opacity: 1; pointer-events: auto; }
+      &:has([data-quick-actions]) [data-meta] { opacity: 0; }
+    }
+    /* Just answered with the pointer: the card that slid under it keeps its buttons back until the pointer moves. */
+    &[data-calm] [data-surface]:not(:has(:focus-visible, [aria-busy="true"])) {
+      [data-quick-actions] { opacity: 0; pointer-events: none; }
+      [data-meta] { opacity: 1; }
+    }
+  }
+  /* A narrow list's answers come up over the end of its second line, rather than holding a line open for them. */
+  @media (hover: hover) {
+    @container (max-width: 44rem) {
+      [data-surface="row"] [data-row-foot]:has(> [role="group"]) { position: absolute; right: 0.625rem; bottom: 0.25rem; padding: 0; }
+      [data-surface="row"] [data-quick-actions] { border-radius: var(--radius-md); background-color: var(--background); }
+    }
+  }
+  /* No hover to wait for: the answers have a row of their own, big enough to touch. */
+  @media (hover: none) {
+    [data-foot] [data-quick-actions] { grid-area: 2 / 1 / 3 / 4; flex-wrap: wrap; gap: 0.5rem; padding-block: 0.25rem; }
+    [data-row-foot]:has([data-quick-actions]) [data-meta] { display: none; }
+    [data-quick-actions] [data-slot="button"] { min-height: 44px; padding-inline: 0.625rem; font-size: 0.875rem; }
+  }
+
+  [data-kanban-column][data-drop="no"] { opacity: 0.45; }
+  [data-kanban-column][data-drop="yes"] { box-shadow: inset 0 0 0 2px var(--ring); }
+  [data-folded] [data-kanban-column][data-drop="yes"] { height: 5.25rem; }
+
+  /* The toolbar's words go before its buttons do, sooner while filters or the search take their room. */
+  @container (max-width: 58rem) { [data-desktop-bar] [data-w] { display: none; } }
+  @container (max-width: 76rem) { [data-desktop-bar][data-tight] [data-w] { display: none; } }
+
+  /* Thin, and only there while the pointer or the focus is in what scrolls. */
+  [data-thin] { scrollbar-gutter: stable; }
+  @media (forced-colors: none) {
+    [data-thin]::-webkit-scrollbar { width: 6px; height: 6px; }
+    [data-thin]::-webkit-scrollbar-thumb { border: 0; background-color: transparent; }
+    [data-thin]:is(:hover, :focus-within)::-webkit-scrollbar-thumb { background-color: color-mix(in oklab, var(--foreground) 20%, transparent); }
+  }
 }
-
-[data-kanban-column="waiting"] { --board-accent: var(--warning); }
-[data-kanban-column="working"] { --board-accent: var(--color-blue-700); }
-[data-kanban-column="queued"] { --board-accent: var(--color-violet-700); }
-[data-kanban-column="blocked"] { --board-accent: var(--color-slate-600); }
-[data-kanban-column="review"] { --board-accent: var(--color-teal-700); }
-[data-kanban-column="failed"] { --board-accent: var(--destructive); }
-[data-kanban-column="done"] { --board-accent: var(--success); }
-
-.dark [data-kanban-column="working"] { --board-accent: var(--color-blue-300); }
-.dark [data-kanban-column="queued"] { --board-accent: var(--color-violet-300); }
-.dark [data-kanban-column="blocked"] { --board-accent: var(--color-slate-300); }
-.dark [data-kanban-column="review"] { --board-accent: var(--color-teal-300); }
+.dark [data-board] { --board-card: var(--popover); }
 
 /*
  * In the desktop app, whose window then draws no title bar (pet/desktop/window.js, `desktopFrame` in
@@ -308,12 +363,6 @@ html[data-desktop="mac"][data-desktop-fullscreen] :is([data-collapsible="icon"],
 html:is([data-desktop="windows"], [data-desktop="linux"]) [data-sonner-toaster] {
   --offset-top: calc(var(--desktop-bar) + 0.5rem) !important;
   --mobile-offset-top: calc(var(--desktop-bar) + 0.5rem) !important;
-}
-
-[data-column-heading] { color: var(--board-accent); }
-[data-column-count] {
-  color: var(--board-accent);
-  background-color: color-mix(in oklab, var(--board-accent) 12%, var(--background));
 }
 
 @layer base {

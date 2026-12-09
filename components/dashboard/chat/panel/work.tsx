@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronRightIcon, CircleCheckIcon, CircleDashedIcon, CircleDotIcon, CircleSlashIcon, FileIcon, ListChecksIcon } from "lucide-react";
 import { useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -15,6 +15,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { filesId, ScopePicker, type Scope } from "./files";
 import { filePrefs, FILES, readCapped, writeCapped } from "./store";
 import { boardLink } from "@/lib/board-links";
+import { AgentLink, taskTab } from "../agents";
 
 const STATUS: Record<string, { label: string; tone: string }> = {
   queued: { label: "Queued", tone: "bg-muted-foreground/40" },
@@ -64,7 +65,10 @@ function WorkItem({ item, now, onOpenFile }: { item: WorkspaceWork; now: number;
   const status = STATUS[item.status] ?? { label: item.status, tone: "bg-muted-foreground/40" };
   const detail = item.status === "failed" ? item.error : item.currentStep;
   const more = item.plan.length > 0 || item.outputs.length > 0;
-  const href = item.taskId ? boardLink({ channel: "tasks", thread: `task:${item.taskId}` }) : item.runId ? `/chat/${item.conversationId}?run=${item.runId}` : null;
+  // A task opens beside the chat, as an agent does anywhere in it; a reply, where it is in its chat.
+  const link = (className: string, children: ReactNode) => item.taskId
+    ? <AgentLink tab={taskTab(item.taskId, item.title)} href={boardLink({ channel: "tasks", thread: `task:${item.taskId}` })} className={className}>{children}</AgentLink>
+    : item.runId ? <Link href={`/chat/${item.conversationId}?run=${item.runId}`} className={className}>{children}</Link> : null;
   const head = <>
     <span className={cn("mt-1.5 size-2 shrink-0 rounded-full", status.tone)} aria-hidden />
     <span className="min-w-0 flex-1">
@@ -89,9 +93,9 @@ function WorkItem({ item, now, onOpenFile }: { item: WorkspaceWork; now: number;
             ? <Button key={file.id} size="xs" variant="outline" className="max-w-full font-normal" onClick={() => onOpenFile(file.id)}><FileIcon /><span className="truncate">{file.name}</span></Button>
             : <span key={file.id} className="inline-flex max-w-full items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-xs"><FileIcon className="size-3 shrink-0" /><span className="truncate">{file.name}</span></span>)}
         </div>}
-        {href && <Link href={href} className="link mt-2.5 inline-block text-xs">{item.taskId ? "Open the task" : "Show in the chat"}</Link>}
+        {link("link mt-2.5 inline-block text-xs", item.taskId ? "Open the task" : "Show in the chat")}
       </CollapsibleContent>
-    </Collapsible> : href ? <Link href={href} className="flex items-start gap-2.5 rounded-lg px-3 py-2 hover:bg-muted/60">{head}</Link>
-      : <div className="flex items-start gap-2.5 px-3 py-2">{head}</div>}
+    </Collapsible> : link("flex items-start gap-2.5 rounded-lg px-3 py-2 hover:bg-muted/60", head)
+      ?? <div className="flex items-start gap-2.5 px-3 py-2">{head}</div>}
   </li>;
 }

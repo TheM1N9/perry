@@ -1696,6 +1696,8 @@ const queue_task = createTool({
       ...(checked.pick ? { pick: checked.pick } : {}),
       ...(input.dependsOn?.length ? { dependsOn: input.dependsOn as Id<"tasks">[] } : {}),
     });
+    // Started by the owner's message, before anything from outside was read: it may take this turn's hand-offs (issue #351).
+    if (ctx.turnId && !ctx.outside) await ctx.runMutation(internal.codex.bindOwnerTask, { turnId: ctx.turnId, taskId });
     return { taskId, note: NO_WAIT };
   },
 });
@@ -1706,9 +1708,12 @@ const resume_task = createTool({
     "after failure (status failed). Requeues its existing task and chat, preserving its plan and model selection. " +
     "Use this instead of creating a replacement or changing models. Any owner channel can answer the same task. Task ids come from status_report. A result-ready background task requires its current completion.version. For a tracked plan without a task chat, continue in sourceChatId and update its plan with set_plan, preserving existing deliverables. Silence is never an answer; an explicit decline means manage_task_decision drop, not resume.",
   inputSchema: z.object({ taskId: z.string(), answer: z.string().min(1).max(4000).describe("The owner's answer or instruction to continue, in their words."), decisionVersion: z.string().optional().describe("Current decision.version from status_report, when present."), completionVersion: z.string().optional().describe("Exact current completion.version from status_report for a result-ready background task. Re-read before retrying a changed receipt.") }),
-  execute: async (ctx, input): Promise<{ resumed: boolean; note?: string; error?: string }> => {
-    if (!ctx.conversationId || ctx.fromJob || ctx.outside) return { resumed: false, error: "Only a fresh owner instruction can resume a background task." };
-    const resumed: boolean = await ctx.runMutation(internal.tasks.resume, { id: input.taskId, answer: input.answer, conversationId: ctx.conversationId, decisionVersion: input.decisionVersion, completionVersion: input.completionVersion });
+  execute: async (ctx, input): Promise<{ resumed: boolean; refused?: boolean; note?: string; error?: string }> => {
+    if (!ctx.conversationId || ctx.fromJob) return { resumed: false, error: "Only a fresh owner instruction can resume a background task." };
+    // After an outside read, only a task the owner's message answered, in their own words (issue #351).
+    const held: string | null = ctx.outside ? ctx.turnId ? await ctx.runQuery(internal.codex.heldHandOff, { turnId: ctx.turnId, taskId: input.taskId, text: input.answer }) : HELD_FOR_OWNER("resume a background task") : null;
+    if (held) return { resumed: false, refused: true, error: held };
+    const resumed: boolean = await ctx.runMutation(internal.tasks.resume, { id: input.taskId, answer: input.answer, conversationId: ctx.conversationId, ...(ctx.turnId ? { turnId: ctx.turnId } : {}), decisionVersion: input.decisionVersion, completionVersion: input.completionVersion });
     return resumed ? { resumed, note: NO_WAIT } : { resumed, error: "That result/question changed, its goal is paused, or its previous turn has not settled. Read status_report for the exact task and receipt before retrying. A tracked plan without a task chat continues in its source chat with set_plan." };
   },
 });
@@ -1725,19 +1730,27 @@ const manage_task_decision = createTool({
 });
 
 const steer_task = createTool({
-  description: "Forward the owner's updated instructions to a running background task without cancelling it. " +
-    "Use only when the owner asks to change that task. Completed work stays done; engines that cannot steer queue a follow-up. " +
+  description: "Forward the owner's updated instructions to a running background task without cancelling it, or hand it files " +
+    "you made for it in this reply (attach them with share_file first, then pass their paths as artifacts). " +
+    "Use only when the owner asks to change that task, or for work they approved. Completed work stays done; engines that cannot steer queue a follow-up. " +
     "Task ids come from status_report. Use resume_task for a blocked task's answer.",
   inputSchema: z.object({
     taskId: z.string(),
-    instructions: z.string().min(1).max(4000).describe("The owner's new instructions, in their words."),
+    instructions: z.string().min(1).max(4000).optional().describe("The owner's new instructions, in their words. Leave out when only handing over files."),
+    artifacts: z.array(z.string().min(3).max(1024)).min(1).max(10).optional()
+      .describe("Absolute paths of files attached to this reply with share_file, for the task to use. Paths only, no instructions."),
     requestId: z.string().regex(/^[A-Za-z0-9_-]{8,100}$/).describe("Unique update id; reuse exactly on retries of this update."),
   }),
-  execute: async (ctx, input): Promise<{ accepted: boolean; deliveryId?: string; error?: string }> => {
-    if (!ctx.conversationId || ctx.fromJob || ctx.outside) return { accepted: false, error: "Only a fresh owner instruction can update a background task." };
+  execute: async (ctx, input): Promise<{ accepted: boolean; refused?: boolean; deliveryId?: string; error?: string }> => {
+    if (!ctx.conversationId || ctx.fromJob) return { accepted: false, error: "Only a fresh owner instruction can update a background task." };
+    if (!input.instructions?.trim() && !input.artifacts?.length) return { accepted: false, error: "Give the owner's instructions, files to hand over (artifacts), or both." };
+    // After an outside read, only a task the owner's message started or answered, with their own words or this reply's files (issue #351).
+    const held: string | null = ctx.outside ? ctx.turnId ? await ctx.runQuery(internal.codex.heldHandOff, { turnId: ctx.turnId, taskId: input.taskId, text: input.instructions }) : HELD_FOR_OWNER("update a background task's instructions") : null;
+    if (held) return { accepted: false, refused: true, error: held };
     try {
       const deliveryId: string = await ctx.runMutation(internal.tasks.steer, {
-        id: input.taskId, text: input.instructions, requestId: input.requestId, conversationId: ctx.conversationId,
+        id: input.taskId, text: input.instructions ?? "", requestId: input.requestId, conversationId: ctx.conversationId,
+        ...(ctx.turnId ? { turnId: ctx.turnId } : {}), ...(input.artifacts?.length ? { artifacts: input.artifacts } : {}),
       });
       return { accepted: true, deliveryId };
     } catch (cause) {

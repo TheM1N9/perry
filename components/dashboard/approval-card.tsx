@@ -7,13 +7,14 @@ import { toast } from "sonner";
 import { useMutation } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { PendingApproval } from "@/convex/approvals";
-import { errorText } from "@/lib/format";
+import { errorText, useNow } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { TextTip } from "./common";
+import { toastPlace } from "./undo-remove";
 
 const KIND = { command: "run a command", file: "change files", write: "write a file", browser: "do this in its browser", contact: "talk with someone new", message: "message someone", brain: "change Brain", tool: "confirm a tool request", permission: "use additional computer access" } as const;
 const ICON = { command: TerminalIcon, file: FilePenIcon, write: FilePenIcon, browser: GlobeIcon, contact: UserPlusIcon, message: MessageCircleIcon, brain: BrainIcon, tool: ShieldAlertIcon, permission: ShieldAlertIcon } as const;
@@ -31,7 +32,11 @@ function remaining(ms: number) {
  * around it, for a place that is already a box of its own, like the pet's
  * panel.
  */
-export function ApprovalCard({ approval, now, showChat = true, bare }: { approval: PendingApproval; now: number; showChat?: boolean; bare?: boolean }) {
+export function ApprovalCard({ approval, now, showChat = true, bare, onSending, onAnswered }: {
+  approval: PendingApproval; now: number; showChat?: boolean; bare?: boolean;
+  /** Just before the answer goes, and once it counted: the Board moves on to what is next. */
+  onSending?: () => void; onAnswered?: (text: string) => void;
+}) {
   const { dashboardKey } = useSession();
   const decide = useMutation(api.approvals.decide);
   const [answering, setAnswering] = useState<"approve" | "decline" | "always" | null>(null);
@@ -46,14 +51,19 @@ export function ApprovalCard({ approval, now, showChat = true, bare }: { approva
   const answer = async (choice: "approve" | "decline" | "always") => {
     if (answering !== null) return;
     setAnswering(choice);
+    onSending?.();
     try {
       const edited = proposal && editing !== null && choice === "approve" ? editing.split("\n").map((line) => line.trim()).filter(Boolean) : undefined;
       const applied = await decide({ key: dashboardKey, id: approval.id, approved: choice !== "decline", always: choice === "always", ...(edited ? { edited } : {}) });
-      if (!applied) toast.error("That request was already answered, or it expired.");
-      else if (proposal) toast.success(choice === "approve" ? "Approved. Brain is changed; you can undo it in Brain." : "Declined. Brain stays as it is.");
-      else toast.success(choice === "always" ? "Allowed, and saved as a rule for next time." : choice === "approve" ? "Approved. It's going ahead." : "Declined. It won't run.");
+      if (!applied) toast.error("That request was already answered, or it expired.", toastPlace());
+      else {
+        const said = proposal ? choice === "approve" ? "Approved. Brain is changed; you can undo it in Brain." : "Declined. Brain stays as it is."
+          : choice === "always" ? "Allowed, and saved as a rule for next time." : choice === "approve" ? "Approved. It's going ahead." : "Declined. It won't run.";
+        toast.success(said, toastPlace());
+        onAnswered?.(said);
+      }
     } catch (cause) {
-      toast.error(`Couldn't send your answer: ${errorText(cause)}`);
+      toast.error(`Couldn't send your answer: ${errorText(cause)}`, toastPlace());
     } finally {
       setAnswering(null);
     }
@@ -155,4 +165,10 @@ export function ApprovalCard({ approval, now, showChat = true, bare }: { approva
       </footer>
     </article>
   );
+}
+
+/** An approval in a chat or an agent's tab, counting down by itself so nothing around it renders each second. */
+export function LiveApproval({ approval }: { approval: PendingApproval }) {
+  const now = useNow(1000);
+  return <ApprovalCard approval={approval} now={now} showChat={false} />;
 }

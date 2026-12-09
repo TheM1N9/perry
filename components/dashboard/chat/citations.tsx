@@ -86,7 +86,7 @@ function CitationChip({ citation, onSave, onRemove }: { citation: Citation; onSa
         <form onSubmit={(event) => { event.preventDefault(); onSave(comment); setOpen(false); }} className="flex flex-col gap-3">
           <blockquote className="max-h-32 overflow-y-auto border-l-2 pl-3 text-sm whitespace-pre-wrap text-muted-foreground">{citation.text}</blockquote>
           <label className="flex flex-col gap-1.5 text-sm">Comment <span className="sr-only">(optional)</span>
-            <Textarea value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Add an optional comment…" className="min-h-24 focus-visible:ring-2 focus-visible:ring-ring/50"
+            <Textarea value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Add an optional comment…" className="min-h-24"
               onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
           </label>
           <div className="flex justify-end gap-2">

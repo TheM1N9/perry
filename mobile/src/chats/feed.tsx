@@ -193,17 +193,19 @@ const VOICE_NOTE = /^voice-note\.(m4a|ogg|webm)$/i;
 
 /** Photos, as T3 shows media: on their own, above the bubble (or under a reply). */
 function Photos({ items, server, mine }: { items: Shown[]; server: Server; mine: boolean }) {
-  const photos = items.filter((item) => !item.removed && !item.voice && !VOICE_NOTE.test(item.fileName) && item.contentType.startsWith("image/") && item.url);
+  const uriOf = (item: Shown) => item.local || !item.url.startsWith("/") ? item.url : `${server.url}${item.url}`;
+  // Perry's own photos only: an older Perry also lists those a reply links to, on any site.
+  const photos = items.filter((item) => !item.removed && !item.voice && !VOICE_NOTE.test(item.fileName) && item.contentType.startsWith("image/") && item.url
+    && (item.local || sameOrigin(uriOf(item), server.url)));
   if (!photos.length) return null;
   return (
     <View className={mine ? "items-end gap-2" : "mt-1 gap-2"}>
       {photos.map((item, index) => {
-        const uri = item.local ? item.url : item.url.startsWith("/") ? `${server.url}${item.url}` : item.url;
-        // The key goes only to Perry: a reply can link a photo on any site.
+        const uri = uriOf(item);
         return (
           <Image key={index} accessibilityLabel={item.fileName} accessibilityIgnoresInvertColors resizeMode="cover"
             className="rounded-[14px] bg-subtle" style={{ width: 220, aspectRatio: 1.3 }}
-            source={!item.local && sameOrigin(uri, server.url) ? { uri, headers: { authorization: `Bearer ${server.key}` } } : { uri }} />
+            source={!item.local ? { uri, headers: { authorization: `Bearer ${server.key}` } } : { uri }} />
         );
       })}
     </View>

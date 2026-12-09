@@ -13,8 +13,16 @@ computer with no Node.js of its own, with progress, plain words when a step
 fails, and Try again. Nothing is downloaded or built: no terminal, no
 git and no administrator. On a Mac, move the app to Applications first, since
 Perry starts from where the app is. The dashboard's first page then installs an
-engine (Settings → Engines, **Install**) and signs in to it. When the app opens
-and Perry isn't running, it starts him.
+engine (Settings → Engines, **Install**) and signs in to it.
+
+The installed app is Perry. Opening it starts everything he needs, and it brings
+him back by itself if he goes down. Closing the window leaves him working from
+the menu bar or tray. **Quit Perry** turns him off completely, with any reply or
+job in progress (it asks first if there is one), and he stays off, after a
+restart of the computer too, until the app is opened again, by you or by
+**Open at login**. Restarting him, checking for problems and his logs are under
+**Troubleshooting** in his menu. Without the app, the `perry` command runs him
+as a background service, as before.
 
 An app from before it carried Perry set him up differently: it downloaded
 Node.js, Bun and pnpm into `~/.perry/runtime`, his source into `~/.perry/app`

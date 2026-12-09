@@ -26,7 +26,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join, posix, win32 } from "node:path";
-import { HOME, PATHS, perryFile, steady } from "../runner/home";
+import { HOME, noteStopped, PATHS, perryFile, steady } from "../runner/home";
 import { bold, dim, green, isEntry, red, yellow } from "./lib";
 
 export const LABEL = "com.perry.runner";
@@ -263,6 +263,9 @@ ${Object.entries(env).map(([k, v]) => `    <Variable name="${xml(k)}">${xml(v)}<
         // A crash restarts it; `perry stop` does not.
         "Restart=on-failure",
         "RestartSec=30",
+        // What a killed perry run left is ended this soon, not after systemd's 90s (the dashboard has been seen to outlast
+        // a SIGTERM that long). perry run's own stop forces its children after 15s, so it is never cut short.
+        "TimeoutStopSec=20",
         "",
         "[Install]",
         "WantedBy=default.target",
@@ -513,6 +516,10 @@ async function main() {
   const ctx = serviceContext();
   const plan = servicePlan(ctx);
 
+  // As `perry start` and `perry stop` do: one who was quit starts again, and an open app leaves a stopped one so.
+  if (!dryRun && (command === "install" || command === "start")) rmSync(PATHS.stopped, { force: true });
+  const unnote = !dryRun && (command === "uninstall" || command === "stop") ? noteStopped("stop") : null;
+
   if (command === "install" || command === "uninstall") {
     const ok = command === "install" ? install({ dryRun }) : uninstall({ dryRun });
     if (ok && !dryRun) console.log(`  ${green(command === "install" ? "installed" : "removed")}${dim(command === "install" ? ": it starts now and at every login" : `: Perry no longer starts on its own; ${PATHS.runnerConfig} is kept`)}`);
@@ -521,6 +528,8 @@ async function main() {
   if (command === "start" || command === "stop") {
     const ok = runSteps(plan[command], dryRun);
     if (command === "stop" && !dryRun && ctx.platform === "win32") endServiceProcess();
+    // Not stopped after all (one that wasn't running fails too, on macOS).
+    if (!ok && serviceState(ctx).running) unnote?.();
     process.exit(ok ? 0 : 1);
   }
   if (command === "status") {

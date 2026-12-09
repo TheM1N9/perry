@@ -34,7 +34,7 @@ export function plainLine(text: string): string {
   return withoutNotes(text, " ")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\*\*|__|`/g, "")
-    .replace(/^\s*(?:#+|[-*>]|\d+\.)\s+/, "")
+    .replace(/^\s*(?:(?:#+|[-*>]|\d+\.)\s+|[•▪◦]\s*)/, "")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -132,11 +132,25 @@ export function isYesNo(question: string): boolean {
     && !/\bor\b[^?]*\?\s*$/i.test(question);
 }
 
+/** Perry's own status wording, as old records still hold it, and what it means to the owner. */
+const MEANS: Array<[RegExp, string]> = [
+  [/^\S+ \(\S+\) stopped with an error\b/i, "A piece of Perry's own work stopped with an error."],
+  [/Inspect the existing task and server log/i, "Perry was interrupted here, and can't tell whether it finished."],
+  [/^The turn tracking this plan stopped or failed\b/i, "Perry stopped before finishing the plan."],
+  [/^The runner for this chat is offline\b/i, "The computer it runs on was offline."],
+  [/^It went quiet for more than (\d+) minutes\b.*$/i, "Stopped after $1 minutes without progress."],
+];
+
 /** A failure's reason in a line: the first thing it says, without a stack trace, an "Error:" prefix or an internal id. */
 export function plainReason(error: string | undefined, max = 200): string | undefined {
-  const line = (error ?? "").split("\n").map((part) => part.trim())
+  const first = (error ?? "").split("\n").map((part) => part.trim())
     .find((part) => part && !/^at\s+\S+.*\(.*:\d+:\d+\)$/.test(part) && !/^at\s+[\w./]+:\d+/.test(part));
+  const line = first?.replace(/^It could not run:\s*(?=\S)/i, "");
   if (!line) return undefined;
+  for (const [said, means] of MEANS) {
+    const found = said.exec(line);
+    if (found) return means.replace("$1", found[1] ?? "");
+  }
   const plain = readable(line.replace(/^(?:Uncaught\s+)?(?:\w*Error|Exception):\s*/i, "")) || plainLine(line);
   return clip(plain.charAt(0).toUpperCase() + plain.slice(1), max) || undefined;
 }
@@ -164,18 +178,48 @@ export const SYSTEM_PROMPT = /^\s*(?:🧩|\[|<(?!!--)|A worker finished|Backgrou
  * run-together words when the prose reads that way, else nothing.
  */
 export function gluedWords(text: string): string[] {
+  const { marks, chars, count } = glue(text);
+  if (chars < 100 || count < 8) return [];
+  return chars / count > 11 || marks.length >= 3 && marks.length / count > 0.06 ? marks.slice(0, 4) : [];
+}
+
+/** A question too garbled to answer: the same tells as gluedWords, weighed for a single sentence. */
+export function isGarbled(question: string): boolean {
+  // A name is a word of its own: from code (CustomerSubscriptionManager, parseJSONResponse), or text2video.
+  const { marks, chars, count } = glue(question.replace(/(?<![\w-])(?:[A-Za-z][a-z]+(?:[A-Z][a-z]+){2,}|[a-z]+[A-Z]{2,}[a-z]+|[A-Za-z]{2,10}[24][A-Za-z]{2,10})(?![\w-])/g, " "));
+  if (!marks.length) return false;
+  return marks.length >= 2 || chars / count > 11;
+}
+
+/** A bare file name or domain is one word, however long it is. */
+const NAMED = /\.(?:pdf|png|jpe?g|gif|svg|webp|heic|mp[34]|mov|wav|m4a|docx?|xlsx?|pptx?|csv|txt|md|zip|html?|json|tsx?|jsx?|py|com|org|net|io|dev|app|co|ai|in|uk)\W{0,3}$/i;
+
+/** The words of a text's prose that read as several run together, with how much prose there is. */
+function glue(text: string): { marks: string[]; chars: number; count: number } {
   const prose = text
     .replace(/```[\s\S]*?```/g, " ").replace(/`[^`]*`/g, " ")
     .replace(/\{[\s\S]*?\}/g, " ")
     .replace(URL_RE, " ").replace(/\S+@\S+/g, " ").replace(PATH, " ").replace(/\S*_\S*/g, " ").replace(ID, " ");
-  const tokens = prose.split(/\s+/).filter((token) => /[a-z]/i.test(token));
+  const tokens = prose.split(/\s+/).filter((token) => /[a-z]/i.test(token) && !NAMED.test(token));
   const chars = tokens.reduce((sum, token) => sum + token.length, 0);
-  if (chars < 100 || tokens.length < 8) return [];
   const marks = tokens.filter((token) =>
     /[a-z]{2,}\d+(?:\.\d+)?[a-z]{3,}/i.test(token) // uploaded28files, checked69.1s narratedmaster
     || /[a-z]{3,}[,;][a-z]{3,}/i.test(token) // processingdone,in_review
     || /^[a-z]+[A-Z]{2,}|[a-z]{4,}[A-Z][a-z]+[A-Z]/.test(token) && token.length > 12 // NOTliveonYouTube, existingRuhaanMix
     || /[a-z]{22,}/i.test(token)); // newmobileanswerreused
-  const average = chars / tokens.length;
-  return average > 11 || marks.length >= 3 && marks.length / tokens.length > 0.06 ? marks.slice(0, 4) : [];
+  return { marks, chars, count: tokens.length };
+}
+
+/** The updates a task has taken so far, as its prompts list them (tasks.promptFor). */
+export const acceptedUpdates = (updates: ReadonlyArray<{ text: string }>) =>
+  `\n\nAccepted updates from the owner (in order; keep completed work and revise the remaining plan):\n${updates.map((update) => `- ${update.text}`).join("\n")}`;
+/** An owner's update to a running task, as the end of the prompt its agent gets (tasks.steerTask). */
+const UPDATE_BEFORE = "New owner update for background task ";
+const UPDATE_AFTER = "\n\nContinue this same task without restarting completed work. Update the remaining plan with set_plan.";
+export const updatePrompt = (taskId: string, text: string) => `${UPDATE_BEFORE}${taskId}:\n${text}${UPDATE_AFTER}`;
+/** The owner's own words in such a prompt, for the chat to show; undefined for any other. */
+export function updateIn(prompt: string, taskId: string): string | undefined {
+  const before = `${UPDATE_BEFORE}${taskId}:\n`;
+  const at = prompt.indexOf(before);
+  return at >= 0 && prompt.endsWith(UPDATE_AFTER) ? prompt.slice(at + before.length, -UPDATE_AFTER.length) : undefined;
 }

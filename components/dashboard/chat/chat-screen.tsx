@@ -2,10 +2,11 @@
 
 import { randomUUID } from "@/lib/uuid";
 
-import { AgentRows, AgentStatus, agentsForWork } from "./agents";
+import { AgentRows, AgentStatus, agentsForWork, OpenAgent } from "./agents";
 import { TurnError } from "./turn-error";
 import { NativeQuestions } from "./questions";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -28,8 +29,7 @@ import {
 import { ENGINE_LABELS, type EngineKind } from "@/convex/lib/engines";
 import { noteHref } from "@/convex/lib/notes";
 import { describeUsage, limitWarning } from "@/convex/lib/usage";
-import { useTypewriter } from "@/hooks/use-typewriter";
-import { copyText, errorText, timeOf, useNow } from "@/lib/format";
+import { copyText, errorText, timeOf } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ACTIVE_CHAT, useSession } from "@/lib/session";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -39,7 +39,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ApprovalCard } from "../approval-card";
+import { LiveApproval } from "../approval-card";
 import { DeleteDialog, RenameDialog } from "../app-sidebar";
 import { useChatSummary } from "../chat-list";
 import { APPS, ChannelIcon, EmptyState, TopBar } from "../common";
@@ -56,8 +56,9 @@ import { ComposerDraft, type ComposerHandle, type DraftHandle, Composer, Compose
 import { InteractiveAnswer } from "./interactive-answer";
 import { ChatFiles } from "./markdown";
 import { MessageEditor, type MessageEdit } from "./message-editor";
-import { MessageRow, PendingRow, ReplyInProgress, type ChatMessage } from "./message";
-import { Interrupted, LANDING_MS, RunSteps, SAVED_BEFORE_END_MS, together, WorkSummary, type Turn, type Work } from "./work";
+import { LiveReply } from "./live-reply";
+import { MessageRow, PendingRow, type ChatMessage } from "./message";
+import { Interrupted, LANDING_MS, pairWork, RunSteps, SLOT_NOTICE_MS, WorkSummary, type Turn } from "./work";
 import { NowAction, ThreadNow, type NowLine } from "./thread-now";
 import { UpNext, type UpNextItem } from "./up-next";
 import { ClockIcon, Minimize2Icon, UnplugIcon } from "lucide-react";
@@ -70,6 +71,9 @@ import { ChatPanel, ChatPanelToggle, useChatPanel } from "./panel/chat-panel";
 import { ChatAnnouncer } from "../chat-announcer";
 import { citedMessage, SelectionCite } from "./citations";
 import { SettleButton, SettledNotice } from "../settle";
+
+/** Only a task's own chat needs it, so it loads with one (it brings the Board's answers and forms). */
+const TaskBar = dynamic(() => import("../task-bar").then((module) => module.TaskBar), { ssr: false });
 
 const messageKey = (message: ChatMessage) => message.id;
 const workKey = (work: Turn) => work.runId;
@@ -87,9 +91,6 @@ type QueueEdit = { id: Id<"codexTurns">; conversationId: ChatId; stash: string }
 
 /** No files yet, the same list each time so the replies do not draw again for nothing. */
 const NO_FILES: ReadonlyArray<{ path: string; url: string }> = [];
-
-/** How long a message waits in Perry's queue before the chat says it is waiting for a free slot, not working. */
-const SLOT_NOTICE_MS = 1_500;
 
 const STARTERS = [
   "Remind me to take a break in an hour",
@@ -139,6 +140,7 @@ export function ChatScreen() {
   const newIn = useQuery(api.projects.get, inProject ? { key: dashboardKey, id: inProject } : "skip");
   // The panel beside the chat (panel/chat-panel.tsx): open or not, its tabs and its width, kept per chat.
   const panel = useChatPanel(selectedId ?? "new");
+  const openAgent = useChatEvent(panel.openAgent);
 
   const status = useQuery(api.dashboard.getStatus, { key: dashboardKey });
   // A blink of the connection is nothing; a few seconds out of reach is worth saying.
@@ -404,38 +406,7 @@ export function ChatScreen() {
   const work = workQuery;
   const fileQuery = useOptionalQuery(api.dashboard.getChatFiles, chatArgs);
   const chatFiles = fileQuery.value;
-  const { workOf, liveWork, failedWork, compaction: compacting, lastReply } = useMemo(() => {
-    const now = Date.now();
-    const runs = work ?? [];
-    const replies = messages.filter((message) => message.role === "assistant" && !message.pending);
-    // Each message is a run of its own, and one sent while a reply works joins that reply's turn: several runs
-    // can go with one reply. A turn saves its reply before it ends its runs, so a finished run goes with the
-    // last reply saved while it ran; a message that waited for a turn of its own then gets that turn's reply.
-    const groups = new Map<string, Work[]>();
-    for (const run of runs) {
-      // Prefer the saved run id; older messages fall back to the time they were saved.
-      if (run.status === "running" || run.finishedAt === undefined) continue;
-      const reply = [...replies].reverse().find((message) => message.runId === run.runId) ?? [...replies].reverse().find((message) => message.createdAt >= run.startedAt && message.createdAt <= run.finishedAt! + SAVED_BEFORE_END_MS);
-      if (reply) groups.set(reply.id, [...groups.get(reply.id) ?? [], run]);
-    }
-    const workOf = new Map<string, Turn>();
-    for (const [id, group] of groups) {
-      const merged = together(group);
-      if (merged) workOf.set(id, merged);
-    }
-    // A run that ended well and whose reply is not in the chat yet stays up until it is: the two come
-    // from different reads, a moment apart, and the steps would blink out in between.
-    const paired = new Set([...groups.values()].flat());
-    const landing = runs.filter((run) => run.status === "ok" && !paired.has(run) && now - (run.finishedAt ?? 0) < LANDING_MS);
-    // A turn that failed before it could reply has no reply to sit above: its steps stay where its reply would have been.
-    const lastReply = replies.at(-1)?.createdAt ?? 0;
-    const failed = runs.filter((run) => run.status !== "ok" && run.status !== "running" && !paired.has(run) && run.startedAt > lastReply);
-    // A /compact is not a reply: the end of the timeline says it is going on (nowLines).
-    const running = runs.filter((run) => run.status === "running" && !run.compact);
-    // The latest /compact, said at the end of the timeline while it runs, and after until a reply comes.
-    const compaction = [...runs].reverse().find((run) => run.compact);
-    return { workOf, liveWork: together([...running, ...landing]), failedWork: together(failed), compaction, lastReply };
-  }, [work, messages, deadlineRevision]);
+  const { workOf, liveWork, failedWork, compaction: compacting, lastReply } = useMemo(() => pairWork(work ?? [], messages), [work, messages, deadlineRevision]);
   // A reply is on its way: not one held for a reset (said at the end of the timeline), and not messages sent
   // during a /compact, which wait behind it under Up next rather than show a reply thinking.
   const replying = !(summary?.isAgent && !summary.taskId) && !chat?.waiting && Boolean(liveWork || (waiting && compacting?.status !== "running"));
@@ -1005,14 +976,18 @@ export function ChatScreen() {
   ];
   // Only what is in the history can be regenerated, edited or branched from.
   const saved = messages.filter((message) => !message.pending);
-  const lastUser = [...saved].reverse().find((message) => message.role === "user");
+  const lastSent = [...saved].reverse().find((message) => message.role === "user");
+  // Never one before a task's update: going back to it would drop the update.
+  const lastUser = lastSent?.taskUpdate ? undefined : lastSent;
   const lastMessage = saved.at(-1);
   const runRows = useMemo(() => {
     const last = new Map<string | undefined, string>();
     const prompt = new Map<string | undefined, string>();
     for (const message of messages) {
       last.set(message.runId, message.id);
-      if (message.role === "user" && !prompt.has(message.runId)) prompt.set(message.runId, message.id);
+      // Going back to a message removes all after it: none before a task's update can be retried.
+      if (message.taskUpdate) prompt.clear();
+      else if (message.role === "user" && !prompt.has(message.runId)) prompt.set(message.runId, message.id);
     }
     return { last, prompt };
   }, [messages]);
@@ -1045,6 +1020,8 @@ export function ChatScreen() {
   </>;
 
   return (
+    // An agent clicked anywhere in the chat opens in its panel; someone else's chat has no panel, and its agents stay links.
+    <OpenAgent.Provider value={ownerChatReady ? openAgent : null}>
     <div className="relative flex h-dvh min-h-0 overflow-hidden">
     {!summary?.isAgent && !chat?.contact && !queueEdit && <SelectionCite key={selectedId ?? "new"} container={scroller} onCite={(text) => { draftControl.current?.cite(text); composer.current?.focus(); }} />}
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
@@ -1217,6 +1194,7 @@ export function ChatScreen() {
         <div className="mx-auto w-full max-w-3xl">
           <p className="sr-only" role="status" aria-live="polite">{chat?.waiting?.why ?? ""}</p>
           <ChatAnnouncer chatId={selectedId ?? null} status={summary?.status} />
+          {summary?.taskId && ownerChatReady && <TaskBar key={summary.taskId} taskId={summary.taskId} />}
           {summary?.isAgent && parent ? <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/50 bg-muted/30 px-4 py-3 text-sm" data-agent-bar>
             <BotIcon className="size-4 text-muted-foreground" /><span className="font-medium">{model || ENGINE_LABELS[engine ?? "codex"]}</span><span className="text-muted-foreground">{effort}</span>
             <span className="flex-1 text-muted-foreground"><AgentStatus agent={summary.agent} /></span><span className="text-xs text-muted-foreground">Runs on its own</span>
@@ -1370,6 +1348,7 @@ export function ChatScreen() {
       {summary && <DeleteDialog chat={removing ? summary : null} onClose={() => setRemoving(false)} />}
       {summary && <NewProjectDialog open={creatingProject} chat={summary.id} onClose={() => setCreatingProject(false)} />}
     </div>
+    </OpenAgent.Provider>
   );
 }
 
@@ -1429,38 +1408,4 @@ function ConversationSkeleton() {
       ))}
     </div>
   );
-}
-
-/** The reply being written. Its running times write themselves from one shared second (lib/format.ts, tickText), so nothing here renders each second. */
-function LiveReply({ conversationId, onContentChange, work, workFrom, ...props }: Omit<Parameters<typeof ReplyInProgress>[0], "streaming"> & {
-  conversationId: ChatId;
-  onContentChange: () => void;
-}) {
-  const { dashboardKey } = useSession();
-  const latest = useQuery(api.turnStreams.getChatStream, { key: dashboardKey, id: conversationId });
-  // A finished reply's stream ends a moment before the saved reply arrives: its words stay until then, rather than
-  // the page showing the runner's shorter snapshot of them in between. Only the same run's words, never a last reply's.
-  const run = work?.runId;
-  const [held, setHeld] = useState<{ run?: string; text: string } | null>(null);
-  if (latest && (!held || held.run !== run || held.text !== latest)) setHeld({ run, text: latest });
-  const stream = latest ?? (held && run !== undefined && held.run === run ? held.text : latest);
-  const steps = useOptionalQuery(api.dashboard.getRunSteps, workFrom !== undefined && work && stream ? { key: dashboardKey, runIds: work.runIds } : "skip").value;
-  // The runner exposes the current text both as a stream and as commentary.
-  // If that item started before the latest follow-up, its earlier activity row already shows it.
-  const item = useMemo(() => {
-    const text = stream?.trim();
-    return steps && [...steps].reverse().find((step) => step.kind === "commentary" && step.text?.trim() === text);
-  }, [steps, stream]);
-  const current = workFrom !== undefined && item && item.startedAt < workFrom ? undefined : stream ?? undefined;
-  const streaming = useTypewriter(current ?? "", conversationId);
-  // The page follows the reply as it is revealed, not as it lands: that is what the reader is reading.
-  useLayoutEffect(() => { onContentChange(); }, [streaming, onContentChange]);
-  return <div data-live-reply={conversationId}>
-    <ReplyInProgress {...props} work={work} workFrom={workFrom} streaming={current === undefined ? undefined : streaming} fullText={current} />
-  </div>;
-}
-
-function LiveApproval({ approval }: { approval: Parameters<typeof ApprovalCard>[0]["approval"] }) {
-  const now = useNow(1000);
-  return <ApprovalCard approval={approval} now={now} showChat={false} />;
 }

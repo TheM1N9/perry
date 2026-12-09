@@ -38,7 +38,10 @@ jobs:
           - { target: darwin-arm64, os: macos-latest }
           - { target: linux-x64, os: ubuntu-latest }
           - { target: win32-x64, os: windows-latest }
-    runs-on: ${{ matrix.os }}
+    # The Mac build runs on the owner's own Mac (a self-hosted runner labelled perry-mac) for main, a tag, a manual run
+    # or a pull request from a branch of this repository: GitHub's macOS arm64 runners are often short. A pull request
+    # from a fork never does, so no outsider's code runs there; their PR workflows also wait for approval.
+    runs-on: ${{ matrix.os == 'macos-latest' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","perry-mac"]') || matrix.os }}
     timeout-minutes: 40
     defaults:
       run:
