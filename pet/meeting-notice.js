@@ -1,5 +1,6 @@
 import { BrowserWindow, Menu, ipcMain, nativeImage, screen } from "electron";
 import { join } from "node:path";
+import { settingsPage } from "./listen.js";
 
 /** A detected call asks this long, then leaves the owner be; the pointer resting on it pauses the count. */
 const CALL_ASKS_MS = 20_000;
@@ -23,6 +24,8 @@ const WINDOW_HEIGHT = 92;
 const DISMISS_MS = 200;
 /** Dropped this close to its home at the top centre, the pill goes back there. */
 const SNAP_PT = 28;
+/** A failed start or an early stop stays this long unless dismissed or retried. */
+const FAILED_MS = 60_000;
 
 /** A kept spot, if it is one: two finite numbers within reason. */
 const sane = (at) => (at && Number.isFinite(at.x) && Number.isFinite(at.y) && Math.abs(at.x) < 20_000 && Math.abs(at.y) < 20_000 ? { x: at.x, y: at.y } : null);
@@ -42,7 +45,7 @@ const host = (url) => {
  * ("On a call?", a calendar meeting, "Call ended", "Started by mistake?"), or "Notes ready".
  * The page draws it; this decides what it says and what each button does.
  */
-export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget, discard, dismiss, open, react, place, onError }) {
+export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget, discard, dismiss, open, react, place, onError, microphones, useMicrophone, fix }) {
   let window = null;
   let config = null;
   let receivedAt = 0;
@@ -89,6 +92,8 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
   /** A card's own clock: when it goes, or how long it had left while the pointer rests on it. */
   let expiry = null;
   let expiryTimer = null;
+  /** The failure last put aside, so it is not shown again. */
+  let failureSeen = null;
   const eventKey = (event) => `${event.eventId}:${event.startsAt}`;
   const position = () => {
     if (!window || window.isDestroyed()) return;
@@ -195,14 +200,29 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
     const rest = String(seconds % 60).padStart(2, "0");
     return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${rest}` : `${minutes}:${rest}`;
   };
+  /** A settings page fixes it, on this computer: the pill offers to open it. */
+  const fixButton = (problem) => problem && settingsPage(problem) ? { name: `fix:${problem}`, label: "Fix" } : undefined;
+  /** What the microphone is doing, worst first, from what actually arrives (listen.js hearing), and the page that would help. */
+  const micProblem = (state) => {
+    const device = state.device ?? "your mic";
+    if (state.micError) return { text: state.micError, fix: state.fix };
+    if (state.hearing === "reconnecting") return { text: "Mic disconnected · reconnecting…" };
+    if (state.hearing === "silent") return { text: `No sound from ${device} · muted or blocked?`, fix: state.fix };
+    if (state.hearing === "muted") return { text: `${device} was paused by the system`, fix: state.fix };
+    if (state.hearing === "waiting") return { text: `Can't hear you yet · ${device}`, fix: state.fix };
+    return null;
+  };
   const recordingCard = (now) => {
     const id = `recording:${listening.id ?? "starting"}`;
     const title = listening.title ?? "New meeting";
     const menu = { kind: "recording", speech: listening.speech };
     if (phase === "starting") {
+      if (listening.asking === "microphone") {
+        return { id: `${id}:asking`, size: "open", icon: "spinner", title: "Perry needs the microphone", detail: "Choose Allow in the macOS prompt to start the notes", primary: { name: "stop", label: "Cancel" } };
+      }
       if (listening.error) return { id: `${id}:error`, size: "open", icon: "warning", title: "Starting notes…", detail: listening.error, warning: true, primary: { name: "stop", label: "Cancel" } };
       if (listening.progress !== undefined) return { id, size: "rest", icon: "ring", progress: listening.progress, title: `Getting ready · ${Math.round(listening.progress * 100)}%`, label: "Downloading the speech model. This happens once.", primary: { name: "stop", label: "Cancel" } };
-      return { id, size: "rest", icon: "spinner", title: "Starting notes…", primary: { name: "stop", label: "Cancel" } };
+      return { id, size: "rest", icon: "spinner", title: "Opening microphone…", primary: { name: "stop", label: "Cancel" } };
     }
     if (phase === "stopping") return { id, size: "rest", icon: "spinner", title: "Finishing transcript…" };
     if (listening.endingAt || listening.endingLeft) {
@@ -213,19 +233,26 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
         countdown: listening.endingAt ? { at: listening.endingAt, total } : { left: listening.endingLeft, total },
         secondary: { name: "stop", label: "Stop now" }, primary: { name: "keep-going", label: "Keep going" } };
     }
-    // What is wrong with what it hears comes before what it is using to hear.
+    // What is wrong with what it hears comes before what it is using to hear; the owner's own voice first.
+    const mic = micProblem(listening);
     const warning = listening.error ? listening.error
-      : listening.system && listening.system !== "live" ? "Can't hear the other side"
-      : listening.mic && listening.mic !== "live" ? "Can't hear your mic"
+      : mic ? mic.text
+      : listening.mic && !["live", "reconnecting"].includes(listening.mic) ? "Can't hear your mic"
+      : listening.system && !["live", "starting"].includes(listening.system) ? "Can't hear the other side"
       : listening.micQuietMs ? `No sound from your mic for ${Math.floor(listening.micQuietMs / 60_000)} min` : "";
     const behind = !warning && listening.behindMs > 15_000 ? `Transcript ${Math.ceil(listening.behindMs / 1000)}s behind` : "";
+    // Said only from what arrives: an open microphone that carries nothing is not "hearing you".
+    const device = listening.device ? `${listening.device}${listening.fallback ? " (your chosen mic isn't connected)" : ""}` : "";
+    const fine = [listening.hearing === "hearing" ? (listening.system === "live" ? "Hearing you and the call" : "Hearing you") : "Listening", device].filter(Boolean).join(" · ");
+    const fixing = !listening.error && mic ? fixButton(mic.fix) : undefined;
     return { id, size: "rest", icon: "recording", title, startedAt: listening.startedAt ?? now, level: listening.level ?? 0, menu,
-      warning: Boolean(warning), detail: warning || behind || (listening.mic === "live" && listening.system === "live" ? "Hearing you and the call" : "Listening"),
+      ...(fixing ? { secondary: fixing } : {}),
+      warning: Boolean(warning), detail: warning || behind || fine,
       label: `Recording ${title}, ${elapsedOf(now - (listening.startedAt ?? now))}`, primary: { name: "stop", label: "Stop" } };
   };
   const askCard = (now, event, detected) => {
     if (error) return { id: event ? eventKey(event) : `call:${callId}`, size: "open", icon: "perry", title: "Couldn't start notes", detail: error, event, menu: { kind: "ask", joinUrl: event?.joinUrl },
-      closable: true, primary: errorJoined && event?.joinUrl ? { name: "join", label: "Try again" } : { name: "start", label: "Try again" } };
+      closable: true, ...(fixButton(listening?.fix) ? { secondary: { ...fixButton(listening.fix), label: "Open Settings" } } : {}), primary: errorJoined && event?.joinUrl ? { name: "join", label: "Try again" } : { name: "start", label: "Try again" } };
     const where = event?.joinUrl ? host(event.joinUrl) : "";
     const minutes = event ? Math.round((event.startsAt - now) / 60_000) : 0;
     const when = !event ? "" : minutes > 0 ? `Starts in ${minutes} min` : minutes === 0 ? "Starting now" : `Started ${-minutes} min ago`;
@@ -253,6 +280,8 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
       !hidden.includes(eventKey(item)) && !snoozed.has(eventKey(item)) && now >= item.startsAt - 120_000 && now < item.endsAt &&
       (now <= item.startsAt + 600_000 || detected)).sort((a, b) => Math.abs(a.startsAt - now) - Math.abs(b.startsAt - now))[0] : undefined;
     const ended = phase === "off" && listening?.ended && listening.ended.words < MISTAKE_WORDS && now - listening.ended.at < MISTAKE_MS + 60_000 ? listening.ended : null;
+    // A start that failed, or notes that stopped early, from the tray or a shortcut: said here too, as the pet may be off. One the pill started says so itself (askCard).
+    const failure = phase === "off" && !error && !busy && listening?.error && failureSeen !== (listening.failedAt ?? listening.error) && now - (listening.failedAt ?? now) < FAILED_MS ? listening : null;
     if (listening && phase !== "off") prompt = recordingCard(now);
     else if (undoing) {
       prompt = { id: `undo:${undoing}`, undoing, size: "open", title: "Recording discarded", detail: "Its notes won't be written.", closable: true,
@@ -261,6 +290,11 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
       prompt = { id: `mistake:${ended.id}`, ended: ended.id, size: "open", icon: "ring", title: "Started by mistake?", closable: true, timeoutMs: MISTAKE_MS, timeoutAction: "keep",
         detail: ended.words === 0 ? "Nothing was heard." : `Only ${ended.words} word${ended.words === 1 ? " was" : "s were"} heard.`,
         secondary: { name: "discard", label: "Discard" }, primary: { name: "keep", label: "Keep" } };
+    } else if (failure) {
+      const fixing = fixButton(failure.fix);
+      prompt = { id: `failed:${failure.failedAt ?? failure.error}`, failed: true, size: "open", icon: "warning", warning: true, closable: true,
+        title: failure.ended ? "Notes stopped" : "Couldn't start notes", detail: failure.error, timeoutMs: FAILED_MS, timeoutAction: "dismiss",
+        primary: fixing ? { ...fixing, label: "Open Settings" } : { name: "retry", label: "Try again" }, ...(fixing ? { secondary: { name: "retry", label: "Try again" } } : {}) };
     } else if (ready && !config?.paused) {
       prompt = { id: `ready:${ready.id}`, meeting: ready.id, size: "open", icon: "perry", title: "Notes ready", detail: ready.title, closable: true, body: "view",
         timeoutMs: READY_MS, timeoutAction: "dismiss", primary: { name: "view", label: "View notes" } };
@@ -351,7 +385,8 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
     render();
     try {
       const result = await start(event ? { title: event.title, eventId: event.eventId, ...(joinCall && event.joinUrl ? { joinUrl: event.joinUrl } : {}) } : {});
-      if (result?.error) error = result.error;
+      // The failure is said on this question, so it is not said again once the question goes.
+      if (result?.error) { error = result.error; failureSeen = listening?.failedAt ?? listening?.error ?? null; }
       else {
         if (call.active) callHidden = true;
         if (event) hidden = [...hidden, eventKey(event)].slice(-20);
@@ -372,7 +407,7 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
   const showing = () => !prompt ? null : prompt.meeting ? "ready" : asking(prompt) ? "ask" : recording(prompt) ? "recording" : "other";
   /** What each button, key and timeout does, for the card on screen now. */
   const act = (name) => {
-    if (!prompt) return;
+    if (!prompt || typeof name !== "string") return;
     const card = prompt;
     if ((name === "start" || name === "join") && asking(card)) void begin(name === "join");
     else if (name === "stop" && recording(card) && (card.primary?.name === "stop" || card.hover === "ending")) void stop?.();
@@ -394,6 +429,9 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
     } else if (name === "view" && card.meeting) { ready = null; open(`/meetings/${card.meeting}`); render(); }
     else if (name === "view" && recording(card)) open(listening?.id ? `/meetings/${listening.id}` : "/meetings");
     else if (name === "dismiss" && card.ended) forget?.();
+    else if (name.startsWith("fix:") && (recording(card) || card.failed || asking(card))) fix?.(name.slice(4));
+    else if (name === "retry" && card.failed) { failureSeen = listening?.failedAt ?? listening?.error ?? null; void start({}); render(); }
+    else if (name === "dismiss" && card.failed) { failureSeen = listening?.failedAt ?? listening?.error ?? null; render(); }
     else if (name === "dismiss" && card.meeting) { ready = null; render(); }
     else if (name === "dismiss" && asking(card)) hidePrompt();
   };
@@ -405,11 +443,11 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
     if (name === "hover" || name === "leave") hover(name === "hover");
     else if (name === "menu") {
       const card = prompt;
-      const ask = card.menu?.kind === "ask";
-      Menu.buildFromTemplate(!ask ? [
-        ...(card.menu?.speech ? [{ label: card.menu.speech, enabled: false }, { type: "separator" }] : []),
-        { label: "Open live notes", click: () => open(listening?.id ? `/meetings/${listening.id}` : "/meetings") },
-      ] : [
+      if (card.menu?.kind !== "ask") {
+        void recordingMenu(id);
+        return;
+      }
+      Menu.buildFromTemplate([
         ...(card.menu.joinUrl ? [{ label: "Take notes without joining", click: () => { if (prompt?.id === id) void begin(false); } }] : []),
         { label: "Snooze for 2 min", click: () => { if (prompt?.id === id) snooze(); } },
         { label: "Open Meetings", click: () => open("/meetings") },
@@ -417,6 +455,23 @@ export function meetingNotice({ here, start, stop, keepGoing, holdEnding, forget
         { label: "Not now", click: () => { if (prompt?.id === id) hidePrompt(); } },
       ]).popup({ window });
     } else act(name);
+  };
+  /** While recording: the speech model, the microphones there are (to switch to one at once), and the live notes. */
+  const recordingMenu = async (id) => {
+    const card = prompt;
+    const mics = phase === "listening" ? await microphones?.().catch(() => null) : null;
+    if (!window || window.isDestroyed() || prompt?.id !== id) return;
+    const choose = (name) => () => { void useMicrophone?.(name); };
+    Menu.buildFromTemplate([
+      ...(card.menu?.speech ? [{ label: card.menu.speech, enabled: false }, { type: "separator" }] : []),
+      ...(mics ? [
+        { label: "Microphone", enabled: false },
+        { label: "Computer's default", type: "radio", checked: !mics.preferred, click: choose("") },
+        ...mics.names.map((name) => ({ label: name, type: "radio", checked: mics.preferred === name, click: choose(name) })),
+        { type: "separator" },
+      ] : []),
+      { label: "Open live notes", click: () => open(listening?.id ? `/meetings/${listening.id}` : "/meetings") },
+    ]).popup({ window });
   };
   ipcMain.on("meeting-notice:action", action);
   ipcMain.on("meeting-notice:move", move);

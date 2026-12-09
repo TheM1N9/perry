@@ -19,6 +19,14 @@
  * A Mac that has not allowed "System Audio Recording" gets an audio track that
  * has already ended, with no error: meeting-page.js looks, and the owner is
  * told that too rather than getting half a transcript.
+ *
+ * The microphone comes first and alone. The system is asked whether Perry may
+ * use it before anything opens (on a Mac, the first time, with its own prompt),
+ * so a refusal is a sentence naming the setting, not a silent transcript. It
+ * opens while Perry's server makes the meeting, and listening begins the moment
+ * it does; what the computer plays is asked for after that and never holds the
+ * microphone up. A track being open is not taken as hearing: the page reports
+ * what actually arrives, and the owner sees it (`hearing`, and a live meter).
  */
 
 import { BrowserWindow, desktopCapturer, ipcMain, session as sessions, systemPreferences, utilityProcess } from "electron";
@@ -36,7 +44,7 @@ const ALIVE_MS = 30_000;
 const MOST_CRASHES = 3;
 const BATCH = 40;
 /** The page's last words on stopping, waited for this long. */
-const LAST_WORDS_MS = 3_000;
+const LAST_PAGE_WORDS_MS = 3_000;
 /**
  * The call app let go of the microphone. Like Wispr Flow, Perry confirms it (the call probe polls every 10 s, so a
  * flicker shows again by then), waits for nobody to be talking, then counts down where the owner can keep going.
@@ -55,6 +63,42 @@ const QUIET_CHECK_MS = 10 * 60_000;
 const QUIET_ENDING_MS = 30_000;
 /** The microphone saying nothing this long while the other side talks is worth telling the owner. */
 const MIC_QUIET_MS = 3 * 60_000;
+/** Digital silence from the microphone this long: muted, switched off, blocked by the system, or the wrong device. */
+const MIC_SILENT_MS = 5_000;
+/** Nothing loud enough to be speech this long after the microphone opened: worth a gentle "say something". */
+const MIC_WAITING_MS = 20_000;
+/** Speech heard this recently: Perry says he is hearing you. */
+const HEARING_MS = 2_500;
+/** A muted track (the system took the microphone for a moment) is worth saying after this long. */
+const MIC_MUTED_MS = 2_000;
+/** The last words written down show on the card this long. */
+const LAST_WORDS_MS = 30_000;
+/** What the computer plays, asked for once the microphone is going, has this long to answer. */
+const SYSTEM_START_MS = 20_000;
+
+/** Where each operating system keeps what stops Perry hearing: its microphone permission, and its sound input. */
+const SETTINGS = {
+  privacy: { darwin: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone", win32: "ms-settings:privacy-microphone" },
+  sound: { darwin: "x-apple.systempreferences:com.apple.preference.sound?input", win32: "ms-settings:sound" },
+};
+/** The page to open for a problem, on this computer, if it has one. */
+export const settingsPage = (fix) => SETTINGS[fix]?.[process.platform] ?? null;
+
+/** Why the microphone would not open, as something the owner can act on, and which settings page fixes it. */
+export function micTrouble(raw, platform = process.platform) {
+  const name = /^(\w+Error)/.exec(raw ?? "")?.[1] ?? "";
+  if (name === "NotAllowedError" || name === "SecurityError" || raw === "blocked") {
+    return { error: platform === "darwin" ? "macOS isn't letting Perry use the microphone. Open System Settings → Privacy & Security → Microphone, turn on Electron, then start again."
+      : platform === "win32" ? "Windows is blocking the microphone. Open Settings → Privacy & security → Microphone, turn on Microphone access and Let desktop apps access your microphone, then start again."
+      : "The microphone was refused. Check that Perry may use it, then start again.", fix: "privacy" };
+  }
+  if (name === "NotFoundError" || name === "OverconstrainedError") return { error: "No microphone was found. Plug one in or turn it on in your sound settings, then start again.", fix: "sound" };
+  if (name === "NotReadableError" || name === "AbortError" || name === "TrackStartError") {
+    return { error: platform === "win32" ? "Windows couldn't open the microphone. Another app may hold it in exclusive mode, or privacy settings block desktop apps. Check Settings → Privacy & security → Microphone, and the device's Advanced properties in Sound settings."
+      : "The microphone couldn't be opened. Another app may be holding it, or it was just unplugged. Check your sound settings, then start again.", fix: platform === "win32" ? "privacy" : "sound" };
+  }
+  return { error: `The microphone couldn't be opened (${raw}).`, fix: "sound" };
+}
 
 /** A block's RMS as 0 to 1: the speech floor (-54 dBFS, meeting-page.js) is 0, ordinary talking (-20 dBFS) is 1. */
 const soundLevel = (rms) => (rms > 0 ? Math.min(1, Math.max(0, (20 * Math.log10(rms) + 54) / 34)) : 0);
@@ -64,17 +108,42 @@ const soundLevel = (rms) => (rms > 0 ? Math.min(1, Math.max(0, (20 * Math.log10(
  * each change: { phase: "off" | "starting" | "listening" | "stopping", id, title,
  * startedAt, mic, system, behindMs, droppedMs, progress, error }.
  */
-export function listener({ here, models, call, tell, onError }) {
+export function listener({ here, models, call, tell, onError, microphone, saveMicrophone }) {
   let current = null;
   let otherCall = null;
-  /** Why the last one ended early, until the next begins. */
+  /** Why the last one ended early, until the next begins; `fix` names the settings page that would help. */
   let lastError = null;
+  let lastFix = null;
+  let lastErrorAt = 0;
   /** The meeting that just ended, with how many words it heard, until the next begins. */
   let lastEnded = null;
 
   const view = () => current
-    ? { phase: current.phase, id: current.id, title: current.title, startedAt: current.startedAt, mic: current.mic, system: current.system, behindMs: behind(current), droppedMs: current.droppedMs, callActive: otherCall, words: current.words, level: current.level ?? 0, speech: current.speech?.provider === "groq" ? "Whisper Large v3 · Cloud" : current.speech?.model === "large-v3-turbo" ? "Whisper Large v3 Turbo · Local" : "Whisper Small · Local", ...(current.speechError ? { error: current.speechError } : {}), ...(current.progress ? { progress: current.progress } : {}), ...(micQuiet(current) ? { micQuietMs: micQuiet(current) } : {}), ...(current.endingAt ? { endingAt: current.endingAt, ending: current.endingWhy } : current.endingLeft ? { endingLeft: current.endingLeft, ending: current.endingWhy } : {}) }
-    : { phase: "off", callActive: otherCall, ...(lastError ? { error: lastError } : {}), ...(lastEnded ? { ended: lastEnded } : {}) };
+    ? { phase: current.phase, id: current.id, title: current.title, startedAt: current.startedAt, mic: current.mic, system: current.system, behindMs: behind(current), droppedMs: current.droppedMs, callActive: otherCall, words: current.words, level: current.level ?? 0, speech: current.speech?.provider === "groq" ? "Whisper Large v3 · Cloud" : current.speech?.model === "large-v3-turbo" ? "Whisper Large v3 Turbo · Local" : "Whisper Small · Local", ...(current.speechError ? { error: current.speechError } : {}), ...(current.progress ? { progress: current.progress } : {}), ...(micQuiet(current) ? { micQuietMs: micQuiet(current) } : {}), ...(current.endingAt ? { endingAt: current.endingAt, ending: current.endingWhy } : current.endingLeft ? { endingLeft: current.endingLeft, ending: current.endingWhy } : {}),
+      ...(current.asking ? { asking: current.asking } : {}), ...(current.micDevice ? { device: current.micDevice } : {}), ...(current.micFallback ? { fallback: true } : {}),
+      ...(current.micError ? { micError: current.micError, fix: current.micFix } : {}), ...hearing(current), ...(lastWords(current) ? { lastWords: lastWords(current) } : {}) }
+    : { phase: "off", callActive: otherCall, ...(lastError ? { error: lastError, failedAt: lastErrorAt, ...(lastFix ? { fix: lastFix } : {}) } : {}), ...(lastEnded ? { ended: lastEnded } : {}) };
+  /**
+   * Whether Perry is actually hearing the microphone, from what arrives rather than from the track being open:
+   * "hearing" (speech just now), "listening" (sound, no speech), "waiting" (nothing like speech since it opened),
+   * "silent" (digital silence: muted, off, blocked or the wrong device), "muted" (the system paused the track),
+   * "reconnecting" (the device went; another is being opened). `fix` names the settings page that would help.
+   */
+  function hearing(session) {
+    if (session.phase !== "listening" || !session.micOpenedAt) return session.mic === "reconnecting" ? { hearing: "reconnecting" } : {};
+    if (session.mic === "reconnecting") return { hearing: "reconnecting" };
+    if (session.mic !== "live") return {};
+    const now = Date.now();
+    const since = session.micOpenedAt;
+    if (session.micMuted && now - session.micMuted >= MIC_MUTED_MS) return { hearing: "muted", fix: "sound" };
+    if (now - Math.max(since, session.signal?.mic ?? 0) >= MIC_SILENT_MS) return { hearing: "silent", fix: process.platform === "darwin" || process.platform === "win32" ? "privacy" : "sound" };
+    const heard = session.heard?.mic ?? 0;
+    if (now - heard < HEARING_MS) return { hearing: "hearing" };
+    if (heard < since && now - since >= MIC_WAITING_MS) return { hearing: "waiting", fix: "sound" };
+    return { hearing: "listening" };
+  }
+  /** The last words written down, while they are recent: the near-live transcript the card shows. */
+  const lastWords = (session) => session.lastWords && Date.now() - session.lastWords.at < LAST_WORDS_MS ? { source: session.lastWords.source, text: session.lastWords.text } : null;
   /** How long the microphone has heard nothing while the computer's sound has, when that is long enough to say. */
   const micQuiet = (session) => {
     if (session.phase !== "listening" || session.mic !== "live" || session.system !== "live" || !session.heard) return 0;
@@ -147,6 +216,7 @@ export function listener({ here, models, call, tell, onError }) {
         session.unsent.push({ seq: chunk.seq, source: chunk.source, startMs: chunk.startMs, endMs: chunk.endMs, text: message.text });
         session.words += message.text.split(/\s+/).filter(Boolean).length;
         session.spokeAt = Date.now();
+        session.lastWords = { source: chunk.source, text: message.text.slice(-160), at: session.spokeAt };
         if (session.unsent.length > 2_000) void end(session, "Perry's server has been unavailable too long. The saved transcript may contain gaps.");
         void flush(session);
       }
@@ -157,7 +227,8 @@ export function listener({ here, models, call, tell, onError }) {
 
   /** The next chunk to the worker, when it has none. */
   function pump(session) {
-    if (session.released || session.writing || session.speechRetry || !session.queue.length) return;
+    // Chunks heard before Perry's server answered wait for it: it says how they are to be written down.
+    if (session.released || !session.id || session.writing || session.speechRetry || !session.queue.length) return;
     if (session.speech?.provider === "groq") {
       const chunk = session.writing = session.queue.shift();
       const audio = Buffer.alloc(chunk.samples.length * 2);
@@ -254,6 +325,8 @@ export function listener({ here, models, call, tell, onError }) {
     release(session);
     if (current === session) current = null;
     lastError = session.endError ?? null;
+    lastFix = null;
+    lastErrorAt = Date.now();
     if (!session.gone && session.id) lastEnded = { id: session.id, words: session.words, at: Date.now() };
     report();
   }
@@ -266,7 +339,8 @@ export function listener({ here, models, call, tell, onError }) {
     clearTimeout(session.speechRetry);
     clearTimeout(session.finishWait);
     clearTimeout(session.stopDeadline);
-    clearTimeout(session.lastWords);
+    clearTimeout(session.lastWordsTimer);
+    clearTimeout(session.systemTimer);
     session.finishResolve?.();
     session.closedPage?.();
     closeWindow(session);
@@ -285,7 +359,7 @@ export function listener({ here, models, call, tell, onError }) {
     if (!current || current === session) sessions.fromPartition("perry-listening").setDisplayMediaRequestHandler(null);
   }
 
-  async function openWindow(session) {
+  async function openWindow(session, allowed) {
     const partition = "perry-listening";
     const hearing = sessions.fromPartition(partition);
     const screenAccess = process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("screen") : undefined;
@@ -313,8 +387,63 @@ export function listener({ here, models, call, tell, onError }) {
     });
     await win.loadFile(join(here, "meeting.html"));
     if (current !== session || session.released) throw new Error("Listening was cancelled.");
+    const options = { microphone: microphone?.() ?? "", blocked: !allowed };
+    return await win.webContents.executeJavaScript(`window.perryListen.start(${JSON.stringify(options)})`, true);
+  }
+
+  /**
+   * Whether the system lets Perry use the microphone. A Mac asks the owner the first time, with its own prompt, which
+   * the card explains while it is up; Windows has one switch for every desktop app. Elsewhere there is nothing to ask.
+   */
+  async function micAllowed(session) {
+    if (process.platform === "darwin") {
+      let status = systemPreferences.getMediaAccessStatus("microphone");
+      if (status === "not-determined") {
+        session.asking = "microphone";
+        report();
+        status = await systemPreferences.askForMediaAccess("microphone").then((granted) => granted ? "granted" : "denied", () => "denied");
+        session.asking = null;
+      }
+      return status === "granted" || status === "unknown";
+    }
+    if (process.platform === "win32") return systemPreferences.getMediaAccessStatus("microphone") !== "denied";
+    return true;
+  }
+
+  /** What the computer plays, once the microphone is going: its own time, never the microphone's. */
+  async function listenToComputer(session) {
+    const win = session.window;
+    if (!win || win.isDestroyed()) return session.system;
+    session.system = "starting";
+    report();
     // As though from a click: Chromium allows getDisplayMedia only after one.
-    return await win.webContents.executeJavaScript("window.perryListen.start()", true);
+    const result = await Promise.race([
+      win.webContents.executeJavaScript("window.perryListen.listenToComputer()", true),
+      new Promise((resolve) => { session.systemTimer = setTimeout(() => resolve({ system: "The computer's sound didn't start in time." }), SYSTEM_START_MS); }),
+    ]).catch((error) => ({ system: String(error?.message ?? error) }));
+    clearTimeout(session.systemTimer);
+    if (current !== session || session.released || session.phase === "stopping") return result.system;
+    session.system = result.system;
+    if (session.id && session.phase === "listening") void call("meetings:heard", { id: session.id, mic: session.mic === "live", system: session.system === "live" }).catch(() => {});
+    report();
+    return session.system;
+  }
+
+  /** The microphone's answer, from opening or switching: open (and which), or why not, said so the owner can act. */
+  function micAnswer(session, status) {
+    session.mic = status.mic === "live" ? "live" : status.mic;
+    if (status.mic === "live") {
+      if (status.device !== session.micDevice || !session.micOpenedAt) session.micOpenedAt = Date.now();
+      session.micDevice = status.device ?? null;
+      session.micFallback = Boolean(status.fallback);
+      const trouble = status.error ? micTrouble(status.error) : null;
+      session.micError = trouble?.error ?? null;
+      session.micFix = trouble?.fix ?? null;
+    } else {
+      const trouble = micTrouble(status.mic);
+      session.micError = trouble.error;
+      session.micFix = trouble.fix;
+    }
   }
 
   const receiveChunk = (event, chunk) => {
@@ -334,16 +463,26 @@ export function listener({ here, models, call, tell, onError }) {
   const receiveStatus = (event, status) => {
     const session = current;
     if (!session || event.sender !== session.window?.webContents) return;
-    if (status.mic) session.mic = status.mic;
+    const was = { mic: session.mic === "live", system: session.system === "live" };
+    if (status.mic) {
+      if (status.mic === "live" && session.mic !== "live") session.micOpenedAt = Date.now();
+      session.mic = status.mic;
+      if (status.mic === "live") session.micError = null;
+    }
+    if (typeof status.device === "string") session.micDevice = status.device;
+    if (typeof status.muted === "boolean") session.micMuted = status.muted ? session.micMuted || Date.now() : 0;
     if (status.system) session.system = status.system;
     if (status.heard) session.heard = { mic: status.heard.mic, system: status.heard.system };
+    if (status.signal) session.signal = { mic: status.signal.mic, system: status.signal.system };
     // For the pill's sound meter: the loudest either side was in the last second, from silence (0) to talking (1).
     if (status.peak) session.level = soundLevel(Math.max(status.peak.mic ?? 0, status.peak.system ?? 0));
-    if ((status.mic || status.system) && session.id) void call("meetings:heard", { id: session.id, mic: session.mic === "live", system: session.system === "live" }).catch(() => {});
+    const now = { mic: session.mic === "live", system: session.system === "live" };
+    if ((now.mic !== was.mic || now.system !== was.system) && session.id && session.phase === "listening") void call("meetings:heard", { id: session.id, ...now }).catch(() => {});
     if (session.phase === "listening" && status.runningMs) {
       const spokeAt = Math.max(session.startedAt, session.spokeAt ?? 0);
       const silentFor = Date.now() - spokeAt;
-      if (session.mic !== "live" && session.system !== "live") void end(session, "Both audio sources disconnected. The transcript so far is kept.");
+      // A microphone being opened again, or the computer's sound still starting, is not yet a source lost.
+      if (!["live", "reconnecting"].includes(session.mic) && !["live", "starting"].includes(session.system)) void end(session, "Both audio sources disconnected. The transcript so far is kept.");
       else if (status.runningMs >= 4 * 60 * 60_000) void end(session);
       else stillGoing(session, silentFor, spokeAt);
     }
@@ -388,10 +527,10 @@ export function listener({ here, models, call, tell, onError }) {
     if (win && !win.isDestroyed()) {
       await Promise.race([
         new Promise((resolve) => { session.closedPage = resolve; void win.webContents.executeJavaScript("window.perryListen?.stop()").catch(resolve); }),
-        new Promise((resolve) => { session.lastWords = setTimeout(resolve, LAST_WORDS_MS); }),
+        new Promise((resolve) => { session.lastWordsTimer = setTimeout(resolve, LAST_PAGE_WORDS_MS); }),
       ]);
     }
-    clearTimeout(session.lastWords);
+    clearTimeout(session.lastWordsTimer);
     if (session.released) return;
     session.pageStopped = true;
     closeWindow(session);
@@ -408,42 +547,80 @@ export function listener({ here, models, call, tell, onError }) {
     async start(ask = {}) {
       if (current) return view();
       lastError = null;
+      lastFix = null;
       const session = current = {
         phase: "starting", id: null, title: ask.title ?? "Call", startedAt: Date.now(), mic: "off", system: "off",
         worker: null, window: null, queue: [], writing: null, unsent: [], flushing: false, retry: null, alive: null,
         crashes: 0, failures: 0, wrote: false, spentMs: 0, heardMs: 0, droppedMs: 0, words: 0, files: new Map(), hadCall: otherCall === true,
         callEndedAt: null, endingAt: null, endingLeft: null, endingWhy: null, keptGoing: false, quietKept: null, spokeAt: 0,
+        asking: null, micOpenedAt: 0, micDevice: null, micFallback: false, micError: null, micFix: null, micMuted: 0, lastWords: null,
       };
       lastEnded = null;
       report();
       try {
-        const meeting = await call("meetings:start", ask);
-        if (current !== session || session.released) {
-          await call("meetings:abandon", { id: meeting.id }).catch(() => {});
+        const allowed = await micAllowed(session);
+        if (current !== session || session.released) return view();
+        // The microphone opens while Perry's server makes the meeting: neither waits for the other.
+        const [made, opened] = await Promise.allSettled([call("meetings:start", ask), openWindow(session, allowed)]);
+        if (made.status === "fulfilled" && (current !== session || session.released)) {
+          await call("meetings:abandon", { id: made.value.id }).catch(() => {});
           return view();
         }
+        if (made.status === "rejected") throw made.reason;
+        const meeting = made.value;
         session.id = meeting.id;
         session.title = meeting.title;
         session.startedAt = meeting.startedAt;
         session.speech = meeting.speech;
         if (session.speech?.provider !== "groq") forkWorker(session);
-        const status = await openWindow(session);
+        if (opened.status === "rejected") throw opened.reason;
         if (current !== session || session.released) return view();
-        session.mic = status.mic;
-        session.system = status.system;
-        if (status.mic !== "live" && status.system !== "live") throw new Error(`Perry can't hear anything: the microphone says ${status.mic}, the computer's sound says ${status.system}.`);
+        micAnswer(session, opened.value);
+        // Without the microphone, the computer's sound is still worth having; with it, that comes in its own time.
+        if (session.mic !== "live") {
+          const system = await listenToComputer(session);
+          if (current !== session || session.released) return view();
+          if (system !== "live") {
+            lastFix = session.micFix;
+            throw new Error(session.micError ?? `Perry can't hear anything: the computer's sound says ${system}.`);
+          }
+        }
         session.phase = "listening";
-        await call("meetings:heard", { id: session.id, mic: status.mic === "live", system: status.system === "live" });
+        pump(session);
+        void call("meetings:heard", { id: session.id, mic: session.mic === "live", system: session.system === "live" }).catch(() => {});
         session.alive = setInterval(() => {
           void call("meetings:alive", { id: session.id }).then(({ gone }) => { if (gone) { session.gone = true; void end(session); } }, () => {});
         }, ALIVE_MS);
+        if (session.mic === "live") void listenToComputer(session);
       } catch (error) {
         const cancelled = session.released;
         release(session);
         if (session.id) await call("meetings:abandon", { id: session.id }).catch(() => {});
         if (current === session) current = null;
-        if (!cancelled) lastError = error instanceof Error ? error.message.replace(/^Error invoking remote method.*?: /, "") : String(error);
+        if (!cancelled) {
+          lastError = error instanceof Error ? error.message.replace(/^Error invoking remote method.*?: /, "") : String(error);
+          lastErrorAt = Date.now();
+        }
+        else lastFix = null;
       }
+      report();
+      return view();
+    },
+    /** The microphones the listening page can see, by name, and which is in use: for the card's menu. */
+    async microphones() {
+      const win = current?.window;
+      if (!win || win.isDestroyed() || current.phase !== "listening") return null;
+      return await win.webContents.executeJavaScript("window.perryListen.microphones()").catch(() => null);
+    },
+    /** Hear this microphone ("" for the computer's default), now and in meetings to come. */
+    async useMicrophone(name) {
+      const session = current;
+      saveMicrophone?.(typeof name === "string" ? name : "");
+      const win = session?.window;
+      if (!session || !win || win.isDestroyed() || session.phase !== "listening") return view();
+      const status = await win.webContents.executeJavaScript(`window.perryListen.useMicrophone(${JSON.stringify(typeof name === "string" ? name : "")})`).catch((error) => ({ mic: String(error?.message ?? error) }));
+      if (current !== session || session.released) return view();
+      micAnswer(session, status);
       report();
       return view();
     },

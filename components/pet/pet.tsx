@@ -1496,7 +1496,11 @@ function PetMenu({ voice, onVoice, quiet, onQuiet }: { voice: LocalVoice; onVoic
       <DropdownMenuContent data-solid align="end" className="w-[252px]">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Microphone</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={voice.microphone ?? ""} onValueChange={(value) => onVoice({ microphone: (value as string) || undefined })}>
+          <DropdownMenuRadioGroup value={voice.microphone ?? ""} onValueChange={(value) => {
+            onVoice({ microphone: (value as string) || undefined });
+            // Meetings hear the same microphone; the listening window knows it by name, as its device ids differ.
+            window.perryPet?.setMicrophone?.(microphones.find((device) => device.deviceId === value)?.label ?? "");
+          }}>
             <DropdownMenuRadioItem value="">Computer's default</DropdownMenuRadioItem>
             {microphones.map((device, index) => <DropdownMenuRadioItem key={device.deviceId} value={device.deviceId}><span className="truncate">{device.label || `Microphone ${index + 1}`}</span></DropdownMenuRadioItem>)}
           </DropdownMenuRadioGroup>
