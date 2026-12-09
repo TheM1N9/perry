@@ -1395,6 +1395,8 @@ ${text}` } : asked;
       }
     }));
     updating.add(kind);
+    // Once this update lets go of its locks, a retry may take them: this one's cleanup must not then end that one's.
+    let released = false;
     try {
       // Not on this computer at all: installed into Perry's own folder for it (versions.ts, installPlan).
       const where = engine?.where?.();
@@ -1440,6 +1442,7 @@ ${text}` } : asked;
       replacing.delete(kind);
       // Done with its files: a sign-in asked for the moment Settings shows it installed goes ahead.
       updating.delete(kind);
+      released = true;
       await refreshEngines(true);
       const after = versionIn(statuses.get(kind)?.version);
       if (ran.timedOut || ran.code !== 0) {
@@ -1457,11 +1460,13 @@ ${text}` } : asked;
     } catch (error) {
       await progress({ status: "error", error: message(error) });
     } finally {
-      if (replacing.delete(kind)) {
-        engine?.reload?.();
-        void refreshEngines(true);
+      if (!released) {
+        if (replacing.delete(kind)) {
+          engine?.reload?.();
+          void refreshEngines(true);
+        }
+        updating.delete(kind);
       }
-      updating.delete(kind);
       void pumpTurns();
     }
   };

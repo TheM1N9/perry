@@ -67,10 +67,11 @@ const already: LoginFlow = { interaction: null, done: Promise.resolve(), cancel:
 export async function cliSignIn(cli: Cli, args: string[], options: { env?: Record<string, string>; what: string; terminal: string; signedIn: () => Promise<boolean>; after?: () => void }): Promise<LoginFlow> {
   const windows = process.platform === "win32";
   const env = Object.fromEntries(Object.entries({ ...process.env, ...options.env }).filter((entry): entry is [string, string] => entry[1] !== undefined));
-  // As spawnEngine does it: a .cmd shim runs under cmd.exe on Windows.
+  // As spawnEngine does it: a .cmd shim runs under cmd.exe on Windows. The command line goes to node-pty as one
+  // string, which it passes as is; as a list it would quote it again, in a way cmd.exe does not read.
   const terminal = await openTerminalProcess(
     windows ? process.env.COMSPEC || "cmd.exe" : cli.command,
-    windows ? ["/d", "/s", "/c", [cli.command, ...cli.args, ...args].map((arg) => /[\s"&|<>^()%!]/.test(arg) ? `"${arg.replace(/"/g, '""')}"` : arg).join(" ")] : [...cli.args, ...args],
+    windows ? `/d /s /c "${[cli.command, ...cli.args, ...args].map((arg) => /[\s"&|<>^()%!]/.test(arg) ? `"${arg.replace(/"/g, '""')}"` : arg).join(" ")}"` : [...cli.args, ...args],
     { name: "xterm-color", cols: 120, rows: 40, cwd: HOME, env },
   );
   let printed = "";
@@ -215,6 +216,8 @@ export abstract class CliAcpEngine extends AcpEngine {
   }
 
   protected onSignIn(signedIn: boolean): void {
+    // A sign-out or a rejection ends a cached "signed in", even with nothing new to note.
+    if (!signedIn) this.asked = null;
     if (this.seen() === signedIn) return;
     try {
       mkdirSync(engineDir(this.kind), { recursive: true });
@@ -296,11 +299,13 @@ export abstract class CliAcpEngine extends AcpEngine {
     const flow = await this.signIn(cli, method);
     return {
       ...flow,
-      done: flow.done.then(async () => {
+      // An agent started while it signed in holds the old sign-in: it ends as the sign-in does, before anything is
+      // told it is signed in, so a chat started from then on (during the warm-up below) is not ended with it.
+      done: flow.done.finally(() => this.kill()).then(async () => {
         this.onSignIn(true);
         // A CLI with no model list of its own: one session now, so the picker has its models before the first chat.
         if (!this.learnedModels().length && !(await this.models(cli).catch(() => [])).length) await this.trySession(HOME).catch(() => null);
-      }).finally(() => { this.asked = null; this.listed = null; this.kill(); }),
+      }).finally(() => { this.asked = null; this.listed = null; }),
     };
   }
 
@@ -311,7 +316,15 @@ export abstract class CliAcpEngine extends AcpEngine {
   protected signInBy(cli: Cli, args: string[], terminal: string): Promise<LoginFlow> {
     return cliSignIn(cli, args, {
       env: this.spec.env, what: `Signing in to ${this.label}`, terminal,
-      signedIn: async () => { this.asked = null; const said = await this.account(cli); return said ? said.signedIn : this.canStartSession(HOME).catch(() => false); },
+      signedIn: async () => {
+        this.asked = null;
+        const said = await this.account(cli);
+        if (said) return said.signedIn;
+        // An agent reads the sign-in as it starts: one that turned the session away goes, so the next look starts afresh.
+        const started = await this.canStartSession(HOME).catch(() => false);
+        if (!started) this.kill();
+        return started;
+      },
     });
   }
 
