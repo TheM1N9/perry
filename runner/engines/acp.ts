@@ -951,43 +951,55 @@ ${line}`.slice(-4000); this.onText(line); });
     let tool: string | undefined;
     let late = false;
     const stop = () => { if (handle) void this.interrupt(handle).catch(() => { /* already over */ }); };
-    const timer = setTimeout(() => { late = true; stop(); }, turn.timeoutMs);
+    const shape = turn.outputSchema
+      ? `\n\nAnswer with a single JSON object and nothing else (no code fence, no words around it), matching this JSON Schema:\n${JSON.stringify(turn.outputSchema)}`
+      : "";
+    const running = this.runTurn({
+      instructions: `${turn.instructions}\n\nUse no tools: answer from what is written here alone.${shape}`,
+      prompt: turn.text,
+      attachments: [],
+      cwd,
+      access: "supervised",
+      ...(turn.model ? { model: turn.model, modelFallback: true } : {}),
+      ...(turn.effort ? { effort: turn.effort } : {}),
+    }, {
+      onSession: async (id) => { cursor = id; },
+      // Past its time already (a slow start): stopped as soon as it can be.
+      onStarted: (started) => { handle = started; if (tool || late) stop(); },
+      onEvent: (event) => {
+        if (event.type !== "item" || tool || !TOOL_ITEMS.has(event.item.type)) return;
+        tool = event.item.title || event.item.type;
+        stop();
+      },
+      onRequest: async (request) => {
+        tool ??= request.detail.command || request.detail.server || request.type;
+        stop();
+        return request.options.find((option) => option.kind === "decline")?.id ?? request.options[0]?.id ?? "";
+      },
+    }).finally(() => {
+      // When the turn itself is over, even one that outlived its time: its session and folder go with it.
+      if (cursor) this.conn?.sessions.delete(cursor);
+      rmSync(cwd, { recursive: true, force: true });
+    });
+    running.catch(() => { /* one past its time is no longer waited for */ });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // The time covers starting the agent and its session too, not only the answer: a fallback is not kept waiting.
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        late = true;
+        stop();
+        reject(new Error(`${this.label} took longer than ${Math.round(turn.timeoutMs / 1000)}s.`));
+      }, turn.timeoutMs);
+    });
     try {
-      const shape = turn.outputSchema
-        ? `\n\nAnswer with a single JSON object and nothing else (no code fence, no words around it), matching this JSON Schema:\n${JSON.stringify(turn.outputSchema)}`
-        : "";
-      const result = await this.runTurn({
-        instructions: `${turn.instructions}\n\nUse no tools: answer from what is written here alone.${shape}`,
-        prompt: turn.text,
-        attachments: [],
-        cwd,
-        access: "supervised",
-        ...(turn.model ? { model: turn.model, modelFallback: true } : {}),
-        ...(turn.effort ? { effort: turn.effort } : {}),
-      }, {
-        onSession: async (id) => { cursor = id; },
-        onStarted: (started) => { handle = started; if (tool || late) stop(); },
-        onEvent: (event) => {
-          if (event.type !== "item" || tool || !TOOL_ITEMS.has(event.item.type)) return;
-          tool = event.item.title || event.item.type;
-          stop();
-        },
-        onRequest: async (request) => {
-          tool ??= request.detail.command || request.detail.server || request.type;
-          stop();
-          return request.options.find((option) => option.kind === "decline")?.id ?? request.options[0]?.id ?? "";
-        },
-      });
+      const result = await Promise.race([running, expired]);
       if (tool) throw new Error(`${this.label} reached for a tool (${tool}) in a quick turn, so its answer was not used.`);
-      if (late) throw new Error(`${this.label} took longer than ${Math.round(turn.timeoutMs / 1000)}s.`);
       if (result.state !== "completed") throw new Error(result.error || `${this.label}'s quick turn was ${result.state}.`);
       return { text: turn.outputSchema ? jsonIn(result.text) : result.text.trim(), ...(turn.model ? { model: turn.model } : {}) };
     } catch (error) {
       throw Object.assign(error instanceof Error ? error : new Error(message(error)), turn.model ? { model: turn.model } : {});
     } finally {
       clearTimeout(timer);
-      if (cursor) this.conn?.sessions.delete(cursor);
-      rmSync(cwd, { recursive: true, force: true });
     }
   }
 
