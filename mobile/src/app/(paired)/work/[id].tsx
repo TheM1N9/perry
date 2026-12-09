@@ -1,6 +1,6 @@
 /**
  * One piece of the Board's work (board.thread), read only, as the desktop's Board pane shows it
- * (components/dashboard/screens/board.tsx, Pane; board-actions.tsx): its name and how it stands, live while it works,
+ * (components/dashboard/screens/board-item.tsx, ItemPage; board-actions.tsx): its name and how it stands, live while it works,
  * what was asked, the engine and computer, and what it did in its latest run. What can be done with it from a phone:
  * Stop (asked first), Add a note to a running task (tasks.steerFromDashboard, the desktop's update box) or to a
  * running reply (dashboard.sendChat, which joins the reply), Answer, Accept or ask for changes to a result, Run now
@@ -39,7 +39,7 @@ import { ConnectionBanner, Empty } from "~/ui";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
-/** What Try again tells a failed task: carry on, not start over (the desktop's Retry, board-needs.tsx). */
+/** What Try again tells a failed task: carry on, not start over (the desktop's Retry, board-answers.tsx). */
 const RETRY = "Try again. Keep what is already done and pick up where the last attempt stopped.";
 /** What Ask for changes can hold: Perry's 4000 characters, less the words it puts before them (tasks.ts). */
 const CHANGES_MAX = 3652;

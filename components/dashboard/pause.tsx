@@ -47,26 +47,21 @@ export function PauseControl({ active }: { active: boolean }) {
 /** The confirm every "Pause all work" asks first. */
 const PAUSE_CONFIRM = { title: "Pause all work?", body: "This stops current replies and tasks, and prevents schedules, watches and new replies from starting until you resume. Completed actions are not undone.", label: "Pause all work" };
 
-/**
- * The same switch in the Board's header, where the work it stops is listed: "Pause all" while something runs,
- * "Resume" while Perry is paused, nothing otherwise. `compact`: a shorter word, for a narrow header; never the icon
- * alone, which a phone would read as the needs-you glyph.
- */
-export function BoardPause({ active, compact = false }: { active: boolean; compact?: boolean }) {
+/** The same switch in the Board's toolbar, where the work it stops is listed: Pause while something runs, Resume while Perry is paused. */
+export function BoardPause({ active }: { active: boolean }) {
   const { view, paused, setPaused } = usePause();
   if (!view || (!paused && !active)) return null;
   if (paused) {
     return (
-      <ActionButton variant="outline" size="sm" className="h-7 gap-1.5 px-2 text-xs" aria-label="Resume Perry" data-pause="paused"
-        action={() => setPaused(false)} success="Perry is back on.">
-        <PlayIcon />resume
+      <ActionButton variant="outline" size="sm" aria-label="Resume Perry" title="Resume Perry" data-pause="paused" action={() => setPaused(false)} success="Perry is back on.">
+        <PlayIcon />Resume
       </ActionButton>
     );
   }
   return (
-    <ActionButton variant="ghost" size="sm" className="h-7 gap-1.5 px-2 text-xs text-muted-foreground" aria-label="Pause all work" data-pause="running"
+    <ActionButton variant="ghost" size="sm" className="text-muted-foreground" aria-label="Pause all work" title="Pause all work" data-pause="running"
       confirm={PAUSE_CONFIRM} action={() => setPaused(true)} success={PAUSED_TOAST}>
-      <PauseIcon />{compact ? "pause" : "pause all work"}
+      <PauseIcon /><span data-w>Pause</span>
     </ActionButton>
   );
 }

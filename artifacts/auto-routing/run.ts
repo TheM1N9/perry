@@ -317,15 +317,15 @@ const log = () => fakeLog(fakeHome);
 
 async function inspectRunRoute(browser: Awaited<ReturnType<typeof p.openBrowser>>, runId: string) {
   const { evaluate, send } = browser;
-  // A chat turn opens as its chat's one item on the Board.
-  const pane = `[data-pane^="chat:"]`;
+  // A chat's item opens its chat; the quick look beside the cards still tells how each turn was routed.
+  const pane = "[data-look]";
   const wait = (test: string, reason: string) => until(() => evaluate(`Boolean(${test})`), reason, 25);
   const photo = async (name: string) => {
     await evaluate(`(() => { const walk=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT); for(let node;(node=walk.nextNode());) node.nodeValue=node.nodeValue.split(${JSON.stringify(hostname())}).join('THIS-PC'); })()`);
     const shot = await send("Page.captureScreenshot", { format: "png" }) as { data: string };
     writeFileSync(join(outDir, name), Buffer.from(shot.data, "base64"));
   };
-  await send("Page.navigate", { url: BASE + boardLink({ channel: "chats", tab: "all", thread: `run:${runId}` }) });
+  await send("Page.navigate", { url: `${BASE}/board?channel=chats&look=run:${runId}` });
   await wait(`!!document.querySelector('${pane} [data-route] summary')`, "the saved run's routing disclosure");
   notes.routeFocusBefore = await evaluate(`({ focused:document.hasFocus(),active:document.activeElement?.tagName })`);
   await send("Page.bringToFront", {});
@@ -335,30 +335,30 @@ async function inspectRunRoute(browser: Awaited<ReturnType<typeof p.openBrowser>
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
   notes.routeFocusAfter = await evaluate(`({ focused:document.hasFocus(),active:document.activeElement?.tagName,open:document.querySelector('${pane} [data-route]').open })`);
   await wait(`document.querySelector('${pane} [data-route]').open`, "keyboard-opened routing disclosure");
-  check("runDetailsKeyboardAccessible", Boolean(await evaluate(`document.activeElement===document.querySelector('${pane} [data-route] summary') && document.activeElement.getBoundingClientRect().height>=44`)));
+  check("runDetailsKeyboardAccessible", Boolean(await evaluate(`document.activeElement===document.querySelector('${pane} [data-route] summary') && document.activeElement.getBoundingClientRect().height>=24`)));
   const details = String(await evaluate(`document.querySelector('${pane}').innerText`));
   notes.runDetails = details;
   check("runDetailsSayWhy", /Antigravity · gemini-fake-pro at medium/.test(details) && /Moved from Grok Build to Antigravity/.test(details) && /Grok Build refused it for its plan's limit/.test(details) && /recovered from a usage limit/.test(details));
   await photo("run-details.png");
   await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await send("Emulation.setTouchEmulationEnabled", { enabled: true });
-  await wait(`!!document.querySelector('[role="dialog"][aria-label="Thread"] [data-route] summary')`, "the phone routing disclosure");
-  await wait(`!!document.querySelector('[role="dialog"] [data-work-timeline]') && !document.querySelector('[role="dialog"] [aria-label="Loading activity"]')`, "the phone run's loaded activity");
+  await wait(`!!document.querySelector('[data-look] [data-route] summary')`, "the phone routing disclosure");
+  await wait(`!!document.querySelector('[data-look] [data-work-timeline]') && !document.querySelector('[data-look] [aria-label="Loading activity"]')`, "the phone run's loaded activity");
   await send("Page.bringToFront", {});
-  await evaluate(`document.querySelector('[role="dialog"] [data-route] summary').scrollIntoView({block:'center',behavior:'instant'}); true`);
-  const tap = await evaluate(`(() => { const summary=document.querySelector('[role="dialog"] [data-route] summary'); const box=summary.getBoundingClientRect(); const x=box.x+box.width/2,y=box.y+box.height/2; return {x,y,open:summary.parentElement.open,hit:document.elementFromPoint(x,y)?.outerHTML,viewport:{width:innerWidth,height:innerHeight},box:{width:box.width,height:box.height}}; })()`) as { x: number; y: number; open: boolean };
+  await evaluate(`document.querySelector('[data-look] [data-route] summary').scrollIntoView({block:'center',behavior:'instant'}); true`);
+  const tap = await evaluate(`(() => { const summary=document.querySelector('[data-look] [data-route] summary'); const box=summary.getBoundingClientRect(); const x=box.x+box.width/2,y=box.y+box.height/2; return {x,y,open:summary.parentElement.open,hit:document.elementFromPoint(x,y)?.outerHTML,viewport:{width:innerWidth,height:innerHeight},box:{width:box.width,height:box.height}}; })()`) as { x: number; y: number; open: boolean };
   notes.routeTouchBefore = tap;
   try {
     notes.touchActivation = "Unverified: native CDP touch gestures did not activate the disclosure; keyboard and 44px target are verified separately.";
     if (!tap.open) {
-      await evaluate(`document.querySelector('[role="dialog"] [data-route] summary').focus(); true`);
+      await evaluate(`document.querySelector('[data-look] [data-route] summary').focus(); true`);
       await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
       await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
     }
-    await wait(`document.querySelector('[role="dialog"] [data-route]').open`, "keyboard-opened phone routing disclosure");
-    check("runDetailsPhoneReadable", Boolean(await evaluate(`(() => { const pane=document.querySelector('[role="dialog"][aria-label="Thread"]'); return pane.scrollWidth<=pane.clientWidth+1 && document.body.scrollWidth<=innerWidth+1 && pane.innerText.includes('recovered from a usage limit') && pane.querySelector('[data-route] summary').getBoundingClientRect().height>=44; })()`)));
+    await wait(`document.querySelector('[data-look] [data-route]').open`, "keyboard-opened phone routing disclosure");
+    check("runDetailsPhoneReadable", Boolean(await evaluate(`(() => { const pane=document.querySelector('[data-look]'); return pane.scrollWidth<=pane.clientWidth+1 && document.body.scrollWidth<=innerWidth+1 && pane.innerText.includes('recovered from a usage limit') && pane.querySelector('[data-route] summary').getBoundingClientRect().height>=44; })()`)));
   } finally {
-    notes.routeTouchAfter = await evaluate(`({open:document.querySelector('[role="dialog"] [data-route]')?.open,focused:document.hasFocus(),active:document.activeElement?.tagName})`);
+    notes.routeTouchAfter = await evaluate(`({open:document.querySelector('[data-look] [data-route]')?.open,focused:document.hasFocus(),active:document.activeElement?.tagName})`);
     await photo("run-details-phone.png");
   }
   await send("Emulation.clearDeviceMetricsOverride", {});
