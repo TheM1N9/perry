@@ -102,11 +102,12 @@ export function useMutation<M extends Mutation>(mutation: M) {
   const name = functionName(mutation);
   return useMemo(() => {
     const make = (optimistic?: (store: OptimisticStore, args: FunctionArgs<M>) => void) => {
-      const run = async (args: FunctionArgs<M>): Promise<FunctionReturnType<M>> => {
+      /** Settles once the queries it changed show the change; `onWritten` is called as soon as the server has it. */
+      const run = async (args: FunctionArgs<M>, options?: { onWritten?: () => void }): Promise<FunctionReturnType<M>> => {
         const settle = optimistic ? client.beginOptimisticUpdate(store => optimistic(store, args)) : undefined;
         let succeeded = false;
         try {
-          const result = await client.mutation(name as unknown as M, args);
+          const result = await client.mutation(name as unknown as M, args, { onWritten: options?.onWritten });
           succeeded = true;
           return result;
         } finally {

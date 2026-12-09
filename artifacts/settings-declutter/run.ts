@@ -284,11 +284,34 @@ try {
     await open("general");
     await click("input", "Name");
     await inPage(() => (document.getElementById("identity-name") as HTMLInputElement).select());
-    await type("Platy");
-    await key("Enter", 13);
-    await until(async () => (await call<{ name: string }>("dashboard:getPersona", { key: KEY })).name === "Platy", "the name saved", 15);
+    // The page hears the server take the name in the answer to its own save request.
+    // Waited on as it comes, not polled: a poll's pause would outlast the time the prompt used to come in.
+    let sent = "";
+    let answered!: () => void;
+    const answer = new Promise<void>((resolve) => { answered = resolve; });
+    const stops = [
+      browser.on("Network.requestWillBeSent", (params) => { if (String(params.request.postData ?? "").includes("dashboard:saveIdentity")) sent = params.requestId; }),
+      browser.on("Network.loadingFinished", (params) => { if (params.requestId === sent) answered(); }),
+    ];
+    await send("Network.enable");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await type("Platy");
+      await key("Enter", 13);
+      await Promise.race([answer, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("the page never had the server's answer")), 15_000); })]);
+    } finally {
+      clearTimeout(timer);
+      for (const stop of stops) stop();
+      await send("Network.disable").catch(() => {});
+    }
+    const saved = (await call<{ name: string }>("dashboard:getPersona", { key: KEY })).name === "Platy";
+    // Leaving as soon as the page knows the name is saved must not ask "Leave page?" (issue #480). The page fetches
+    // its queries again for a few hundred ms after a save; the prompt used to come in that time.
+    await sleep(50);
+    const held = ((notes.heldNavigations ?? []) as unknown[]).length;
     await open("general");
-    return (await inPage(() => (document.getElementById("identity-name") as HTMLInputElement | null)?.value)) === "Platy";
+    check("general: leaving once the Name is saved asks nothing", ((notes.heldNavigations ?? []) as unknown[]).length === held);
+    return saved && (await inPage(() => (document.getElementById("identity-name") as HTMLInputElement | null)?.value)) === "Platy";
   });
   // A dropdown of the engines signed in: the default engine.
   await trial("engines: choosing the default engine saves", async () => {
