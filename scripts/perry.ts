@@ -476,6 +476,9 @@ async function runForeground(background = false) {
   // Quit while this one started.
   leaveOff();
   rmSync(PATHS.stopped, { force: true });
+  // The last one was killed or crashed: what it started is ended first, or the dashboard's port stays taken.
+  const ended = await endLeftBehind();
+  if (ended) say(`Ended ${ended} process${ended === 1 ? "" : "es"} the last perry run left running.`);
   const config = readRunnerConfig();
   if (config.token && runnerHeldBy(config.token)) {
     say("This runner is already running. Stop it before perry run for foreground debugging.");
@@ -1324,6 +1327,42 @@ function lockedBy(file: string): Recorded[] {
 const found = (recorded: Recorded[]) => processes().filter(({ pid, born }) => recorded.some((one) => one.pid === pid && born <= one.at + 2000));
 
 /**
+ * Those of `his` that are still there, and what they have started since, kept in `his`. A number that is another's by
+ * now is dropped (ps gives whole seconds), and a program left running in one's process group is his too.
+ */
+function grown(his: Map<number, Started>): number[] {
+  const now = processes();
+  const at = new Map(now.map((found) => [found.pid, found]));
+  for (const [pid, known] of his) if (Math.abs((at.get(pid)?.born ?? 0) - known.born) > 2000) his.delete(pid);
+  // Windows goes on naming a parent that ended, whose number may be one of his by now: then it is the younger.
+  const started = ({ parent, born }: Started) => born >= (his.get(parent)?.born ?? Infinity) - 2000;
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const one of now) if (!his.has(one.pid) && (started(one) || his.has(one.group))) { his.set(one.pid, one); grew = true; }
+  }
+  return [...his.keys()];
+}
+
+/**
+ * What a `perry run` that ended without stopping them (killed, crashed) left running: the runner and the dashboard its
+ * status names, and what they started. The dashboard would keep its port and the runner its lock, so the next one
+ * could not start. Ended by PID and birth, never by name, and only by the `perry run` that holds the lock now.
+ */
+async function endLeftBehind(): Promise<number> {
+  const his = new Map(found(children()).map((one) => [one.pid, one]));
+  const count = grown(his).length;
+  if (!count) return 0;
+  for (const pid of grown(his)) killTree(pid);
+  const until = Date.now() + 10_000;
+  while (grown(his).length && Date.now() < until) await new Promise((next) => setTimeout(next, 200));
+  for (let round = 0; round < 5 && grown(his).length; round++) {
+    for (const pid of grown(his)) try { process.kill(pid, "SIGKILL"); } catch { /* it ended just now */ }
+    await new Promise((next) => setTimeout(next, 200));
+  }
+  return count;
+}
+
+/**
  * The desktop app's Quit (`perry stop --quit`): Perry off with everything he started, and not back until he is opened
  * again (stoppedBy). He is asked to stop, as `perry stop` does, and what is left of him after QUIT_MS is ended: only
  * the processes his own files name (perry.pid, status.json, the runner's lock) and those they started, by PID and birth,
@@ -1340,19 +1379,7 @@ async function quit(): Promise<boolean> {
   const roots = [...supervisor, ...found([...children(), ...(token ? lockedBy(runnerLock(token)) : [])])];
   const his = new Map(roots.map((root) => [root.pid, root]));
   /** His processes that are there now: those known, and what they started since. A program he left running in an engine's process group is his too. */
-  const left = () => {
-    const now = processes();
-    const at = new Map(now.map((found) => [found.pid, found]));
-    // The number of one that ended may be another's by now (ps gives whole seconds).
-    for (const [pid, known] of his) if (Math.abs((at.get(pid)?.born ?? 0) - known.born) > 2000) his.delete(pid);
-    // Windows goes on naming a parent that ended, whose number may be one of his by now: then it is the younger.
-    const started = ({ parent, born }: Started) => born >= (his.get(parent)?.born ?? Infinity) - 2000;
-    for (let grew = true; grew;) {
-      grew = false;
-      for (const one of now) if (!his.has(one.pid) && (started(one) || his.has(one.group))) { his.set(one.pid, one); grew = true; }
-    }
-    return [...his.keys()];
-  };
+  const left = () => grown(his);
   left();
   // systemctl stop returns only once he is gone, which may be never: not waited for.
   for (const { argv } of servicePlan(ctx).stop) spawn(argv[0], argv.slice(1), { stdio: "ignore", windowsHide: true }).on("error", () => { /* no service manager: he is asked below */ }).unref();
