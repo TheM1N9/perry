@@ -1,122 +1,101 @@
 @import "tailwindcss";
 
 /*
- * Perry's site: light, quiet neutrals and near-black type, with colour only
- * where Perry brings it (his teal, his bill). One scene, the night watch, is
- * dark. No gradients, grids, dots or glows on the page itself.
+ * Perry's site: warm paper, a calm serif, and Perry himself in clay. Colour
+ * comes from the pictures (sunlight, sky, meadow, dusk, golden paper); the
+ * product sits on them in frosted glass.
  */
 @theme {
-  --color-paper: #ffffff;
-  --color-mist: #f5f5f7;
-  --color-ink: #1d1d1f;
-  --color-ink-2: #424245;
-  --color-ink-3: #6e6e73;
-  --color-hair: rgb(0 0 0 / 0.09);
-  --color-teal: #0c7a70;
-  --color-teal-soft: #e3f4f2;
-  --color-night: #0a0c0f;
-  --color-night-2: #15181d;
-  --color-ok: #1f8a4c;
-  --color-warn: #b25e00;
+  --color-paper: #f6f3ec;
+  --color-paper-2: #efebe2;
+  --color-ink: #1b1a17;
+  --color-ink-2: #4a4740;
+  --color-ink-3: #85817a;
+  --color-hair: rgb(27 26 23 / 0.1);
+  --color-teal: #1b9c90;
+  --color-teal-soft: #e3f3f0;
+  --color-amber: #b26a00;
 
-  /* Telegram, day theme. */
-  --color-tg-in: #ffffff;
-  --color-tg-out: #effdde;
-  --color-tg-meta: #687480;
-  --color-tg-check: #4fae4e;
-  --color-tg-link: #2f89e0;
-  /* Telegram, night theme. */
-  --color-tgn-head: #17212b;
-  --color-tgn-in: #182533;
-  --color-tgn-out: #2b5278;
-  --color-tgn-meta: #8fa3b8;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-serif: var(--font-fraunces), ui-serif, Georgia, serif;
+  --font-display: var(--font-bricolage), var(--font-inter), ui-sans-serif, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --font-sans: var(--font-inter-tight), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-
-  --animate-blink: blink 1.1s steps(1) infinite;
-  @keyframes blink {
-    50% { opacity: 0; }
-  }
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 }
 
 @layer base {
   html {
     background: var(--color-paper);
     color: var(--color-ink);
+    color-scheme: light;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
-    scroll-padding-top: 72px;
+    scroll-padding-top: 88px;
   }
-  body {
-    font-family: var(--font-sans);
-    font-size: 17px;
-    line-height: 1.5;
-    font-feature-settings: "cv11";
-  }
+  body { font-family: var(--font-sans); font-size: 17px; line-height: 1.5; }
   h1, h2, h3 { text-wrap: balance; }
   p { text-wrap: pretty; }
-  ::selection { background: rgb(12 122 112 / 0.18); }
-  :focus-visible { outline: 2px solid var(--color-teal); outline-offset: 3px; border-radius: 8px; }
-  @media (prefers-reduced-motion: no-preference) {
-    html { scroll-behavior: smooth; }
-  }
+  ::selection { background: rgb(27 156 144 / 0.2); }
+  :focus-visible { outline: 2px solid var(--color-teal); outline-offset: 3px; border-radius: 10px; }
+  @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
 }
 
 @layer components {
-  /*
-   * Telegram's default day wallpaper: soft greens and yellows under a doodle
-   * pattern. The doodles are Perry's own.
-   */
-  .tg-day {
-    position: relative;
-    isolation: isolate;
-    background:
-      radial-gradient(60% 50% at 15% 20%, #d5d88d, transparent 70%),
-      radial-gradient(60% 60% at 85% 30%, #88b884, transparent 70%),
-      radial-gradient(70% 60% at 30% 90%, #6ba587, transparent 70%),
-      #dbddbb;
-  }
-  .tg-day::before,
-  .tg-night::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    -webkit-mask: url("/tg-pattern.svg") 0 0 / 168px 168px repeat;
-    mask: url("/tg-pattern.svg") 0 0 / 168px 168px repeat;
-  }
-  .tg-day::before { background: #1d3b2a; opacity: 0.16; }
+  .serif { font-family: var(--font-serif); font-weight: 380; letter-spacing: -0.02em; line-height: 1.04; font-variation-settings: "SOFT" 30, "WONK" 0; }
+  .serif i { font-style: italic; color: var(--color-ink-3); }
+  .wordmark { font-family: var(--font-display); font-weight: 800; letter-spacing: -0.035em; line-height: 0.8; font-variation-settings: "opsz" 96, "wdth" 92; }
 
-  /* Telegram's night wallpaper: the pattern lets a colour gradient through on near-black. */
-  .tg-night {
-    position: relative;
-    isolation: isolate;
-    background: #0c1013;
-  }
-  .tg-night::before {
-    background: linear-gradient(160deg, #2e7d6f, #2b5f86 45%, #4b4f9a 75%, #2f7a74);
-    opacity: 0.22;
+  /* Grain over the page, like the pictures: one static texture, fixed, never repainted on scroll. */
+  .grain::after {
+    content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 80; opacity: 0.2; mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
   }
 
-  /* Telegram's pills for dates and notices. */
-  .tg-pill { background: rgb(0 0 0 / 0.5); color: #fff; backdrop-filter: blur(8px); }
-  .tg-night .tg-pill { background: rgb(0 0 0 / 0.45); color: #e8eef4; }
+  /* Frosted glass: a bright top edge where light catches it, and depth below. */
+  .glass {
+    background: rgb(255 255 255 / 0.78);
+    backdrop-filter: blur(22px) saturate(1.6);
+    -webkit-backdrop-filter: blur(22px) saturate(1.6);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 0 0 1px rgb(0 0 0 / 0.06), 0 2px 6px rgb(0 0 0 / 0.04), 0 40px 80px -28px rgb(70 50 15 / 0.42);
+  }
+  .shadow-clay { filter: drop-shadow(0 26px 26px rgb(70 50 15 / 0.24)); }
+
+  .press { transition: transform 160ms var(--ease-out), background-color 160ms ease, box-shadow 160ms ease; }
+  .press:active { transform: scale(0.97); }
+
+  /* Scroll reveals: a block gets [data-seen] once; each .rise in it has its own --d delay and --y distance. */
+  .rise { opacity: 0; transform: translate3d(0, var(--y, 22px), 0); filter: blur(var(--b, 6px));
+    transition: opacity 800ms var(--ease-out) var(--d, 0ms), transform 900ms var(--ease-out) var(--d, 0ms), filter 800ms var(--ease-out) var(--d, 0ms); }
+  [data-seen] .rise, .rise[data-seen] { opacity: 1; transform: none; filter: none; }
+
+  /* Page-load entrances (the hero). */
+  .enter { animation: enter 1000ms var(--ease-out) both; animation-delay: var(--d, 0ms); }
+  @keyframes enter { from { opacity: 0; transform: translate3d(0, var(--y, 20px), 0) scale(var(--s0, 1)); filter: blur(var(--b, 8px)); } }
+
+  /* The clay objects drift, each on its own slow phase. */
+  .drift { animation: drift var(--t, 7s) ease-in-out infinite; animation-delay: var(--p, 0s); }
+  @keyframes drift { 0%, 100% { translate: 0 0; } 50% { translate: 0 var(--a, -10px); } }
+
+  /* A swap inside a panel: the new picture or card rises out of a slight blur. */
+  .swap { animation: swap 520ms var(--ease-out) both; }
+  @keyframes swap { from { opacity: 0; transform: translateY(10px) scale(0.985); filter: blur(6px); } }
+
+  /* How long the active note has left before the next. */
+  @keyframes fill { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0s !important;
-  }
+  .rise { transform: none !important; filter: none !important; transition: opacity 200ms ease !important; }
+  .enter { animation: enter-fade 200ms ease both; }
+  @keyframes enter-fade { from { opacity: 0; } }
+  .drift, .swap { animation: none; }
+  html { scroll-behavior: auto; }
 }
 
 @media (pointer: coarse) {
-  button, nav a, a[class*="inline-flex"] {
-    min-height: 44px;
-    min-width: 44px;
-    touch-action: manipulation;
-  }
+  button, nav a, a[class*="inline-flex"] { min-height: 44px; min-width: 44px; touch-action: manipulation; }
+  html { -webkit-tap-highlight-color: transparent; }
 }
