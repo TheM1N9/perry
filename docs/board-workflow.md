@@ -17,8 +17,8 @@ dependent tasks, using Perry's existing local backend.
   so a link or reload returns to the same view.
 - **Sort** offers needs-you-first, recently updated and oldest-first ordering.
   State counts follow the current search, channel and computer filters.
-- Empty search results offer **Clear search**. Empty state views offer a route
-  back to all work. Activity uses the event's actual day in its date dividers.
+- A Board view with nothing to show offers **Clear filters**, which clears the
+  search too and leads back to all work.
 - Schedule, goal and watch forms keep unsaved input while live work updates arrive.
 
 ## Decisions, updates and saved results
@@ -26,19 +26,21 @@ dependent tasks, using Perry's existing local backend.
 **Needs you** contains current approvals and questions. Informational notices
 belong in **Updates**, where **Mark read** acknowledges the displayed event
 without deleting its history or retrying an external action. Expired execution
-requests offer **Recheck**, **Remind me tomorrow** and **Drop**. Recheck still
-requires a fresh approval before executing the request.
+requests offer **Ask again**, **Remind me** and **Drop**. Ask again still
+requires a fresh approval before executing the request. A card offers **Allow**
+only when it shows the whole request; a command, or a request with details,
+offers **Review**, which opens all of it.
 
 **Working** follows a responsive execution, not an old checklist marker. A
 chat-created plan is linked to the exact run that created or updated it;
 unrelated later replies cannot close it. Saved plans without a worker are
 **Tracked**. They remain in **Waiting** and **All**, rather than filling **Open**.
 
-A successful final result with an unconfirmed checklist becomes **Result ready**.
+A successful final result with an unconfirmed checklist becomes **Ready for review**.
 The result stays saved, the original steps are retained, and Perry does not
 repeat work merely to repair checkmarks. It creates no new Needs-you question.
-Use **Mark complete** when the result fulfills the task, or **Continue work** to
-resume the same task under its existing approval rules. Marking complete can
+Use **Accept** when the result fulfills the task, or **Ask for changes** to
+resume the same task under its existing approval rules. Accepting can
 release dependent tasks. An unconfirmed result does not release them.
 
 Inactive plans show the last recorded checklist with unchecked steps labelled
@@ -54,7 +56,7 @@ appears under **waiting** on the Board, with links to its prerequisites and thei
 statuses. It has no ready-queue position and does not consume a running slot.
 
 A failed, cancelled or deleted prerequisite keeps its dependents waiting. Inspect
-the prerequisite, then use the dependent's menu to **edit prerequisites** or queue
+the prerequisite, then use the dependent's menu to **Change what it waits for** or queue
 replacement work. Removing a prerequisite explicitly
 allows the task to proceed without that result. Queued tasks can also be cancelled.
 

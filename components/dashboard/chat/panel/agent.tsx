@@ -24,7 +24,7 @@ import { LiveApproval } from "../../approval-card";
 import { ActionButton, Clamp, TextTip } from "../../common";
 import { ProviderIcon } from "../../provider-icon";
 import { Answer, CompletionActions, MarkUpdateRead, noticeThread, type Notice } from "../../screens/board-actions";
-import { NeedQuestion, QuickActions } from "../../screens/board-needs";
+import { AnswerButton, NeedQuestion, useAnswers, useCarryOut } from "../../screens/board-answers";
 import { TaskDependenciesDialog } from "../../screens/work-forms";
 import { StatusMark, type Tone } from "../../status-indicator";
 import { TaskSteering } from "../../task-steering";
@@ -242,10 +242,20 @@ function Failure({ id, thread, error }: { id: AgentTabId; thread: BoardThread; e
       {error.text.trim() !== reason && <p className="mt-1 max-h-72 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{error.text}</p>}
     </details>}
     {(thread.fix?.action === "retry" || notice) && <div className="flex flex-wrap gap-2">
-      {thread.fix?.action === "retry" && <QuickActions thread={thread} open={thread.href} />}
-      {notice && <MarkUpdateRead notice={notice} />}
+      {thread.fix?.action === "retry" && <Retry thread={thread} />}
+      {notice && <MarkUpdateRead notices={[notice]} />}
     </div>}
   </div>;
+}
+
+/** Retry, as its card on the Board offers it: carry on from where it stopped. */
+function Retry({ thread }: { thread: BoardThread }) {
+  const { answersOf } = useAnswers();
+  const carryOut = useCarryOut();
+  const [busy, setBusy] = useState(false);
+  const retry = answersOf(thread, undefined, thread.href).find((answer) => answer.id === "retry");
+  if (retry?.kind !== "do") return null;
+  return <AnswerButton size="sm" answer={retry} busy={busy} onPress={() => { setBusy(true); void carryOut(thread.id, retry).finally(() => setBusy(false)); }} />;
 }
 
 /** What the agent needs from the owner, answered here as on the Board; while it works, the box to tell it something. */

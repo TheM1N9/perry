@@ -283,7 +283,7 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
           {/* The page's heading for screen readers: the title is edited in the box below. */}
           <h1 className="sr-only">{meeting.title}</h1>
           <input ref={titleBox} aria-label="Meeting title" value={title} maxLength={160}
-            className="-mx-1 w-[calc(100%+0.5rem)] rounded-md bg-transparent px-1 text-2xl font-semibold tracking-[-0.02em] outline-none hover:bg-muted/50 focus-visible:bg-transparent focus-visible:ring-2 focus-visible:ring-ring/50"
+            className="-mx-1 w-[calc(100%+0.5rem)] rounded-md bg-transparent px-1 text-2xl font-semibold tracking-[-0.02em] outline-none hover:bg-muted/50 focus-visible:bg-transparent"
             onChange={(event) => { titleEdited.current = true; setTitle(event.target.value); }} onBlur={commitTitle}
             onKeyDown={(event) => {
               if (event.key === "Enter") event.currentTarget.blur();

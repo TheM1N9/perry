@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,6 +53,12 @@ export const PATHS = {
   updateResult: join(HOME, "update-result.json"),
   /** The dashboard asking `perry run` to start it again, on where .env.local now says to listen (convex/network.ts). */
   restartRequest: join(HOME, "restart-request.json"),
+  /** The owner stopped or quit Perry, and he isn't to come back by himself (scripts/perry.ts, stoppedBy). */
+  stopped: join(HOME, "service", "stopped"),
+  /** The PID of the update that has Perry stopped, and starts him itself. */
+  updating: join(HOME, "service", "updating"),
+  /** What `perry run` says of itself. */
+  status: join(HOME, "service", "status.json"),
   engineChoice: join(HOME, "default-engine.json"),
   runtime: join(HOME, "runtime"),
   engines: join(HOME, "engines"),
@@ -153,4 +159,16 @@ export function readRunnerConfig(): RunnerConfig {
 export function writeRunnerConfig(config: RunnerConfig) {
   mkdirSync(HOME, { recursive: true, mode: 0o700 });
   writeFileSync(PATHS.runnerConfig, JSON.stringify(config, null, 2), { encoding: "utf8", mode: 0o600 });
+}
+
+/**
+ * Noted before the owner stops Perry: whatever would start him again (the service manager, an update, the app) sees it.
+ * Returns what puts it back as it was, for a stop that failed. One who was quit stays so: a stop after it adds nothing.
+ */
+export function noteStopped(how: "stop" | "quit"): () => void {
+  const before = existsSync(PATHS.stopped) ? readFileSync(PATHS.stopped, "utf8") : null;
+  if (how === "stop" && before?.split("\n")[1] === "quit") return () => {};
+  mkdirSync(dirname(PATHS.stopped), { recursive: true, mode: 0o700 });
+  writeFileSync(PATHS.stopped, `${process.pid}\n${how}\n`);
+  return () => before === null ? rmSync(PATHS.stopped, { force: true }) : writeFileSync(PATHS.stopped, before);
 }

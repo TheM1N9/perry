@@ -71,7 +71,7 @@ Lifecycle
 18. A login start (`--hidden`) opens a window.
 19. The window comes back at another size or place after a restart.
 20. A window saved on a screen that is gone opens out of reach.
-21. With Perry stopped: a browser error page; Start does nothing; the window does not move on once Perry is up.
+21. With Perry stopped: a browser error page; Try again does nothing; the window does not move on once Perry is up.
 22. Perry stops while the app is open and the tray keeps old state, or it never reconnects.
 23. With no tray (GNOME without AppIndicator) there is no way to the menu, or closing the window leaves an unreachable app.
 24. Opening and closing the window many times piles up listeners.

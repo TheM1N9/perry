@@ -314,9 +314,9 @@ Windows background logs omit detailed child output, which can contain private
 chat titles, commands or credentials. For full troubleshooting output, run
 `perry stop`, then `perry run` in your own terminal; it uses the same checkout,
 configuration and environment. An existing instance must be stopped first.
-Perry never hides that terminal. After ten consecutive short-lived child
-failures, automatic retries stop; the tray and logs report the failure. Use
-`perry stop` then `perry start` after fixing it.
+Perry never hides that terminal. A child that keeps failing is started again
+after longer and longer waits, up to five minutes; the logs report each failure.
+Use `perry stop` then `perry start` after fixing it to try at once.
 
 The service remembers the `PATH` it was installed from (launchd and systemd
 start services with a bare one), and any `PERRY_HOME`, `PERRY_PORT`, `PERRY_HOST`, `PERRY_CODEX_SANDBOX`,
@@ -578,9 +578,9 @@ them. Check `perry logs` and **Settings → Activity log** for details.
 you. Choose one in Settings → Engines, or pick a model for that chat,
 and send the message again.
 
-**"The runner for this chat is offline" in chat.** Every reply comes from an
-engine on a connected machine. Start Perry with `perry start` (or the runner on
-the other machine) and check the engine's account in Settings → Engines.
+**"This chat's computer is offline" in chat.** Every reply comes from an engine
+on a connected machine. Open Perry on that computer (or run `perry start` there,
+where he runs without the app) and check the engine's account in Settings → Engines.
 
 **Codex's commands all fail on Linux.** Its sandbox needs user namespaces; see
 "Codex's sandbox" above, and run `pnpm run doctor -- --machine`.

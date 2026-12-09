@@ -100,13 +100,10 @@ function prebuiltFor(arch) {
 }
 const pet = json(join(PET, "package.json"));
 const { version: repoVersion } = json(join(REPO, "package.json"));
-/** The app's icons, from the dashboard's (app/icon.svg, the same platypus): pet/icon.png is only tray sized. */
+/** The app's icons, from pet/app-icon.png (its rounded square, edge to edge): pet/icon.png is only tray sized. */
 async function icons() {
   mkdirSync(RESOURCES, { recursive: true });
-  // Clipped to its rounded square (36 of its 152 units): his body pokes past the bottom corners, which shows at this size.
-  const square = (size) => Buffer.from(`<svg width="${size}" height="${size}"><rect width="${size}" height="${size}" rx="${(36 * size) / 152}"/></svg>`);
-  const art = (size) => sharp(join(REPO, "app", "icon.svg"), { density: (72 * size) / 152 }).resize(size, size)
-    .composite([{ input: square(size), blend: "dest-in" }]).png();
+  const art = (size) => sharp(join(PET, "app-icon.png")).resize(size, size).png();
   await art(1024).toFile(join(RESOURCES, "icon.png"));
   // Linux desktops look for the standard sizes, each under its own name.
   mkdirSync(join(RESOURCES, "icons"), { recursive: true });

@@ -666,48 +666,53 @@ try {
     assert.equal(await one.main<boolean>(`return Boolean(d.tray());`), true);
   });
 
-  await step("aStoppedPerryIsSaidAndFoundAgain", async () => {
+  // Run from a checkout, as here, the app leaves starting Perry to whoever runs it (../apps-no-cli has the installed one).
+  await step("aPerryThatWentIsFoundAgain", async () => {
     await app.until(async () => one.main<boolean>(`return d.status() === "connected";`), "connected", 30);
     await stopServer();
-    await app.until(async () => (await one.titles()).includes("Perry isn't running"), "the tray saying so", 90);
+    await app.until(async () => one.main<boolean>(`return d.status() === "down";`), "the app noticing", 90);
+    assert.ok(!(await one.titles()).some((label) => /is running|isn't running|Start Perry/.test(label)));
     await startServer();
     await app.until(async () => one.main<boolean>(`return d.status() === "connected";`), "connected again", 90);
-    assert.ok(!(await one.titles()).includes("Perry isn't running"));
   });
 
-  await step("startButtonStartsPerry", async () => {
+  await step("tryAgainStartsPerry", async () => {
     await one.quit();
     await stopServer();
     // Standing in for the `perry` command setup writes: the real one would install a service on this computer.
     mkdirSync(join(app.home, "bin"), { recursive: true });
-    writeFileSync(join(app.home, "bin", "perry"), `#!/bin/sh\necho "$1" >> "$PERRY_HOME/start-asked"\nif [ -f "$PERRY_HOME/start-hangs" ]; then rm "$PERRY_HOME/start-hangs"; sleep 8; echo late > "$PERRY_HOME/start-finished"; echo "synthetic late failure" >&2; exit 1; fi\nif [ -f "$PERRY_HOME/start-fails" ]; then echo "synthetic start failure" >&2; exit 1; fi\n`, { mode: 0o755 });
+    writeFileSync(join(app.home, "bin", "perry"), `#!/bin/sh\nif [ "$1" = running ]; then echo "{}"; exit 0; fi\necho "$1" >> "$PERRY_HOME/start-asked"\nif [ -f "$PERRY_HOME/start-hangs" ]; then rm "$PERRY_HOME/start-hangs"; sleep 8; echo late > "$PERRY_HOME/start-finished"; echo "synthetic late failure" >&2; exit 1; fi\nif [ -f "$PERRY_HOME/start-fails" ]; then echo "synthetic start failure" >&2; exit 1; fi\n`, { mode: 0o755 });
     writeFileSync(join(app.home, "start-fails"), "");
     // The port from .env.local, so that a change there is a change of Perry.
     desktop = one = await launch([], { PERRY_PORT: undefined });
     // What Perry's own commands printed is under "Details", closed (innerText leaves it out): read with the screen.
     const text = () => one.page<string>(`document.body.innerText + "\\n" + document.getElementById("details-text").textContent`);
-    await app.until(async () => (await text()).includes("Perry isn't running") && one.page<boolean>(`!document.getElementById("start").hidden`), "the not-running screen", 60);
-    await one.shot("not-running.png");
-    await one.page(`document.getElementById("start").click(), true`);
-    await app.until(async () => (await text()).includes("Perry didn't start") && (await text()).includes("synthetic start failure"), "why it did not start", 60);
+    const tryAgain = () => one.page(`document.getElementById("retry").click(), true`);
+    await app.until(async () => (await text()).includes("Perry couldn't open") && one.page<boolean>(`!document.getElementById("retry").hidden`), "the screen saying he couldn't open", 60);
+    await one.shot("could-not-open.png");
+    assert.ok(!existsSync(join(app.home, "start-asked")), "started without being asked");
+    await tryAgain();
+    // Tried three times, with a wait between.
+    await app.until(async () => (await text()).includes("Perry couldn't open") && (await text()).includes("synthetic start failure"), "why it did not start", 90);
     rmSync(join(app.home, "start-fails"));
     const asked = () => readFileSync(join(app.home, "start-asked"), "utf8").trim().split("\n");
+    assert.deepEqual(asked(), ["start", "start", "start"]);
     // The connection changes while a start is running: it is given up, and says nothing afterwards.
     writeFileSync(join(app.home, "start-hangs"), "");
-    await one.page(`document.getElementById("start").click(), true`);
-    await app.until(() => asked().length === 2, "perry start run again", 20);
+    await tryAgain();
+    await app.until(() => asked().length === 4, "perry start run again", 20);
     writeFileSync(ENV_FILE, `# written by artifacts/desktop-app/run.ts, deleted when it ends\nDASHBOARD_KEY=${KEY}\nPERRY_PORT=1\n`, { mode: 0o600 });
-    await app.until(async () => (await text()).includes("Perry isn't running"), "the screen for the new address", 20);
+    await app.until(async () => (await text()).includes("Nothing answers at 127.0.0.1:1"), "the screen for the new address", 20);
     await sleep(9_000);
     assert.ok(!existsSync(join(app.home, "start-finished")), "the start was left running");
     assert.ok(!(await text()).includes("synthetic late failure"), "the old start wrote on the screen");
     writeEnv(KEY);
-    await app.until(async () => (await one.main<{ base: string }>(`return d.connection();`)).base === BASE && one.page<boolean>(`!document.getElementById("start").hidden`), "back on the first address", 30);
-    await one.page(`document.getElementById("start").click(), true`);
-    await app.until(() => asked().length === 3, "perry start run once more", 20);
+    await app.until(async () => (await one.main<{ base: string }>(`return d.connection();`)).base === BASE && (await text()).includes(`Nothing answers at ${new URL(BASE).host}`), "back on the first address", 30);
+    await tryAgain();
+    await app.until(() => asked().length === 5, "perry start run once more", 20);
     await startServer();
     await app.until(async () => one.signedIn(), "the dashboard once Perry is up", 90);
-    assert.deepEqual(asked(), ["start", "start", "start"]);
+    assert.deepEqual(asked(), Array(5).fill("start"));
   });
 
   await step("aRotatedKeySignsInAgain", async () => {

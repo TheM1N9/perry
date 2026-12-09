@@ -38,7 +38,7 @@ export function turnErrorDetail(value: unknown): string {
 
 export function turnErrorCopy(code?: string): { title: string; guidance: string } {
   switch (code) {
-    case "offline": return { title: "The computer is offline", guidance: "Start Perry on that computer, then try again." };
+    case "offline": return { title: "The computer is offline", guidance: "Open Perry on that computer, then try again." };
     case "engine_old": return { title: "The engine needs an update", guidance: "Update the engine in Settings → Engines, then try again." };
     case "limit": return { title: "The engine reached a limit", guidance: "Wait for the limit to reset, or choose another engine or model, then try again." };
     case "idle_timeout": return { title: "The engine stopped responding", guidance: "Perry stopped this reply after it went quiet. Try again to continue the chat." };
