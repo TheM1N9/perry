@@ -3,9 +3,11 @@
 // Every module in convex/, by the name its functions are called by.
 
 import * as agentStore from "../convex/agentStore";
+import * as anywhere from "../convex/anywhere";
 import * as approvals from "../convex/approvals";
 import * as archive from "../convex/archive";
 import * as assistant from "../convex/assistant";
+import * as avatars from "../convex/avatars";
 import * as board from "../convex/board";
 import * as brain from "../convex/brain";
 import * as brainMap from "../convex/brainMap";
@@ -20,6 +22,7 @@ import * as contacts from "../convex/contacts";
 import * as conversations from "../convex/conversations";
 import * as crons from "../convex/crons";
 import * as dashboard from "../convex/dashboard";
+import * as devices from "../convex/devices";
 import * as engineUpdates from "../convex/engineUpdates";
 import * as engines from "../convex/engines";
 import * as history from "../convex/history";
@@ -32,7 +35,9 @@ import * as internet from "../convex/internet";
 import * as jobs from "../convex/jobs";
 import * as lib_activity from "../convex/lib/activity";
 import * as lib_agent from "../convex/lib/agent";
+import * as lib_anywhere from "../convex/lib/anywhere";
 import * as lib_auth from "../convex/lib/auth";
+import * as lib_avatar from "../convex/lib/avatar";
 import * as lib_browser from "../convex/lib/browser";
 import * as lib_budget from "../convex/lib/budget";
 import * as lib_calendar from "../convex/lib/calendar";
@@ -46,11 +51,13 @@ import * as lib_embed from "../convex/lib/embed";
 import * as lib_engines from "../convex/lib/engines";
 import * as lib_errors from "../convex/lib/errors";
 import * as lib_graph from "../convex/lib/graph";
+import * as lib_idempotency from "../convex/lib/idempotency";
 import * as lib_internet from "../convex/lib/internet";
 import * as lib_library from "../convex/lib/library";
 import * as lib_meetings from "../convex/lib/meetings";
 import * as lib_notes from "../convex/lib/notes";
 import * as lib_pages from "../convex/lib/pages";
+import * as lib_plain from "../convex/lib/plain";
 import * as lib_price from "../convex/lib/price";
 import * as lib_provenance from "../convex/lib/provenance";
 import * as lib_recall from "../convex/lib/recall";
@@ -79,11 +86,13 @@ import * as lib_steps from "../convex/lib/steps";
 import * as lib_sync from "../convex/lib/sync";
 import * as lib_telegram from "../convex/lib/telegram";
 import * as lib_telegramFormat from "../convex/lib/telegramFormat";
+import * as lib_told from "../convex/lib/told";
 import * as lib_truncate from "../convex/lib/truncate";
 import * as lib_turn_delivery from "../convex/lib/turn-delivery";
 import * as lib_turn_health from "../convex/lib/turn-health";
 import * as lib_turn_stream from "../convex/lib/turn-stream";
 import * as lib_turnLimits from "../convex/lib/turnLimits";
+import * as lib_updates from "../convex/lib/updates";
 import * as lib_usage from "../convex/lib/usage";
 import * as lib_whatsappFormat from "../convex/lib/whatsappFormat";
 import * as lib_workspace from "../convex/lib/workspace";
@@ -94,14 +103,17 @@ import * as media from "../convex/media";
 import * as meetings from "../convex/meetings";
 import * as memories from "../convex/memories";
 import * as models from "../convex/models";
+import * as network from "../convex/network";
 import * as notes from "../convex/notes";
 import * as notify from "../convex/notify";
 import * as pages from "../convex/pages";
 import * as pause from "../convex/pause";
 import * as persona from "../convex/persona";
 import * as pet from "../convex/pet";
+import * as phoneApp from "../convex/phoneApp";
 import * as phoneInbox from "../convex/phoneInbox";
 import * as projects from "../convex/projects";
+import * as push from "../convex/push";
 import * as questions from "../convex/questions";
 import * as queue from "../convex/queue";
 import * as reactions from "../convex/reactions";
@@ -113,6 +125,7 @@ import * as runs from "../convex/runs";
 import * as screen from "../convex/screen";
 import * as scroll from "../convex/scroll";
 import * as secrets from "../convex/secrets";
+import * as settle from "../convex/settle";
 import * as skills from "../convex/skills";
 import * as speech from "../convex/speech";
 import * as sync from "../convex/sync";
@@ -135,9 +148,11 @@ import * as workspace from "../convex/workspace";
 
 export const modules: Record<string, Record<string, unknown>> = {
   "agentStore": agentStore,
+  "anywhere": anywhere,
   "approvals": approvals,
   "archive": archive,
   "assistant": assistant,
+  "avatars": avatars,
   "board": board,
   "brain": brain,
   "brainMap": brainMap,
@@ -152,6 +167,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "conversations": conversations,
   "crons": crons,
   "dashboard": dashboard,
+  "devices": devices,
   "engineUpdates": engineUpdates,
   "engines": engines,
   "history": history,
@@ -164,7 +180,9 @@ export const modules: Record<string, Record<string, unknown>> = {
   "jobs": jobs,
   "lib/activity": lib_activity,
   "lib/agent": lib_agent,
+  "lib/anywhere": lib_anywhere,
   "lib/auth": lib_auth,
+  "lib/avatar": lib_avatar,
   "lib/browser": lib_browser,
   "lib/budget": lib_budget,
   "lib/calendar": lib_calendar,
@@ -178,11 +196,13 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/engines": lib_engines,
   "lib/errors": lib_errors,
   "lib/graph": lib_graph,
+  "lib/idempotency": lib_idempotency,
   "lib/internet": lib_internet,
   "lib/library": lib_library,
   "lib/meetings": lib_meetings,
   "lib/notes": lib_notes,
   "lib/pages": lib_pages,
+  "lib/plain": lib_plain,
   "lib/price": lib_price,
   "lib/provenance": lib_provenance,
   "lib/recall": lib_recall,
@@ -211,11 +231,13 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/sync": lib_sync,
   "lib/telegram": lib_telegram,
   "lib/telegramFormat": lib_telegramFormat,
+  "lib/told": lib_told,
   "lib/truncate": lib_truncate,
   "lib/turn-delivery": lib_turn_delivery,
   "lib/turn-health": lib_turn_health,
   "lib/turn-stream": lib_turn_stream,
   "lib/turnLimits": lib_turnLimits,
+  "lib/updates": lib_updates,
   "lib/usage": lib_usage,
   "lib/whatsappFormat": lib_whatsappFormat,
   "lib/workspace": lib_workspace,
@@ -226,14 +248,17 @@ export const modules: Record<string, Record<string, unknown>> = {
   "meetings": meetings,
   "memories": memories,
   "models": models,
+  "network": network,
   "notes": notes,
   "notify": notify,
   "pages": pages,
   "pause": pause,
   "persona": persona,
   "pet": pet,
+  "phoneApp": phoneApp,
   "phoneInbox": phoneInbox,
   "projects": projects,
+  "push": push,
   "questions": questions,
   "queue": queue,
   "reactions": reactions,
@@ -245,6 +270,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "screen": screen,
   "scroll": scroll,
   "secrets": secrets,
+  "settle": settle,
   "skills": skills,
   "speech": speech,
   "sync": sync,

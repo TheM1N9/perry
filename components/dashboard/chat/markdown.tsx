@@ -2,7 +2,7 @@
 
 import { FileIcon, FileTextIcon, PuzzleIcon } from "lucide-react";
 import Link from "next/link";
-import { createContext, memo, useContext, type ReactNode } from "react";
+import { createContext, memo, useContext, useRef, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
@@ -13,6 +13,8 @@ import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, Cod
 import { useHighlightedCode } from "@/hooks/use-highlighted-code";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { streamingMarkdown } from "./streaming-markdown";
+import { growMarkdownBlocks, type BlockCache } from "./markdown-blocks";
+import { pictureSite, WebPicture } from "./web-picture";
 
 /** The text of a React node tree, for copying a code block. */
 function textOf(node: ReactNode): string {
@@ -46,12 +48,16 @@ function FileLink({ path, children }: { path: string; children: ReactNode }) {
 
 /**
  * A reply's picture. One on this computer (a chart it saved, a screenshot) is shown from the media server when it is
- * one of the chat's files, and named like any other path when it is not; a path in an <img> would only break.
+ * one of the chat's files, and named like any other path when it is not; a path in an <img> would only break. One on
+ * the web waits for a tap (web-picture.tsx).
  */
 function ChatImage({ src, alt }: { src: string; alt?: string }) {
   const files = useContext(ChatFiles);
   const path = filePath(src);
-  if (path === null) return <img src={src} alt={alt ?? ""} loading="lazy" decoding="async" />;
+  if (path === null) {
+    const site = pictureSite(src);
+    return site ? <WebPicture key={src} src={src} alt={alt ?? ""} site={site} /> : <img src={src} alt={alt ?? ""} loading="lazy" decoding="async" />;
+  }
   const file = chatFile(files, path);
   if (file) return <img src={file.url} alt={alt ?? ""} title={file.path} loading="lazy" decoding="async" />;
   return <FileLink path={path}>{alt || path}</FileLink>;
@@ -99,7 +105,7 @@ function filePath(href: string): string | null {
   // A scheme has two letters or more; one letter and a colon is a Windows drive.
   else if (/^[a-zA-Z][\w+.-]+:/.test(href) || href.startsWith("#") || href.startsWith("//")) return null;
   else if (href.startsWith("/") && PAGES.has(href.slice(1).split(/[/?#]/)[0]!)) return null;
-  try { href = decodeURI(href); } catch {}
+  try { href = decodeURI(href); } catch { /* a malformed escape: keep the link as written */ }
   return href.replace(/#L?\d+(?:-L?\d+)?$/, "").replace(/:\d+(?::\d+)?$/, "") || null;
 }
 
@@ -149,16 +155,18 @@ function skillLinks({ skills }: { skills?: ReadonlySet<string> }) {
  * pages (/brain/…, or /notes/… from before Brain), which opens it here. A checklist's boxes and a table are
  * Perry's own, read-only: ticking one would not tell Perry anything.
  */
-export const Markdown = memo(function Markdown({ text, openNote, skills, streaming = false }: {
+type MarkdownProps = {
   text: string;
   /** Repair only the live reply's unfinished tail; saved Markdown stays exact. */
   streaming?: boolean;
   skills?: ReadonlySet<string>;
   /** Where a note's link goes instead, in a window that is not the dashboard's (the pet's). */
   openNote?: (href: string) => void;
-}) {
+};
+
+/** One run of Markdown through the parser: the whole message, or one block of a streamed one. */
+export const MarkdownSource = memo(function MarkdownSource({ text, openNote, skills, streaming = false }: MarkdownProps) {
   return (
-    <div className="prose-chat">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, [streamingMarkdown, { streaming }], remarkBreaks, [skillLinks, { skills }]]}
         urlTransform={urlTransform}
@@ -197,6 +205,27 @@ export const Markdown = memo(function Markdown({ text, openNote, skills, streami
       >
         {text}
       </ReactMarkdown>
+  );
+});
+
+/**
+ * A reply still streaming is cut into its blocks (markdown-blocks.ts): each tick parses only the last, still growing
+ * one, and the finished ones keep what they rendered, so a tick costs the same at 100,000 characters as at 100.
+ * Saved Markdown is parsed whole, exactly as written.
+ */
+export const Markdown = memo(function Markdown({ text, openNote, skills, streaming = false }: MarkdownProps) {
+  const cache = useRef<BlockCache | null>(null);
+  let blocks: string[] | null = null;
+  if (streaming) {
+    cache.current = growMarkdownBlocks(cache.current, text);
+    blocks = cache.current.blocks;
+  } else cache.current = null;
+  return (
+    <div className="prose-chat">
+      {blocks
+        // Blocks only ever change at the end, so an index is a stable key.
+        ? blocks.map((block, index) => <MarkdownSource key={index} text={block} skills={skills} openNote={openNote} streaming={index === blocks.length - 1} />)
+        : <MarkdownSource text={text} skills={skills} openNote={openNote} streaming={streaming} />}
     </div>
   );
 });

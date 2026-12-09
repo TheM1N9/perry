@@ -9,6 +9,4 @@ contextBridge.exposeInMainWorld("perryMeeting", {
   screenAccess: flag("screen-access"),
   chunk: (chunk) => ipcRenderer.send("meeting:chunk", chunk),
   status: (status) => ipcRenderer.send("meeting:status", status),
-  /** The live meter's levels, ten times a second, for the card that shows Perry is hearing. */
-  level: (level) => ipcRenderer.send("meeting:level", level),
 });

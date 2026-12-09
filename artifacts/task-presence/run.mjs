@@ -118,7 +118,7 @@ try {
   const queued = await fixture('Queued worker', { runStatus: 'running', turnStatus: 'queued' });
   await check('durably queued worker remains queued', queued, thread => { assert.equal(thread.status, 'queued'); assert.equal(thread.canSteer, true); });
   const preparing = await fixture('Preparing worker', { runStatus: 'running', turnStatus: 'queued', preparing: true });
-  await check('preparing worker is not falsely treated as dead execution', preparing, thread => { assert.equal(thread.status, 'queued'); assert.equal(thread.label, 'Preparing'); });
+  await check('preparing worker is not falsely treated as dead execution', preparing, thread => { assert.equal(thread.status, 'working'); assert.equal(thread.label, 'Starting'); });
   const blocked = await fixture('Owner question', { status: 'blocked', question: 'Which option should be used?' });
   await check('explicit owner question remains waiting', blocked, thread => assert.equal(thread.status, 'waiting'));
   const live = await fixture('Long live task', { runStatus: 'running', turnStatus: 'queued', age: 49 * 86_400_000 });
@@ -159,7 +159,7 @@ try {
   assert.equal((await get(finalizing.run)).status, 'running');
   await call('codex:markFinalized', { id: finalizing.turn });
   assert.ok((await get(finalizing.turn)).finalizedAt); assert.equal((await get(finalizing.run)).status, 'ok');
-  await check('native finalization saves result without falsely completing unfinished checklist', finalizing, thread => { notExecuting(thread); assert.equal(thread.label, 'Result ready'); assert.equal(thread.status, 'blocked'); assert.equal(thread.question, undefined); });
+  await check('native finalization saves result without falsely completing unfinished checklist', finalizing, thread => { notExecuting(thread); assert.equal(thread.label, 'Ready for review'); assert.equal(thread.status, 'review'); assert.equal(thread.question, undefined); });
   const claim = async (conversationId) => {
     conversationId ??= await call('dashboard:createChat', { key });
     const runId = await call('runs:start', { conversationId, prompt: 'Synthetic exact task completion' });

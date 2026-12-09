@@ -28,10 +28,13 @@ import { Dock, DockRow, Ghost, Meters, StylePicker, useMinute, versionTime } fro
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
+import { Progress } from "@/components/ui/progress";
+import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Skeleton } from "@/components/ui/skeleton";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -262,6 +265,7 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
       timer.current = setTimeout(() => { timer.current = undefined; void latest.current(); }, 2_000);
     }
   };
+  const meter = useRef<HTMLSpanElement>(null);
   const speech = useLiveSpeech((text) => {
     const next = [pendingRef.current, text].filter(Boolean).join(" ");
     keepPending(next);
@@ -270,7 +274,7 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
       halt();
       setError("Too many unsent words. Copy them, then discard.");
     } else schedule();
-  });
+  }, meter);
 
   latest.current = async () => {
     if (inFlight.current || !pendingRef.current.trim()) return;
@@ -366,11 +370,13 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
   }, [state.status]);
   useEffect(() => { setChanged(false); }, [proposal?.at]);
 
-  const listening = speech.phase !== "off";
+  // Listening, or opening the microphone. The last words can still be being written down after it closes
+  // (speech.writing), and listening can start again meanwhile: they land in the order they were said.
+  const listening = speech.phase === "starting" || speech.phase === "listening";
   const toggleMic = () => {
     if (listening) { speech.stop(); return; }
     automatic.current = true;
-    speech.start();
+    void speech.start();
     if (pendingRef.current) schedule();
   };
 
@@ -431,7 +437,8 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
     const down = (event: KeyboardEvent) => {
       const k = keys.current;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); void controller.flush(true); return; }
-      if (matches(event, shortcuts.riffTalk, mac)) {
+      // In a dialog (sending to someone, deleting), the keys are the dialog's.
+      if (matches(event, shortcuts.riffTalk, mac) && !(event.target as HTMLElement | null)?.closest("[role='dialog'][aria-modal='true'], [role='alertdialog']")) {
         event.preventDefault();
         if (event.repeat || held) return;
         held = { at: Date.now(), code: event.code, started: !k.listening };
@@ -503,6 +510,26 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
       <Button size="sm" variant="ghost" onClick={reject} data-riff-reject>Reject<Kbd className="ml-1 max-md:hidden">Esc</Kbd></Button>
       <Button size="sm" onClick={() => void accept()} data-riff-accept>Accept<Kbd className="ml-1 bg-primary-foreground/15 text-primary-foreground max-md:hidden">{mac ? "⌘↵" : "Ctrl ↵"}</Kbd></Button>
     </>}><span className="line-clamp-2 md:truncate md:block">{proposal.instruction ? `“${proposal.instruction}”` : "Perry's edit"}</span></DockRow>;
+  } else if (speech.model && speech.model.state !== "ready") {
+    const model = speech.model;
+    row = <DockRow key={`model-${model.state}`} tone={model.state === "failed" ? "error" : undefined} actions={model.state === "downloading"
+      ? <Button size="sm" variant="ghost" onClick={speech.clearModel}>Hide</Button>
+      : <>
+        <Button size="sm" variant="ghost" onClick={speech.clearModel}>Not now</Button>
+        <Button size="sm" onClick={() => void speech.download()} data-riff-model-download>{model.state === "failed" ? "Try again" : "Download"}</Button>
+      </>}>
+      {model.state === "downloading" ? <div data-riff-model-progress>
+        <p>Downloading the speech model… <span className="tabular-nums">{Math.round((model.progress ?? 0) * 100)}%</span></p>
+        <Progress value={Math.round((model.progress ?? 0) * 100)} className="mt-2" aria-label="Speech model download" />
+      </div>
+        : model.state === "failed" ? <p>{model.error}</p>
+        : <><p className="font-medium">Dictation needs Perry&apos;s speech model</p><p className="mt-0.5 text-muted-foreground">It downloads once{model.size ? ` (${model.size})` : ""}. After that, what you say is written down on Perry&apos;s computer and never sent anywhere else.</p></>}
+    </DockRow>;
+  } else if (speech.failed > 0 && !listening && !speech.writing) {
+    row = <DockRow key="speech-failed" tone="error" actions={<>
+      <Button size="sm" variant="ghost" onClick={speech.discard}>Discard</Button>
+      <Button size="sm" variant="outline" onClick={speech.retry} data-riff-speech-retry>Try again</Button>
+    </>}>{speech.error || "Some of what you said wasn't written down yet."}</DockRow>;
   } else if (typed?.status === "unknown" || typed?.runId && typedRun === null) {
     row = <DockRow key="typed-unknown" tone="error" actions={<>
       <Button size="sm" variant="ghost" onClick={() => void copyText(typed.text).then(() => toast.success("Instruction copied."), cause => toast.error(errorText(cause)))}>Copy</Button>
@@ -515,7 +542,7 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
       <Button size="sm" variant="ghost" disabled={sending || listening} onClick={() => { batch.current = null; keepPending(""); setError(""); }}>Discard</Button>
       <Button size="sm" variant="outline" disabled={sending} onClick={() => { automatic.current = true; void latest.current(); }}>Retry</Button>
     </> : storageError && instruction ? <Button size="sm" variant="outline" onClick={() => void copyText(instruction).then(() => toast.success("Instruction copied."), cause => toast.error(errorText(cause)))}>Copy instruction</Button>
-      : <Button size="sm" variant="ghost" onClick={() => setError("")}>Dismiss</Button>}>{error || speech.error || storageError}</DockRow>;
+      : <Button size="sm" variant="ghost" onClick={() => { setError(""); speech.clearError(); }}>Dismiss</Button>}>{error || speech.error || storageError}</DockRow>;
   } else if (lastError && lastErrorRun && !working && dismissedError !== lastErrorRun) {
     const failure = turnErrorCopy(chat?.lastErrorCode);
     row = <DockRow key={`engine-${lastErrorRun}`} tone="error" actions={<>
@@ -536,7 +563,12 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
   const modelChip = "h-11 shrink-0 gap-1.5 rounded-full px-3 text-muted-foreground hover:text-foreground md:h-8 md:px-2.5";
   const chip = <><CpuIcon className="size-3.5 shrink-0" /><span className="whitespace-nowrap" data-riff-model>{modelInfo ? shortModelName(modelInfo.name) : "Default"}</span><ChevronDownIcon className="size-3 shrink-0 opacity-60" /></>;
   const menu = <ModelMenu models={models} model={engine && modelId ? modelKey(engine, modelId) : undefined} onModel={pickModel} modelInfo={modelInfo} effort={effort} onEffort={pickEffort} />;
-  const micLabel = !speech.supported ? "Voice needs a browser with speech recognition" : listening ? "Stop listening" : "Start listening";
+  const micLabel = !speech.supported ? "Dictation isn't available here" : listening ? "Stop dictating" : "Dictate";
+  // "Alt+M" as aria-keyshortcuts writes it: CommandOrControl is Meta on a Mac, Control elsewhere.
+  const ariaKeys = shortcuts.riffTalk.split("+").map((part) => part === "CommandOrControl" ? (mac ? "Meta" : "Control") : part === "Super" ? "Meta" : part).join("+");
+  const cannotDictate = typeof window !== "undefined" && !window.isSecureContext
+    ? "Dictation needs Perry opened at localhost, over HTTPS, or in the desktop app. You can still type."
+    : "This browser can't record audio. You can still type, or use the desktop app.";
 
   return <>
     <TopBar solid actions={<>
@@ -600,24 +632,31 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
             </> : <NoteEditor value={draft.content} label="Document" toolbar={false} placeholder="Start talking, or type" className={cn("riff-text", empty ? "min-h-[40vh]" : "min-h-0")}
               onSelection={(text) => { selection.current = text; }} clearance={{ top: 48, bottom: dockHeight }}
               onChange={(content) => controller.edit({ content })} onBlur={() => void controller.flush()} />}
-          {!preview && <Ghost settling={settlingText} unsent={pending} heard={speech.interim} startsSentence={startsSentence} clearance={dockHeight} />}
+          {!preview && <Ghost settling={settlingText} unsent={pending} heard={speech.interim} writing={speech.writing} startsSentence={startsSentence} clearance={dockHeight} />}
         </section>
         <div className="mt-8 min-h-4"><Meters content={preview?.content ?? proposal?.content ?? draft.content} postLimit={postLimit} /></div>
         <Dock row={row} onHeight={setDockHeight}>
           <Tooltip>
-            <TooltipTrigger render={
-              <Button type="button" size="icon" aria-label={micLabel} aria-pressed={listening} disabled={!speech.supported || speech.phase === "stopping" || (!listening && state.status === "conflict")}
-                onClick={toggleMic} data-riff-mic data-phase={speech.phase}
-                className={cn("size-12 shrink-0 rounded-full transition-colors duration-150 md:size-10",
-                  listening ? "bg-foreground text-background hover:bg-foreground/90" : "bg-primary text-primary-foreground hover:bg-primary/90")} />
-            }>
-              {listening ? <SquareIcon className="size-3.5 fill-current" /> : <MicIcon />}
-            </TooltipTrigger>
-            <TooltipContent>{speech.supported ? <>{listening ? "Stop" : "Talk"} <span className="opacity-70">· hold or tap {hotkey}</span></> : "Voice needs Chrome, Edge or Safari on localhost or HTTPS. You can still type."}</TooltipContent>
+            <span className="relative shrink-0">
+              {/* How loud it hears you, so a muted or wrong microphone shows at once (live-speech.ts sets the scale). */}
+              {speech.phase === "listening" && <span ref={meter} aria-hidden className="pointer-events-none absolute inset-0 rounded-full bg-foreground/15 transition-transform duration-75 ease-linear motion-reduce:hidden" />}
+              <TooltipTrigger render={
+                <Button type="button" size="icon" aria-label={micLabel} aria-pressed={listening} aria-keyshortcuts={speech.supported ? ariaKeys : undefined}
+                  disabled={!speech.supported || (!listening && state.status === "conflict")}
+                  onClick={toggleMic} data-riff-mic data-phase={speech.phase} data-writing={speech.writing || undefined}
+                  className={cn("relative size-12 shrink-0 rounded-full transition-colors duration-150 md:size-10",
+                    listening ? "bg-foreground text-background hover:bg-foreground/90" : "bg-primary text-primary-foreground hover:bg-primary/90")} />
+              }>
+                {speech.phase === "starting" ? <Spinner /> : listening ? <SquareIcon className="size-3.5 fill-current" /> : <MicIcon />}
+              </TooltipTrigger>
+            </span>
+            <TooltipContent data-riff-mic-tip>{speech.supported
+              ? <span className="grid gap-0.5"><span className="flex items-center gap-1.5">{micLabel}<Kbd>{hotkey}</Kbd></span>{!listening && <span className="opacity-70">Hold to talk, or tap to keep listening</span>}</span>
+              : cannotDictate}</TooltipContent>
           </Tooltip>
           <form className="flex min-w-0 flex-1 items-center gap-2" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
             <input value={instruction} onChange={(event) => keepInstruction(event.target.value)} maxLength={4_000} aria-label="Ask for a change" data-riff-ask
-              placeholder={listening ? "Listening…" : "Ask for a change"}
+              placeholder={speech.phase === "starting" ? "Opening the microphone…" : listening ? "Listening… pause and the words appear" : speech.writing ? "Transcribing…" : "Ask for a change"}
               className="h-10 min-w-0 flex-1 bg-transparent px-1 text-base outline-none placeholder:text-muted-foreground md:text-sm" />
             {/* One status and one way to stop at a time: listening (the mic stops it), Perry writing (× stops him), or idle. */}
             {instruction.trim() && <Button type="submit" size="icon-sm" disabled={typedBusy} className="size-10 shrink-0 rounded-full md:size-8" aria-label={typedBusy ? "Waiting for previous instruction" : "Send instruction"}><ArrowUpIcon /></Button>}
@@ -628,13 +667,13 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
                 </TooltipTrigger>
                 <TooltipContent>Stop Perry</TooltipContent>
               </Tooltip>
-              : !instruction.trim() && speech.supported && <Kbd className="mr-1 shrink-0 max-md:hidden" data-riff-hotkey>{hotkey}</Kbd>}
+              : !instruction.trim() && speech.supported && <span className="mr-1 flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground max-md:hidden" data-riff-hotkey>Dictate<Kbd>{hotkey}</Kbd></span>}
           </form>
           {!listening && !working && (mobile
             ? <Button type="button" variant="ghost" size="sm" className={modelChip} aria-label={`Model: ${modelInfo?.name ?? "default"}`} data-riff-model-chip onClick={() => setModelOpen(true)}>{chip}</Button>
             : <Popover open={modelOpen} onOpenChange={setModelOpen}>
               <PopoverTrigger render={<Button type="button" variant="ghost" size="sm" className={modelChip} aria-label={`Model: ${modelInfo?.name ?? "default"}`} data-riff-model-chip />}>{chip}</PopoverTrigger>
-              <PopoverContent side="top" align="end" sideOffset={18} className="w-80 gap-0 p-1.5" data-riff-models>{menu}</PopoverContent>
+              <PopoverContent side="top" align="end" sideOffset={18} className="w-[min(34rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0" data-riff-models>{menu}</PopoverContent>
             </Popover>)}
         </Dock>
       </div>
@@ -652,7 +691,7 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
     <Sheet open={modelOpen && mobile} onOpenChange={setModelOpen}>
       <SheetContent side="bottom" className="max-h-[80dvh] gap-0 rounded-t-2xl pb-[max(1rem,env(safe-area-inset-bottom))]" data-riff-models>
         <SheetHeader className="pb-1"><SheetTitle>Model</SheetTitle></SheetHeader>
-        <div className="overflow-y-auto px-1.5">{menu}</div>
+        <div className="overflow-y-auto border-y">{menu}</div>
       </SheetContent>
     </Sheet>
 
@@ -675,7 +714,7 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
 }
 
 function HistoryList({ versions, preview, onPick }: { versions: RiffVersion[] | undefined; preview: RiffVersion | null; onPick: (version: RiffVersion) => void }) {
-  if (versions === undefined) return <p className="px-2.5 py-2 text-sm text-muted-foreground">Loading…</p>;
+  if (versions === undefined) return <div className="grid gap-2 px-2.5 py-2" role="status" aria-label="Loading">{[0, 1, 2].map((row) => <Skeleton key={row} className="h-5 w-full" />)}</div>;
   if (!versions.length) return <p className="px-2.5 py-2 text-sm text-muted-foreground">Each change you and Perry make is kept here.</p>;
   return (
     <ol aria-label="Versions" className="max-h-[min(26rem,60vh)] overflow-y-auto">

@@ -14,25 +14,35 @@
  * it lists each one as installed and signed in or not, asks which should be
  * the default, and offers to install and sign in to that one. With exactly
  * one ready it is offered first, and still confirmed. Without a terminal to
- * ask in, `--engine <codex|claude|grok|antigravity>` or PERRY_ENGINE says
+ * ask in, `--engine <kind>` or PERRY_ENGINE says
  * which, and without either it stops rather than guess.
+ *
+ * `--from-app` is the desktop app setting Perry up (pet/desktop/setup.js), with
+ * no one at a terminal: no engine is asked for, as the dashboard's first page
+ * chooses, installs and signs in to one.
+ *
+ * The dashboard listens on this computer alone unless the owner lets their
+ * phone and other computers in: asked once, and kept in .env.local as
+ * PERRY_HOST. `--lan` or `--no-lan` (PERRY_LAN=1 or 0) answers without asking; with no one to
+ * answer, it stays on this computer and the next setup asks again.
  */
 
 import { randomBytes } from "node:crypto";
 import { trackInstallation } from "./telemetry";
-import { accessSync, chmodSync, constants, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join } from "node:path";
+import { listensOnNetwork } from "../convex/lib/devices";
 import { ENGINE_LABELS, isRunnable, RUNNABLE_ENGINES, updateOf, type EngineKind } from "../convex/lib/engines";
 import type { Engine, EngineStatus } from "../runner/engine";
 import { createEngines } from "../runner/engines";
 import { findClaude } from "../runner/engines/claude";
 import { commandOf } from "../runner/engines/process";
-import { ensureHome, HOME, PATHS } from "../runner/home";
+import { ensureHome, envFile, HOME, isPrebuilt, PATHS } from "../runner/home";
 import { latestVersionNow, updateCommand } from "../runner/versions";
 import { bold, callPerry, dim, done, INSTALL_COMMANDS, run, runOnPath, runShell, spinner, yellow } from "./lib";
 
-const ENV_FILE = resolve(process.cwd(), ".env.local");
+const ENV_FILE = envFile();
 
 function say(text = "") {
   console.log(text);
@@ -102,6 +112,8 @@ function writeEnvFile(values: Record<string, string | undefined>) {
   for (const [key, value] of Object.entries(values)) {
     if (value !== undefined && value !== "") lines.push(`${key}=${value}`);
   }
+  // Prebuilt, it is in Perry's home, which a first setup has not made yet.
+  mkdirSync(dirname(ENV_FILE), { recursive: true });
   // Restrict an existing file before placing any new key in it.
   if (existsSync(ENV_FILE)) chmodSync(ENV_FILE, 0o600);
   writeFileSync(ENV_FILE, lines.join("\n") + "\n", { encoding: "utf8", mode: 0o600 });
@@ -228,7 +240,7 @@ async function chooseEngine(): Promise<{ engine: EngineKind; chosen: boolean; li
   // What is chosen already: on the running server, else what an earlier setup left for it.
   const status = await callPerry<{ defaultEngine?: EngineKind }>("installation:status");
   let pending: EngineKind | undefined;
-  try { pending = existsSync(PATHS.engineChoice) ? engineNamed(String(JSON.parse(readFileSync(PATHS.engineChoice, "utf8")).engine ?? "")) : undefined; } catch {}
+  try { pending = existsSync(PATHS.engineChoice) ? engineNamed(String(JSON.parse(readFileSync(PATHS.engineChoice, "utf8")).engine ?? "")) : undefined; } catch { /* unreadable: ask again */ }
   const current = status?.value.defaultEngine ?? pending;
 
   const looking = await spinner("Looking for engines on this computer…");
@@ -248,8 +260,9 @@ async function chooseEngine(): Promise<{ engine: EngineKind; chosen: boolean; li
     const listed = [...statuses.values()].sort((a, b) => rank(a) - rank(b) || ENGINE_LABELS[a.kind].localeCompare(ENGINE_LABELS[b.kind]));
     const width = Math.max(...listed.map((item) => ENGINE_LABELS[item.kind].length));
     say(`  Perry thinks with a coding agent on this computer, signed in with your own subscription.`);
+    const digits = String(listed.length).length;
     for (const [index, item] of listed.entries()) {
-      say(`    ${bold(String(index + 1))}  ${ENGINE_LABELS[item.kind].padEnd(width)}  ${dim(standing(item))}`);
+      say(`    ${bold(String(index + 1).padStart(digits))}  ${ENGINE_LABELS[item.kind].padEnd(width)}  ${dim(standing(item))}`);
     }
     const readyOnes = listed.filter(ready);
     const offered = readyOnes.length === 1 ? readyOnes[0].kind : undefined;
@@ -324,6 +337,38 @@ async function chooseEngine(): Promise<{ engine: EngineKind; chosen: boolean; li
   return { engine, chosen: engine !== current, live: status?.value.defaultEngine === engine };
 }
 
+// --- Who can open the dashboard ------------------------------------------------
+
+/** `--lan` (or PERRY_LAN=1) lets other devices in, `--no-lan` (PERRY_LAN=0) keeps the dashboard to this computer; neither, undefined. */
+function lanFlag(): boolean | undefined {
+  const args = process.argv.slice(2);
+  if (args.includes("--lan")) return true;
+  if (args.includes("--no-lan")) return false;
+  const lan = process.env.PERRY_LAN?.trim();
+  return lan === "1" ? true : lan === "0" ? false : undefined;
+}
+
+/**
+ * Where the dashboard listens, for .env.local's PERRY_HOST: 127.0.0.1 for this
+ * computer alone, or 0.0.0.0 so a phone, another computer's runner or pet, or
+ * a synced Perry can reach it over the local network or Tailscale. A flag
+ * decides; else what .env.local already says is kept, and PERRY_HOST set in
+ * the environment is left to decide (undefined: nothing written). Otherwise the
+ * owner is asked, No being the answer for Enter. With no one to answer,
+ * undefined: the default, this computer alone, and the next setup asks.
+ */
+async function chooseHost(current: string | undefined): Promise<string | undefined> {
+  const flag = lanFlag();
+  if (flag !== undefined) return flag ? "0.0.0.0" : "127.0.0.1";
+  if (current) return current;
+  if (process.env.PERRY_HOST?.trim()) return undefined;
+  say(dim("  The dashboard opens on this computer alone unless you let your phone and other computers in, over your"));
+  say(dim("  network or Tailscale. They still need the dashboard key. Tailscale is encrypted; a local network is plain HTTP."));
+  const answer = await ask("  Let your phone and other computers open the dashboard? [y/N] ");
+  if (answer === null) return undefined;
+  return /^\s*y/i.test(answer) ? "0.0.0.0" : "127.0.0.1";
+}
+
 /**
  * Said in as few lines as it takes: one for each thing that went well, and
  * more only where the owner has something to do or something went wrong.
@@ -366,23 +411,34 @@ async function main() {
 
   // --- The default engine ------------------------------------------------------
 
-  const choice = await chooseEngine();
-  if (!choice) process.exit(1);
+  // From the desktop app's setup (pet/desktop/setup.js), the engine is chosen on the dashboard's first page, where
+  // it is installed and signed in with buttons; one named all the same is taken as here.
+  const fromApp = process.argv.includes("--from-app") && engineFlag() === undefined && process.env.PERRY_ENGINE === undefined;
+  const choice = fromApp ? null : await chooseEngine();
+  if (!choice && !fromApp) process.exit(1);
+  if (fromApp) say(dim("  The engine Perry thinks with is chosen on the dashboard's first page."));
+
+  // --- Who can open the dashboard ------------------------------------------------
+
+  const host = await chooseHost(env.PERRY_HOST);
+  await done(listensOnNetwork(host ?? process.env.PERRY_HOST) ? `dashboard open to your phone and other computers${dim(", with the key")}` : `dashboard on this computer only${dim(", PERRY_HOST=0.0.0.0 in .env.local lets other devices in")}`);
 
   // --- Saving it, without a word unless it fails --------------------------------
 
   const dashboardKey = env.DASHBOARD_KEY || randomBytes(24).toString("base64url");
   // Keep explicit recovery settings. The backend creates a fresh key in Perry's home on first start.
   const credentialKey = env.PERRY_CREDENTIAL_KEY || process.env.PERRY_CREDENTIAL_KEY;
-  // A Convex install's settings stay until `perry migrate` has brought its data over; these three are gone for good.
+  // A Convex install's settings stay, for an older Perry to bring its data over (INSTALL.md); these three are gone for good.
   const { TELEGRAM_WEBHOOK_SECRET: _webhook, NEXT_PUBLIC_CONVEX_URL: _url, CONVEX_SITE_URL: _site, ...kept } = env;
-  writeEnvFile({ ...kept, TELEGRAM_BOT_TOKEN: token, DASHBOARD_KEY: dashboardKey, PERRY_CREDENTIAL_KEY: credentialKey });
+  writeEnvFile({ ...kept, TELEGRAM_BOT_TOKEN: token, DASHBOARD_KEY: dashboardKey, PERRY_CREDENTIAL_KEY: credentialKey, PERRY_HOST: host });
   ensureHome();
   // A new choice goes to the running server, or waits in Perry's home for it to start (server/index.ts).
   // Once the running server has the choice, one left waiting from before would only undo it at the next start.
-  const saved = choice.chosen ? Boolean(await callPerry("installation:setDefaultEngine", { engine: choice.engine })) : choice.live;
-  if (saved) rmSync(PATHS.engineChoice, { force: true });
-  else if (choice.chosen) writeFileSync(PATHS.engineChoice, JSON.stringify({ engine: choice.engine }), "utf8");
+  if (choice) {
+    const saved = choice.chosen ? Boolean(await callPerry("installation:setDefaultEngine", { engine: choice.engine })) : choice.live;
+    if (saved) rmSync(PATHS.engineChoice, { force: true });
+    else if (choice.chosen) writeFileSync(PATHS.engineChoice, JSON.stringify({ engine: choice.engine }), "utf8");
+  }
 
   input.close();
   say(dim("  Optional analytics are off unless enabled. Dashboard diagnostics: Settings > General > Privacy. Installer counts: PERRY_TELEMETRY_ENABLED=1."));
@@ -391,9 +447,10 @@ async function main() {
   if (process.argv.includes("--from-perry")) return;
 
   say(bold("\nNext"));
-  say(`  ${bold("pnpm perry start")}  runs Perry in the background`);
+  const perry = isPrebuilt() ? "perry" : "pnpm perry";
+  say(`  ${bold(`${perry} start`)}  runs Perry in the background`);
   say(`  dashboard key: ${dashboardKey}`);
-  say(dim("\n  (also saved in .env.local; `pnpm perry doctor` checks everything)\n"));
+  say(dim(`\n  (also saved in ${ENV_FILE}; \`${perry} doctor\` checks everything)\n`));
 }
 
 main().then(() => process.exit(0), (error) => {

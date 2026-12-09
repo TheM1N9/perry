@@ -2,10 +2,9 @@ import { v } from "convex/values";
 import { internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { assertDashboardKey } from "./lib/auth";
-import { ENGINE_LABELS, ENGINES, isEngine, RUNNABLE_ENGINES, type EngineKind } from "./lib/engines";
+import { ENGINES, isEngine, RUNNABLE_ENGINES, type EngineKind } from "./lib/engines";
 import { engineFor } from "./installation";
-import { USAGE_REPORTS, type EngineUsage } from "./lib/usage";
-import { isOnline, statusesOf } from "./engines";
+import { newestUsage, USAGE_REPORTS, type EngineUsage } from "./lib/usage";
 import { authenticate } from "./runner";
 import { vEngine, vLimitHit, vPlanLimits } from "./schema";
 
@@ -14,9 +13,9 @@ import { vEngine, vLimitHit, vPlanLimits } from "./schema";
  * engines report it (runner/index.ts reads them), and Perry's own share: the
  * tokens its replies, jobs and tasks used, from each run's usage.
  *
- * The limits are kept on the runner that read them, one entry per engine:
- * two computers signed in to the same account read the same limits, and the
- * newest read wins.
+ * The limits are kept on the runner that read them, one entry per engine.
+ * Settings shows each computer's own, since two may be signed in to two
+ * accounts. Where one answer is needed (a warning, /usage) the newest wins.
  */
 
 const HOUR = 3_600_000;
@@ -34,11 +33,13 @@ export const report = mutation({
     const before: EngineUsage = runner.usage?.[args.engine] ?? {};
     const limits = args.limits ?? before.limits;
     // null: a turn went through, so the last hit is over.
-    const hit = args.hit === null ? undefined : args.hit ? { at: args.hit.at, message: args.hit.message.slice(0, 500) } : before.hit;
-    // Until a read succeeds, the Usage page says why the last one failed rather than waiting for it.
+    // So is one of a plan, once the sign-in is one without (an API key).
+    const planGone = Boolean(args.limits && !args.limits.windows.length && before.limits?.windows.length);
+    const hit = args.hit ? { at: args.hit.at, message: args.hit.message.slice(0, 500) } : args.hit === null || planGone ? undefined : before.hit;
+    // Until a read succeeds, Settings → Engines says why the last one failed rather than waiting for it.
     const unread = args.limits ? undefined : args.unread ? { at: args.unread.at, message: args.unread.message.slice(0, 500) } : before.unread;
     const next: EngineUsage = { ...(limits ? { limits } : {}), ...(hit ? { hit } : {}), ...(unread ? { unread } : {}) };
-    // A fresh reading, or a failed one, counts as read even when nothing changed: the Usage page's refresh waits for it.
+    // A fresh reading, or a failed one, counts as read even when nothing changed: Settings → Engines's refresh waits for it.
     const read = args.limits || args.unread ? { usageReadAt: Date.now() } : {};
     if (JSON.stringify(next) === JSON.stringify(before)) {
       if (args.limits || args.unread) await ctx.db.patch(runner._id, read);
@@ -52,7 +53,7 @@ export const report = mutation({
 /** A refresh asked again within this is the same one: the runner is already reading. */
 const REFRESH_GAP_MS = 10_000;
 
-/** From the Usage page: read every signed-in engine's plan limits now, not at the next five minutes. */
+/** From Settings → Engines: read every signed-in engine's plan limits now, not at the next five minutes. */
 export const requestRefresh = mutation({
   args: { key: v.string() },
   returns: v.number(),
@@ -88,21 +89,10 @@ const engineOfRun = async (ctx: QueryCtx, run: Doc<"runs">, chat: Doc<"conversat
 
 /** Each engine's usage, the newest read across the computers it is on. */
 export function usageByEngine(runners: Doc<"runners">[]): Partial<Record<EngineKind, EngineUsage>> {
-  const merged: Partial<Record<EngineKind, EngineUsage>> = {};
-  for (const runner of runners) {
-    for (const [kind, usage] of Object.entries(runner.usage ?? {})) {
-      if (!isEngine(kind)) continue;
-      const known = merged[kind];
-      merged[kind] = {
-        limits: (usage.limits?.at ?? 0) >= (known?.limits?.at ?? 0) ? usage.limits ?? known?.limits : known?.limits,
-        hit: (usage.hit?.at ?? 0) >= (known?.hit?.at ?? 0) ? usage.hit ?? known?.hit : known?.hit,
-        unread: (usage.unread?.at ?? 0) >= (known?.unread?.at ?? 0) ? usage.unread ?? known?.unread : known?.unread,
-      };
-    }
-  }
-  // A failed read on one computer is moot once any computer has read the limits since.
-  for (const usage of Object.values(merged)) if (usage.unread && (usage.limits?.at ?? 0) >= usage.unread.at) delete usage.unread;
-  return merged;
+  return Object.fromEntries(ENGINES.flatMap((kind) => {
+    const readings = runners.flatMap((runner) => runner.usage?.[kind] ?? []);
+    return readings.length ? [[kind, newestUsage(readings)]] : [];
+  }));
 }
 
 export const liveRunners = async (ctx: QueryCtx) => (await ctx.db.query("runners").order("desc").take(20)).filter((runner) => !runner.revoked);
@@ -179,62 +169,35 @@ export type ShareItem = {
 
 export type EngineOverview = {
   kind: EngineKind;
-  label: string;
-  note: string;
   reportsLimits: boolean;
-  tokens: "all" | "most" | "none";
-  /** On a computer that is online. */
-  installed: boolean;
-  /** Signed in on one. */
-  signedIn: boolean;
-  plan?: string;
-  usage?: EngineUsage;
-  /** Perry's use of it: this week, and within each of its limit windows so far. */
-  share: { week: { tokens: number; turns: number }; windows: Record<string, { tokens: number; turns: number; since: number }> };
+  note: string;
+  /** What each computer last read, by its id. */
+  readings: Record<Id<"runners">, EngineUsage>;
+  /** Perry's use of it in the last 7 days, on every computer. */
+  week: { tokens: number; turns: number };
+  /** The computers whose chats it answered in those days and still does: a chat moved to another computer may have changed engine there. */
+  ranOn: Id<"runners">[];
 };
 
-/** Settings → Usage: each engine's limits beside Perry's share of them, and what used the most this week. */
+/** `readAt`: when each computer last read its plans. `refreshAt`: when the owner last asked for that. `week`: all of Perry's use, `items` what used the most of it. */
+export type UsageOverview = { engines: EngineOverview[]; items: ShareItem[]; week: { tokens: number; turns: number }; readAt: Record<Id<"runners">, number>; refreshAt?: number };
+
+/** Settings → Engines: what each computer read of its engines' limits, and what Perry used the most on this week. */
 export const overview = query({
   args: { key: v.string() },
-  handler: async (ctx, args): Promise<{ engines: EngineOverview[]; items: ShareItem[]; since: number; computers: number; readAt?: number; refreshAt?: number }> => {
+  handler: async (ctx, args): Promise<UsageOverview> => {
     assertDashboardKey(args.key);
-    const now = Date.now();
     const runners = await liveRunners(ctx);
-    const merged = usageByEngine(runners);
-    const since = now - SHARE_MS;
-    const runs = await runsSince(ctx, since);
-
-    const statuses = runners.filter(isOnline).flatMap(statusesOf);
-    // Every engine Perry drives is listed, set up or not, so what each can tell is plain before it is.
-    const engines = RUNNABLE_ENGINES.flatMap((kind): EngineOverview[] => {
-      const found = statuses.filter((status) => status.kind === kind);
-      const usage = merged[kind];
-      const mine = runs.filter((item) => item.engine === kind);
-      const count = (from: number) => {
-        const within = mine.filter((item) => item.run.startedAt >= from);
-        return { tokens: within.reduce((sum, item) => sum + item.tokens, 0), turns: within.length };
-      };
-      const windows: EngineOverview["share"]["windows"] = {};
-      for (const window of usage?.limits?.windows ?? []) {
-        // A window's start is its reset less its length; one already reset has started again since.
-        if (!window.minutes || !window.resetsAt) continue;
-        const start = window.resetsAt > now ? window.resetsAt - window.minutes * 60_000 : window.resetsAt;
-        windows[window.id] = { ...count(start), since: start };
-      }
-      const signedIn = found.find((status) => status.signedIn);
-      return [{
-        kind,
-        label: ENGINE_LABELS[kind],
-        note: USAGE_REPORTS[kind].note,
-        reportsLimits: USAGE_REPORTS[kind].limits,
-        tokens: USAGE_REPORTS[kind].tokens,
-        installed: found.some((status) => status.installed),
-        signedIn: Boolean(signedIn),
-        plan: usage?.limits?.plan ?? signedIn?.auth.plan,
-        usage,
-        share: { week: count(since), windows },
-      }];
-    });
+    const runs = await runsSince(ctx, Date.now() - SHARE_MS);
+    const total = (some: typeof runs) => ({ tokens: some.reduce((sum, item) => sum + item.tokens, 0), turns: some.length });
+    const engines = RUNNABLE_ENGINES.map((kind): EngineOverview => ({
+      kind,
+      reportsLimits: USAGE_REPORTS[kind].limits,
+      note: USAGE_REPORTS[kind].note,
+      readings: Object.fromEntries(runners.flatMap((runner) => runner.usage?.[kind] ? [[runner._id, newestUsage([runner.usage[kind]])]] : [])),
+      week: total(runs.filter((item) => item.engine === kind)),
+      ranOn: [...new Set(runs.flatMap(({ engine, chat }) => engine === kind && chat?.codexRunnerId && (chat.engine ?? kind) === kind ? [chat.codexRunnerId] : []))],
+    }));
 
     const byChat = new Map<Id<"conversations">, { chat: Doc<"conversations"> | null; engines: Set<EngineKind>; tokens: number; turns: number; lastAt: number }>();
     for (const { run, chat, engine, tokens } of runs) {
@@ -262,9 +225,11 @@ export const overview = query({
         lastAt: item.lastAt,
       };
     }));
-    // When any computer last read a plan, and when the owner last asked for it read again.
-    const readAt = Math.max(0, ...runners.map((runner) => runner.usageReadAt ?? 0)) || undefined;
     const refreshAt = (await ctx.db.query("installation").first())?.usageRefreshAt;
-    return { engines, items, since, computers: runners.length, ...(readAt ? { readAt } : {}), ...(refreshAt ? { refreshAt } : {}) };
+    return {
+      engines, items, week: total(runs),
+      readAt: Object.fromEntries(runners.flatMap((runner) => runner.usageReadAt ? [[runner._id, runner.usageReadAt]] : [])),
+      ...(refreshAt ? { refreshAt } : {}),
+    };
   },
 });

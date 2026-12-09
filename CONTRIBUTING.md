@@ -6,7 +6,7 @@ change goes in through a pull request against `main`.
 
 ## Running from source
 
-You need Node.js 22.13 or newer, [pnpm](https://pnpm.io), [Bun](https://bun.sh)
+You need Node.js 22.16 or newer (not 23), [pnpm](https://pnpm.io), [Bun](https://bun.sh)
 and one engine's CLI signed in: [Codex](https://github.com/openai/codex),
 [Claude Code](https://code.claude.com) or Grok Build. `perry setup` asks which
 one Perry uses by default (`--engine <name>` answers without asking). Use
@@ -57,10 +57,20 @@ Convex deployment is involved.
 CI runs these on macOS, Linux and Windows; run them before opening a PR:
 
 ```bash
+bun scripts/lint.ts
 pnpm exec tsc --noEmit -p convex
 pnpm typecheck
 bun scripts/smoke.ts
 ```
+
+`scripts/lint.ts` fails on an empty `catch {}` with no comment inside saying why
+ignoring the error is safe, on `any` or `@ts-ignore` in the files it lists, and
+on more `any`s elsewhere than its baseline.
+
+After `pnpm build`, `bun scripts/smoke.ts --memory` also starts Perry's
+server on a fresh home and fails when it holds more than 300 MB at idle
+(`--memory-limit=<MB>` for another limit). CI leaves it out, since it needs
+the build. `perry doctor` shows what each of Perry's processes holds.
 
 ### Evals
 
@@ -82,7 +92,7 @@ TOKEN=$(pnpm run -s connect -- --token-only --name evals | awk '/token/ {print $
 mkdir -p /tmp/perry-evals-work
 PERRY_HOME=/tmp/perry-evals bun runner/index.ts --url http://127.0.0.1:7377 --token "$TOKEN" --dir /tmp/perry-evals-work --name evals --auto &
 pnpm evals --runner-token "$TOKEN"
-kill %1   # then revoke "evals" in the dashboard's Settings → Computers
+kill %1   # then revoke "evals" in the dashboard's Settings → Devices
 ```
 
 Results land in `artifacts/evals/<time>/`.

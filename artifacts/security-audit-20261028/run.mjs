@@ -214,6 +214,88 @@ try {
     assert.equal(await response.text(), '234');
     return { protectionPassed: true, activeVariants: 4, mediaRanges: true };
   });
+  const sessionRoute = await import('../../app/api/session/route.ts');
+  const { signedStoragePath } = await import('../../server/storage-url.ts');
+  const host = new URL(base).host;
+  // A same-origin request as the dashboard page makes it; extra headers override.
+  const fromPage = (path, init = {}) => new NextRequest(base + path, { ...init, headers: { host, origin: base, 'sec-fetch-site': 'same-origin', ...(init.headers ?? {}) } });
+  const startSession = async (headers = {}) => sessionRoute.POST(fromPage('/api/session', { method: 'POST', headers, body: JSON.stringify({ key }) }));
+  const withKey = async (value, work) => {
+    const previous = process.env.DASHBOARD_KEY; process.env.DASHBOARD_KEY = value;
+    try { return await work(); } finally { process.env.DASHBOARD_KEY = previous; }
+  };
+  await check('A browser session stands in for the dashboard key without exposing it (#404)', async () => {
+    const wrong = await sessionRoute.POST(fromPage('/api/session', { method: 'POST', body: JSON.stringify({ key: 'wrong' }) }));
+    assert.equal(wrong.status, 401); assert.equal(wrong.headers.get('set-cookie'), null);
+    assert.equal((await startSession({ origin: 'http://localhost:1', 'sec-fetch-site': 'same-site' })).status, 403);
+    assert.equal((await startSession({ origin: '' })).status, 403);
+    const started = await startSession({ cookie: 'perry_media=legacy' });
+    assert.equal(started.status, 200);
+    const cookies = started.headers.getSetCookie();
+    assert.match(cookies[0], /^perry_session=v1\.\d+\.[\w-]{43}; Path=\/api; HttpOnly; SameSite=Strict; Max-Age=\d+$/);
+    assert(!cookies.join('\n').includes(key));
+    assert(cookies.some(item => /^perry_media=; Path=\/api\/media;.*Max-Age=0/.test(item)));
+    assert.match((await startSession({ 'x-forwarded-proto': 'https' })).headers.getSetCookie()[0], /; Secure$/);
+    const cookie = cookies[0].split(';')[0];
+    const call = (headers = {}, route = callRoute, path = '/api/backend/call') => route.POST(fromPage(path, { method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ path: 'dashboard:listChats', args: { key: 'session' } }) }));
+    const statuses = {
+      session: (await call({ cookie })).status,
+      noCookie: (await call()).status,
+      otherPortSameSite: (await call({ cookie, 'sec-fetch-site': 'same-site' })).status,
+      foreignOrigin: (await call({ cookie, origin: 'http://localhost:1' })).status,
+      writeWithoutOrigin: (await call({ cookie, origin: '' })).status,
+      tampered: (await call({ cookie: cookie.slice(0, -2) + (cookie.endsWith('AA') ? 'BB' : 'AA') })).status,
+      futureDated: (await call({ cookie: `perry_session=v1.${Math.floor(Date.now() / 1000) + 3600}.${'A'.repeat(43)}` })).status,
+      admin: (await call({ cookie, 'x-perry-key': 'session' }, adminRoute, '/api/backend/admin')).status,
+      afterRotation: await withKey(`${key}-rotated`, async () => (await call({ cookie })).status),
+    };
+    assert.deepEqual(statuses, { session: 200, noCookie: 401, otherPortSameSite: 401, foreignOrigin: 403, writeWithoutOrigin: 401, tampered: 401, futureDated: 401, admin: 403, afterRotation: 401 });
+    assert.equal((await (await sessionRoute.GET(fromPage('/api/session', { headers: { cookie } }))).json()).unlocked, true);
+    assert.equal((await (await sessionRoute.GET(fromPage('/api/session'))).json()).unlocked, false);
+    const ended = await sessionRoute.DELETE(fromPage('/api/session', { method: 'DELETE', headers: { cookie } }));
+    assert.equal(ended.status, 204); assert.match(ended.headers.getSetCookie()[0], /^perry_session=; Path=\/api; HttpOnly; SameSite=Strict; Max-Age=0$/);
+    return { protectionPassed: true, statuses, cookieHasKey: false, secureOnlyOverHttps: true };
+  });
+  await check('Stored files need a session, key, runner token or unexpired signature (#405)', async () => {
+    const id = await rt.storeFile(new Blob(['0123456789'], { type: 'audio/ogg' }));
+    const other = await rt.storeFile(new Blob(['other'], { type: 'audio/ogg' }));
+    assert.match(id, /^[0-9a-f]{32}$/);
+    const signed = rt.urlFor(id);
+    assert.match(signed, new RegExp(`^/api/backend/storage/${id}\\?exp=\\d+&sig=[\\w-]{43}$`));
+    const query = signed.slice(signed.indexOf('?'));
+    const cookie = (await startSession()).headers.getSetCookie()[0].split(';')[0];
+    const read = async (target, path, headers = {}) => {
+      const response = await storageRoute.GET(new NextRequest(base + path, { headers }), { params: Promise.resolve({ id: target }) });
+      assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+      return response;
+    };
+    const status = async (...args) => (await read(...args)).status;
+    const statuses = {
+      idOnly: await status(id, `/api/backend/storage/${id}`),
+      unknownId: await status('0'.repeat(32), `/api/backend/storage/${'0'.repeat(32)}`),
+      signed: await status(id, signed),
+      signatureForAnotherId: await status(other, `/api/backend/storage/${other}${query}`),
+      tampered: await status(id, signed.replace(/sig=./, match => match === 'sig=A' ? 'sig=B' : 'sig=A')),
+      expired: await status(id, signedStoragePath(id, Date.now() - 2 * 60 * 60 * 1000)),
+      afterRotation: await withKey(`${key}-rotated`, () => status(id, signed)),
+      bearerKey: await status(id, `/api/backend/storage/${id}`, { authorization: `Bearer ${key}` }),
+      wrongKey: await status(id, `/api/backend/storage/${id}`, { 'x-perry-key': 'wrong' }),
+      runnerToken: await status(id, `/api/backend/storage/${id}`, { authorization: `Bearer ${runnerToken}` }),
+      unknownToken: await status(id, `/api/backend/storage/${id}`, { authorization: 'Bearer not-a-runner' }),
+      session: await status(id, `/api/backend/storage/${id}`, { cookie, 'sec-fetch-site': 'same-origin' }),
+      sessionFromOtherPort: await status(id, `/api/backend/storage/${id}`, { cookie, 'sec-fetch-site': 'same-site' }),
+    };
+    assert.deepEqual(statuses, { idOnly: 401, unknownId: 401, signed: 200, signatureForAnotherId: 401, tampered: 401, expired: 401, afterRotation: 401,
+      bearerKey: 200, wrongKey: 401, runnerToken: 200, unknownToken: 401, session: 200, sessionFromOtherPort: 401 });
+    const ranges = {};
+    for (const [name, path, headers] of [['signed', signed, {}], ['session', `/api/backend/storage/${id}`, { cookie }], ['runner', `/api/backend/storage/${id}`, { authorization: `Bearer ${runnerToken}` }]]) {
+      const response = await read(id, path, { ...headers, range: 'bytes=2-4' });
+      assert.equal(response.status, 206); assert.equal(response.headers.get('content-range'), 'bytes 2-4/10'); assert.equal(await response.text(), '234');
+      ranges[name] = response.status;
+    }
+    return { protectionPassed: true, idBits: 128, statuses, ranges, signedUrlTtlSeconds: 3600 };
+  });
   await check('Oversized declared uploads do not consume their one-use capability', async () => {
     const upload = (await owner('dashboard:generateUploadUrl')).body.value;
     const request = new NextRequest(base + upload, { method: 'POST', headers: { 'content-length': String(FILE_TRANSFER_LIMIT + 1) }, body: 'tiny' });
@@ -244,23 +326,24 @@ try {
   await check('SSE connections are bounded and ordinary cancellation cleans up', async () => {
     const before = rt.events.listenerCount('change'); const connections = [];
     try {
-      for (let n = 0; n < 40; n++) connections.push(await eventsRoute.GET(new Request(base + '/api/backend/events')));
-      assert.equal(connections.filter(r => r.status === 200).length, 32 - before);
-      assert(connections.some(r => r.status === 429)); assert.equal(rt.events.listenerCount('change'), 32);
+      for (let n = 0; n < 40; n++) connections.push(await eventsRoute.GET(new Request(base + '/api/backend/events', { headers: { authorization: `Bearer ${key}` } })));
+      // 32 streams whatever else listens for changes; they share one change listener.
+      assert.equal(connections.filter(r => r.status === 200).length, 32);
+      assert(connections.some(r => r.status === 429)); assert.equal(rt.events.listenerCount('change'), before + 1);
     } finally { await Promise.all(connections.map(r => r.body.cancel())); }
     assert.equal(rt.events.listenerCount('change'), before);
-    return { protectionPassed: true, maximumListeners: 32, ordinaryCancelCleanupPassed: true };
+    return { protectionPassed: true, maximumStreams: 32, sharedListeners: 1, ordinaryCancelCleanupPassed: true };
   });
   await check('An already-aborted SSE request attaches no resources', async () => {
     const before = rt.events.listenerCount('change'); const abort = new AbortController(); abort.abort();
-    const response = await eventsRoute.GET(new Request(base + '/api/backend/events', { signal: abort.signal }));
+    const response = await eventsRoute.GET(new Request(base + '/api/backend/events', { signal: abort.signal, headers: { authorization: `Bearer ${key}` } }));
     const retained = rt.events.listenerCount('change') - before;
     await response.body?.cancel(); assert.equal(retained, 0); assert.equal(rt.events.listenerCount('change'), before);
     return { protectionPassed: true, retainedListenersAfterPriorAbort: retained };
   });
   await check('An unread SSE stream cannot accumulate an unbounded buffer', async () => {
     const before = rt.events.listenerCount('change');
-    const response = await eventsRoute.GET(new Request(base + '/api/backend/events'));
+    const response = await eventsRoute.GET(new Request(base + '/api/backend/events', { headers: { authorization: `Bearer ${key}` } }));
     for (let index = 0; index < 1000; index++) rt.events.emit('change', ['synthetic-table-name-'.repeat(8)]);
     assert.equal(rt.events.listenerCount('change'), before);
     const reader = response.body.getReader(); let bytes = 0;

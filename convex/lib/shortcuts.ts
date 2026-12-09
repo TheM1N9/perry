@@ -11,7 +11,7 @@
 export const SHORTCUTS = {
   listen: {
     label: "Start or stop Notetaker",
-    description: "Start or stop meeting notes with the desktop pet.",
+    description: "Start or stop meeting notes from the Perry desktop app, with or without the pet.",
     default: "CommandOrControl+Shift+L",
     global: true,
   },
@@ -49,6 +49,13 @@ export const SHORTCUTS = {
     label: "New chat",
     description: "",
     default: "CommandOrControl+Shift+O",
+    global: false,
+  },
+  // T3 Code's thread.settle key: settle the open chat and go to the next one, or bring a settled one back.
+  settle: {
+    label: "Settle chat",
+    description: "Settle the open chat and go to the next, or unsettle a settled one.",
+    default: "CommandOrControl+Shift+S",
     global: false,
   },
   // T3 Code's panel keys, less the ones a browser keeps for itself (⌘T, ⌘W, ⌘⇧B).

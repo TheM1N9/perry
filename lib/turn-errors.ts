@@ -1,6 +1,6 @@
 /** Stable wire values. Additions require updating the persisted validator and copy. */
 export const TURN_ERROR_CODES = [
-  "offline", "engine_old", "limit", "idle_timeout", "max_time", "empty_reply", "restarted", "engine_failed",
+  "offline", "engine_old", "limit", "idle_timeout", "max_time", "empty_reply", "restarted", "unreachable", "engine_failed",
 ] as const;
 
 export type TurnErrorCode = typeof TURN_ERROR_CODES[number];
@@ -45,6 +45,7 @@ export function turnErrorCopy(code?: string): { title: string; guidance: string 
     case "max_time": return { title: "The reply reached its time limit", guidance: "Try again with a smaller request, or ask the engine to take longer." };
     case "empty_reply": return { title: "The engine returned no reply", guidance: "Try again. The chat's session has been kept." };
     case "restarted": return { title: "Perry restarted during this reply", guidance: "Try again to finish the reply. Anything already written has been kept." };
+    case "unreachable": return { title: "Couldn't reach the engine's service from this computer", guidance: "Perry kept trying for about half an hour. Check this computer's internet connection, firewall or proxy, then try again. The chat's session has been kept." };
     default: return { title: "The engine couldn't finish this reply", guidance: "Review the details, then try again." };
   }
 }

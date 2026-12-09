@@ -1,5 +1,6 @@
 "use client";
 
+import { MotionConfig } from "motion/react";
 import { ThemeProvider } from "next-themes";
 import { StarIcon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -28,7 +29,7 @@ if (typeof window !== "undefined") {
           duration: 8000,
           action: { label: "Star on GitHub", onClick: () => { window.open("https://github.com/TheM1N9/perry", "_blank", "noopener,noreferrer"); } },
         });
-      } catch {}
+      } catch { /* storage blocked: no star prompt this time */ }
     }
     trackDashboardEvent("Feature used", { operation, kind, success, duration_ms: durationMs });
   };
@@ -37,16 +38,21 @@ if (typeof window !== "undefined") {
   window.addEventListener("pageshow", (event) => { if (event.persisted) backend.resume(); });
 }
 
-/** The theme follows the system until the owner picks one, which this browser remembers. */
-export function Providers({ children }: { children: ReactNode }) {
+/**
+ * The theme follows the system until the owner picks one, which this browser remembers. Motion follows the
+ * system's reduced-motion setting everywhere (transforms off, fades kept), as app/globals.css does for CSS.
+ */
+export function Providers({ children, nonce }: { children: ReactNode; nonce?: string }) {
   return (
-    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange storageKey="perry.theme">
-      <BackendProvider client={backend}>
-        <TooltipProvider delay={400}>
-          {children}
-          <Toaster position="top-right" closeButton />
-        </TooltipProvider>
-      </BackendProvider>
+    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange storageKey="perry.theme" nonce={nonce}>
+      <MotionConfig reducedMotion="user" nonce={nonce}>
+        <BackendProvider client={backend}>
+          <TooltipProvider delay={400}>
+            {children}
+            <Toaster position="top-right" closeButton />
+          </TooltipProvider>
+        </BackendProvider>
+      </MotionConfig>
     </ThemeProvider>
   );
 }

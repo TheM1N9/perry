@@ -22,7 +22,7 @@ export function TurnError({ errorCode, error, onRetry, busy = false }: TurnFailu
           <p className="mt-2 whitespace-pre-wrap font-mono text-xs [overflow-wrap:anywhere]">{error.slice(0, 2000)}</p>
         </details>}
         {onRetry && <Button className="mt-3 min-h-11" size="sm" variant="outline" disabled={busy} onClick={onRetry}>
-          <RefreshCwIcon aria-hidden="true" />Try again
+          <RefreshCwIcon aria-hidden="true" />Retry
         </Button>}
       </AlertDescription>
     </Alert>

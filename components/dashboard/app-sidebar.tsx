@@ -6,8 +6,9 @@ import { useTheme } from "next-themes";
 import {
   BlocksIcon, BrainIcon, CheckCircle2Icon, GaugeIcon, LayoutDashboardIcon, LibraryIcon, LockIcon, HeadphonesIcon, FilePenLineIcon,
   LifeBuoyIcon, MoreHorizontalIcon, PencilIcon, PinIcon, PinOffIcon, PowerIcon, PowerOffIcon, SearchIcon, SettingsIcon, SquarePenIcon, SunMoonIcon, Trash2Icon,
+  RotateCcwIcon, TimerOffIcon, TimerIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type FocusEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type FocusEvent, type MouseEvent } from "react";
 import { useAction, useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { ChatSummary } from "@/convex/dashboard";
@@ -17,10 +18,6 @@ import { errorText } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useShortcuts } from "@/hooks/use-shortcuts";
 import { toast } from "sonner";
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
-  AlertDialogHeader, AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -34,18 +31,23 @@ import { Kbd } from "@/components/ui/kbd";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
   SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton, SidebarRail,
-  useSidebar,
+  useSidebar, useSidebarFolded,
 } from "@/components/ui/sidebar";
 import { usePalette } from "./command-palette";
+import { useChats } from "./chat-list";
+import { removeWithUndo, useRemoving } from "./undo-remove";
+import { warmScreen } from "./warm";
 import { ChannelIcon, PerryMark } from "./common";
+import { HistoryButtons } from "./history-buttons";
 import { StatusIndicator, statusLabel } from "./status-indicator";
 import { useNeedsYouCount } from "./needs-you-count";
 import { UpdateControl } from "./updates";
 import { PauseMenuItem, PauseNotice, usePause } from "./pause";
-import { PlatypusArt } from "./platypus";
+import { PlatypusArt } from "./platypus-art";
 import { MoveToProject, NewProjectDialog, ProjectFolders } from "./projects";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { deletesIn, deletesInShort, SettledChats, settlesByItself, useSettle, whyNotSettle } from "./settle";
 
 /** How many chats show before "Show all", so a long history stays scannable. */
 const CHAT_PAGE = 25;
@@ -54,7 +56,7 @@ export function AppSidebar() {
   const { dashboardKey } = useSession();
   const pathname = usePathname()!;
   const palette = usePalette();
-  const { setOpenMobile } = useSidebar();
+  const { setOpenMobile, isMobile } = useSidebar();
   const { label } = useShortcuts();
   const status = useQuery(api.dashboard.getStatus, { key: dashboardKey });
   const assistant = status?.assistantName ?? "Perry";
@@ -65,14 +67,18 @@ export function AppSidebar() {
   useEffect(() => setOpenMobile(false), [pathname, setOpenMobile]);
 
   return (
-    <Sidebar collapsible="icon" variant="sidebar" peek={peek.open} {...peek.handlers}>
-      <SidebarHeader className="pb-0">
+    <Sidebar collapsible="icon" variant="sidebar" peek={peek.open} {...peek.handlers} {...(isMobile ? {} : { onClick: blurClickedLink })}>
+      {/* In the desktop app on macOS, the traffic lights' row (app/globals.css). */}
+      <SidebarHeader className="pb-0" data-desktop-bar="sidebar">
         <SidebarMenu>
           <SidebarMenuItem className="flex items-center gap-2 group-data-[collapsible=icon]:flex-col">
-            <SidebarMenuButton size="lg" render={<Link href="/chat" />} tooltip={assistant} className="min-w-0 flex-1 gap-2.5 group-data-[collapsible=icon]:flex-none">
+            {/* Peeking open over the Board, each row stays where its icon was in the rail: the name's row is the mark's height, and Search keeps a row of its own. */}
+            <SidebarMenuButton size="lg" render={<Link href="/chat" />} tooltip={assistant} className="min-w-0 flex-1 gap-2.5 group-data-[collapsible=icon]:flex-none group-data-peek:h-8 group-data-peek:p-0">
               <PerryMark className="size-8" />
               <span className="truncate text-md font-semibold tracking-[-0.01em]" translate="no">{assistant}</span>
             </SidebarMenuButton>
+            {/* In the desktop app, back and forward beside the name, as T3 Code's app has them (app/globals.css). */}
+            <HistoryButtons />
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>
@@ -81,8 +87,8 @@ export function AppSidebar() {
           <SidebarGroupContent>
             <SidebarMenu className="gap-0.5">
               {/* New chat and Search share a row: New chat the most of it, Search an icon beside it; stacked when the sidebar is icons. */}
-              <SidebarMenuItem className="flex items-center gap-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-0.5" data-new-chat-row>
-                <div className="relative min-w-0 flex-1 group-data-[collapsible=icon]:flex-none">
+              <SidebarMenuItem className="flex items-center gap-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-0.5 group-data-peek:flex-col group-data-peek:items-stretch group-data-peek:gap-0.5" data-new-chat-row>
+                <div className="relative min-w-0 flex-1 group-data-[collapsible=icon]:flex-none group-data-peek:flex-none">
                   <SidebarMenuButton render={<Link href="/chat" />} isActive={pathname === "/chat"} tooltip="New chat">
                     <SquarePenIcon />
                     <span>New chat</span>
@@ -92,15 +98,16 @@ export function AppSidebar() {
                   </SidebarMenuBadge>
                 </div>
                 <Tooltip>
-                  <TooltipTrigger render={<SidebarMenuButton onClick={palette.open} aria-label="Search" aria-keyshortcuts="Control+K Meta+K" className="w-11 shrink-0 justify-center" />}>
+                  <TooltipTrigger render={<SidebarMenuButton onClick={palette.open} aria-label="Search" aria-keyshortcuts="Control+K Meta+K" className="w-11 shrink-0 justify-center group-data-peek:w-full group-data-peek:justify-start" />}>
                     <SearchIcon />
+                    <span aria-hidden className="hidden group-data-peek:inline">Search</span>
                   </TooltipTrigger>
                   <TooltipContent side="right">Search · {label("palette")}</TooltipContent>
                 </Tooltip>
               </SidebarMenuItem>
               {/* The Board holds what Needs you and Work did: its count is what waits on you. */}
               <SidebarMenuItem>
-                <SidebarMenuButton render={<Link href="/board" />} isActive={pathname.startsWith("/board")} tooltip={count ? `Board · ${count} need you` : "Board · What Perry is doing"}
+                <SidebarMenuButton render={<WarmLink href="/board" />} isActive={pathname.startsWith("/board")} tooltip={count ? `Board · ${count} need you` : "Board · What Perry is doing"}
                   aria-label={count ? `Board: ${count} need you` : "Board: what Perry is doing"}>
                   <LayoutDashboardIcon />
                   <span>Board</span>
@@ -108,25 +115,25 @@ export function AppSidebar() {
                 {count > 0 && <SidebarMenuBadge className="bg-warning-soft px-1.5 text-warning" aria-hidden data-needs-you-count>{count}</SidebarMenuBadge>}
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton render={<Link href="/todos" />} isActive={pathname === "/todos"} tooltip="To-dos">
+                <SidebarMenuButton render={<WarmLink href="/todos" />} isActive={pathname === "/todos"} tooltip="To-dos">
                   <CheckCircle2Icon />
                   <span>To-dos</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton render={<Link href="/live" />} isActive={pathname.startsWith("/live")} tooltip="Riff">
+                <SidebarMenuButton render={<WarmLink href="/live" />} isActive={pathname.startsWith("/live")} tooltip="Riff">
                   <FilePenLineIcon />
                   <span>Riff</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton render={<Link href="/meetings" />} isActive={pathname.startsWith("/meetings")} tooltip="Meetings">
+                <SidebarMenuButton render={<WarmLink href="/meetings" />} isActive={pathname.startsWith("/meetings")} tooltip="Meetings">
                   <HeadphonesIcon />
                   <span>Meetings</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton render={<Link href="/library" />} isActive={pathname.startsWith("/library")} tooltip="Library · Files" aria-label="Library: files">
+                <SidebarMenuButton render={<WarmLink href="/library" />} isActive={pathname.startsWith("/library")} tooltip="Library · Files" aria-label="Library: files">
                   <LibraryIcon />
                   <span>Library</span>
                 </SidebarMenuButton>
@@ -144,6 +151,32 @@ export function AppSidebar() {
       <SidebarRail />
     </Sidebar>
   );
+}
+
+/** A link to a screen that starts loading it on hover, focus or press (warm.ts). */
+function WarmLink({ href, onPointerEnter, onPointerLeave, onFocus, onPointerDown, ...props }: ComponentProps<typeof Link> & { href: string }) {
+  const client = useConvex();
+  const { dashboardKey } = useSession();
+  const cancel = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => cancel.current?.(), []);
+  const warm = () => { cancel.current?.(); cancel.current = warmScreen(client, dashboardKey, href); };
+  const stop = () => { cancel.current?.(); cancel.current = undefined; };
+  // A caller's own handlers still run (a tooltip opens on the same focus and pointer events).
+  return <Link {...props} href={href}
+    onPointerEnter={(event) => { onPointerEnter?.(event); warm(); }} onPointerLeave={(event) => { onPointerLeave?.(event); stop(); }}
+    onFocus={(event) => { onFocus?.(event); warm(); }} onPointerDown={(event) => { onPointerDown?.(event); warm(); }} />;
+}
+
+/**
+ * A link clicked with a pointer lets go of focus. Otherwise it keeps it, and whatever later hands focus back to it
+ * draws the keyboard's ring there: closing the ⌘K palette or a dialog opened from a shortcut returns focus to it
+ * after a key press, so the page's icon in the rail wore a ring nobody asked for. Tab still carries on from the
+ * link (the browser keeps its place), and Enter on it keeps focus there.
+ */
+function blurClickedLink(event: MouseEvent<HTMLElement>) {
+  if (event.detail === 0) return;
+  const link = (event.target as Element).closest("a");
+  if (link instanceof HTMLElement) link.blur();
 }
 
 /**
@@ -175,26 +208,42 @@ function useBoardRail(onBoard: boolean) {
       // A short wait, so a pointer passing on its way to the board does not open it.
       onPointerEnter: () => show(true, 150),
       onPointerLeave: () => show(false, 120),
-      onFocus: () => show(true, 0),
+      // The keyboard's focus only: a press focuses the icon too, and opening then would move it from under the pointer.
+      onFocus: (event: FocusEvent) => { if ((event.target as Element).matches(":focus-visible")) show(true, 0); },
       onBlur: (event: FocusEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) show(false, 0); },
     } : {},
   };
 }
 
 function ChatGroups() {
-  const { dashboardKey } = useSession();
-  const listed = useQuery(api.dashboard.listChats, { key: dashboardKey });
-  const all = useMemo(() => listed?.filter((chat) => !chat.systemJob && !chat.isAgent), [listed]);
+  const pathname = usePathname()!;
+  const listed = useChats();
+  const removing = useRemoving();
+  const all = useMemo(() => listed?.filter((chat) => !chat.systemJob && !chat.isAgent && !removing.has(chat.id)), [listed, removing]);
   const [showAll, setShowAll] = useState(false);
   const [renaming, setRenaming] = useState<ChatSummary | null>(null);
-  const [removing, setRemoving] = useState<ChatSummary | null>(null);
+  const deleteChat = useDeleteChat();
   /** A project being made, and the chat that moves into it, if any. */
   const [creating, setCreating] = useState<{ chat?: ChatSummary["id"] } | null>(null);
-  const row = (chat: ChatSummary) => (
-    <ChatRow key={chat.id} chat={chat} onRename={() => setRenaming(chat)} onDelete={() => setRemoving(chat)} onNewProject={() => setCreating({ chat: chat.id })} />
-  );
+  // Settling is lifted out of the rows (it reads the address, which would re-render every row on navigation);
+  // rows get one stable callback that calls the latest of it.
+  const settleNow = useSettle();
+  const latestSettle = useRef(settleNow);
+  latestSettle.current = settleNow;
+  const onSettle = useCallback((chat: ChatSummary, how: "settle" | "unsettle" | "keepOpen") => { void latestSettle.current[how](chat); }, []);
+  const onNewProject = useCallback((chat: ChatSummary["id"]) => setCreating({ chat }), []);
+  // Rows are memoized and keep their chat object while it says the same (chat-list.ts), so a change to one chat
+  // re-renders that row alone; only the open chat's row and the one before it re-render on navigation.
+  const openId = pathname.startsWith("/chat/") ? pathname.slice("/chat/".length) : null;
+  const row = useCallback((chat: ChatSummary) => (
+    <ChatRow key={chat.id} chat={chat} active={chat.id === openId} onRename={setRenaming} onDelete={deleteChat} onNewProject={onNewProject} onSettle={onSettle} />
+  ), [openId, deleteChat, onNewProject, onSettle]);
+  // Settled chats fold into their own section, out of the folders and the list (settle.tsx).
+  const open = useMemo(() => all?.filter((chat) => chat.settledAt === undefined), [all]);
+  const settled = useMemo(() => all?.filter((chat) => chat.settledAt !== undefined) ?? [], [all]);
   // A project's chats are in its folder, not in the list.
-  const chats = useMemo(() => all?.filter((chat) => !chat.projectId), [all]);
+  // A project being deleted (its Undo still showing) already gives its chats back here.
+  const chats = useMemo(() => open?.filter((chat) => !chat.projectId || removing.has(chat.projectId)), [open, removing]);
 
   // One plain list, newest first, with the pinned ones on top; a pin marks them, not a heading.
   const { pinned, shown } = useMemo(() => {
@@ -206,20 +255,21 @@ function ChatGroups() {
 
   if (chats === undefined) {
     return (
-      <SidebarGroup className="group-data-[collapsible=icon]:hidden">
-        <SidebarMenu>{Array.from({ length: 6 }, (_, index) => <SidebarMenuItem key={index}><SidebarMenuSkeleton /></SidebarMenuItem>)}</SidebarMenu>
+      <SidebarGroup className="group-data-[collapsible=icon]:hidden" aria-busy>
+        <SidebarGroupLabel>Chats</SidebarGroupLabel>
+        <SidebarMenu>{Array.from({ length: 8 }, (_, index) => <SidebarMenuItem key={index}><SidebarMenuSkeleton /></SidebarMenuItem>)}</SidebarMenu>
       </SidebarGroup>
     );
   }
   return (
     <>
-      <ProjectFolders chats={all} row={row} onNewProject={() => setCreating({})} />
+      <ProjectFolders chats={open} row={row} onNewProject={() => setCreating({})} />
       {/* Headed like Projects above, so the chats outside a project don't read as part of the last one. */}
       <SidebarGroup className="group-data-[collapsible=icon]:hidden">
         <SidebarGroupLabel>Chats</SidebarGroupLabel>
-        {!chats.length && <p className="px-2 py-1 text-sm text-muted-foreground">No chats yet.</p>}
+        {!chats.length && <p className="px-2 py-1 text-sm text-muted-foreground">{settled.length ? "All settled. Start a new chat, or open one from Settled below." : "No chats yet. Start one with New chat above."}</p>}
         {pinned.length > 0 && <SidebarMenu aria-label="Pinned">{pinned.map(row)}</SidebarMenu>}
-        {chats.length > 0 && <SidebarMenu aria-label="Chats">{shown.map(row)}</SidebarMenu>}
+        {chats.length > 0 && <SidebarMenu aria-label="Chats" data-chat-list>{shown.map(row)}</SidebarMenu>}
       </SidebarGroup>
       {hidden > 0 && !showAll && (
         <div className="px-4 pb-3 group-data-[collapsible=icon]:hidden">
@@ -228,25 +278,34 @@ function ChatGroups() {
           </Button>
         </div>
       )}
+      <SettledChats chats={settled} row={row} />
       <RenameDialog chat={renaming} onClose={() => setRenaming(null)} />
-      <DeleteDialog chat={removing} onClose={() => setRemoving(null)} />
       <NewProjectDialog open={creating !== null} chat={creating?.chat} onClose={() => setCreating(null)} />
     </>
   );
 }
 
-function ChatRow({ chat, onRename, onDelete, onNewProject }: { chat: ChatSummary; onRename: () => void; onDelete: () => void; onNewProject: () => void }) {
+type RowProps = {
+  chat: ChatSummary;
+  active: boolean;
+  onRename: (chat: ChatSummary) => void;
+  onDelete: (chat: ChatSummary) => void;
+  onNewProject: (chat: ChatSummary["id"]) => void;
+  onSettle: (chat: ChatSummary, how: "settle" | "unsettle" | "keepOpen") => void;
+};
+
+/** One chat in the sidebar. Memoized: its props keep their identity unless this chat, or whether it is open, changed. */
+const ChatRow = memo(function ChatRow({ chat, active, onRename, onDelete, onNewProject, onSettle }: RowProps) {
   const { dashboardKey } = useSession();
   const client = useConvex();
   const cancelWarm = useRef<(() => void) | undefined>(undefined);
   const cancel = () => { cancelWarm.current?.(); cancelWarm.current = undefined; };
+  // Hover, focus or a press starts loading the chat (client/backend.ts waits a moment, so passing over does not).
   const warm = () => {
     cancel();
     cancelWarm.current = client.scheduleChatPrefetch(dashboardKey, chat.id);
   };
   useEffect(() => () => cancelWarm.current?.(), [client, dashboardKey, chat.id]);
-  const pathname = usePathname();
-  const active = pathname === `/chat/${chat.id}`;
   const setPinned = useMutation(api.dashboard.setChatPinned).withOptimisticUpdate((store, args) => {
     const list = store.getQuery(api.dashboard.listChats, { key: args.key });
     if (list) store.setQuery(api.dashboard.listChats, { key: args.key }, list.map((item) => item.id === args.id ? { ...item, pinned: args.pinned } : item));
@@ -254,15 +313,19 @@ function ChatRow({ chat, onRename, onDelete, onNewProject }: { chat: ChatSummary
   const pin = () => void setPinned({ key: dashboardKey, id: chat.id, pinned: !chat.pinned })
     .catch((cause) => toast.error(`Couldn't ${chat.pinned ? "unpin" : "pin"} it: ${errorText(cause)}`));
 
-  // Keep the status beside the menu, including while the row is hovered.
-  const said = statusLabel(chat.status, chat.unseen && !active);
+  const settled = chat.settledAt !== undefined;
+  const cannotSettle = settled ? null : whyNotSettle(chat);
+  const said = statusLabel(chat.status, chat.unseen && !active) || (chat.deletesAt !== undefined ? deletesIn(chat.deletesAt) : "");
   const row = (
     <SidebarMenuButton render={<Link href={`/chat/${chat.id}`} onPointerEnter={warm} onPointerLeave={cancel} onFocus={warm} onBlur={cancel} />} isActive={active}
       className={cn(chat.unseen && !active && "font-semibold")}
-      aria-current={active ? "page" : undefined}>
+      aria-current={active ? "page" : undefined} data-chat-row={chat.id}>
       {chat.pinned && <PinIcon role="img" aria-label="Pinned" className="text-muted-foreground" />}
       <ChannelIcon channel={chat.channel} />
-      <span className={cn("pr-8", chat.naming && "shimmer motion-reduce:shimmer-none")} aria-busy={chat.naming || undefined}>{chat.title}</span>
+      <span className={cn("min-w-0 flex-1 truncate", chat.naming && "shimmer motion-reduce:shimmer-none")} aria-busy={chat.naming || undefined}>{chat.title}</span>
+      {/* Beside the menu, including while the row is hovered; the title truncates first. */}
+      <StatusIndicator status={chat.status} unseen={chat.unseen && !active} since={chat.workingSince} tip={false} />
+      {chat.deletesAt !== undefined && <span className="shrink-0 text-xs text-muted-foreground tabular-nums" aria-label={deletesIn(chat.deletesAt)}>{deletesInShort(chat.deletesAt)}</span>}
     </SidebarMenuButton>
   );
 
@@ -274,26 +337,30 @@ function ChatRow({ chat, onRename, onDelete, onNewProject }: { chat: ChatSummary
           <TooltipContent side="right">{said}</TooltipContent>
         </Tooltip>
       ) : row}
-      <StatusIndicator status={chat.status} unseen={chat.unseen && !active}
-        className="pointer-events-none absolute top-1/2 right-8 -translate-y-1/2" />
       <DropdownMenu>
         <DropdownMenuTrigger render={<SidebarMenuAction showOnHover aria-label={`Options for ${chat.title}`} />}>
           <MoreHorizontalIcon />
         </DropdownMenuTrigger>
         <DropdownMenuContent side="right" align="start" className="w-44">
           <DropdownMenuItem onClick={pin}>{chat.pinned ? <PinOffIcon /> : <PinIcon />}{chat.pinned ? "Unpin" : "Pin"}</DropdownMenuItem>
-          <DropdownMenuItem onClick={onRename}><PencilIcon />Rename</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => onRename(chat)}><PencilIcon />Rename</DropdownMenuItem>
+          {settled
+            ? <DropdownMenuItem onClick={() => onSettle(chat, "unsettle")}><RotateCcwIcon />Unsettle</DropdownMenuItem>
+            : <DropdownMenuItem disabled={Boolean(cannotSettle)} title={cannotSettle ?? undefined} onClick={() => onSettle(chat, "settle")}><CheckCircle2Icon />Settle</DropdownMenuItem>}
+          {settlesByItself(chat) && !settled && (
+            <DropdownMenuItem onClick={() => onSettle(chat, "keepOpen")}>{chat.autoSettleOff ? <TimerIcon /> : <TimerOffIcon />}{chat.autoSettleOff ? "Allow auto-settle" : "Don't auto-settle"}</DropdownMenuItem>
+          )}
           {/* A Telegram or WhatsApp chat goes on as long as the app is paired; its messages are already on the phone. */}
           {chat.channel === "web" && <>
-            <MoveToProject chat={chat} onNewProject={onNewProject} />
+            <MoveToProject chat={chat} onNewProject={() => onNewProject(chat.id)} />
             <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onClick={onDelete}><Trash2Icon />Delete</DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" onClick={() => onDelete(chat)}><Trash2Icon />Delete</DropdownMenuItem>
           </>}
         </DropdownMenuContent>
       </DropdownMenu>
     </SidebarMenuItem>
   );
-}
+});
 
 export function RenameDialog({ chat, onClose }: { chat: { id: ChatSummary["id"]; title: string } | null; onClose: () => void }) {
   const { dashboardKey } = useSession();
@@ -304,14 +371,16 @@ export function RenameDialog({ chat, onClose }: { chat: { id: ChatSummary["id"];
     if (list) store.setQuery(api.dashboard.listChats, { key: args.key }, list.map((item) => item.id === args.id ? { ...item, title: args.title.trim(), naming: false } : item));
   });
   useEffect(() => { if (chat) setTitle(chat.title); }, [chat]);
+  const empty = !title.trim();
 
   const save = async () => {
-    if (!chat || !title.trim()) return;
+    if (!chat || empty) return;
     setSaving(true);
     try {
       await renameChat({ key: dashboardKey, id: chat.id, title });
       onClose();
     } catch (cause) {
+      // What was typed stays, to fix or try again.
       toast.error(`Couldn't rename it: ${errorText(cause)}`);
     } finally {
       setSaving(false);
@@ -323,10 +392,11 @@ export function RenameDialog({ chat, onClose }: { chat: { id: ChatSummary["id"];
       <DialogContent className="sm:max-w-sm">
         <DialogHeader><DialogTitle>Rename chat</DialogTitle></DialogHeader>
         <form onSubmit={(event) => { event.preventDefault(); void save(); }} className="contents">
-          <Input aria-label="Chat name" value={title} maxLength={100} autoFocus required onChange={(event) => setTitle(event.target.value)} onFocus={(event) => event.currentTarget.select()} />
+          <Input aria-label="Chat name" value={title} maxLength={100} autoFocus required aria-invalid={empty || undefined}
+            onChange={(event) => setTitle(event.target.value)} onFocus={(event) => event.currentTarget.select()} />
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={saving} aria-busy={saving || undefined}>{saving && <Spinner />}Rename</Button>
+            <Button type="submit" disabled={saving || empty} aria-busy={saving || undefined}>{saving && <Spinner />}Rename</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -334,52 +404,58 @@ export function RenameDialog({ chat, onClose }: { chat: { id: ChatSummary["id"];
   );
 }
 
-export function DeleteDialog({ chat, onClose }: { chat: { id: ChatSummary["id"]; title: string } | null; onClose: () => void }) {
+/**
+ * Delete a chat with Undo (undo-remove.ts): it leaves the list at once, and the chat open on it goes to a new
+ * one; Undo brings it back, and back to it. A chat still working can't be deleted, which is said at once.
+ */
+export function useDeleteChat() {
   const { dashboardKey } = useSession();
+  const client = useConvex();
   const router = useRouter();
-  const pathname = usePathname();
-  const deleteChat = useMutation(api.dashboard.deleteChat);
-  const [deleting, setDeleting] = useState(false);
-
-  const remove = async () => {
-    if (!chat) return;
-    setDeleting(true);
-    try {
-      await deleteChat({ key: dashboardKey, id: chat.id });
-      try { if (window.localStorage.getItem(ACTIVE_CHAT) === chat.id) window.localStorage.removeItem(ACTIVE_CHAT); }
-      catch { /* The chat was deleted even if browser storage is unavailable. */ }
-      if (pathname === `/chat/${chat.id}`) router.replace("/chat");
-      toast.success("Chat deleted.");
-      onClose();
-    } catch (cause) {
-      toast.error(`Couldn't delete it: ${errorText(cause)}`);
-    } finally {
-      setDeleting(false);
+  // Read when deleting, not a dependency: the callback keeps its identity across navigation, so memoized rows
+  // that take it do not all re-render on each one.
+  const path = usePathname();
+  const pathname = useRef(path);
+  pathname.current = path;
+  return useCallback((chat: { id: ChatSummary["id"]; title: string; status?: ChatSummary["status"] }) => {
+    if (chat.status === "running" || chat.status === "needs-approval") {
+      toast.error("Wait for this chat to finish before deleting it.");
+      return;
     }
-  };
+    const open = pathname.current === `/chat/${chat.id}`;
+    if (open) router.replace("/chat");
+    try { if (window.localStorage.getItem(ACTIVE_CHAT) === chat.id) window.localStorage.removeItem(ACTIVE_CHAT); }
+    catch { /* browser storage unavailable: nothing to forget */ }
+    removeWithUndo(client, {
+      id: chat.id,
+      path: "dashboard:deleteChat",
+      args: { key: dashboardKey, id: chat.id },
+      message: `Deleted “${chat.title}”`,
+      onUndo: () => { if (open) router.push(`/chat/${chat.id}`); },
+    });
+  }, [client, dashboardKey, router]);
+}
 
-  return (
-    <AlertDialog open={chat !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <AlertDialogContent size="sm">
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete this chat?</AlertDialogTitle>
-          <AlertDialogDescription>
-            &ldquo;{chat?.title}&rdquo; and its messages go for good. What Perry saved to memory from it stays.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={deleting} onClick={() => void remove()}>Delete</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
+/** The chat header's Delete (chat-screen.tsx): no question first any more, the chat goes with Undo. */
+export function DeleteDialog({ chat, onClose }: { chat: { id: ChatSummary["id"]; title: string; status?: ChatSummary["status"] } | null; onClose: () => void }) {
+  const remove = useDeleteChat();
+  const asked = chat?.id;
+  const latest = useRef({ chat, remove, onClose });
+  latest.current = { chat, remove, onClose };
+  useEffect(() => {
+    if (!asked) return;
+    const { chat: now, remove: run, onClose: close } = latest.current;
+    if (now) run(now);
+    close();
+  }, [asked]);
+  return null;
 }
 
 /**
- * The desktop pet, from anywhere in the dashboard: on or off on the computer
- * Perry runs on, turned either way from his menu, which also leads to his
- * settings. While he is being set up, the step it is on.
+ * Perry's desktop app, from anywhere in the dashboard: open or not on the computer Perry runs on. Since one app
+ * holds the pet and the Notetaker (#468), it checks in with the pet hidden too, so this names the app: "On" means
+ * the app is open. Its menu turns the pet off (the app stays) or opens the app, and leads to the pet's settings.
+ * While it is being set up, the step it is on.
  */
 function DesktopPet() {
   const { dashboardKey } = useSession();
@@ -392,36 +468,38 @@ function DesktopPet() {
   const start = (which: typeof turnOn) => void which({ key: dashboardKey }).catch((cause) => toast.error(errorText(cause)));
   const working = pet?.setup?.state === "working";
   const failed = !working && pet?.setup?.state === "failed";
-  const state = pet === undefined ? "Checking…" : working ? (pet.setup?.step ?? (pet.setup?.action === "off" ? "Turning him off…" : "Getting him ready…"))
-    : pet.running ? "On your desktop" : failed ? "Couldn't start him" : "Not on your desktop";
+  const state = pet === undefined ? "Checking…" : working ? (pet.setup?.step ?? (pet.setup?.action === "off" ? "Turning the pet off…" : "Getting it ready…"))
+    : pet.running ? "Open on your desktop" : failed ? "Couldn't open it" : "Not open";
   return (
     <SidebarMenu>
       <SidebarMenuItem>
         <DropdownMenu>
-          <DropdownMenuTrigger render={<SidebarMenuButton className="data-popup-open:bg-sidebar-accent" tooltip={`Desktop pet · ${state}`} />}>
+          <DropdownMenuTrigger render={<SidebarMenuButton className="data-popup-open:bg-sidebar-accent" tooltip={`Desktop app · ${state}`} />}>
             <PlatypusArt head asleep={!pet?.running && !working} hat={Boolean(pet?.running) || working} className="size-4 shrink-0" />
-            <span className="truncate">Desktop pet</span>
+            <span className="truncate">Desktop app</span>
           </DropdownMenuTrigger>
           <DropdownMenuContent side={isMobile ? "top" : "right"} align="end" sideOffset={8} className="w-64">
             <DropdownMenuGroup>
               <DropdownMenuLabel className="font-normal">
                 <span className="block text-sm font-medium text-foreground">{state}</span>
                 {pet && <span className="block text-xs text-pretty text-muted-foreground">
-                  {failed ? pet.setup?.error?.split("\n")[0] : pet.running ? `On ${pet.host}` : `He'd appear on ${pet.host}`}
+                  {failed ? pet.setup?.error?.split("\n")[0] : pet.running ? `On ${pet.host}` : `It opens on ${pet.host}`}
                 </span>}
               </DropdownMenuLabel>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             {pet?.running
-              ? <DropdownMenuItem disabled={working} onClick={() => start(turnOff)}><PowerOffIcon />Turn him off</DropdownMenuItem>
-              : <DropdownMenuItem disabled={working || pet === undefined} onClick={() => start(turnOn)}><PowerIcon />{failed ? "Try again" : "Turn him on"}</DropdownMenuItem>}
+              ? <DropdownMenuItem disabled={working} onClick={() => start(turnOff)}><PowerOffIcon />Turn the pet off</DropdownMenuItem>
+              : <DropdownMenuItem disabled={working || pet === undefined} onClick={() => start(turnOn)}><PowerIcon />{failed ? "Try again" : "Open the desktop app"}</DropdownMenuItem>}
             <DropdownMenuItem onClick={() => router.push("/settings/desktop-pet")}><SettingsIcon />Pet settings</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        {/* In words, like a chat's label: what it is doing at a glance, the full sentence on hover and in its menu. */}
         {pet !== undefined && (
-          <SidebarMenuBadge>
-            {working ? <Spinner className="size-3" />
-              : <span className={cn("size-2 rounded-full", pet.running ? "bg-success" : failed ? "bg-destructive" : "bg-muted-foreground/40")} aria-label={pet.running ? "On" : failed ? "Failed" : "Off"} role="img" />}
+          <SidebarMenuBadge role="img" aria-label={state} data-pet-state={working ? "working" : pet.running ? "on" : failed ? "failed" : "off"}
+            className={cn("gap-1 font-medium", pet.running && !working ? "text-success!" : failed ? "text-destructive!" : "text-muted-foreground!")}>
+            {working ? <><Spinner className="size-3" />{pet.setup?.action === "off" ? "Stopping" : "Starting"}</>
+              : pet.running ? "On" : failed ? "Failed" : "Off"}
           </SidebarMenuBadge>
         )}
       </SidebarMenuItem>
@@ -453,14 +531,29 @@ function useSignedIn(): SignedIn[] | undefined {
   }, [computers, preferred]);
 }
 
+/** Where Usage lives: with the engines, in Settings (it has no page of its own to mark as open). */
+const USAGE_HREF = "/settings/engines?find=Engines";
+
+/** Perry's own destinations, one click from the footer; the avatar's menu carries them when the sidebar is folded to icons. */
+const FOOTER_LINKS = [
+  { id: "settings", label: "Settings", href: "/settings/general", icon: SettingsIcon, on: (path: string) => path.startsWith("/settings"), hook: "data-you-settings" },
+  { id: "brain", label: "Brain", href: "/brain", icon: BrainIcon, on: (path: string) => path.startsWith("/brain"), hook: "data-you-brain" },
+  { id: "apps", label: "Apps & skills", href: "/apps/connectors", icon: BlocksIcon, on: (path: string) => path.startsWith("/apps"), hook: "data-you-apps" },
+  { id: "usage", label: "Usage", href: USAGE_HREF, icon: GaugeIcon, on: () => false, hook: "data-you-usage" },
+] as const;
+
 /**
- * The account row keeps the name visible; account details and settings live in the overflow menu.
+ * The footer is one row, as T3 Code's is: the owner's avatar (it opens the account menu), Perry's destinations as
+ * quiet icons, and the update control at the far right. Folded to icons there is no room for the row, so the
+ * destinations move into the avatar's menu and the update control stacks above it, so the avatar keeps its place at the bottom.
  */
 function AccountMenu() {
   const { dashboardKey, lock } = useSession();
   const router = useRouter();
+  const pathname = usePathname()!;
   const { theme, setTheme } = useTheme();
-  const { isMobile } = useSidebar();
+  const { isMobile, setOpenMobile } = useSidebar();
+  const folded = useSidebarFolded();
   const status = useQuery(api.dashboard.getStatus, { key: dashboardKey });
   const engines = useSignedIn();
   const { paused } = usePause();
@@ -470,19 +563,21 @@ function AccountMenu() {
   const line = status === undefined || engines === undefined ? " " : paused ? "Perry is paused" : pairing ? "Telegram not paired"
     : first ? (first.account ? `${first.account} · ${first.label}` : first.label) : "No engine signed in";
   const go = (href: string) => router.push(href);
+  // The menu keeps the layout it opened in, through its fade-out too: opening it moves focus off the sidebar, which ends a peek and would change its items under the pointer.
+  const [openedFolded, setOpenedFolded] = useState<boolean | null>(null);
+  const menuFolded = openedFolded ?? folded;
 
   return (
     <SidebarMenu>
-      <SidebarMenuItem className="flex min-h-8 items-center gap-3 px-2 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:px-0" data-account-row>
-        <div className="flex min-w-0 flex-1 items-center gap-2 group-data-[collapsible=icon]:flex-none">
-          <Avatar size="sm" aria-hidden className="size-7 after:hidden"><AvatarFallback className="bg-muted text-xs font-medium text-foreground">{name.charAt(0).toUpperCase()}</AvatarFallback></Avatar>
-          <span className="truncate text-sm font-medium group-data-[collapsible=icon]:hidden">{name}</span>
-        </div>
-        <UpdateControl />
-        <DropdownMenu>
-          <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="Account options" className="relative shrink-0 touch-manipulation text-muted-foreground before:absolute before:-inset-1.5" />}>
-            <MoreHorizontalIcon className="size-4" />
-          </DropdownMenuTrigger>
+      <SidebarMenuItem className="flex min-h-8 items-center gap-0.5 group-data-[collapsible=icon]:flex-col-reverse group-data-[collapsible=icon]:gap-1 group-data-peek:flex-row" data-account-row>
+        <DropdownMenu onOpenChange={(open) => { if (open) setOpenedFolded(folded); }}>
+          <Tooltip>
+            <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="Account options" data-account-menu
+              className="shrink-0 touch-manipulation rounded-full data-popup-open:bg-sidebar-accent max-md:size-9 pointer-coarse:min-w-0!" />} />}>
+              <Avatar size="sm" aria-hidden className="size-7 after:hidden"><AvatarFallback className="bg-sidebar-primary text-xs font-medium text-sidebar-primary-foreground">{name.charAt(0).toUpperCase()}</AvatarFallback></Avatar>
+            </TooltipTrigger>
+            <TooltipContent side={folded ? "right" : "top"}>{name}</TooltipContent>
+          </Tooltip>
           <DropdownMenuContent side={isMobile ? "top" : "right"} align="end" sideOffset={8} className="w-60">
             <DropdownMenuGroup>
               <DropdownMenuLabel className="grid font-normal">
@@ -491,12 +586,13 @@ function AccountMenu() {
               </DropdownMenuLabel>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
-            {/* Brain and Apps & skills live here and in Settings, out of the sidebar's way (their pages are as they were). */}
-            <DropdownMenuItem onClick={() => go("/brain")} data-you-brain><BrainIcon />Brain</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => go("/apps/connectors")} data-you-apps><BlocksIcon />Apps &amp; skills</DropdownMenuItem>
-            <DropdownMenuSeparator />
+            {menuFolded && <>
+              {FOOTER_LINKS.map(({ id, label, href, icon: Icon, hook }) => (
+                <DropdownMenuItem key={id} onClick={() => go(href)} {...{ [hook]: "" }}><Icon />{label}</DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+            </>}
             <PauseMenuItem />
-            <DropdownMenuItem onClick={() => go("/settings/usage")}><GaugeIcon />Usage</DropdownMenuItem>
             <DropdownMenuSub>
               <DropdownMenuSubTrigger><SunMoonIcon />Theme</DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
@@ -507,12 +603,24 @@ function AccountMenu() {
                 </DropdownMenuRadioGroup>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
-            <DropdownMenuItem onClick={() => go("/settings/general")}><SettingsIcon />Settings</DropdownMenuItem>
             <DropdownMenuItem onClick={() => window.open("https://github.com/TheM1N9/perry/issues/new", "_blank", "noopener,noreferrer")}><LifeBuoyIcon />Report a problem</DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={lock}><LockIcon />Lock dashboard</DropdownMenuItem>
+            <DropdownMenuItem onClick={lock}><LockIcon />Sign out</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        {!folded && FOOTER_LINKS.map(({ id, label, href, icon: Icon, on, hook }) => {
+          const active = on(pathname);
+          return (
+            <Tooltip key={id}>
+              <TooltipTrigger render={<SidebarMenuButton size="icon" isActive={active} aria-label={label} aria-current={active ? "page" : undefined}
+                render={<WarmLink href={href} onClick={() => setOpenMobile(false)} />} className="shrink-0 touch-manipulation text-muted-foreground pointer-coarse:min-w-0! data-active:text-sidebar-accent-foreground" {...{ [hook]: "" }} />}>
+                <Icon />
+              </TooltipTrigger>
+              <TooltipContent side="top">{label}</TooltipContent>
+            </Tooltip>
+          );
+        })}
+        <UpdateControl className="ml-auto pointer-coarse:min-w-0! group-data-[collapsible=icon]:ml-0 group-data-peek:ml-auto" />
       </SidebarMenuItem>
     </SidebarMenu>
   );

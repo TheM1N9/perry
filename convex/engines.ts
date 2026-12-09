@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { assertDashboardKey } from "./lib/auth";
-import { ENGINE_LABELS, LOCKED_DOWN_BEFORE, refusal, updateOf, type EngineKind, type EngineUpdate, type LoginInteraction } from "./lib/engines";
+import { canInstall, ENGINE_LABELS, LOCKED_DOWN_BEFORE, refusal, updateOf, type EngineKind, type EngineUpdate, type LoginInteraction } from "./lib/engines";
 import { defaultEngine } from "./installation";
 import { authenticate } from "./runner";
 import { vEngine, vEngineStatus, vLoginInteraction } from "./schema";
@@ -160,7 +160,7 @@ export const preferred = query({
 
 /**
  * The key an engine needs from Settings → Engines, for this runner only: the
- * Gemini API key Antigravity takes. It goes into that engine's environment
+ * Gemini API key Antigravity and the Gemini CLI take. It goes into that engine's environment
  * on the computer and nowhere else.
  */
 export const secret = query({
@@ -260,17 +260,21 @@ export type EngineView = {
   request?: { kind: "login" | "logout"; status: "queued" | "running" | "done" | "error"; interaction?: LoginInteraction; error?: string };
   /** Its last update from Settings (engineUpdates.ts): how it is going, or how it went. */
   updating?: EngineUpdating;
+  /** The ways in, for an engine with more than one: a sign-in button each. */
+  methods?: Array<{ id: string; label: string }>;
+  /** Perry can install it on this computer from Settings (lib/engines.ts canInstall). */
+  installable?: boolean;
 };
 
-export type EngineUpdating = Pick<Doc<"engineUpdates">, "status" | "command" | "waitingFor" | "from" | "to" | "output" | "error" | "requestedAt" | "finishedAt">;
+export type EngineUpdating = Pick<Doc<"engineUpdates">, "status" | "command" | "waitingFor" | "from" | "to" | "output" | "error" | "requestedAt" | "finishedAt" | "install">;
 
 /** Each engine's last update from Settings on a computer. */
 async function updatesOf(ctx: QueryCtx, runnerId: Id<"runners">): Promise<Partial<Record<EngineKind, EngineUpdating>>> {
   const latest: Partial<Record<EngineKind, EngineUpdating>> = {};
   for (const row of await ctx.db.query("engineUpdates").withIndex("by_runner_engine", (q) => q.eq("runnerId", runnerId)).collect()) {
     if ((latest[row.engine]?.requestedAt ?? 0) > row.requestedAt) continue;
-    const { status, command, waitingFor, from, to, output, error, requestedAt, finishedAt } = row;
-    latest[row.engine] = { status, command, waitingFor, from, to, output, error, requestedAt, finishedAt };
+    const { status, command, waitingFor, from, to, output, error, requestedAt, finishedAt, install } = row;
+    latest[row.engine] = { status, command, waitingFor, from, to, output, error, requestedAt, finishedAt, ...(install ? { install } : {}) };
   }
   return latest;
 }
@@ -303,6 +307,8 @@ export const list = query({
             message: status.message,
             error: status.error,
             updatedAt: status.updatedAt,
+            ...(status.methods?.length ? { methods: status.methods } : {}),
+            ...(canInstall(status.kind, runner.platform as NodeJS.Platform | undefined) ? { installable: true } : {}),
             ...(request ? { request: { kind: request.kind, status: request.status, interaction: request.interaction, error: request.error } } : {}),
           };
         }),

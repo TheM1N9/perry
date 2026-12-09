@@ -2,10 +2,16 @@ import { readFileSync } from "node:fs";
 import { busyResponse, requestBytes, requestSlot, RequestLimitError } from "../server/request-limits";
 import { z } from "zod";
 import { internal } from "./_generated/api";
-import { httpAction, type ActionCtx } from "./_generated/server";
+import { httpAction, mutation, query, type ActionCtx, type QueryCtx } from "./_generated/server";
+import { v } from "convex/values";
+import type { Doc } from "./_generated/dataModel";
+import { authenticate } from "./runner";
+import { resumeOf } from "./engines";
+import { pausedAt } from "./pause";
+import { vEngine } from "./schema";
 import { describeError, errorText } from "./lib/errors";
 import { PAUSED_ERROR } from "./lib/commands";
-import { GUEST_TOOLS as GUEST_TOOL_NAMES, PREPARATION_TOOLS } from "./lib/engines";
+import { ALWAYS_LOADED_TOOLS, GUEST_TOOLS as GUEST_TOOL_NAMES, PREPARATION_TOOLS } from "./lib/engines";
 import { HELD_FOR_OWNER } from "./lib/provenance";
 import { LOOK_WAIT_MS } from "./screen";
 import { TAKE_LONGER_MAX_MIN, TURN_IDLE_MIN, TURN_MAX_MIN } from "./lib/turnLimits";
@@ -28,7 +34,7 @@ import { enabled as interactiveEnabled } from "./interactive";
 
 export const CODEX_TOOLS: readonly ToolName[] = [
   "brain_search", "brain_read", "brain_write", "brain_append", "brain_pin", "brain_list", "brain_neighbors", "brain_link", "brain_summarize", "brain_lately", "brain_review", "brain_propose", "recall", "remember", "forget",
-  "save_secret", "list_secrets", "use_secret", "update_identity", "review_skill", "install_skill", "search_chats", "read_chat", "read_chat_attachment", "read_page", "browser",
+  "save_secret", "list_secrets", "use_secret", "update_identity", "review_skill", "install_skill", "search_chats", "read_chat", "read_chat_attachment", "settle_chat", "unsettle_chat", "read_page", "browser",
   "list_connectors", "find_action", "run_action", "internet_read", "internet_search", "internet_status", "internet_scroll",
   "list_computers", "use_computer",
   "status_report", "start_task", "queue_task", "resume_task", "manage_task_decision", "steer_task", "set_plan", "finish_task", "set_goal", "update_goal",
@@ -190,16 +196,22 @@ export const handle = httpAction(async (ctx, request) => {
   } finally { release(); }
 });
 
+/** A core tool, kept loaded by an engine with tool search instead of found by a search first (lib/engines.ts). */
+const alwaysLoaded = (name: string) => (ALWAYS_LOADED_TOOLS as readonly string[]).includes(name) ? { _meta: { "anthropic/alwaysLoad": true } } : {};
+
 async function handleRpc(ctx: ActionCtx, request: Request): Promise<Response> {
   const token = request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
-  const credentials = { token: token ?? "", turn: request.headers.get("x-perry-turn") ?? "", grant: request.headers.get("x-perry-grant") ?? "" };
+  // A runner from before chat grants names the turn; one since, the chat (and, for Claude Code, its session).
+  const turn = request.headers.get("x-perry-turn") || undefined;
+  const chat = request.headers.get("x-perry-chat") || undefined;
+  const session = request.headers.get("x-perry-session") || undefined;
+  const credentials = { token: token ?? "", grant: request.headers.get("x-perry-grant") ?? "", ...(turn ? { turn } : {}), ...(chat ? { chat } : {}), ...(session ? { session } : {}) };
   if (!token || !await ctx.runQuery(internal.codex.mcpAccess, credentials)) return json({ error: "This tool session has expired. Restart the runner if it needs updating." }, 401);
   let message: RpcMessage | null = null;
   const bytes = await requestBytes(request, 2 * 1024 * 1024);
   try { message = JSON.parse(new TextDecoder().decode(bytes)) as RpcMessage; }
-  catch {}
-  const chat = request.headers.get("x-perry-chat") ?? undefined;
-  const access = await ctx.runQuery(internal.codex.mcpAccess, { ...credentials, threads: message ? codexThreads(message) : [], ...(chat ? { chat } : {}) });
+  catch { /* answered as a parse error below */ }
+  const access = await ctx.runQuery(internal.codex.mcpAccess, { ...credentials, threads: message ? codexThreads(message) : [] });
   if (!access) return json({ error: "No Codex turn is running for this runner." }, 401);
   if (!message) return fail(null, -32700, "Parse error");
   if (message.id === undefined || message.id === null) return new Response(null, { status: 202 });
@@ -233,10 +245,10 @@ async function handleRpc(ctx: ActionCtx, request: Request): Promise<Response> {
         tools: [
           ...tools.map((name) => {
             const tool = ALL_TOOLS[name] as unknown as Bindable;
-            return { name, description: tool.description ?? name, inputSchema: z.toJSONSchema(tool.inputSchema) };
+            return { name, description: tool.description ?? name, inputSchema: z.toJSONSchema(tool.inputSchema), ...alwaysLoaded(name) };
           }),
           ...(access.guest || bounded ? [] : [
-            { name: SHARE_FILE.name, description: SHARE_FILE.description, inputSchema: z.toJSONSchema(SHARE_FILE.inputSchema) },
+            { name: SHARE_FILE.name, description: SHARE_FILE.description, inputSchema: z.toJSONSchema(SHARE_FILE.inputSchema), ...alwaysLoaded(SHARE_FILE.name) },
             { name: TAKE_LONGER.name, description: TAKE_LONGER.description, inputSchema: z.toJSONSchema(TAKE_LONGER.inputSchema) },
             { name: LOOK_AT_SCREEN.name, description: LOOK_AT_SCREEN.description, inputSchema: z.toJSONSchema(LOOK_AT_SCREEN.inputSchema) },
           ]),
@@ -365,3 +377,68 @@ async function handleRpc(ctx: ActionCtx, request: Request): Promise<Response> {
       return fail(message.id, -32601, `Method not found: ${message.method}`);
   }
 }
+
+// --- Engine sessions a runner keeps between turns ----------------------------------
+
+const vWarm = v.object({ chat: v.string(), engine: vEngine, cursor: v.string() });
+
+/** The chat a runner keeps an engine session of, while that session is still the chat's own on this runner. */
+async function warmChat(ctx: QueryCtx, runnerId: Doc<"runners">["_id"], warm: { chat: string; engine: Doc<"codexTurns">["engine"]; cursor: string }): Promise<Doc<"conversations"> | null> {
+  const id = ctx.db.normalizeId("conversations", warm.chat);
+  const chat = id ? await ctx.db.get(id) : null;
+  if (!chat || (chat.codexRunnerId && chat.codexRunnerId !== runnerId)) return null;
+  return resumeOf(chat, warm.engine)?.cursor === warm.cursor ? chat : null;
+}
+
+/**
+ * Which of the engine sessions a runner keeps between turns (runner/index.ts,
+ * the heartbeat) are still their chats': a chat that was deleted, moved to
+ * another computer or started afresh has its session ended there. Its grant
+ * already reaches nothing (codex.mcpAccess); this ends the process too.
+ */
+export const keptSessions = query({
+  args: { token: v.string(), sessions: v.array(vWarm) },
+  returns: v.array(v.string()),
+  handler: async (ctx, args) => {
+    const runner = await authenticate(ctx, args.token);
+    const kept: string[] = [];
+    for (const warm of args.sessions.slice(0, 64)) if (await warmChat(ctx, runner._id, warm)) kept.push(warm.cursor);
+    return kept;
+  },
+});
+
+/**
+ * Compacting a long session while its chat is idle (runner/index.ts,
+ * idleCompaction), before the engine's prompt cache expires, so the owner's
+ * next message neither waits for a compaction nor reads the whole session back
+ * in. "begin" says whether it may: never while any turn of the chat runs or
+ * waits, nor while Perry is paused. "done" records a compaction that went
+ * through as finishTurn records one inside a turn: the session starts filling
+ * afresh, and its next turn sends again what compaction summarised away
+ * (memory, the project).
+ */
+export const idleCompaction = mutation({
+  args: { token: v.string(), session: vWarm, phase: v.union(v.literal("begin"), v.literal("done")) },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const runner = await authenticate(ctx, args.token);
+    const chat = await warmChat(ctx, runner._id, args.session);
+    if (!chat || chat.jobId || chat.taskId || chat.contactId) return false;
+    if (args.phase === "done") {
+      await ctx.db.patch(chat._id, { recallDigest: undefined, projectDigest: undefined, checkpointedAt: undefined, contextFill: undefined });
+      // A turn prepared as it finished was told only what changed: what it kept is not the chat's (lib/told.ts).
+      for (const status of ["queued", "running"] as const) {
+        const turns = await ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", chat._id).eq("status", status)).collect();
+        for (const turn of turns) if (turn.recallDigest !== undefined || turn.projectDigest !== undefined) await ctx.db.patch(turn._id, { recallDigest: undefined, projectDigest: undefined });
+      }
+      return true;
+    }
+    // A message accepted but not yet a turn waits too (the web chat's count of them).
+    if (await pausedAt(ctx) || (chat.pendingTurns ?? 0) > 0) return false;
+    for (const status of ["running", "queued", "error"] as const) {
+      const turns = await ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", chat._id).eq("status", status)).collect();
+      if (turns.some((turn) => status !== "error" || (turn.retrying && turn.finalizedAt === undefined))) return false;
+    }
+    return true;
+  },
+});

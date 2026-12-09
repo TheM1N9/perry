@@ -1,0 +1,64 @@
+# Known-vulnerable dependencies and committed secrets (issue #407). Needs no secrets of its own.
+#
+# The audit fails on a high or critical advisory in any of the five lockfiles (a moderate one is printed and passes),
+# and checks every folder pins the pnpm the root does, which the installers read (install.sh, install.ps1).
+# The secret scan reads the commits a push or pull request adds; the weekly run reads the whole history.
+# Findings checked and found harmless are listed by fingerprint in .gitleaksignore.
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: audit (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: root, dir: . }
+          - { name: site, dir: site }
+          - { name: pet, dir: pet }
+          # Build tools only, all dev dependencies: here for the pnpm pin, and for any it comes to ship.
+          - { name: installer, dir: pet/installer }
+          - { name: film, dir: film }
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - name: Pins the root's pnpm
+        run: test "$(node -p 'require("./package.json").packageManager')" = "$(node -p 'require(process.argv[1]).packageManager' "$GITHUB_WORKSPACE/package.json")"
+      - run: pnpm audit --prod --audit-level=high
+
+  secrets:
+    name: secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A finding fails the check; a comment would need write access, which pull requests from forks do not get.
+          GITLEAKS_ENABLE_COMMENTS: false

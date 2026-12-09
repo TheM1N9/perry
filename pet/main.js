@@ -15,19 +15,36 @@
  * another computer which server and its key for him.
  *
  * Run again while running, it acts on the one already there: --quit quits it,
- * --reload reloads its page (after `perry update`), anything else shows it.
+ * --reload reloads its page (after `perry update`; with --new-key, after the
+ * dashboard key changed), anything else shows it.
+ *
+ * With --desktop (`perry desktop`, or Perry.app) this is also the Perry
+ * desktop app (pet/desktop): the dashboard in a window, a tray and
+ * notifications, with him an optional window of it ("Show pet"). The
+ * Notetaker, its calendar heads-ups and Perry's knowing this computer is
+ * there then run here (duties.js), whether or not he is on screen. One
+ * process: whoever holds the lock is told what a later start asked for,
+ * and says who it is in desktop.json (`holder`), so `perry start` can see
+ * the app is running and start nothing more (scripts/pet.ts).
  */
 
 import { app, BrowserWindow, Menu, Notification, Tray, ipcMain, nativeImage, nativeTheme, net, powerMonitor, screen, shell } from "electron";
-import { existsSync, mkdirSync, readFileSync, statSync, unwatchFile, watchFile, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SCREEN_RECORDING_SETTINGS, capture, lookKey } from "./look.js";
 import { DEFAULT_HOTKEY, hotkeys, transcribe, warmUp } from "./voice.js";
 import { listener, settingsPage } from "./listen.js";
 import { noticeCalls } from "./notice-calls.js";
-import { meetingNotice } from "./meeting-notice.js";
+import { meetingNotice, recordingTrayIcon } from "./meeting-notice.js";
+import { createDesktop } from "./desktop/index.js";
+import { appDuties } from "./duties.js";
+import { desktopState, reachable, readSettings, settingsFile } from "./desktop/server.js";
+import { watchPath } from "./desktop/watch.js";
+import { clearHolder, holderOf, recordHolder, recordInstalled } from "./holder.js";
+import { keepHomePrivate } from "./private.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..");
@@ -36,6 +53,8 @@ const ISSUE_URL = "https://github.com/TheM1N9/perry/issues/new";
 const STATE = join(HOME, "pet.json");
 const LOG_DIR = join(HOME, "logs");
 const ERROR_LOG = join(LOG_DIR, "pet.log");
+/** A talk asked for while he had no page to hear it is started only this soon after: not a microphone out of nowhere. */
+const VOICE_WAIT_MS = 15_000;
 
 function reportPetError(operation, error) {
   try {
@@ -43,7 +62,7 @@ function reportPetError(operation, error) {
     const name = error instanceof Error && /^[A-Za-z0-9_]{1,40}$/.test(error.name) ? ` (${error.name})` : "";
     const frames = error instanceof Error && typeof error.stack === "string" ? error.stack.split("\n").slice(1).filter(line => /^\s+at /.test(line)).slice(0, 8)
       .map(line => line.replace(/https?:\/\/[^\s)]+/gi, "[url]").slice(0, 300)) : [];
-    mkdirSync(LOG_DIR, { recursive: true });
+    mkdirSync(LOG_DIR, { recursive: true, mode: 0o700 });
     const size = statSync(ERROR_LOG, { throwIfNoEntry: false })?.size ?? 0;
     writeFileSync(ERROR_LOG, [`${new Date().toISOString()} ${operation}${name}`, ...frames, ""].join("\n"), { flag: size < 256 * 1024 ? "a" : "w", mode: 0o600 });
   } catch { /* Reporting must never interrupt the pet. */ }
@@ -88,16 +107,18 @@ body.armed #ring{transform:scale(1.2);background:var(--destructive);color:var(--
 <script>window.shown=(on)=>{all.style.opacity=on?"1":"0";};window.arm=(on)=>{document.body.classList.toggle("armed",on);label.textContent=on?"Let go to hide him":"Hide Perry";}</script>
 </body></html>`;
 
-/** The checkout's .env.local, where the dashboard key and any PERRY_PORT live. */
-function envFile() {
-  const values = {};
-  const file = join(REPO, ".env.local");
-  if (!existsSync(file)) return values;
-  for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
-    const eq = line.indexOf("=");
-    if (eq > 0 && !line.trimStart().startsWith("#")) values[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
-  }
-  return values;
+/** The checkout's .env.local, or a prebuilt Perry's settings.env, where the dashboard key and any PERRY_PORT live. */
+const envFile = () => readSettings(settingsFile({ repo: REPO, home: HOME }));
+
+/**
+ * Whether `perry pet` had him start at every login on this computer (scripts/pet.ts writes the entry): the
+ * owner had him on, so the desktop app shows him the first time it starts here, rather than taking him away.
+ */
+function petAtLogin() {
+  const own = process.env.PERRY_HOME ? `-${createHash("sha256").update(process.env.PERRY_HOME).digest("hex").slice(0, 8)}` : "";
+  if (process.platform === "darwin") return existsSync(join(homedir(), "Library", "LaunchAgents", `com.perry.pet${own}.plist`));
+  if (process.platform === "win32") return false;
+  return existsSync(join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "autostart", `perry-pet${own}.desktop`));
 }
 
 function readState() {
@@ -115,18 +136,31 @@ function connection() {
   const env = envFile();
   const { server, token } = readState();
   if (!process.env.DASHBOARD_KEY && typeof server === "string" && typeof token === "string") return { base: server.replace(/\/+$/, ""), key: token, paired: true };
+  // A computer paired by the desktop app and not as a pet: he uses its key.
+  const device = desktopState(HOME).read();
+  if (!process.env.DASHBOARD_KEY && !env.DASHBOARD_KEY && typeof device.server === "string" && typeof device.key === "string") return { base: device.server, key: device.key, paired: true, serverId: device.serverId };
   return {
     base: process.env.PERRY_URL ?? `http://127.0.0.1:${process.env.PERRY_PORT ?? env.PERRY_PORT ?? 7377}`,
-    key: process.env.DASHBOARD_KEY ?? env.DASHBOARD_KEY ?? "",
+    // The file first: Settings can rotate the key while he runs, and `perry pet reload` has him read it again.
+    key: env.DASHBOARD_KEY || process.env.DASHBOARD_KEY || "",
     paired: false,
   };
 }
-let { base: BASE, key: KEY, paired: PAIRED } = connection();
+let { base: BASE, key: KEY, paired: PAIRED, serverId: SERVER_ID } = connection();
+
+/**
+ * Whether the key may be sent. The desktop app's is for the one Perry it paired
+ * with: another answering at that address is not given it. His own pairing and
+ * this computer's key are not tied to an id. "ok" | "down" | "other"
+ */
+const whoAnswers = async (signal) => SERVER_ID
+  ? reachable((url, options) => net.fetch(url, options), { mode: "paired", base: BASE, serverId: SERVER_ID }, signal)
+  : "ok";
 
 function saveState(patch) {
   try {
-    mkdirSync(HOME, { recursive: true });
-    writeFileSync(STATE, JSON.stringify({ ...readState(), ...patch }, null, 2));
+    mkdirSync(HOME, { recursive: true, mode: 0o700 });
+    writeFileSync(STATE, JSON.stringify({ ...readState(), ...patch }, null, 2), { mode: 0o600 });
   } catch (error) {
     console.error(`could not save where the pet is: ${error}`);
   }
@@ -175,6 +209,8 @@ function startingPlace() {
 }
 
 if (process.platform === "linux") app.commandLine.appendSwitch("enable-transparent-visuals");
+// It holds this computer's key, with or without a Perry running here.
+keepHomePrivate(HOME);
 // One pet per Perry: a Perry with its own PERRY_HOME (another checkout, or a test) keeps his lock (one of him at
 // a time) and his page's storage there, so its pet never answers for, or quits, the one in ~/.perry.
 // Preserve Chromium's profile across the product name change.
@@ -200,9 +236,19 @@ const startAgain = (n) => {
   app.relaunch({ args: [...argv.filter((arg) => arg !== "--quit" && arg !== "--restart" && !arg.startsWith("--takeover=")), `--takeover=${n}`] });
   app.exit(0);
 };
-if (!app.requestSingleInstanceLock({ argv })) {
+/**
+ * The installed app (Perry.app) opened while Electron from Perry's checkout runs him (`perry pet` at login): that
+ * one hands over and quits (second-instance, below), and this one takes over, as after an update. One app, the
+ * one with the owner's permissions on a Mac, rather than the desktop app running inside the checkout's Electron.
+ */
+const handingOver = () => {
+  if (!app.isPackaged || takeover > 0) return false;
+  const holder = holderOf(HOME);
+  return Boolean(holder && holder.packaged === false);
+};
+if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   // The one already running was told (second-instance, below). Taking over from it, try again in a moment, once it has gone.
-  if (argv.includes("--restart")) setTimeout(() => startAgain(1), 500);
+  if (argv.includes("--restart") || handingOver()) setTimeout(() => startAgain(1), 500);
   else if (takeover > 0 && takeover < TAKEOVER_TRIES) setTimeout(() => startAgain(takeover + 1), 250);
   else app.quit();
 } else if (argv.includes("--quit") || argv.includes("--reload")) {
@@ -212,6 +258,10 @@ if (!app.requestSingleInstanceLock({ argv })) {
   let win = null;
   let tray = null;
   let quitting = false;
+  /** The desktop app (pet/desktop), made below; and whether, as a mode of it, he is off: no window at all. */
+  let desktop = null;
+  let petAway = false;
+  const desktopFile = desktopState(HOME);
   const liveWindow = () => win && !win.isDestroyed() ? win : null;
   const petPage = () => {
     const contents = liveWindow()?.webContents;
@@ -232,6 +282,21 @@ if (!app.requestSingleInstanceLock({ argv })) {
     } catch { if (existsSync(join(HOME, "service", "status.json"))) label = "Perry is unavailable"; }
     if (label !== healthLabel) { healthLabel = label; refreshMenu(); }
   };
+  /**
+   * Perry's health shows only in his own tray (not the desktop app's, nor a paired pet's): looked at only while
+   * that tray is there, rather than every 3 seconds for as long as the app runs.
+   */
+  let healthTimer = null;
+  const watchHealth = () => {
+    const shown = Boolean(tray) && !PAIRED && !quitting;
+    if (shown && !healthTimer) {
+      refreshHealth();
+      healthTimer = setInterval(refreshHealth, 3000);
+    } else if (!shown && healthTimer) {
+      clearInterval(healthTimer);
+      healthTimer = null;
+    }
+  };
   /** Ghost: every click goes through him, even on him. */
   let ghost = Boolean(readState().ghost);
   /** Whether his page last said the pointer is on him (pet:solid): his window takes clicks then. */
@@ -248,11 +313,48 @@ if (!app.requestSingleInstanceLock({ argv })) {
    */
   const applyMouse = () => {
     if (!win || win.isDestroyed()) return;
-    if (ghost) return win.setIgnoreMouseEvents(true);
+    // Hidden, he forwards nothing: a window that forwards keeps Windows' hook from coming back for the others (the Notetaker's pill).
+    if (ghost || !win.isVisible()) return win.setIgnoreMouseEvents(true);
     if (solid) return win.setIgnoreMouseEvents(false);
     win.setIgnoreMouseEvents(true, { forward: false });
-    win.setIgnoreMouseEvents(true, { forward: true });
+    // The Notetaker's pill forwards too, and the hook comes back only once no window does.
+    if (meetingPrompt) meetingPrompt.reforward(() => win.setIgnoreMouseEvents(true, { forward: true }));
+    else win.setIgnoreMouseEvents(true, { forward: true });
   };
+  /**
+   * His two ticks, which run only while he is on screen (his window's show and hide, and its going, call this):
+   * other windows asking to be on top do not push him under for long; and on Windows, where the hook that brings
+   * him the pointer may silently go (applyMouse), a gap in the quarter-second tick (this process too busy, a
+   * sleep) puts it back. Elsewhere there is no such hook, so no quarter-second tick at all.
+   */
+  let topTimer = null;
+  let pointerTimer = null;
+  const watchPet = () => {
+    const onScreen = !quitting && Boolean(liveWindow()?.isVisible());
+    if (onScreen && !topTimer) {
+      topTimer = setInterval(() => {
+        const window = liveWindow();
+        if (!window?.isVisible()) return;
+        window.setAlwaysOnTop(true, "floating");
+        window.moveTop();
+      }, 15_000);
+      if (process.platform === "win32") {
+        let tick = Date.now();
+        pointerTimer = setInterval(() => {
+          const now = Date.now();
+          if (now - tick > 500) applyMouse();
+          tick = now;
+        }, 250);
+      }
+    } else if (!onScreen && topTimer) {
+      clearInterval(topTimer);
+      clearInterval(pointerTimer);
+      topTimer = null;
+      pointerTimer = null;
+    }
+  };
+  /** pet.json, watched for his theme. */
+  let themeWatch = null;
   let saveTimer = null;
   /** Where he stands (see keepOnScreen), and his window for it (frame). */
   let spot = null;
@@ -264,7 +366,6 @@ if (!app.requestSingleInstanceLock({ argv })) {
     // The size is set with the place each time: on a scaled screen, moving alone can grow a window a pixel at a time.
     liveWindow()?.setBounds(framed.bounds);
     sendToPet("pet:place", framed.place);
-    meetingPrompt?.moved();
   };
   /** Where his body's middle is on the screen, for the screen he is on. */
   const bodyPoint = () => ({ x: spot.x + SIZE.width - BODY.width / 2, y: spot.y + SIZE.height - BODY.height / 2 });
@@ -299,8 +400,10 @@ if (!app.requestSingleInstanceLock({ argv })) {
   /** The last thing said to him, for pasting into another app. Replaced each time; never written to disk. */
   let lastHeard = "";
   let stopNoticing = null;
+  let presenceNow = () => ({ idleSeconds: 0 });
   let meetingPrompt = null;
   const callMeeting = async (path, args) => {
+    if (await whoAnswers() !== "ok") throw new Error("The Perry this computer paired with didn't answer.");
     const response = await net.fetch(`${BASE}/api/backend/call`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path, args: { ...args, key: KEY } }), signal: AbortSignal.timeout(30_000),
@@ -310,7 +413,8 @@ if (!app.requestSingleInstanceLock({ argv })) {
     return answer.value;
   };
   const listenNow = async (ask = {}) => {
-    show();
+    // He comes up for it, unless he was turned off in the desktop app: the recording card and the app's menu show it then.
+    if (!petAway) show();
     if (meetings?.state().phase !== "off") return meetings?.state();
     // An invite can only open a known meeting host. Never allow an arbitrary URL from calendar text.
     if (ask.joinUrl) {
@@ -318,13 +422,27 @@ if (!app.requestSingleInstanceLock({ argv })) {
       try { url = new URL(ask.joinUrl); } catch { return { phase: "off", error: "That meeting link is invalid." }; }
       if (url.protocol !== "https:" || url.username || url.password || !/(^|\.)(meet\.google\.com|zoom\.us|teams\.microsoft\.com|teams\.live\.com|webex\.com|whereby\.com)$/i.test(url.hostname)) return { phase: "off", error: "That meeting link isn't supported." };
       try { await shell.openExternal(url.href); }
-      catch { return { phase: "off", error: "The meeting link couldn't be opened. Join the call yourself, then choose Start Notetaker." }; }
+      catch { return { phase: "off", error: "The meeting link couldn't be opened. Join the call yourself, then choose Take notes." }; }
     }
     return meetings.start(ask);
   };
+  /** When a talk was asked for that no page of his heard yet (he was away), or 0; and the page that listens (pet:voice-ready). */
+  let talkAsked = 0;
+  let voicePage = null;
+  const forgetTalk = () => {
+    if (!talkAsked) return;
+    talkAsked = 0;
+    voice?.done();
+  };
   const voiceTo = (type) => {
-    // Talking to him brings him back if he was hidden, without taking the focus from what you are in.
-    if (type === "start" && !liveWindow()?.isVisible()) show();
+    // Let go, or cancelled, before he could hear: nothing is left to start.
+    if (type !== "start" && talkAsked) { talkAsked = 0; return; }
+    if (type === "start") {
+      // Talking to him brings him back if he was hidden, without taking the focus from what you are in.
+      if (!liveWindow()?.isVisible()) show();
+      // His window is still being made: said once its page listens.
+      if (!petPage() || petPage() !== voicePage) { talkAsked = Date.now(); return; }
+    }
     sendToPet("pet:voice", type);
   };
 
@@ -391,6 +509,9 @@ if (!app.requestSingleInstanceLock({ argv })) {
       },
     });
     win = self;
+    // His timers run only while he is on screen, and he hears the pointer only then (applyMouse).
+    self.on("show", () => { watchPet(); applyMouse(); });
+    self.on("hide", () => { watchPet(); applyMouse(); });
     self.setAlwaysOnTop(true, "floating");
     // skipTransformProcessType: otherwise macOS turns him back into a regular app for this, and his Dock icon comes back.
     self.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false, skipTransformProcessType: true });
@@ -420,6 +541,7 @@ if (!app.requestSingleInstanceLock({ argv })) {
       win = null;
       solid = false;
       clearDrag();
+      watchPet();
       if (!quitting) loadLater(1000);
     });
     // His page loaded again in this window (it reloaded itself): it goes into a new one, as above.
@@ -437,6 +559,7 @@ if (!app.requestSingleInstanceLock({ argv })) {
       }
     });
     if (old && !old.isDestroyed()) old.destroy();
+    watchPet();
   }
 
   let loads = 0;
@@ -450,13 +573,16 @@ if (!app.requestSingleInstanceLock({ argv })) {
    */
   async function load() {
     clearTimeout(loadTimer);
-    if (quitting) return;
+    if (quitting || petAway) return;
     const ask = ++loads;
     loadRequest?.abort();
     const request = loadRequest = new AbortController();
-    const up = await net.fetch(`${BASE}/pet`, { method: "HEAD", signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]) }).then((response) => response.ok, () => false);
+    const found = await whoAnswers(request.signal);
+    const up = found === "ok" && await net.fetch(`${BASE}/pet`, { method: "HEAD", signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]) }).then((response) => response.ok, () => false);
     if (loadRequest === request) loadRequest = null;
     if (quitting || ask !== loads) return;
+    // Another Perry there: a page of his still up with the key goes.
+    if (found === "other") dropWindow();
     if (!up) return loadLater(3000);
     clearTimeout(loadTimer);
     try {
@@ -475,17 +601,44 @@ if (!app.requestSingleInstanceLock({ argv })) {
    */
   const openDashboard = (path) => {
     const page = typeof path === "string" && path.startsWith("/") && !path.startsWith("//") ? path : "/";
+    // Its window only for the Perry he is on (or with no key of his own): paired apart, the page is on his.
+    if (desktop.enabled() && (!KEY || desktop.serves(BASE))) return desktop.open(page);
     openExternal(PAIRED ? `${BASE}${page}` : `${BASE}${page}#key=${encodeURIComponent(KEY)}`);
   };
 
   const show = () => {
     wanted = true;
+    if (petAway) {
+      petAway = false;
+      desktopFile.save({ pet: true });
+      dismiss ??= dismissWindow();
+    }
     const window = liveWindow();
     if (!window || !petPage()) void load();
     else if (!window.isVisible()) { window.showInactive(); applyMouse(); }
     refreshMenu();
   };
-  const hide = () => { wanted = false; liveWindow()?.hide(); refreshMenu(); };
+  const hide = () => { wanted = false; forgetTalk(); liveWindow()?.hide(); refreshMenu(); };
+  const dropWindow = () => {
+    clearDrag();
+    const gone = win;
+    win = null;
+    solid = false;
+    gone?.destroy();
+    watchPet();
+  };
+  /** Off, from the desktop app: his windows go, rather than staying loaded out of sight. */
+  const sendHome = () => {
+    wanted = false;
+    petAway = true;
+    ++loads;
+    loadRequest?.abort();
+    clearTimeout(loadTimer);
+    forgetTalk();
+    dropWindow();
+    dismiss?.destroy();
+    dismiss = null;
+  };
 
   function dismissWindow() {
     const area = screen.getPrimaryDisplay().workArea;
@@ -505,13 +658,9 @@ if (!app.requestSingleInstanceLock({ argv })) {
     return target;
   }
 
-  function refreshMenu() {
-    if (!tray) return;
-    tray.setToolTip(PAIRED ? "Perry Pet" : healthLabel);
-    tray.setContextMenu(Menu.buildFromTemplate([
-      { label: PAIRED ? "Perry Pet" : healthLabel, enabled: false },
-      { type: "separator" },
-      wanted ? { label: "Hide", click: hide } : { label: "Show", click: show },
+  /** His own items, in his tray's menu, and in the desktop app's under Pet (which has its own Open Perry and Quit). */
+  function petItems(openPerry = [], inApp = false) {
+    return [
       { label: "Let clicks through him", type: "checkbox", checked: ghost, click: (item) => {
         ghost = item.checked;
         saveState({ ghost });
@@ -523,17 +672,13 @@ if (!app.requestSingleInstanceLock({ argv })) {
         ? { label: `Talk to him (${voice.current().replace("CommandOrControl", process.platform === "darwin" ? "Cmd" : "Ctrl")})`, click: () => voice.start() }
         : { label: "Talk to him: his keys are taken by another app", enabled: false },
       { label: `Show him the screen${look?.current() ? ` (${look.current().replace("CommandOrControl", process.platform === "darwin" ? "Cmd" : "Ctrl")})` : ""}`, click: () => void lookNow() },
-      { label: meetings?.state().phase === "off" ? "Start Notetaker" : "Stop Notetaker", click: () => {
-        if (meetings?.state().phase === "off") void listenNow();
-        else void meetings?.stop();
-      } },
-      { label: "Meeting notes", click: () => openDashboard("/meetings") },
+      ...(inApp ? [] : notetakerItems()),
       { label: "Keyboard shortcuts…", click: () => openDashboard("/settings/desktop-pet#shortcuts") },
       { label: "Report a problem…", click: () => openExternal(ISSUE_URL) },
-      { label: "Open Perry", click: () => openDashboard("/") },
+      ...openPerry,
       { label: "Open logs", click: async () => {
         try {
-          mkdirSync(LOG_DIR, { recursive: true });
+          mkdirSync(LOG_DIR, { recursive: true, mode: 0o700 });
           if (await shell.openPath(LOG_DIR)) reportPetError("Could not open the log folder");
         } catch (error) { reportPetError("Could not open the log folder", error); }
       } },
@@ -544,24 +689,167 @@ if (!app.requestSingleInstanceLock({ argv })) {
       } },
       { type: "separator" },
       // Starting again is what a permission given on a Mac (Screen Recording, for looking at the screen) needs.
-      { label: "Restart", click: () => startAgain(1) },
+      { label: "Restart", click: () => {
+        if (desktop.enabled()) desktopFile.save({ resume: true });
+        startAgain(1);
+      } },
+    ];
+  }
+
+  /** The tray's icon: with a red dot while notes are being taken. Each kind is made once. */
+  const trayIcons = new Map();
+  function trayIcon(path) {
+    const recording = meetings?.state().phase === "listening";
+    const key = `${path}:${recording}`;
+    if (!trayIcons.has(key)) trayIcons.set(key, recording ? recordingTrayIcon(path) : nativeImage.createFromPath(path));
+    return trayIcons.get(key);
+  }
+
+  /** Start or stop the Notetaker, and its notes: in his tray, or as the desktop app at the top of its menu. */
+  function notetakerItems() {
+    const state = meetings?.state() ?? { phase: "off" };
+    // macOS menus are in title case, Windows ones in sentence case. The shortcut is the one set in Settings, shown, not registered here.
+    const mac = process.platform === "darwin";
+    const words = (text) => (mac ? text.replace(/\b(notes|meeting|live|transcript)\b/g, (word) => word[0].toUpperCase() + word.slice(1)) : text);
+    const keys = listenKeys?.current() ? { accelerator: listenKeys.current(), registerAccelerator: false } : {};
+    if (state.phase === "off") return [
+      { label: words("Take meeting notes"), enabled: Boolean(meetings), click: () => void listenNow(), ...keys },
+      { label: mac ? "Meetings…" : "Meetings", click: () => openDashboard("/meetings") },
+    ];
+    return [
+      // No running time here: a label that changes rebuilds the menu, which closes it under the pointer.
+      ...(state.phase === "listening" ? [{ label: `● Recording · ${state.title ?? "New meeting"}`, enabled: false }] : []),
+      state.phase === "starting" ? { label: words("Cancel notes"), click: () => void meetings.stop() }
+        : state.phase === "stopping" ? { label: words("Finishing transcript…"), enabled: false }
+        : { label: words("Stop notes"), click: () => void meetings.stop(), ...keys },
+      { label: words("Open live notes"), click: () => openDashboard(state.id ? `/meetings/${state.id}` : "/meetings") },
+    ];
+  }
+
+  function refreshMenu() {
+    // As the desktop app, its tray is the only one, and his items are in it.
+    if (desktop?.enabled()) return desktop.refreshMenu();
+    if (!tray) return;
+    tray.setToolTip(PAIRED ? "Perry Pet" : healthLabel);
+    tray.setImage(trayIcon(join(HERE, "icon.png")));
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: PAIRED ? "Perry Pet" : healthLabel, enabled: false },
+      { type: "separator" },
+      wanted ? { label: "Hide", click: hide } : { label: "Show", click: show },
+      ...petItems([{ label: "Open Perry", click: () => openDashboard("/") }]),
       { label: "Quit", click: () => app.quit() },
     ]));
   }
 
-  app.on("second-instance", (_event, _commandLine, _cwd, data) => {
-    const args = data?.argv ?? [];
-    if (args.includes("--quit")) return app.quit();
-    // Paired again (connect.js starts him): another server or key, and his page from it.
+  /** Paired again (connect.js, or the desktop app): another server or key, and his page from it. Whether it changed. */
+  const reconnect = () => {
     const now = connection();
     const changed = now.base !== BASE || now.key !== KEY;
     if (changed) meetings?.quit();
-    ({ base: BASE, key: KEY, paired: PAIRED } = now);
+    ({ base: BASE, key: KEY, paired: PAIRED, serverId: SERVER_ID } = now);
+    // Paired or unpaired just now: the tray's health check runs only for a computer that is not paired.
+    watchHealth();
+    return changed;
+  };
+
+  desktop = createDesktop({
+    petDir: HERE, repo: REPO, home: HOME, reportError: reportPetError, quit: () => app.quit(),
+    connectionChanged: () => { if (reconnect()) void load(); },
+    otherPerry: () => { if (SERVER_ID) void load(); },
+    pet: {
+      isOn: () => wanted,
+      setOn: (on) => {
+        desktopFile.save({ pet: on });
+        if (on) { show(); warmUp(MODELS); }
+        else sendHome();
+      },
+      menu: () => petItems([], true),
+    },
+    items: () => notetakerItems(),
+    trayIcon: () => trayIcon(join(HERE, "icon.png")),
+    perryChanged: (snapshot) => {
+      if (!desktop.enabled()) return;
+      startDuties();
+      duties?.update(snapshot);
+    },
+  });
+  /**
+   * The desktop app is up: holder.js says so, and the installed app says where it is, so `perry start` opens it
+   * (in the tray) rather than starting Electron from the checkout as well.
+   */
+  const desktopUp = () => {
+    try {
+      recordHolder(HOME, { packaged: app.isPackaged, desktop: true });
+      if (!app.isPackaged) return;
+      const { APPIMAGE, APPDIR } = process.env;
+      const program = APPIMAGE && APPDIR && process.execPath.startsWith(join(APPDIR, sep)) ? APPIMAGE : process.execPath;
+      const bundle = process.platform === "darwin" ? process.execPath.match(/^(.*\.app)\/Contents\/MacOS\//)?.[1] : undefined;
+      recordInstalled(HOME, { program, args: ["--desktop", "--hidden"], ...(bundle ? { bundle } : {}) });
+    } catch (error) { reportPetError("Could not note that the desktop app is running", error); }
+  };
+  /** What runs while the desktop app is on, pet or no pet (duties.js); made once the Notetaker is. */
+  let duties = null;
+  function startDuties() {
+    if (duties || !meetings || !meetingPrompt || !listenKeys || quitting) return;
+    duties = appDuties({
+      call: callMeeting, meetings, notice: meetingPrompt, start: listenNow, listenKeys, onError: reportPetError,
+      // The tray shows the shortcut beside Take meeting notes.
+      saveListenHotkey: (hotkey) => { saveState({ listenHotkey: hotkey }); refreshMenu(); },
+      // His page checks in itself while it is up, and says when the owner is talking to him.
+      pageUp: () => Boolean(petPage()),
+      presence: () => presenceNow(),
+    });
+  }
+  const stopDuties = () => { duties?.dispose(); duties = null; };
+  // For the end-to-end check (artifacts/desktop-app), which asks for DevTools.
+  if (process.env.PERRY_PET_DEVTOOLS_PORT) {
+    globalThis.perryDesktop = desktop;
+    // And for artifacts/one-app: what runs with the pet off, and the Notetaker.
+    globalThis.perryOneApp = { duties: () => duties?.inspect() ?? null, meeting: () => meetings?.state() ?? null, petOn: () => !petAway };
+  }
+
+  app.on("second-instance", (_event, _commandLine, _cwd, data) => {
+    const args = data?.argv ?? [];
+    // The installed app opened: it takes over from this one (handingOver, above), with him as he is now.
+    if (data?.packaged === true && !app.isPackaged) {
+      if (!desktop.enabled()) desktopFile.save({ pet: wanted });
+      return app.quit();
+    }
+    // `perry stop` or `perry pet off` (--keep-app): the desktop app stays, as it starts and stops Perry itself; off, he goes.
+    if (args.includes("--quit") && args.includes("--keep-app") && desktop.enabled()) {
+      if (args.includes("--pet-off") && !petAway) { desktopFile.save({ pet: false }); sendHome(); refreshMenu(); }
+      return;
+    }
+    // `perry update` has nothing new for the installed app, which is not run from the checkout: its pages load again.
+    if (args.includes("--quit") && args.includes("--restart") && app.isPackaged && desktop.enabled()) {
+      reconnect();
+      void load();
+      return desktop.reload();
+    }
+    if (args.includes("--quit")) {
+      // Taking over (`perry update`): the one that replaces this is the desktop app too.
+      if (args.includes("--restart") && desktop.enabled()) desktopFile.save({ resume: true });
+      return app.quit();
+    }
+    const changed = reconnect();
     if (args.includes("--reload") || changed) void load();
-    if (!args.includes("--reload")) show();
+    if (args.includes("--desktop")) {
+      // His own tray goes once the desktop app is up; one that could not start leaves him it.
+      return void desktop.enable({ hidden: args.includes("--hidden") }).then(
+        () => { tray?.destroy(); tray = null; watchHealth(); desktopUp(); },
+        (error) => { stopDuties(); reportPetError("Could not start the desktop app", error); refreshMenu(); },
+      );
+    }
+    if (args.includes("--reload")) desktop.reload({ newKey: args.includes("--new-key") });
+    // `perry start` (--resume): the desktop app already running keeps him as the owner left him.
+    else if (args.includes("--resume") && desktop.enabled()) return;
+    else show();
   });
 
   app.whenReady().then(() => {
+    // Who runs Perry's app here, for `perry start` and for the installed app taking over (holder.js).
+    try { recordHolder(HOME, { packaged: app.isPackaged, desktop: false }); }
+    catch (error) { reportPetError("Could not note that the app is running", error); }
     // One name for the system's notifications.
     if (process.platform === "win32") app.setAppUserModelId("Perry");
     // On a Mac, no Dock icon or app switcher entry: he is a helper on the screen, not an app you switch to.
@@ -575,29 +863,27 @@ if (!app.requestSingleInstanceLock({ argv })) {
       nativeTheme.themeSource = theme === "light" || theme === "dark" ? theme : "system";
     };
     applyTheme();
-    watchFile(STATE, { interval: 1000 }, applyTheme);
+    themeWatch = watchPath(STATE, applyTheme);
+
+    // Started as the desktop app, or taking over from one: he is on if he was last left on there.
+    const resumed = takeover > 0 && desktopFile.read().resume === true;
+    if (desktopFile.read().resume) desktopFile.save({ resume: undefined });
+    const asDesktop = argv.includes("--desktop") || resumed;
+    if (asDesktop) {
+      // Show pet: as last left in the app; the first time, on if the owner already had him (petAtLogin).
+      const chosen = desktopFile.read().pet;
+      petAway = typeof chosen === "boolean" ? !chosen : !petAtLogin();
+      if (typeof chosen !== "boolean") desktopFile.save({ pet: !petAway });
+      wanted = !petAway;
+    }
 
     spot = startingPlace();
     framed = frame(spot);
-    // Other windows asking to be on top do not push him under for long.
-    const topTimer = setInterval(() => {
-      if (!win || win.isDestroyed() || !win.isVisible()) return;
-      win.setAlwaysOnTop(true, "floating");
-      win.moveTop();
-    }, 15_000);
     // A screen unplugged may take him with it; one changed (its size, its scale, the taskbar) may leave less room around him.
     const restand = () => { standAt(keepOnScreen(spot.x, spot.y)); applyMouse(); };
     screen.on("display-added", applyMouse);
     screen.on("display-removed", restand);
     screen.on("display-metrics-changed", restand);
-    // Where the hook that brings him the pointer may have gone (applyMouse), it is put back: after this process
-    // was too busy to answer it (a gap in these ticks: the voice model loading, a sleep), and on waking or unlocking.
-    let tick = Date.now();
-    const pointerTimer = setInterval(() => {
-      const now = Date.now();
-      if (now - tick > 500) applyMouse();
-      tick = now;
-    }, 250);
     powerMonitor.on("resume", applyMouse);
     powerMonitor.on("unlock-screen", applyMouse);
     // His page asks where he is in his window, and hears each time that changes (pet:place).
@@ -680,6 +966,14 @@ if (!app.requestSingleInstanceLock({ argv })) {
       }
     });
     ipcMain.on("pet:voice-done", () => voice?.done());
+    ipcMain.on("pet:voice-ready", (event) => {
+      if (!ownPage(event)) return;
+      voicePage = event.sender;
+      if (!talkAsked) return;
+      if (Date.now() - talkAsked >= VOICE_WAIT_MS) return forgetTalk();
+      talkAsked = 0;
+      event.sender.send("pet:voice", "start");
+    });
     voice = hotkeys(voiceTo);
     const take = (accelerator) => {
       const result = voice.change(accelerator);
@@ -691,16 +985,26 @@ if (!app.requestSingleInstanceLock({ argv })) {
     // The page asks for the keys the dashboard has; he answers with the ones he holds, and why not, if not; and why only tapping works, if so.
     const standing = () => ({ hotkey: voice.current(), error: hotkeyError, hold: voice.hold() });
     ipcMain.handle("pet:hotkey", standing);
+    /** A check-in from the app with his page down (duties.js): as his page's, with the keys this process holds. */
+    presenceNow = () => {
+      const talk = standing();
+      const key = (held, error) => ({ ...(held ? { hotkey: held } : {}), ...(error ? { error } : {}) });
+      return {
+        idleSeconds: powerMonitor.getSystemIdleTime(),
+        ...(talk.hotkey ? { hotkey: talk.hotkey } : {}), ...(talk.error ? { hotkeyError: talk.error } : {}), ...(talk.hold ? { hotkeyHold: talk.hold } : {}),
+        keys: { look: key(look?.current(), lookError), listen: key(listenKeys?.current()), paste: key(pasteKeys?.current()) },
+      };
+    };
     ipcMain.handle("pet:set-hotkey", (_event, accelerator) => typeof accelerator === "string" ? take(accelerator) : standing());
     const saved = readState().hotkey ?? process.env.PERRY_PET_HOTKEY ?? DEFAULT_HOTKEY;
     if (take(saved).error && saved !== DEFAULT_HOTKEY) take(DEFAULT_HOTKEY);
-    warmUp(MODELS);
+    if (!petAway) warmUp(MODELS);
     ipcMain.on("pet:open", (_event, path) => openDashboard(path));
     meetings = listener({ here: HERE, models: MODELS, call: callMeeting, onError: reportPetError, tell: (state) => {
       sendToPet("pet:meeting", state);
       meetingPrompt?.listening(state);
       refreshMenu();
-    }, level: (levels) => meetingPrompt?.level(levels),
+    },
     // The microphone chosen in his menu or on the card, by name: device ids differ between his page and the listening one.
     microphone: () => readState().meetingMicrophone ?? "",
     saveMicrophone: (name) => saveState({ meetingMicrophone: name || undefined }) });
@@ -710,11 +1014,14 @@ if (!app.requestSingleInstanceLock({ argv })) {
       microphones: () => meetings.microphones(), useMicrophone: (name) => meetings.useMicrophone(name),
       fix: (problem) => { const page = settingsPage(problem); if (page) openExternal(page); },
       discard: (id) => callMeeting("meetings:discard", { id }),
-      // Beside him when he is on screen, so what he asks comes from where he stands.
-      anchor: () => (wanted && liveWindow()?.isVisible() ? { x: spot.x + SIZE.width - BODY.width, y: spot.y + SIZE.height - BODY.height, width: BODY.width, height: BODY.height } : null),
+      // The pill is at the top of the screen; he looks up at its questions and nods when notes are ready.
+      react: (kind) => sendToPet("pet:meeting-notice", kind),
+      // Wherever the owner drags it, until dragged back home.
+      place: { read: () => readState().noticeSpot, save: (spot) => saveState({ noticeSpot: spot ?? undefined }) },
       dismiss: (eventId) => callMeeting("meetings:dismissUpcoming", { eventId }), open: openDashboard });
     listenKeys = lookKey(() => {
-      if (meetings.state().phase === "off") void listenNow();
+      // With a question up, the shortcut answers it, keeping the calendar meeting's title.
+      if (meetings.state().phase === "off") { if (!meetingPrompt.answer()) void listenNow(); }
       else void meetings.stop();
     });
     listenKeys.change(readState().listenHotkey ?? "CommandOrControl+Shift+L");
@@ -729,15 +1036,21 @@ if (!app.requestSingleInstanceLock({ argv })) {
     const renderError = (event) => { if (ownPage(event)) reportPetError("Pet page render failed"); };
     ipcMain.on("pet:render-error", renderError);
     ipcMain.handle("pet:meeting-state", (event) => ownPage(event) ? meetings.state() : null);
-    ipcMain.handle("pet:meeting-start", (event, ask) => ownPage(event) ? listenNow(ask ?? {}) : null);
+    ipcMain.handle("pet:meeting-start", (event, ask) => {
+      if (!ownPage(event)) return null;
+      // A listening request is the app's to answer while it runs (duties.js), so it is never started twice.
+      if (duties && typeof ask?.askedId === "string") return meetings.state();
+      return listenNow(ask ?? {});
+    });
     ipcMain.handle("pet:meeting-stop", (event) => ownPage(event) ? meetings.stop() : null);
     ipcMain.on("pet:show", (event) => { if (ownPage(event)) show(); });
-    ipcMain.on("pet:meeting-suggestions", (event, config) => { if (ownPage(event)) meetingPrompt.configure(config); });
+    // The app keeps the card's calendar settings itself (duties.js): his page going (paused) must not switch them off.
+    ipcMain.on("pet:meeting-suggestions", (event, config) => { if (ownPage(event) && !duties) meetingPrompt.configure(config); });
     ipcMain.on("pet:meeting-written", (event, meeting) => { if (ownPage(event)) meetingPrompt.written(meeting); });
     ipcMain.handle("pet:set-listen-hotkey", (event, accelerator) => {
       if (!ownPage(event) || typeof accelerator !== "string") return { hotkey: null, error: "invalid" };
       const result = listenKeys.change(accelerator);
-      if (result.hotkey) saveState({ listenHotkey: result.hotkey });
+      if (result.hotkey) { saveState({ listenHotkey: result.hotkey }); refreshMenu(); }
       return { hotkey: listenKeys.current(), error: result.error ?? null };
     });
     ipcMain.on("pet:last-heard", (event, text) => { if (ownPage(event) && typeof text === "string") lastHeard = text.slice(0, 50_000); });
@@ -768,24 +1081,26 @@ if (!app.requestSingleInstanceLock({ argv })) {
 
     // icon.png is 16 points; Electron takes icon@2x.png beside it on a scaled screen.
     // The circle that hides him, made now and always there, see-through, until he is dragged.
-    dismiss = dismissWindow();
-    tray = new Tray(nativeImage.createFromPath(join(HERE, "icon.png")));
-    tray.setToolTip("Perry Pet");
-    tray.on("click", () => (wanted ? hide() : show()));
-    refreshMenu();
+    if (!petAway) dismiss = dismissWindow();
+    if (!asDesktop) {
+      tray = new Tray(nativeImage.createFromPath(join(HERE, "icon.png")));
+      tray.setToolTip("Perry Pet");
+      tray.on("click", () => (wanted ? hide() : show()));
+      refreshMenu();
+    }
 
-    refreshHealth();
-    const healthTimer = setInterval(refreshHealth, 3000);
+    watchHealth();
     app.once("before-quit", () => {
       quitting = true;
       ++loads;
       loadRequest?.abort();
       clearTimeout(loadTimer);
       clearTimeout(saveTimer);
-      clearInterval(topTimer);
-      clearInterval(pointerTimer);
-      clearInterval(healthTimer);
-      unwatchFile(STATE, applyTheme);
+      watchPet();
+      watchHealth();
+      themeWatch?.close();
+      themeWatch = null;
+      try { clearHolder(HOME); } catch { /* Quitting anyway; a stale record names a process that is gone, which holderOf ignores. */ }
       ipcMain.off("pet:render-error", renderError);
       screen.off("display-added", applyMouse);
       screen.off("display-removed", restand);
@@ -793,9 +1108,12 @@ if (!app.requestSingleInstanceLock({ argv })) {
       powerMonitor.off("resume", applyMouse);
       powerMonitor.off("unlock-screen", applyMouse);
       stopNoticing?.();
+      stopDuties();
       meetingPrompt.dispose();
       meetings.dispose();
+      desktop.dispose();
     });
+    if (asDesktop) void desktop.enable({ hidden: resumed || argv.includes("--hidden") }).then(desktopUp, error => { stopDuties(); reportPetError("Could not start the desktop app", error); });
     void load();
   }).catch(fatalPetError);
 

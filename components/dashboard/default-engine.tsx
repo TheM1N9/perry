@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo } from "react";
+import Link from "next/link";
+import { useMemo, type ReactNode } from "react";
 import { useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { EngineView } from "@/convex/engines";
@@ -8,6 +9,7 @@ import { isRunnable, type EngineKind } from "@/convex/lib/engines";
 import { useSession } from "@/lib/session";
 import { RadioGroup, RadioGroupCard } from "@/components/ui/radio-group";
 import { StatusBadge } from "./common";
+import { ProviderIcon } from "./provider-icon";
 
 /** An engine as the owner chooses among them: how it stands on the computers that report it. */
 export type EngineChoiceItem = {
@@ -20,7 +22,7 @@ export type EngineChoiceItem = {
 };
 
 /** How far an engine is from answering on a computer: 0 ready, then signed out, then missing or too old, then offline. */
-function distance(engine: EngineView, online: boolean): number {
+export function distance(engine: EngineView, online: boolean): number {
   if (!online) return 4;
   if (!engine.installed || engine.update?.need === "required") return 3;
   return engine.signedIn ? 0 : 1;
@@ -29,7 +31,8 @@ function distance(engine: EngineView, online: boolean): number {
 function describe(engine: EngineView, computer: string, online: boolean, several: boolean): string {
   const where = several ? ` on ${computer}` : "";
   if (!online) return `On ${computer}, which is offline.`;
-  if (!engine.installed) return `Not installed${where}.`;
+  // One too old to start counts as not installed, but is there: it is updated.
+  if (!engine.installed && engine.update?.need !== "required") return `Not installed${where}.`;
   // Antigravity is Google's server, downloaded when it is turned on: until then there is nothing to sign in to.
   if (engine.kind === "antigravity" && !engine.signedIn) return `Experimental. Not turned on${where} yet; Settings → Engines turns it on.`;
   if (engine.update?.need === "required") return `${engine.update.version}${where} is too old for Perry; it needs ${engine.update.minimum} or newer.`;
@@ -64,7 +67,7 @@ export function useEngineChoices(): EngineChoiceItem[] | undefined {
   }, [computers]);
 }
 
-/** Choosing Perry's default engine, as cards, each saying how that engine stands. */
+/** Choosing Perry's default engine on the welcome page, as cards, each saying how that engine stands. */
 export function EngineChoice({ engines, value, onChange, disabled, current }: {
   engines: EngineChoiceItem[];
   value: EngineKind | undefined;
@@ -79,6 +82,7 @@ export function EngineChoice({ engines, value, onChange, disabled, current }: {
         <RadioGroupCard key={engine.kind} value={engine.kind} aria-label={engine.label}>
           <span className="grid min-w-0 gap-0.5">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <ProviderIcon engine={engine.kind} aria-hidden />
               <span className="text-sm font-medium">{engine.label}</span>
               {engine.kind === current && <StatusBadge>Default</StatusBadge>}
               {!engine.ready && <StatusBadge tone="warning">Not ready</StatusBadge>}
@@ -89,4 +93,19 @@ export function EngineChoice({ engines, value, onChange, disabled, current }: {
       ))}
     </RadioGroup>
   );
+}
+
+/**
+ * Above the composer while no engine can answer: none installed and signed in on a connected computer. Says so
+ * before a message is sent into nothing, with the way to fix it, as T3 Code's provider status banner does
+ * (apps/web/src/components/chat/ProviderStatusBanner.tsx). Settings → Engines installs and signs in with buttons.
+ */
+export function NoEngineNote({ render }: { render: (children: ReactNode) => ReactNode }) {
+  const engines = useEngineChoices();
+  if (!engines || engines.some((engine) => engine.ready)) return null;
+  return render(<>
+    <span className="font-medium">Perry can&apos;t answer yet.</span>{" "}
+    No engine is installed and signed in on a connected computer.{" "}
+    <Link href="/settings/engines" className="link">Set up an engine</Link>
+  </>);
 }

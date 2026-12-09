@@ -29,6 +29,8 @@ contextBridge.exposeInMainWorld("perryPet", {
   onVoice: (listener) => {
     const handler = (_event, type) => listener(type);
     ipcRenderer.on("pet:voice", handler);
+    // A talk asked for while his window was being made is sent now that something listens.
+    ipcRenderer.send("pet:voice-ready");
     return () => ipcRenderer.off("pet:voice", handler);
   },
   onVoiceProgress: (listener) => {
@@ -70,5 +72,10 @@ contextBridge.exposeInMainWorld("perryPet", {
     const handler = (_event, active) => listener(active);
     ipcRenderer.on("pet:call-active", handler);
     return () => ipcRenderer.off("pet:call-active", handler);
+  },
+  onMeetingNotice: (listener) => {
+    const handler = (_event, kind) => listener(kind);
+    ipcRenderer.on("pet:meeting-notice", handler);
+    return () => ipcRenderer.off("pet:meeting-notice", handler);
   },
 });

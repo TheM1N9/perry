@@ -100,12 +100,15 @@ export function micTrouble(raw, platform = process.platform) {
   return { error: `The microphone couldn't be opened (${raw}).`, fix: "sound" };
 }
 
+/** A block's RMS as 0 to 1: the speech floor (-54 dBFS, meeting-page.js) is 0, ordinary talking (-20 dBFS) is 1. */
+const soundLevel = (rms) => (rms > 0 ? Math.min(1, Math.max(0, (20 * Math.log10(rms) + 54) / 34)) : 0);
+
 /**
  * `call(path, args)` calls Perry's server as his page does. `tell(state)` hears
  * each change: { phase: "off" | "starting" | "listening" | "stopping", id, title,
  * startedAt, mic, system, behindMs, droppedMs, progress, error }.
  */
-export function listener({ here, models, call, tell, onError, level, microphone, saveMicrophone }) {
+export function listener({ here, models, call, tell, onError, microphone, saveMicrophone }) {
   let current = null;
   let otherCall = null;
   /** Why the last one ended early, until the next begins; `fix` names the settings page that would help. */
@@ -116,7 +119,7 @@ export function listener({ here, models, call, tell, onError, level, microphone,
   let lastEnded = null;
 
   const view = () => current
-    ? { phase: current.phase, id: current.id, title: current.title, startedAt: current.startedAt, mic: current.mic, system: current.system, behindMs: behind(current), droppedMs: current.droppedMs, callActive: otherCall, words: current.words, speech: current.speech?.provider === "groq" ? "Whisper Large v3 · Cloud" : current.speech?.model === "large-v3-turbo" ? "Whisper Large v3 Turbo · Local" : "Whisper Small · Local", ...(current.speechError ? { error: current.speechError } : {}), ...(current.progress ? { progress: current.progress } : {}), ...(micQuiet(current) ? { micQuietMs: micQuiet(current) } : {}), ...(current.endingAt ? { endingAt: current.endingAt, ending: current.endingWhy } : current.endingLeft ? { endingLeft: current.endingLeft, ending: current.endingWhy } : {}),
+    ? { phase: current.phase, id: current.id, title: current.title, startedAt: current.startedAt, mic: current.mic, system: current.system, behindMs: behind(current), droppedMs: current.droppedMs, callActive: otherCall, words: current.words, level: current.level ?? 0, speech: current.speech?.provider === "groq" ? "Whisper Large v3 · Cloud" : current.speech?.model === "large-v3-turbo" ? "Whisper Large v3 Turbo · Local" : "Whisper Small · Local", ...(current.speechError ? { error: current.speechError } : {}), ...(current.progress ? { progress: current.progress } : {}), ...(micQuiet(current) ? { micQuietMs: micQuiet(current) } : {}), ...(current.endingAt ? { endingAt: current.endingAt, ending: current.endingWhy } : current.endingLeft ? { endingLeft: current.endingLeft, ending: current.endingWhy } : {}),
       ...(current.asking ? { asking: current.asking } : {}), ...(current.micDevice ? { device: current.micDevice } : {}), ...(current.micFallback ? { fallback: true } : {}),
       ...(current.micError ? { micError: current.micError, fix: current.micFix } : {}), ...hearing(current), ...(lastWords(current) ? { lastWords: lastWords(current) } : {}) }
     : { phase: "off", callActive: otherCall, ...(lastError ? { error: lastError, failedAt: lastErrorAt, ...(lastFix ? { fix: lastFix } : {}) } : {}), ...(lastEnded ? { ended: lastEnded } : {}) };
@@ -471,6 +474,8 @@ export function listener({ here, models, call, tell, onError, level, microphone,
     if (status.system) session.system = status.system;
     if (status.heard) session.heard = { mic: status.heard.mic, system: status.heard.system };
     if (status.signal) session.signal = { mic: status.signal.mic, system: status.signal.system };
+    // For the pill's sound meter: the loudest either side was in the last second, from silence (0) to talking (1).
+    if (status.peak) session.level = soundLevel(Math.max(status.peak.mic ?? 0, status.peak.system ?? 0));
     const now = { mic: session.mic === "live", system: session.system === "live" };
     if ((now.mic !== was.mic || now.system !== was.system) && session.id && session.phase === "listening") void call("meetings:heard", { id: session.id, ...now }).catch(() => {});
     if (session.phase === "listening" && status.runningMs) {
@@ -506,15 +511,8 @@ export function listener({ here, models, call, tell, onError, level, microphone,
     else if (!session.endingAt && !session.endingLeft && !talking && now - session.callEndedAt >= CALL_GONE_CONFIRM_MS) Object.assign(session, { endingAt: now + ENDING_MS, endingWhy: "call" });
   }
 
-  const receiveLevel = (event, levels) => {
-    const session = current;
-    if (!session || session.released || session.phase !== "listening" || event.sender !== session.window?.webContents) return;
-    level?.({ mic: Number(levels?.mic) || 0, system: Number(levels?.system) || 0 });
-  };
-
   ipcMain.on("meeting:chunk", receiveChunk);
   ipcMain.on("meeting:status", receiveStatus);
-  ipcMain.on("meeting:level", receiveLevel);
 
   /** Close up: stop hearing, then write down what is waiting, then finish. Safe to ask twice. */
   async function end(session, error) {
@@ -676,7 +674,6 @@ export function listener({ here, models, call, tell, onError, level, microphone,
       this.quit();
       ipcMain.off("meeting:chunk", receiveChunk);
       ipcMain.off("meeting:status", receiveStatus);
-      ipcMain.off("meeting:level", receiveLevel);
     },
   };
 }

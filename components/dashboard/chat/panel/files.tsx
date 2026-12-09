@@ -22,6 +22,7 @@ import { AudioPlayer, VideoPlayer } from "@/components/ui/media-player";
 import { Markdown } from "../markdown";
 import { useFilePrefs } from "./store";
 import { boardLink } from "@/lib/board-links";
+import { AgentLink, taskTab } from "../agents";
 
 export type Scope = "chat" | "project";
 
@@ -138,7 +139,7 @@ function Files({ conversationId, scope, scopeId }: { conversationId: Id<"convers
             <Button variant="ghost" className="block h-auto w-full overflow-hidden p-0 text-left hover:bg-transparent" onClick={() => select(item)}>
               <div className="overflow-hidden rounded-lg"><Thumbnail item={item} /></div>
               <p className="mt-2 truncate pr-6 text-xs font-medium">{item.name}</p>
-              <p className="mt-0.5 truncate text-2xs font-normal text-muted-foreground">{item.versionLabel ?? roleLabel(item.role)} · {item.status === "ready" ? bytes(item.size) : "Unavailable"}{item.pinned ? " · Pinned" : ""}</p>
+              <p className="mt-0.5 truncate text-xs font-normal text-muted-foreground">{item.versionLabel ?? roleLabel(item.role)} · {item.status === "ready" ? bytes(item.size) : "Unavailable"}{item.pinned ? " · Pinned" : ""}</p>
             </Button>
             <div className="absolute top-1 right-1 rounded-md bg-background/90"><FileActions item={item} onChange={(patch) => metadata(item, patch)} /></div>
           </div>)}</div>
@@ -207,7 +208,7 @@ function FilePreview({ item, onBack }: { item: WorkspaceFile | null | undefined;
       <p className="text-xs text-muted-foreground">
         {[item.provenance === "uploaded" ? "Sent here" : item.provenance === "attached" ? "Attached from Library" : "Made by Perry", item.versionLabel ?? roleLabel(item.role), item.status === "ready" ? bytes(item.size) : "Unavailable"].join(" · ")}
         {" · "}<Link href={`/chat/${item.source.conversationId}${item.source.messageKey ? `?message=${encodeURIComponent(item.source.messageKey)}` : item.source.runId ? `?run=${item.source.runId}` : ""}`} className="link">{item.source.title}</Link>
-        {item.source.taskId && <>{" · "}<Link href={boardLink({ channel: "tasks", thread: `task:${item.source.taskId}` })} className="link">Task</Link></>}
+        {item.source.taskId && <>{" · "}<AgentLink tab={taskTab(item.source.taskId, item.source.title)} href={boardLink({ channel: "tasks", thread: `task:${item.source.taskId}` })} className="link">Task</AgentLink></>}
       </p>
       <div className="my-3">
         {item.status !== "ready" ? <p className="text-sm text-muted-foreground">The registered file is missing or its storage is unavailable. Restore it on the host, then retry.</p>

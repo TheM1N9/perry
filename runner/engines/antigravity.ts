@@ -32,8 +32,8 @@ import { AcpEngine, modelsOr, type AcpLaunch } from "./acp";
  *     on Windows).
  *   - Its home (GEMINI_HOME) is Perry's own too, so its sessions and settings
  *     are apart from the owner's Gemini CLI and the agy CLI.
- *   - Modes are a session config option: default (asks) and yolo, which only
- *     a Full access chat gets. It resumes with session/resume, back on its
+ *   - Modes are a session config option: default (asks), auto_edit (edits go
+ *     ahead, an Auto access chat), and yolo, which only a Full access chat gets. It resumes with session/resume, back on its
  *     default model, which is set again. Replies can hang and cancel may do
  *     nothing: the idle watchdog ends it and the session resumes. A reply can
  *     also end (end_turn) before any of it is sent, and arrive after: such a
@@ -86,7 +86,7 @@ const MB = (bytes: number) => Math.round(bytes / 1048576);
 /** bsdtar, which reads zips: Windows' own (a GNU tar from Git earlier on PATH does not), and macOS's. */
 const TAR = platform() === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
 /** Empty a folder of Perry's own, as far as it can; a file still in use stays until next time. */
-const sweep = (dir: string) => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 2 }); } catch {} };
+const sweep = (dir: string) => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 2 }); } catch { /* a file still in use: swept next time */ } };
 
 export class AntigravityEngine extends AcpEngine {
   private progress: string | null = null;
@@ -107,7 +107,8 @@ export class AntigravityEngine extends AcpEngine {
         quickTurns: false,
       },
       authMethods: [],
-      modes: { supervised: ["default"], auto: ["default"], full: ["yolo"] },
+      // Auto lets edits go ahead and asks before commands, as Claude Code's acceptEdits does (T3 Code maps it the same way).
+      modes: { supervised: ["default"], auto: ["auto_edit", "default"], full: ["yolo"] },
       toolsVia: "auto",
       startupMs: 120_000,
       authMs: 300_000,
@@ -118,7 +119,7 @@ export class AntigravityEngine extends AcpEngine {
     // What a killed server or an interrupted download left behind, from before this runner.
     sweep(DIRS.tmp);
     sweep(DIRS.download);
-    try { for (const name of readdirSync(DIRS.server)) if (name.endsWith(".partial")) sweep(join(DIRS.server, name)); } catch {}
+    try { for (const name of readdirSync(DIRS.server)) if (name.endsWith(".partial")) sweep(join(DIRS.server, name)); } catch { /* no server folder yet */ }
   }
 
   private release(): Release {

@@ -8,7 +8,7 @@ import { api } from "@/convex/_generated/api";
 import { useSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Section, StatusBadge } from "../common";
+import { ListSkeleton, Section, StatusBadge } from "../common";
 import type { Platform, diagnostics } from "@/convex/lib/internet";
 
 const NAMES: Record<Platform, string> = { web: "Web", github: "GitHub", youtube: "YouTube", rss: "RSS / Atom", reddit: "Reddit", x: "X", instagram: "Instagram", linkedin: "LinkedIn" };
@@ -31,15 +31,14 @@ export function Internet() {
     catch { setError("Could not refresh internet diagnostics."); }
     finally { setBusy(false); }
   };
-  return <Section title="Internet" description="Where Perry can read and search."
-    tip="A configured account is not proof of a successful read. Reads in chat verify each operation; refresh rechecks configuration. Public reads need no account. Connected reads use your configured plan; website sign-ins use Perry’s dedicated browser."
+  return <Section title="Sources" tip="Where Perry can read and search. A source shows as verified only after a successful read. Public reads need no account."
     actions={<Button variant="ghost" size="sm" disabled={busy} onClick={() => void refresh()}><RefreshCw className={busy ? "animate-spin" : ""} />{busy ? "Refreshing…" : "Refresh"}</Button>}>
     <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
       <Link href="/apps/connectors" className="link">Connected accounts</Link>
       <Link href="/settings/logins" className="link">Logins & secrets</Link>
     </div>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    {!rows && !error && <p className="text-sm text-muted-foreground">Loading capabilities…</p>}
+    {!rows && !error && <ListSkeleton rows={4} />}
     <div className="divide-y">{rows && [...new Set(rows.map((r) => r.platform))].map((platform) => {
       const operations = rows.filter((row) => row.platform === platform);
       const verified = operations.filter((row) => row.state === "ready").length;

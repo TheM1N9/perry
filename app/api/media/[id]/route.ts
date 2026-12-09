@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { syncEngine } from "@/server/index";
+import { syncEngine } from "@/server/live";
 import { dashboardKey, query, serveFile } from "../store";
 
 /**
@@ -9,7 +9,7 @@ import { dashboardKey, query, serveFile } from "../store";
  */
 async function serve(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const key = dashboardKey(request);
+  const key = await dashboardKey(request);
   if (!key) return new Response("Unlock the dashboard first.", { status: 401 });
 
   let attachment: { localPath: string; fileName: string; contentType: string; remote?: boolean } | null;

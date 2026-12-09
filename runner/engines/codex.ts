@@ -82,20 +82,20 @@ export function toItem(item: TurnItem, phase: "started" | "completed"): EngineIt
       return {
         ...base,
         type: "command_execution",
-        title: item.command,
+        title: item.command ?? "",
         status: item.status === "completed" && typeof item.exitCode === "number" && item.exitCode !== 0 ? "failed" : status(item.status),
         input: `$ ${item.command}\ncwd: ${item.cwd}`,
         output: phase === "started" ? undefined
           : `${item.exitCode === null || item.exitCode === undefined ? "" : `exit ${item.exitCode}\n`}${item.aggregatedOutput ?? ""}`,
       };
     case "fileChange": {
-      const changes: Array<{ path: string; kind: { type: string; move_path?: string | null }; diff: string }> = item.changes ?? [];
+      const changes = item.changes ?? [];
       return {
         ...base,
         type: "file_change",
         title: changes.map((change) => change.path).join(", ") || "file change",
         status: status(item.status),
-        input: changes.map((change) => `${change.kind.move_path ? `move to ${change.kind.move_path}` : change.kind.type} ${change.path}`).join("\n"),
+        input: changes.map((change) => `${change.kind?.move_path ? `move to ${change.kind.move_path}` : change.kind?.type} ${change.path}`).join("\n"),
         output: changes.some((change) => change.diff) ? changes.map((change) => change.diff).join("\n") : undefined,
       };
     }
@@ -103,16 +103,16 @@ export function toItem(item: TurnItem, phase: "started" | "completed"): EngineIt
       return {
         ...base,
         type: "mcp_tool_call",
-        title: item.server === ASSISTANT_MCP ? item.tool : `${item.server}.${item.tool}`,
+        title: item.server === ASSISTANT_MCP ? item.tool ?? "" : `${item.server}.${item.tool}`,
         status: status(item.status),
         input: json(item.arguments),
-        output: item.error?.message ? String(item.error.message) : json(item.result?.content),
+        output: item.error?.message ? String(item.error.message) : json(item.result && typeof item.result === "object" && "content" in item.result ? item.result.content : undefined),
       };
     case "dynamicToolCall":
       return {
         ...base,
         type: "dynamic_tool_call",
-        title: item.namespace ? `${item.namespace}.${item.tool}` : item.tool,
+        title: item.namespace ? `${item.namespace}.${item.tool}` : item.tool ?? "",
         status: item.success === false ? "failed" : status(item.status),
         input: json(item.arguments),
         output: json(item.contentItems),
@@ -187,6 +187,8 @@ function planName(plan?: string | null): string | undefined {
 type Spare = { app: CodexAppServer; id: Promise<string | null> };
 /** How many spare threads are kept: one per distinct way of starting a chat (a web chat, a job's, a phone's). */
 const SPARES = 2;
+/** How many chats' threads the app-server keeps loaded between their turns (PERRY_CODEX_LOADED). */
+const LOADED_MAX = Math.max(1, Math.floor(Number(process.env.PERRY_CODEX_LOADED)) || 8);
 
 export class CodexEngine implements Engine {
   readonly kind = "codex" as const;
@@ -239,6 +241,15 @@ export class CodexEngine implements Engine {
   private quickThreads = new Set<string>();
   /** Threads started ahead of a new chat's first message, by what they were started with (takeSpare). */
   private spares = new Map<string, Spare>();
+  /**
+   * The chats' threads this app-server has loaded, by thread, with the
+   * settings they were loaded with (the folder, approvals, sandbox and config,
+   * Perry's tools and their chat grant among it) and the chat they are for: a
+   * turn of one with the same settings starts on it as it is, without
+   * unloading and resuming it, which would read it back in and start its MCP
+   * servers again. Bounded by LOADED_MAX: the one idle longest is let go.
+   */
+  private loaded = new Map<string, { app: CodexAppServer; settings: string; chat?: string; grant?: string; at: number }>();
 
   /** `warn` says what the owner should know, such as skills that could not load. */
   constructor(private readonly warn: (line: string) => void = () => {}) {}
@@ -398,7 +409,8 @@ export class CodexEngine implements Engine {
   private async answer(app: CodexAppServer, request: RpcMessage) {
     const method = request.method ?? "";
     const params = request.params ?? {};
-    if (this.quickThreads.has(params.threadId)) {
+    const threadId = params.threadId ?? "";
+    if (this.quickThreads.has(threadId)) {
       // The reviewer and chat names only answer; they never get to act or ask.
       app.rejectRequest(request.id, "This turn only answers.");
       return;
@@ -408,11 +420,11 @@ export class CodexEngine implements Engine {
       app.respond(request.id, { action: "accept", content: {}, _meta: null });
       return;
     }
-    const tracked = this.turns.get(params.threadId);
+    const tracked = this.turns.get(threadId);
     const turn = tracked && !tracked.interrupted && (!tracked.turnId || !params.turnId || tracked.turnId === params.turnId) ? tracked : undefined;
     if (method === "item/tool/requestUserInput") {
-      if (!turn?.sink.onQuestions || params.questions?.some((question: { isSecret?: boolean }) => question.isSecret)) { app.rejectRequest(request.id, "This turn cannot collect that input. Use the supported sign-in flow for secrets."); return; }
-      const answers = await turn.sink.onQuestions(String(params.itemId ?? request.id), (params.questions ?? []).map((question: { id: string; header: string; question: string; options?: Array<{ label: string; description: string }> }) => ({ ...question, options: question.options ?? [] })));
+      if (!turn?.sink.onQuestions || params.questions?.some((question) => question.isSecret)) { app.rejectRequest(request.id, "This turn cannot collect that input. Use the supported sign-in flow for secrets."); return; }
+      const answers = await turn.sink.onQuestions(String(params.itemId ?? request.id), (params.questions ?? []).map((question) => ({ ...question, options: question.options ?? [] })));
       app.respond(request.id, { answers: Object.fromEntries(Object.entries(answers ?? {}).map(([id, answers]) => [id, { answers }])) });
       return;
     }
@@ -457,7 +469,7 @@ export class CodexEngine implements Engine {
       };
       // A grant belongs only to the still-running turn; never keep it for a session.
       reply = (option) => {
-        const active = turn && !turn.interrupted && this.turns.get(params.threadId) === turn && (!turn.turnId || !params.turnId || turn.turnId === params.turnId);
+        const active = turn && !turn.interrupted && this.turns.get(threadId) === turn && (!turn.turnId || !params.turnId || turn.turnId === params.turnId);
         app.respond(request.id, { permissions: active && option === "turn"
           ? { ...(params.permissions?.network ? { network: params.permissions.network } : {}), ...(params.permissions?.fileSystem ? { fileSystem: params.permissions.fileSystem } : {}) }
           : {}, scope: "turn" });
@@ -481,7 +493,7 @@ export class CodexEngine implements Engine {
         raw: params,
       };
       reply = (option) => {
-        const active = turn && !turn.interrupted && this.turns.get(params.threadId) === turn && (!turn.turnId || !params.turnId || turn.turnId === params.turnId);
+        const active = turn && !turn.interrupted && this.turns.get(threadId) === turn && (!turn.turnId || !params.turnId || turn.turnId === params.turnId);
         const action = !tracked ? "decline" : !active ? "cancel" : option === "accept" ? "accept" : "decline";
         app.respond(request.id, { action, content: action === "accept" ? {} : null, _meta: null });
       };
@@ -561,22 +573,29 @@ export class CodexEngine implements Engine {
       ...(guest ? { ...NO_TOOLS, "tools.view_image": false, project_doc_max_bytes: 0, "skills.config": hidden.map((path) => ({ path, enabled: false })) } : {}),
     };
     const start = { cwd, approvalPolicy: policy, sandbox, config, developerInstructions: fullInstructions, serviceName: "perry" };
+    // What a thread is loaded with and keeps while loaded: one loaded with the same is used again as it is.
+    const settings = JSON.stringify({ cwd, policy, sandbox, config });
+    const held = threadId ? this.loaded.get(threadId) : undefined;
+    const rejoin = Boolean(threadId && !guest && held?.app === app && !app.closed && held.settings === settings);
+    if (threadId && !rejoin) this.loaded.delete(threadId);
     const spare = threadId ? null : await this.takeSpare(app, start);
     let thread: { thread?: { id?: string } };
     try {
-      if (threadId && tools) await app.request("thread/unsubscribe", { threadId }, 30_000).catch(error => {
+      if (rejoin) thread = { thread: { id: threadId } };
+      else if (threadId && tools) await app.request("thread/unsubscribe", { threadId }, 30_000).catch(error => {
         if (!/not found|not loaded|no active|unknown thread/i.test(message(error))) throw error;
       });
-      thread = threadId
+      if (!rejoin) thread = threadId
         ? await app.request("thread/resume", { threadId, cwd, approvalPolicy: policy, sandbox, config, developerInstructions: fullInstructions }, 30_000)
         : spare ? { thread: { id: spare } } : await app.request("thread/start", start, 30_000);
     } catch (error) {
       if (!threadId || !/not found|does not exist|no rollout|archived/i.test(message(error))) throw error;
       return this.runTurn({ ...input, resumeCursor: undefined, history: await sink.onHistory?.() ?? history }, { ...sink, onSession: cursor => sink.onSession(cursor, threadId) });
     }
-    const id = thread.thread?.id;
+    const id = thread!.thread?.id;
     if (!id) throw new Error("Codex did not return a thread ID.");
     if (!threadId) await sink.onSession(id);
+    if (!guest) this.hold(app, id, { settings, chat: tools?.chat, grant: tools?.grant });
     const untold = threadId ? await this.updateInstructions(app, id, current) : null;
     if (!threadId) gave(id, current);
     // The next new chat is most likely started the same way (the same instructions, access and folder): have its thread ready.
@@ -645,7 +664,15 @@ export class CodexEngine implements Engine {
         cwd,
         approvalPolicy: policy,
         sandboxPolicy: sandboxPolicy(sandbox, guest || input.projectId ? [cwd] : [cwd, PATHS.files, PATHS.skills]),
-      }, 30_000);
+      }, 30_000).catch((error) => {
+        // Let go by Codex since (it was not, by Perry): resumed, as before it was kept.
+        if (rejoin && /not found|not loaded|no active|unknown thread/i.test(message(error))) return null;
+        throw error;
+      });
+      if (started === null) {
+        this.loaded.delete(id);
+        return await this.runTurn(input, sink);
+      }
       if (!started.turn?.id) throw new Error("Codex did not start a turn.");
       turnId = started.turn.id;
       running.turnId = turnId;
@@ -669,6 +696,7 @@ export class CodexEngine implements Engine {
       // A thread Codex still has loaded keeps the skills it was resumed with, so a skill added since would be
       // found in a chat with someone else: its thread is let go after each turn, and resumed afresh with the next.
       if (guest) void app.request("thread/unsubscribe", { threadId: id }).catch(() => {});
+      else if (this.loaded.has(id)) this.loaded.get(id)!.at = Date.now();
       app.off("item/agentMessage/delta", onDelta);
       app.off("item/started", onItemStarted);
       app.off("item/completed", onItemCompleted);
@@ -700,6 +728,7 @@ export class CodexEngine implements Engine {
       // Compacting loads the thread with none of its turn's settings; let go, the next turn resumes it with its own
       // (a chat with someone else keeps its lockdown and no skills, issue #163).
       await app.request("thread/unsubscribe", { threadId: cursor }).catch(() => {});
+      this.loaded.delete(cursor);
     }
     forget(cursor);
   }
@@ -801,7 +830,32 @@ export class CodexEngine implements Engine {
     }
   }
 
+  /** Keep a chat's thread as loaded with these settings; past LOADED_MAX, the one idle longest is let go. */
+  private hold(app: CodexAppServer, thread: string, held: { settings: string; chat?: string; grant?: string }) {
+    for (const [id, other] of this.loaded) if (other.app !== app || other.app.closed) this.loaded.delete(id);
+    this.loaded.set(thread, { app, ...held, at: Date.now() });
+    const idle = [...this.loaded].filter(([id]) => id !== thread && !this.turns.has(id)).sort((a, b) => a[1].at - b[1].at);
+    while (this.loaded.size > LOADED_MAX && idle.length) this.letGo(idle.shift()![0]);
+  }
+
+  private letGo(thread: string) {
+    const held = this.loaded.get(thread);
+    this.loaded.delete(thread);
+    if (held && !held.app.closed) void held.app.request("thread/unsubscribe", { threadId: thread }).catch(() => {});
+  }
+
+  /** The chats' loaded threads, with the grant each one's tools were given: the runner claims the chat's next turn with it. */
+  warm(): Array<{ chat: string; cursor: string; grant: string }> {
+    return [...this.loaded].flatMap(([cursor, held]) => held.app === this.app && !held.app.closed && held.chat && held.grant ? [{ chat: held.chat, cursor, grant: held.grant }] : []);
+  }
+
+  /** Let go of the loaded thread of each chat that is gone; one running a turn goes on. */
+  closeWarm(keep: (cursor: string) => boolean): void {
+    for (const thread of [...this.loaded.keys()]) if (!keep(thread) && !this.turns.has(thread)) this.letGo(thread);
+  }
+
   kill(): void {
+    this.loaded.clear();
     this.app?.close("SIGKILL");
   }
 
@@ -814,6 +868,7 @@ export class CodexEngine implements Engine {
   reload(): void {
     const app = this.app;
     this.app = null;
+    this.loaded.clear();
     this.lastAttempt = 0;
     this.comparedAt = 0;
     app?.close("SIGKILL");

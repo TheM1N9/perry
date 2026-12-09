@@ -43,7 +43,8 @@ async function composioDriver(): Promise<TriggerDriver> {
   return {
     async subscribe(apiKey, onEvent) {
       if (!apiKey) throw new Error("No Composio key.");
-      const composio = new Composio({ apiKey });
+      // Tracking is the SDK's, not a client's: one client that leaves it on turns it on for every other (convex/composio.ts).
+      const composio = new Composio({ apiKey, allowTracking: false, disableVersionCheck: true });
       await composio.triggers.subscribe(
         (data) => onEvent({ instanceIds: [data.id, data.metadata?.id].filter((id): id is string => Boolean(id)), event: describe(data) }),
         undefined,
@@ -77,7 +78,7 @@ function watchFolder(path: string, onFile: (file: string) => Promise<void>, onCl
       settling.delete(name);
       const file = join(path, name);
       let isFile = false;
-      try { isFile = statSync(file).isFile(); } catch {}
+      try { isFile = statSync(file).isFile(); } catch { /* gone again: handled below */ }
       // Gone again: if it comes back, it is new again.
       if (!isFile) { known.delete(name); return; }
       if (known.has(name)) return;

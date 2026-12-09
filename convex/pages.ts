@@ -5,8 +5,8 @@ import { action, internalMutation, internalQuery, mutation, query, type Mutation
 import { assertDashboardKey } from "./lib/auth";
 import { appended, cleanTitle, CONTENT_LIMIT, editSection, MEMORY_PAGE_LIMIT, tooLong } from "./lib/notes";
 import {
-  blockMarkdown, blocksOf, dayOfHeading, itemOf, JOURNEY_TITLE, journalTitle, peopleIn, personKey, PREFERENCES_SECTION, reconcile, removeLine, replaceLine, sameKey,
-  sectionFor, snippet, type PageKind,
+  blocksOf, dayOfHeading, itemOf, JOURNEY_TITLE, journalTitle, peopleIn, personKey, reconcile, removeLine, replaceLine, sameKey,
+  snippet, type PageKind,
 } from "./lib/pages";
 import { timezoneOf } from "./jobs";
 import { aliasesIn } from "./lib/recall";
@@ -446,277 +446,6 @@ export async function rewordLine(ctx: Writer, line: Line, text: string, author: 
   if (now && now.text !== text.trim()) await ctx.db.patch(line._id, { text: text.trim(), by: author.by, editedAt: Date.now(), embedding: undefined, embeddedWith: undefined });
 }
 
-// --- Memories from before pages, moved into them (issue #210, step 4) --------------------------------
-
-/**
- * A memory from before pages: a current row with no page that is not a line of
- * one of the owner's other pages. Perry moves each into its page when it
- * starts (migrate), after server/index.ts has written every row to a backup
- * file; one that cannot be moved stays as it is, and is still loaded and
- * recalled (standingFor).
- */
-const isLoose = (line: Line) => !line.pageId && !line.supersededBy && line.kind !== "page";
-
-/** Words that come back from a page as exactly one line: a blank line inside them would make two. */
-const oneLine = (text: string) => text.trim().replace(/\n\s*\n+/g, "\n");
-
-/**
- * Move every memory from before pages into its page, keeping the row: its id
- * (so citations, to-do links and asked threads hold), its words, layer, tags,
- * people, scope, source, origin and dates stay; it gains its page, place and
- * section, and when (migratedAt), and keeps its words as they were when they
- * had to become one line (migratedFrom). Pages it makes say so (migrated).
- * Lines are attached before the page is saved, so a save keeps them; one
- * whose words did not come back is left as it was rather than lost (spare).
- *
- * Idempotent: run whenever Perry starts and after an import, it moves what is
- * left, and nothing once done. Not after the owner moved them back out
- * (undoMigration), unless `again`.
- */
-export const migrate = internalMutation({
-  args: { again: v.optional(v.boolean()) },
-  returns: v.object({ moved: v.number(), kept: v.number(), pages: v.number(), skipped: v.boolean(), journalLines: v.optional(v.number()) }),
-  handler: async (ctx, args) => {
-    const install = await ctx.db.query("installation").first();
-    if (install?.memoriesInPages === "undone") {
-      if (!args.again) return { moved: 0, kept: 0, pages: 0, skipped: true };
-      await ctx.db.patch(install._id, { memoriesInPages: undefined });
-    }
-    const loose = (await ctx.db.query("memories").withIndex("by_created").collect()).filter(isLoose);
-    // Moving in again (`perry brain move-in`) puts projects' journal days back in their Journeys too (issue #227).
-    const journals = async () => (args.again ? { journalLines: (await mergeJournals(ctx)).lines } : {});
-    if (!loose.length) return { moved: 0, kept: 0, pages: 0, skipped: false, ...await journals() };
-    const timezone = await timezoneOf(ctx);
-    const groups = new Map<string, { place: Place; lines: Array<{ line: Line; section?: string }> }>();
-    for (const line of loose) {
-      const kind = line.kind === "profile" || line.kind === "daily" ? line.kind : "core";
-      // A day's note from before days were kept says the day it was made.
-      const day = line.day ?? new Date(line.createdAt).toLocaleDateString("en-CA", { timeZone: timezone });
-      const place = placeFor(kind, day, { conversationId: line.conversationId, projectId: line.projectId, about: line.about });
-      const section = kind === "profile" ? PREFERENCES_SECTION : place.kind === "remember" ? sectionFor(line.text, line.tags, line.about) : place.kind === "journey" ? journalTitle(day) : undefined;
-      const key = JSON.stringify(place.kind === "person" ? { kind: "person", name: personKey(place.name) } : place);
-      const group = groups.get(key) ?? { place, lines: [] };
-      group.lines.push({ line, section });
-      groups.set(key, group);
-    }
-    const now = Date.now();
-    let made = 0;
-    for (const { place, lines } of groups.values()) {
-      const existed = Boolean(await findPage(ctx, place));
-      let page = await memoryPage(ctx, place);
-      if (!existed) {
-        await ctx.db.patch(page._id, { migrated: true });
-        made++;
-      }
-      let content = page.content;
-      const spare = new Set<string>();
-      for (const { line, section } of lines.sort((a, b) => a.line.createdAt - b.line.createdAt)) {
-        // As the line will read back from the page, so the save keeps the row as it is (a leading checkbox, say, would not).
-        const once = oneLine(line.text);
-        const read = blocksOf(itemOf(once));
-        const text = read.length === 1 ? read[0].text : once;
-        const item = itemOf(text);
-        const placed = section ? editSection(content, section, item, "append") : null;
-        content = placed && "content" in placed ? placed.content : appended(content, item);
-        await ctx.db.patch(line._id, {
-          pageId: page._id, order: Number.MAX_SAFE_INTEGER, section, migratedAt: now,
-          ...(text !== line.text ? { text, migratedFrom: line.text, embedding: undefined, embeddedWith: undefined } : {}),
-        });
-        spare.add(line._id);
-      }
-      page = (await ctx.db.get(page._id))!;
-      await writePage(ctx, page, { content }, { by: "owner" }, { spare });
-    }
-    const moved = (await ctx.db.query("memories").withIndex("by_created").collect()).filter((line) => line.migratedAt === now).length;
-    return { moved, kept: loose.length - moved, pages: made, skipped: false, ...await journals() };
-  },
-});
-
-/**
- * Move memories back out of pages, exactly as they were before (`perry brain
- * move-back`): each moved row loses its page, place, section and migratedAt,
- * and gets its words back; their lines leave their pages; pages the move made
- * that are left empty are deleted. Lines of the owner's other pages, which
- * are made from them, go too (they come back when Perry starts). Memories
- * written in pages since stay, as the rows they are. Perry then leaves
- * memories where they are until `perry brain move-in`. With this, a Perry from
- * before pages reads memory as it was.
- */
-export const undoMigration = internalMutation({
-  args: {},
-  returns: v.object({ movedBack: v.number(), pagesDeleted: v.number(), linesDropped: v.number(), journalLines: v.number() }),
-  handler: async (ctx) => {
-    // Projects' Journeys go back to journal days of their own first (issue #227).
-    const journalLines = await splitJournals(ctx);
-    const all = await ctx.db.query("memories").withIndex("by_created").collect();
-    const moved = all.filter((line) => line.migratedAt);
-    const byPage = new Map<string, Line[]>();
-    for (const line of moved) if (line.pageId) byPage.set(line.pageId, [...(byPage.get(line.pageId) ?? []), line]);
-    for (const line of moved) {
-      await ctx.db.patch(line._id, {
-        pageId: undefined, order: undefined, section: undefined, migratedAt: undefined,
-        ...(line.migratedFrom !== undefined ? { text: line.migratedFrom, migratedFrom: undefined, embedding: undefined, embeddedWith: undefined } : {}),
-      });
-    }
-    let pagesDeleted = 0;
-    for (const [pageId, lines] of byPage) {
-      const page = await ctx.db.get(pageId as Id<"notes">);
-      if (!page) continue;
-      let content = page.content;
-      for (const line of lines) content = removeLine(content, line.text) ?? content;
-      await writePage(ctx, page, { content }, { by: "owner" });
-      const left = await linesOf(ctx, page._id);
-      if (page.migrated && !left.length && !content.trim() && page.kind !== "about") {
-        await removePage(ctx, page._id);
-        pagesDeleted++;
-      }
-    }
-    // The lines of the owner's other pages: an older Perry would take them for memories.
-    let linesDropped = 0;
-    for (const line of all) if (line.kind === "page") { await ctx.db.delete(line._id); linesDropped++; }
-    for (const page of await ctx.db.query("notes").collect()) if (page.linesAt !== undefined && !page.kind) await ctx.db.patch(page._id, { linesAt: undefined });
-    const install = await ctx.db.query("installation").first();
-    if (install) await ctx.db.patch(install._id, { memoriesInPages: "undone" });
-    return { movedBack: moved.length, pagesDeleted, linesDropped, journalLines };
-  },
-});
-
-// --- Projects' journal days, into their Journeys (issue #227) ---------------------------------------------
-
-/**
- * Projects kept a journal page a day once, read only in their own chats. Now
- * each project keeps one Journey: its running log, a heading a day, newest
- * last, tagged with the project and read from every chat of the owner's.
- * The move takes each project journal day's lines, in date order, into its
- * project's Journey under that day's heading, keeping each row (its id, words,
- * who wrote it, from which chat, when), and deletes the emptied day page. Each
- * moved row remembers the day page it came from (journalMove), so moving back
- * (undoMigration) makes it again as it was.
- *
- * Idempotent: run whenever Perry starts, after server/index.ts has written a
- * backup, and with `perry brain move-in`; nothing once done, and nothing after
- * the owner moved memories back out (memoriesInPages "undone").
- */
-async function mergeJournals(ctx: Writer): Promise<{ lines: number; pages: number }> {
-  const days = (await ctx.db.query("notes").withIndex("by_kind", (q) => q.eq("kind", "journal")).collect())
-    .filter((page) => page.kind === "journal" && page.projectId && page.day)
-    .sort((a, b) => a.day!.localeCompare(b.day!) || a.createdAt - b.createdAt);
-  const projects = new Map<string, Note[]>();
-  for (const page of days) projects.set(page.projectId!, [...(projects.get(page.projectId!) ?? []), page]);
-  const now = Date.now();
-  let lines = 0;
-  for (const [projectId, pages] of projects) {
-    const place = { kind: "journey" as const, projectId: projectId as Id<"projects"> };
-    const found = await findPage(ctx, place);
-    let journey = found ?? await memoryPage(ctx, place);
-    // A Journey the move made goes again when moving back empties it (splitJournals).
-    if (!found) await ctx.db.patch(journey._id, { migrated: true });
-    let content = journey.content;
-    const spare = new Set<string>();
-    for (let page of pages) {
-      // Lines for every block first, for a day saved before its lines were.
-      if (page.linesAt !== page.revision) {
-        await syncLines(ctx, page, { by: page.by, ...(page.from ? { from: page.from } : {}) }, page.updatedAt);
-        page = (await ctx.db.get(page._id))!;
-      }
-      const rows = (await linesOf(ctx, page._id)).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-      const blocks = blocksOf(page.content);
-      const heading = journalTitle(page.day!);
-      const taken = new Set<number>();
-      for (const row of rows) {
-        const at = placeOf(blocks, row, taken);
-        if (at >= 0) taken.add(at);
-        // Its Markdown as the day had it, so it reads back as the same line.
-        const words = at >= 0 ? blockMarkdown(page.content, blocks[at]) : itemOf(oneLine(row.text));
-        const placed = editSection(content, heading, words, "append");
-        content = "content" in placed ? placed.content : appended(content, words);
-        await ctx.db.patch(row._id, {
-          pageId: journey._id, order: Number.MAX_SAFE_INTEGER, section: heading, day: row.day ?? page.day,
-          journalMove: { at: now, day: page.day!, createdAt: page.createdAt, ...(row.section ? { section: row.section } : {}), ...(page.migrated ? { migrated: true } : {}), ...(page.pinned !== undefined ? { pinned: page.pinned } : {}) },
-        });
-        spare.add(row._id);
-      }
-      lines += rows.length;
-      await removePage(ctx, page._id);
-    }
-    journey = (await ctx.db.get(journey._id))!;
-    await writePage(ctx, journey, { content }, { by: "owner" }, { spare });
-  }
-  return { lines, pages: days.length };
-}
-
-/** Where a line's block is on its page: at its place, as the last save left it, else the first free block with its words; -1 with none. */
-function placeOf(blocks: ReturnType<typeof blocksOf>, line: Line, taken: Set<number>): number {
-  if (line.order !== undefined && blocks[line.order] && !taken.has(line.order) && sameKey(blocks[line.order].text) === sameKey(line.text)) return line.order;
-  return blocks.findIndex((block, index) => !taken.has(index) && sameKey(block.text) === sameKey(line.text));
-}
-
-/**
- * Moving back (undoMigration): every Journey's lines go to their project's
- * own page for their day, as projects kept them before, each day made again
- * as it was (journalMove), and kept to the project's chats again; the emptied
- * Journeys go. A Perry from before Journeys reads each project's days as it
- * did. Returns the lines moved.
- */
-async function splitJournals(ctx: Writer): Promise<number> {
-  const timezone = await timezoneOf(ctx);
-  let moved = 0;
-  for (const journey of (await ctx.db.query("notes").withIndex("by_kind", (q) => q.eq("kind", "journey")).collect()).filter((page) => page.kind === "journey" && page.projectId)) {
-    const rows = (await linesOf(ctx, journey._id)).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-    const blocks = blocksOf(journey.content);
-    const taken = new Set<number>();
-    const days = new Map<string, Array<{ line: Line; words: string }>>();
-    for (const line of rows) {
-      const at = placeOf(blocks, line, taken);
-      if (at >= 0) taken.add(at);
-      const day = line.journalMove?.day ?? line.day ?? dayOfHeading(line.section) ?? new Date(line.createdAt).toLocaleDateString("en-CA", { timeZone: timezone });
-      days.set(day, [...(days.get(day) ?? []), { line, words: at >= 0 ? blockMarkdown(journey.content, blocks[at]) : itemOf(oneLine(line.text)) }]);
-    }
-    for (const [day, items] of [...days].sort(([a], [b]) => a.localeCompare(b))) {
-      const place = { kind: "journal" as const, day, projectId: journey.projectId! };
-      const was = items.find((item) => item.line.journalMove)?.line.journalMove;
-      const found = await findPage(ctx, place);
-      let page = found ?? await memoryPage(ctx, place);
-      // Made again as it was; one no project day page was ever made for (written in the Journey since) was made by a move.
-      if (!found) await ctx.db.patch(page._id, { ...(was ? { createdAt: was.createdAt } : {}), ...(!was || was.migrated ? { migrated: true } : {}), ...(was?.pinned !== undefined ? { pinned: was.pinned } : {}) });
-      let content = page.content;
-      const spare = new Set<string>();
-      for (const { line, words } of items) {
-        const section = line.journalMove ? line.journalMove.section : undefined;
-        const placed = section ? editSection(content, section, words, "append") : null;
-        content = placed && "content" in placed ? placed.content : appended(content, words);
-        await ctx.db.patch(line._id, { pageId: page._id, order: Number.MAX_SAFE_INTEGER, section, journalMove: undefined });
-        spare.add(line._id);
-      }
-      page = (await ctx.db.get(page._id))!;
-      // Kept to the project's chats again: syncLines gives each line its page's project.
-      await writePage(ctx, page, { content }, { by: "owner" }, { spare });
-      moved += items.length;
-    }
-    await removePage(ctx, journey._id);
-  }
-  return moved;
-}
-
-/** How many project journal days wait to go into their Journeys: what moveJournals would take, after a backup (server/index.ts). */
-export const journalsWaiting = internalQuery({
-  args: {},
-  returns: v.number(),
-  handler: async (ctx) => {
-    if ((await ctx.db.query("installation").first())?.memoriesInPages === "undone") return 0;
-    return (await ctx.db.query("notes").withIndex("by_kind", (q) => q.eq("kind", "journal")).collect()).filter((page) => page.kind === "journal" && page.projectId).length;
-  },
-});
-
-export const moveJournals = internalMutation({
-  args: {},
-  returns: v.object({ lines: v.number(), pages: v.number() }),
-  handler: async (ctx) => {
-    if ((await ctx.db.query("installation").first())?.memoriesInPages === "undone") return { lines: 0, pages: 0 };
-    return await mergeJournals(ctx);
-  },
-});
-
 /**
  * The newest entry of each project's Journey, newest first: for a "Lately"
  * summary across projects in every chat (issue #220 may load it), since each
@@ -756,15 +485,12 @@ async function guestOnly(ctx: Reader, line: Line): Promise<boolean> {
 }
 
 /** A page in People for each of these names that has none yet, linked to their contact; the pages made. */
-export async function ensurePeople(ctx: Writer, names: string[], options: { migrated?: boolean } = {}): Promise<number> {
+export async function ensurePeople(ctx: Writer, names: string[]): Promise<number> {
   let made = 0;
   for (const name of names) {
     const found = await findPage(ctx, { kind: "person", name });
     const page = found ?? await memoryPage(ctx, { kind: "person", name });
-    if (!found) {
-      made++;
-      if (options.migrated) await ctx.db.patch(page._id, { migrated: true });
-    }
+    if (!found) made++;
     if (!page.contactId) {
       const contactId = await contactNamed(ctx, name);
       if (contactId) await ctx.db.patch(page._id, { contactId });
@@ -772,46 +498,6 @@ export async function ensurePeople(ctx: Writer, names: string[], options: { migr
   }
   return made;
 }
-
-/** The people named in the owner's memories (not those of chats with someone else). */
-async function peopleNamed(ctx: Reader): Promise<string[]> {
-  const names = new Map<string, string>();
-  for (const line of await ctx.db.query("memories").withIndex("by_created").collect()) {
-    if (line.supersededBy || line.kind === "page" || !line.about?.length || await guestOnly(ctx, line)) continue;
-    for (const name of peopleIn(line.about)) if (!names.has(personKey(name))) names.set(personKey(name), name);
-  }
-  return [...names.values()];
-}
-
-/** How many people named in memories have no page yet: what fixPeople would make. */
-export const peopleMissing = internalQuery({
-  args: {},
-  returns: v.number(),
-  handler: async (ctx) => {
-    // Memory moved back out of pages (undoMigration) stays as it is.
-    if ((await ctx.db.query("installation").first())?.memoriesInPages === "undone") return 0;
-    let missing = 0;
-    for (const name of await peopleNamed(ctx)) if (!await findPage(ctx, { kind: "person", name })) missing++;
-    return missing;
-  },
-});
-
-/**
- * For installs moved into pages before every person got a page (issue #218):
- * a page in People for each person a memory names, linked to their contact
- * when one has that name alone. It adds pages and nothing else: no memory
- * moves or changes, since each page shows the memories about its person
- * wherever they are (mentionsOf). Run whenever Perry starts and after an
- * import, after server/index.ts has backed up; nothing once done.
- */
-export const fixPeople = internalMutation({
-  args: {},
-  returns: v.object({ made: v.number() }),
-  handler: async (ctx) => {
-    if ((await ctx.db.query("installation").first())?.memoriesInPages === "undone") return { made: 0 };
-    return { made: await ensurePeople(ctx, await peopleNamed(ctx), { migrated: true }) };
-  },
-});
 
 export type Mention = { id: Id<"memories">; text: string; page: { id: Id<"notes">; title: string; kind?: PageKind }; day?: string };
 
@@ -928,6 +614,11 @@ export type Standing = {
   condensed: Array<{ pageId: Id<"notes">; title: string; section?: string; lines: number }>;
   /** Their names, for the dashboard ("Things to remember: Work"). */
   left: string[];
+  /**
+   * `standing` section by section, in its order: each as it is sent, with the
+   * heading of its part, so a turn can send only those that changed (memories.context).
+   */
+  pieces: Array<{ key: string; part: string; text: string }>;
 };
 
 type Entry = { text: string; id?: string; at?: number; outside?: boolean };
@@ -966,8 +657,8 @@ function condensedText(part: Part, section: Section, pointerOnly: boolean, room 
 }
 
 /**
- * What a chat's every turn starts with (memories.context): About me for the
- * instructions, whole; then as data the rest of what is pinned, in a fixed
+ * What a chat's every turn starts with (memories.context): About me, whole,
+ * as the owner's own word; then as data the rest of what is pinned, in a fixed
  * order (so an engine's prompt cache keeps it): the Lately page, Things to
  * remember, this chat's page, today's and yesterday's journal, memories not
  * yet in a page, and what the owner pinned, oldest pin first.
@@ -983,7 +674,7 @@ function condensedText(part: Part, section: Section, pointerOnly: boolean, room 
  */
 export async function standingFor(ctx: Reader, chatId?: Id<"conversations">, budget = pinnedBudget()): Promise<Standing> {
   const chat = chatId ? await ctx.db.get(chatId) : null;
-  const none: Standing = { about: "", standing: "", shown: [], used: 0, budget, condensed: [], left: [] };
+  const none: Standing = { about: "", standing: "", shown: [], used: 0, budget, condensed: [], left: [], pieces: [] };
   if (chat?.contactId) return none;
   const project = chat?.projectId;
   // A Journey is tagged with its project but read by every chat of the owner's (issue #227).
@@ -1023,8 +714,8 @@ export async function standingFor(ctx: Reader, chatId?: Id<"conversations">, bud
     return sections;
   };
 
-  // About me goes with the instructions, whole: it is the owner's own account of themselves. A line of it saved
-  // from outside is not the owner's, so it never goes with the instructions: it comes first in the data instead (#136).
+  // About me goes whole, as the owner's own word: it is their own account of themselves. A line of it saved from
+  // outside is not the owner's, so it never goes with it: it comes first in the data instead (#136).
   const aboutPage = (await ofKind("about")).find((page) => !page.projectId);
   const aboutParts: Part[] = [];
   const aboutOutside: Entry[] = [];
@@ -1036,7 +727,7 @@ export async function standingFor(ctx: Reader, chatId?: Id<"conversations">, bud
     const user = (await ctx.db.query("persona").withIndex("by_kind", (q) => q.eq("kind", "user")).order("desc").first())?.text?.trim();
     if (user) aboutParts.push({ title: "About the owner (USER.md)", sections: [{ entries: user.split(/\n{2,}/).map((text) => ({ text })) }], fixed: true });
   }
-  // Memories from before pages, until they are moved into theirs (pages.migrate).
+  // Memories from before pages that never moved into one (moved back out, or kept as they were): still loaded.
   const loose = (await ctx.db.query("memories").withIndex("by_page", (q) => q.eq("pageId", undefined)).collect()).filter((line) => !line.pageId && !line.supersededBy && line.kind !== "page"
     && (line.conversationId ? line.conversationId === chat?._id : !line.projectId || line.projectId === project));
   const asEntries = (lines: Line[]) => lines.map((line) => ({ text: memoryLine(line), id: line._id, at: lineAt(line) }));
@@ -1110,8 +801,9 @@ export async function standingFor(ctx: Reader, chatId?: Id<"conversations">, bud
   const room = summarized.length ? Math.max(0, Math.floor((budget - total()) / summarized.length)) : 0;
   const shown: string[] = [];
   const condensed: Standing["condensed"] = [];
-  const render = (part: Part, modeOf: (section: Section) => Choice["mode"]) => {
-    const body = part.sections.map((section) => {
+  const pieces: Standing["pieces"] = [];
+  const render = (part: Part, modeOf: (section: Section) => Choice["mode"], piece = false) => {
+    const texts = part.sections.map((section) => {
       const mode = modeOf(section);
       const heading = section.name ? `### ${section.name}${mode === "whole" ? "" : " (condensed)"}\n` : mode === "whole" ? "" : "(condensed)\n";
       if (mode === "whole") {
@@ -1120,14 +812,23 @@ export async function standingFor(ctx: Reader, chatId?: Id<"conversations">, bud
       }
       if (part.page) condensed.push({ pageId: part.page._id, title: part.page.title, ...(section.name ? { section: section.name } : {}), lines: section.entries.length });
       return `${heading}${condensedText(part, section, mode === "pointer", mode === "summary" ? room : 0)}`;
-    }).filter(Boolean).join("\n");
+    });
+    // A part's sections each go under its heading, so one that changed can go by itself; two of the same name stay apart.
+    const seen = new Map<string, number>();
+    if (piece) texts.forEach((text, index) => {
+      const name = part.sections[index].name ?? "";
+      const nth = seen.get(name) ?? 0;
+      seen.set(name, nth + 1);
+      if (text) pieces.push({ key: `${part.title}${name ? ` › ${name}` : ""}${nth ? ` (${nth + 1})` : ""}`, part: `## ${part.title}`, text });
+    });
+    const body = texts.filter(Boolean).join("\n");
     return body ? `## ${part.title}\n${body}` : "";
   };
   const about = aboutParts.map((part) => render(part, () => "whole")).filter(Boolean).join("\n\n");
   const modes = new Map(choices.map((choice) => [choice.section, choice.mode]));
-  const standing = parts.map((part) => render(part, (section) => modes.get(section) ?? "whole")).filter(Boolean).join("\n\n");
+  const standing = parts.map((part) => render(part, (section) => modes.get(section) ?? "whole", true)).filter(Boolean).join("\n\n");
   const left = [...new Set(condensed.map((item) => (item.section ? `${item.title}: ${item.section}` : item.title)))];
-  return { about, standing, shown, used: about.length + standing.length, budget, condensed, left };
+  return { about, standing, shown, used: about.length + standing.length, budget, condensed, left, pieces };
 }
 
 export const standing = internalQuery({
@@ -1411,48 +1112,5 @@ export const search = action({
       ...(hit.archivedAt ? { archived: true } : {}),
       score: hit.score,
     }));
-  },
-});
-
-// --- After an import ------------------------------------------------------------------------------
-
-/**
- * What an import brought in (`perry migrate`, a Convex export) is kept as Perry's own writes are (issue #137):
- * with every secret left out of it, each replaced by a note of what it was. Pages are written again, memories not
- * in a page and the versions of USER.md are changed where they stand. Returns how many of each changed.
- */
-export const scrubAll = internalMutation({
-  args: {},
-  returns: v.object({ pages: v.number(), memories: v.number(), versions: v.number() }),
-  handler: async (ctx) => {
-    const saved = await keptSecrets(ctx);
-    let pages = 0;
-    let memories = 0;
-    let versions = 0;
-    for (const page of await ctx.db.query("notes").collect()) {
-      const clean = scrub(page.content, saved);
-      if (!clean.found.length) continue;
-      try {
-        await writePage(ctx, page, { content: clean.text }, { by: "job" });
-        pages++;
-      } catch (error) {
-        console.error(`could not leave the secrets out of "${page.title}": ${String(error)}`);
-      }
-    }
-    for (const line of await ctx.db.query("memories").withIndex("by_page", (q) => q.eq("pageId", undefined)).collect()) {
-      if (line.pageId) continue;
-      const clean = scrub(line.text, saved);
-      if (!clean.found.length) continue;
-      await ctx.db.patch(line._id, { text: clean.text, embedding: undefined, embeddedWith: undefined, vectorKey: undefined });
-      memories++;
-    }
-    for (const row of await ctx.db.query("persona").collect()) {
-      const clean = row.text ? scrub(row.text, saved) : null;
-      if (!clean?.found.length) continue;
-      await ctx.db.patch(row._id, { text: clean.text });
-      versions++;
-    }
-    if (memories) await ctx.scheduler.runAfter(0, internal.memories.embedMissing, {});
-    return { pages, memories, versions };
   },
 });

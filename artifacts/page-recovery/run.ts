@@ -65,6 +65,14 @@ try {
     connected = await chromium.connectOverCDP(`http://127.0.0.1:${browser.port}`);
     page = connected.contexts()[0].pages().find((item: any) => item.url().startsWith(BASE));
     assert.ok(page);
+    // Each page load opens the change stream, and 250 ms after it opens the page asks every query again
+    // (client/backend.ts connect). An injected failure is answered once the stream is open, so that refresh
+    // meets the failed read waiting to retry and is not counted as a second retry on a slow runner.
+    let streamOpened: Promise<unknown> = Promise.resolve();
+    page.on("request", (request: any) => { if (request.url().endsWith("/api/backend/events")) streamOpened = request.response().catch(() => null); });
+    // A recovered read waits out the injected failure, which is held up to 5 s for the change stream (above), then the
+    // client's retry: on a slow Windows runner the hold alone used up a 5 s budget.
+    const RECOVERY_MS = 20_000;
     const pendingResponses = new Set<Promise<void>>();
     const responseReadFailures: Array<{ path: string; error: string }> = [];
     await page.route("**/api/backend/call", async (route: any) => {
@@ -72,6 +80,9 @@ try {
       requests.push({ path, ...(injected ? { fault: injected.status } : {}) });
       if (injected?.remaining !== undefined) injected.remaining--;
       if (injected) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([streamOpened, new Promise(done => { timer = setTimeout(done, 5_000); })]);
+        clearTimeout(timer);
         await beforeFaultResponse?.();
         const headers = {
           ...(injected.retryAfter ? { "retry-after": injected.retryAfter } : {}),
@@ -98,14 +109,14 @@ try {
       for (const status of [500, 502, 503, 504]) {
         const before = count("notes:list");
         fault = { path: "notes:list", status, error: "Synthetic temporary server failure", remaining: 1 };
-        await gotoBrain(); await noteLink().waitFor({ timeout: 5_000 });
+        await gotoBrain(); await noteLink().waitFor({ timeout: RECOVERY_MS });
         assert.equal(await boundary().count(), 0);
         assert.equal(count("notes:list") - before, 2);
         check(`transientRead${status}RecoversWithoutBoundary`, true);
       }
       const beforeShell = count("dashboard:listChats");
       fault = { path: "dashboard:listChats", status: 500, error: "Synthetic temporary shared-shell failure", remaining: 1 };
-      const shellRecovered = page.waitForResponse((reply: any) => reply.url().endsWith("/api/backend/call") && reply.request().postDataJSON()?.path === "dashboard:listChats" && reply.status() === 200, { timeout: 5_000 });
+      const shellRecovered = page.waitForResponse((reply: any) => reply.url().endsWith("/api/backend/call") && reply.request().postDataJSON()?.path === "dashboard:listChats" && reply.status() === 200, { timeout: RECOVERY_MS });
       await gotoBrain(); await shellRecovered; await noteLink().waitFor();
       assert.equal(await boundary().count(), 0);
       assert.equal(count("dashboard:listChats") - beforeShell, 2);
@@ -113,7 +124,7 @@ try {
 
       const beforeChat = count("dashboard:getChatMessages");
       fault = { path: "dashboard:getChatMessages", status: 500, error: "Synthetic temporary chat-history failure", remaining: 1 };
-      const chatRecovered = page.waitForResponse((reply: any) => reply.url().endsWith("/api/backend/call") && reply.request().postDataJSON()?.path === "dashboard:getChatMessages" && reply.status() === 200, { timeout: 5_000 });
+      const chatRecovered = page.waitForResponse((reply: any) => reply.url().endsWith("/api/backend/call") && reply.request().postDataJSON()?.path === "dashboard:getChatMessages" && reply.status() === 200, { timeout: RECOVERY_MS });
       await page.goto(`${BASE}/chat/${chatId}`); await chatRecovered; await page.locator("#composer").waitFor();
       assert.equal(await boundary().count(), 0);
       assert.equal(count("dashboard:getChatMessages") - beforeChat, 2);
@@ -175,8 +186,16 @@ try {
       await noteLink().waitFor();
       check("changedDashboardBuildOffersReloadAndRecovers", true);
 
-      fault = { path: "notes:list", status: 500, error: "Synthetic failure before navigation", retryAfter: "2.137" };
-      const beforeLeave = count("notes:list");
+      // Armed when /brain commits, not before the navigation: the page being left can still refresh notes:list, and the
+      // timer patch below would then run in a document that the navigation is tearing down.
+      let beforeLeave = 0;
+      const arm = (frame: any) => {
+        if (frame !== page.mainFrame() || !frame.url().endsWith("/brain")) return;
+        page.off("framenavigated", arm);
+        beforeLeave = count("notes:list");
+        fault = { path: "notes:list", status: 500, error: "Synthetic failure before navigation", retryAfter: "2.137" };
+      };
+      page.on("framenavigated", arm);
       beforeFaultResponse = () => page.evaluate(() => {
         const nativeTimeout = window.setTimeout, nativeClearTimeout = window.clearTimeout;
         const observation = { timer: undefined as number | undefined, cancelled: false };
@@ -201,6 +220,7 @@ try {
         notes.navigationRetryCancelled = true;
         assert.equal(count("notes:list") - beforeLeave, 1);
       } finally {
+        page.off("framenavigated", arm);
         beforeFaultResponse = undefined;
         await page.evaluate(() => {
           (window as any).__restoreNavigationTimer?.();
@@ -232,7 +252,7 @@ try {
       const beforeMissing = count("notes:list");
       await gotoBrain(); await boundary().waitFor();
       assert.equal(count("notes:list") - beforeMissing, 1);
-      assert.ok(await page.getByText("Perry's server is running older code than this page. Restart Perry with perry update, then reload.", { exact: true }).isVisible());
+      assert.ok(await page.getByText("Perry's server is running older code than this page. Choose Update Perry in the Perry app's menu on his computer, then reload.", { exact: true }).isVisible());
       check("unknownFunctionExplainsServerUpdate", true);
       await recover("notes:list", "updatedServerPageRetriesImmediately");
 
@@ -246,20 +266,22 @@ try {
       await recover("dashboard:listChats", "immediateShellRetryFetchesOnce");
 
       fault = { path: "dashboard:listChats", status: 401, error: "The dashboard key does not match DASHBOARD_KEY" };
-      await gotoBrain(); await page.getByRole("heading", { name: "That key was rejected", exact: true }).waitFor();
+      await gotoBrain(); await page.getByRole("heading", { name: "This browser was signed out", exact: true }).waitFor();
       assert.equal(await noteLink().count(), 0); assert.equal(await library().count(), 0);
       check("rejectedSharedKeyHidesPrivateContent", true);
       await page.getByRole("button", { name: "Unlock again", exact: true }).click();
       await page.getByRole("heading", { name: "Unlock Perry", exact: true }).waitFor();
       assert.equal(await page.evaluate(() => localStorage.getItem("perry.dashboard.key")), null);
-      check("unlockAgainRemovesRememberedKey", true);
+      await app.until(() => page.evaluate(() => fetch("/api/session").then(r => r.json()).then(b => b.unlocked === false)), "session ended");
+      check("unlockAgainEndsSession", true);
       fault = undefined;
       await page.getByLabel("Dashboard key", { exact: true }).fill("wrong-fixture-key");
-      const rejected = page.waitForResponse((reply: any) => reply.url().endsWith("/api/backend/call") && reply.request().postDataJSON()?.path === "dashboard:getStatus");
+      const rejected = page.waitForResponse((reply: any) => reply.url().endsWith("/api/session") && reply.request().method() === "POST");
       await page.getByRole("button", { name: "Continue", exact: true }).click();
       assert.equal((await rejected).status(), 401);
       await page.getByText("That key doesn't match this Perry. Copy it again and try once more.", { exact: true }).waitFor();
       assert.equal(await page.evaluate(() => localStorage.getItem("perry.dashboard.key")), null);
+      assert.equal(await page.evaluate(() => fetch("/api/session").then(r => r.json()).then(b => b.unlocked)), false);
       assert.equal(await noteLink().count(), 0);
       check("wrongReplacementKeyIsRefusedWithoutUnlocking", true);
       const beforeUnlock = count("dashboard:getStatus");
@@ -268,10 +290,14 @@ try {
       await page.getByRole("button", { name: "Continue", exact: true }).click();
       await noteLink().waitFor();
       assert.ok(count("dashboard:getStatus") > beforeUnlock);
-      assert.equal(await page.evaluate(() => localStorage.getItem("perry.dashboard.key")), KEY);
+      // The key is handed to the server, never kept by the page (issue #404).
+      assert.equal(await page.evaluate(() => localStorage.getItem("perry.dashboard.key")), null);
+      assert.equal(await page.evaluate(() => fetch("/api/session").then(r => r.json()).then(b => b.unlocked)), true);
       check("correctReplacementKeyFetchesAndRestoresContent", true);
       assert.equal(fault.remaining, 0);
-      assert.ok(count("dashboard:getStatus") - beforeUnlock >= 2);
+      // The key is checked by POST /api/session now, so the page opens before the failed status read is retried.
+      await app.until(() => count("dashboard:getStatus") - beforeUnlock >= 2, "status read retried after its transient failure", 15);
+      assert.equal(await boundary().count(), 0);
       check("unlockQueryRecoversFromTransientServerFailure", true);
 
       fault = { path: "notes:create", status: 500, error: "Synthetic failed owner write" };

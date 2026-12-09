@@ -10,6 +10,7 @@ export function MessageDeliveryStatus({ delivery }: { delivery?: MessageDelivery
     uploading: [delivery.upload ? `Uploading ${delivery.upload.index} of ${delivery.upload.total}` : "Uploading attachments", "Your message appears immediately. Its attachments are still uploading."],
     sending: ["Sending…", "Waiting for Perry to confirm this message."],
     preparing: ["Preparing message", "Perry has your message and is preparing its context and attachments."],
+    transcribing: ["Transcribing…", "Perry is writing down your voice note on its computer before replying."],
     queued: ["Queued for a reply", "This message is saved in Perry's queue and has not started in the engine."],
     starting: [`Starting ${engine}`, "The runner has picked up this message and is starting the engine."],
     waiting: [`Queued for ${engine}`, "This update is waiting to join the current reply. The engine may finish its current step first."],

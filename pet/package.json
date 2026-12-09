@@ -6,9 +6,13 @@
   "type": "module",
   "main": "main.js",
   "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "desktop": "electron . --desktop"
+  },
   "dependencies": {
     "@huggingface/transformers": "4.3.0",
     "electron": "44.9.1",
+    "electron-updater": "6.8.11",
     "uiohook-napi": "1.5.5"
   }
 }

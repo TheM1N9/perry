@@ -40,6 +40,8 @@ export async function perry(options: {
   name: string; outDir: string; runnerEnv: (home: string) => Record<string, string>; engine?: "codex" | "claude" | "grok" | "antigravity" | null;
   /** For the server and the runner both, set after the owner's own are taken out: stand-ins for Telegram or WhatsApp. */
   env?: Record<string, string>;
+  /** Where the server listens; unset, Next's default (every address). */
+  host?: string;
 }) {
   mkdirSync(options.outDir, { recursive: true });
   const PORT = await freePort();
@@ -61,7 +63,7 @@ export async function perry(options: {
   const children: ChildProcess[] = [];
   const start = (name: "server" | "runner"): ChildProcess => {
     const [command, args]: [string, string[]] = name === "server"
-      ? ["node", [join(REPO, "node_modules", "next", "dist", "bin", "next"), "start", "-p", String(PORT)]]
+      ? ["node", [join(REPO, "node_modules", "next", "dist", "bin", "next"), "start", "-p", String(PORT), ...(options.host ? ["-H", options.host] : [])]]
       : [process.execPath, [join(REPO, "runner", "index.ts")]];
     const child = spawn(command, args, { cwd: REPO, env: name === "runner" ? { ...env, ...options.runnerEnv(home) } : env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     child.stdout?.on("data", (chunk: Buffer) => { logs[name] += chunk; });
@@ -101,7 +103,14 @@ process.stdout.write(JSON.stringify(/^\\s*select/i.test(process.argv[2]) ? state
   const turnsOf = (chat: string) => rows("codexTurns").filter((turn) => turn.conversationId === chat).sort((a, b) => a.createdAt - b.createdAt);
 
   type Chat = { isRunning: boolean; streaming?: string; lastError?: string; engine: string; model?: string; title: string };
-  const getChat = (id: string) => call<Chat>("dashboard:getChat", { key: KEY, id });
+  // The streaming text is its own query (turnStreams.getChatStream), not part of getChat.
+  const getChat = async (id: string): Promise<Chat> => {
+    const chat = await call<Chat | null>("dashboard:getChat", { key: KEY, id });
+    // A chat that isn't there fails the wait for it, never reads as idle.
+    if (!chat) throw new Error(`no chat ${id}`);
+    const streaming = chat.isRunning ? await call<string | null>("turnStreams:getChatStream", { key: KEY, id }) : null;
+    return { ...chat, ...(streaming ? { streaming } : {}) };
+  };
   const messagesOf = async (id: string) => (await call<{ page: Array<{ role: string; text: string; createdAt: number }> }>("dashboard:getChatMessages", { key: KEY, id, paginationOpts: { numItems: 50, cursor: null } }))
     .page.sort((a, b) => a.createdAt - b.createdAt);
   const lastReply = async (id: string) => (await messagesOf(id)).filter((message) => message.role === "assistant").at(-1)?.text ?? "";

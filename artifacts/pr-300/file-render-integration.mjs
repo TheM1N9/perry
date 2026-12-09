@@ -15,7 +15,7 @@ registerHooks({
     if (specifier.startsWith("@/")) specifier=pathToFileURL(resolve(repo,specifier.slice(2))).href;
     try {return next(specifier,context);} catch(error) {
       if (!specifier.startsWith("file:") && !specifier.startsWith(".")) throw error;
-      for(const extension of [".tsx",".ts"]) {try{return next(specifier+extension,context);}catch{}}
+      for(const extension of [".tsx",".ts",".js"]) {try{return next(specifier+extension,context);}catch{}}
       throw error;
     }
   },

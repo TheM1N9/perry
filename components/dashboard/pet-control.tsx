@@ -9,7 +9,7 @@ import { useSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { PlatypusArt } from "./platypus";
+import { PlatypusArt } from "./platypus-art";
 
 /**
  * The desktop pet, from the dashboard: whether he is on the screen of the
@@ -25,27 +25,25 @@ export function PetControl() {
   // It runs as long as setup takes, minutes the first time; the page follows it in pet.status, not in this call.
   const start = (which: typeof turnOn) => void which({ key: dashboardKey }).catch((cause) => toast.error(errorText(cause)));
 
-  if (pet === undefined) return <Skeleton className="h-14 rounded-xl" />;
+  if (pet === undefined) return <div data-slot="setting-row" className="py-3"><Skeleton className="h-11 rounded-lg" /></div>;
   const working = pet.setup?.state === "working";
   const failed = pet.setup?.state === "failed" ? pet.setup : null;
 
   return (
-    <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-      <PlatypusArt head asleep={!pet.running && !working} hat={pet.running || working} className="size-14 shrink-0 rounded-full bg-brand-soft" />
+    <div data-slot="setting-row" className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:gap-4">
+      <PlatypusArt head asleep={!pet.running && !working} hat={pet.running || working} className="size-11 shrink-0 rounded-full bg-brand-soft" />
       <div className="min-w-0 flex-1" aria-live="polite">
         {working ? (
-          <p className="flex items-center gap-2 font-medium">
+          <p className="flex items-center gap-2 text-sm font-medium">
             <Spinner />{pet.setup?.step ?? (pet.setup?.action === "off" ? "Turning him off…" : "Getting him ready…")}
           </p>
         ) : pet.running ? (
-          <p className="flex items-center gap-1.5 font-medium text-success"><CheckIcon className="size-4" />On your desktop</p>
+          <p className="flex items-center gap-1.5 text-sm font-medium text-success"><CheckIcon className="size-4" />On your desktop</p>
         ) : (
-          <p className="font-medium">Not on your desktop</p>
+          <p className="text-sm font-medium">Not on your desktop</p>
         )}
-        <p className="mt-0.5 text-sm text-pretty text-muted-foreground">
-          {working && pet.setup?.action === "on"
-            ? `On ${pet.host}. The first time installs him (under 1 GB) in a few minutes.`
-            : pet.running ? `On ${pet.host}; he starts with it.` : `He'd appear on ${pet.host} and start with it.`}
+        <p className="mt-0.5 truncate text-xs text-muted-foreground">
+          {working && pet.setup?.action === "on" ? "The first time takes a few minutes (under 1 GB)." : pet.host}
         </p>
         {failed && !working && (
           <div role="alert" className="mt-2 flex items-start gap-1.5 text-sm text-destructive">

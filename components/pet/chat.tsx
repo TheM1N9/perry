@@ -24,6 +24,7 @@ import { StatusIndicator } from "@/components/dashboard/status-indicator";
 import { ChatAnnouncer } from "@/components/dashboard/chat-announcer";
 import { describe, holdProblem } from "@/convex/lib/shortcuts";
 import { Empty } from "./empty";
+import { useYourChats } from "./recent-chats";
 import { PetTip } from "./tip";
 import { Listening, MicButton, type Voice } from "./voice";
 
@@ -55,8 +56,10 @@ export async function keepPicture(image: string): Promise<{ path: string; fileNa
   return { path: body.path, fileName, size: file.size };
 }
 
-export function PetChat({ chatId, onChatId, draft, onDraft, open, voice, hotkey, hold, byHotkey, sendSignal, onTalk, onTalkSend, onTalkCancel, onRetry, onSent, teachKeys, notice, learned, shot, onShot, onLook, lookKeys }: {
+export function PetChat({ chatId, choosing = null, onChatId, draft, onDraft, open, voice, hotkey, hold, byHotkey, sendSignal, onTalk, onTalkSend, onTalkCancel, onRetry, onSent, teachKeys, notice, learned, shot, onShot, onLook, lookKeys }: {
   chatId: PetChatId;
+  /** A chat picked but not yet found (getChat still asking): not a new chat, and nothing is sent until it is known. */
+  choosing?: PetChatId;
   onChatId: (id: PetChatId) => void;
   draft: string;
   onDraft: (text: string) => void;
@@ -90,7 +93,9 @@ export function PetChat({ chatId, onChatId, draft, onDraft, open, voice, hotkey,
   lookKeys?: string | null;
 }) {
   const key = useDashboardKey();
-  const chats = useQuery(api.dashboard.listChats, { key });
+  const yourChats = useYourChats(key);
+  // The open chat as the list shows it, whether or not it is among the newest: its status is what is announced.
+  const summary = useQuery(api.dashboard.chatSummary, chatId ? { key, id: chatId } : "skip");
   const chat = useQuery(api.dashboard.getChat, chatId ? { key, id: chatId } : "skip");
   const stream = useQuery(api.turnStreams.getChatStream, chatId ? { key, id: chatId } : "skip");
   const streaming = useTypewriter(stream ?? "", chatId);
@@ -125,9 +130,13 @@ export function PetChat({ chatId, onChatId, draft, onDraft, open, voice, hotkey,
   const picture = shot ? shot[shot.use] ?? null : null;
   const current = useRef({ chatId, draft, shot });
   useLayoutEffect(() => { current.current = { chatId, draft, shot }; }, [chatId, draft, shot]);
+  /** The picked chat a send waits for; another chat picked meanwhile drops it (the draft stays). */
+  const held = useRef<PetChatId>(null);
   const send = async () => {
     const text = draft.trim();
     if ((!text && !picture) || sending || submitting.current) return;
+    // Sent once the picked chat is known, to it, rather than to a new chat now.
+    if (choosing) { held.current = choosing; return; }
     // "/note <words>": into the Inbox note at once, with no reply to wait for.
     if (!picture && /^\/note(\s|$)/i.test(text)) {
       const words = text.slice(5).trim();
@@ -177,6 +186,13 @@ export function PetChat({ chatId, onChatId, draft, onDraft, open, voice, hotkey,
     void send();
     // Only a new signal sends; send itself changes with every keystroke.
   }, [sendSignal]);
+  useEffect(() => {
+    if (choosing || !held.current) return;
+    const waited = held.current;
+    held.current = null;
+    if (chatId === waited) void send();
+    // Only the picked chat becoming known sends what waited on it.
+  }, [choosing, chatId]);
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
@@ -185,13 +201,13 @@ export function PetChat({ chatId, onChatId, draft, onDraft, open, voice, hotkey,
   };
 
   // Your chats, as the dashboard's sidebar lists them; a schedule's chat is read there.
-  const yours = (chats ?? []).filter((item) => !item.jobId).slice(0, 8);
-  const title = chatId ? chats?.find((item) => item.id === chatId)?.title ?? chat?.title ?? "Chat" : "New chat";
+  const yours = yourChats ?? [];
+  const title = chatId ? summary?.title ?? chat?.title ?? "Chat" : choosing ? "Chat" : "New chat";
   const running = Boolean(chat?.isRunning);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <ChatAnnouncer chatId={chatId} status={chatId ? chats?.find((item) => item.id === chatId)?.status : undefined} />
+      <ChatAnnouncer chatId={chatId} status={chatId ? summary?.status : undefined} />
       <div className="flex items-center gap-0.5 border-b px-2.5 pb-1.5">
         {/* Your chats, as a menu: arrow keys, Esc and a click outside close it; data-solid, or the window would let its clicks through. */}
         <DropdownMenu>
@@ -205,7 +221,7 @@ export function PetChat({ chatId, onChatId, draft, onDraft, open, voice, hotkey,
               {yours.map((item) => (
                 <DropdownMenuRadioItem key={item.id} value={item.id} closeOnClick className="gap-2">
                   <span className={cn("min-w-0 flex-1 truncate", item.naming && "shimmer motion-reduce:shimmer-none")}>{item.title}</span>
-                  <StatusIndicator status={item.status} unseen={item.unseen && item.id !== chatId} />
+                  <StatusIndicator status={item.status} unseen={item.unseen && item.id !== chatId} since={item.workingSince} />
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
@@ -224,7 +240,7 @@ export function PetChat({ chatId, onChatId, draft, onDraft, open, voice, hotkey,
 
       <ScrollArea viewportRef={scroller} className="min-h-0 flex-1">
       <div className="flex min-h-full flex-col gap-3 px-4 pt-3 pb-2 [&_.prose-chat]:text-sm [&_.prose-chat]:leading-[1.6]" aria-live="polite">
-        {!chatId && (<div className="flex flex-1 flex-col justify-center pb-3">
+        {!chatId && !choosing && (<div className="flex flex-1 flex-col justify-center pb-3">
           <Empty title="What can I do for you?" awake className="pt-0">
             {voice && hotkey && teachKeys !== false ? (holdProblem(hold)
               ? <>Type, or tap <Kbd>{keys(hotkey)}</Kbd> anywhere, talk, and tap it again.</>

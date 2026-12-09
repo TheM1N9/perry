@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "Perry",
+    "slug": "perry",
+    "version": "0.1.0",
+    "scheme": "perry",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "app.perry.mobile",
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true },
+        "NSLocalNetworkUsageDescription": "Perry connects to Perry on your computer over your local network."
+      }
+    },
+    "android": {
+      "package": "app.perry.mobile"
+    },
+    "web": { "output": "single" },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      ["expo-secure-store", { "faceIDPermission": false }],
+      "expo-notifications",
+      ["expo-camera", { "cameraPermission": "Perry uses the camera to scan the pairing code and to send photos you take.", "microphonePermission": "Perry uses the microphone to record the voice notes you send." }],
+      ["expo-audio", { "microphonePermission": "Perry uses the microphone to record the voice notes you send.", "enableBackgroundPlayback": false }],
+      ["expo-image-picker", { "cameraPermission": "Perry uses the camera to scan the pairing code and to send photos you take.", "photosPermission": "Perry reads the photos you choose to send.", "microphonePermission": "Perry uses the microphone to record the voice notes you send." }],
+      ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }]
+    ]
+  }
+}

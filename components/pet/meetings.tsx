@@ -30,6 +30,8 @@ export type MeetingBridge = {
   /** A meeting's notes were written; the pet says so if it recorded that one. */
   meetingWritten?: (meeting: { id: string; title: string }) => void;
   onCallActive?: (listener: (active: boolean) => void) => () => void;
+  /** The Notetaker's pill (pet/meeting-notice.js) changed what it shows, so he can react: he looks up at a question and nods at notes ready. */
+  onMeetingNotice?: (listener: (kind: "ask" | "recording" | "ready" | "other" | null) => void) => () => void;
   setListenHotkey?: (accelerator: string) => Promise<HotkeyState>;
   show?: () => void;
   setMeetingSuggestions?: (config: { paused: boolean; headsUp: boolean; notice: boolean; upcoming: Array<{ eventId: string; title: string; startsAt: number; endsAt: number; joinUrl?: string }> }) => void;
@@ -105,9 +107,13 @@ export function useMeetings(key: string, now: number, paused: boolean) {
     if (writtenId && writtenTitle) bridge?.meetingWritten?.({ id: writtenId, title: writtenTitle });
   }, [bridge, writtenId, writtenTitle]);
 
-  const upcoming = !bridge?.setMeetingSuggestions && !paused && data?.headsUp && state.phase === "off"
+  const asking = !bridge?.setMeetingSuggestions && !paused && data?.headsUp && state.phase === "off";
+  const upcoming = asking
     ? data.upcoming.find((event) => now >= event.startsAt - 2 * 60_000 && now <= event.startsAt + 10 * 60_000 && now < event.endsAt)
     : undefined;
+  /** When a meeting's "Starting soon" comes and goes, for his clock to wake then (pet.tsx's moments). */
+  // The window above includes its last millisecond, so the prompt goes the one after it.
+  const edges = asking ? data.upcoming.flatMap((event) => [event.startsAt - 2 * 60_000, event.startsAt + 10 * 60_000 + 1, event.endsAt]) : [];
   const notice = !bridge?.setMeetingSuggestions && !paused && state.phase === "off" && data?.notice && call && !callHidden;
   const prompt = upcoming?.eventId ?? (notice ? "call" : null);
   useEffect(() => {
@@ -116,7 +122,7 @@ export function useMeetings(key: string, now: number, paused: boolean) {
   }, [bridge, prompt]);
 
   return {
-    state, upcoming, notice, start, stop, hotkey, nativeControls: bridge?.meetingControls === true,
+    state, upcoming, edges, notice, start, stop, hotkey, nativeControls: bridge?.meetingControls === true,
     /** The language speech is written down in; "auto" only the cloud model can do, so talking falls back to the default. */
     language: data?.language && data.language !== "auto" ? data.language : undefined,
     dismiss: () => {

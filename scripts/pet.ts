@@ -25,11 +25,14 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { holderOf, installedApp } from "../pet/holder.js";
 import { installMacPetLauncher, removeMacPetLauncher } from "../pet/macos-app.js";
 import { bold, dim, done, red, run, spinner, tail, yellow, type Spinner } from "./lib";
 import { PORT, REPO, dashboardUp, exec, nodePath, readEnvFile, tool, waitFor } from "./perry";
 
 const PET = join(REPO, "pet");
+/** Perry's folder, where the app says whether it is running and where the installed one is (pet/holder.js). */
+export const HOME = process.env.PERRY_HOME ?? join(homedir(), ".perry");
 /**
  * What his start-at-login entry is called. A Perry with its own PERRY_HOME (a
  * second checkout, a test) gets its own, so it never replaces another's.
@@ -130,7 +133,7 @@ export function launch(program: string, args: string[] = [], app = PET) {
   // Set, Electron would run as plain Node and never open a window.
   delete env.ELECTRON_RUN_AS_NODE;
   const bundle = program.match(/^(.*\.app)\/Contents\/MacOS\//)?.[1];
-  if (process.platform === "darwin" && bundle && (!args.length || args.includes("--restart"))) {
+  if (process.platform === "darwin" && bundle && (!args.length || args.includes("--restart") || args.includes("--desktop"))) {
     const passed = Object.entries(env).filter(([name, value]) => value !== undefined && (name.startsWith("PERRY_") || name === "DASHBOARD_KEY"));
     // -n: a new one even while another app on this Electron runs; -g: without taking the focus.
     const opening = ["-n", "-g", "-a", bundle, ...passed.flatMap(([name, value]) => ["--env", `${name}=${value}`]), "--args", app, ...args];
@@ -226,7 +229,8 @@ export async function off(): Promise<boolean> {
   stopStartingAtLogin();
   if (installed()) {
     const program = await electron();
-    if (program.path) launch(program.path, ["--quit"]);
+    // --keep-app --pet-off: the desktop app, if he is part of it, stays, and only he goes.
+    if (program.path) launch(program.path, ["--quit", "--keep-app", "--pet-off"]);
   }
   await done("stopped, and no longer starts at login");
   return true;
@@ -243,18 +247,42 @@ function startsAtLogin(): boolean {
   return existsSync(autostartFile()!);
 }
 
-/** `perry stop`: he goes with Perry, having nothing behind him. He still starts at login as before. */
+/**
+ * `perry stop`: he goes with Perry, having nothing behind him. He still starts at login as before. The desktop
+ * app stays (--keep-app): it says Perry stopped, and starts him again from its menu.
+ */
 export async function quit() {
   if (!installed()) return;
   const program = await electron();
-  if (program.path) launch(program.path, ["--quit"]);
+  if (program.path) launch(program.path, ["--quit", "--keep-app"]);
 }
 
-/** `perry start`: he starts with Perry, if he is one to start at login. Already running, he just shows. */
+/** The installed desktop app, opened in its tray as at login: on a Mac as an app, through `open`, for its own permissions. */
+export function openInstalled(app: { program: string; args: string[]; bundle?: string }, args = app.args) {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  if (process.platform === "darwin" && app.bundle) {
+    spawn("open", ["-g", "-a", app.bundle, "--args", ...args], { env, detached: true, stdio: "ignore" }).unref();
+    return;
+  }
+  spawn(app.program, args, { env, detached: true, stdio: "ignore", windowsHide: true }).unref();
+}
+
+/**
+ * `perry start`: he starts with Perry, if he is one to start at login. Already running, he just shows. One app,
+ * never two: with Perry's desktop app running, it already does everything he did (pet/duties.js), and keeps him
+ * shown or not as the owner left him there; with it installed and not running, it is what starts, in its tray.
+ */
 export async function resume() {
-  if (!installed() || !startsAtLogin()) return;
+  const running = holderOf(HOME);
+  if (running?.desktop || !startsAtLogin()) return;
+  // Not running: the installed app, rather than Electron from the checkout beside it.
+  const app = running ? null : installedApp(HOME);
+  if (app) return openInstalled(app);
+  if (!installed()) return;
   const program = await electron();
-  if (program.path) launch(program.path);
+  // --resume: a desktop app that started meanwhile is left as it is.
+  if (program.path) launch(program.path, ["--resume"]);
 }
 
 /**
@@ -264,7 +292,8 @@ export async function resume() {
  */
 export function changedSince(from: string | undefined): boolean {
   if (!from) return true;
-  return exec(tool("git", ["diff", "--quiet", from, "HEAD", "--", "pet"]), { quiet: true }).code !== 0;
+  // pet/installer only packages him (docs/desktop-install.md): nothing a running pet loads.
+  return exec(tool("git", ["diff", "--quiet", from, "HEAD", "--", "pet", ":!pet/installer"]), { quiet: true }).code !== 0;
 }
 
 /**
@@ -289,10 +318,23 @@ export async function refresh({ restart = false }: { restart?: boolean } = {}) {
   updating.succeed(restart ? "desktop pet restarted on his new version" : "desktop pet updated");
 }
 
+/**
+ * `perry pet reload`: a running pet loads his page again, with the dashboard key
+ * now in .env.local, after Settings rotates it. A pet that is not running stays off.
+ */
+async function reload(): Promise<boolean> {
+  if (!installed()) return true;
+  const program = await electron();
+  // --new-key: the desktop app leaves a page alone whose session still works (pet/desktop).
+  if (program.path) launch(program.path, ["--reload", "--new-key"]);
+  return Boolean(program.path);
+}
+
 export async function pet(args: string[]): Promise<boolean> {
   const [what = "on"] = args;
   if (what === "on") return on();
   if (what === "off") return off();
+  if (what === "reload") return reload();
   say(`\n  ${bold("perry pet")}       start Perry on your desktop, and at every login`);
   say(`  ${bold("perry pet off")}   stop him\n`);
   return what === "help" || what === "--help";

@@ -1,18 +1,16 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { useConvex } from "@/client/react";
-import { api } from "@/convex/_generated/api";
 import { errorText } from "@/lib/format";
+import { DEVICE_REMOVED, startSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
-import { CommandLine, PerryMark, SecretInput } from "./common";
+import { PerryMark, SecretInput } from "./common";
 import { trackDashboardEvent } from "@/lib/analytics";
 
-/** The locked door: one field, checked against the server before it is kept. */
-export function Gate({ onUnlock }: { onUnlock: (key: string) => void }) {
-  const convex = useConvex();
+/** The locked door: one field, given to the server, which keeps this browser signed in with a cookie scripts can't read. */
+export function Gate({ onUnlock }: { onUnlock: () => void }) {
   const [value, setValue] = useState("");
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState("");
@@ -24,14 +22,18 @@ export function Gate({ onUnlock }: { onUnlock: (key: string) => void }) {
     setChecking(true);
     setError("");
     try {
-      await convex.query(api.dashboard.getStatus, { key });
-      onUnlock(key);
+      const result = await startSession(key);
+      if (result === "ok") {
+        setValue("");
+        onUnlock();
+        return;
+      }
+      trackDashboardEvent("Dashboard unlock failed");
+      // A removed phone's or desktop app's own key is told so (DEVICE_REMOVED), never asked for the dashboard key.
+      setError(result === "wrong" ? "That key doesn't match this Perry. Copy it again and try once more." : result === "removed" ? DEVICE_REMOVED : result.error);
     } catch (cause) {
       trackDashboardEvent("Dashboard unlock failed");
-      const message = errorText(cause);
-      setError(/dashboard key|DASHBOARD_KEY/i.test(message)
-        ? "That key doesn't match this Perry. Copy it again and try once more."
-        : `Perry's server didn't answer: ${message}`);
+      setError(`Perry's server didn't answer: ${errorText(cause)}`);
     } finally {
       setChecking(false);
     }
@@ -43,7 +45,7 @@ export function Gate({ onUnlock }: { onUnlock: (key: string) => void }) {
         <div className="flex flex-col items-center text-center">
           <PerryMark className="size-16" />
           <h1 className="mt-5 text-2xl font-semibold tracking-[-0.02em]">Unlock Perry</h1>
-          <p className="mt-1.5 text-md text-muted-foreground">Enter this installation&apos;s dashboard key. It stays in this browser.</p>
+          <p className="mt-1.5 text-md text-muted-foreground">Enter this installation&apos;s dashboard key. This browser stays signed in until you sign out.</p>
         </div>
         <form onSubmit={(event) => void submit(event)} noValidate className="mt-8">
           <Field data-invalid={Boolean(error) || undefined}>
@@ -58,8 +60,7 @@ export function Gate({ onUnlock }: { onUnlock: (key: string) => void }) {
           </Button>
         </form>
         <div className="mt-6 space-y-2 px-1">
-          <FieldDescription>Or open it already unlocked from a terminal on this computer:</FieldDescription>
-          <CommandLine>perry open</CommandLine>
+          <FieldDescription>On Perry&apos;s computer, choose Open in browser from the Perry app&apos;s menu to open it already unlocked. On a phone or another computer, use the Perry app and pair it from Settings → Devices.</FieldDescription>
         </div>
       </div>
     </main>

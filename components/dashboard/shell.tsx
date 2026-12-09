@@ -1,78 +1,121 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { matches } from "@/convex/lib/shortcuts";
 import { useShortcuts } from "@/hooks/use-shortcuts";
-import { KEY_STORAGE, SessionContext, useSession, type Session } from "@/lib/session";
+import { DEVICE_REMOVED, endSession, KEY_STORAGE, SESSION_KEY, SessionContext, sessionState, startSession, useSession, type Session, type SessionDevice } from "@/lib/session";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "./app-sidebar";
 import { ChatsAnnouncer } from "./chat-announcer";
 import { CommandPalette, PaletteContext } from "./command-palette";
+import { OfflineNotice } from "./offline-notice";
+import { noteVisit } from "./recent";
+import { releaseAll } from "./warm";
+import { navigationKey } from "./shortcuts-nav";
 import { Gate } from "./gate";
 import { PageErrorBoundary } from "./page-error";
 import { trackDashboardEvent } from "@/lib/analytics";
 
 /** How long a hidden tab waits before claiming a page the pet asked for, so a tab in view gets it first. */
 const HIDDEN_TAB_WAITS_MS = 400;
+const DESK_EVERY_MS = 30_000;
+
+/** While Perry's server can't be reached as the page opens (it is restarting, say), how often it is asked again. */
+const SESSION_RETRY_MS = 2000;
 
 /**
- * Every page but the gate: the key this browser keeps, the sidebar, and ⌘K.
- * The key is read after mount, since only the browser has it, so the first
- * paint is blank rather than briefly the wrong screen.
+ * Every page but the gate: this browser's session, the sidebar, and ⌘K. The
+ * dashboard key never stays in the page (issue #404): `perry open`'s link and
+ * the unlock form hand it to the server once, for an HttpOnly cookie, and calls
+ * pass SESSION_KEY in its place. Whether there is a session is asked after
+ * mount, so the first paint is blank rather than briefly the wrong screen.
  */
 export function DashboardShell({ children }: { children: ReactNode }) {
   const client = useConvex();
-  const [dashboardKey, setDashboardKey] = useState<string | null>(null);
-  const [ready, setReady] = useState(false);
+  /**
+   * null until asked. A paired phone's or desktop app's session names its device; `ended` says why such a session
+   * is over: the device was removed, or it signed out here.
+   */
+  const [state, setState] = useState<{ unlocked: boolean; device?: SessionDevice; ended?: "removed" | "signed-out" } | null>(null);
 
   useEffect(() => {
     client.clearChatCache();
-    // `perry open` passes the key in the fragment, which never reaches a server; it is kept and taken out of the address.
+    let live = true;
+    let retry: number | undefined;
+    // `perry open` passes the key in the fragment, which never reaches a server, as the phone and desktop apps pass
+    // a device's own key (E55). It leaves the address at once, before the server is even asked, so no failure
+    // leaves it in the address bar or the history. A key an older dashboard kept in this browser's storage is moved
+    // to a session the same way, and removed.
     const fromLink = new URLSearchParams(window.location.hash.slice(1)).get("key");
-    let key = fromLink;
-    try {
-      if (fromLink) window.localStorage.setItem(KEY_STORAGE, fromLink);
-      else key = window.localStorage.getItem(KEY_STORAGE);
-    } catch {
-      if (fromLink) toast.info("Unlocked for this tab. Browser storage is unavailable, so the key won't be remembered.");
-    } finally {
-      if (fromLink) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
-    }
-    setDashboardKey(key);
-    setReady(true);
-    return () => client.clearChatCache();
+    if (fromLink) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    let stored: string | null = null;
+    try { stored = window.localStorage.getItem(KEY_STORAGE); } catch { /* storage blocked (a private window, site data off): no old key to move */ }
+    let removed = false;
+    const check = async () => {
+      try {
+        let ok = false;
+        if (fromLink) {
+          const result = await startSession(fromLink);
+          ok = result === "ok";
+          removed = result === "removed";
+          if (result === "wrong" && live) toast.error("That link's key doesn't match this Perry. Unlock with the current key.");
+        }
+        if (stored) {
+          const result = ok ? "ok" : await startSession(stored);
+          ok ||= result === "ok";
+          removed ||= result === "removed";
+          // Kept only when the server could not say whether it is right; a wrong one is no use either.
+          if (result === "ok" || result === "wrong" || result === "removed") { try { window.localStorage.removeItem(KEY_STORAGE); } catch { /* storage blocked: nothing was kept there to remove */ } }
+        }
+        // Asked even after a key was taken: a device's session says which device it is.
+        const now = await sessionState();
+        if (!live) return;
+        if (now.unlocked && fromLink) trackDashboardEvent("Dashboard unlocked");
+        setState({ unlocked: now.unlocked, ...(now.device ? { device: now.device } : {}), ...(!now.unlocked && (removed || now.removed) ? { ended: "removed" as const } : {}) });
+      } catch {
+        if (live) retry = window.setTimeout(() => void check(), SESSION_RETRY_MS);
+      }
+    };
+    void check();
+    return () => { live = false; window.clearTimeout(retry); client.clearChatCache(); };
   }, [client]);
 
-  // Local chat media is served by this app's own server, which reads the key
-  // from a cookie scoped to /api/media so it never appears in a media URL.
-  useEffect(() => {
-    if (!ready) return;
-    document.cookie = dashboardKey
-      ? `perry_media=${encodeURIComponent(dashboardKey)}; Path=/api/media; SameSite=Strict; Max-Age=31536000`
-      : "perry_media=; Path=/api/media; SameSite=Strict; Max-Age=0";
-  }, [ready, dashboardKey]);
+  // Asking which session the key the owner just typed opened (onUnlock below), again until the server answers.
+  const confirming = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(confirming.current), []);
 
   const lock = useCallback(() => {
     client.clearChatCache();
+    releaseAll();
     trackDashboardEvent("Dashboard locked");
-    try { window.localStorage.removeItem(KEY_STORAGE); }
-    catch { toast.error("This tab is locked, but the browser could not remove its remembered key. Clear this site's browser data before sharing it."); }
-    setDashboardKey(null);
+    // A device signed out here is told how to come back, never offered the owner's unlock form (E78).
+    setState((now) => ({ unlocked: false, ...(now?.device ? { ended: "signed-out" as const } : {}) }));
+    void endSession().catch(() => toast.error("This tab is signed out, but Perry's server could not end this browser's session. Sign out again, or clear this site's cookies before sharing this browser."));
   }, [client]);
-  const session = useMemo<Session | null>(() => dashboardKey ? { dashboardKey, lock } : null, [dashboardKey, lock]);
+  const device = state?.device;
+  const session = useMemo<Session | null>(() => state?.unlocked ? { dashboardKey: SESSION_KEY, lock, ...(device ? { device } : {}) } : null, [state?.unlocked, device, lock]);
 
-  if (!ready) return null;
+  if (state === null) return null;
+  // A removed phone or desktop app is told so, never offered the owner's unlock form (E6, E78).
+  if (!session && state.ended) return <DeviceEnded why={state.ended} />;
   if (!session) {
-    return <Gate onUnlock={(key) => {
+    return <Gate onUnlock={() => {
       client.clearChatCache();
       trackDashboardEvent("Dashboard unlocked");
-      try { window.localStorage.setItem(KEY_STORAGE, key); }
-      catch { toast.info("Unlocked for this tab. Browser storage is unavailable, so the key won't be remembered."); }
-      setDashboardKey(key);
+      // A paired device's own key typed here is a device session too: asked which, as on load. Until the server
+      // answers, the form stays: a device is never shown the owner's controls, nor a removed one the dashboard.
+      const confirm = () => {
+        window.clearTimeout(confirming.current);
+        void sessionState().then(
+          (now) => setState({ unlocked: now.unlocked, ...(now.device ? { device: now.device } : {}), ...(!now.unlocked && now.removed ? { ended: "removed" as const } : {}) }),
+          () => { confirming.current = window.setTimeout(confirm, SESSION_RETRY_MS); },
+        );
+      };
+      confirm();
     }} />;
   }
   return (
@@ -81,6 +124,20 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         <Unlocked>{children}</Unlocked>
       </PageErrorBoundary>
     </SessionContext.Provider>
+  );
+}
+
+/** A paired phone's or desktop app's dashboard view that ended: its device removed in Settings → Devices, or signed out here. */
+function DeviceEnded({ why }: { why: "removed" | "signed-out" }) {
+  return (
+    <main className="mx-auto grid min-h-dvh w-full max-w-xl place-items-center px-6 py-16" role="alert" data-device-refused={why}>
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight">{why === "removed" ? "This device was removed from Perry" : "Signed out on this device"}</h1>
+        <p className="mt-2 text-md text-pretty text-muted-foreground">
+          {why === "removed" ? DEVICE_REMOVED.replace(/^This device was removed from Perry\. /, "") : "Reload the dashboard in the Perry app to sign in again."}
+        </p>
+      </div>
+    </main>
   );
 }
 
@@ -96,7 +153,23 @@ function Unlocked({ children }: { children: ReactNode }) {
     void setTimezone({ key: dashboardKey, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }).catch(() => {});
   }, [dashboardKey, setTimezone]);
 
-  // Search and New chat, on the keys chosen in Settings (⌘K and ⌘⇧O unless changed; ⌘N belongs to the browser).
+  // That someone is here, so nothing is pushed to their phone meanwhile (convex/push.ts): said at their first
+  // move, then at most every half minute while they go on.
+  const active = useMutation(api.push.active);
+  useEffect(() => {
+    let said = 0;
+    const moved = () => {
+      if (document.visibilityState !== "visible" || Date.now() - said < DESK_EVERY_MS) return;
+      said = Date.now();
+      void active({ key: dashboardKey }).catch(() => {});
+    };
+    const events = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
+    for (const name of events) window.addEventListener(name, moved, { passive: true });
+    return () => { for (const name of events) window.removeEventListener(name, moved); };
+  }, [dashboardKey, active]);
+
+  // Search and New chat, on the keys chosen in Settings (⌘K and ⌘⇧O unless changed; ⌘N belongs to the browser);
+  // Alt+↑/↓ for the chat above or below, ⌘Z for the last delete (shortcuts-nav.ts).
   const { shortcuts, mac } = useShortcuts();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -106,6 +179,8 @@ function Unlocked({ children }: { children: ReactNode }) {
       } else if (matches(event, shortcuts.newChat, mac)) {
         event.preventDefault();
         router.push("/chat");
+      } else if (navigationKey(event, router)) {
+        event.preventDefault();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -133,7 +208,8 @@ function Unlocked({ children }: { children: ReactNode }) {
   }, [request, requestPath, dashboardKey, claimOpen, router]);
 
   const palette = useMemo(() => ({ open: () => setPaletteOpen(true) }), []);
-  const chats = useQuery(api.dashboard.listChats, { key: dashboardKey });
+  // Where the owner goes, for the palette's Recent group (recent.ts).
+  useEffect(() => { noteVisit(pathname); }, [pathname]);
 
   // The welcome page is full screen, before anything else.
   if (pathname === "/welcome") return children;
@@ -147,10 +223,11 @@ function Unlocked({ children }: { children: ReactNode }) {
         </a>
         <AppSidebar />
         <SidebarInset className="min-w-0">
+          <OfflineNotice banner={!pathname.startsWith("/chat")} />
           <PageErrorBoundary onLock={lock}>{children}</PageErrorBoundary>
         </SidebarInset>
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
-        <ChatsAnnouncer chats={chats} openId={pathname.match(/^\/chat\/([^/]+)/)?.[1] ?? null} quiet={pathname.startsWith("/board")} />
+        <ChatsAnnouncer openId={pathname.match(/^\/chat\/([^/]+)/)?.[1] ?? null} quiet={pathname.startsWith("/board")} />
       </SidebarProvider>
     </PaletteContext.Provider>
   );

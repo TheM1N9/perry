@@ -58,6 +58,7 @@ const REPLAYS: Replay[] = [
   { name: "machine-lifecycle", run: "node", script: "artifacts/machine-lifecycle/run.mjs", out: true, only: "win32", seconds: 5 },
   { name: "worker-webhook", run: "node", script: "artifacts/worker-webhook/run.mjs", out: true, seconds: 5 },
   { name: "phone-questions", run: "node", script: "artifacts/phone-questions/run.mjs", out: true, seconds: 4 },
+  { name: "prompt-speed", run: "bun", script: "artifacts/prompt-speed/run.ts", out: true, seconds: 4 },
   { name: "indexed-reads", run: "node", script: "artifacts/trace-settlement/run.ts", seconds: 4 },
   { name: "library-lifecycle", run: "node", script: "artifacts/library/lifecycle.mjs", out: true, seconds: 4 },
   { name: "parallel-sessions", run: "node", script: "artifacts/parallel-sessions/run.ts", outEnv: true, seconds: 4 },
@@ -118,7 +119,8 @@ function runOne(replay: Replay): Promise<{ ok: boolean; seconds: number; why?: s
   return new Promise((resolve) => {
     const child = spawn(replay.run === "bun" ? "bun" : "node", args, {
       stdio: "inherit",
-      env: { ...process.env, ...(replay.e2eDir ? { PERRY_E2E_DIR: temp } : {}), ...(replay.outEnv ? { PERRY_E2E_OUTPUT: out } : {}) },
+      // No replay needs the sentence model; without this, memory search would download it (scripts/no-sentence-model.mjs).
+      env: { PERRY_EMBED_WORKER: join(process.cwd(), "scripts/no-sentence-model.mjs"), ...process.env, ...(replay.e2eDir ? { PERRY_E2E_DIR: temp } : {}), ...(replay.outEnv ? { PERRY_E2E_OUTPUT: out } : {}) },
     });
     const limit = setTimeout(() => { child.kill(); }, (replay.minutes ?? 6) * 60_000);
     child.on("error", (error) => { clearTimeout(limit); resolve({ ok: false, seconds: (Date.now() - started) / 1000, why: String(error) }); });

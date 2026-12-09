@@ -1,0 +1,24 @@
+# Weekly dependency updates for each of Perry's five lockfiles and for the workflows' actions (issue #407).
+# Minor and patch updates come as one pull request per folder; a major update comes on its own, to be read first.
+# Security updates (Settings → Advanced Security → Dependabot security updates) come as soon as an advisory is out.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories: ['/', '/site', '/pet', '/pet/installer', '/film']
+    schedule:
+      interval: weekly
+    # A release a few days old, not one published an hour ago: most compromised releases are pulled within that time.
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 10
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        update-types: [minor, patch]

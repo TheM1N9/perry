@@ -12,10 +12,10 @@ Every way this could go wrong, and what holds against it, is listed in
 
 ## Setting it up
 
-1. On the computer whose Perry you want to keep, open **Settings → Computers →
+1. On the computer whose Perry you want to keep, open **Settings → Devices →
    Sync** and choose **Show a code for another computer**. The code works once,
    for ten minutes.
-2. On the other computer, install Perry as usual, then in **Settings → Computers →
+2. On the other computer, install Perry as usual, then in **Settings → Devices →
    Sync** choose **Join with a code** and paste it.
 
 The joining computer **takes the other computer's data**. Whatever Perry had there
@@ -23,7 +23,9 @@ is first copied to `~/.perry/sync-backups/before-sync-<time>/` (database, stored
 files, credential key and older backups) and is not merged in.
 
 Both computers must reach each other: the same home network, or Tailscale from
-anywhere. Nothing needs to be reachable from the internet. Everything the
+anywhere. Perry listens on each computer alone until you let other computers in,
+so each needs `PERRY_HOST=0.0.0.0` in its `.env.local` (`perry setup` asks;
+then `perry stop` and `perry start`). Nothing needs to be reachable from the internet. Everything the
 computers send each other, including files, is encrypted with a key only the two
 of them hold, so a plain home network is fine too.
 
@@ -37,7 +39,8 @@ notes, to-dos, jobs and tasks, the Library and chat files, settings, contacts,
 saved logins and service keys, and scheduled work.
 
 Each computer keeps its own: its engines and their sign-ins, its runner, its
-dashboard key, its Perry updates, its desktop pet's setup, and WhatsApp's session.
+dashboard key, its Perry updates, its desktop pet's setup, WhatsApp's session, and
+whether phones reach it without Tailscale.
 
 Files in Perry's own folders (`uploads`, `files`, `steps`) and stored files are
 copied to every computer before the change that names them arrives, and their

@@ -41,7 +41,7 @@ import { commandOf, killTree, runCli, spawnEngine } from "./process";
 const ENV = { GROK_OAUTH2_REFERRER: "perry" };
 /** The efforts Grok offers a model that names none of its own (xai-grok-shell's session_config.rs). */
 const EFFORTS = ["minimal", "low", "medium", "high", "xhigh"];
-const INSTALL ="Install Grok Build on this computer (npm install -g @xai-official/grok), then sign in here.";
+const INSTALL = "Install Grok Build on this computer with the Install button, then sign in here.";
 
 /** What `grok models` says: whether and how it is signed in, and the models. */
 export function parseModels(output: string): { signedIn: boolean; label?: string; models: EngineModel[] } {
@@ -121,15 +121,19 @@ export class GrokEngine extends AcpEngine {
       // Efforts are per model, and only a session says which: those seen are used, else
       // Grok's own fallback list. A model without the one picked keeps its own.
       const learned = new Map(this.learnedModels().map((model) => [model.id, model]));
-      const merged = models.map((model) => {
+      // `grok models` can still name a model its agent no longer offers, which a turn routed to it would only be
+      // refused (grok-4.7, say). Once a session has said which it offers, only those are Grok's models.
+      const offered = learned.size ? models.filter((model) => learned.has(model.id)) : models;
+      const merged = (offered.length ? offered : models).map((model) => {
         const seen = learned.get(model.id);
-        return { ...model, efforts: seen?.efforts ?? EFFORTS, ...(seen?.defaultEffort ? { defaultEffort: seen.defaultEffort } : {}) };
+        // The default is the session's word too: the one `grok models` marks may be the one dropped.
+        return { ...model, ...(seen && [...learned.values()].some((item) => item.isDefault) ? { isDefault: seen.isDefault } : {}), efforts: seen?.efforts ?? EFFORTS, ...(seen?.defaultEffort ? { defaultEffort: seen.defaultEffort } : {}) };
       });
       return {
         ...base, installed: true, version, signedIn,
         auth: signedIn ? { type: label === "Grok account" ? "grok" : "api-key", label } : {},
         models: signedIn ? modelsOr(merged.length ? merged : this.learnedModels(), this.label) : [],
-        message: !signedIn ? "Sign in with your Grok account, or run `grok login` on this computer."
+        message: !signedIn ? "Sign in with your Grok account."
           : process.platform === "win32" ? "Grok has no sandbox on Windows: on Ask, each command and edit waits for your approval." : undefined,
       };
     } catch (error) {

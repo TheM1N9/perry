@@ -1,0 +1,225 @@
+/**
+ * The connection to the paired server: find which of its addresses answers,
+ * check the key, hold the one change stream, and start over with backoff when
+ * it drops. Runs until its signal is aborted (the app going to the background,
+ * the network changing, unpairing, a retry).
+ *
+ * What is wrong is told apart, so the banner can say it: this phone has no
+ * network; the network is in the way (a sign-in page, DNS); Tailscale is off on
+ * this phone; Perry is restarting (it was just there and the network has not
+ * changed since, or a proxy in front of it answers for it); or Perry can't be
+ * reached at all.
+ */
+import { BackendError, type BackendClient } from "@/client/backend";
+import { api } from "@/convex/_generated/api";
+import { probeAddresses, type AddressProbe, type Gate, type ServerVersion } from "./server";
+
+export type Connection =
+  | { status: "connecting" }
+  | { status: "online"; version: ServerVersion }
+  /** It was just there and the network has not changed, or a proxy answers for it while it is down (E15). */
+  | { status: "restarting" }
+  /**
+   * `phone`: this phone has no network. `network`: a sign-in page or DNS is in
+   * the way (E19). `tailscale`: only Tailscale addresses, and none answer (E5).
+   * `server`: no address answers.
+   */
+  | { status: "offline"; reason: string; cause: "phone" | "network" | "tailscale" | "server" }
+  /** The key may not be sent: another Perry answers at this address (E10). Looked at again every minute. */
+  | { status: "unauthorized"; reason: string }
+  | { status: "outdated"; reason: string; update: "perry" | "app"; url: string };
+
+/** E14: 1, 2, 5, 10, then 30 s, with jitter. */
+const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
+const OUTDATED_RECHECK_MS = 60_000;
+/** For this long after Perry was last seen, an address that refuses on an unchanged network counts as restarting. One that says nothing at all doesn't: the computer sleeps. */
+const RESTART_GRACE_MS = 60_000;
+/** A proxy (tailscale serve) answering 502 for longer than this means Perry is not running rather than restarting. */
+const RESTART_LIMIT_MS = 3 * 60_000;
+const STREAM_OPEN_TIMEOUT_MS = 15_000;
+const CHECK_TIMEOUT_MS = 10_000;
+/** A probe's answer handed on to the watch for the address it found is used within this long, else asked again. */
+const FOUND_FRESH_MS = 10_000;
+
+export type NetworkState = { connected: boolean; changedAt: number };
+
+/**
+ * Where a probe found the server: `at` when it answered, `network` the phone's network (its changedAt) when it was
+ * asked. Taken only on that same network, while fresh.
+ */
+export type Found = { url: string; version: ServerVersion; at: number; network: number };
+
+const PHONE_OFFLINE = "This phone is offline. Perry reconnects when it's back.";
+
+function wait(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done);
+    if (signal.aborted) done();
+  });
+}
+
+/** Resolves when the change stream drops, never opens, or the signal aborts; the stream is closed by then. */
+function holdStream(client: BackendClient, gate: Gate, signal: AbortSignal, connected: () => void) {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve();
+    // A stream a screen started while the gate was shut may be waiting out its own delay.
+    client.suspend();
+    gate.stream = true;
+    const done = () => {
+      clearTimeout(timer);
+      stop();
+      signal.removeEventListener("abort", done);
+      gate.stream = false;
+      client.suspend();
+      resolve();
+    };
+    const timer = setTimeout(done, STREAM_OPEN_TIMEOUT_MS);
+    const stop = client.subscribeConnection(() => {
+      if (client.connectionSnapshot() !== "connected") return done();
+      clearTimeout(timer);
+      connected();
+    });
+    signal.addEventListener("abort", done);
+  });
+}
+
+export async function watchConnection(options: {
+  /** The address the client talks to, and all of the server's addresses in the order to try them. */
+  url: string;
+  urls: string[];
+  serverId: string;
+  key: string;
+  client: BackendClient;
+  gate: Gate;
+  signal: AbortSignal;
+  network: () => NetworkState;
+  /** When Perry was last seen working, across restarts of this watch. */
+  seen: { at: number };
+  /** Addresses that have answered before, for the longer first wait on a ts.net certificate (E20). */
+  warm: Set<string>;
+  /**
+   * The address a probe just found the server at, handed to the watch for it (`moved`) so it need not ask again.
+   * Taken once, and only while fresh.
+   */
+  found: { current: Found | null };
+  report: (connection: Connection) => void;
+  /** Another of the server's addresses answers instead: the caller opens a client for it. */
+  moved: (url: string) => void;
+  refused: () => void;
+}) {
+  const { url, urls, serverId, key, client, gate, signal, network, seen, warm, found, report, moved, refused } = options;
+  let attempt = 0;
+  let restartingSince: number | null = null;
+  const restarting = (now = Date.now()) => {
+    restartingSince ??= now;
+    return now - Math.max(restartingSince, seen.at) < RESTART_LIMIT_MS;
+  };
+  /** Perry was seen a moment ago and the phone's network has not changed since: the server went away, not the phone. */
+  const justSeen = () => Date.now() - seen.at < RESTART_GRACE_MS && network().changedAt <= seen.at;
+  try {
+    while (!signal.aborted) {
+      gate.calls = false;
+      let delay = BACKOFF_MS[Math.min(attempt++, BACKOFF_MS.length - 1)]! * (0.8 + Math.random() * 0.4);
+      if (!network().connected) {
+        // The network listener starts this over when the phone is back.
+        report({ status: "offline", reason: PHONE_OFFLINE, cause: "phone" });
+        await wait(BACKOFF_MS.at(-1)!, signal);
+        continue;
+      }
+      const handed = found.current;
+      found.current = null;
+      const onNetwork = network().changedAt;
+      const fresh = handed && handed.url === url && handed.version.serverId === serverId && handed.network === onNetwork
+        && Date.now() - handed.at < FOUND_FRESH_MS;
+      const probe: AddressProbe = fresh ? { kind: "ok", url, version: handed.version } : await probeAddresses(urls, { serverId, signal, warm, paired: true,
+        // The address in use is only worth waiting for once it has been used.
+        ...(seen.at > -Infinity ? { current: url } : {}) });
+      if (signal.aborted) break;
+      if (probe.kind === "ok" && probe.url !== url) {
+        found.current = { url: probe.url, version: probe.version, at: Date.now(), network: onNetwork };
+        return moved(probe.url);
+      }
+      if (probe.kind === "outdated") {
+        report({ status: "outdated", reason: probe.reason, update: probe.update, url: probe.url });
+        delay = OUTDATED_RECHECK_MS;
+      } else if (probe.kind === "other") {
+        // The key is not sent there (the gate stays shut). Looked at again now and then: the paired Perry may only
+        // be out of reach for now (another network, Tailscale off), while something else answers at an address.
+        report({ status: "unauthorized", reason: probe.reason });
+        delay = OUTDATED_RECHECK_MS;
+      } else if (probe.kind === "restarting") {
+        report(restarting() ? { status: "restarting" } : { status: "offline", cause: "server", reason: "Perry isn't answering on your computer. Check that it is running." });
+        delay = probe.retryAfterMs ?? delay;
+      } else if (probe.kind === "blocked") {
+        report({ status: "offline", cause: "network", reason: probe.reason });
+      } else if (probe.kind === "unreachable") {
+        if (!network().connected) report({ status: "offline", reason: PHONE_OFFLINE, cause: "phone" });
+        else if (justSeen() && !probe.silent) report({ status: "restarting" });
+        // Tailscale got through on this same network, so the computer sleeping is as likely as Tailscale off here.
+        else if (probe.tailnet && probe.silent && network().changedAt <= seen.at) report({ status: "offline", cause: "tailscale", reason: "No answer from your computer. Check that it's awake and that this phone's Tailscale is on." });
+        else report({ status: "offline", cause: probe.tailnet ? "tailscale" : "server", reason: probe.reason });
+      } else {
+        gate.calls = true;
+        // What the screens asked while the server wasn't known yet goes now, beside the key's check and the change
+        // stream opening: the first answers come one round trip after the address does, not three.
+        client.askUnanswered();
+        // The stream is let go of if the check fails.
+        const local = new AbortController();
+        const release = () => local.abort();
+        signal.addEventListener("abort", release);
+        let opened = false;
+        let checked = false;
+        let over = false;
+        const online = () => {
+          if (!opened || !checked || over || local.signal.aborted) return;
+          attempt = 0;
+          restartingSince = null;
+          seen.at = Date.now();
+          report({ status: "online", version: probe.version });
+        };
+        const held = holdStream(client, gate, local.signal, () => { opened = true; online(); }).then(() => { over = true; });
+        try {
+          try {
+            await client.call(api.pause.status, { key }, { signal, timeoutMs: CHECK_TIMEOUT_MS });
+          } catch (error) {
+            local.abort();
+            await held;
+            throw error;
+          }
+          checked = true;
+          online();
+          await held;
+          if (signal.aborted) break;
+          if (opened) {
+            // Dropped or went silent: look again at once, as reconnecting until that says otherwise.
+            seen.at = Date.now();
+            report({ status: "connecting" });
+            delay = BACKOFF_MS[0]! * (0.8 + Math.random() * 0.4);
+          } else {
+            const retryAfter = gate.streamRetryAfterMs;
+            if (retryAfter) delay = retryAfter;
+            report(justSeen() ? { status: "restarting" } : { status: "offline", cause: "server", reason: retryAfter ? `Perry is busy. Trying again in ${Math.ceil(retryAfter / 1000)} s.` : "Perry answers, but live updates cannot be opened." });
+          }
+        } catch (error) {
+          if (signal.aborted) break;
+          // A refused key: a 401 is caught by the fetch itself; a 403 on this check means the same (E6).
+          if (error instanceof BackendError && error.status === 403) return refused();
+          const serverDown = error instanceof BackendError && [502, 503, 504].includes(error.status);
+          // It fell asleep in between: no answer at all, where one that restarts refuses.
+          const silent = error instanceof Error && error.name === "TimeoutError";
+          report(serverDown || (justSeen() && !silent) ? { status: "restarting" }
+            : { status: "offline", cause: "server", reason: silent ? "No answer from your computer. Check that it's awake and Perry is running." : error instanceof Error ? error.message : String(error) });
+          if (error instanceof BackendError && error.retryAfterMs && Number.isFinite(error.retryAfterMs)) delay = error.retryAfterMs;
+        } finally {
+          signal.removeEventListener("abort", release);
+          local.abort();
+        }
+      }
+      await wait(delay, signal);
+    }
+  } finally {
+    gate.calls = false;
+  }
+}

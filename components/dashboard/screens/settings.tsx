@@ -1,70 +1,74 @@
 "use client";
 
 import { useTheme } from "next-themes";
-import { ArchiveIcon, BellIcon, ChevronRightIcon, CpuIcon, ExternalLinkIcon, KeyRoundIcon, LockIcon, MessageCircleIcon, MonitorIcon, MoonIcon, PaletteIcon, PawPrintIcon, RefreshCwIcon, SendIcon, ShieldAlertIcon, ShieldCheckIcon, SmartphoneIcon, SunIcon, UserIcon, UsersIcon } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ChevronRightIcon, ExternalLinkIcon, LockIcon, MonitorIcon, MoonIcon, MoreHorizontalIcon, RefreshCwIcon, ShieldAlertIcon, ShieldCheckIcon, SmartphoneIcon, SunIcon, UserIcon } from "lucide-react";
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useAction, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
-import { noteHref } from "@/convex/lib/notes";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { EngineUpdating, EngineView } from "@/convex/engines";
 import { ACCESS_HINTS, ACCESS_LABELS, ACCESSES, type Access } from "@/convex/lib/commands";
-import { ENGINE_LABELS, SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteraction } from "@/convex/lib/engines";
+import { SIGN_IN_LABELS, type EngineKind, type EngineUpdate, type LoginInteraction } from "@/convex/lib/engines";
 import type { PetTheme } from "@/convex/pet";
 import type { SecretName } from "@/convex/secrets";
 import type { SettingsSection } from "@/lib/settings";
 import { ago, errorText, useNow } from "@/lib/format";
-import { useSession } from "@/lib/session";
+import { DEVICE_REFUSAL, useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupCard } from "@/components/ui/radio-group";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import Link from "next/link";
 import { TimePicker } from "@/components/ui/time-picker";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { ACCESS_ICONS } from "../chat/composer";
+import { ACCESS_ICONS } from "../access-icons";
 import { PetControl } from "../pet-control";
-import { MeetingSettings } from "./meetings";
+import { MeetingSettings } from "./meeting-settings";
 import { PetDevices } from "../pet-devices";
+import { Devices } from "../devices";
 import { Shortcuts } from "../shortcuts";
 import { Updates } from "../updates";
 import { Activity } from "./activity";
 import { ApprovalRules, Computers, RecentRequests } from "./computer";
 import { SyncDevices } from "../sync-devices";
 import { YourAssistant } from "./memory";
-import { Usage, UsageMoved } from "./usage";
-import { SaveStatus, useAutosave } from "../autosave";
-import { EngineChoice, useEngineChoices } from "../default-engine";
+import { EvenPaceKey, Note, PerryUsed, PlanLeft, planNote, PlansRead, usedText, usePlans } from "./usage";
+import { evenLeft, FRESH_MS } from "@/convex/lib/usage";
+import type { EngineOverview } from "@/convex/usage";
+import { ProviderIcon } from "../provider-icon";
+import { DefaultEngine, isConnected } from "./engine-default";
 import { dashboardAnalyticsAllowed, setDashboardAnalyticsConsent } from "@/lib/analytics";
-import { ActionButton, CodeDisplay, CommandLine, EmptyState, InfoTip, List, ListSkeleton, SecretInput, Section, StatusBadge, type Tone } from "../common";
+import { ActionButton, attempt, CodeDisplay, CommandLine, EmptyState, InfoTip, List, ListSkeleton, SecretInput, Section, SettingRow, SettingRows, StatusBadge } from "../common";
 import { Internet } from "./internet";
+import { ChatRetention } from "../chat-retention";
 
 /**
  * What each section of Settings holds (lib/settings.ts names them and puts
  * them in groups). Each key sits beside what it unlocks; the Composio key is
- * with the connectors, in Apps & skills.
+ * with the connectors, in Apps & skills. People has pages of its own (people.tsx).
  */
-const SECTIONS: Record<SettingsSection, () => ReactNode> = {
-  general: () => <><YourAssistant /><Appearance /><Privacy /><BrainArchive /><Updates /></>,
-  engines: () => <><UsageMoved /><DefaultEngine /><Engines /></>,
-  usage: () => <Usage />,
-  computers: () => <><SyncDevices /><Computers /></>,
+const SECTIONS: Record<Exclude<SettingsSection, "people">, () => ReactNode> = {
+  general: () => <><YourAssistant /><Preferences /><Updates /></>,
+  engines: () => <EnginesSection />,
+  devices: () => <DevicesSection />,
   access: () => <><NewChatAccess /><ApprovalRules /><RecentRequests /></>,
-  notifications: () => <><Manners /><AwayChannel /></>,
+  chats: () => <ChatRetention />,
+  notifications: () => <Manners />,
   telegram: () => <Telegram />,
   whatsapp: () => <WhatsApp />,
-  "desktop-pet": () => <><DesktopPet /><Shortcuts /></>,
-  people: () => <People />,
+  "desktop-pet": () => <><DesktopPet /><Shortcuts /><MeetingSettings groqKey={<KeyRow name="GROQ_API_KEY" className="mt-3 border-t" />} /></>,
   activity: () => <Activity />,
   internet: () => <Internet />,
   logins: () => <Logins />,
@@ -72,169 +76,271 @@ const SECTIONS: Record<SettingsSection, () => ReactNode> = {
 };
 
 /** One section of Settings, inside the page and its nav (settings-shell.tsx). */
-export function SettingsSectionScreen({ section }: { section: SettingsSection }) {
+export function SettingsSectionScreen({ section }: { section: keyof typeof SECTIONS }) {
   const Content = SECTIONS[section];
   return <Content />;
 }
 
 /**
- * The engine Perry uses unless a chat or job picks another, chosen by the
- * owner and changed here. New web chats start on it; phone, schedule and task
- * chats without one of their own move to it from their next turn; a web chat
- * already started keeps its own. Unset, Perry asks before any turn.
+ * Settings → Engines: the default, each engine with what is left of its plan, and what Perry used. Shown once all of it is in (the
+ * client keeps each answer, so the parts read it at once): each part arriving on its own would push the next down.
  */
-function DefaultEngine() {
+function EnginesSection() {
   const { dashboardKey } = useSession();
+  const computers = useQuery(api.engines.list, { key: dashboardKey });
   const current = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
-  const reported = useEngineChoices();
-  const setDefault = useMutation(api.dashboard.setDefaultEngine).withOptimisticUpdate((store, args) => {
-    store.setQuery(api.dashboard.getDefaultEngine, { key: args.key }, args.engine);
-  });
-  const choose = (engine: EngineKind) => void setDefault({ key: dashboardKey, engine })
-    .then(() => toast.success(`Perry now uses ${ENGINE_LABELS[engine]} by default.`), (cause) => toast.error(errorText(cause)));
-  // The default stays listed while no connected computer reports it.
-  const engines = reported && current && !reported.some((engine) => engine.kind === current)
-    ? [...reported, { kind: current, label: ENGINE_LABELS[current], ready: false, detail: "No connected computer has it right now." }]
-    : reported;
-  return (
-    <Section title="Default engine" icon={<CpuIcon />} tip="Used for new chats, phone messages, schedules and tasks. Existing chats and custom model choices stay as they are.">
-      {current === undefined || engines === undefined ? <ListSkeleton rows={1} />
-        : engines.length === 0 ? (
-          <EmptyState title="No engines to choose from yet" action={<CommandLine>perry start</CommandLine>} />
-        ) : (
-          <div className="grid gap-3">
-            {current === null && (
-              <Alert variant="quiet">
-                <AlertTitle>Choose one to start chatting</AlertTitle>
-                <AlertDescription>Until you do, Perry asks instead of answering.</AlertDescription>
-              </Alert>
-            )}
-            <EngineChoice engines={engines} value={current ?? undefined} current={current ?? undefined} onChange={choose} />
-          </div>
-        )}
-    </Section>
-  );
+  const { value: plans, unavailable } = usePlans();
+  if (computers === undefined || current === undefined || (plans === undefined && !unavailable)) {
+    // Not a Section: a search jump (?find=Engines) would mark this and lose it when the real one mounts.
+    return <div aria-busy data-section-loading><ListSkeleton rows={4} /></div>;
+  }
+  return <><DefaultEngine /><Engines /><PerryUsed /></>;
+}
+
+/** Settings → Devices: what is paired, the computers Perry works on, and sync. Shown together, as Engines is, so a jump to Sync lands on it. */
+function DevicesSection() {
+  const { dashboardKey } = useSession();
+  const devices = useQuery(api.devices.list, { key: dashboardKey });
+  const compute = useQuery(api.dashboard.getCompute, { key: dashboardKey });
+  const sync = useQuery(api.sync.status, { key: dashboardKey });
+  if (devices === undefined || compute === undefined || sync === undefined) return <div aria-busy data-section-loading><ListSkeleton rows={4} /></div>;
+  return <><Devices /><Computers /><SyncDevices /></>;
 }
 
 /**
  * Perry thinks with a coding agent on a connected computer, signed in with the
- * owner's own subscription: each computer's engines, and signing them in and out.
- * The Gemini API key, Antigravity's way in, is entered here too.
+ * owner's own subscription: each computer's engines, signing them in and out,
+ * and what is left of each plan as that computer read it (convex/usage.ts), since
+ * two may be signed in to two accounts. The Gemini API key, Antigravity's way in, is entered here too.
  */
 function Engines() {
   const { dashboardKey } = useSession();
   const computers = useQuery(api.engines.list, { key: dashboardKey });
+  const current = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
+  const { value: plans } = usePlans();
+  const now = useNow(30_000);
+  // Settings waits for them before it shows this (EnginesSection).
+  if (computers === undefined) return null;
+  const none = !computers.some((computer) => computer.engines.some(isConnected));
+  // A default that can't answer anywhere now stays in sight, with the way to put it right.
+  const broken = current && !computers.some((computer) => computer.online && computer.engines.some((engine) => engine.kind === current && isConnected(engine))) ? current : undefined;
+  // Only the limits on show: a reading outlives signing its engine out.
+  const readings = computers.flatMap((computer) => computer.engines.filter((engine) => engine.signedIn).flatMap((engine) => plans?.engines.find((plan) => plan.kind === engine.kind)?.readings[computer.id] ?? []));
+  const paced = readings.some(({ limits }) => limits && now - limits.at < FRESH_MS && limits.windows.some((window) => evenLeft(window, now) !== undefined));
 
   return (
-    <Section title="Engines" icon={<CpuIcon />} tip="Coding agents on your computers, signed in with your own subscriptions. Each sign-in stays on its computer.">
-      {computers === undefined && <ListSkeleton rows={1} />}
-      {computers?.length === 0 && <EmptyState title="No computer connected" action={<CommandLine>perry start</CommandLine>} />}
-      {computers && computers.length > 0 && (
-        <div className="space-y-6">
-          {computers.map((computer) => (
-            <div key={computer.id} aria-label={computer.name} role="group">
-              <div className="flex flex-wrap items-baseline gap-2">
-                <h3 className="font-medium">{computer.name}</h3>
-                <StatusBadge>{computer.online ? "Online" : "Offline"}</StatusBadge>
+    <section aria-label="Engines" className="mt-6 scroll-mt-16 rounded-sm outline-offset-8 outline-primary/50 data-found:outline-2">
+      {computers.length === 0 && <EmptyState title="No computer connected">Open the Perry app on the computer he should work on.</EmptyState>}
+      <div className="space-y-8">
+        {computers.map((computer, index) => (
+          <div key={computer.id} aria-label={computer.name} role="group">
+            <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-4">
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-semibold">{computer.name}</h2>
+                {!computer.online && <StatusBadge>Off</StatusBadge>}
               </div>
-              {!computer.online && <p className="mt-0.5 text-sm text-muted-foreground">This computer is offline. Start Perry on it.</p>}
-              {computer.online && computer.engines.length === 0 && <Waiting>Waiting for this computer to say which engines it has…</Waiting>}
-              <List label={`Engines on ${computer.name}`} className="mt-1">
-                {computer.engines.map((engine) => <li key={engine.kind} className="py-4"><EngineRow runnerId={computer.id} computer={computer.name} online={computer.online} engine={engine} /></li>)}
-              </List>
+              {plans && <div className="flex items-center gap-4">{index === 0 && paced && <EvenPaceKey />}<PlansRead overview={plans} runnerId={computer.id} signedIn={computer.engines.filter((engine) => engine.signedIn).map((engine) => engine.kind)} refresh={index === 0} now={now} /></div>}
             </div>
-          ))}
-        </div>
-      )}
-      <KeyRow name="GEMINI_API_KEY" className="mt-4 border-t" />
-    </Section>
+            {computer.online && computer.engines.length === 0 && <Waiting>Checking its engines…</Waiting>}
+            <ComputerEngines name={computer.name} engines={computer.engines} broken={broken} none={none}
+              row={(engine) => <EngineRow runnerId={computer.id} computer={computer.name} online={computer.online} engine={engine} plan={plans?.engines.find((plan) => plan.kind === engine.kind)} now={now} />} />
+          </div>
+        ))}
+      </div>
+      <KeyRow name="GEMINI_API_KEY" className="mt-6" />
+    </section>
   );
 }
 
-/** One engine on one computer: whether it is there and signed in, and signing it in or out. The welcome page shows it too. */
-export function EngineRow({ runnerId, computer, online, engine }: { runnerId: Id<"runners">; computer: string; online: boolean; engine: EngineView }) {
+/** Being signed in or out, installed or updated right now. */
+const inProgress = ({ request, updating }: EngineView) => request?.status === "queued" || request?.status === "running"
+  || updating?.status === "queued" || updating?.status === "waiting" || updating?.status === "running";
+
+/**
+ * A computer's engines: those signed in, then the rest behind "Show more engines". With none signed in on any computer
+ * (`none`) they all show. A row keeps its place while the owner works on it: signed out, it stays among the first, and
+ * signed in from the rest, it joins the first only once those are folded away again.
+ */
+function ComputerEngines({ name, engines, broken, none, row }: {
+  name: string; engines: EngineView[]; broken?: EngineKind; none: boolean; row: (engine: EngineView) => ReactNode;
+}) {
+  // Settled once its engines are known, so signing the first one in doesn't fold the others.
+  const [open, setOpen] = useState<boolean | "whole">();
+  const [first, setFirst] = useState<EngineKind[]>([]);
+  if (engines.length && open === undefined) setOpen(none && "whole");
+  const joining = engines.filter((engine) => !first.includes(engine.kind) && (engine.signedIn || engine.kind === broken || inProgress(engine))).map((engine) => engine.kind);
+  if (joining.length && !open) setFirst([...first, ...joining]);
+  const top = engines.filter((engine) => first.includes(engine.kind));
+  const rest = engines.filter((engine) => !first.includes(engine.kind));
+  const list = (shown: EngineView[], label: string) => <ul aria-label={label}>{shown.map((engine) => <li key={engine.kind} className="py-3">{row(engine)}</li>)}</ul>;
+  if (!top.length && open === "whole") return list(rest, `Engines on ${name}`);
+  return (
+    <>
+      {top.length > 0 && list(top, `Engines on ${name}`)}
+      {rest.length > 0 && (
+        <Collapsible open={Boolean(open)} onOpenChange={setOpen}>
+          <CollapsibleTrigger className="group flex min-h-11 w-full cursor-pointer items-center gap-1.5 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
+            <ChevronRightIcon className="size-4 transition-transform group-data-panel-open:rotate-90" aria-hidden />
+            {open ? "Show fewer engines" : `Show ${rest.length} ${top.length ? "more " : ""}${rest.length === 1 ? "engine" : "engines"}`}
+          </CollapsibleTrigger>
+          <CollapsibleContent>{list(rest, `More engines on ${name}`)}</CollapsibleContent>
+        </Collapsible>
+      )}
+    </>
+  );
+}
+
+/**
+ * One engine on one computer, by its logo: its account and, in Settings, what is left of its plan, with signing in,
+ * installing or updating beside it and the rest in its menu. Signed in is the usual state, so only trouble is named.
+ * The welcome page shows it too.
+ */
+export function EngineRow({ runnerId, computer, online, engine, plan, now }: {
+  runnerId: Id<"runners">; computer: string; online: boolean; engine: EngineView; plan?: EngineOverview; now?: number;
+}) {
   const { dashboardKey } = useSession();
   const requestAuth = useMutation(api.engines.requestAuth);
   const requestUpdate = useMutation(api.engineUpdates.request);
+  const requestInstall = useMutation(api.engineUpdates.install);
   const request = engine.request;
   const updating = engine.updating;
   const updatingNow = updating?.status === "queued" || updating?.status === "waiting" || updating?.status === "running";
   const pending = request?.status === "queued" || request?.status === "running";
-  const unavailable = !online ? "This computer is offline." : !engine.installed ? `${engine.label} isn't installed or can't start on this computer.` : null;
   // Too old for Perry: it is updated before it is signed in.
   const outdated = engine.update?.need === "required";
+  // Not on that computer: Perry installs it there himself, into his own folder (runner/versions.ts, installPlan). One too old to start is there, and is updated.
+  const installable = online && !engine.installed && !outdated && Boolean(engine.installable);
+  const installFailed = installable && updating?.install && updating.status === "error";
   // A provider account or key is connected. OpenCode's free models answer without one.
   const connected = Boolean(engine.auth.type || engine.auth.label);
-  const state: { tone: Tone; label: string } = !online ? { tone: "neutral", label: "Offline" }
-    : !engine.installed ? { tone: "danger", label: `${engine.label} unavailable` }
-    : engine.signedIn && !connected ? { tone: "success", label: "Ready" }
-    : engine.signedIn ? { tone: "success", label: "Signed in" } : { tone: "warning", label: "Signed out" };
-  const update: { tone: Tone; label: string } | null = online && engine.update
-    ? engine.update.need === "required" ? { tone: "danger", label: "Update required" } : { tone: "info", label: "Update available" }
-    : null;
-  // One pill at most, for what needs you first; everything else is said in words beside it.
-  const pill = update?.tone === "danger" ? update : state.tone === "danger" || state.tone === "warning" ? state : null;
-  const plan = engine.auth.plan ? ` ${engine.auth.plan[0].toUpperCase()}${engine.auth.plan.slice(1)}` : "";
-  const account = engine.signedIn
-    ? connected
-      ? `${engine.auth.label ?? "Signed in"}${plan}${engine.auth.email ? ` · ${engine.auth.email}` : ""}`
-      : "No account needed for its free models."
-    : engine.auth.type ? `${engine.label} is using ${engine.auth.label ?? engine.auth.type}` : "Not signed in";
+  const ready = online && engine.installed && !pending;
+  const usage = plan?.readings[runnerId];
+  // It was in use here: its plan has been read, or Perry ran on it.
+  const known = Boolean(usage || plan?.ranOn.includes(runnerId));
+  const account = engine.signedIn && connected ? `${engine.auth.label ?? "Signed in"}${engine.auth.plan ? ` ${engine.auth.plan[0].toUpperCase()}${engine.auth.plan.slice(1)}` : ""}`
+    : engine.signedIn ? "Free models" : engine.auth.type ? `Using ${engine.auth.label ?? engine.auth.type}` : undefined;
+  // In Settings the computer's own heading says it is off; the welcome page, which passes no time, has none.
+  const trouble = !online && now === undefined ? `${computer} is off` : outdated ? "Update required"
+    : !engine.installed ? installable ? "Not installed" : online ? "Can't start on this computer" : undefined
+    : !engine.signedIn && known ? "Signed out" : undefined;
+  const limits = plan && now !== undefined && engine.signedIn && (connected || usage?.hit) ? planNote(plan, usage, online, now) : null;
   const interaction = request?.status === "running" ? request.interaction : undefined;
   const ask = (kind: "login" | "logout", method?: string) => requestAuth({ key: dashboardKey, runnerId, engine: engine.kind, kind, ...(method ? { method } : {}) });
   // Antigravity is experimental: a Gemini API key is the way in, and Google's own sign-in comes with Google's warning.
   const experimental = engine.kind === "antigravity";
+  const methods = engine.methods?.length ? engine.methods : [{ id: undefined, label: SIGN_IN_LABELS[engine.kind] }];
+  const facts = [engine.signedIn && engine.auth.email, engine.version && `Version ${engine.version}`, plan && plan.week.turns > 0 && `Perry used this week: ${usedText(plan.week)}`, plan?.note].filter((fact): fact is string => Boolean(fact));
   return (
-    <div aria-label={`${engine.label} on ${computer}`}>
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="text-sm font-medium">{engine.label}</span>
-            {pill && <StatusBadge tone={pill.tone}>{pill.label}</StatusBadge>}
-            <span className="text-xs text-muted-foreground">
-              {[experimental && "Experimental", pill !== state && state.label, update && pill !== update && update.label, engine.version].filter(Boolean).join(" · ")}
-            </span>
-          </div>
-          <p className="mt-0.5 text-sm text-muted-foreground">{account}{unavailable && ` · ${unavailable}`}</p>
-          {engine.message && <p className="mt-0.5 text-sm text-pretty text-muted-foreground">{engine.message}</p>}
+    <div aria-label={`${engine.label} on ${computer}`} data-find={`${engine.label} on ${computer}`} className="scroll-mt-16 rounded-sm outline-offset-8 outline-primary/50 data-found:outline-2">
+      <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-2">
+        <span className="grid size-8 shrink-0 place-items-center rounded-md border bg-background" aria-hidden>
+          <ProviderIcon engine={engine.kind} className="size-[18px]" />
+        </span>
+        <div className="min-w-32 flex-1">
+          <p className="text-sm font-medium">{engine.label}</p>
+          {(trouble || account || limits || experimental) && (
+            <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground" data-engine-state>
+              {experimental && <span>Experimental</span>}
+              {trouble && (known || outdated || !online ? <Note tone="warning">{trouble}</Note> : <span>{trouble}</span>)}
+              {account && <span>{account}</span>}
+              {limits && <span>{limits}</span>}
+            </p>
+          )}
         </div>
-        {engine.signedIn && connected
-          ? <ActionButton variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" disabled={Boolean(unavailable) || pending}
-              action={() => ask("logout")}
-              confirm={{ title: `Sign out of ${engine.label} on ${computer}?`, body: `Perry can't use ${engine.label} on this computer until you sign in again.`, label: "Sign out" }}>Sign out</ActionButton>
-          // Signing in shows only when it can happen: offline, missing or too old, the line above says why instead.
-          : unavailable || pending || outdated ? null
-          : experimental
+        <div className="flex flex-wrap items-center gap-2">
+          {installable && !updatingNow
+            ? <ActionButton size="sm" variant={installFailed || known ? "default" : "outline"} action={() => requestInstall({ key: dashboardKey, runnerId, engine: engine.kind })}>{installFailed ? "Try again" : <>Install<span className="sr-only"> {engine.label}</span></>}</ActionButton>
+            // Signing in shows only when it can happen. An engine that answers without an account has it in its menu.
+            : !ready || outdated || engine.signedIn ? null
+            : experimental
+              ? (
+                <>
+                  <ActionButton size="sm" variant="outline" action={() => ask("login", "gemini-api-key")}>Use Gemini API key</ActionButton>
+                  <ActionButton variant="outline" size="sm" action={() => ask("login", "oauth-personal")}
+                    confirm={{ title: "Sign in with Google? (Experimental)", body: <GoogleWarning />, label: "Sign in anyway" }}>{SIGN_IN_LABELS[engine.kind]}</ActionButton>
+                </>
+              )
+              : methods.map((method, index) => <ActionButton key={method.id ?? "only"} variant={index || plan && !known ? "outline" : "default"} size="sm" action={() => ask("login", method.id)}>{method.label}</ActionButton>)}
+          {engine.installed && (engine.signedIn || facts.length > 0) && (
+            <EngineMenu label={engine.label} computer={computer} facts={facts}
+              signIn={ready && !outdated && engine.signedIn && !connected ? methods.map((method) => ({ label: method.label, run: () => ask("login", method.id) })) : []}
+              // Signing Claude Code out would sign the owner out in their terminal too, so the runner refuses to (runner/engines/claude.ts).
+              signOut={engine.signedIn && connected && engine.kind !== "claude" ? { disabled: !ready, run: () => ask("logout") } : undefined} />
+          )}
+        </div>
+      </div>
+      <div className="sm:pl-11">
+        {engine.message && !installable && <p className="mt-0.5 text-sm text-pretty text-muted-foreground">{engine.message}</p>}
+        {experimental && !engine.signedIn && (
+          <p className="mt-2 text-xs text-pretty text-muted-foreground">
+            Google may suspend accounts that sign in this way. A Gemini API key is safer. <a className="link" href="https://antigravity.google/docs/faq/" target="_blank" rel="noopener noreferrer">Google&apos;s FAQ</a>
+          </p>
+        )}
+        {updatingNow
+          ? <UpdateProgress engine={engine.label} computer={computer} updating={updating} />
+          : installFailed
             ? (
-              <div className="flex flex-wrap gap-2">
-                <ActionButton size="sm" action={() => ask("login", "gemini-api-key")}>Use Gemini API key</ActionButton>
-                <ActionButton variant="outline" size="sm" action={() => ask("login", "oauth-personal")}
-                  confirm={{ title: "Sign in with Google? (Experimental)", body: <GoogleWarning />, label: "Sign in anyway" }}>{SIGN_IN_LABELS[engine.kind]}</ActionButton>
+              <div className="mt-3 border-l-2 border-destructive pl-3" role="alert" data-engine-update="error">
+                <p className="text-sm font-medium text-destructive">{engine.label} didn&apos;t install</p>
+                <p className="mt-0.5 text-xs text-pretty text-muted-foreground">Check the computer&apos;s internet, then try again.</p>
+                {(updating.error || updating.output) && <Folded label="Technical details"><Printed output={[updating.error, updating.output].filter(Boolean).join("\n\n")} /></Folded>}
               </div>
             )
-            : <ActionButton size="sm" action={() => ask("login")}>{SIGN_IN_LABELS[engine.kind]}</ActionButton>}
+          : online && engine.update && (
+            <UpdateSteps engine={engine.label} computer={computer} update={engine.update} last={updating}
+              onUpdate={() => requestUpdate({ key: dashboardKey, runnerId, engine: engine.kind })} />
+          )}
+        {updating?.status === "done" && <Updated engine={engine.label} updating={updating} />}
+        {/* Not installed, its CLI's own "not found" says nothing the Install button doesn't. */}
+        {engine.error && !installable && <p className="mt-2 text-sm text-destructive">{engine.error}</p>}
+        {request?.status === "queued" && <Waiting>Waiting for the computer to pick this up…</Waiting>}
+        {request?.status === "running" && request.kind === "logout" && <Waiting>Signing out…</Waiting>}
+        {request?.status === "running" && request.kind === "login" && !interaction && <Waiting>Starting sign-in…</Waiting>}
+        {interaction && <LoginSteps engine={engine.label} interaction={interaction} />}
+        {request?.status === "error" && request.error && (request.kind === "logout"
+          ? <p className="mt-2 text-sm text-pretty text-destructive">Sign-out didn&apos;t finish: {request.error}.</p>
+          : <p className="mt-2 text-sm text-pretty text-destructive">Didn&apos;t finish: {request.error?.replace(/\.+$/, "")}. Try again.</p>)}
+        {plan && now !== undefined && engine.signedIn && connected && <PlanLeft engine={plan} usage={usage} now={now} />}
       </div>
-      {experimental && !engine.signedIn && (
-        <p className="mt-2 text-sm text-pretty text-muted-foreground">
-          Use a Gemini API key, or sign in with Google at your own risk: <GoogleWarning inline />
-        </p>
-      )}
-      {updatingNow
-        ? <UpdateProgress engine={engine.label} computer={computer} updating={updating} />
-        : online && engine.update && (
-          <UpdateSteps engine={engine.label} computer={computer} update={engine.update} last={updating}
-            onUpdate={() => requestUpdate({ key: dashboardKey, runnerId, engine: engine.kind })} />
-        )}
-      {updating?.status === "done" && <Updated engine={engine.label} updating={updating} />}
-      {engine.error && <p className="mt-2 text-sm text-destructive">{engine.error}</p>}
-      {request?.status === "queued" && <Waiting>Waiting for the computer to pick this up…</Waiting>}
-      {request?.status === "running" && request.kind === "logout" && <Waiting>Signing out…</Waiting>}
-      {request?.status === "running" && request.kind === "login" && !interaction && <Waiting>Starting sign-in…</Waiting>}
-      {interaction && <LoginSteps engine={engine.label} interaction={interaction} />}
-      {request?.status === "error" && request.error && (request.kind === "logout"
-        ? <p className="mt-2 text-sm text-pretty text-destructive">Sign-out didn&apos;t finish: {request.error}.</p>
-        : <p className="mt-2 text-sm text-pretty text-destructive">Didn&apos;t finish: {request.error?.replace(/\.+$/, "")}. Try again.</p>)}
     </div>
+  );
+}
+
+/** What is worth knowing about an engine but not worth a line, and signing it out. */
+function EngineMenu({ label, computer, facts, signIn, signOut }: {
+  label: string; computer: string; facts: string[]; signIn: Array<{ label: string; run: () => Promise<unknown> }>; signOut?: { disabled: boolean; run: () => Promise<unknown> };
+}) {
+  const [asking, setAsking] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  // Signed out meanwhile, the question is over: it doesn't come back by itself with the next sign-in.
+  if (asking && !signOut) setAsking(false);
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button ref={trigger} variant="ghost" size="icon-sm" className="relative touch-manipulation text-muted-foreground before:absolute before:-inset-1.5" aria-label={`More for ${label} on ${computer}`} />}><MoreHorizontalIcon /></DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-auto max-w-72">
+          <DropdownMenuGroup>
+            {facts.length > 0 && <DropdownMenuLabel className="grid gap-1 font-normal text-pretty">{facts.map((fact) => <span key={fact} className="[overflow-wrap:anywhere]">{fact}</span>)}</DropdownMenuLabel>}
+            {signIn.map((way) => <DropdownMenuItem key={way.label} className="min-h-11 sm:min-h-8" onClick={() => void attempt(way.run)}>{way.label}</DropdownMenuItem>)}
+            {signOut && <DropdownMenuItem variant="destructive" className="min-h-11 sm:min-h-8" disabled={signOut.disabled} onClick={() => setAsking(true)}>Sign out…</DropdownMenuItem>}
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {signOut && (
+        <AlertDialog open={asking} onOpenChange={setAsking}>
+          <AlertDialogContent size="sm" finalFocus={trigger}>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Sign out of {label} on {computer}?</AlertDialogTitle>
+              <AlertDialogDescription>Perry can&apos;t use {label} on this computer until you sign in again.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction variant="destructive" onClick={() => { setAsking(false); void attempt(signOut.run); }}>Sign out</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
+    </>
   );
 }
 
@@ -258,15 +364,11 @@ function UpdateSteps({ engine, computer, update, last, onUpdate }: {
   return (
     <div className={cn("mt-3 border-l-2 pl-3", required && "border-destructive")} role={required ? "alert" : "status"} data-engine-update={tried?.status ?? "none"}>
       <p className={cn("text-sm font-medium", required && "text-destructive")}>{required ? `Update ${engine} to keep using it` : `Update available for ${engine}`}</p>
+      {required && <p className="mt-0.5 text-sm text-muted-foreground">Perry needs {update.minimum} or newer.</p>}
       {!elevate && (
         <ActionButton size="sm" className="mt-2" variant={required ? "default" : "outline"} action={onUpdate}>{failed ? "Try again" : "Update"}</ActionButton>
       )}
-      {(required || elevate) && (
-        <p className="mt-2 text-sm text-pretty text-muted-foreground">
-          {required && `Update ${engine} before starting a new reply.`}
-          {elevate && " Open a terminal as administrator and run this command:"}
-        </p>
-      )}
+      {elevate && <p className="mt-2 text-sm text-pretty text-muted-foreground">Needs administrator rights. Run this in a terminal as administrator:</p>}
       {failed && <p className="mt-2 text-sm text-pretty text-destructive">The update couldn’t be installed. Try again.</p>}
       {failed && (tried?.error || tried?.output) && <Folded label="Technical details"><Printed output={[tried?.error, tried?.output].filter(Boolean).join("\n\n")} /></Folded>}
       {elevate
@@ -285,12 +387,12 @@ function UpdateProgress({ engine, computer, updating }: { engine: string; comput
   const output = updating.output?.trim() ?? "";
   return (
     <div className="mt-3 border-l-2 border-primary/60 pl-3" role="status" data-engine-update={updating.status}>
-      <p className="flex items-center gap-2 text-sm font-medium"><Spinner className="size-3.5" />{updating.status === "waiting" ? "Update waiting" : `Updating ${engine}…`}</p>
+      <p className="flex items-center gap-2 text-sm font-medium"><Spinner className="size-3.5" />{updating.install ? `Installing ${engine}…` : updating.status === "waiting" ? "Update waiting" : `Updating ${engine}…`}</p>
       {updating.status !== "running" && (
         <p className="mt-0.5 text-sm text-pretty text-muted-foreground">
-          {updating.status === "queued" ? "Preparing the update…"
+          {updating.status === "queued" ? (updating.install ? "Preparing the download…" : "Preparing the update…")
             : updating.waitingFor
-              ? "The update will start when current replies finish."
+              ? "Starts when current replies finish."
               : "Getting ready…"}
         </p>
       )}
@@ -306,7 +408,7 @@ function Updated({ engine, updating }: { engine: string; updating: EngineUpdatin
   const at = ago(updating.finishedAt, now);
   return (
     <div className="mt-2" data-engine-update="done">
-      <p className="text-sm text-muted-foreground" role="status">Updated {engine} {at === "now" ? "just now" : at}.</p>
+      <p className="text-sm text-muted-foreground" role="status">{updating.install ? "Installed" : "Updated"} {engine} {at === "now" ? "just now" : at}.</p>
     </div>
   );
 }
@@ -364,18 +466,14 @@ function LoginSteps({ engine, interaction }: { engine: string; interaction: Logi
 }
 
 /** Google's own words on third-party access to Antigravity, from its FAQ. */
-function GoogleWarning({ inline }: { inline?: boolean }) {
-  const quote = (
-    <>
-      Google&apos;s <a className="link" href="https://antigravity.google/docs/faq/" target="_blank" rel="noopener noreferrer">Antigravity FAQ</a> says
-      “Using third party software, tools, or services to access Antigravity is a violation of our Terms of Service … may be grounds for suspension or termination of your account.”
-    </>
-  );
-  if (inline) return quote;
+function GoogleWarning() {
   return (
     <span className="grid gap-2 text-pretty">
-      <span>{quote}</span>
-      <span>Perry runs only Google&apos;s official ACP server, signed in with your own Google account in a browser on that computer, and never sees or keeps the sign-in. Google may still treat it as third-party access. A Gemini API key is the safer way in.</span>
+      <span>
+        Google&apos;s <a className="link" href="https://antigravity.google/docs/faq/" target="_blank" rel="noopener noreferrer">Antigravity FAQ</a> says
+        “Using third party software, tools, or services to access Antigravity is a violation of our Terms of Service … may be grounds for suspension or termination of your account.”
+      </span>
+      <span>Perry uses only Google&apos;s official server and never sees the sign-in, but Google may still count it as third-party access.</span>
     </span>
   );
 }
@@ -416,7 +514,7 @@ function NewChatAccess() {
     .then(() => toast.success(`New chats start on ${ACCESS_LABELS[access]}.`), (cause) => toast.error(errorText(cause)));
   const Icon = current ? ACCESS_ICONS[current] : ShieldCheckIcon;
   return (
-    <Section title="Access for new chats" icon={<ShieldCheckIcon />} tip="What Perry may do without asking in a chat you start. Change any chat from its composer, or with /access.">
+    <Section title="Access for new chats" tip="What Perry may do without asking in a chat you start. Change any chat from its composer.">
       <Select modal={false} items={ACCESSES.map((mode) => ({ value: mode, label: ACCESS_LABELS[mode] }))} value={current ?? null} onValueChange={(value) => { if (value) choose(value as Access); }} disabled={current === undefined}>
         <SelectTrigger aria-label="Access for new chats" className={cn("w-56", current === "full" && "text-warning")}><Icon className="size-4" /><SelectValue /></SelectTrigger>
         <SelectContent className="w-56">
@@ -447,17 +545,14 @@ function BrainArchive() {
   const days = useQuery(api.archive.getSetting, { key: dashboardKey });
   const save = useMutation(api.archive.setSetting);
   return (
-    <Section title="Memory" icon={<ArchiveIcon />}
-      tip="Archive unused memories after this time. Deep search still finds them. Pinned memories and About me stay; reused memories return automatically.">
-      <div className="grid gap-2 sm:grid-cols-[7rem_minmax(0,1fr)] sm:items-center sm:gap-x-4">
-        <span className="text-sm text-muted-foreground">Archive unused</span>
+    <SettingRow label="Archive unused memories" tip="Deep search still finds them. Pinned memories and About me stay; a memory used again comes back."
+      control={(
         <Select modal={false} items={ARCHIVE_AFTER} value={days === undefined ? null : String(days)} disabled={days === undefined}
           onValueChange={(value) => { if (!value) return; void save({ key: dashboardKey, days: Number(value) }).then(() => toast.success(value === "0" ? "Nothing is archived." : `Archived after ${ARCHIVE_AFTER.find((item) => item.value === value)?.label} unused.`), (cause) => toast.error(errorText(cause))); }}>
           <SelectTrigger aria-label="Archive after" className="min-h-11 w-40 sm:min-h-9"><SelectValue placeholder="Loading…" /></SelectTrigger>
           <SelectContent>{ARCHIVE_AFTER.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
         </Select>
-      </div>
-    </Section>
+      )} />
   );
 }
 
@@ -489,32 +584,31 @@ function Manners() {
   const hours = (on: boolean, start = latest.current.start, end = latest.current.end) => on ? { quietHours: { start, end } } : {};
   const saveHours = () => { const { on, start, end } = latest.current; if (on) store({ setting: "quietHours", ...hours(true, start, end) }, `Quiet from ${start} to ${end}.`); };
   return (
-    <Section title="Proactive messages" icon={<BellIcon />} description="Due reminders always arrive."
-      tip="Controls schedules, watches and heartbeat messages. Messages held by quiet hours or the daily limit arrive together later. Due reminders bypass both.">
-      <div className="grid gap-3">
-          <label className="flex min-h-11 items-center justify-between gap-3 text-sm font-medium">
-            Quiet hours
-            <Switch checked={quiet.on} disabled={!manners} aria-label="Quiet hours"
-              onCheckedChange={(on) => { setQuiet({ ...latest.current, on }); store({ setting: "quietHours", ...hours(on) }, on ? `Quiet from ${latest.current.start} to ${latest.current.end}.` : "Quiet hours off."); }} />
-          </label>
-        {quiet.on && <div className="flex flex-wrap items-center gap-3">
-          <span className="text-sm text-muted-foreground">From</span>
-          <TimePicker aria-label="Quiet from" value={quiet.start}
-            onValueChange={(start) => setQuiet({ ...latest.current, start })} onBlur={saveHours} />
-          <span className="text-sm text-muted-foreground">to</span>
-          <TimePicker aria-label="Quiet until" value={quiet.end}
-            onValueChange={(end) => setQuiet({ ...latest.current, end })} onBlur={saveHours} />
-        </div>}
-        <div className="grid gap-2 sm:grid-cols-[7rem_minmax(0,1fr)] sm:items-center sm:gap-x-4">
-          <span className="text-sm text-muted-foreground">Daily limit</span>
-          <Select modal={false} items={LIMITS} value={limit ? String(limit) : "none"} disabled={!manners}
-            onValueChange={(value) => { if (!value) return; const n = value === "none" ? undefined : Number(value); store({ setting: "dailyLimit", dailyLimit: n }, n ? `At most ${n} a day.` : "No daily limit."); }}>
-            <SelectTrigger aria-label="Daily limit" className="min-h-11 w-40 sm:min-h-9"><SelectValue /></SelectTrigger>
-            <SelectContent>{LIMITS.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
-          </Select>
-          {manners && manners.waiting > 0 && <StatusBadge tone="info">{manners.waiting} waiting</StatusBadge>}
-        </div>
-      </div>
+    <Section title="Messages from Perry" tip="Schedules, watches and check-ins. What quiet hours or the daily limit hold back arrives together later. Due reminders always arrive.">
+      <SettingRows>
+        <SettingRow label="Quiet hours" htmlFor="quiet-hours"
+          control={<Switch id="quiet-hours" checked={quiet.on} disabled={!manners} aria-label="Quiet hours"
+            onCheckedChange={(on) => { setQuiet({ ...latest.current, on }); store({ setting: "quietHours", ...hours(on) }, on ? `Quiet from ${latest.current.start} to ${latest.current.end}.` : "Quiet hours off."); }} />}>
+          {quiet.on && <div className="mt-3 flex flex-wrap items-center gap-3">
+            <span className="text-sm text-muted-foreground">From</span>
+            <TimePicker aria-label="Quiet from" value={quiet.start}
+              onValueChange={(start) => setQuiet({ ...latest.current, start })} onBlur={saveHours} />
+            <span className="text-sm text-muted-foreground">to</span>
+            <TimePicker aria-label="Quiet until" value={quiet.end}
+              onValueChange={(end) => setQuiet({ ...latest.current, end })} onBlur={saveHours} />
+          </div>}
+        </SettingRow>
+        <SettingRow label="Daily limit"
+          control={<>
+            {manners && manners.waiting > 0 && <StatusBadge tone="info">{manners.waiting} waiting</StatusBadge>}
+            <Select modal={false} items={LIMITS} value={limit ? String(limit) : "none"} disabled={!manners}
+              onValueChange={(value) => { if (!value) return; const n = value === "none" ? undefined : Number(value); store({ setting: "dailyLimit", dailyLimit: n }, n ? `At most ${n} a day.` : "No daily limit."); }}>
+              <SelectTrigger aria-label="Daily limit" className="min-h-11 w-40 sm:min-h-9"><SelectValue /></SelectTrigger>
+              <SelectContent>{LIMITS.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
+            </Select>
+          </>} />
+        <AwayChannel />
+      </SettingRows>
     </Section>
   );
 }
@@ -530,27 +624,20 @@ function DesktopPet() {
   const [picked, setPicked] = useState<PetTheme | null>(null);
   const theme = picked ?? pet?.theme;
   return (
-    <Section title="Desktop pet" icon={<PawPrintIcon />}>
-      <PetControl />
-      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <ThemeChoice<PetTheme> label="Pet theme" value={theme} onChange={(value) => {
-          setPicked(value);
-          void setTheme({ key: dashboardKey, theme: value }).catch((cause) => { setPicked(null); toast.error(errorText(cause)); });
-        }} />
-        <InfoTip>Applies to this computer. Other computers follow their system theme.</InfoTip>
-      </div>
-      <div className="mt-4 flex items-start gap-3">
-        <Switch id="screen-look" checked={screenLook ?? true} disabled={screenLook === undefined} className="mt-0.5"
-          onCheckedChange={(enabled) => void setScreenLook({ key: dashboardKey, enabled }).then(
-            () => toast.success(enabled ? "Perry can look at your screen when a question needs it." : "Perry sees the screen only when you show him."),
-            (cause) => toast.error(errorText(cause)))} />
-        <div className="text-sm">
-          <label htmlFor="screen-look" className="font-medium">Screen access in chats</label>
-          <p className="mt-0.5 text-pretty text-muted-foreground">Perry may look when needed. Captures appear in the chat.</p>
-        </div>
-      </div>
-      <MeetingSettings />
-      <KeyRow name="GROQ_API_KEY" />
+    <Section title="Desktop pet">
+      <SettingRows>
+        <PetControl />
+        <SettingRow label="Pet theme" tip="This computer only. Others follow their system theme."
+          control={<ThemeChoice<PetTheme> label="Pet theme" value={theme} onChange={(value) => {
+            setPicked(value);
+            void setTheme({ key: dashboardKey, theme: value }).catch((cause) => { setPicked(null); toast.error(errorText(cause)); });
+          }} />} />
+        <SettingRow label="Screen access in chats" htmlFor="screen-look" tip="Perry may look when a question needs it. Captures show in the chat."
+          control={<Switch id="screen-look" checked={screenLook ?? true} disabled={screenLook === undefined}
+            onCheckedChange={(enabled) => void setScreenLook({ key: dashboardKey, enabled }).then(
+              () => toast.success(enabled ? "Perry can look at your screen when a question needs it." : "Perry sees the screen only when you show him."),
+              (cause) => toast.error(errorText(cause)))} />} />
+      </SettingRows>
       <PetDevices />
     </Section>
   );
@@ -562,35 +649,40 @@ function Privacy() {
   const [error, setError] = useState("");
   const locked = process.env.NEXT_PUBLIC_POSTHOG_ENABLED === "false";
   useEffect(() => { setEnabled(dashboardAnalyticsAllowed()); }, []);
-  return <Section title="Privacy">
-    <Field>
-      <div className="flex min-h-11 items-center justify-between gap-4">
-        <FieldLabel htmlFor="usage-diagnostics">Share usage diagnostics</FieldLabel>
-        <Switch id="usage-diagnostics" aria-describedby="usage-diagnostics-help" checked={enabled} disabled={locked} onCheckedChange={next => {
+  return (
+    <SettingRow label="Share usage diagnostics" htmlFor="usage-diagnostics"
+      tip="Saved for this browser. Sends page routes, feature use, performance and error types to PostHog. Never messages, files, keys or recordings."
+      description={locked ? "Turned off for this installation." : reload ? "Reload to start sharing." : undefined}
+      control={<>
+        {reload && <Button variant="outline" size="sm" onClick={() => window.location.reload()}>Reload</Button>}
+        <Switch id="usage-diagnostics" aria-describedby={[(locked || reload) && "usage-diagnostics-description", error && "usage-diagnostics-error"].filter(Boolean).join(" ") || undefined} checked={enabled} disabled={locked} onCheckedChange={next => {
           try { setDashboardAnalyticsConsent(next); setEnabled(next); setReload(next); setError(""); }
-          catch { setError("Your browser could not save this preference. Diagnostics remain unchanged."); }
+          catch { setError("This browser couldn't save it. Nothing changed."); }
         }} />
-      </div>
-      <p id="usage-diagnostics-help" className="text-sm text-muted-foreground">Optional, off by default and saved for this browser. Shares structural page routes, feature usage, performance and error categories with PostHog. Messages, files, credentials and session recordings are excluded. Turning this off stops new captures immediately.</p>
-      {locked && <p className="text-sm text-muted-foreground">Diagnostics are disabled by this installation.</p>}
-      {reload && <div className="flex flex-wrap items-center gap-3"><p className="text-sm text-muted-foreground">Saved. Reload to start sharing diagnostics.</p><Button variant="outline" size="sm" onClick={() => window.location.reload()}>Reload</Button></div>}
-      {error && <FieldError>{error}</FieldError>}
-    </Field>
-  </Section>;
+      </>}>
+      {error && <FieldError id="usage-diagnostics-error" className="mt-2">{error}</FieldError>}
+    </SettingRow>
+  );
 }
 
-function Appearance() {
+/** Settings → General's plain choices: the theme, the memory archive and diagnostics, a row each. */
+function Preferences() {
+  return (
+    <Section title="Preferences">
+      <SettingRows>
+        <ThemeRow />
+        <BrainArchive />
+        <Privacy />
+      </SettingRows>
+    </Section>
+  );
+}
+
+function ThemeRow() {
   const { theme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
-  return (
-    <Section title="Appearance" icon={<PaletteIcon />}>
-      <div className="grid gap-2 sm:grid-cols-[7rem_minmax(0,1fr)] sm:items-center sm:gap-x-4">
-        <span className="text-muted-foreground">Theme</span>
-        <ThemeChoice label="Theme" value={mounted ? (theme ?? "system") : undefined} onChange={setTheme} />
-      </div>
-    </Section>
-  );
+  return <SettingRow label="Theme" control={<ThemeChoice label="Theme" value={mounted ? (theme ?? "system") : undefined} onChange={setTheme} />} />;
 }
 
 const THEMES = [
@@ -613,7 +705,6 @@ function ThemeChoice<Value extends string>({ label, value, onChange }: { label: 
   );
 }
 
-const SOURCE = { dashboard: "Saved here", environment: "From .env.local", none: "Not set" } as const;
 
 /**
  * One service key, entered beside what it unlocks: the Telegram bot token in
@@ -660,41 +751,67 @@ export function KeyRow({ name, className }: { name: SecretName; className?: stri
             <div className="min-w-0">
               <FieldLabel htmlFor={id}>{entry.label}<InfoTip>{entry.hint}</InfoTip></FieldLabel>
             </div>
-            {/* Not set is said once, in the line under the field. */}
+            {/* Unset, the field's placeholder says so. */}
             {entry.set && <StatusBadge tone="success"><span translate="no">Set{entry.preview ? ` · ${entry.preview}` : ""}</span></StatusBadge>}
           </div>
-          <SecretInput id={id} name={name} value={draft} placeholder={entry.set ? "Paste a new value to replace it" : "Paste the key"}
+          <SecretInput id={id} name={name} value={draft} placeholder={entry.set ? "Paste a new one to replace it" : "Paste the key"}
             invalid={Boolean(error)} describedBy={error ? `${id}-error` : undefined} save={{ busy: saving }}
             onChange={(value) => { setDraft(value); setError(""); }} />
           {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
         </Field>
       </form>
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
-        <span>{SOURCE[entry.source]}{entry.source === "environment" ? ". Saving here overrides it." : entry.source === "dashboard" ? ", never shown again." : ""}</span>
+      {entry.source !== "none" && <div className="mt-2 flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+        {/* Saved here: the badge says so. From setup: one saved here takes its place. */}
+        {entry.source === "environment" && <span>From Perry&apos;s setup</span>}
         {entry.source === "dashboard" && (
           <ActionButton variant="link" size="xs" className="h-auto px-0 text-xs text-destructive" action={() => clearKey({ key: dashboardKey, name })} success={`${entry.label} cleared.`}
-            confirm={{ title: `Clear the ${entry.label}?`, body: "Perry falls back to .env.local if it has one. Otherwise anything that needs this key stops working.", label: "Clear" }}>
+            confirm={{ title: `Clear the ${entry.label}?`, body: "Perry falls back to the key from his setup if there is one. Otherwise anything that needs this key stops working.", label: "Clear" }}>
             Clear
           </ActionButton>
         )}
-      </div>
+      </div>}
     </div>
   );
 }
 
-/** Settings → Dashboard key: the key that guards the dashboard, and locking this browser. */
+/**
+ * Settings → Dashboard key: a new key, and signing this browser out. The key
+ * itself is never shown here: this page doesn't hold it (server/session.ts).
+ */
 function Security() {
-  const { lock } = useSession();
+  const { lock, device } = useSession();
+  const rotate = async () => {
+    const response = await fetch("/api/session/rotate", { method: "POST", cache: "no-store" });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { error?: unknown } | null;
+      throw new Error(typeof body?.error === "string" ? body.error : `Perry's server answered ${response.status}.`);
+    }
+  };
+  // A paired phone or desktop app never rotates the owner's key, nor signs in with it (E70, E78).
+  if (device) {
+    return (
+      <Section title="Dashboard key">
+        <p className="text-sm text-pretty text-muted-foreground" data-device-refused>
+          {DEVICE_REFUSAL} This {device.kind === "desktop" ? "computer" : "phone"} has a key of its own. To sign it out, unpair it in the app.
+        </p>
+      </Section>
+    );
+  }
   return (
-    <>
-      <Section title="Change key" icon={<KeyRoundIcon />} description={<>Edit <code className="font-mono text-xs">DASHBOARD_KEY</code> in <code className="font-mono text-xs">.env.local</code>, then restart:</>}
-        tip="It can't be changed from here, so a mistake can't lock you out.">
-        <CommandLine>perry stop && perry start</CommandLine>
-      </Section>
-      <Section title="Browser session" icon={<LockIcon />} tip="Locking signs this browser out. Enter the dashboard key to unlock it.">
-        <Button variant="outline" onClick={lock}><LockIcon />Lock dashboard</Button>
-      </Section>
-    </>
+    <Section title="Dashboard key">
+      <SettingRows>
+        <SettingRow label="Rotate key" description="Signs out every other browser."
+          tip="Paired phones, desktop apps, connected computers and pets have keys of their own and keep working. The Perry app here picks up the new key by itself."
+          control={(
+            <ActionButton variant="outline" action={rotate} success="New dashboard key saved. Other browsers are signed out." error="Couldn't rotate the dashboard key"
+              confirm={{ title: "Rotate the dashboard key?", body: "Every other browser signed in to Perry is signed out. To sign one in again, choose Open in browser from the Perry app's menu. Paired phones and desktop apps stay signed in.", label: "Rotate key" }}>
+              <RefreshCwIcon />Rotate key
+            </ActionButton>
+          )} />
+        <SettingRow label="This browser" tip="To sign in again, choose Open in browser from the Perry app's menu."
+          control={<Button variant="outline" onClick={lock}><LockIcon />Sign out</Button>} />
+      </SettingRows>
+    </Section>
   );
 }
 
@@ -736,20 +853,17 @@ function Logins() {
   };
 
   return (
-    <Section title="Saved logins" icon={<KeyRoundIcon />} description="Passwords stay hidden."
-      tip="Perry uses these to sign in to websites. Send a password in chat and Perry moves it here.">
+    <Section title="Saved logins" tip="Perry signs in to websites with these. A password sent in a chat moves here. Passwords are never shown again.">
       {logins === undefined ? <ListSkeleton /> : logins.length === 0 ? <EmptyState title="No logins saved" /> : (
         <List label="Logins & secrets">
           {logins.map((login) => (
-            <li key={login.id} className="flex flex-wrap items-start justify-between gap-2 py-3">
-              <div className="min-w-0">
+            <li key={login.id} className="flex items-start justify-between gap-3 py-3">
+              <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium">{login.label}</p>
-                <p className="truncate text-sm text-muted-foreground">
-                  {[login.username, login.url].filter(Boolean).join(" · ") || "No username or site"}
-                </p>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  {login.by === "assistant" ? "Moved here from a chat" : "Added here"} {ago(login.updatedAt, now)}
-                  {login.lastUsedAt ? ` · last used ${ago(login.lastUsedAt, now)}` : " · not used yet"}
+                {(login.username || login.url) && <p className="truncate text-sm text-muted-foreground">{[login.username, login.url].filter(Boolean).join(" · ")}</p>}
+                <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                  {login.by === "assistant" ? "From a chat" : "Added"} {ago(login.updatedAt, now)}
+                  {login.lastUsedAt ? ` · used ${ago(login.lastUsedAt, now)}` : " · not used yet"}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1">
@@ -798,120 +912,6 @@ function Logins() {
   );
 }
 
-/** What Perry remembers about one person: from the owner's chats, and from theirs, each forgettable. */
-function Remembered({ items }: { items?: Array<{ id: Id<"memories">; text: string; from: "you" | "them" }> }) {
-  const { dashboardKey } = useSession();
-  const forget = useMutation(api.dashboard.deleteMemory);
-  if (!items?.length) return null;
-  return (
-    <ul className="mt-2 grid gap-1 border-l pl-3">
-      {items.map((item) => (
-        <li key={item.id} className="group flex items-start justify-between gap-2 text-sm">
-          <p className="min-w-0 text-pretty">
-            <span className="text-foreground">{item.text}</span>
-            <span className="ml-1.5 text-xs text-muted-foreground">{item.from === "you" ? "from your chats" : "from their chat"}</span>
-          </p>
-          <ActionButton variant="ghost" size="sm" className="h-6 shrink-0 px-2 text-xs text-muted-foreground opacity-0 pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100"
-            action={() => forget({ key: dashboardKey, id: item.id })} success="Forgotten.">Forget</ActionButton>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-const PEOPLE_STATUS = { allowed: { label: "Talks with Perry", tone: "success" }, pending: { label: "Waiting for you", tone: "warning" }, blocked: { label: "Blocked", tone: "neutral" }, known: { label: "Not yet", tone: "neutral" } } as const;
-
-/**
- * Who Perry talks with besides the owner, on WhatsApp and Telegram
- * (convex/contacts.ts): allowed once, by the owner, then both ways. Each chat
- * is sealed off from everything of the owner's; its brief is all Perry knows
- * of the owner there.
- */
-function People() {
-  const { dashboardKey } = useSession();
-  const people = useQuery(api.contacts.listForDashboard, { key: dashboardKey });
-  const remembered = useQuery(api.contacts.memoriesForDashboard, { key: dashboardKey });
-  const set = useMutation(api.contacts.setForDashboard);
-  const now = useNow();
-  const [editing, setEditing] = useState<Id<"contacts"> | null>(null);
-
-  return (
-    <Section title="People" icon={<UsersIcon />} tip="What Perry remembers about someone from your chats is used only in yours, and from theirs only in theirs. You're asked before Perry first talks with anyone.">
-      {people === undefined ? <ListSkeleton /> : people.length === 0 && !remembered?.others.length ? <EmptyState title="Nobody yet" /> : (
-        <List label="People">
-          {people.map((person) => (
-            <li key={person.id} className="py-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="truncate text-sm font-medium">{person.name}</p>
-                    <StatusBadge tone={PEOPLE_STATUS[person.status].tone}>{PEOPLE_STATUS[person.status].label}</StatusBadge>
-                  </div>
-                  <p className="truncate text-sm text-muted-foreground">
-                    {[person.kind === "group" ? "Group" : person.handle, person.channel === "whatsapp" ? "WhatsApp" : "Telegram"].filter(Boolean).join(" · ")} · {ago(person.updatedAt, now)}
-                  </p>
-                  {editing !== person.id && (
-                    <p className="mt-1 text-sm text-pretty text-muted-foreground">
-                      {person.brief ? <>Perry may share: <span className="text-foreground">{person.brief}</span></> : "Perry shares nothing about you with them."}
-                    </p>
-                  )}
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  {person.chatId && <Button variant="ghost" size="sm" render={<Link href={`/chat/${person.chatId}`} />}>Open chat</Button>}
-                  {remembered?.pages[person.id] && <Button variant="ghost" size="sm" render={<Link href={noteHref(remembered.pages[person.id])} />}>Page</Button>}
-                  {editing !== person.id && <Button variant="ghost" size="sm" onClick={() => setEditing(person.id)}>Brief</Button>}
-                  {person.status === "blocked"
-                    ? <ActionButton variant="ghost" size="sm" action={() => set({ key: dashboardKey, id: person.id, status: "allowed" })} success={`Perry talks with ${person.name} again.`}>Allow</ActionButton>
-                    : <ActionButton variant="ghost" size="sm" className="text-destructive" action={() => set({ key: dashboardKey, id: person.id, status: "blocked" })} success={`${person.name} is blocked.`}
-                        confirm={{ title: `Block ${person.name}?`, body: "Perry stops answering them and will not write to them. You can allow them again here.", label: "Block" }}>Block</ActionButton>}
-                </div>
-              </div>
-              <Remembered items={remembered?.byContact[person.id]} />
-              {editing === person.id && (
-                <Brief key={person.id} id={person.id} name={person.name} brief={person.brief ?? ""} onDone={() => setEditing(null)}
-                  save={(brief) => set({ key: dashboardKey, id: person.id, brief })} />
-              )}
-            </li>
-          ))}
-        </List>
-      )}
-      {remembered && remembered.others.length > 0 && (
-        <div className="mt-4">
-          <h3 className="mb-2 text-sm font-medium">Others you&apos;ve told Perry about</h3>
-          <List label="Others you've told Perry about">
-            {remembered.others.map((person) => (
-              <li key={person.pageId ?? person.name} className="py-3">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-sm font-medium">{person.name}</p>
-                  {person.pageId && <Button variant="ghost" size="sm" render={<Link href={noteHref(person.pageId)} />}>Page</Button>}
-                </div>
-                <Remembered items={person.memories} />
-              </li>
-            ))}
-          </List>
-        </div>
-      )}
-    </Section>
-  );
-}
-
-/** What Perry may share with one person, saved as you type; Done or Esc puts it away once it is saved. */
-function Brief({ id, name, brief, save, onDone }: { id: string; name: string; brief: string; save: (brief: string) => Promise<unknown>; onDone: () => void }) {
-  const text = useAutosave({ draftKey: `contact.${id}`, saved: brief, save });
-  const done = () => void text.flush().then((ok) => { if (ok) onDone(); });
-  return (
-    <div className="mt-2 grid gap-2">
-      <Textarea value={text.value} rows={3} autoFocus aria-label={`What Perry may share with ${name}`} placeholder={`What Perry may know and share with ${name}. "He can know my gym times."`} {...text.field}
-        onChange={(event) => text.change(event.target.value)}
-        onKeyDown={(event) => { if (event.key === "Escape" || (event.key === "Enter" && (event.metaKey || event.ctrlKey))) { event.preventDefault(); done(); } }} />
-      <div className="flex items-center gap-3">
-        <SaveStatus state={text.state} idle="Saves as you type." onRetry={() => void text.flush()} className="flex-1" />
-        <Button variant="ghost" size="sm" onClick={done}>Done</Button>
-      </div>
-    </div>
-  );
-}
-
 const countdown = (ms: number) => {
   const seconds = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -931,59 +931,54 @@ function Telegram() {
   const remaining = status.pairingExpiresAt !== undefined ? status.pairingExpiresAt - now : undefined;
   const live = Boolean(status.pairingCode) && (remaining === undefined || remaining > 0);
 
-  return (
-    <>
-      {!status.telegramConfigured && (
-        <Alert variant="quiet" className="mb-6">
-          <AlertTitle>Telegram isn&apos;t set up</AlertTitle>
-          <AlertDescription>Add a bot token from @BotFather below.</AlertDescription>
-        </Alert>
+  const botSection = (
+    <Section title="Bot" description={status.telegramConfigured ? undefined : "Create one with @BotFather, then paste its token."}
+      tip="Perry asks Telegram for new messages, so nothing here is open to the internet.">
+      <KeyRow name="TELEGRAM_BOT_TOKEN" className="pt-0" />
+      {status.telegramConfigured && (
+        <div className="flex flex-wrap items-center gap-3">
+          <ActionButton variant="outline" size="sm" action={async () => {
+            const result = await checkBot({ key: dashboardKey });
+            setBot(result.ok ? { ok: true, text: `Listening as @${result.bot}.` } : { ok: false, text: `The bot isn't working: ${result.error}` });
+          }}>Check the bot</ActionButton>
+          {bot && <p role="status" className={cn("text-sm", bot.ok ? "text-success" : "text-destructive")}>{bot.text}</p>}
+        </div>
       )}
-      {status.telegramPaired ? (
-        <div className="flex flex-wrap items-start gap-4">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-baseline gap-2"><h2 className="font-semibold">Paired</h2><StatusBadge tone="success">Working for {status.ownerName ?? "you"}</StatusBadge></div>
-            <p className="mt-1 text-sm text-pretty text-muted-foreground">Messages from anyone else are ignored.</p>
-          </div>
+    </Section>
+  );
+  const pairingSection = status.telegramPaired ? (
+    <Section title="Pairing" actions={<StatusBadge tone="success">Paired</StatusBadge>}>
+      <SettingRow label={`Working for ${status.ownerName ?? "you"}`} description="Messages from anyone else are ignored." className="py-0"
+        control={(
           <ActionButton variant="outline" action={() => unclaim({ key: dashboardKey })} success="Unpaired. Generate a code to pair again."
             confirm={{ title: "Unpair Perry?", body: `Perry stops answering ${status.ownerName ?? "you"} on Telegram until someone pairs it again with a new code.`, label: "Unpair" }}>
             Unpair
           </ActionButton>
+        )} />
+    </Section>
+  ) : (
+    <Section title="Pairing" description="Send the code to your bot. Whoever sends it first owns this Perry." actions={<StatusBadge tone="warning">Not paired</StatusBadge>}>
+      {live ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <CodeDisplay label={`Pairing code ${status.pairingCode!.split("").join(" ")}`}>{status.pairingCode!}</CodeDisplay>
+          {remaining !== undefined && <span className="nums text-sm text-muted-foreground">Expires in {countdown(remaining)}</span>}
         </div>
-      ) : (
-        <div>
-          <div className="flex items-center gap-2"><h2 className="font-semibold">Pair with Telegram</h2><StatusBadge tone="warning">Not paired</StatusBadge></div>
-          <p className="mt-1 text-sm text-pretty text-muted-foreground">Send the code to your Perry bot. Whoever sends it first owns this Perry.</p>
-          {live ? (
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              <CodeDisplay label={`Pairing code ${status.pairingCode!.split("").join(" ")}`}>{status.pairingCode!}</CodeDisplay>
-              {remaining !== undefined && <span className="nums text-sm text-muted-foreground">Expires in {countdown(remaining)}</span>}
-            </div>
-          ) : status.pairingCode ? <p className="mt-4 text-sm text-muted-foreground">That code expired.</p> : null}
-          <ActionButton className="mt-4" variant={live ? "outline" : "default"} action={() => startPairing({ key: dashboardKey })} success={live ? "New code ready. The old one no longer works." : undefined}>
-            <RefreshCwIcon />{live ? "New code" : "Generate code"}
-          </ActionButton>
-        </div>
-      )}
-      <Section title="Bot" tip="Perry asks Telegram for new messages, so nothing here has to be reachable from the internet.">
-        <KeyRow name="TELEGRAM_BOT_TOKEN" className="pt-0" />
-        {status.telegramConfigured && (
-          <div className="mt-2 flex flex-wrap items-center gap-3">
-            <ActionButton variant="outline" size="sm" action={async () => {
-              const result = await checkBot({ key: dashboardKey });
-              setBot(result.ok ? { ok: true, text: `Listening as @${result.bot}. Message it on Telegram.` } : { ok: false, text: `The bot isn't working: ${result.error}` });
-            }}>Check the bot</ActionButton>
-            {bot && <p role="status" className={cn("text-sm", bot.ok ? "text-success" : "text-destructive")}>{bot.text}</p>}
-          </div>
-        )}
-      </Section>
-    </>
+      ) : status.pairingCode ? <p className="text-sm text-muted-foreground">That code expired.</p> : null}
+      <ActionButton className={live || status.pairingCode ? "mt-4" : undefined} variant={live ? "outline" : "default"} action={() => startPairing({ key: dashboardKey })} success={live ? "New code ready. The old one no longer works." : undefined}>
+        <RefreshCwIcon />{live ? "New code" : "Generate code"}
+      </ActionButton>
+    </Section>
   );
+  // Until there is a bot, its token comes first.
+  // Keyed, so saving the token moves the Bot section rather than remounting its field.
+  return status.telegramConfigured
+    ? <><Fragment key="pairing">{pairingSection}</Fragment><Fragment key="bot">{botSection}</Fragment></>
+    : <><Fragment key="bot">{botSection}</Fragment><Fragment key="pairing">{pairingSection}</Fragment></>;
 }
 
 const WHATSAPP_MODES: Array<{ value: "separate" | "self"; title: string; body: string; icon: ReactNode; warning?: boolean }> = [
-  { value: "separate", title: "A separate number", body: "A spare SIM for Perry. A ban would only take that number.", icon: <SmartphoneIcon /> },
-  { value: "self", title: "My own number", body: "You talk in “Message yourself”. A ban would take your own WhatsApp.", icon: <UserIcon />, warning: true },
+  { value: "separate", title: "A separate number", body: "A spare SIM. A ban only takes that number.", icon: <SmartphoneIcon /> },
+  { value: "self", title: "My own number", body: "Talk in “Message yourself”. A ban takes your WhatsApp.", icon: <UserIcon />, warning: true },
 ];
 
 /**
@@ -1026,7 +1021,7 @@ function WhatsApp() {
       <Alert variant="quiet" className="mb-6">
         <ShieldAlertIcon />
         <AlertTitle>WhatsApp may ban the number</AlertTitle>
-        <AlertDescription>Perry links as a device, like WhatsApp Web, which WhatsApp doesn&apos;t allow. A ban is possible.</AlertDescription>
+        <AlertDescription>Perry links like WhatsApp Web, which WhatsApp doesn&apos;t allow.</AlertDescription>
       </Alert>
 
       {!state.wanted && (
@@ -1061,7 +1056,7 @@ function WhatsApp() {
               <ol className="list-decimal space-y-1.5 pl-5 text-sm text-muted-foreground">
                 <li>On {phoneOf} phone, open WhatsApp.</li>
                 <li>Settings › Linked devices › Link a device.</li>
-                <li>Scan this code. It changes every 20 seconds or so.</li>
+                <li>Scan this code.</li>
               </ol>
               {refreshed && <p className="basis-full text-xs text-muted-foreground" role="status">{refreshed}</p>}
             </div>
@@ -1073,7 +1068,7 @@ function WhatsApp() {
                 <li>On {phoneOf} phone: WhatsApp › Settings › Linked devices › Link a device.</li>
                 <li>Tap &ldquo;Link with phone number instead&rdquo;, then type this code.</li>
               </ol>
-              <p className="text-xs text-muted-foreground" role="status">It changes every couple of minutes.{refreshed ? ` ${refreshed}.` : ""}</p>
+              {refreshed && <p className="text-xs text-muted-foreground" role="status">{refreshed}</p>}
             </div>
           )}
           {state.status === "starting" && <Waiting>Starting WhatsApp…</Waiting>}
@@ -1095,7 +1090,7 @@ function WhatsApp() {
               <p className="mt-1 text-sm text-pretty text-muted-foreground">
                 {state.mode === "self"
                   ? "Talk to Perry in your “Message yourself” chat. Its replies there start with \u{1F916}."
-                  : state.paired ? "Message this number from your WhatsApp. Anyone else gets no answer." : "Now claim it from your own WhatsApp with the code below."}
+                  : state.paired ? "Message this number from your WhatsApp. Others get no answer." : "Claim it from your own WhatsApp with the code below."}
               </p>
               {state.status === "disconnected" && state.error && <p className="mt-1 text-sm text-muted-foreground">{state.error}</p>}
             </div>
@@ -1130,21 +1125,22 @@ function AwayChannel() {
   const { dashboardKey } = useSession();
   const state = useQuery(api.whatsapp.status, { key: dashboardKey });
   const setHome = useMutation(api.whatsapp.setHomeChannel);
+  const both = state?.paired && state.telegramPaired;
+  const choices = [{ value: "telegram", label: "Telegram" }, { value: "whatsapp", label: "WhatsApp" }];
   return (
-    <Section title="Delivery app" icon={<SendIcon />} tip="Replies go where you wrote. Proactive messages go to the app chosen here.">
-      {!state ? <ListSkeleton rows={1} /> : state.paired && state.telegramPaired ? (
-        <ChoiceCards label="Where Perry reaches you" value={state.homeChannel}
-          options={[
-            { value: "telegram", title: "Telegram", icon: <SendIcon /> },
-            { value: "whatsapp", title: "WhatsApp", icon: <MessageCircleIcon /> },
-          ]}
-          onChange={(channel) => void setHome({ key: dashboardKey, channel }).then(() => toast.success(`Perry will reach you on ${channel === "telegram" ? "Telegram" : "WhatsApp"}.`), (cause) => toast.error(errorText(cause)))} />
-      ) : (
-        <p className="text-sm text-pretty text-muted-foreground">
-          {state.paired || state.telegramPaired ? `Using ${state.paired ? "WhatsApp" : "Telegram"}. Connect both to choose: ` : "Connect "}
+    <SettingRow label="Deliver to" tip="Replies always go where you wrote. Perry's own messages go here."
+      description={!state || both ? undefined : (
+        <>
+          {state.paired || state.telegramPaired ? `${state.paired ? "WhatsApp" : "Telegram"}. Connect both to choose: ` : "Connect "}
           <Link href="/settings/telegram" className="link">Telegram</Link>{" or "}<Link href="/settings/whatsapp" className="link">WhatsApp</Link>.
-        </p>
+        </>
       )}
-    </Section>
+      control={!state ? <Skeleton className="h-9 w-40" /> : both ? (
+        <Select modal={false} items={choices} value={state.homeChannel ?? null}
+          onValueChange={(channel) => { if (channel !== "telegram" && channel !== "whatsapp") return; void setHome({ key: dashboardKey, channel }).then(() => toast.success(`Perry will reach you on ${channel === "telegram" ? "Telegram" : "WhatsApp"}.`), (cause) => toast.error(errorText(cause))); }}>
+          <SelectTrigger aria-label="Where Perry reaches you" className="min-h-11 w-40 sm:min-h-9"><SelectValue /></SelectTrigger>
+          <SelectContent>{choices.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
+        </Select>
+      ) : undefined} />
   );
 }

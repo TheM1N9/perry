@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
-import { resolve } from "node:path";
+import { realpathSync } from "node:fs";
+import { basename, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { EngineKind } from "../convex/lib/engines";
 
 /** What the install scripts share. Bun loads .env.local into process.env on its own. */
@@ -61,29 +63,6 @@ export function run(command: string, args: string[], { quiet = true, env, cwd }:
     child.on("error", (error) => resolvePromise({ code: null, output: error.message }));
     child.on("close", (code) => resolvePromise({ code, output }));
   });
-}
-
-/**
- * The Convex CLI, run by path through this same runtime rather than npx; only
- * `perry migrate` needs it now, to export an install that still lives on
- * Convex. Windows refuses to spawn a .cmd without a shell, and a shell needs
- * quoting, and quoting secrets on a command line is how secrets get mangled.
- */
-const CONVEX_CLI = resolve(process.cwd(), "node_modules/convex/bin/main.js");
-
-/**
- * The CLI reads which deployment from .env.local itself. Bun copied that file
- * into process.env when the script started, and the CLI would believe the
- * copy over the file, so it is left out; and the CLI never gets to offer to
- * make a new deployment.
- */
-function convexEnv(): NodeJS.ProcessEnv {
-  const { CONVEX_DEPLOYMENT: _deployment, CONVEX_URL: _url, NEXT_PUBLIC_CONVEX_URL: _publicUrl, ...rest } = process.env;
-  return { ...rest, CONVEX_ALLOW_ANONYMOUS: "false" };
-}
-
-export function runConvex(args: string[], options?: { quiet?: boolean }): Promise<Ran> {
-  return run(process.execPath, [CONVEX_CLI, ...args], { ...options, env: convexEnv() });
 }
 
 /** Open a link in the default browser. False when there is none to open it in. */
@@ -163,4 +142,17 @@ export async function callPerry<T>(path: string, args: object = {}): Promise<{ v
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether the module at `url`, scripts/<name>.ts, is the script that was run rather than one imported. Prebuilt, a
+ * script is bundled with what it imports, and every module's import.meta.url is the bundle's: the name tells them apart.
+ * Run by a link (a release by ~/.perry/runtime/current), the module's own path has the links resolved and argv[1] not.
+ */
+export function isEntry(url: string, name: string): boolean {
+  const file = fileURLToPath(url);
+  if (basename(file).replace(/\.(ts|mjs)$/, "") !== name || !process.argv[1]) return false;
+  const run = resolve(process.argv[1]);
+  if (run === file) return true;
+  try { return realpathSync(run) === realpathSync(file); } catch { return false; }
 }

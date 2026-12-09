@@ -1,9 +1,10 @@
 import { v } from "convex/values";
-import { editProposal } from "./compaction";
+import { editedLines, editProposal } from "./compaction";
 import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { assertDashboardKey } from "./lib/auth";
+import { deciderOf, sameDecider, whereAnswered } from "./lib/idempotency";
 import { answerCallback, chunkMessage, editButtons, sendButtons, sendMessage, type Buttons } from "./lib/telegram";
 import { escapeHtml } from "./lib/telegramFormat";
 import { authenticate, policyOf, type Policy } from "./runner";
@@ -34,11 +35,11 @@ export const APPROVAL_TTL_MS = 10 * 60_000;
 export const BRAIN_TTL_MS = 30 * 86_400_000;
 const ttlOf = (row: Pick<Doc<"approvals">, "kind">) => (row.kind === "brain" ? BRAIN_TTL_MS : APPROVAL_TTL_MS);
 /** With no pet to say whether the owner is at the computer, how long a web request waits before it goes to the phone too. */
-const ESCALATE_MS = 2 * 60_000;
+export const ESCALATE_MS = 2 * 60_000;
 
 const vKind = v.union(v.literal("command"), v.literal("file"), v.literal("write"), v.literal("tool"), v.literal("permission"));
 type Kind = "command" | "file" | "write" | "tool" | "permission";
-type Person = "terminal" | "dashboard" | "telegram" | "whatsapp" | "timeout";
+type Person = "terminal" | "dashboard" | "phone" | "desktop" | "telegram" | "whatsapp" | "timeout";
 
 // --- Rules ---------------------------------------------------------------
 
@@ -288,7 +289,7 @@ export const decision = query({
  * a yes; a decline is never remembered. A Telegram prompt is edited to show
  * the outcome, whichever side answered.
  */
-async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { approved: boolean; by: Person; always?: boolean; followUp?: boolean }) {
+async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { approved: boolean; by: Person; always?: boolean; followUp?: boolean; device?: Id<"petDevices">; name?: string }) {
   if (!await activeRequest(ctx, row)) answer = { approved: false, by: "timeout", followUp: false };
   if (answer.approved && row.connectedAction && (answer.by === "telegram" || answer.by === "whatsapp") && (row.detail?.length ?? 0) > 800) return;
   const now = Date.now();
@@ -310,6 +311,7 @@ async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { appr
     status: answer.by === "timeout" ? "expired" : answer.approved ? "approved" : "declined",
     decidedBy: answer.by,
     decidedAt: now,
+    ...(answer.device ? { decidedDevice: answer.device, decidedByName: answer.name } : {}),
     ...(ruleId ? { ruleId } : {}),
   });
   if (answer.by === "timeout" && answer.followUp !== false) await ctx.runMutation(internal.taskDecisions.expiredApproval, { id: row._id });
@@ -317,11 +319,19 @@ async function settleRow(ctx: MutationCtx, row: Doc<"approvals">, answer: { appr
   if (row.kind === "brain" && row.proposalId) {
     await ctx.scheduler.runAfter(0, internal.compaction.decided, { id: row.proposalId, approved: answer.approved && answer.by !== "timeout", ...(answer.by === "timeout" ? { expired: true } : {}) });
   }
-  // Someone Perry may now talk with, or not (contacts.ts).
+  // Someone Perry may now talk with, or not (contacts.ts). In the same step, so nobody is found answered yet still waiting.
   if ((row.kind === "contact" || row.kind === "message") && row.contactId) {
-    await ctx.scheduler.runAfter(0, internal.contacts.decided, { contactId: row.contactId, kind: row.kind, approved: answer.approved && answer.by !== "timeout", ...(answer.by === "timeout" ? { expired: true } : {}) });
+    await ctx.runMutation(internal.contacts.decided, { contactId: row.contactId, kind: row.kind, approved: answer.approved && answer.by !== "timeout", ...(answer.by === "timeout" ? { expired: true } : {}) });
+    // What the answer settles besides: allowing a message to them allows them too, and a message to someone blocked never goes.
+    const settled = answer.by === "timeout" ? null : row.kind === "message" && answer.approved ? "contact" : row.kind === "contact" && !answer.approved ? "message" : null;
+    if (settled) {
+      for (const other of await ctx.db.query("approvals").withIndex("by_status", (q) => q.eq("status", "pending")).collect()) {
+        if (other.kind === settled && other.contactId === row.contactId) await settleRow(ctx, other, answer);
+      }
+    }
   }
   if (row.telegramMessageId) await ctx.scheduler.runAfter(0, internal.approvals.showOutcomeOnTelegram, { id: row._id });
+  if (answer.by === "timeout") await ctx.scheduler.runAfter(0, internal.notify.appExpired, { id: row._id });
 }
 
 /**
@@ -534,20 +544,29 @@ export async function askAboutContact(ctx: MutationCtx, args: { kind: "contact" 
 }
 
 /**
- * A change to Brain Perry proposes (compaction.ts): asked like a contact is,
- * with what it would change and what would stand instead, and answered once.
- * It belongs to a runner as every request does, the first there is; with none
- * it is not asked here, and waits in Brain.
+ * The owner's answer about someone who waits, from that person's own page (contacts.answerForDashboard), whether or
+ * not a request about them is still open. An open one is settled with it. With none (it expired, or there was no
+ * computer to ask on), the answer is recorded as a request answered the moment it was made, and nobody is asked.
  */
-export async function askAboutBrain(ctx: MutationCtx, args: { proposalId: Id<"brainProposals">; title: string; detail: string }): Promise<Id<"approvals"> | null> {
-  const runnerId = (await ctx.db.query("runners").first())?._id;
-  if (!runnerId) return null;
-  const id = await ctx.db.insert("approvals", {
-    runnerId, kind: "brain", proposalId: args.proposalId, title: args.title.slice(0, 900), detail: args.detail.slice(0, 4000),
-    status: "pending", createdAt: Date.now(),
-  });
-  await ask(ctx, id);
-  return id;
+export async function answerAboutContact(ctx: MutationCtx, args: { contactId: Id<"contacts">; title: string; approved: boolean; device?: Id<"petDevices"> }): Promise<void> {
+  const { by, device, name } = await deciderOf(ctx, args.device);
+  let open: Doc<"approvals"> | null = null;
+  for (const row of await ctx.db.query("approvals").withIndex("by_status", (q) => q.eq("status", "pending")).collect()) {
+    if (row.kind !== "contact" || row.contactId !== args.contactId) continue;
+    // Past its time but not settled yet: it expired, and this answer is recorded apart from it.
+    if (!open && await isPendingForOwner(ctx, row)) open = row;
+    else await settleRow(ctx, row, { approved: false, by: "timeout" });
+  }
+  if (!open) {
+    const runnerId = (await ctx.db.query("runners").first())?._id;
+    if (!runnerId) {
+      // A request belongs to a runner (askAboutContact): with none there is nothing to record it on, only to do.
+      await ctx.runMutation(internal.contacts.decided, { contactId: args.contactId, kind: "contact", approved: args.approved });
+      return;
+    }
+    open = await ctx.db.get(await ctx.db.insert("approvals", { runnerId, kind: "contact", contactId: args.contactId, title: args.title.slice(0, 900), status: "pending", createdAt: Date.now() }));
+  }
+  await settleRow(ctx, open!, { approved: args.approved, by, device, name });
 }
 
 // --- Asking the owner ---------------------------------------------------
@@ -559,6 +578,8 @@ async function ask(ctx: MutationCtx, id: Id<"approvals">) {
   await ctx.scheduler.runAfter(0, internal.approvals.promptOnTelegram, { id });
   await ctx.scheduler.runAfter(0, internal.approvals.promptOnWhatsApp, { id });
   await ctx.scheduler.runAfter(0, internal.approvals.escalate, { id });
+  // The phone app, which says when it may go itself (notify.ts).
+  await ctx.scheduler.runAfter(0, internal.notify.app, { kind: "approval", id, askedAt: Date.now() });
 }
 
 /** The deadline survives an offline runner; a late answer can only request a fresh recheck. */
@@ -601,9 +622,9 @@ export const escalate = internalMutation({
 
 // --- Telegram ------------------------------------------------------------
 
-const ASK = { command: "run", file: "change files", write: "write a file", browser: "do this in its browser", contact: "talk with someone new", message: "message someone", brain: "tidy Brain", tool: "confirm a tool request", permission: "use additional computer access" } as const;
+export const ASK = { command: "run", file: "change files", write: "write a file", browser: "do this in its browser", contact: "talk with someone new", message: "message someone", brain: "tidy Brain", tool: "confirm a tool request", permission: "use additional computer access" } as const;
 /** Who is asking: the computer for what runs on it, Perry itself for talking with people. */
-const asker = async (ctx: QueryCtx, row: Doc<"approvals">) =>
+export const asker = async (ctx: QueryCtx, row: Doc<"approvals">) =>
   row.kind === "contact" || row.kind === "message" || row.kind === "brain" ? (await readPersona(ctx)).name : (await ctx.db.get(row.runnerId))?.name;
 
 type View = Doc<"approvals"> & { runner: string; chat?: string };
@@ -643,7 +664,7 @@ function promptHtml(row: View, outcome?: string): string {
   ].filter(Boolean).join("\n\n");
 }
 
-const WHERE = { terminal: " in the terminal", dashboard: " in the dashboard", telegram: " on Telegram", whatsapp: " on WhatsApp" } as const;
+const WHERE = { terminal: " in the terminal", dashboard: " in the dashboard", phone: " on the phone", desktop: " in the desktop app", telegram: " on Telegram", whatsapp: " on WhatsApp" } as const;
 
 function outcomeText(row: View): string {
   const where = row.decidedBy && row.decidedBy in WHERE ? WHERE[row.decidedBy as keyof typeof WHERE] : "";
@@ -680,6 +701,8 @@ export const promptOnTelegram = internalAction({
     if (row?.status !== "pending" || row.telegramMessageId) return null;
     const target: Target | null = await ctx.runQuery(internal.channels.target, { conversationId: args.home ? undefined : row.conversationId });
     if (target?.channel !== "telegram" || target.externalId !== install.ownerExternalId) return null;
+    // No chat of its own there: Telegram would stand in for the owner's phone, which push is instead (C11).
+    if (!target.conversationId && await ctx.runQuery(internal.push.replaces, { kind: "approval" })) return null;
     try {
       const token: string | null = await ctx.runQuery(internal.secrets.get, { name: "TELEGRAM_BOT_TOKEN" });
       const chunks = chunkMessage(promptText(row), 3000);
@@ -768,6 +791,7 @@ export const promptOnWhatsApp = internalAction({
     if (row?.status !== "pending" || row.whatsappChatId) return null;
     const target: Target | null = await ctx.runQuery(internal.channels.target, { conversationId: args.home ? undefined : row.conversationId });
     if (target?.channel !== "whatsapp") return null;
+    if (!target.conversationId && await ctx.runQuery(internal.push.replaces, { kind: "approval" })) return null;
     const fence = "```";
     const ask = [
       `🔐 **${row.runner} wants to ${ASK[row.kind]}**${row.chat ? ` · _${row.chat}_` : ""}`,
@@ -941,10 +965,16 @@ export const pending = query({
   },
 });
 
-/** The owner's answer from the dashboard. First answer wins. */
+/**
+ * The owner's answer from the dashboard, the pet, or a paired app. First
+ * answer wins. A device's call names the device (server/devices.ts), so an
+ * answer from a phone or desktop app is recorded as such; a desktop pet's
+ * stays the dashboard's.
+ */
 export const decide = mutation({
   args: {
     key: v.string(), id: v.id("approvals"), approved: v.boolean(), always: v.optional(v.boolean()),
+    device: v.optional(v.id("petDevices")),
     /** A change to Brain approved with the owner's own words for what the lines become. */
     edited: v.optional(v.array(v.string())),
   },
@@ -952,9 +982,22 @@ export const decide = mutation({
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const row = await ctx.db.get(args.id);
-    if (!row || !await isPendingForOwner(ctx, row)) return false;
+    if (!row) return false;
+    const decider = await deciderOf(ctx, args.device);
+    if (!await isPendingForOwner(ctx, row)) {
+      // The same answer from the same caller again (a retry after a lost connection, a double tap) went through.
+      // Another device's, or another answer, did not: approvals:outcome says who answered first (lib/idempotency.ts).
+      if (row.status !== (args.approved ? "approved" : "declined") || !sameDecider({ by: row.decidedBy, device: row.decidedDevice }, decider)) return false;
+      // Only what the first answer did is confirmed: an "always" that made its rule, an edit that was kept.
+      if (args.approved && args.always && row.alwaysAllow && !row.ruleId) return false;
+      if (args.approved && args.edited && row.kind === "brain" && row.proposalId) {
+        const proposal = await ctx.db.get(row.proposalId);
+        if (!proposal?.edited || JSON.stringify(proposal.after) !== JSON.stringify(editedLines(args.edited))) return false;
+      }
+      return true;
+    }
     if (args.approved && args.edited && row.kind === "brain" && row.proposalId && !await editProposal(ctx, row.proposalId, args.edited)) return false;
-    await settleRow(ctx, row, { approved: args.approved, by: "dashboard", always: args.always });
+    await settleRow(ctx, row, { approved: args.approved, by: decider.by, always: args.always, device: decider.device, name: decider.name });
     return true;
   },
 });
@@ -968,6 +1011,8 @@ export type DecidedApproval = {
   runner: string;
   status: Doc<"approvals">["status"];
   decidedBy?: Doc<"approvals">["decidedBy"];
+  /** The device that answered by name, when a phone or desktop app did: "Answered on Mani's iPhone". */
+  decidedByName?: string;
   review?: Review;
   ruleId?: Id<"approvalRules">;
   createdAt: number;
@@ -992,11 +1037,30 @@ export const recent = query({
       runner: names.get(row.runnerId)!,
       status: row.status,
       decidedBy: row.decidedBy,
+      ...(row.decidedByName ? { decidedByName: row.decidedByName } : {}),
       review: row.review,
       ruleId: row.ruleId,
       createdAt: row.createdAt,
       decidedAt: row.decidedAt,
     }));
+  },
+});
+
+/**
+ * What became of one approval and who settled it, for a device whose answer came second: "Answered on Mani's iPhone:
+ * approved." Null when there is no such approval. `pending` while it still waits.
+ */
+export const outcome = query({
+  args: { key: v.string(), id: v.string() },
+  handler: async (ctx, args): Promise<{ status: Doc<"approvals">["status"]; decidedBy?: Doc<"approvals">["decidedBy"]; decidedByName?: string; decidedAt?: number; text: string } | null> => {
+    assertDashboardKey(args.key);
+    const id = ctx.db.normalizeId("approvals", args.id);
+    const row = id ? await ctx.db.get(id) : null;
+    if (!row) return null;
+    const where = whereAnswered(row.decidedBy, row.decidedByName);
+    const text = row.status === "approved" ? `Answered${where}: approved.` : row.status === "declined" ? `Answered${where}: declined.`
+      : row.status === "expired" ? "Nobody answered in time, so it was declined." : row.status === "auto" ? "Allowed without asking." : "Still waiting for an answer.";
+    return { status: row.status, decidedBy: row.decidedBy, ...(row.decidedByName ? { decidedByName: row.decidedByName } : {}), decidedAt: row.decidedAt, text };
   },
 });
 

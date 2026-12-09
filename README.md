@@ -6,15 +6,23 @@
 
 A personal AI assistant that runs on your computer. Chat on the web, WhatsApp or Telegram. Perry remembers your preferences, works with your files and connected accounts, and keeps track of work between conversations.
 
-Use your own coding-agent account: Codex with ChatGPT, Claude Code with Claude, Grok Build, or Antigravity (experimental). Usage counts against the engine's plan. Optional integrations and cloud services can have their own costs.
+Use your own coding-agent account: Codex with ChatGPT, Claude Code with Claude, Grok Build, Cursor, fx, Kiro, Muse Code, Pi, OpenCode, GitHub Copilot, Factory Droid, Kimi Code, Devin, the Gemini CLI, or Antigravity (experimental). Perry installs any of them from Settings → Engines. Usage counts against the engine's plan. Optional integrations and cloud services can have their own costs.
 
 [Install](#install) · [What's new](#whats-new) · [Setup guide](INSTALL.md) · [Download source ZIP](https://github.com/TheM1N9/perry/archive/refs/heads/main.zip) · [Report an issue](https://github.com/TheM1N9/perry/issues)
 
 ## Install
 
-**Works on Windows, macOS and Linux.** Have an account for the engine you want Perry to use. The installer checks for the required tools, adds missing dependencies, and guides you through engine sign-in and setup.
+**Works on Windows, macOS and Linux.** Have an account for the engine you want Perry to use.
 
-### Windows
+### With the desktop app (no terminal)
+
+Install the Perry app for your system ([docs/desktop-install.md](docs/desktop-install.md)), open it and choose **Set up Perry on this computer**. The app carries Perry, built for your system: it puts him in Perry's own folder and starts him in the background, with nothing to download or build; nothing else on your computer changes and nothing needs an administrator. The dashboard then opens and asks which engine Perry should use, installs it with a button, and signs you in with another. Already running Perry on another computer? Choose **Pair with your Perry on another computer** instead.
+
+### Or with a command
+
+The installer checks for the required tools, adds missing dependencies, and guides you through engine sign-in and setup.
+
+#### Windows
 
 Paste this into **PowerShell or Command Prompt**:
 
@@ -24,7 +32,7 @@ powershell -c "irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.
 
 Open a new terminal after installation to use the `perry` command.
 
-### macOS or Linux
+#### macOS or Linux
 
 Paste this into **Terminal**:
 
@@ -32,7 +40,7 @@ Paste this into **Terminal**:
 curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | sh
 ```
 
-The installer sets up a Git checkout in `~/perry`, installs dependencies, and opens your dashboard. Perry runs in the background and starts when you log in. Setup asks which engine to use and offers to install and sign in to it. You can skip Telegram and start with web chat alone.
+The installer puts Perry's prebuilt release for your computer in `~/.perry`, with a Node.js of its own, so nothing is compiled and nothing else needs installing, then opens your dashboard. Run it again to update. Perry runs in the background and starts when you log in. Setup asks which engine to use and offers to install and sign in to it. You can skip Telegram and start with web chat alone.
 
 Want to inspect the installer first? Read [install.ps1](install.ps1) or [install.sh](install.sh). For requirements, server setup and troubleshooting, see [INSTALL.md](INSTALL.md).
 
@@ -52,7 +60,7 @@ Your computer needs to stay on and connected for Perry to answer or run schedule
 <details>
 <summary>Install from source or on a server</summary>
 
-For source setup, install Git, Node.js 22.13 or newer, pnpm and Bun, then run:
+For a checkout you can change, `sh -s -- --source` (macOS, Linux) or `Set-Item Env:PERRY_SOURCE 1` (Windows) makes the installer clone Perry into `~/perry` and install Git, Node.js, pnpm and Bun where missing. Or install Git, Node.js 22.16 or newer (not 23), pnpm and Bun yourself, then run:
 
 ```sh
 git clone https://github.com/TheM1N9/perry.git
@@ -73,7 +81,7 @@ On Windows:
 powershell -c "Set-Item Env:PERRY_ENGINE claude; irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.ps1 | iex"
 ```
 
-Supported engine names are `codex`, `claude`, `grok` and `antigravity`. Setup stops if an unattended install has no engine selected. See [INSTALL.md](INSTALL.md) for remote computers, network access and the optional desktop pet.
+Supported engine names are `codex`, `claude`, `grok`, `cursor`, `fx`, `kiro`, `muse`, `pi`, `opencode`, `copilot`, `droid`, `kimi`, `devin`, `gemini` and `antigravity`. Setup stops if an unattended install has no engine selected. See [INSTALL.md](INSTALL.md) for remote computers, network access and the optional desktop pet.
 
 </details>
 
@@ -104,11 +112,17 @@ Supported engine names are `codex`, `claude`, `grok` and `antigravity`. Setup st
 
 Run `perry pet` to enable the desktop companion. Meetings and voice settings live under **Settings → Desktop pet**. See the [setup guide](INSTALL.md) for supported platforms and remote pet pairing.
 
+## Phone and desktop apps
+
+- **Perry on your phone.** The app in `mobile/` (iPhone and Android) pairs with Perry from **Settings → Devices**: Chats, the Board, To-dos and the Library, with notifications, and Settings behind the gear on Chats. What needs the computer is listed there under **On your computer**. See [mobile/README.md](mobile/README.md).
+- **The desktop app.** `perry desktop` opens the dashboard in its own window, with a tray, notifications for what needs you, and the pet as a mode of it. On another computer it pairs by code. Installers for macOS, Windows and Linux are built in CI and published with each nightly and release, unsigned until the owner adds the signing certificates: [docs/desktop-install.md](docs/desktop-install.md) says how to get past Gatekeeper and SmartScreen meanwhile.
+
 ## What's new
 
 Recent changes on `main` include:
 
-- **Perry on several computers.** Pair computers in Settings → Computers → Sync: each keeps all of Perry and works on its own, changes go both ways, and Perry can move a chat to another computer when you ask ("do this on my PC").
+- **Update synced computers together.** Paired phones and desktop apps add new fields to Perry's data, so computers that sync with each other pause syncing (Settings → Devices shows **Update Perry**) until every one of them is updated. Nothing is lost; sync catches up once they match.
+- **Perry on several computers.** Pair computers in Settings → Devices → Sync: each keeps all of Perry and works on its own, changes go both ways, and Perry can move a chat to another computer when you ask ("do this on my PC").
 - **Scroll a topic.** Ask what people are posting about something in the last 6 hours to a week. Perry searches the platforms it can reach, remembers what it already showed you, and says which platforms are not set up.
 - **Approved work continues after outside reads.** Reading a webpage or account result no longer forces another approval for an already authorized account workflow. Outside content remains untrusted, and consequential-action confirmations remain.
 - **Autonomous work and decision follow-through.** Perry can start bounded preparation, keep one task for an issue and resume it when you answer. Board shows waiting decisions and follow-ups.
@@ -125,11 +139,13 @@ See [merged pull requests](https://github.com/TheM1N9/perry/pulls?q=is%3Apr+is%3
 | --- | --- |
 | `perry open` | Start Perry if needed and open the unlocked dashboard. |
 | `perry status` | Check whether Perry is running. |
+| `perry remote` | An https address for your phone and other computers, over Tailscale. `perry remote off` removes it. |
 | `perry logs` | Follow service logs until Ctrl+C. Use `--no-follow` for recent lines only. |
 | `perry doctor` | Check setup and find problems. |
 | `perry update` | Update and restart Perry through the supported updater. |
 | `perry pet` | Start the desktop pet. |
 | `perry pet off` | Turn the pet off. |
+| `perry desktop` | Open the desktop app: the dashboard in its own window, with a tray. |
 | `perry stop` / `perry start` | Stop or start Perry. |
 
 The dashboard and pet show available updates. Perry can also update around 4 AM in your timezone when idle; control automatic updates in **Settings → General**.

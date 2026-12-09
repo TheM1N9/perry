@@ -23,8 +23,9 @@ import { killTree, spawnEngine } from "./process";
 /**
  * Engines that speak the Agent Client Protocol (ACP, v1): a coding agent's own
  * CLI started as `<cli> acp` or the like, driven over stdio with the official
- * SDK (@agentclientprotocol/sdk). Grok Build and Antigravity each
- * extend AcpEngine with how to start their agent, what their modes are called,
+ * SDK (@agentclientprotocol/sdk). Grok Build, Antigravity and the CLIs of
+ * runner/engines/cli-acp.ts each extend AcpEngine with how to start their
+ * agent, what their modes are called,
  * and their own status, sign-in and sign-out, which ACP does not cover without
  * starting a session.
  *
@@ -116,9 +117,9 @@ export function cappedLines(input: Readable, maxBytes: number, onDrop: (bytes: n
       });
       input.on("end", () => {
         if (!dropping && length) pass(controller, Buffer.concat(parts, length));
-        try { controller.close(); } catch {}
+        try { controller.close(); } catch { /* already closed or errored */ }
       });
-      input.on("error", (error) => { try { controller.error(error); } catch {} });
+      input.on("error", (error) => { try { controller.error(error); } catch { /* already closed */ } });
     },
   });
 }
@@ -171,6 +172,23 @@ export type AcpOptions = {
    * ends the turn at end_turn, as ACP says.
    */
   lateReplyMs?: number;
+  /**
+   * The config option that is the agent's mode, when it is not called `mode`
+   * (Kiro's `autopilot`). A yes-or-no option takes "on" or "off" in `modes`.
+   */
+  modeOptionId?: string;
+  /** The first mode write of a session goes out even when it already reads as wanted (fx keeps its last mode across sessions). */
+  forceFirstModeWrite?: boolean;
+  /** The model is set even when the session's list does not name it (fx and Kiro list some models only from their CLI). */
+  allowUnlistedModel?: boolean;
+  /**
+   * How a message sent mid-reply reaches the running turn: a prompt of its own
+   * with this `_meta` (fx), or this request with `{ sessionId, message }`
+   * (Kiro's `_session/steer`). Unset: a plain second prompt.
+   */
+  steerVia?: { meta: Record<string, unknown> } | { method: string };
+  /** Permission option ids never chosen for the owner (Devin's plan_bypass, which leaves plan mode for good). */
+  neverChoose?: string[];
 };
 
 /** A session the agent has loaded, as this process knows it. */
@@ -179,6 +197,8 @@ type Session = {
   cwd: string;
   modes?: SessionModeState | null;
   config: SessionConfigOption[];
+  /** A mode was written to it (forceFirstModeWrite). */
+  modeWritten?: boolean;
   /** The instructions a prompt the session took last gave it, in this process; unset, it has had none. */
   given?: string;
   /** A session/load is replaying it: its updates are dropped. The time of the last one. */
@@ -320,6 +340,11 @@ export abstract class AcpEngine implements Engine {
       sessionMeta: {},
       authMs: options.startupMs ?? 60_000,
       lateReplyMs: 0,
+      modeOptionId: "",
+      forceFirstModeWrite: false,
+      allowUnlistedModel: false,
+      steerVia: { meta: {} },
+      neverChoose: [],
       ...options,
       // The owner's settings win over the engine's own.
       idleMs: Number(process.env.PERRY_ACP_IDLE_MS) || options.idleMs || 5 * 60_000,
@@ -348,6 +373,13 @@ export abstract class AcpEngine implements Engine {
   protected isAuthError(error: unknown): boolean {
     return /auth|sign.?in|log.?in|unauthori[sz]ed|credential/i.test(message(error));
   }
+
+  /**
+   * What a session just showed about the sign-in: a session started (true),
+   * or the agent turned one away for want of it (false). For agents whose CLI
+   * has no way to ask (runner/engines/cli-acp.ts keeps it).
+   */
+  protected onSignIn(_signedIn: boolean): void {}
 
   // --- The agent process ------------------------------------------------------
 
@@ -427,7 +459,7 @@ ${line}`.slice(-4000); this.onText(line); });
     if (conn.closed && !graceful) return;
     conn.closed = true;
     if (this.conn === conn) this.conn = null;
-    try { conn.child.stdin.end(); } catch {}
+    try { conn.child.stdin.end(); } catch { /* the process already exited */ }
     if (!graceful) { killTree(conn.child, "SIGKILL"); return; }
     if (process.platform !== "win32") killTree(conn.child, "SIGTERM");
     const force = setTimeout(() => { if (conn.child.exitCode === null) killTree(conn.child, "SIGKILL"); }, 3_000);
@@ -453,7 +485,7 @@ ${line}`.slice(-4000); this.onText(line); });
   /** Models a session offered, kept under Perry's home so a status after a restart still has them. */
   protected learnedModels(): EngineModel[] {
     if (this.learned) return this.learned;
-    try { this.learned = (JSON.parse(readFileSync(this.learnedPath, "utf8")) as { models?: EngineModel[] }).models ?? []; }
+    try { this.learned = foldLevels((JSON.parse(readFileSync(this.learnedPath, "utf8")) as { models?: EngineModel[] }).models ?? []); }
     catch { this.learned = []; }
     return this.learned;
   }
@@ -471,7 +503,10 @@ ${line}`.slice(-4000); this.onText(line); });
     const efforts = effort?.type === "select" ? this.values(effort) : [];
     const known = this.learnedModels();
     const knownDefault = fresh ? undefined : known.find((item) => item.isDefault)?.id;
-    const models = this.values(model).map((value): EngineModel => {
+    const defaultId = knownDefault ?? String(model.currentValue);
+    // The default learned before may be a model folded from its levels (foldLevels).
+    const isDefault = (value: { value: string; name: string }) => value.value === defaultId || levelOf({ id: value.value, name: value.name })?.base === defaultId;
+    const listed = this.values(model).map((value): EngineModel => {
       const previous = known.find((item) => item.id === value.value);
       const selected = value.value === model.currentValue;
       // Session effort options describe the selected model only. Retain other
@@ -481,16 +516,17 @@ ${line}`.slice(-4000); this.onText(line); });
       const currentDefault = selected && effort?.type === "select" && levels?.includes(String(effort.currentValue)) ? String(effort.currentValue) : undefined;
       const defaultEffort = selected ? (!fresh && previousDefault) || currentDefault : previousDefault;
       return {
-        id: value.value, name: value.name, isDefault: value.value === (knownDefault ?? model.currentValue),
+        id: value.value, name: value.name, isDefault: isDefault(value),
         ...(levels !== undefined ? { efforts: levels, ...(defaultEffort ? { defaultEffort } : {}) } : {}),
       };
     });
+    const models = effort ? listed : foldLevels(listed, String(model.currentValue), known, fresh);
     if (!models.length || json(models) === json(this.learned)) return;
     this.learned = models;
     try {
       mkdirSync(dirname(this.learnedPath), { recursive: true });
       writeFileSync(this.learnedPath, JSON.stringify({ models, updatedAt: Date.now() }, null, 2));
-    } catch {}
+    } catch { /* only a cache: learned again next time */ }
   }
 
   // --- Sessions ---------------------------------------------------------------
@@ -543,6 +579,7 @@ ${line}`.slice(-4000); this.onText(line); });
       try {
         if (capabilities?.sessionCapabilities?.resume) {
           const resumed = await within(conn.agent.request("session/resume", { sessionId: cursor, cwd, mcpServers, ...this.meta }), this.options.startupMs, `${this.label}'s session/resume`);
+          this.onSignIn(true);
           return this.track(conn, cursor, cwd, resumed);
         }
         if (capabilities?.loadSession) return await this.load(conn, cursor, cwd, mcpServers);
@@ -562,8 +599,32 @@ ${line}`.slice(-4000); this.onText(line); });
     return fresh;
   }
 
+  /**
+   * Whether the agent starts a session in `cwd`, which says it is signed in
+   * for agents whose CLI cannot say. The session is not kept; the models it
+   * offered are.
+   */
+  protected async canStartSession(cwd: string): Promise<boolean> {
+    return (await this.trySession(cwd)) === null;
+  }
+
+  /** A session started in `cwd` and let go (null), or what the agent said turning it away for want of a sign-in. */
+  protected async trySession(cwd: string): Promise<string | null> {
+    try {
+      const conn = await this.ensure();
+      const session = await this.newSession(conn, cwd, []);
+      conn.sessions.delete(session.id);
+      return null;
+    } catch (error) {
+      if (!this.isAuthError(error)) throw error;
+      this.onSignIn(false);
+      return message(error);
+    }
+  }
+
   private async newSession(conn: Connection, cwd: string, mcpServers: McpServer[]): Promise<Session> {
     const created = await within(conn.agent.request("session/new", { cwd, mcpServers, ...this.meta }), this.options.startupMs, `${this.label}'s session/new`);
+    this.onSignIn(true);
     return this.track(conn, created.sessionId, cwd, created, true);
   }
 
@@ -594,37 +655,83 @@ ${line}`.slice(-4000); this.onText(line); });
   private async configure(conn: Connection, session: Session, input: TurnInput) {
     await this.setMode(conn, session, input.access);
     const model = this.option(session.config, "model");
-    if (input.model && input.model !== DEFAULT_MODEL) {
-      if (model?.type !== "select") throw new Error(`${this.label} did not offer model selection for this session. Choose another engine or update it in Settings → Engines, then try again.`);
-      if (this.values(model).some((item) => item.value === input.model)) await this.setOption(conn, session, model, input.model);
-      else throw new Error(`${this.label} no longer offers the model ${input.model}. Choose another model for this chat, then try again.`);
+    // An agent with a model per thinking level (foldLevels) takes the chat's level as the model's variant.
+    const variant = model?.type === "select" && !this.option(session.config, "thought_level") ? this.variant(model, input) : undefined;
+    const wanted = variant ?? input.model;
+    // Routing picked it from the models Perry last heard of: one the engine no longer offers leaves the engine's own.
+    if (wanted && wanted !== DEFAULT_MODEL) {
+      if (model?.type !== "select") {
+        if (!input.modelFallback) throw new Error(`${this.label} did not offer model selection for this session. Choose another engine or update it in Settings → Engines, then try again.`);
+      } else if (this.options.allowUnlistedModel || this.values(model).some((item) => item.value === wanted)) await this.setOption(conn, session, model, wanted);
+      else if (input.modelFallback) this.warn(`${this.label} no longer offers the model ${wanted}; this turn runs on ${String(model.currentValue)}, its own.`);
+      else throw new Error(`${this.label} no longer offers the model ${wanted}. Choose another model for this chat, then try again.`);
     }
+    if (variant) return;
     // The model can change which efforts there are, so this is looked up after it.
     const effort = this.option(session.config, "thought_level");
     if (input.effort && effort?.type === "select") {
       if (this.values(effort).some((item) => item.value === input.effort)) await this.setOption(conn, session, effort, input.effort);
-      else throw new Error(`${this.label} no longer offers the thinking level ${input.effort}. Choose Default or another thinking level for this chat, then try again.`);
+      else if (!input.modelFallback) throw new Error(`${this.label} no longer offers the thinking level ${input.effort}. Choose Default or another thinking level for this chat, then try again.`);
     }
+  }
+
+  /**
+   * The listed model for a folded one ("gemini-4-x") at the chat's level, or
+   * at the level learned as its default; with only a level, the session's
+   * model at that level. Undefined when the agent lists the model as it is.
+   */
+  private variant(model: SessionConfigOption, input: TurnInput): string | undefined {
+    const values = this.values(model);
+    const current = values.find((item) => item.value === model.currentValue);
+    const base = input.model && input.model !== DEFAULT_MODEL ? input.model
+      : input.effort && current ? levelOf({ id: current.value, name: current.name })?.base : undefined;
+    if (!base || values.some((item) => item.value === base)) return undefined;
+    const variants = values.flatMap((item) => {
+      const found = levelOf({ id: item.value, name: item.name });
+      return found?.base === base ? [{ id: item.value, level: found.level }] : [];
+    });
+    if (!variants.length) return undefined;
+    const level = input.effort || this.learnedModels().find((item) => item.id === base)?.defaultEffort;
+    const picked = variants.find((item) => item.level === level);
+    if (!picked && input.effort && !input.modelFallback) throw new Error(`${this.label} no longer offers the thinking level ${input.effort}. Choose Default or another thinking level for this chat, then try again.`);
+    return (picked ?? variants.find((item) => item.id === model.currentValue) ?? variants[0]).id;
   }
 
   /** The session's mode for an access. ACP lets it change at any time, a prompt running or not. */
   private async setMode(conn: Connection, session: Session, access: Access) {
     const wanted = this.options.modes[access];
-    const modeOption = this.option(session.config, "mode");
-    if (session.modes?.availableModes.length) {
+    const modeOption = this.options.modeOptionId ? session.config.find((option) => option.id === this.options.modeOptionId) : this.option(session.config, "mode");
+    if (modeOption?.type === "boolean") {
+      const value = wanted[0] === "on";
+      if (wanted.length && modeOption.currentValue !== value) {
+        const answer = await within(conn.agent.request("session/set_config_option", { sessionId: session.id, configId: modeOption.id, type: "boolean", value }), 30_000, `${this.label}'s session/set_config_option`);
+        session.config = answer?.configOptions ?? session.config.map((item) => item.id === modeOption.id ? { ...item, currentValue: value } as SessionConfigOption : item);
+      }
+    } else if (this.options.modeOptionId && modeOption?.type === "select") {
+      const mode = wanted.find((id) => this.values(modeOption).some((item) => item.value === id));
+      if (mode) await this.setOption(conn, session, modeOption, mode, this.firstModeWrite(session));
+    } else if (session.modes?.availableModes.length) {
       const mode = wanted.find((id) => session.modes!.availableModes.some((item) => item.id === id));
-      if (mode && mode !== session.modes.currentModeId) {
+      const forced = mode ? this.firstModeWrite(session) : false;
+      if (mode && (mode !== session.modes.currentModeId || forced)) {
         await within(conn.agent.request("session/set_mode", { sessionId: session.id, modeId: mode }), 30_000, `${this.label}'s session/set_mode`);
         session.modes = { ...session.modes, currentModeId: mode };
       }
     } else if (modeOption?.type === "select") {
       const mode = wanted.find((id) => this.values(modeOption).some((item) => item.value === id));
-      if (mode) await this.setOption(conn, session, modeOption, mode);
+      if (mode) await this.setOption(conn, session, modeOption, mode, this.firstModeWrite(session));
     }
   }
 
-  private async setOption(conn: Connection, session: Session, option: SessionConfigOption, value: string) {
-    if (option.type !== "select" || option.currentValue === value) return;
+  /** Whether this is a session's first mode write and it must go out whatever the session says (forceFirstModeWrite). */
+  private firstModeWrite(session: Session): boolean {
+    const first = this.options.forceFirstModeWrite && !session.modeWritten;
+    session.modeWritten = true;
+    return first;
+  }
+
+  private async setOption(conn: Connection, session: Session, option: SessionConfigOption, value: string, force = false) {
+    if (option.type !== "select" || (option.currentValue === value && !force)) return;
     const answer = await within(conn.agent.request("session/set_config_option", { sessionId: session.id, configId: option.id, value }), 30_000, `${this.label}'s session/set_config_option`);
     session.config = answer?.configOptions ?? session.config.map((item) => item.id === option.id ? { ...item, currentValue: value } as SessionConfigOption : item);
     this.learn(session.config);
@@ -659,13 +766,14 @@ ${line}`.slice(-4000); this.onText(line); });
     return update && `<perry-instructions>\n${update}\n</perry-instructions>`;
   }
 
-  private async blocks(conn: Connection, session: Session, input: TurnInput, prompt: string, attachments: EngineAttachment[]): Promise<ContentBlock[]> {
+  /** `inline` false: images go as file references too, for a steer request that takes text only. */
+  private async blocks(conn: Connection, session: Session, input: TurnInput, prompt: string, attachments: EngineAttachment[], inline = true): Promise<ContentBlock[]> {
     const blocks: ContentBlock[] = [];
     const instructions = this.instructionsFor(session, input);
     if (instructions) blocks.push({ type: "text", text: instructions });
     if (input.recalled) blocks.push({ type: "text", text: input.recalled });
     let text = prompt;
-    const images = conn.init.agentCapabilities?.promptCapabilities?.image;
+    const images = inline && conn.init.agentCapabilities?.promptCapabilities?.image;
     const pictures: ContentBlock[] = [];
     for (const attachment of attachments) {
       const path = attachment.localPath;
@@ -673,7 +781,7 @@ ${line}`.slice(-4000); this.onText(line); });
         try {
           pictures.push({ type: "image", mimeType: attachment.contentType, data: (await readFile(path)).toString("base64") });
           continue;
-        } catch {}
+        } catch { /* unreadable: sent as a file reference below */ }
       }
       text += `\nAttached file: ${attachment.fileName} (${path ?? attachment.url})`;
     }
@@ -764,8 +872,8 @@ ${line}`.slice(-4000); this.onText(line); });
   }
 
   /** Send one prompt into the turn's session; the turn waits for it with the others. */
-  private send(conn: Connection, session: Session, turn: Turn, prompt: ContentBlock[]) {
-    const sent = conn.agent.request("session/prompt", { sessionId: session.id, prompt });
+  private send(conn: Connection, session: Session, turn: Turn, prompt: ContentBlock[], meta?: Record<string, unknown>) {
+    const sent = conn.agent.request("session/prompt", { sessionId: session.id, prompt, ...(meta ? { _meta: meta } : {}) });
     turn.prompts.add(sent);
     sent.catch(() => {});
     turn.lastActivity = Date.now();
@@ -775,6 +883,7 @@ ${line}`.slice(-4000); this.onText(line); });
   /** An error as the owner should read it: a sign-in problem says how to sign in. */
   protected explain(error: unknown): Error {
     const text = message(error);
+    if (this.isAuthError(error)) this.onSignIn(false);
     if (this.isAuthError(error)) return new Error(`${this.label} isn't signed in on this computer. Sign in from Settings → Engines. (${text})`);
     return error instanceof Error ? error : new Error(text);
   }
@@ -830,7 +939,16 @@ ${line}`.slice(-4000); this.onText(line); });
     const session = conn?.sessions.get(handle.cursor);
     const turn = session?.turn;
     if (!conn || !session || !turn || turn.id !== handle.turnId || turn.interrupted || turn.stalled) throw new Error("no active turn to steer");
-    this.send(conn, session, turn, await this.blocks(conn, session, { instructions: "", prompt: message.prompt, attachments: message.attachments, cwd: turn.cwd, access: turn.access }, message.prompt, message.attachments));
+    const via = this.options.steerVia;
+    const blocks = await this.blocks(conn, session, { instructions: "", prompt: message.prompt, attachments: message.attachments, cwd: turn.cwd, access: turn.access }, message.prompt, message.attachments, !("method" in via));
+    if ("method" in via) {
+      // Into the running prompt: the agent answers it in the same reply.
+      const text = blocks.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n\n");
+      await within(conn.agent.request(via.method, { sessionId: session.id, message: text }), 30_000, `${this.label}'s ${via.method}`);
+      turn.lastActivity = Date.now();
+      return;
+    }
+    this.send(conn, session, turn, blocks, Object.keys(via.meta).length ? via.meta : undefined);
   }
 
   // --- What the agent sends ---------------------------------------------------
@@ -947,7 +1065,7 @@ ${line}`.slice(-4000); this.onText(line); });
   private async onPermission(sessions: Map<string, Session>, request: RequestPermissionRequest): Promise<RequestPermissionResponse> {
     const session = sessions.get(request.sessionId);
     const turn = session?.turn;
-    const options = [...request.options].sort((a, b) => OPTION_ORDER.indexOf(a.kind) - OPTION_ORDER.indexOf(b.kind));
+    const options = request.options.filter((option) => !this.options.neverChoose.includes(option.optionId)).sort((a, b) => OPTION_ORDER.indexOf(a.kind) - OPTION_ORDER.indexOf(b.kind));
     const pick = (kind: RequestOption["kind"]) => options.find((option) => OPTION_KINDS[option.kind] === kind)?.optionId;
     const selected = (optionId: string): RequestPermissionResponse => ({ outcome: { outcome: "selected", optionId } });
     const cancelled: RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
@@ -1022,6 +1140,45 @@ export const DEFAULT_MODEL = "default";
 /** An engine's models, else its default as the one choice, so a chat can still be moved to it. */
 export function modelsOr(models: EngineModel[], label: string): EngineModel[] {
   return models.length ? models : [{ id: DEFAULT_MODEL, name: `${label} (its default model)`, isDefault: true }];
+}
+
+/** Thinking levels, most first, as engines with a level option list them. */
+const LEVELS = ["max", "xhigh", "high", "medium", "low", "minimal"];
+
+/** "gemini-4-x-high" named "Gemini 4 X (High)": model "gemini-4-x" ("Gemini 4 X") at level "high". */
+export function levelOf(model: { id: string; name: string }): { base: string; name: string; level: string } | undefined {
+  const id = model.id.match(/^(.+)-([a-z]+)$/i);
+  const name = model.name.match(/^(.+?)\s*\(([a-z]+)\)$/i);
+  const level = id?.[2].toLowerCase();
+  return level && LEVELS.includes(level) && name?.[2].toLowerCase() === level ? { base: id![1], name: name![1], level } : undefined;
+}
+
+/**
+ * Some agents (Antigravity) offer one model per thinking level and no level
+ * option. Those become one model with its levels, as the others are shown;
+ * the chat's level picks the variant again when the turn is configured.
+ * A model already carrying levels is left as it is.
+ */
+export function foldLevels(models: EngineModel[], current?: string, known: EngineModel[] = [], fresh = false): EngineModel[] {
+  const groups = new Map<string, Array<{ model: EngineModel; level: string }>>();
+  for (const model of models) {
+    const found = !model.efforts?.length && levelOf(model);
+    if (found) groups.set(found.base, [...(groups.get(found.base) ?? []), { model, level: found.level }]);
+  }
+  return models.flatMap((model): EngineModel[] => {
+    const found = levelOf(model);
+    const variants = found && groups.get(found.base);
+    if (!found || !variants || variants.length < 2) return [model];
+    if (variants[0].model !== model) return [];
+    const efforts = variants.map((item) => item.level).sort((a, b) => LEVELS.indexOf(a) - LEVELS.indexOf(b));
+    // As for a level option (learn): a new session says the agent's default, otherwise the one learned before stands.
+    const selected = variants.find((item) => item.model.id === current)?.level;
+    const previous = known.find((item) => item.id === found.base)?.defaultEffort;
+    const learned = previous && efforts.includes(previous) ? previous : undefined;
+    const defaultEffort = (selected && (fresh || !learned) ? selected : learned)
+      ?? variants.find((item) => item.model.isDefault)?.level ?? variants[0].level;
+    return [{ id: found.base, name: found.name, isDefault: variants.some((item) => item.model.isDefault), efforts, defaultEffort }];
+  });
 }
 
 /**

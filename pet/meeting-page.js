@@ -35,8 +35,6 @@
   const FEWEST_SPOKEN = 4;
   /** How often the window hears how much sound there has been. */
   const REPORT_MS = 1_000;
-  /** The live meter: levels this often, while something is listening. */
-  const LEVEL_MS = 100;
   /** A microphone that went is tried again after these waits, then every last one. */
   const REOPEN_MS = [500, 1_000, 2_000, 5_000];
   /** No audio block for this long means the audio thread stalled: the context is woken again. */
@@ -57,10 +55,8 @@
   /** When each source last sent anything but digital silence. */
   let signalAt = { mic: 0, system: 0 };
   let peak = { mic: 0, system: 0 };
-  let level = { mic: 0, system: 0 };
   let lastBlockAt = 0;
   let reportTimer = 0;
-  let levelTimer = 0;
   let reopenTimer = 0;
   let reopenTries = 0;
   let deviceTimer = 0;
@@ -135,8 +131,6 @@
     if (systemLevel > DEAD_FLOOR) signalAt.system = now;
     peak.mic = Math.max(peak.mic, micLevel);
     peak.system = Math.max(peak.system, systemLevel);
-    level.mic = Math.max(level.mic, micLevel);
-    level.system = Math.max(level.system, systemLevel);
   }
 
   const says = (error) => `${error?.name ?? "Error"}: ${error?.message ?? error}`;
@@ -286,10 +280,6 @@
         bridge.status({ heard: { ...heardAt }, signal: { ...signalAt }, peak: { ...peak }, runningMs: Date.now() - startedAt, ...(mic ? { muted: mic.track.muted } : {}) });
         peak = { mic: 0, system: 0 };
       }, REPORT_MS);
-      levelTimer = window.setInterval(() => {
-        bridge.level({ ...level });
-        level = { mic: 0, system: 0 };
-      }, LEVEL_MS);
       navigator.mediaDevices.addEventListener("devicechange", onDeviceChange);
       if (blocked) return { mic: "NotAllowedError: The system blocks the microphone." };
       try {
@@ -353,7 +343,6 @@
     async stop() {
       stopped = true;
       window.clearInterval(reportTimer);
-      window.clearInterval(levelTimer);
       clearTimeout(reopenTimer);
       clearTimeout(deviceTimer);
       navigator.mediaDevices.removeEventListener("devicechange", onDeviceChange);

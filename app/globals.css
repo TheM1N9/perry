@@ -1,6 +1,13 @@
-@import "tailwindcss";
+/* Classes come from the dashboard's own code only. Left to find them itself, Tailwind also reads the landing page
+   (site/), the film and the desktop pet's standalone pages, which have their own styles, and the dashboard would
+   ship their classes, hex colours and all. */
+@import "tailwindcss" source(none);
 @import "tw-animate-css";
 @import "./control-utilities.css";
+@source "../app";
+@source "../components";
+@source "../hooks";
+@source "../lib";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -43,6 +50,7 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
+  --radius-xs: calc(var(--radius) * 0.4);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -62,6 +70,30 @@
   --shadow-float: 0 1px 2px rgb(0 0 0 / 0.04), 0 12px 32px -16px rgb(0 0 0 / 0.16);
   --shadow-overlay: 0 16px 40px -12px rgb(0 0 0 / 0.38);
   --drop-shadow-mascot: 0 10px 12px rgb(0 0 0 / 0.16);
+  /* Concentric corners: something inset in a rounded-lg box (a menu's item, a tab in its list, a button in an input)
+     takes the box's radius less the gap between them, so both curves share a centre. `rounded-inset` is for p-1,
+     `rounded-inset-tight` for the tabs list's 3px; anything else computes calc(var(--radius) - <its padding>). */
+  --radius-inset: calc(var(--radius) - 0.25rem);
+  --radius-inset-tight: calc(var(--radius) - 3px);
+}
+
+/*
+ * Perry's motion (lib/motion.ts has the same values for the motion library). Ease-out to enter or respond, as it
+ * answers at once and settles; ease-in only for what leaves; ease-in-out for something moving on screen; the drawer
+ * curve for a sheet. Durations: `instant` for a press or hover, `fast` for small things and anything leaving, `base`
+ * for a popover, menu or dialog arriving, `slow` for a sheet or a panel. Nothing in the dashboard should need longer.
+ */
+@theme {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in: cubic-bezier(0.55, 0, 1, 0.45);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --transition-duration-instant: 100ms;
+  --transition-duration-fast: 150ms;
+  --transition-duration-base: 200ms;
+  --transition-duration-slow: 300ms;
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: var(--ease-out);
 }
 
 /* Perry's palette: the landing page's ink and teal, on white by day and near-black by night. */
@@ -163,12 +195,120 @@
 [data-kanban-column="working"] { --board-accent: var(--color-blue-700); }
 [data-kanban-column="queued"] { --board-accent: var(--color-violet-700); }
 [data-kanban-column="blocked"] { --board-accent: var(--color-slate-600); }
+[data-kanban-column="review"] { --board-accent: var(--color-teal-700); }
 [data-kanban-column="failed"] { --board-accent: var(--destructive); }
 [data-kanban-column="done"] { --board-accent: var(--success); }
 
 .dark [data-kanban-column="working"] { --board-accent: var(--color-blue-300); }
 .dark [data-kanban-column="queued"] { --board-accent: var(--color-violet-300); }
 .dark [data-kanban-column="blocked"] { --board-accent: var(--color-slate-300); }
+.dark [data-kanban-column="review"] { --board-accent: var(--color-teal-300); }
+
+/*
+ * In the desktop app, whose window then draws no title bar (pet/desktop/window.js, `desktopFrame` in
+ * app/api/version): its preload marks <html data-desktop="mac|windows|linux">, so in a browser none of this
+ * applies. The page's top is where the window is dragged from (`-webkit-app-region`), its buttons excepted, and
+ * the top bars keep clear of the window's own buttons: macOS's traffic lights at the top left (hidden in full
+ * screen), and the caption buttons Windows and Linux draw over the top right (the Window Controls Overlay).
+ */
+html[data-desktop] {
+  /* The top bars' height (TopBar in components/dashboard/common.tsx), which window.js centres the buttons in. */
+  --desktop-bar: 3rem;
+}
+html[data-desktop="mac"]:not([data-desktop-fullscreen]) {
+  /* The traffic lights end 70 points in, at any zoom (the preload sets --desktop-zoom). */
+  --desktop-lights: calc(78px / var(--desktop-zoom, 1));
+  --desktop-lights-row: var(--desktop-bar);
+}
+html:is([data-desktop="windows"], [data-desktop="linux"]) {
+  --desktop-controls: calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px));
+}
+/* Wherever the page has no bar there (the unlock page, the welcome, a blank page loading), the window is dragged by its top. */
+html[data-desktop] body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: -1;
+  height: var(--desktop-bar);
+  -webkit-app-region: drag;
+}
+html[data-desktop] [data-desktop-bar] {
+  -webkit-app-region: drag;
+}
+html[data-desktop] [data-desktop-bar] :is(a, button, input, select, textarea, label, summary, [role="button"], [role="link"], [role="tab"], [tabindex="0"]),
+html[data-desktop] :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"], [data-slot="tooltip-content"], [data-sonner-toaster]) {
+  -webkit-app-region: no-drag;
+}
+/* What a top bar in the main area keeps clear of, beside the sidebar: all of the traffic lights on a narrow window
+   (the sidebar is a sheet), none beside the open sidebar, and what they reach past its icons when folded. */
+html[data-desktop] [data-slot="sidebar-inset"] {
+  --desktop-inset-left: var(--desktop-lights, 0px);
+  --desktop-inset-right: var(--desktop-controls, 0px);
+}
+@media (width >= 48rem) {
+  html[data-desktop] [data-slot="sidebar"][data-state="expanded"]:not([data-peek]) ~ [data-slot="sidebar-inset"] {
+    --desktop-inset-left: 0px;
+  }
+  html[data-desktop] [data-slot="sidebar"]:is([data-state="collapsed"], [data-peek]) ~ [data-slot="sidebar-inset"] {
+    --desktop-inset-left: max(0px, var(--desktop-lights, 0px) - var(--sidebar-width-icon));
+  }
+}
+/* On macOS the sidebar's top row holds the traffic lights, the name beside them; folded to icons, above them. */
+html[data-desktop="mac"] [data-desktop-bar="sidebar"] {
+  min-height: var(--desktop-bar);
+  justify-content: center;
+  padding-block: 0;
+  padding-left: max(0.5rem, var(--desktop-lights, 0px));
+}
+html[data-desktop="mac"] [data-slot="sidebar"]:not([data-peek]) [data-desktop-bar="sidebar"] [data-sidebar="menu-button"] {
+  height: 2.25rem;
+  padding-block: 0;
+}
+/* Folded to icons, and peeking open over the Board from there (where nothing may move under the pointer): the
+   name's row below the lights', or centred on the bar's line in full screen, where macOS hides them. */
+html[data-desktop="mac"] :is([data-collapsible="icon"], [data-peek]) [data-desktop-bar="sidebar"] {
+  padding-top: calc(var(--desktop-lights-row, 0px) + 0.5rem);
+  padding-left: 0.5rem;
+}
+html[data-desktop="mac"][data-desktop-fullscreen] :is([data-collapsible="icon"], [data-peek]) [data-desktop-bar="sidebar"] {
+  padding-top: 0;
+}
+/* Folded to icons, the rail is narrower than the traffic lights. Its top is then the top bar's, in the page's colour
+   with no divider, so the bar runs the whole width above the rail and the lights sit on one surface (T3 Code has
+   no rail there at all). The divider, and the rail's edge you can drag, start below the bar. */
+@media (width >= 48rem) {
+  html[data-desktop="mac"]:not([data-desktop-fullscreen]) [data-slot="sidebar"][data-collapsible="icon"] {
+    [data-slot="sidebar-container"] {
+      border-image: linear-gradient(transparent var(--desktop-bar), var(--border) var(--desktop-bar)) 1;
+    }
+    [data-slot="sidebar-inner"] {
+      background: linear-gradient(var(--background) var(--desktop-bar), var(--sidebar) var(--desktop-bar));
+    }
+    [data-slot="sidebar-rail"] {
+      top: var(--desktop-bar);
+    }
+  }
+}
+/* Back and forward beside the name (HistoryButtons in components/dashboard/history-buttons.tsx), in any window of the
+   app (its preload marks <html data-desktop-app>): with the sidebar open, not folded to icons or as a sheet. */
+[data-history-buttons] {
+  display: none;
+}
+@media (width >= 48rem) {
+  html[data-desktop-app] [data-slot="sidebar"][data-state="expanded"]:not([data-peek]) [data-history-buttons] {
+    display: flex;
+  }
+  /* The name keeps its own width, so they sit right after it. */
+  html[data-desktop-app] [data-slot="sidebar"][data-state="expanded"]:not([data-peek]) [data-desktop-bar="sidebar"] [data-sidebar="menu-button"] {
+    flex: 0 1 auto;
+    width: auto;
+  }
+}
+/* Toasts come in below the caption buttons. */
+html:is([data-desktop="windows"], [data-desktop="linux"]) [data-sonner-toaster] {
+  --offset-top: calc(var(--desktop-bar) + 0.5rem) !important;
+  --mobile-offset-top: calc(var(--desktop-bar) + 0.5rem) !important;
+}
 
 [data-column-heading] { color: var(--board-accent); }
 [data-column-count] {
@@ -240,16 +380,28 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Figures that change in place (times, counts, sizes, money) keep one width per digit, so nothing beside them
+   shifts as they tick. Prose keeps proportional figures. */
+@layer base {
+  :is(time, kbd, td, th, progress, meter, output, [data-numeric]) {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
 @layer components {
+  /* A popover, menu, select or dialog: grows from where it was opened (Base UI's --transform-origin, or the trigger
+     for a dialog, components/ui/dialog.tsx) and leaves faster than it came. CSS transitions, so a popup closed while
+     still opening reverses from where it is instead of finishing first. */
   .popup-motion,
   .overlay-motion {
-    transition: opacity 180ms cubic-bezier(0.32, 0.72, 0, 1),
-      scale 180ms cubic-bezier(0.32, 0.72, 0, 1);
+    transition-property: opacity, scale;
+    transition-duration: var(--transition-duration-base);
+    transition-timing-function: var(--ease-out);
   }
   .popup-motion[data-starting-style],
   .popup-motion[data-ending-style] {
     opacity: 0;
-    scale: 0.97;
+    scale: 0.96;
   }
   .overlay-motion[data-starting-style],
   .overlay-motion[data-ending-style] {
@@ -257,23 +409,47 @@
   }
   .popup-motion[data-ending-style],
   .overlay-motion[data-ending-style] {
-    transition-duration: 140ms;
+    transition-duration: var(--transition-duration-fast);
+    transition-timing-function: var(--ease-in);
   }
+  /* Frequent popups get no motion: a tooltip moving between neighbours (Base UI marks it instant), and a select
+     that opens over its own trigger. */
   .popup-motion[data-instant],
   .popup-motion[data-align-trigger=true] {
     transition: none;
   }
-  .toaster [data-sonner-toast] {
-    transition-duration: 220ms;
-    transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+  /* Content standing in for content that is loading: a slow breath, not a flash. */
+  [data-slot="skeleton"] {
+    animation: skeleton-breathe 2s var(--ease-in-out) infinite;
   }
 }
+@keyframes skeleton-breathe {
+  50% { opacity: 0.55; }
+}
 
+/* Toasts arrive and settle in 200 ms instead of sonner's 400. Outside any layer: sonner injects its own styles
+   unlayered at runtime, which would beat a layered rule whatever its specificity. Its swipe and removal rules are
+   more specific (or come later), so they still apply. */
+.toaster [data-sonner-toast] {
+  transition-duration: var(--transition-duration-base);
+  transition-timing-function: var(--ease-drawer);
+}
+
+/*
+ * Reduced motion: nothing moves, but the page still answers. Fades and colour changes stay (they carry meaning, and
+ * don't move anything), while anything that slides, grows, spins up or resizes happens at once. Keyframe
+ * animations stop, except a spinner (`animate-spin`) or anything marked data-motion="essential", which say that
+ * work is still going on, and the scroll-driven fades at a list's edges (`scroll-fade`), which only follow the
+ * scroll. The motion library follows the same setting (MotionConfig in app/providers.tsx).
+ */
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after {
-    animation: none !important;
-    transition: none !important;
+    transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke,
+      opacity, box-shadow !important;
     scroll-behavior: auto !important;
+  }
+  :not(.animate-spin, [data-motion="essential"], [class*="scroll-fade"]), ::before, ::after {
+    animation: none !important;
   }
 }
 
@@ -367,7 +543,7 @@
   .prose-chat blockquote { @apply border-l-2 pl-4 text-muted-foreground; }
   .prose-chat hr { @apply my-5 border-border; }
   .prose-chat :not(pre) > code {
-    @apply rounded-[5px] bg-muted px-[0.35em] py-[0.1em] font-mono text-[0.86em];
+    @apply rounded-sm bg-muted px-[0.35em] py-[0.1em] font-mono text-[0.86em];
   }
   .prose-chat img { @apply max-h-96 rounded-lg; }
 }
@@ -396,7 +572,7 @@
   .prose-note strong { @apply font-semibold; }
   .prose-note blockquote { @apply border-l-2 pl-4 text-muted-foreground; }
   .prose-note hr { @apply my-6 border-border; }
-  .prose-note :not(pre) > code { @apply rounded-[5px] bg-muted px-[0.35em] py-[0.1em] font-mono text-[0.86em]; }
+  .prose-note :not(pre) > code { @apply rounded-sm bg-muted px-[0.35em] py-[0.1em] font-mono text-[0.86em]; }
   .prose-note pre { @apply overflow-x-auto rounded-xl border bg-muted/50 p-4 font-mono text-sm leading-relaxed; }
   .prose-note ul[data-type="taskList"] { @apply list-none pl-0; }
   .prose-note ul[data-type="taskList"] li { @apply flex items-start gap-2; }
@@ -431,7 +607,7 @@
   .prose-prompt strong { @apply font-semibold; }
   .prose-prompt blockquote { @apply border-l-2 pl-3 text-muted-foreground; }
   .prose-prompt hr { @apply my-3 border-border; }
-  .prose-prompt :not(pre) > code { @apply rounded-[5px] bg-muted px-[0.35em] py-[0.1em] font-mono text-[0.86em]; }
+  .prose-prompt :not(pre) > code { @apply rounded-sm bg-muted px-[0.35em] py-[0.1em] font-mono text-[0.86em]; }
   .prose-prompt pre { @apply overflow-x-auto rounded-lg bg-muted p-3 font-mono text-sm leading-relaxed; }
   .prose-prompt p.is-editor-empty:first-child::before {
     content: attr(data-placeholder);

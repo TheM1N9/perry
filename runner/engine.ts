@@ -53,6 +53,9 @@ import type { TurnErrorCode } from "../lib/turn-errors";
  *               sink.onSession before the turn runs. A session the engine
  *               can no longer resume may be replaced by a new one, reported
  *               with sink.onSession(new, old).
+ *   Retries     An engine that can't reach its vendor may wait and try the
+ *               turn again in the same session, telling sink.onRetry each
+ *               time; when it gives up, the turn fails as `unreachable`.
  *   Tools      Perry's own tools are an MCP server. `tools` offers it over
  *               HTTP (url and bearer header) and as a stdio command
  *               (runner/mcp-bridge.ts), for engines that ignore HTTP MCP.
@@ -67,6 +70,11 @@ import type { TurnErrorCode } from "../lib/turn-errors";
  *   where(), reload()  Optional. Where the engine's CLI is, and starting afresh
  *               once it is updated: the runner updates it from Settings when
  *               no turn runs on it (convex/engineUpdates.ts).
+ *   warm(), closeWarm(), idleCompact()  Optional. The sessions it keeps
+ *               running between a chat's turns, each with the chat's tool
+ *               grant, which the runner claims the chat's next turn with so
+ *               the session is used again as it is; ending those whose chat
+ *               is gone; and compacting one while its chat is idle.
  */
 
 import type { Access } from "../convex/lib/commands";
@@ -162,6 +170,8 @@ export type EngineStatus = {
   update?: string;
   /** capabilities.guestLockdown, as the runner reports it with the status. */
   guestLockdown?: boolean;
+  /** The ways in the owner picks from in Settings, when there are several (login's `method`). */
+  methods?: Array<{ id: string; label: string }>;
 };
 
 export type LoginFlow = {
@@ -179,12 +189,15 @@ export type PerryTools = {
   stdio: { command: string; args: string[]; env: Record<string, string> };
   /** The chat the turn is for: what its tool calls act on while other chats' turns run too. */
   chat?: string;
+  /** The chat's grant, also in the headers: the same for each of the chat's turns while an engine keeps its session. */
+  grant?: string;
 };
 
 /**
  * Perry's tools for a session of one chat: its calls say which chat they are
- * for, as the runner may be running several chats' turns at once. Codex needs
- * none of it, as it names its thread in every call (convex/mcp.ts).
+ * for, as the runner may be running several chats' turns at once. The runner
+ * names the chat in every engine's headers already (runner/index.ts toolsFor);
+ * this keeps an engine given tools without it right.
  */
 export function toolsOfChat(tools: PerryTools): PerryTools {
   if (!tools.chat) return tools;
@@ -316,6 +329,12 @@ export type TurnInput = {
   projectId?: string;
   /** One of the engine's models. Unset leaves the engine's own. */
   model?: string;
+  /**
+   * `model` is routing's pick, not the owner's (convex/lib/routing.ts): should the engine no longer offer it (the
+   * list Perry has is older than the engine), the turn runs on the engine's own model rather than fail. Read by the
+   * ACP agents that check a model against their session's list (engines/acp.ts).
+   */
+  modelFallback?: boolean;
   /** A reasoning effort the model takes. Unset leaves the session's own. */
   effort?: string;
   access: Access;
@@ -348,6 +367,12 @@ export type TurnSink = {
   onAgents?(agents: ProviderAgentUpdate[]): void;
   /** Answer with the id of one of the request's options. */
   onRequest(request: EngineRequest): Promise<string>;
+  /**
+   * The engine couldn't reach its vendor and will try the turn again in the
+   * same session after `waitMs` (issue #395). `attempt` counts from 1. The turn
+   * is still running; interrupt() stops the wait.
+   */
+  onRetry?(retry: { attempt: number; waitMs: number; error: string }): void;
 };
 
 export type TurnState = "completed" | "failed" | "interrupted" | "cancelled";
@@ -397,12 +422,24 @@ export interface Engine {
   setAccess?(handle: TurnHandle, access: Access): Promise<void>;
   /** Stop a turn; it ends as interrupted, keeping what it produced. */
   interrupt(handle: TurnHandle): Promise<void>;
-  /** For `compaction` "native": summarise the session so it carries less. */
-  compact?(cursor: string, cwd: string): Promise<void>;
+  /**
+   * For `compaction` "native": summarise the session so it carries less. `chat`: the chat's settings, for an
+   * engine that compacts in a process of the chat's own when it has none running.
+   */
+  compact?(cursor: string, cwd: string, chat?: { model?: string; access: Access; guest?: boolean }): Promise<void>;
+  /** The sessions it keeps running between their chats' turns: each chat's, with the grant its tools were given. */
+  warm?(): Array<{ chat: string; cursor: string; grant: string }>;
+  /** End the kept sessions `keep` says no to; one running a turn is left alone. */
+  closeWarm?(keep: (cursor: string) => boolean): void;
+  /**
+   * Compact a kept session while its chat is idle, if it is long enough to be worth it: never while it runs a
+   * turn, and a turn that comes meanwhile stops it ("interrupted").
+   */
+  idleCompact?(cursor: string): Promise<"compacted" | "skipped" | "interrupted">;
   /** For `quickTurns`. Throws on failure or when out of time; the error may carry the `model` it tried. */
   quickTurn?(turn: QuickTurn): Promise<{ text: string; model?: string }>;
   /** The plan's limits, read without spending any of them; null when this sign-in has none (an API key). */
-  /** `fresh`: read now, not a reading from the last minute (the Usage page's refresh). */
+  /** `fresh`: read now, not a reading from the last minute (Settings → Engines's refresh). */
   limits?(fresh?: boolean): Promise<PlanLimits | null>;
   /** End its processes, the whole group. Whatever runs fails; the next call starts it again. */
   kill(): void;

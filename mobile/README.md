@@ -1,0 +1,407 @@
+# Perry for iPhone and Android
+
+An Expo (React Native) app that talks to the Perry on your computer. It has its
+own lockfile, as `site/`, `pet/` and `film/` do. Its screens are built from
+[T3 Code](https://github.com/pingdotgg/t3code)'s mobile components (MIT, see
+`licenses/t3code-LICENSE`), ported under `src/t3/` with the same file layout and
+styled with Tailwind classes through [uniwind](https://uniwind.dev) (`global.css`,
+colours in `src/t3/theme/perry-theme.json`, `pnpm --dir mobile theme` writes
+`theme.css` from it). Those components need native modules Expo Go doesn't
+include (keyboard-controller, reanimated, gesture-handler, native menus), so the
+app runs as a **development build**: Perry's own app, built once with Xcode or
+Android Studio, then loading its JavaScript from Metro.
+
+## What is on the phone
+
+Four tabs: **Chats**, **Board**, **To-dos**
+and **Library**. Settings opens from the gear at the left of the Chats header,
+as a page over the tabs (`src/app/(paired)/settings/`). A chat, a piece of the
+Board's work, a file and a meeting open full screen over the tabs too, and a
+task's question, a change to Brain and a to-do open as sheets.
+
+What needs a bigger screen or the computer's own permissions stays on the
+computer, and Settings → On your computer names each such area in the
+desktop's words (Riff, Brain, Projects, Apps & skills, the desktop's Settings
+sections and the rest). Nothing in the app asks you to type a command.
+
+## Build and run it
+
+On a Mac with Xcode and CocoaPods (`brew install cocoapods`):
+
+```bash
+pnpm install                                   # at the repository root: the backend's types
+pnpm --dir mobile install
+cd mobile
+pnpm exec expo prebuild --platform ios --clean # writes ios/ (not committed)
+pnpm exec expo run:ios                         # builds, installs on the simulator, starts Metro
+```
+
+`expo run:ios --device` builds for an iPhone plugged into the Mac. Xcode signs it
+with the Apple ID signed in under Xcode → Settings → Accounts; the iPhone needs
+Developer Mode on (Settings → Privacy & Security). With a free Apple ID the app
+stays installed for 7 days and can't have push. The push switch is read when
+`ios/` is generated (`expo run:ios` doesn't regenerate an existing `ios/`) and
+again during the build, so keep it set for both:
+
+```bash
+export PERRY_IOS_PUSH=off
+pnpm exec expo prebuild --platform ios --clean
+pnpm exec expo run:ios --device --configuration Release
+```
+
+A debug build loads its JavaScript from Metro on the Mac. For a phone that should
+work away from the Mac, add `--configuration Release`, which builds the
+JavaScript into the app.
+Android: `pnpm exec expo run:android` with Android Studio's SDK.
+
+Once installed, `pnpm --dir mobile start` serves the JavaScript to it; native
+changes (a new native module, `app.json`) need the build again.
+
+### Updates
+
+Each nightly carries the app's JavaScript and assets as an update for the iPhone
+app already installed (`phone-app.tar.gz`). `scripts/app-update.mjs` makes it and
+`scripts/sign-app-update.mjs` signs it, in two jobs of `desktop.yml`: the one that
+runs packages never has the key. An update is only for a build whose native side has
+the same hash (`fingerprint.config.js`); a change to a native module, a permission
+or `app.json` needs the app built again. Nightlies make it for an iPhone app built
+with `PERRY_IOS_PUSH=off`, so one built with push gets none.
+
+Perry serves it at `/api/phone-app` (`server/phone-app.ts`). A nightly of Perry
+carries the one made from its own commit. A stable release carries none yet, as the
+key is only for `main`. A Perry run from git gets the nightly's once an iPhone
+is paired, and only one no newer than himself.
+
+The app (`src/updates`) checks them with the certificate it was built with,
+`certs/phone-updates.crt`, valid until December 2046. Its private key is the
+secret `PHONE_UPDATE_KEY` of the GitHub environment `phone-app-signing`, which
+only `main` may use. A new certificate, or a lost key, means installing the app
+again. Without the key, or when the update can't be made, the nightly goes out
+without one.
+
+It looks for an update at each start and each time it reaches Perry, gets it in
+the background, and runs it from the next start, or at once from Settings →
+Update. An update that closes the app twice in a row within 30 seconds of opening
+is never opened again: the one before it is, and the built-in app after that.
+Going back works only if the older version can read what the newer one saved, so
+only ever add to what is kept on the phone (`src/chats/kept.ts`).
+
+That, and updates from any of Perry's addresses, are in `patches/expo-updates`,
+for iPhone only. Check it again at each Expo upgrade. Both the app and its updates
+are dated by their commit, and the phone takes only a newer one. An app built with
+uncommitted changes, other than to `app.json`, is dated by when it was built.
+
+### Pairing with Perry
+
+On the computer, open Perry's Settings → Devices and make a pairing code. On the
+phone, scan its QR code (in the app, or with the camera app, which opens the
+`perry://pair?…` link in the app), or type the code and Perry's address. The
+code works once, for 10 minutes, and is traded for a key of this phone's own,
+kept in the Keychain or Keystore. It needs a Perry with devices
+(`devices:redeem`) and `GET /api/version`; an older one gets "Update Perry".
+
+The QR code lists every address Perry has, in order: the `https://…ts.net` one
+("Reach Perry from anywhere" in Settings → Devices, over Tailscale), the
+Tailscale IP, then the local network. The app takes the first that answers with
+the right server id, and looks again when the network changes or the app comes
+back to the foreground. A local-network address is
+`http://<computer's address>:7377`, which needs "Let other devices reach Perry"
+turned on and is not encrypted: Settings → Connection says so.
+
+A pairing link opened while the phone is already paired asks first, in an
+action sheet (`src/perry/pair-link-sheet.tsx`; `src/app/+native-intent.tsx`
+keeps the router off the pair screen, which is shut while paired): the same
+Perry says "Already paired with this Perry" and nothing changes; another one
+asks "Pair with the new Perry? This phone will forget <name>.", and Pair
+unpairs and pairs with the new one on the pair screen, under one "Pairing…"
+from the tap until the new Chats is up; the screens swap under it without
+sliding (`src/perry/pair-link.ts`, `src/app/_layout.tsx`). If the pairing fails,
+the pair screen shows why. The same Perry is told by the link's server id; a link without one
+is the same Perry when it names an address in use or one of its addresses
+answers with this Perry's id, and one whose addresses don't answer says so
+and changes nothing.
+
+The banner tells apart this phone being offline, the network being in the way
+(a Wi-Fi sign-in page, DNS), Tailscale being off on the phone, Perry restarting
+and Perry not being reachable. A phone removed in Settings → Devices goes back
+to pairing and says why. Unpair this phone, in Settings and asked first in an
+action sheet, forgets the key and everything kept on the phone (chats, Board,
+to-dos, the Library's lists and downloads), and asks Perry to forget its push
+token (`push:unregister`) when Perry can be reached. The device stays listed in
+Perry's Settings → Devices, without a push token, until it is removed there.
+
+## Chats
+
+The Chats tab lists chats as T3 Code's home list does: a chat's title, the time of
+its last message, and where it stands in words, status first in T3's order: Approval
+(with what Perry wants, "Perry wants to run a command"), Question, Working with its
+time ticking each second by Perry's clock ("Working · 0:08"), Failed, Not sent, and New
+reply for a reply not yet seen; under the title, the chat's last message (Perry sends
+it with the list when asked, `preview`); a guest or group chat is marked read only. A banner on top, "Needs you · 2 things are waiting", opens the
+Board while approvals or questions wait. When something is wrong, Perry's status takes
+the title's place after 0.8 s ("Connecting…", "Reconnecting…", "Can't reach Perry",
+"Perry is paused"), and one notice says why, with Try again; loading lines and spinners wait 0.4 s and then stay at least 0.4 s
+(`src/ui/steady.ts`). Search looks through titles and messages. Swiping a chat left
+past the middle settles it, with a light haptic as it arms and Undo in the notice at
+the foot for 5 s; a shorter swipe shows the Settle button. Settled chats wait under
+Settled, a shelf with its count at the end of the list, each a swipe from coming
+back. New chat is the pencil in the header on iPhone and the floating button on
+Android. A cold start paints the list as last seen at once, with a thin line under
+the header while Perry's comes (`src/ui/progress-line.tsx`); without Perry that list
+stays, read only, and says it can't reach Perry; with nothing kept, the tab says so.
+
+## New chat
+
+The app opens on New chat (`src/perry/place.tsx`): back within 15 minutes it is where
+it was, also after the phone closed it; after that it is New chat, with what was typed
+still there. A notification or a link goes to what it is about instead. The tabs are
+under it: Back shows Chats, and the button at the right, "2 waiting", the Board.
+
+A chat has one composer (`src/chats/composer.tsx`), the same with the keyboard open or
+closed: add, the text, the engine's logo and Send on one line. A message that wraps gets
+the whole width over that row, up to six lines, then scrolls. What is typed and not sent
+is kept on the phone, for each chat (`src/chats/drafts.ts`).
+
+The logo opens Chat settings (`src/app/(paired)/chat-settings.tsx`): the model, how long
+it thinks, what it may do and, with more than one computer, where it runs, all as the
+paired Perry offers them (`src/chats/picks.ts`). A new chat's go with its first message;
+Full access is for that chat only. A Perry too old to say leaves the logo out.
+
+Without a connection a message still sends: it says "Waiting for a connection", and goes
+when Perry is back, in order, also after the app was closed (`src/chats/outbox.ts`).
+
+A chat has no mic. Recording (`src/chats/voice.ts`, `voice-note.tsx`) is kept for Riff.
+
+## The Board
+
+The Board tab, in the desktop Board's lanes (`src/board/lanes.ts`), shows what
+needs you (approvals, chats' and tasks' questions, changes to Brain, results
+to review), what Perry is working on (with a timer that counts on its own),
+what is up next (queued tasks, schedules with their time, and schedules missed
+while paused, to run or skip), what was done today, and what failed. Its badge
+counts approvals waiting, tasks' questions and replies' questions, as the
+desktop's Needs you count does (not results to review or failures). An approval is answered on its row (Decline, Allow
+once; its folder, the reviewer and Always allow under Details); a chat's
+question opens its chat; a task's question and a change to Brain open in a
+sheet (`/ask/<question|approval>:<id>`); everything else opens its work page
+(`/work/<id>`): how long it has worked, what was asked, the engine and
+computer, what its latest run did, and Stop, Add a note (to a running task,
+or to a running reply, which takes it in), Answer, Run now or Skip. Making
+or editing tasks and schedules stays on the computer, as do Perry's upkeep,
+sub-agents, page watches and goals. The header's Pause pauses and resumes
+Perry; while it is paused the header's title says so. What an answer led to
+is one line that goes by itself. The Board paints at once from the copy kept
+on the phone, and offline shows that copy, read only, and keeps the badge's
+last count.
+
+An open chat docks what its reply waits on above the composer, as T3 Code's
+thread screen does (`src/chats/dock.tsx`, `src/t3/features/threads`): the
+oldest approval, with how many more wait, over the composer, and the oldest
+question (a reply's, or the task's the chat belongs to) in the composer's
+place, collapsible to a bar. Both answer through the Board's calls and logic,
+go when answered anywhere or when they run out, and can't be answered offline.
+While an approval waits, the composer stays under it and a message steers the
+reply, as on the dashboard.
+
+## To-dos
+
+The To-dos tab is the owner's own to-do list, the one the desktop pet keeps on
+screen. "Add a to-do" reads what is typed the way the desktop does (`lib/when.ts`):
+"call Sam 2pm" shows "Today, 2:00 PM · “call Sam”" before it is added, and a
+repeat said with it ("every monday") makes it repeat. Below it, Today (late ones
+first), Later (dated after today, then those with no time) and Done today, with
+the streak in the header and a sparkle on what Perry added. The tab's badge
+counts what is due today or late, as the pet's "left today" does; offline it
+counts the kept copy.
+
+The circle ticks a to-do off. Swiped right it moves to tomorrow at its time (9
+in the morning when it has none; one already due tomorrow goes a day later),
+swiped left it is deleted. Moving, deleting and completing a one-off to-do
+offer Undo for 5 seconds above the tab bar. Completing a repeating to-do
+adds its next occurrence. A screen reader gets Done, Tomorrow and Delete
+as actions on the row. A tap opens its sheet (`/todo/<id>`): the
+title, when (the phone's own date and time picker, wheels in the sheet on
+iPhone; a field read the same way as
+"Add a to-do" in a browser), how it repeats (as the desktop offers: every day,
+weekdays, every week, every month), and Delete, asked first. The list paints
+from the copy kept on the phone and offline shows it, read only.
+
+## The Library
+
+The Library tab has Perry's Library and Meetings, switched by a segmented
+control at the top (SwiftUI's on an iPhone, T3's flat one on Android and in a
+browser).
+
+Files is a grid of every file you gave Perry and every file it made: a
+picture shows itself, anything else its kind and the end of its name, each
+with its name and date. All, Made by Perry and From you filter it, the search
+finds files by name, and it is grouped by how recent each file is (Today,
+Past week, Past month, Past year, Earlier), in the words of the desktop's
+filter. A file opens its page (`/file/<id>`): a picture full width (pinch to
+zoom on an iPhone), any other file opened in the phone's own viewer (Quick
+Look on an iPhone, the app that opens it on Android), its size, when it came,
+who made it, and the chat it came from, which opens. Share downloads it and
+opens the share sheet; Delete asks first, in the desktop's words, and says so
+when the file stays on the computer.
+
+A file's bytes come from Perry's `/api/media/library/<id>` with this phone's
+key in a bearer header, never in the address, as a chat's photos do. A file is
+downloaded to view, open or share it, into the app's cache
+(`perry-library/<id>/`), where the newest 30, within 150 MB, are kept for a
+second look offline; a picture's tile shows the copy on the phone when there
+is one, and otherwise loads straight from Perry. A download stops when its
+page closes first. Unpairing empties that cache, and a file deleted here
+leaves it.
+
+Meetings lists the calls the desktop pet took notes of, newest first, by day,
+with their time and length, found by title, and says when one is still being
+recorded or written up. A meeting opens its page (`/meeting/<id>`): the summary, the
+action items with who (Add to to-dos puts one on your list, as on the
+desktop), your own notes, and Transcript, which opens what was said
+(`/meeting/<id>/transcript`). The header's menu renames it (the title is
+edited in place) and deletes it, asked first. "Ask about this meeting…" at
+the bottom asks Perry in a new chat, as the desktop's Ask Perry does, naming
+the meeting by its title and when, with its id last for Perry to open it by,
+and opens that chat for the answer. Recording, note templates and meeting
+settings stay with the desktop pet.
+
+Both views paint from the copy kept on the phone (what the lists say about
+each file and meeting, never a file's bytes), with a thin line while they
+update, and offline show that copy, read only. A file not downloaded yet says
+it needs Perry. The notes and transcripts of the last 20 meetings opened (once
+written up) are kept too, so their pages paint at once and read offline, with
+Rename, Delete, Add to to-dos and Ask off until Perry is back.
+
+## Notifications
+
+Push needs a phone paired with a key of its own (not the dashboard key) and a
+Perry with `push:register`. The app asks for permission only when you press
+"Turn on notifications" on the Board or in Settings → Notifications, registers
+on every connection, and unregisters when you unpair. Settings → Notifications
+also has the previews switch and what this phone is told about (approvals,
+questions, finished replies, to-do reminders, meeting notes, and Telegram and
+WhatsApp too), saved with `push:setPrefs`. Approve and Deny on a notification
+open the app, which sends the answer once Perry is connected.
+
+An approval's notification uses the category `perry_approval` with the
+actions `approve` and `deny`; every notification's `data` is `{kind, chatId?,
+approvalId?, questionId?, todoId?, meetingId?}` (`src/push/payload.ts`,
+`convex/notify.ts`). Where each opens:
+
+| Notification | Opens |
+|---|---|
+| An approval or question in a chat | That chat (`/chat/<id>?approval=<id>` or `?question=<id>`), with the card above the composer, or what became of it |
+| A task's question, a change to Brain | The Board with it in a sheet |
+| An approval without a chat; Approve or Deny pressed on a notification | The Board (`/board?approval=<id>`, `?question=<id>`), which says what became of it |
+| A to-do's reminder | The To-dos tab with that to-do lit for a moment (`/todos?todo=<id>`) |
+| Meeting notes ready | That meeting's notes over the Library tab (`/meeting/<id>`) |
+| A finished reply | The chat (`/chat/<id>`) |
+
+`perry://approval/<id>` opens the approval's chat, or the Board on that
+approval when it has none, and an older `/needs-you` link goes to the Board
+with what it named, or to the To-dos tab for a to-do.
+
+| Where the app runs | Push |
+|---|---|
+| Development build, Android | Needs a project id and Firebase (FCM). |
+| Development build, iPhone | Needs a project id and a paid Apple Developer account. |
+
+For a push token:
+
+1. `pnpm --dir mobile dlx eas-cli init` once, signed in to Expo: it writes
+   `extra.eas.projectId` into `app.json`.
+2. Android: add the Firebase `google-services.json` as `android.googleServicesFile`
+   and give EAS the FCM service account key
+   ([Expo's guide](https://docs.expo.dev/push-notifications/fcm-credentials/)).
+3. iPhone with a paid account: EAS or Xcode creates the push key.
+
+**iPhone without a paid Apple account:** Xcode refuses to sign an app that asks
+for push. Build with `PERRY_IOS_PUSH=off` in the environment (`app.config.ts`
+then turns off `enableRemoteNotifications` for `expo-notifications`). The app
+asks for no notification permission, says in Settings → Notifications that they
+are off and why, and everything else works, the Board included. Android builds
+ignore it.
+
+## Settings
+
+Settings is a grouped list in T3 Code's look (`src/t3/features/settings`), each
+row a label and where it stands, the details a page down:
+
+- **Perry on <the computer's name>**, Connected, Reconnecting… or Can't reach;
+  it opens Connection.
+- **Pause Perry** (Running) or **Resume Perry** (Paused), through the Board's
+  own action sheet and call (`src/board/pause.tsx`, `pause:set`). Schedules
+  missed while paused show under it, with "Run now or Skip them on the Board",
+  and open the Board.
+- **This phone:** Notifications (On or Off), Chats ("Settle after 7 days": the
+  settle and delete days, `settle:setRetention`), and Connection (Tailscale,
+  Wi-Fi, which counts private and link-local addresses and names only the
+  local network knows, or Internet: the address in use, the others, the
+  warning for one not encrypted, and, while Perry doesn't answer, Try again,
+  Check again for an update, or Pair again when a different Perry answers).
+- **Perry app** (iPhone, not in a development build): Check for updates, which
+  becomes Update when there is one, and Update automatically (`src/updates/rows.tsx`).
+- **On your computer**, which lists what stays on the computer, each with a
+  line on what it is. Its rows open nothing.
+- **About**: the app's and Perry's versions on the row, Perry's build on its
+  page, and the app's once it has updated.
+- **Unpair this phone**, asked first.
+
+## Checks
+
+```bash
+pnpm --dir mobile typecheck
+pnpm --dir mobile export    # bundles for iOS and Android
+```
+
+## End-to-end checks
+
+The harnesses in `artifacts/` run the app's web export (`expo export --platform
+web`, made by `artifacts/mobile-chats/phone.ts`) in headless Chrome against a
+throwaway Perry: `apps-integration` (pairing, chats, the Board, To-dos, Library,
+Settings and On your computer, the desktop app), `apps-push`,
+`apps-pairing-network`, `mobile-chats`, `apps-chats`, `settle-chats` and
+`apps-dashboard-security`. Each takes an output folder and writes
+`result.json` and screenshots there:
+
+```bash
+pnpm build                                   # at the repository root
+bun artifacts/apps-integration/run.ts <out>  # PERRY_E2E_WEB=<export> reuses a web export
+```
+
+In the web export the action sheets are drawn in the page (`src/board/ask.web.tsx`)
+and `src/push/device.web.ts` stands in for the phone's notifications. No harness
+runs a native build: native action sheets, push delivery, the camera and the
+share sheet need a simulator or a phone.
+
+## What is where
+
+| Path | What is there |
+|---|---|
+| `src/app/` | The screens (Expo Router): pairing, then, behind the pairing (`(paired)/`), the tabs (Chats, Board, To-dos, Library), and over them Settings and its pages (`settings/`), a chat, a work item (`work/[id].tsx`), the Board's sheet (`ask/[id].tsx`), a to-do's sheet (`todo/[id].tsx`), a Library file (`file/[id].tsx`) and a meeting with its transcript (`meeting/[id]/`); `needs-you.tsx` sends older links to the Board or the To-dos tab |
+| `src/t3/` | T3 Code's mobile components, ported with its file layout; `src/t3/lib/gt.tsx` and the appearance and layout stand-ins replace T3-only modules |
+| `src/perry/` | `usePerry()`, pairing, a pairing link opened while paired (`pair-link.ts`, `pair-link-sheet.tsx`), finding the server's address, the connection, where the key is kept, where the app opens (`place.tsx`) |
+| `src/settings/` | The Settings gear, the page frame and its words, and the Notifications and Chats pages' parts |
+| `src/chats/` | The Chats tab's parts: list pages and search (`pages.ts`), the list as last seen, painted at once and kept for offline (`cache.ts`), the outbox that sends each message once, drafts (`drafts.ts`), New chat (`new-chat.tsx`), a chat's model, thinking, access and computer (`picks.ts`), uploads, voice notes, settling and its Undo (`settle.tsx`), states in words with what waits on the owner (`status.tsx`), and the chat screen's message list (`feed.tsx`, on Legend List: `feed-list.tsx` on the phone, `feed-list.web.tsx` in a browser), run folds (`work.tsx`), composer, and the approvals and questions docked above it (`dock.tsx`) |
+| `src/t3/features/home/` | The Chats list, T3 Code's home list: the list (`HomeScreen.tsx`, on Legend List), swipe to settle (`thread-swipe-actions.tsx`), the Undo notice, the empty states and Android's New chat button; its rows are `src/t3/features/threads/thread-list-v2-items.tsx` |
+| `src/board/` | The Board's parts: lanes from Perry's Board (`lanes.ts`), rows, the kept copy, the badge's count, Pause, the shared one-second tick, motion, and the action sheet (`ask.tsx`, drawn in the page on the web) |
+| `src/needs-you/` | The answering the Board and a chat's docked cards share (`decide.ts`, `useQuestionAnswers`, `useTaskAnswer`) |
+| `src/todos/` | The To-dos tab's parts: sections and the badge's count (`list.ts`), days and repeats on Perry's clock, the owner's timezone (`zone.ts`), the calls with their Undo (`actions.ts`, `undo.tsx`), quick add, rows and their swipe, the kept copy, and the sheet's date and time picker (`when-field.tsx`, `.ios.tsx`, `.android.tsx`) |
+| `src/library/` | The Library tab's parts: filters, recency groups and meeting words (`list.ts`), tiles and rows, the kept lists, the downloads with their cap and share (`files.ts`, `files.web.ts` in a browser), and the meeting's header menu |
+| `src/push/` | Registering for push, taps and notification buttons |
+| `src/updates/` | The iPhone app's own updates: the check, the rows in Settings, and the notice when one was taken back |
+| `src/ui/` | The shared building blocks, the thin progress line and the steady status (`progress-line.tsx`, `steady.ts`) |
+| `src/theme.ts` | Colours, fonts, radius and spacing from the dashboard |
+| `metro.config.js` | Lets the app import `../client`, `../lib`, `../convex/_generated` and `../convex/lib` |
+
+`src/perry/store.web.ts` keeps the key in `localStorage`, and
+`src/push/device.web.ts` stands in for the phone's notifications, so the app can
+be checked in a browser. The web target is not shipped. In a browser, photos in
+messages and the Library's thumbnails do not load: React Native Web's `Image`
+sends no `Authorization` header, which Perry's `/api/media` needs. iOS and
+Android send it. A Library file's page fetches its picture with the header
+instead, and Share downloads the file (`src/library/files.web.ts`).
+
+In a development or store build (not Expo Go), `app.json` allows plain HTTP on
+the local network: `NSAllowsLocalNetworking` on iOS, cleartext traffic on
+Android.

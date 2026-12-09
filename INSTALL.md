@@ -17,17 +17,35 @@ curl -fsSL https://raw.githubusercontent.com/TheM1N9/perry/main/install.sh | sh 
 powershell -c "irm https://raw.githubusercontent.com/TheM1N9/perry/main/install.ps1 | iex"   # Windows: Command Prompt or PowerShell
 ```
 
-The installer adds what is missing: Git (Windows, through winget), Node.js 22.13
-or newer (winget on Windows; on macOS and Linux, Node's own build in
-`~/.perry/node`, checked against its published checksum), pnpm and Bun. No
-engine: `perry setup` asks which one Perry thinks with and installs that one.
-On macOS and Linux nothing it installs needs sudo. It clones Perry into
-`~/perry` (`PERRY_DIR` changes that), installs the packages, and runs `perry
-setup`, which walks the steps below, connects this computer, builds the
-dashboard, starts Perry in the background, and opens the dashboard already
-unlocked. Run the installer again to update; `perry update` does the same from
-then on. On Windows the installer runs in a PowerShell of its own, so open a new
-terminal afterwards for the `perry` command.
+The installer downloads Perry's prebuilt release for this computer (macOS on
+Apple Silicon, Linux x64, Windows x64) from GitHub: the dashboard, its
+server, the runner and the `perry` command, with a Node.js and npm of their own.
+It checks the download against the release's `SHA256SUMS`, puts it in
+`~/.perry/runtime/versions/<version>`, points `~/.perry/runtime/current` at it,
+and puts the `perry` command in `~/.perry/bin`. Nothing is compiled, nothing
+else is installed, and nothing needs sudo or an administrator. No engine:
+`perry setup` asks which one Perry thinks with and installs that one. Then it
+runs `perry setup`, which walks the steps below, connects this computer, starts
+Perry in the background, and opens the dashboard already unlocked. To update,
+`perry update` (or Settings → General → Updates on the dashboard, or the
+installer again) installs the newest release on Perry's channel, keeps the one
+before it, and starts Perry on the new one. The channel is the release's own:
+nightly (`1.2.0-nightly.41`, built from `main`, the default) or stable
+(`1.2.0`, from a tag; `PERRY_CHANNEL=stable` before the installer). Setting
+`PERRY_CHANNEL` in `~/.perry/settings.env` changes which one he follows; he
+never goes back to an older version. On Windows the installer runs in
+a PowerShell of its own, so open a new terminal afterwards for the `perry`
+command.
+
+From source instead, for a checkout of Perry you can change: `sh -s -- --source`
+on macOS and Linux, `Set-Item Env:PERRY_SOURCE 1` before the installer on
+Windows. Then it adds what is missing: Git (Windows, through winget), Node.js
+22.16 or newer, but not 23 (winget on Windows; on macOS and Linux, Node's own build in
+`~/.perry/node`, checked against its published checksum), pnpm and Bun. It
+clones Perry into `~/perry` (`PERRY_DIR` changes that), installs the packages,
+and runs `perry setup`, which also builds the dashboard; `perry update` updates
+it from then on. A checkout an earlier run made, `PERRY_DIR`, `PERRY_REPO` and
+`PERRY_BRANCH` mean from source too.
 
 Where nobody can answer questions (a server, CI, a script), name the default
 engine, and setup goes on without asking; without one it stops rather than
@@ -42,7 +60,8 @@ powershell -c "Set-Item Env:PERRY_ENGINE claude; irm https://raw.githubuserconte
 ```
 
 `perry setup --engine <name>` and `PERRY_ENGINE` do the same in a clone. The
-names are `codex`, `claude`, `grok` and `antigravity`. `PERRY_ENGINE` in the
+names are `codex`, `claude`, `grok`, `cursor`, `fx`, `kiro`, `muse`, `pi`,
+`opencode`, `copilot`, `droid`, `kimi`, `devin`, `gemini` and `antigravity`. `PERRY_ENGINE` in the
 environment Perry's server starts in also becomes the default of an install
 with none chosen yet (one already chosen stays); the end-to-end checks in
 `artifacts/` start their test Perrys this way.
@@ -82,7 +101,8 @@ starts at every login and restarts either one if it crashes. From then on:
 | `perry logs [--no-follow]` | follow runner and dashboard logs until Ctrl+C, or show recent lines once |
 | `perry open` | start Perry if needed and open the unlocked dashboard |
 | `perry stop` / `perry start` | stop it, or start it again |
-| `perry update` | download the latest Perry, install dependencies, rebuild and restart |
+| `perry remote [off]` | an https address for your phone and other computers, over Tailscale (see [Reaching Perry from elsewhere](#reaching-perry-from-elsewhere)) |
+| `perry update` | a release: the newest on its channel, checked against its checksums, and Perry restarted on it (the release before kept). A checkout: pull, install dependencies, rebuild and restart |
 | `perry doctor` | check this machine and your deployment |
 | `perry pair` | a new code to claim Perry on Telegram |
 | `perry run` | run it in this terminal instead, to watch it or to answer approvals there |
@@ -120,7 +140,13 @@ requirements. Telegram, WhatsApp and other integrations are optional.
    Engines, where each engine can be signed in too, and pick another
    model, on any engine, for a single chat. An install from before this
    choice existed ran on Codex, and keeps Codex as its chosen default.
-3. **Saving it.** Generates a dashboard key and writes it, with the bot token,
+3. **Your phone and other computers.** The dashboard listens on this computer
+   alone (127.0.0.1) unless you let other devices in. The wizard asks once,
+   No being the default; Yes writes `PERRY_HOST=0.0.0.0` to `.env.local`, so
+   a phone, another computer's runner or desktop pet, or a synced Perry can
+   open it over your network or Tailscale, still with a key. `--lan` or
+   `--no-lan` answers without asking. See [Dashboard](#dashboard).
+4. **Saving it.** Generates a dashboard key and writes it, with the bot token,
    to a gitignored `.env.local`.
 
 Then `perry setup` builds the dashboard and starts Perry in the background. Its
@@ -146,15 +172,32 @@ remember that I drink coffee black
 what do you know about me
 ```
 
-### Coming from a Convex install
+### Updating an install from before October 2026
 
-Perry used to keep its data in a Convex deployment. On an install that still
-names one in `.env.local`, `perry setup` offers to bring it over, and
-`perry migrate` does it any time: it exports the deployment (chats, messages,
-memory, USER.md, tasks, jobs and files, with `npx convex export`) and imports
-it into `~/.perry`, keeping every id. `perry migrate --from <export.zip>`
-imports an export you already have. The deployment is only read; delete it at
-dashboard.convex.dev when you are happy.
+Perry moves its data forward on its own as it starts, but two old moves are no
+longer in it. An install that has not run them takes one stop on the way, on
+commit `431d433`, the last Perry that has them:
+
+- **Last started before 3 October 2026** (before commit `46f3c4f`): memories
+  from before Brain's pages, people's pages and projects' journal days move into
+  Brain when `431d433` starts. Perry still loads and recalls memories that never
+  moved, but Brain only shows them once they have.
+- **Coming from a Convex install** (before 26 September 2026, with a
+  `CONVEX_DEPLOYMENT` in `.env.local`): `perry migrate` on `431d433` exports the
+  deployment (chats, messages, memory, USER.md, tasks, jobs and files) and
+  imports it into `~/.perry`, keeping every id. The deployment is only read;
+  delete it at dashboard.convex.dev when you are happy.
+
+In Perry's folder:
+
+```bash
+perry stop
+git fetch origin && git checkout 431d433
+pnpm install --frozen-lockfile && pnpm build
+perry start          # makes the moves; `perry logs` says what moved and where the backups are
+perry migrate        # only for an install still on Convex
+git checkout main && perry update
+```
 
 ## Changing keys later
 
@@ -169,8 +212,11 @@ there overrides the one in `.env.local`, and clearing it falls back to that one
 if it exists.
 
 `DASHBOARD_KEY` stays in `.env.local` on purpose. It is what guards that page,
-so it cannot be edited from behind it, and a lockout stays recoverable: change
-it in `.env.local`, in Perry's folder, then run `perry stop` followed by `perry start`.
+so it is never typed in or shown there. Settings → Dashboard key → **Rotate key**
+writes a new random one to `.env.local` and signs out every other browser;
+`perry open` then opens the dashboard with it. A lockout stays recoverable:
+change it in `.env.local`, in Perry's folder, then run `perry stop` followed by
+`perry start`.
 
 ## Connecting your machine
 
@@ -183,8 +229,10 @@ computer is on: a message sent while the runner is not running fails with a
 clear error, and one sent on Telegram while the computer is off is answered when
 it wakes.
 
-Another machine can do the work too. On Perry's computer, then on the other one
-(which reaches Perry's server over your network, say by its Tailscale address):
+Another machine can do the work too. Perry's server must let other computers
+in (`PERRY_HOST=0.0.0.0`, see [Dashboard](#dashboard)). On Perry's computer, then
+on the other one (which reaches Perry's server over your network, say by its
+Tailscale address):
 
 ```bash
 pnpm run connect -- --token-only                                   # prints an address and a token
@@ -224,11 +272,11 @@ requests fit the machine.
 The way above has one Perry, which other machines work for. To have Perry itself on
 two or more computers, each with all of your chats, memory, notes, to-dos and
 files and each working on its own, install Perry on each and pair them in
-**Settings → Computers → Sync**: show a code on the computer whose Perry you keep,
+**Settings → Devices → Sync**: show a code on the computer whose Perry you keep,
 and join with it on the other. The joining computer takes that computer's data
 (its own is backed up to `~/.perry/sync-backups` first). Changes then go both ways
 whenever the two can reach each other, over your network or Tailscale, encrypted
-either way. One computer is main and runs schedules, reminders and Telegram;
+either way; each must let other computers in (`PERRY_HOST=0.0.0.0`). One computer is main and runs schedules, reminders and Telegram;
 another takes over while it is off. Ask Perry "do this on my PC" and the chat moves
 there. See [docs/multi-device-sync.md](docs/multi-device-sync.md).
 
@@ -325,7 +373,7 @@ both.
 - **Signing in.** Perry never signs Claude Code in and never reads, copies or
   stores its credentials. Install Claude Code, then run `claude auth login` in a
   terminal on that computer; Settings → Engines shows what it says (for example "Claude
-  Max · you@example.com") and the command to run while it is signed out. Perry
+  Max", with the account's email in its menu) and the command to run while it is signed out. Perry
   doesn't sign it out either, since that would sign you out of Claude Code in
   your terminal too: run `claude auth logout` for that.
 - **Models.** Claude Code's own list for your account, as its last session
@@ -348,7 +396,8 @@ both.
 ## Perry's folder on your machine
 
 Perry's server and the runner create `~/.perry`, the way Claude Code has `~/.claude`
-and Codex has `~/.codex`. Set `PERRY_HOME` to put it somewhere else.
+and Codex has `~/.codex`. Set `PERRY_HOME` to put it somewhere else. On macOS and
+Linux only your own user can open it.
 
 ```
 ~/.perry/
@@ -370,7 +419,9 @@ Paths work as each OS writes them: `/Users/...` on macOS, `/home/...` on Linux,
 Chat media stays on your machine. Files you attach land in `uploads/`, the
 agent saves what it makes wherever it decides (usually `files/`), and the
 dashboard serves each file from where it is, only to someone holding the
-dashboard key. Files sent to or from Telegram are kept in `storage/`.
+dashboard key. Files sent to or from Telegram are kept in `storage/`, each under
+a random 128-bit id; reading one needs the dashboard session, the key, a
+connected computer's token or a signed link that expires within the hour.
 
 To keep Perry's data safe, back up `~/.perry` (stop Perry first, so the database
 is not copied mid-write). Moving to another computer is the same: copy it over.
@@ -393,27 +444,59 @@ Perry's saved memories with Telegram while keeping their histories separate.
 
 The sidebar holds New chat, Search, Board, To-dos, Riff, Meetings, Library,
 your projects and your chats. Board brings together work, schedules and
-decisions that need you. Open Brain and Apps & skills from your account menu
-or Settings. At the bottom are the desktop pet and your account menu, which
-also opens Usage, the theme, Settings and Lock dashboard. Settings
-puts everything else in sections down its left: General, Engines, Usage,
-Computers, Access & approvals, Notifications, Telegram, WhatsApp, Desktop pet,
+decisions that need you. At the bottom are the desktop pet and one row: your
+avatar, which opens the account menu (Pause, the theme, Report a problem and Sign
+out), icons for Settings, Brain, Apps & skills and Usage, and the update button.
+With the sidebar folded to icons, the avatar's menu also holds those four. Settings
+puts everything else in sections down its left: General, Engines, Devices,
+Access & approvals, Notifications, Telegram, WhatsApp, Desktop pet,
 People, Logins & secrets, Dashboard key, Internet and Activity log. Each key is entered
 beside what it unlocks: the Telegram bot token in Telegram, the Gemini API key
 in Engines, and the Composio key in Apps & skills. Engines shows the default engine,
-and each engine's account on each connected machine; the activity log lists every run with session filters,
+and each engine's account on each connected machine with how much of its plan is used; Devices holds paired phones and desktop apps, connected computers and sync; the activity log lists every run with session filters,
 tools, tokens, errors, and a link back to each web chat.
 
 The key is a bearer token for one person, not a login system. Localhost does
 not bypass it, because a dashboard that can read your memory should not be open
-to anything else running on your machine.
+to anything else running on your machine. A browser hands the key to Perry once
+(from `perry open`'s link or the unlock form) and gets back an `HttpOnly`,
+`SameSite=Strict` session cookie, so no script on the page can read the key.
+The CLI, the runner and the desktop pet send their keys with each request as
+before.
 
-Perry's server listens on every address the computer has, as Next.js does, so
-a phone or another computer on your network, or on your Tailscale, can open it
-with the key; nothing is opened to the internet, and Perry never forwards a
-port. To keep it to this computer alone, put `PERRY_HOST=127.0.0.1` in
-`.env.local` and restart Perry. Over Tailscale the traffic is encrypted; on a
-local network it is plain HTTP, so use one you trust.
+Perry's server listens on this computer alone (127.0.0.1) by default, so
+nothing else on your network can reach the dashboard, say on public Wi-Fi.
+To open it from a phone or another computer on your network or your
+Tailscale, let them in: answer Yes when `perry setup` asks (or run it with
+`--lan`), or put `PERRY_HOST=0.0.0.0` in `.env.local`, then run `perry stop`
+followed by `perry start`. They still need the dashboard key; nothing is opened
+to the internet, and Perry never forwards a port. While it listens on the
+network, `perry status` and `perry open` say so, and `perry status` lists the
+addresses to use. `PERRY_HOST=127.0.0.1` keeps it to this computer again. Over
+Tailscale the traffic is encrypted; on a local network it is plain HTTP, so use
+one you trust. Perry's own runner and desktop pet on this computer always reach
+it at 127.0.0.1.
+
+### Reaching Perry from elsewhere
+
+`perry remote` gives Perry an https address, `https://<computer>.<tailnet>.ts.net`,
+without widening where Perry listens: `tailscale serve` answers on port 443 and
+passes requests to 127.0.0.1. Only devices signed in to your tailnet can open
+it; it never uses Funnel. It needs [Tailscale](https://tailscale.com/download)
+signed in on this computer and your phone, with MagicDNS and HTTPS Certificates
+on in the [admin console](https://login.tailscale.com/admin/dns). On Linux, run
+`sudo tailscale set --operator=$USER` once if it says access is denied.
+`perry status` shows the address, and `perry remote off` removes what Perry set
+and nothing else: an address already in use on port 443 is never replaced.
+
+Runners on other computers must be updated along with Perry: the live change
+stream (`/api/backend/events`) now asks for a key or token.
+
+**Upgrading from an earlier Perry:** an install with no `PERRY_HOST` used to
+listen on every address and now listens on this computer alone. If a phone,
+another computer's runner or pet, or a synced Perry reached it, put
+`PERRY_HOST=0.0.0.0` in `.env.local` (or run `perry setup`, which asks), then
+`perry stop` and `perry start`. An install that set `PERRY_HOST` keeps it.
 
 ### The desktop pet on another computer
 
@@ -421,8 +504,9 @@ On macOS, installing the pet adds **Perry Pet** to Applications (or to your
 user's Applications folder if the system folder is unavailable). Open it
 from Finder to bring the pet back.
 
-`perry pet` puts him on the computer Perry runs on. For a laptop beside it:
-Settings → Desktop pet → **Add a computer** makes a pairing code, good once and
+`perry pet` puts him on the computer Perry runs on. For a laptop beside it,
+once Perry lets other computers in (above): Settings → Desktop pet → **Add a
+computer** makes a pairing code, good once and
 for ten minutes, and shows a line to paste in a terminal there. It installs
 only the pet (Git, Node.js and pnpm if missing, the `pet/` folder of this repo
 into `~/perry-pet`, and Electron), trades the code for that computer's own key,
@@ -444,6 +528,16 @@ only when every pet has seen you gone, and Perry looks at the screen you were
 at last. `node ~/perry-pet/pet/connect.js off` stops him there; running the
 line again with a new code pairs him again and updates him.
 
+### The desktop app
+
+`perry desktop` opens the dashboard in a window of its own, with a tray
+(Needs you, pause, the pet) and notifications for approvals, questions and
+finished replies. On another computer, install it from the desktop
+installers and pair it by code from Settings → Devices. The installers are
+unsigned until the signing certificates are added;
+[docs/desktop-install.md](docs/desktop-install.md) says where to get them and
+how to open them past Gatekeeper and SmartScreen meanwhile.
+
 ## Other commands
 
 | Command | What it does |
@@ -453,7 +547,6 @@ line again with a new code pairs him again and updates him.
 | `pnpm run service <command>` | The runner as a background service: `install`, `uninstall`, `start`, `stop`, `status`, `logs`. `--dry-run` shows what it would do. |
 | `pnpm run smoke` | The runner's parts on this OS, with no server or engine. CI runs it on all three, along with a `perry setup` that has no one to ask. |
 | `pnpm run pair` | Fresh pairing code, for an expired one or a new chat. |
-| `perry migrate` | Bring chats, memory and files over from a Convex install. |
 | `pnpm run codegen` | After adding or removing a file in `convex/`: its types and the server's list of functions. |
 
 `pnpm run doctor` is the first thing to run when something seems wrong. It

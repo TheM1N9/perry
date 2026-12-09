@@ -25,9 +25,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Markdown } from "../chat/markdown";
+import { LazyMarkdown } from "../chat/lazy-markdown";
 import { SaveStatus, useAutosave, type SaveState } from "../autosave";
-import { ActionButton, EmptyState, List, ListSkeleton, RelativeTime, Section, TextTip } from "../common";
+import { ActionButton, EmptyState, List, ListSkeleton, RelativeTime, Section, SettingRow, SettingRows, TextTip } from "../common";
 
 type Kind = MemoryView["kind"];
 const KINDS: Array<{ kind: Kind; label: string }> = [
@@ -313,29 +313,26 @@ export function YourAssistant() {
     ?? both.find((state) => state.status === "saved") ?? { status: "idle" };
 
   return (
-    <Section title="Assistant" icon={<UserRoundIcon />} actions={<SaveStatus state={identity} onRetry={() => { void name.flush(); void personality.flush(); }} />}>
+    <Section title="Assistant" actions={<SaveStatus state={identity} onRetry={() => { void name.flush(); void personality.flush(); }} />}>
       {persona === undefined ? <ListSkeleton rows={2} /> : (
-        <div className="grid gap-4">
-          <Field className="grid gap-2 sm:grid-cols-[7rem_minmax(0,1fr)] sm:items-center sm:gap-x-4">
-            <FieldLabel htmlFor="identity-name" className="text-muted-foreground">Name</FieldLabel>
-            <Input id="identity-name" value={name.value} maxLength={40} placeholder={persona.defaultName} className="h-10 max-w-xs text-base md:text-sm" {...name.field}
+        <SettingRows>
+          <SettingRow label="Name" htmlFor="identity-name"
+            control={<Input id="identity-name" value={name.value} maxLength={40} placeholder={persona.defaultName} className="h-10 w-56 max-w-full text-base md:text-sm" {...name.field}
               onChange={(event) => name.change(event.target.value)}
-              onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void name.flush(); } }} />
-          </Field>
-          <Field className="grid gap-2 sm:grid-cols-[7rem_minmax(0,1fr)] sm:items-start sm:gap-x-4">
-            <FieldLabel htmlFor="identity-personality" className="text-muted-foreground sm:pt-2">Personality</FieldLabel>
-            <Textarea id="identity-personality" rows={2} className="min-h-20 text-base md:text-sm" maxLength={600} value={personality.value} placeholder="Direct, clear and concise" {...personality.field}
+              onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void name.flush(); } }} />} />
+          <SettingRow label="Personality" htmlFor="identity-personality">
+            <Textarea id="identity-personality" rows={2} className="mt-2 min-h-20 text-base md:text-sm" maxLength={600} value={personality.value} placeholder="Direct, clear and concise" {...personality.field}
               onChange={(event) => personality.change(event.target.value)}
               onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void personality.flush(); } }} />
-            <div className="flex flex-wrap gap-1.5 sm:col-start-2" role="group" aria-label="Start from a preset">
+            <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Start from a preset">
               {PERSONALITIES.map((item) => (
                 <Button key={item.id} type="button" variant={personality.value === item.text ? "secondary" : "outline"} size="xs" className="min-h-11 rounded-md sm:min-h-7" onClick={() => personality.change(item.text, { now: true })}>
                   {item.label}
                 </Button>
               ))}
             </div>
-          </Field>
-        </div>
+          </SettingRow>
+        </SettingRows>
       )}
     </Section>
   );
@@ -377,7 +374,7 @@ export function AboutVersions() {
                   </CollapsibleTrigger>
                   <p className="mt-0.5 pl-5 text-xs text-muted-foreground">{BY[version.by]} · <RelativeTime at={version.createdAt} /></p>
                   <CollapsibleContent>
-                    <ScrollArea className="mt-2 ml-1.5 border-l-2" viewportClassName="max-h-80"><div className="py-1 pr-4 pl-4 text-sm"><Markdown text={version.text ?? ""} /></div></ScrollArea>
+                    <ScrollArea className="mt-2 ml-1.5 border-l-2" viewportClassName="max-h-80"><div className="py-1 pr-4 pl-4 text-sm"><LazyMarkdown text={version.text ?? ""} /></div></ScrollArea>
                   </CollapsibleContent>
                 </Collapsible>
                 {index > 0 && restoreButton(version.id, "About me")}

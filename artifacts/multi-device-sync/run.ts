@@ -16,8 +16,9 @@ import { singletonId } from "../../server/sync/core";
 const outDir = process.argv[2];
 if (!outDir) throw new Error("usage: node … artifacts/multi-device-sync/run.ts <outDir>");
 const preload = pathToFileURL(join(REPO, "artifacts/connector-details/preload.mjs")).href;
+// PERRY_HOST: each server listens on the network, as the two computers' own do when the owner lets them in.
 const env = {
-  PERRY_EMBED_MODEL: "connector-fixture", PERRY_WAKE_DISABLED: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "", OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", GEMINI_API_KEY: "", GOOGLE_API_KEY: "", GROQ_API_KEY: "",
+  PERRY_HOST: "0.0.0.0", PERRY_EMBED_MODEL: "connector-fixture", PERRY_WAKE_DISABLED: "1", TELEGRAM_BOT_TOKEN: "", COMPOSIO_API_KEY: "", OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", GEMINI_API_KEY: "", GOOGLE_API_KEY: "", GROQ_API_KEY: "",
   NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${preload}`,
 };
 const fake = (home: string) => {
@@ -86,6 +87,10 @@ try {
   for (const p of [A, B]) await p.until(() => fetch(`${p.BASE}/api/backend/http/health`).then((r) => r.ok, () => false), "production server", 120);
   for (const p of [A, B]) p.start("runner");
   for (const p of [A, B]) await p.until(async () => (await p.computers()).some((c) => c.online && c.engines.some((e) => e.kind === "grok" && e.signedIn)), "runner online with Grok", 120);
+  // And done starting: it checks in long before it says so. A runner still starting when the laptop joins meets
+  // its replaced token halfway through its start and stops, instead of seeing the new connection and restarting
+  // (failure-cases.md, 18), and the laptop has no runner for the rest of the replay.
+  for (const p of [A, B]) await p.until(() => p.logs.runner.includes("connected."), "runner done starting", 120);
   notes.build = readFileSync(join(REPO, ".next/BUILD_ID"), "utf8").trim();
 
   // --- Before pairing: each computer has its own Perry --------------------------------------
@@ -190,7 +195,7 @@ try {
   await step("liveViewsReRunOnTheOtherComputersChanges", async () => {
     // The dashboard's change stream on the desk reports a table the laptop wrote.
     const controller = new AbortController();
-    const response = await fetch(`${A.BASE}/api/backend/events`, { signal: controller.signal });
+    const response = await fetch(`${A.BASE}/api/backend/events`, { signal: controller.signal, headers: { authorization: `Bearer ${A.KEY}` } });
     const reader = response.body!.getReader();
     let seen = "";
     const reading = (async () => { for (;;) { const { value, done } = await reader.read(); if (done) return; seen += Buffer.from(value).toString(); if (seen.includes("\"todos\"")) return; } })();
@@ -323,7 +328,18 @@ try {
     assert.notEqual(deskRunner, laptopRunner);
     await A.call("dashboard:sendChat", { key: A.KEY, id: work, text: `TOOL use_computer ${JSON.stringify({ computer: "laptop", request: "LAPTOP-REQUEST open the notes folder there" })}` });
     await until("the chat moved to the laptop", () => A.rows("conversations").find((row) => row._id === work)?.codexRunnerId === laptopRunner, 120);
-    await until("a turn ran on the laptop and its reply is on the desk", () => A.turnsOf(work).some((turn) => turn.runnerId === laptopRunner && turn.status === "done"), 180);
+    try { await until("a turn ran on the laptop and its reply is on the desk", () => A.turnsOf(work).some((turn) => turn.runnerId === laptopRunner && turn.status === "done"), 180); }
+    catch (error) {
+      // What each computer had then, so a failure here can be told apart without running it again.
+      const turns = (p: Perry) => p.turnsOf(work).map((turn) => ({ id: turn._id, status: turn.status, runnerId: turn.runnerId, error: turn.error }));
+      notes.whenTheTurnDidNotRun = {
+        deskTurns: turns(A), laptopTurns: turns(B), laptopRunner,
+        deskRunners: A.rows("runners").map((row) => ({ id: row._id, name: row.name, revoked: row.revoked, lastSeenAt: row.lastSeenAt })),
+        laptopRunners: B.rows("runners").map((row) => ({ id: row._id, name: row.name, revoked: row.revoked, lastSeenAt: row.lastSeenAt })),
+        laptopSync: await status(B).catch(String), now: Date.now(),
+      };
+      throw error;
+    }
     const laptopLog = B.fakeLog(join(B.home, "fake-grok"));
     assert.ok(laptopLog.some((entry) => typeof entry.prompt === "string" && entry.prompt.includes("LAPTOP-REQUEST")), "the laptop's engine got the request");
     const deskLog = A.fakeLog(join(A.home, "fake-grok"));

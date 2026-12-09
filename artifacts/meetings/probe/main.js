@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { listener } from "../../../pet/listen.js";
 import { noticeFlow } from "./notice-flow.js";
+import { callScenarios } from "./call-scenarios.js";
 import { cloudErrors } from "./cloud-errors.js";
 import { realMicrophone } from "./real-mic.js";
 
@@ -83,7 +84,7 @@ async function realMicrophoneFlow() {
   const spoken = microphone.say();
   report.checks.speechShowsHearing = Boolean(await until(() => ears.state().hearing === "hearing", 10_000));
   await spoken;
-  report.checks.liveMeterMoves = heard.levels > 50 && heard.loudestLevel > 0.02;
+  report.checks.liveMeterMoves = heard.levels > 5 && heard.loudestLevel > 0.02;
   await sleep(1_500);
   // The system takes the microphone away (a headset switching profile, a USB hub resetting): its track ends.
   await inPage("window.ciTracks.at(-1).dispatchEvent(new Event('ended'))");
@@ -176,10 +177,12 @@ app.whenReady().then(async () => {
       if (path === "meetings:appendSegments") report.segments.push(...args.segments);
       return body.value;
     };
-    ears = listener({ here: join(root, "pet"), models: process.env.PERRY_MODELS_DIR, call, level: (levels) => {
-      heard.levels += 1;
-      heard.loudestLevel = Math.max(heard.loudestLevel, levels.mic);
-    }, tell: (state) => {
+    ears = listener({ here: join(root, "pet"), models: process.env.PERRY_MODELS_DIR, call, tell: (state) => {
+      // The pill's sound meter: what was heard in the last second, 0 (silence) to 1 (talking).
+      if (state.phase === "listening") {
+        heard.levels += 1;
+        heard.loudestLevel = Math.max(heard.loudestLevel, state.level ?? 0);
+      }
       report.state = state;
       report.states.push({ at: Date.now(), ...state });
       if (report.states.length > 30) report.states.shift();
@@ -189,6 +192,11 @@ app.whenReady().then(async () => {
     ipcMain.on("meeting:status", hearReport);
     report.phase = "opening-capture";
     save();
+    if (!realMic) {
+      report.phase = "call-scenarios";
+      save();
+      await callScenarios({ root, report, save });
+    }
     const opened = realMic ? await ears.start({ title: "CI real microphone" }) : await noticeFlow({ root, output, call, ears, report, save });
     report.initial = opened;
     // Listening begins with the microphone; the computer's sound answers in its own time and never holds it up.

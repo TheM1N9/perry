@@ -2,7 +2,7 @@
 
 import { CheckIcon, CopyIcon, EyeIcon, EyeOffIcon, InfoIcon, MessageCircleIcon, SendIcon } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { createContext, useCallback, useContext, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { ago, copyText, errorText, fullDate, useNow } from "@/lib/format";
@@ -16,7 +16,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { PlatypusArt } from "./platypus";
+import { PlatypusArt } from "./platypus-art";
 
 /** Perry's face: the logo, and the mark on empty states. */
 export function PerryMark({ className }: { className?: string }) {
@@ -122,7 +122,8 @@ export function RelativeTime({ at, className }: { at: number; className?: string
 /** `solid`: an opaque bar, for a page whose large text scrolls under it (Riff), where the blur reads as a smudge. */
 export function TopBar({ children, actions, solid }: { children?: ReactNode; actions?: ReactNode; solid?: boolean }) {
   return (
-    <header className={cn("sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-transparent px-3",
+    // In the desktop app, the window is dragged by it, clear of the window's own buttons (app/globals.css).
+    <header data-desktop-bar="" className={cn("sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-transparent pl-[calc(0.75rem+var(--desktop-inset-left,0px))] pr-[calc(0.75rem+var(--desktop-inset-right,0px))]",
       solid ? "bg-background" : "bg-background/85 backdrop-blur-md supports-[backdrop-filter]:bg-background/70")}>
       <SidebarTrigger className="text-muted-foreground" />
       <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">{children}</div>
@@ -132,19 +133,23 @@ export function TopBar({ children, actions, solid }: { children?: ReactNode; act
 }
 
 const InPage = createContext<boolean | "settings">(false);
+/** The open Settings section's name, which the page shows above it: a section of the same name doesn't say it twice. */
+const PageTitle = createContext<string | undefined>(undefined);
 
 /**
  * A screen shown inside another page, as a section of Settings or a tab of
  * Apps & skills: its Page is then its words and rows, without a top bar, a
  * column or a title of its own, since the page around it has them.
  */
-export function PageInPage({ children, variant }: { children: ReactNode; variant?: "settings" }) {
-  return <InPage.Provider value={variant ?? true}>{children}</InPage.Provider>;
+export function PageInPage({ children, variant, title }: { children: ReactNode; variant?: "settings"; title?: string }) {
+  return <InPage.Provider value={variant ?? true}><PageTitle.Provider value={title}>{children}</PageTitle.Provider></InPage.Provider>;
 }
 
 /** A page: its top bar, then a readable column with a title. */
 export function Page({ title, description, actions, children, wide }: {
-  title: string; description?: ReactNode; actions?: ReactNode; children: ReactNode; wide?: boolean | "full";
+  title: string; description?: ReactNode; actions?: ReactNode; children: ReactNode;
+  /** "settings": the nav and a 42rem column, no wider, so what is at the title's right ends where the column does. */
+  wide?: boolean | "full" | "settings";
 }) {
   const inPage = useContext(InPage);
   if (inPage) {
@@ -166,8 +171,8 @@ export function Page({ title, description, actions, children, wide }: {
     <>
       <TopBar />
       <main id="content" tabIndex={-1} className="flex-1 outline-none">
-        <div className={cn("mx-auto w-full px-4 pb-24 pt-4 sm:px-8 sm:pt-8", wide === "full" ? "max-w-none" : wide ? "max-w-5xl" : "max-w-3xl")}>
-          <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+        <div className={cn("mx-auto w-full px-4 pb-24 pt-4 sm:px-8 sm:pt-8", wide === "full" ? "max-w-none" : wide === "settings" ? "max-w-[46rem] lg:max-w-[60.5rem]" : wide ? "max-w-5xl" : "max-w-3xl")}>
+          <div className={cn("mb-8 flex flex-wrap justify-between gap-4", wide === "settings" ? "items-center" : "items-end")}>
             <div className="min-w-0">
               <h1 className="text-2xl font-semibold tracking-[-0.02em] text-balance">{title}</h1>
               {description && <p className="mt-1.5 max-w-prose text-md text-pretty text-muted-foreground">{description}</p>}
@@ -189,18 +194,56 @@ export function Section({ title, description, tip, icon, actions, children, clas
   title: string; description?: ReactNode; tip?: string; icon?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; id?: string;
 }) {
   const settings = useContext(InPage) === "settings";
+  // Under a page heading of the same name, a section with nothing else in its header goes without one.
+  const pageTitle = useContext(PageTitle);
+  const repeated = settings && pageTitle === title && !description && !tip && !actions;
   return (
-    <section id={id} className={cn("scroll-mt-16 first:mt-0", settings ? "mt-6 border-t pt-6 first-of-type:mt-0 first-of-type:border-t-0 first-of-type:pt-0" : "mt-10", className)} aria-label={title}>
-      <div className="mb-3 flex items-end justify-between gap-4">
+    <section id={id} className={cn("scroll-mt-16 rounded-sm outline-offset-8 outline-primary/50 first:mt-0 data-found:outline-2", settings ? "mt-6 border-t pt-6 first-of-type:mt-0 first-of-type:border-t-0 first-of-type:pt-0" : "mt-10", className)} aria-label={title}>
+      <div className={cn("mb-3 flex items-end justify-between gap-4", repeated && "sr-only")}>
         <div className="min-w-0">
-          <h2 className={cn("flex items-center gap-2 font-semibold", settings ? "text-sm" : "text-md tracking-[-0.01em]")}>{icon && <span aria-hidden className="text-muted-foreground [&>svg]:size-4 [&>svg]:stroke-[1.75]">{icon}</span>}{title}{tip && <InfoTip>{tip}</InfoTip>}</h2>
-          {description && <p className="mt-0.5 text-sm text-pretty text-muted-foreground">{description}</p>}
+          {/* In Settings a title is plain words, as in T3 Code: the nav beside it has the icons. */}
+          <h2 className={cn("flex items-center gap-2 font-semibold", settings ? "min-h-7 text-base" : "text-md tracking-[-0.01em]")}>{icon && !settings && <span aria-hidden className="text-muted-foreground [&>svg]:size-4 [&>svg]:stroke-[1.75]">{icon}</span>}{title}{tip && <InfoTip>{tip}</InfoTip>}</h2>
+          {description && <p className={cn("mt-0.5 text-pretty text-muted-foreground", settings ? "text-xs" : "text-sm")}>{description}</p>}
         </div>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
       </div>
       {children}
     </section>
   );
+}
+
+/**
+ * One setting, as T3 Code lays them out: its name (and at most one short line,
+ * or a tip) on the left, its control on the right. In a narrow column the
+ * control wraps under the name. Whatever it opens (a field, a list) goes below.
+ * Rows in a `SettingRows` are divided by hairlines.
+ */
+export function SettingRow({ label, htmlFor, description, tip, control, children, className, ...props }: {
+  label: ReactNode; htmlFor?: string; description?: ReactNode; tip?: string; control?: ReactNode; children?: ReactNode; className?: string;
+} & Omit<ComponentProps<"div">, "children">) {
+  const Label = htmlFor ? "label" : "p";
+  return (
+    <div data-slot="setting-row" data-find={typeof label === "string" ? label : undefined} className={cn("scroll-mt-16 rounded-sm py-3 outline-offset-4 outline-primary/50 data-found:outline-2", className)} {...props}>
+      {/* A switch stays beside its name at any width, the name wrapping instead; a wide control wraps under it when the two don't fit. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 has-[>[data-slot=setting-control]_[role=switch]]:flex-nowrap has-[>[data-slot=setting-control]_[role=switch]]:gap-x-4">
+        <div className="min-w-0 flex-[1_1_12rem]">
+          <div className="flex min-h-5 items-center gap-1.5">
+            <Label {...(htmlFor ? { htmlFor } : {})} className="text-sm font-medium">{label}</Label>
+            {tip && <InfoTip>{tip}</InfoTip>}
+          </div>
+          {/* With htmlFor, the line is <htmlFor>-description, for the control's aria-describedby. */}
+          {description && <div id={htmlFor && `${htmlFor}-description`} className="mt-0.5 text-xs text-pretty text-muted-foreground">{description}</div>}
+        </div>
+        {control && <div data-slot="setting-control" className="flex max-w-full min-w-0 flex-wrap items-center gap-2 has-[[role=switch]]:shrink-0 has-[[role=switch]]:flex-nowrap">{control}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** Setting rows, divided by hairlines, the first and last flush with the section around them. */
+export function SettingRows({ children, className, ...props }: ComponentProps<"div">) {
+  return <div className={cn("divide-y [&>[data-slot=setting-row]:first-child]:pt-0 [&>[data-slot=setting-row]:last-child]:pb-0", className)} {...props}>{children}</div>;
 }
 
 /**
@@ -369,6 +412,20 @@ export function ActionButton({ action, success, error, confirm, children, ...pro
         </AlertDialog>
       )}
     </>
+  );
+}
+
+/** Long text, a few lines with the rest a click away. */
+export function Clamp({ children, lines = false }: { children: ReactNode; lines?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { const node = box.current; if (node && !open) setLong(node.scrollHeight > node.clientHeight + 2); }, [children, open]);
+  return (
+    <div>
+      <div ref={box} className={cn(!open && (lines ? "max-h-[7.5rem]" : "max-h-40"), "overflow-hidden")}>{children}</div>
+      {(long || open) && <button type="button" className="mt-0.5 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "show less" : "show all"}</button>}
+    </div>
   );
 }
 

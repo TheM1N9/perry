@@ -108,6 +108,16 @@ export const createToken = internalMutation({
   },
 });
 
+/** Whether a token is a connected, unrevoked runner's: it may read stored files (app/api/backend/storage/[id]). */
+export const tokenValid = internalQuery({
+  args: { token: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    try { await authenticate(ctx, args.token); return true; }
+    catch (error) { if (error instanceof Error && error.name === "AuthenticationError") return false; throw error; }
+  },
+});
+
 export const listRunners = internalQuery({
   args: {},
   handler: async (ctx): Promise<Doc<"runners">[]> => {
@@ -155,9 +165,11 @@ export const revokeRunner = internalMutation({
       if (request.projectId && (await ctx.db.get(request.projectId))?.workspaceRequestId === request._id) await ctx.db.patch(request.projectId, { workspaceRequestId: undefined });
     }
     for (const session of await ctx.db.query("terminalSessions").withIndex("by_runner", q => q.eq("runnerId", id)).collect()) if (session.status === "running") await ctx.db.patch(session._id, { status: "exited", updatedAt: Date.now() });
-    // Chats that ran on it move to whichever runner is online next.
+    // Chats that ran on it move to whichever runner is online next, except a folder job's: its folder is on this computer.
     for (const chat of await ctx.db.query("conversations").collect()) {
-      if (chat.codexRunnerId === id) await ctx.db.patch(chat._id, { codexRunnerId: undefined, resume: undefined, codexThreadId: undefined });
+      if (chat.codexRunnerId !== id) continue;
+      if (chat.jobId && (await ctx.db.get(chat.jobId))?.trigger?.kind === "folder") continue;
+      await ctx.db.patch(chat._id, { codexRunnerId: undefined, resume: undefined, codexThreadId: undefined });
     }
     return null;
   },
