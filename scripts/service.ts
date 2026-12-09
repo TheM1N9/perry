@@ -263,6 +263,9 @@ ${Object.entries(env).map(([k, v]) => `    <Variable name="${xml(k)}">${xml(v)}<
         // A crash restarts it; `perry stop` does not.
         "Restart=on-failure",
         "RestartSec=30",
+        // What a killed perry run left is ended this soon, not after systemd's 90s (the dashboard has been seen to outlast
+        // a SIGTERM that long). perry run's own stop forces its children after 15s, so it is never cut short.
+        "TimeoutStopSec=20",
         "",
         "[Install]",
         "WantedBy=default.target",
