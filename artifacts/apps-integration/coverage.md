@@ -85,7 +85,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | D-single-instance | done | `pet/main.js:225-229,660-678` ✓ DA aSecondLaunchFocusesTheFirst |
 | D-login | done (macOS and Windows: needs real device) | `pet/desktop/login.js`, `pet/desktop/index.js:330-369` ✓ DA openAtLoginIsWrittenAndRemoved (Linux) |
 | D-window-pos | done | `pet/desktop/window.js:31-43,68-114` ✓ DA aRestartRestoresTheWindow |
-| D-not-running | done | `pet/desktop/index.js:300-322`, `pet/desktop/server.js:203-250`, `pet/desktop/screen.html` ✓ DA startButtonStartsPerry, aStoppedPerryIsSaidAndFoundAgain |
+| D-not-running | done | `pet/desktop/index.js:300-322`, `pet/desktop/server.js:203-250`, `pet/desktop/screen.html` ✓ DA tryAgainStartsPerry, aPerryThatWentIsFoundAgain |
 | D-installers-mac | done (installing: needs real device) | `pet/installer/build.mjs:33,137-149`, `.github/workflows/desktop.yml` ✓ smoke in CI |
 | D-installers-win | done (installing: needs real device) | `pet/installer/build.mjs:150-152`, `.github/workflows/desktop.yml` ✓ smoke in CI |
 | D-installers-linux | done | `pet/installer/build.mjs:153-169` ✓ DI (all checks) |
@@ -215,7 +215,7 @@ Line numbers are as of `00eb5f9`. Mobile paths are under `mobile/src/` unless th
 | id | status | where |
 |---|---|---|
 | E59 | done | `pet/main.js:225-229,660-678` ✓ DA aSecondLaunchFocusesTheFirst |
-| E60 | done | `pet/desktop/index.js:300-322`, `pet/desktop/screen.html` ✓ DA startButtonStartsPerry |
+| E60 | done | `pet/desktop/index.js:300-322`, `pet/desktop/screen.html` ✓ DA tryAgainStartsPerry |
 | E61 | done | `pet/desktop/server.js:171-200` ✓ DA anotherComputerPairsByCode; AI desktopPairedAsADesktopDevice |
 | E62 | blocked on #435 | The pet's hotkey falls back already (`pet/main.js:829`, `pet/voice.js:214-230`). The desktop talk hotkey is in #435 |
 | E63 | blocked on #435 | Not on main: the macOS microphone explanation, and the tray item standing in for a hotkey on Wayland, are in #435 |

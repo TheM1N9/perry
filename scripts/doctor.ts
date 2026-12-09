@@ -128,12 +128,12 @@ async function checkMachine() {
 
   const runner = readRunnerConfig();
   if (runner.url && runner.token) ok("runner", `${runner.name ?? "this machine"}, working in ${runner.dir ?? "the folder it starts in"}`);
-  else warn("runner", "not connected yet; Perry's server connects it when it starts (Start Perry, in the Perry app's menu)");
+  else warn("runner", "not connected yet; it connects when Perry next starts (Troubleshooting → Restart Perry, in the Perry app's menu)");
 
   const service = serviceState();
   if (service.running) ok("background service", service.detail);
-  else if (service.installed) warn("background service", `${service.detail}. To start it, choose Start Perry in the Perry app's menu`);
-  else note("background service", "not installed (optional): Start Perry, in the Perry app's menu, installs it");
+  else if (service.installed) warn("background service", `${service.detail}. Opening the Perry app starts it`);
+  else note("background service", "not installed (optional): opening the Perry app installs it");
 }
 
 async function main() {
@@ -158,7 +158,7 @@ async function main() {
   const port = Number(env.PERRY_PORT ?? 7377);
   const health = await fetch(`http://127.0.0.1:${port}/api/backend/http/health`).then((r) => (r.ok ? r.json() : null), () => null);
   if (health?.ok) ok("perry server", `http://127.0.0.1:${port}`);
-  else bad("perry server", "not answering. To start it, choose Start Perry in the Perry app's menu");
+  else bad("perry server", "not answering. Choose Troubleshooting → Restart Perry in the Perry app's menu");
 
   // The desktop pet: what the server knows of it, and what a first talk would need.
   if (health?.ok && env.DASHBOARD_KEY) {
