@@ -12,10 +12,12 @@ import { clearCachedBoard } from "~/board/cache";
 import { clearCachedChats } from "~/chats/cache";
 import { clearKeptLibrary } from "~/library/cache";
 import { clearFiles } from "~/library/files";
-import { clearDrafts } from "~/chats/composer";
+import { clearDrafts } from "~/chats/drafts";
 import { outboxFor } from "~/chats/outbox";
+import { clearPicks } from "~/chats/picks";
 import { setSwitching } from "~/perry/pair-link";
 import { PairLinkWhilePaired } from "~/perry/pair-link-sheet";
+import { clearPlace, Place } from "~/perry/place";
 import { usePerry } from "~/perry/provider";
 import { forgetKeptRetention } from "~/settings/chats";
 import { clearCachedTodos } from "~/todos/cache";
@@ -24,6 +26,8 @@ import { PushProvider } from "~/push/push";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { font, useColors } from "~/theme";
 import { useGlassHeader } from "~/ui/header";
+import { forgetUpdates, useAppUpdates } from "~/updates/app-update";
+import { WentBackNotice } from "~/updates/went-back";
 
 // A chat opened straight from a link or a notification still has the tabs under it to go back to.
 export const unstable_settings = { initialRouteName: "(tabs)" };
@@ -37,8 +41,11 @@ export default function PairedLayout() {
       <PushProvider>
         <Switched />
         <Outbox />
+        <AppUpdates />
         <PairLinkWhilePaired />
         <TodoNotices key={session.server.key}><Screens /></TodoNotices>
+        <Place key={`${session.server.serverId}\n${session.server.key}`} serverId={session.server.serverId} />
+        <WentBackNotice />
       </PushProvider>
     </BackendProvider>
   );
@@ -56,6 +63,12 @@ function Switched() {
   return null;
 }
 
+/** The app's own updates, looked for while it is paired. */
+function AppUpdates() {
+  useAppUpdates();
+  return null;
+}
+
 /** The messages on their way to Perry, for as long as the pairing lasts. */
 function Outbox() {
   const client = useConvex();
@@ -63,17 +76,20 @@ function Outbox() {
   const outbox = outboxFor(server, client);
   // The session swaps its client when the phone moves to another of the server's addresses: messages on their way go on over it.
   useEffect(() => outbox.attach(client), [outbox, client]);
-  // Unpairing ends the session: so do the messages being sent, the drafts, the chat list, Board, to-dos and Library kept
-  // for offline, and the Library's downloads.
+  // Unpairing ends the session: so do the messages being sent, the drafts, a new chat's picks, where the app was, the chat list, Board, to-dos and Library kept
+  // for offline, the Library's downloads, and where the app's updates come from.
   useEffect(() => () => {
     outbox.close();
     clearDrafts();
+    clearPicks();
+    clearPlace();
     void clearCachedChats();
     clearCachedBoard();
     clearCachedTodos();
     clearKeptLibrary();
     clearFiles();
     forgetKeptRetention();
+    forgetUpdates();
   }, [outbox]);
   return null;
 }
@@ -92,7 +108,12 @@ function Screens() {
       contentStyle: { backgroundColor: colors.background },
     }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-      <Stack.Screen name="chat/[id]" options={{ headerBackTitle: "Chats" }} />
+      {/* New chat as the app opens on it is simply there (src/perry/place.tsx); any other chat slides in. */}
+      <Stack.Screen name="chat/[id]" options={({ route }) => ({ headerBackTitle: "Back", headerBackButtonDisplayMode: "minimal", ...((route.params as { opening?: string } | undefined)?.opening ? { animation: "none" as const } : {}) })} />
+      {/* A chat's model, thinking, access and computer, as tall as what it offers. */}
+      <Stack.Screen name="chat-settings" options={Platform.OS === "android" ? { presentation: "modal", headerShown: false }
+        : { presentation: "formSheet", sheetAllowedDetents: "fitToContents", sheetGrabberVisible: false, sheetCornerRadius: 34, headerShown: false,
+          contentStyle: { backgroundColor: theme["--color-sheet-solid"] } }} />
       <Stack.Screen name="work/[id]" options={{ ...glass, title: "" }} />
       {/* A task's question or a change to Brain, over the Board: a sheet with a grabber on iPhone, at 60% first, and a
           modal on Android, whose form sheets can't keep an answer box above the keyboard (T3 presents those full screen). */}

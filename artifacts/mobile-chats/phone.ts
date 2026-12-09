@@ -82,7 +82,9 @@ export async function openPhone(options: { origin: string; outDir: string; until
   };
   const mouse = (type: string, x: number, y: number) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, pointerType: "mouse" });
   const tap = async (selector: string) => { const { x, y } = await center(selector); await mouse("mouseMoved", x, y); await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y); };
+  /** Waits for the field first: the composer is named for the reply it would steer until the page hears that it ended. */
   const type = async (selector: string, text: string) => {
+    await until(() => visible(selector), `on the page: ${selector}`, 20);
     await tap(selector);
     await js(`(() => { const e = document.querySelector(${sel(selector)}); e.focus(); })()`);
     await send("Input.insertText", { text });

@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { useConvex, useMutation } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import type { BoardThread, BoardWaiting } from "@/convex/board";
+import type { BoardAsk, BoardThread, BoardWaiting } from "@/convex/board";
 import { ASK_AGAIN } from "@/convex/lib/plain";
 import { errorText } from "@/lib/format";
 import { useSession } from "@/lib/session";
@@ -56,6 +56,17 @@ export const readWhole = (waiting: BoardWaiting) => {
 const raw = (id: string) => id.slice(id.indexOf(":") + 1);
 /** The task and version a question is answered by: its own first, then copies answered with it. */
 const decisions = (waiting: BoardWaiting): Array<{ id: Id<"tasks">; version?: string }> => waiting.also?.length ? waiting.also : [{ id: raw(waiting.id) as Id<"tasks"> }];
+
+/** A question in a sentence, then everything the agent wrote, folded: for a task's agent beside its chat. */
+export function NeedQuestion({ need, className }: { need: BoardAsk; className?: string }) {
+  return <div className={cn("space-y-1.5", className)} data-need>
+    <p className="text-sm font-medium text-foreground [overflow-wrap:anywhere]" data-need-question>{need.question}</p>
+    {need.details && <details className="text-xs text-muted-foreground" data-need-details>
+      <summary className="min-h-8 w-fit cursor-pointer select-none py-1 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">Show details</summary>
+      <p className="mt-1 max-h-72 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{need.details}</p>
+    </details>}
+  </div>;
+}
 
 /** Reads what an item asks of the owner and returns its answers; nothing when it asks nothing. */
 export function useAnswers() {

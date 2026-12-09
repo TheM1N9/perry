@@ -72,12 +72,24 @@ carries the one made from its own commit. A stable release carries none yet, as 
 key is only for `main`. A Perry run from git gets the nightly's once an iPhone
 is paired, and only one no newer than himself.
 
-The app doesn't install updates yet. When it does, it will check them with the
-certificate it was built with, `certs/phone-updates.crt`, valid until December
-2046. Its private key is the secret `PHONE_UPDATE_KEY` of the GitHub environment
-`phone-app-signing`, which only `main` may use. A new certificate, or a lost key,
-means installing the app again. Without the key, or when the update can't be made,
-the nightly goes out without one.
+The app (`src/updates`) checks them with the certificate it was built with,
+`certs/phone-updates.crt`, valid until December 2046. Its private key is the
+secret `PHONE_UPDATE_KEY` of the GitHub environment `phone-app-signing`, which
+only `main` may use. A new certificate, or a lost key, means installing the app
+again. Without the key, or when the update can't be made, the nightly goes out
+without one.
+
+It looks for an update at each start and each time it reaches Perry, gets it in
+the background, and runs it from the next start, or at once from Settings →
+Update. An update that closes the app twice in a row within 30 seconds of opening
+is never opened again: the one before it is, and the built-in app after that.
+Going back works only if the older version can read what the newer one saved, so
+only ever add to what is kept on the phone (`src/chats/kept.ts`).
+
+That, and updates from any of Perry's addresses, are in `patches/expo-updates`,
+for iPhone only. Check it again at each Expo upgrade. Both the app and its updates
+are dated by their commit, and the phone takes only a newer one. An app built with
+uncommitted changes, other than to `app.json`, is dated by when it was built.
 
 ### Pairing with Perry
 
@@ -137,6 +149,28 @@ back. New chat is the pencil in the header on iPhone and the floating button on
 Android. A cold start paints the list as last seen at once, with a thin line under
 the header while Perry's comes (`src/ui/progress-line.tsx`); without Perry that list
 stays, read only, and says it can't reach Perry; with nothing kept, the tab says so.
+
+## New chat
+
+The app opens on New chat (`src/perry/place.tsx`): back within 15 minutes it is where
+it was, also after the phone closed it; after that it is New chat, with what was typed
+still there. A notification or a link goes to what it is about instead. The tabs are
+under it: Back shows Chats, and the button at the right, "2 waiting", the Board.
+
+A chat has one composer (`src/chats/composer.tsx`), the same with the keyboard open or
+closed: add, the text, the engine's logo and Send on one line. A message that wraps gets
+the whole width over that row, up to six lines, then scrolls. What is typed and not sent
+is kept on the phone, for each chat (`src/chats/drafts.ts`).
+
+The logo opens Chat settings (`src/app/(paired)/chat-settings.tsx`): the model, how long
+it thinks, what it may do and, with more than one computer, where it runs, all as the
+paired Perry offers them (`src/chats/picks.ts`). A new chat's go with its first message;
+Full access is for that chat only. A Perry too old to say leaves the logo out.
+
+Without a connection a message still sends: it says "Waiting for a connection", and goes
+when Perry is back, in order, also after the app was closed (`src/chats/outbox.ts`).
+
+A chat has no mic. Recording (`src/chats/voice.ts`, `voice-note.tsx`) is kept for Riff.
 
 ## The Board
 
@@ -305,10 +339,12 @@ row a label and where it stands, the details a page down:
   local network knows, or Internet: the address in use, the others, the
   warning for one not encrypted, and, while Perry doesn't answer, Try again,
   Check again for an update, or Pair again when a different Perry answers).
+- **Perry app** (iPhone, not in a development build): Check for updates, which
+  becomes Update when there is one, and Update automatically (`src/updates/rows.tsx`).
 - **On your computer**, which lists what stays on the computer, each with a
   line on what it is. Its rows open nothing.
 - **About**: the app's and Perry's versions on the row, Perry's build on its
-  page.
+  page, and the app's once it has updated.
 - **Unpair this phone**, asked first.
 
 ## Checks
@@ -344,15 +380,16 @@ share sheet need a simulator or a phone.
 |---|---|
 | `src/app/` | The screens (Expo Router): pairing, then, behind the pairing (`(paired)/`), the tabs (Chats, Board, To-dos, Library), and over them Settings and its pages (`settings/`), a chat, a work item (`work/[id].tsx`), the Board's sheet (`ask/[id].tsx`), a to-do's sheet (`todo/[id].tsx`), a Library file (`file/[id].tsx`) and a meeting with its transcript (`meeting/[id]/`); `needs-you.tsx` sends older links to the Board or the To-dos tab |
 | `src/t3/` | T3 Code's mobile components, ported with its file layout; `src/t3/lib/gt.tsx` and the appearance and layout stand-ins replace T3-only modules |
-| `src/perry/` | `usePerry()`, pairing, a pairing link opened while paired (`pair-link.ts`, `pair-link-sheet.tsx`), finding the server's address, the connection, where the key is kept |
+| `src/perry/` | `usePerry()`, pairing, a pairing link opened while paired (`pair-link.ts`, `pair-link-sheet.tsx`), finding the server's address, the connection, where the key is kept, where the app opens (`place.tsx`) |
 | `src/settings/` | The Settings gear, the page frame and its words, and the Notifications and Chats pages' parts |
-| `src/chats/` | The Chats tab's parts: list pages and search (`pages.ts`), the list as last seen, painted at once and kept for offline (`cache.ts`), the outbox that sends each message once, uploads, voice notes, settling and its Undo (`settle.tsx`), states in words with what waits on the owner (`status.tsx`), and the chat screen's message list (`feed.tsx`, on Legend List: `feed-list.tsx` on the phone, `feed-list.web.tsx` in a browser), run folds (`work.tsx`), composer, and the approvals and questions docked above it (`dock.tsx`) |
+| `src/chats/` | The Chats tab's parts: list pages and search (`pages.ts`), the list as last seen, painted at once and kept for offline (`cache.ts`), the outbox that sends each message once, drafts (`drafts.ts`), New chat (`new-chat.tsx`), a chat's model, thinking, access and computer (`picks.ts`), uploads, voice notes, settling and its Undo (`settle.tsx`), states in words with what waits on the owner (`status.tsx`), and the chat screen's message list (`feed.tsx`, on Legend List: `feed-list.tsx` on the phone, `feed-list.web.tsx` in a browser), run folds (`work.tsx`), composer, and the approvals and questions docked above it (`dock.tsx`) |
 | `src/t3/features/home/` | The Chats list, T3 Code's home list: the list (`HomeScreen.tsx`, on Legend List), swipe to settle (`thread-swipe-actions.tsx`), the Undo notice, the empty states and Android's New chat button; its rows are `src/t3/features/threads/thread-list-v2-items.tsx` |
 | `src/board/` | The Board's parts: lanes from Perry's Board (`lanes.ts`), rows, the kept copy, the badge's count, Pause, the shared one-second tick, motion, and the action sheet (`ask.tsx`, drawn in the page on the web) |
 | `src/needs-you/` | The answering the Board and a chat's docked cards share (`decide.ts`, `useQuestionAnswers`, `useTaskAnswer`) |
 | `src/todos/` | The To-dos tab's parts: sections and the badge's count (`list.ts`), days and repeats on Perry's clock, the owner's timezone (`zone.ts`), the calls with their Undo (`actions.ts`, `undo.tsx`), quick add, rows and their swipe, the kept copy, and the sheet's date and time picker (`when-field.tsx`, `.ios.tsx`, `.android.tsx`) |
 | `src/library/` | The Library tab's parts: filters, recency groups and meeting words (`list.ts`), tiles and rows, the kept lists, the downloads with their cap and share (`files.ts`, `files.web.ts` in a browser), and the meeting's header menu |
 | `src/push/` | Registering for push, taps and notification buttons |
+| `src/updates/` | The iPhone app's own updates: the check, the rows in Settings, and the notice when one was taken back |
 | `src/ui/` | The shared building blocks, the thin progress line and the steady status (`progress-line.tsx`, `steady.ts`) |
 | `src/theme.ts` | Colours, fonts, radius and spacing from the dashboard |
 | `metro.config.js` | Lets the app import `../client`, `../lib`, `../convex/_generated` and `../convex/lib` |

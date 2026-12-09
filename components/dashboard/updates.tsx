@@ -83,11 +83,11 @@ export function useUpdates() {
 }
 
 /** A compact update control beside the account and notification buttons; none in a paired device's dashboard view, which may not update Perry. */
-export function UpdateControl() {
-  return useSession().device ? null : <OwnerUpdateControl />;
+export function UpdateControl({ className }: { className?: string }) {
+  return useSession().device ? null : <OwnerUpdateControl className={className} />;
 }
 
-function OwnerUpdateControl() {
+function OwnerUpdateControl({ className }: { className?: string }) {
   const { view, download, install, reloadRequired } = useUpdates();
   const key = useDashboardKey();
   const check = useAction(api.updates.check);
@@ -115,8 +115,8 @@ function OwnerUpdateControl() {
   return <Tooltip>
     <TooltipTrigger render={<Button type="button" variant="ghost" size="icon" disabled={!view || busy} aria-label={label}
       data-update-control data-update-state={view?.state ?? "loading"} aria-busy={busy} onClick={() => void activate()}
-      className={cn("relative shrink-0 touch-manipulation text-muted-foreground before:absolute before:-inset-1.5",
-        available && !busy && !ready && "text-destructive hover:text-destructive")} />}>
+      className={cn("shrink-0 touch-manipulation rounded-full text-muted-foreground max-md:size-9",
+        (available || ready) && "bg-foreground/10 text-foreground hover:bg-foreground/15 dark:hover:bg-foreground/15", className)} />}>
       {busy ? <Spinner className="size-4" /> : !ready && available ? <DownloadIcon className="size-4" /> : <RefreshCwIcon className="size-4" />}
     </TooltipTrigger>
     <TooltipContent side="top">{label}</TooltipContent>

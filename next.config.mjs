@@ -25,6 +25,8 @@ const config = {
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          // Over plain HTTP a browser looks up the site of every link on a page, before any is clicked.
+          { key: "X-DNS-Prefetch-Control", value: "off" },
         ],
       },
       {

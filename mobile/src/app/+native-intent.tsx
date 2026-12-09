@@ -3,8 +3,14 @@
  * is asked about there (src/perry/pair-link-sheet.tsx): the pair screen is shut while a pairing lasts.
  */
 import { isPairedUp, pairLinkOf } from "~/perry/pair-link";
+import { sentSomewhere } from "~/perry/sent";
+import { restarted } from "~/updates/restarted";
 
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string | null {
+  // Restarted into an update, the app is named the link it was first opened with: it goes back to where it was instead.
+  if (initial && restarted) return "/";
+  // Back after a while the app opens on New chat, unless a link says where to go.
+  if (!initial) sentSomewhere();
   if (!initial && isPairedUp() && pairLinkOf(path) !== null) return null;
   return path;
 }

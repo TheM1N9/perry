@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { ArchiveIcon, LinkIcon, MessageSquareIcon, MoreHorizontalIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, RefreshCwIcon, Trash2Icon, XIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useAction, useConvex, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
@@ -22,10 +22,13 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ActionButton, attempt } from "../common";
 import { holdWithUndo, toastPlace } from "../undo-remove";
+import { useDraft } from "../chat/chat-store";
 import { GoalDialog, ScheduleDialog, TaskDialog, TaskDependenciesDialog, WatchDialog, type Editing } from "./work-forms";
+import { ASK_AGAIN } from "@/convex/lib/plain";
 
 /*
  * Everything the Work page and Needs you could do, from the Board: making a task, schedule, goal or watch from its
@@ -255,6 +258,93 @@ export function Act({ action, variant = "outline" }: { action: Action; variant?:
   const shared = { size: "sm", variant, "data-action": "" } as const;
   if (action.href) return <Button {...shared} nativeButton={false} render={action.external ? <a href={action.href} target="_blank" rel="noopener noreferrer" /> : <Link href={action.href} />}>{action.label}</Button>;
   return <ActionButton {...shared} action={action.run!} {...(action.success ? { success: action.success } : {})}>{action.label}</ActionButton>;
+}
+
+/** A result ready for review: accept it, or say what to change and Perry carries on from it. */
+export function CompletionActions({ task, note = true }: { task: Doc<"tasks">; note?: boolean }) {
+  const { dashboardKey } = useSession();
+  const resolve = useMutation(api.tasks.resolveCompletionFromDashboard);
+  const version = task.completion!.version;
+  const [changes, setChanges] = useDraft(`task.${task._id}.changes.${version}`);
+  const [sending, setSending] = useState(false);
+  const pending = useRef(false);
+  const perform = async (action: "complete" | "continue", text?: string) => {
+    if (pending.current) throw new Error("Please wait for the current action to finish.");
+    pending.current = true;
+    setSending(true);
+    try { return await resolve({ key: dashboardKey, id: task._id, version, action, ...(text ? { changes: text } : {}) }); }
+    finally { pending.current = false; setSending(false); }
+  };
+  return <div className="space-y-2" data-completion-actions>
+    {note && <p className="text-xs text-muted-foreground">Perry saved this result and stopped for your review. Nothing is running.</p>}
+    <div className="flex flex-wrap gap-2">
+      <ActionButton disabled={sending} action={() => perform("complete")} success="Accepted. The task is done." data-accept>Accept</ActionButton>
+    </div>
+    <form data-ask-changes onSubmit={(event) => {
+      event.preventDefault();
+      const text = changes.trim();
+      if (!text || pending.current) return;
+      void attempt(() => perform("continue", text), { success: "Sent. Perry carries on from the saved result." }).then((ok) => { if (ok) setChanges(""); });
+    }}>
+      <InputGroup className="h-9">
+        <InputGroupInput aria-label={`Changes for ${task.title}`} placeholder="Ask for changes…" maxLength={3500} value={changes} readOnly={sending} onChange={(event) => setChanges(event.target.value)} className="text-sm" />
+        <InputGroupAddon align="inline-end">
+          <InputGroupButton type="submit" size="xs" className="text-primary hover:text-primary" disabled={!changes.trim() || sending} aria-busy={sending || undefined}>Send</InputGroupButton>
+        </InputGroupAddon>
+      </InputGroup>
+    </form>
+  </div>;
+}
+
+/** Answer the task's current question in place. */
+export function Answer({ task, yesNo = false }: { task: Doc<"tasks">; yesNo?: boolean }) {
+  const { dashboardKey } = useSession();
+  const answerTask = useMutation(api.tasks.answerFromDashboard);
+  const snooze = useMutation(api.taskDecisions.snoozeFromDashboard);
+  const drop = useMutation(api.taskDecisions.dropFromDashboard);
+  const version = task.decision?.version;
+  const [answer, setAnswer] = useDraft(`task.${task._id}.answer.${version ?? ""}`);
+  const [sending, setSending] = useState(false);
+  const pending = useRef(false);
+  const perform = async (action: () => Promise<unknown>) => {
+    if (pending.current) throw new Error("Please wait for your current answer to finish.");
+    pending.current = true;
+    setSending(true);
+    try { return await action(); }
+    finally { pending.current = false; setSending(false); }
+  };
+  // The expired approval is the question only until it is answered; a later question is an ordinary one.
+  const expired = Boolean(task.expiredApprovalId && !task.approvalRecheck);
+  return (
+    <div className="space-y-3" data-decision-actions>
+      {yesNo && !expired && <div className="flex flex-wrap gap-2">
+        <ActionButton disabled={sending} action={() => perform(() => answerTask({ key: dashboardKey, id: task._id, answer: "Yes.", decisionVersion: version }))} success="Answered yes. It carries on." data-answer-yes>Yes</ActionButton>
+        <ActionButton variant="outline" disabled={sending} action={() => perform(() => answerTask({ key: dashboardKey, id: task._id, answer: "No.", decisionVersion: version }))} success="Answered no." data-answer-no>No</ActionButton>
+      </div>}
+      {version && <div className="flex flex-wrap gap-2">
+        {expired && <ActionButton disabled={sending} action={() => perform(() => answerTask({ key: dashboardKey, id: task._id, decisionVersion: version, answer: ASK_AGAIN }))}
+          success="Perry will ask again before doing anything." data-answer-again>Ask again</ActionButton>}
+        <ActionButton variant="outline" disabled={sending} action={() => perform(() => snooze({ key: dashboardKey, id: task._id, version, until: Date.now() + 86_400_000 }))}
+          success="Reminded tomorrow. The question stays saved.">Remind me tomorrow</ActionButton>
+        <ActionButton variant="outline" disabled={sending} action={() => perform(() => drop({ key: dashboardKey, id: task._id, version }))}
+          confirm={{ title: "Drop this follow-up?", body: "Perry will stop asking about this request. Completed work stays saved.", label: "Drop follow-up" }} success="Follow-up dropped.">Drop</ActionButton>
+      </div>}
+    <form data-answer onSubmit={(event) => {
+      event.preventDefault();
+      const text = answer.trim();
+      if (!text || pending.current) return;
+      void attempt(() => perform(() => answerTask({ key: dashboardKey, id: task._id, answer: text, decisionVersion: version })), { success: "Answered. It carries on." })
+        .then((ok) => { if (ok) setAnswer(""); });
+    }}>
+      <InputGroup className="h-9">
+        <InputGroupInput aria-label={`Answer for ${task.title}`} placeholder={yesNo ? "Or reply in your own words" : "Reply…"} value={answer} readOnly={sending} onChange={(event) => setAnswer(event.target.value)} className="text-sm" />
+        <InputGroupAddon align="inline-end">
+          <InputGroupButton type="submit" size="xs" className="text-primary hover:text-primary" disabled={!answer.trim() || sending} aria-busy={sending || undefined}>answer</InputGroupButton>
+        </InputGroupAddon>
+      </InputGroup>
+    </form>
+    </div>
+  );
 }
 
 /** A property: its name, and what it is. */

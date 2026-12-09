@@ -31,7 +31,7 @@ import { Kbd } from "@/components/ui/kbd";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
   SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton, SidebarRail,
-  useSidebar,
+  useSidebar, useSidebarFolded,
 } from "@/components/ui/sidebar";
 import { usePalette } from "./command-palette";
 import { useChats } from "./chat-list";
@@ -154,14 +154,17 @@ export function AppSidebar() {
 }
 
 /** A link to a screen that starts loading it on hover, focus or press (warm.ts). */
-function WarmLink({ href, ...props }: ComponentProps<typeof Link> & { href: string }) {
+function WarmLink({ href, onPointerEnter, onPointerLeave, onFocus, onPointerDown, ...props }: ComponentProps<typeof Link> & { href: string }) {
   const client = useConvex();
   const { dashboardKey } = useSession();
   const cancel = useRef<(() => void) | undefined>(undefined);
   useEffect(() => () => cancel.current?.(), []);
   const warm = () => { cancel.current?.(); cancel.current = warmScreen(client, dashboardKey, href); };
   const stop = () => { cancel.current?.(); cancel.current = undefined; };
-  return <Link {...props} href={href} onPointerEnter={warm} onPointerLeave={stop} onFocus={warm} onPointerDown={warm} />;
+  // A caller's own handlers still run (a tooltip opens on the same focus and pointer events).
+  return <Link {...props} href={href}
+    onPointerEnter={(event) => { onPointerEnter?.(event); warm(); }} onPointerLeave={(event) => { onPointerLeave?.(event); stop(); }}
+    onFocus={(event) => { onFocus?.(event); warm(); }} onPointerDown={(event) => { onPointerDown?.(event); warm(); }} />;
 }
 
 /**
@@ -528,14 +531,29 @@ function useSignedIn(): SignedIn[] | undefined {
   }, [computers, preferred]);
 }
 
+/** Where Usage lives: with the engines, in Settings (it has no page of its own to mark as open). */
+const USAGE_HREF = "/settings/engines?find=Engines";
+
+/** Perry's own destinations, one click from the footer; the avatar's menu carries them when the sidebar is folded to icons. */
+const FOOTER_LINKS = [
+  { id: "settings", label: "Settings", href: "/settings/general", icon: SettingsIcon, on: (path: string) => path.startsWith("/settings"), hook: "data-you-settings" },
+  { id: "brain", label: "Brain", href: "/brain", icon: BrainIcon, on: (path: string) => path.startsWith("/brain"), hook: "data-you-brain" },
+  { id: "apps", label: "Apps & skills", href: "/apps/connectors", icon: BlocksIcon, on: (path: string) => path.startsWith("/apps"), hook: "data-you-apps" },
+  { id: "usage", label: "Usage", href: USAGE_HREF, icon: GaugeIcon, on: () => false, hook: "data-you-usage" },
+] as const;
+
 /**
- * The account row keeps the name visible; account details and settings live in the overflow menu.
+ * The footer is one row, as T3 Code's is: the owner's avatar (it opens the account menu), Perry's destinations as
+ * quiet icons, and the update control at the far right. Folded to icons there is no room for the row, so the
+ * destinations move into the avatar's menu and the update control stacks above it, so the avatar keeps its place at the bottom.
  */
 function AccountMenu() {
   const { dashboardKey, lock } = useSession();
   const router = useRouter();
+  const pathname = usePathname()!;
   const { theme, setTheme } = useTheme();
-  const { isMobile } = useSidebar();
+  const { isMobile, setOpenMobile } = useSidebar();
+  const folded = useSidebarFolded();
   const status = useQuery(api.dashboard.getStatus, { key: dashboardKey });
   const engines = useSignedIn();
   const { paused } = usePause();
@@ -545,19 +563,21 @@ function AccountMenu() {
   const line = status === undefined || engines === undefined ? " " : paused ? "Perry is paused" : pairing ? "Telegram not paired"
     : first ? (first.account ? `${first.account} · ${first.label}` : first.label) : "No engine signed in";
   const go = (href: string) => router.push(href);
+  // The menu keeps the layout it opened in, through its fade-out too: opening it moves focus off the sidebar, which ends a peek and would change its items under the pointer.
+  const [openedFolded, setOpenedFolded] = useState<boolean | null>(null);
+  const menuFolded = openedFolded ?? folded;
 
   return (
     <SidebarMenu>
-      <SidebarMenuItem className="flex min-h-8 items-center gap-3 px-2 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:px-0" data-account-row>
-        <div className="flex min-w-0 flex-1 items-center gap-2 group-data-[collapsible=icon]:flex-none">
-          <Avatar size="sm" aria-hidden className="size-7 after:hidden"><AvatarFallback className="bg-muted text-xs font-medium text-foreground">{name.charAt(0).toUpperCase()}</AvatarFallback></Avatar>
-          <span className="truncate text-sm font-medium group-data-[collapsible=icon]:hidden">{name}</span>
-        </div>
-        <UpdateControl />
-        <DropdownMenu>
-          <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="Account options" className="relative shrink-0 touch-manipulation text-muted-foreground before:absolute before:-inset-1.5" />}>
-            <MoreHorizontalIcon className="size-4" />
-          </DropdownMenuTrigger>
+      <SidebarMenuItem className="flex min-h-8 items-center gap-0.5 group-data-[collapsible=icon]:flex-col-reverse group-data-[collapsible=icon]:gap-1 group-data-peek:flex-row" data-account-row>
+        <DropdownMenu onOpenChange={(open) => { if (open) setOpenedFolded(folded); }}>
+          <Tooltip>
+            <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="Account options" data-account-menu
+              className="shrink-0 touch-manipulation rounded-full data-popup-open:bg-sidebar-accent max-md:size-9 pointer-coarse:min-w-0!" />} />}>
+              <Avatar size="sm" aria-hidden className="size-7 after:hidden"><AvatarFallback className="bg-sidebar-primary text-xs font-medium text-sidebar-primary-foreground">{name.charAt(0).toUpperCase()}</AvatarFallback></Avatar>
+            </TooltipTrigger>
+            <TooltipContent side={folded ? "right" : "top"}>{name}</TooltipContent>
+          </Tooltip>
           <DropdownMenuContent side={isMobile ? "top" : "right"} align="end" sideOffset={8} className="w-60">
             <DropdownMenuGroup>
               <DropdownMenuLabel className="grid font-normal">
@@ -566,12 +586,13 @@ function AccountMenu() {
               </DropdownMenuLabel>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
-            {/* Brain and Apps & skills live here and in Settings, out of the sidebar's way (their pages are as they were). */}
-            <DropdownMenuItem onClick={() => go("/brain")} data-you-brain><BrainIcon />Brain</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => go("/apps/connectors")} data-you-apps><BlocksIcon />Apps &amp; skills</DropdownMenuItem>
-            <DropdownMenuSeparator />
+            {menuFolded && <>
+              {FOOTER_LINKS.map(({ id, label, href, icon: Icon, hook }) => (
+                <DropdownMenuItem key={id} onClick={() => go(href)} {...{ [hook]: "" }}><Icon />{label}</DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+            </>}
             <PauseMenuItem />
-            <DropdownMenuItem onClick={() => go("/settings/engines?find=Engines")}><GaugeIcon />Usage</DropdownMenuItem>
             <DropdownMenuSub>
               <DropdownMenuSubTrigger><SunMoonIcon />Theme</DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
@@ -582,12 +603,24 @@ function AccountMenu() {
                 </DropdownMenuRadioGroup>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
-            <DropdownMenuItem onClick={() => go("/settings/general")}><SettingsIcon />Settings</DropdownMenuItem>
             <DropdownMenuItem onClick={() => window.open("https://github.com/TheM1N9/perry/issues/new", "_blank", "noopener,noreferrer")}><LifeBuoyIcon />Report a problem</DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={lock}><LockIcon />Sign out</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        {!folded && FOOTER_LINKS.map(({ id, label, href, icon: Icon, on, hook }) => {
+          const active = on(pathname);
+          return (
+            <Tooltip key={id}>
+              <TooltipTrigger render={<SidebarMenuButton size="icon" isActive={active} aria-label={label} aria-current={active ? "page" : undefined}
+                render={<WarmLink href={href} onClick={() => setOpenMobile(false)} />} className="shrink-0 touch-manipulation text-muted-foreground pointer-coarse:min-w-0! data-active:text-sidebar-accent-foreground" {...{ [hook]: "" }} />}>
+                <Icon />
+              </TooltipTrigger>
+              <TooltipContent side="top">{label}</TooltipContent>
+            </Tooltip>
+          );
+        })}
+        <UpdateControl className="ml-auto pointer-coarse:min-w-0! group-data-[collapsible=icon]:ml-0 group-data-peek:ml-auto" />
       </SidebarMenuItem>
     </SidebarMenu>
   );

@@ -2,7 +2,7 @@
 
 import { CheckIcon, CopyIcon, EyeIcon, EyeOffIcon, InfoIcon, MessageCircleIcon, SendIcon } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { createContext, useCallback, useContext, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { ago, copyText, errorText, fullDate, useNow } from "@/lib/format";
@@ -414,6 +414,18 @@ export function ActionButton({ action, success, error, confirm, children, ...pro
       )}
     </>
   );
+}
+
+/** Long text, a few lines with the rest a click away. */
+export function Clamp({ children, lines = false }: { children: ReactNode; lines?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { const node = box.current; if (node && !open) setLong(node.scrollHeight > node.clientHeight + 2); }, [children, open]);
+  return <div>
+    <div ref={box} className={cn(!open && (lines ? "max-h-[7.5rem]" : "max-h-72"), "overflow-hidden")}>{children}</div>
+    {(long || open) && <button type="button" className="mt-0.5 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less" : "Show all"}</button>}
+  </div>;
 }
 
 /** A value kept in the address, like a tab or a filter, so it survives a reload and can be linked to. */

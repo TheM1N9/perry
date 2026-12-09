@@ -18,6 +18,7 @@ const WEB = resolve(webExport(REPO, join(OUT, "web")));
 const fixtures = mkdtempSync(join(tmpdir(), "apps-chats-files-"));
 writeFileSync(join(fixtures, "photo.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAZElEQVR4nO3PUQkAIBTAwBfFqEYzmiH8OITBAtxm7fN1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY8dgEi+oDxY5fNlAAAAABJRU5ErkJggg==", "base64"));
 writeFileSync(join(fixtures, "notes.txt"), "Shopping list: milk, eggs.\n");
+writeFileSync(join(fixtures, "voice-note.webm"), Buffer.alloc(2048, 1));
 const many = Array.from({ length: 11 }, (_, i) => { const path = join(fixtures, `page-${i + 1}.txt`); writeFileSync(path, `page ${i + 1}\n`); return path; });
 const huge = join(fixtures, "huge.bin");
 writeFileSync(huge, Buffer.alloc(51 * 1024 * 1024, 1));
@@ -88,7 +89,7 @@ try {
   const workingChat = await titled("Slow one");
 
   // --- The app and Perry on one origin, with a proxy that can cut, stall or hold ------------------------
-  const knobs = { version: null as number | null, cutNextUpload: 0, stallUploads: false, holdNextSend: 0 };
+  const knobs = { version: null as number | null, cutUploadsUntil: 0, stallUploads: false, holdNextSend: 0 };
   const uploads: Array<{ ticket: string; at: number }> = [];
   const uploadUrls: number[] = [];
   const sendLog: string[] = [];
@@ -107,7 +108,7 @@ try {
     if (url.pathname === "/api/backend/storage/upload") {
       uploads.push({ ticket: url.searchParams.get("ticket") ?? "", at: Date.now() });
       // The connection drops partway through the file (E35).
-      if (knobs.cutNextUpload > 0) { knobs.cutNextUpload--; req.once("data", () => req.socket.destroy()); return; }
+      if (Date.now() < knobs.cutUploadsUntil) { req.once("data", () => req.socket.destroy()); return; }
       // Never answered: the app is closed while it waits (E50).
       if (knobs.stallUploads) { req.resume(); held.push(res); return; }
     }
@@ -138,7 +139,7 @@ try {
   const ORIGIN = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
 
   phone = await openPhone({ origin: ORIGIN, outDir: OUT, until });
-  const { send, js, shot, visible, center, mouse, tap, type, tapText, text, count, go, pickFile, pageErrors, sel, listeners } = phone;
+  const { send, js, shot, visible, tap, type, tapText, text, count, go, pickFile, pageErrors, sel, listeners } = phone;
   diagnose = async () => { notes.failedAt = await phone!.diagnose(); await shot("failure").catch(() => {}); };
   const pickFiles = (paths: string[]) => new Promise<void>((resolve) => {
     const listener = async (message: any) => {
@@ -177,7 +178,7 @@ try {
   const projectLabel = await rowLabel("Garden plan");
   const jobLabel = await rowLabel("Morning brief");
   const riffShown = (await text()).includes("Riff document");
-  check("jobAndProjectLabelledRiffHidden", Boolean(projectLabel?.includes("Project") && /Scheduled job/.test(jobLabel ?? "") && !riffShown), { projectLabel, jobLabel, riffShown });
+  check("projectLabelledJobAndRiffHidden", Boolean(projectLabel?.includes("Project") && !jobLabel && !riffShown), { projectLabel, jobLabel, riffShown });
   const failed = await rowState("Broken one");
   const done = await rowState("Done one");
   const doneBold = await js(`(() => { const row = [...document.querySelectorAll('[data-testid="chat-row"]')].find(e => e.getAttribute("aria-label").startsWith("Done one,")); const title = [...row.querySelectorAll("div")].find(e => e.innerText.trim() === "Done one" && !e.children.length); return title ? Number(getComputedStyle(title).fontWeight) >= 600 || /SemiBold/.test(getComputedStyle(title).fontFamily) : false; })()`);
@@ -218,7 +219,7 @@ try {
 
   // --- Limits, said before anything is uploaded (E34) --------------------------------------------------------
   await openChat(projectChat);
-  const noSendWhenEmpty = (await count('[aria-label="Send"]')) === 0;
+  const noSendWhenEmpty = await js(`document.querySelector('[aria-label="Send"]')?.getAttribute("aria-disabled") === "true" || document.querySelector('[aria-label="Send"]')?.disabled === true`);
   const urlsBefore = uploadUrls.length;
   await tap('[aria-label="Add photos or files"]');
   let chosen = pickFiles(many);
@@ -239,7 +240,6 @@ try {
 
   // --- An upload cut off partway is sent again to the same address (E35, E36) ---------------------------------
   await openChat(projectChat);
-  knobs.cutNextUpload = 1;
   const [uploadsBefore, urlsBeforeCut] = [uploads.length, uploadUrls.length];
   await tap('[aria-label="Add photos or files"]');
   chosen = pickFile(join(fixtures, "notes.txt"));
@@ -247,14 +247,17 @@ try {
   await chosen;
   await until(async () => (await text()).includes("notes.txt"), "the file in the composer", 20);
   await type('textarea[aria-label="Message"]', "after a cut");
+  // Long enough that a browser's own retry of a reset socket, at once, is cut too: the app's comes a second later.
+  knobs.cutUploadsUntil = Infinity;
   await tap('[aria-label="Send"]');
+  await until(() => uploads.length > uploadsBefore, "the first upload", 20);
+  knobs.cutUploadsUntil = uploads[uploadsBefore]!.at + 400;
   await until(async () => (await userMessages(projectChat)).some((m: any) => m.text === "after a cut"), "the message after the cut upload", 40);
   const posts = uploads.slice(uploadsBefore);
   const attached = rows("chatAttachments").filter((a: any) => a.conversationId === projectChat && a.fileName === "notes.txt");
-  // The app's own retry waits a second; a browser's retry of a reset socket would be at once.
-  const gap = posts.length === 2 ? posts[1]!.at - posts[0]!.at : 0;
-  check("cutUploadRetriedOnTheSameAddress", posts.length === 2 && posts[0]!.ticket === posts[1]!.ticket && gap >= 800 && uploadUrls.length - urlsBeforeCut === 1 && attached.length === 1 && Boolean(attached[0].storageId),
-    { posts: posts.length, sameTicket: posts[0]?.ticket === posts[1]?.ticket, gapMs: gap, urlsAsked: uploadUrls.length - urlsBeforeCut, attached: attached.length });
+  const gap = posts.length > 1 ? posts.at(-1)!.at - posts[0]!.at : 0;
+  check("cutUploadRetriedOnTheSameAddress", posts.every((post) => post.ticket === posts[0]!.ticket) && gap >= 800 && uploadUrls.length - urlsBeforeCut === 1 && attached.length === 1 && Boolean(attached[0].storageId),
+    { posts: posts.length, tickets: new Set(posts.map((post) => post.ticket)).size, gapMs: gap, urlsAsked: uploadUrls.length - urlsBeforeCut, attached: attached.length });
   await until(async () => !(await app.getChat(projectChat)).isRunning, "its reply", 60);
 
   // --- The app closed mid-upload: not sent on the next launch, with Retry; the file is gone, so it says so (E50) ---
@@ -263,7 +266,7 @@ try {
   chosen = pickFile(join(fixtures, "photo.png"));
   await tapText("Photos");
   await chosen;
-  await until(async () => (await text()).includes("photo.png") || (await count("img")) > 0, "the photo in the composer", 20);
+  await until(() => visible('[aria-label^="Remove "]'), "the photo in the composer", 20);
   await type('textarea[aria-label="Message"]', "killed mid upload");
   await tap('[aria-label="Send"]');
   await until(async () => /Uploading/.test(await text()), "the upload under way", 20);
@@ -311,17 +314,17 @@ try {
   await until(async () => !(await app.getChat(projectChat)).isRunning, "its reply", 60);
 
   // --- A voice note whose transcription fails: Transcribing…, then the audio kept and Perry told (E39) -------
-  const mic = await center('[aria-label="Voice note"]');
-  await mouse("mouseMoved", mic.x, mic.y);
-  await mouse("mousePressed", mic.x, mic.y);
-  await until(async () => (await text()).includes("Slide left to cancel"), "recording to start", 15);
-  await sleep(2500);
-  await mouse("mouseReleased", mic.x, mic.y);
+  await tap('[aria-label="Add photos or files"]');
+  const picked = pickFile(join(fixtures, "voice-note.webm"));
+  await tapText("File");
+  await picked;
+  await until(async () => (await text()).includes("voice-note.webm"), "the voice note in the composer", 20);
+  await tap('[aria-label="Send"]');
   const transcribing = await until(async () => (await text()).includes("Transcribing…"), "Transcribing… shown", 30).then(() => true, () => false);
   await until(async () => (await userMessages(projectChat)).some((m: any) => m.text.includes("Voice transcription unavailable")), "Perry told it couldn't be transcribed", 60);
   const voice = rows("chatAttachments").filter((a: any) => a.conversationId === projectChat && /^voice-note\./.test(a.fileName));
   const told = (await userMessages(projectChat)).find((m: any) => m.text.includes("Voice transcription unavailable"));
-  await until(async () => (await text()).includes("🎙 Voice note"), "the voice note kept on screen", 20);
+  await until(async () => (await text()).includes("Voice note"), "the voice note kept on screen", 20);
   check("failedTranscriptionKeepsAudioAndTellsPerry", transcribing && voice.length === 1 && Boolean(voice[0].storageId) && /playable original is attached/.test(told?.text ?? "") && (told as any)?.attachments?.length === 1,
     { transcribing, voice: voice.map((a: any) => [a.fileName, a.contentType]), told: told?.text.slice(0, 160) });
   await shot("8-voice-failed");
@@ -329,7 +332,8 @@ try {
 
   // --- Light and dark, and 44-point targets (E51) ----------------------------------------------------------
   const backgrounds = () => js(`[...new Set([...document.querySelectorAll("div")].filter(e => e.getBoundingClientRect().height > 400).map(e => getComputedStyle(e).backgroundColor))]`) as Promise<string[]>;
-  const targets = await js(`["[aria-label='Add photos or files']", "[aria-label='Voice note']", "textarea[aria-label='Message']"].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return Math.round(Math.min(r.width, r.height)); })`) as number[];
+  await until(() => visible('[aria-label="Send"]'), "the page to hear the reply ended", 20);
+  const targets = await js(`["[aria-label='Add photos or files']", "[aria-label='Send']", "[aria-label^='Chat settings:']", "textarea[aria-label='Message']"].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return Math.round(Math.min(r.width, r.height)); })`) as number[];
   const light = await backgrounds();
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
   await sleep(800);

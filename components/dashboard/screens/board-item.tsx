@@ -22,7 +22,7 @@ import { ApprovalCard } from "../approval-card";
 import { Markdown } from "../chat/markdown";
 import { NativeQuestions } from "../chat/questions";
 import { RunSteps } from "../chat/work";
-import { PerryMark } from "../common";
+import { Clamp, PerryMark } from "../common";
 import { ProviderIcon } from "../provider-icon";
 import { TaskSteering } from "../task-steering";
 import { useRemoving } from "../undo-remove";
@@ -265,18 +265,6 @@ function Conversation({ view, withResult }: { view: ThreadView; /** A request ha
       </ol>
     </div>
   </section>;
-}
-
-/** Long text, a few lines with the rest a click away. */
-function Clamp({ children, lines = false }: { children: ReactNode; lines?: boolean }) {
-  const [open, setOpen] = useState(false);
-  const [long, setLong] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => { const node = box.current; if (node && !open) setLong(node.scrollHeight > node.clientHeight + 2); }, [children, open]);
-  return <div>
-    <div ref={box} className={cn(!open && (lines ? "max-h-[7.5rem]" : "max-h-72"), "overflow-hidden")}>{children}</div>
-    {(long || open) && <button type="button" className="mt-0.5 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Show less" : "Show all"}</button>}
-  </div>;
 }
 
 const STEP = { pending: ["queued", "Not started"], active: ["working", "In progress"], done: ["done", "Done"], skipped: ["blocked", "Skipped"], unconfirmed: ["queued", "Not confirmed"] } as const;

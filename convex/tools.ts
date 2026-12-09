@@ -1098,7 +1098,7 @@ const brain_propose = createTool({
     why: z.string().max(300).describe("One short sentence the owner reads first."),
   }),
   execute: async (ctx, input): Promise<{ proposed?: string; error?: string; note?: string }> => {
-    return await ctx.runMutation(internal.compaction.proposeForAgent, { ...(ctx.conversationId ? { chat: ctx.conversationId } : {}), ...input });
+    return await ctx.runMutation(internal.compaction.proposeForAgent, { ...writerOf(ctx), ...input });
   },
 });
 

@@ -209,3 +209,17 @@ function glue(text: string): { marks: string[]; chars: number; count: number } {
     || /[a-z]{22,}/i.test(token)); // newmobileanswerreused
   return { marks, chars, count: tokens.length };
 }
+
+/** The updates a task has taken so far, as its prompts list them (tasks.promptFor). */
+export const acceptedUpdates = (updates: ReadonlyArray<{ text: string }>) =>
+  `\n\nAccepted updates from the owner (in order; keep completed work and revise the remaining plan):\n${updates.map((update) => `- ${update.text}`).join("\n")}`;
+/** An owner's update to a running task, as the end of the prompt its agent gets (tasks.steerTask). */
+const UPDATE_BEFORE = "New owner update for background task ";
+const UPDATE_AFTER = "\n\nContinue this same task without restarting completed work. Update the remaining plan with set_plan.";
+export const updatePrompt = (taskId: string, text: string) => `${UPDATE_BEFORE}${taskId}:\n${text}${UPDATE_AFTER}`;
+/** The owner's own words in such a prompt, for the chat to show; undefined for any other. */
+export function updateIn(prompt: string, taskId: string): string | undefined {
+  const before = `${UPDATE_BEFORE}${taskId}:\n`;
+  const at = prompt.indexOf(before);
+  return at >= 0 && prompt.endsWith(UPDATE_AFTER) ? prompt.slice(at + before.length, -UPDATE_AFTER.length) : undefined;
+}

@@ -2,12 +2,12 @@
  * Builds the Perry desktop app's installers for the system this runs on
  * (docs/desktop-install.md), into pet/installer/dist/out:
  *
- *   macOS    a dmg for Apple Silicon and one for Intel
+ *   macOS    a dmg for Apple Silicon (arm64); there is no Intel Mac app
  *   Windows  an NSIS installer (x64)
  *   Linux    an AppImage and a deb (x64)
  *
  *   pnpm install --dir pet/installer --frozen-lockfile
- *   pnpm --dir pet/installer run dist            (a Mac: --arm64 or --x64 for just one)
+ *   pnpm --dir pet/installer run dist
  *
  * The app is pet/ itself, copied to dist/app-<arch> with only what it needs to
  * run, installed there from pet's own lockfile for that processor. pet/ and
@@ -46,9 +46,12 @@ const RESOURCES = join(DIST, "resources");
 
 const platform = process.platform;
 const asked = process.argv.slice(2).map((arg) => arg.replace(/^--/, ""));
-const archs = asked.length ? asked : platform === "darwin" ? ["arm64", "x64"] : ["x64"];
+const archs = asked.length ? asked : platform === "darwin" ? ["arm64"] : ["x64"];
 if (!["darwin", "win32", "linux"].includes(platform)) throw new Error(`No installer for ${platform}.`);
-for (const arch of archs) if (!["arm64", "x64"].includes(arch)) throw new Error(`Not a processor this builds for: ${arch}`);
+for (const arch of archs) {
+  if (!["arm64", "x64"].includes(arch)) throw new Error(`Not a processor this builds for: ${arch}`);
+  if (platform === "darwin" && arch === "x64") throw new Error("There is no Intel Mac app: Perry's Mac app is for Apple Silicon.");
+}
 
 const json = (file) => JSON.parse(readFileSync(file, "utf8"));
 
@@ -147,9 +150,7 @@ function stage(arch, version) {
       }
     }
     // Without its library, listening would fail on the owner's computer, long after a build that looked fine.
-    // ONNX Runtime no longer ships one for Intel Macs, so that app has no transcription on the computer itself
-    // (docs/desktop-install.md), as `perry pet` has none there.
-    if (!existsSync(join(onnx, api, platform, arch)) && !(platform === "darwin" && arch === "x64")) {
+    if (!existsSync(join(onnx, api, platform, arch))) {
       throw new Error(`ONNX Runtime has no library for ${platform} ${arch}.`);
     }
   }
@@ -251,17 +252,12 @@ const [system, targets] = platform === "darwin" ? [Platform.MAC, signing.mac ? [
   : platform === "win32" ? [Platform.WINDOWS, ["nsis"]]
   : [Platform.LINUX, ["AppImage", "deb"]];
 rmSync(join(DIST, "out"), { recursive: true, force: true });
-/** latest-mac.yml as the first Mac build wrote it: each build writes its own processor's, and the second adds to it. */
-let macInfo = "";
-const macUpdates = join(DIST, "out", "latest-mac.yml");
-/** An update file's `files:` list, as electron-builder writes it (two-space indented entries). */
-const filesList = (text) => /^files:\n((?:[ ]{2}.*\n)+)/m.exec(text)?.[1] ?? "";
 for (const arch of archs) {
   const prebuilt = prebuiltFor(arch);
   if (prebuilt) console.log(`Carrying Perry ${prebuilt.version} for ${platform}-${arch}`);
   else console.warn(`No PERRY_PREBUILT: the ${arch} app carries no Perry, and downloads his channel's newest release to set him up.`);
   const projectDir = stage(arch, prebuilt?.version ?? repoVersion);
-  // A copy each time: electron-builder rewrites the config it is given, which broke the second Mac build.
+  // A copy each time: electron-builder rewrites the config it is given.
   const own = structuredClone(config);
   // Where this version's channel publishes; electron-updater reads it from app-update.yml (pet/desktop/updater.js).
   // Each channel has an address of its own, so both name their update files latest*.yml: electron-builder would
@@ -277,9 +273,4 @@ for (const arch of archs) {
     };
   }
   await build({ projectDir, config: own, targets: system.createTarget(targets, Arch[arch]), publish: "never" });
-  if (platform === "darwin" && existsSync(macUpdates)) {
-    const written = readFileSync(macUpdates, "utf8");
-    if (macInfo) writeFileSync(macUpdates, macInfo.replace(filesList(macInfo), `${filesList(macInfo)}${filesList(written)}`));
-    macInfo = readFileSync(macUpdates, "utf8");
-  }
 }

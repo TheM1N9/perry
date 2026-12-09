@@ -9,7 +9,7 @@
  * copy, read only. Only the view on screen is read, and only while the tab is in focus. `?view=meetings` opens on
  * Meetings.
  */
-import { router, useIsFocused, useLocalSearchParams } from "expo-router";
+import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SectionList, View, type TextInputInstance } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
@@ -34,8 +34,9 @@ import { EmptyState } from "~/t3/components/ui/EmptyState";
 import { SearchField } from "~/t3/components/ui/SearchField";
 import { SegmentedControl } from "~/t3/components/ui/SegmentedControl";
 import { MOBILE_SHAPE } from "~/t3/lib/designTokens";
+import { useKeepTop } from "~/ui/keep-top";
 import { ConnectionBanner } from "~/ui";
-import { UnderBar } from "~/ui/header";
+import { BehindBar, tabTitle, UnderBar, useAwayTitle } from "~/ui/header";
 import { ProgressLine } from "~/ui/progress-line";
 import { useSteady } from "~/ui/steady";
 
@@ -81,11 +82,13 @@ export default function Library() {
   const unavailable = view === "files" ? files.unavailable : meetings.unavailable;
   const shown = view === "files" ? shownFiles : shownMeetings;
   const updating = focused && !live && !offline && !unavailable;
+  const away = useAwayTitle();
   const lining = useSteady(updating && shown !== null);
   const checking = useSteady(updating && shown === null);
 
   return (
     <View className="flex-1 bg-screen">
+      <Stack.Screen options={tabTitle("Library", away)} />
       {/* The switch heads the list, so it scrolls under T3's clear bar with the rest. The list's own sides (16), not
           px-4, which is 14 at Perry's rem: the switch lines up with the search and grid. */}
       {(() => {
@@ -93,13 +96,14 @@ export default function Library() {
           <View className="w-full gap-3 self-center pt-2" style={{ maxWidth: MAX_WIDTH }}>
             <ConnectionBanner />
             <SegmentedControl options={PANES} selected={view} onSelect={(next) => { setView(next); router.setParams({ view: next }); }} role="tab" />
-            {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">Can't reach Perry. {view === "files" ? "These are your files" : "These are your meetings"} as last seen, and nothing can be changed until Perry is back.</Text> : null}
+            {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">{view === "files" ? "These are your files" : "These are your meetings"} as last seen. Nothing can be changed until Perry is back.</Text> : null}
           </View>
         );
         return view === "files"
           ? <Files key="files" top={top} items={shownFiles} total={files.value?.total} server={server} now={now} checking={checking} unavailable={unavailable && !shownFiles} />
           : <Meetings key="meetings" top={top} meetings={shownMeetings} now={now} checking={checking} unavailable={unavailable && !shownMeetings} />;
       })()}
+      <BehindBar />
       {lining ? <UnderBar><ProgressLine label={view === "files" ? "Updating your files" : "Updating your meetings"} /></UnderBar> : null}
       <LibraryNotice />
     </View>
@@ -129,10 +133,12 @@ function Files({ top, items, total, server, now, checking, unavailable }: {
   const none = items !== null && (total === 0 || (items.length === 0 && total === undefined));
   const clear = () => { setWho("all"); setTyped(""); };
 
+  const scrollTo = useRef<(y: number) => void>(undefined);
+  const { props: keepTop } = useKeepTop((y) => scrollTo.current?.(y));
   return (
     <Animated.View entering={FadeIn.duration(160)} style={{ flex: 1 }} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
       <SectionList
-        testID="library-files"
+        testID="library-files" ref={(view) => { scrollTo.current = (y) => view?.getScrollResponder()?.scrollTo({ y, animated: false }); }} {...keepTop}
         contentInsetAdjustmentBehavior="automatic"
         sections={width ? sections : []}
         keyExtractor={(row) => row[0]!.id}
@@ -180,10 +186,12 @@ function Meetings({ top, meetings, now, checking, unavailable }: { top: ReactNod
     return meetingDays(found, now).map((group) => ({ title: group.day, count: group.meetings.length, data: [group.meetings] }));
   }, [meetings, now, search]);
   const open = useCallback((meeting: MeetingSummary) => router.push({ pathname: "/meeting/[id]", params: { id: meeting.id } }), []);
+  const scrollTo = useRef<(y: number) => void>(undefined);
+  const { props: keepTop } = useKeepTop((y) => scrollTo.current?.(y));
   return (
     <Animated.View entering={FadeIn.duration(160)} style={{ flex: 1 }}>
     <SectionList
-      testID="library-meetings"
+      testID="library-meetings" ref={(view) => { scrollTo.current = (y) => view?.getScrollResponder()?.scrollTo({ y, animated: false }); }} {...keepTop}
       contentInsetAdjustmentBehavior="automatic"
       sections={days}
       keyExtractor={(group) => group[0]!.id}

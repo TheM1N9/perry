@@ -158,7 +158,7 @@ export type ThreadView = {
   /** A parent's sub-agents, oldest first. */
   agents?: BoardThread[];
   /** A sub-agent's: the thread it belongs to, and what it has written so far (its output, once it is over). */
-  parent?: { id: string; title: string; holder?: BoardHolder };
+  parent?: { id: string; title: string; holder?: BoardHolder; /** The chat whose turn started it, which has its files. */ chatId: Id<"conversations"> };
   output?: string;
   /** A sub-agent's own steps: those of its parent's run tagged with it (dashboard.getRunSteps with `agent`). */
   steps?: { runId: Id<"runs">; agent: string };
@@ -957,7 +957,7 @@ export const thread = query({
       if (agent.status === "failed") feed.push({ kind: "error", id: `${args.id}:error`, at: agent.finishedAt ?? agent.updatedAt, text: text ? firstLine(text.split("\n").filter(Boolean).at(-1)) ?? text : "It stopped without saying why." });
       return {
         ...sorted(agent),
-        parent: { id: parentId, title: parentThread?.title ?? "its turn", ...(parentThread?.holder ? { holder: parentThread.holder } : {}) },
+        parent: { id: parentId, title: parentThread?.title ?? "its turn", chatId: conversation.parentConversationId, ...(parentThread?.holder ? { holder: parentThread.holder } : {}) },
         ...(text ? { output: text } : {}),
         steps: { runId: conversation.providerAgent.runId, agent: conversation.providerAgent.id },
       };

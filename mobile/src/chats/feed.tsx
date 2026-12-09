@@ -7,7 +7,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { Image, Keyboard, Platform, Pressable, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
-import { useOptionalQuery, useQuery } from "@/client/react";
+import { useConnection, useOptionalQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { ChatMessage, Work } from "@/convex/dashboard";
@@ -25,7 +25,7 @@ import { MobileEnrichedMarkdownText } from "~/t3/native/EnrichedMarkdownText";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { FeedList, type FeedListRef } from "./feed-list";
 import { deliveryLabel, outgoingLabel, useThrottled, when } from "./labels";
-import type { Outgoing } from "./outbox";
+import { isWaiting, type Outgoing } from "./outbox";
 import { took, useSecondClock, useWorkRowSizing, WorkFold } from "./work";
 
 /** The server's live text stops growing here (convex/lib/turn-stream.ts, STREAM_LIMIT). */
@@ -44,11 +44,12 @@ type Attachment = ChatMessage["attachments"][number];
 type Shown = { url: string; fileName: string; contentType: string; removed?: boolean; local?: boolean; voice?: boolean };
 
 export type Entry =
-  /** `terminal`: the last of its run's replies, which carries Copy, Share and the time (T3's terminal message). */
-  | { kind: "message"; key: string; message: ChatMessage; terminal?: boolean }
+  /** `terminal`: the last of its run's replies, which carries Copy, Share and the time (T3's terminal message). `still`: a reply whose words were on screen as it was written. */
+  | { kind: "message"; key: string; message: ChatMessage; terminal?: boolean; still?: boolean }
   | { kind: "outgoing"; key: string; outgoing: Outgoing }
   | { kind: "work"; key: string; work: Work }
-  | { kind: "live"; key: string; id: Id<"conversations">; since?: number }
+  /** `after`: the last reply saved since the first run seen here. */
+  | { kind: "live"; key: string; id: Id<"conversations">; since?: number; after?: string }
   | { kind: "failure"; key: string; failure: { error?: string; errorCode?: string } };
 
 export function ChatFeed({ chatKey, entries, server, onRetry, onDiscard, header, onAtEndChange, onStartReached,
@@ -141,7 +142,7 @@ export function ChatFeed({ chatKey, entries, server, onRetry, onDiscard, header,
         maintainVisibleContentPosition
         data={entries}
         keyExtractor={(entry) => entry.key}
-        getItemType={(entry) => entry.kind === "message" ? `message:${entry.message.role}` : entry.kind}
+        getItemType={(entry) => entry.kind === "message" ? `message:${entry.message.role}` : entry.kind === "outgoing" ? "message:user" : entry.kind}
         renderItem={renderItem}
         drawDistance={500}
         keyboardShouldPersistTaps="always"
@@ -180,10 +181,10 @@ const FeedRow = memo(function FeedRow({ entry, server, markdownStyles, userBubbl
   onRetry: (requestId: string) => void; onDiscard: (requestId: string) => void;
 }) {
   switch (entry.kind) {
-    case "message": return <MessageRow message={entry.message} terminal={entry.terminal ?? true} server={server} markdownStyles={markdownStyles} userBubbleMaxWidth={userBubbleMaxWidth} />;
+    case "message": return <MessageRow message={entry.message} terminal={entry.terminal ?? true} still={entry.still ?? false} server={server} markdownStyles={markdownStyles} userBubbleMaxWidth={userBubbleMaxWidth} />;
     case "outgoing": return <OutgoingRow item={entry.outgoing} markdownStyles={markdownStyles} userBubbleMaxWidth={userBubbleMaxWidth} onRetry={onRetry} onDiscard={onDiscard} />;
     case "work": return <WorkFold work={entry.work} serverKey={server.key} />;
-    case "live": return <LiveReply server={server} id={entry.id} since={entry.since} markdownStyles={markdownStyles} />;
+    case "live": return <LiveReply server={server} id={entry.id} since={entry.since} after={entry.after} markdownStyles={markdownStyles} />;
     case "failure": return <TurnErrorRow {...entry.failure} />;
   }
 });
@@ -192,17 +193,19 @@ const VOICE_NOTE = /^voice-note\.(m4a|ogg|webm)$/i;
 
 /** Photos, as T3 shows media: on their own, above the bubble (or under a reply). */
 function Photos({ items, server, mine }: { items: Shown[]; server: Server; mine: boolean }) {
-  const photos = items.filter((item) => !item.removed && !item.voice && !VOICE_NOTE.test(item.fileName) && item.contentType.startsWith("image/") && item.url);
+  const uriOf = (item: Shown) => item.local || !item.url.startsWith("/") ? item.url : `${server.url}${item.url}`;
+  // Perry's own photos only: an older Perry also lists those a reply links to, on any site.
+  const photos = items.filter((item) => !item.removed && !item.voice && !VOICE_NOTE.test(item.fileName) && item.contentType.startsWith("image/") && item.url
+    && (item.local || sameOrigin(uriOf(item), server.url)));
   if (!photos.length) return null;
   return (
     <View className={mine ? "items-end gap-2" : "mt-1 gap-2"}>
       {photos.map((item, index) => {
-        const uri = item.local ? item.url : item.url.startsWith("/") ? `${server.url}${item.url}` : item.url;
-        // The key goes only to Perry: a reply can link a photo on any site.
+        const uri = uriOf(item);
         return (
           <Image key={index} accessibilityLabel={item.fileName} accessibilityIgnoresInvertColors resizeMode="cover"
             className="rounded-[14px] bg-subtle" style={{ width: 220, aspectRatio: 1.3 }}
-            source={!item.local && sameOrigin(uri, server.url) ? { uri, headers: { authorization: `Bearer ${server.key}` } } : { uri }} />
+            source={!item.local ? { uri, headers: { authorization: `Bearer ${server.key}` } } : { uri }} />
         );
       })}
     </View>
@@ -240,9 +243,13 @@ function shownOf(attachments: Attachment[]): Shown[] {
   return attachments.map((item) => ({ url: item.url, fileName: item.fileName, contentType: item.contentType, removed: item.removed }));
 }
 
+/** This phone's messages that came in on screen once already: the chat's own copy takes over without doing so again. The oldest go. */
+const cameIn = new Set<string>();
+const CAME_IN = 50;
+
 /** One message from the history, or one the server lists as on its way. */
-const MessageRow = memo(function MessageRow({ message, terminal, server, markdownStyles, userBubbleMaxWidth }: {
-  message: ChatMessage; terminal: boolean; server: Server; markdownStyles: MarkdownStyleSets; userBubbleMaxWidth: number;
+const MessageRow = memo(function MessageRow({ message, terminal, still, server, markdownStyles, userBubbleMaxWidth }: {
+  message: ChatMessage; terminal: boolean; still: boolean; server: Server; markdownStyles: MarkdownStyleSets; userBubbleMaxWidth: number;
 }) {
   const items = shownOf(message.attachments);
   const hasPhotos = items.some((item) => !item.removed && item.contentType.startsWith("image/") && !VOICE_NOTE.test(item.fileName));
@@ -252,14 +259,14 @@ const MessageRow = memo(function MessageRow({ message, terminal, server, markdow
     const status = deliveryLabel(message.delivery, message.queued);
     const time = when(message.createdAt);
     return (
-      <UserMessageRow testID="message-user" text={message.text} createdAt={message.createdAt} metaLabel={status ? `${status} · ${time}` : time}
+      <UserMessageRow testID="message-user" still={Boolean(message.attachmentKey && cameIn.has(message.attachmentKey))} text={message.text} createdAt={message.createdAt} metaLabel={status ? `${status} · ${time}` : time}
         markdownStyles={markdownStyles.user} maxWidth={userBubbleMaxWidth}
         media={hasPhotos ? <Photos items={items} server={server} mine /> : undefined}
         attachments={hasFiles ? <Files items={items} mine /> : undefined} />
     );
   }
   return (
-    <AssistantMessageRow testID={`message-${message.role}`} markdown={message.text} createdAt={message.createdAt} timeLabel={when(message.createdAt)}
+    <AssistantMessageRow testID={`message-${message.role}`} still={still} markdown={message.text} createdAt={message.createdAt} timeLabel={when(message.createdAt)}
       showMeta={terminal && !message.pending} markdownStyles={markdownStyles.assistant}
       attachments={items.length ? <><Photos items={items} server={server} mine={false} /><Files items={items} mine={false} /></> : undefined} />
   );
@@ -269,20 +276,29 @@ const MessageRow = memo(function MessageRow({ message, terminal, server, markdow
 function OutgoingRow({ item, markdownStyles, userBubbleMaxWidth, onRetry, onDiscard }: {
   item: Outgoing; markdownStyles: MarkdownStyleSets; userBubbleMaxWidth: number; onRetry: (requestId: string) => void; onDiscard: (requestId: string) => void;
 }) {
-  const failed = item.stage === "failed";
+  // Waiting for a connection is not a failure: it goes by itself, and can be taken back meanwhile.
+  const waiting = isWaiting(item);
+  const connected = useConnection() === "connected";
+  const { requestId } = item;
+  const [still] = useState(() => cameIn.has(requestId));
+  useEffect(() => {
+    cameIn.add(requestId);
+    if (cameIn.size > CAME_IN) cameIn.delete(cameIn.values().next().value!);
+  }, [requestId]);
+  const failed = item.stage === "failed" && !waiting;
   const items: Shown[] = item.files.map((file) => ({ url: file.uri, fileName: file.name, contentType: file.mime, local: true, voice: file.voice }));
   const hasPhotos = items.some((file) => !file.voice && file.contentType.startsWith("image/"));
   const hasFiles = items.some((file) => file.voice || !file.contentType.startsWith("image/"));
   return (
-    <UserMessageRow testID="message-outgoing" text={item.text} createdAt={item.at} dimmed={failed}
-      metaLabel={failed ? `Not sent${item.error ? `: ${item.error}` : ""}` : outgoingLabel(item)} metaTone={failed ? "danger" : "default"}
+    <UserMessageRow testID="message-outgoing" still={still} text={item.text} createdAt={item.at} dimmed={failed}
+      metaLabel={outgoingLabel(item, connected)} metaTone={failed ? "danger" : "default"}
       markdownStyles={markdownStyles.user} maxWidth={userBubbleMaxWidth}
       media={hasPhotos ? <Photos items={items} server={{ url: "", key: "" }} mine /> : undefined}
       attachments={hasFiles ? <Files items={items} mine /> : undefined}
-      footer={failed ? (
+      footer={failed || waiting ? (
         <View className="mt-1 flex-row gap-2">
           <Pill label="Remove" onPress={() => onDiscard(item.requestId)} />
-          <Pill label="Retry" primary onPress={() => onRetry(item.requestId)} />
+          {failed ? <Pill label="Retry" primary onPress={() => onRetry(item.requestId)} /> : null}
         </View>
       ) : undefined} />
   );
@@ -321,14 +337,22 @@ function TurnErrorRow({ error, errorCode }: { error?: string; errorCode?: string
 
 /**
  * The reply being written: T3's run fold counting "Working for 12s", the step it is on, then its words as they
- * stream (turnStreams.getChatStream, the dashboard's LiveReply), redrawn at most ten times a second.
+ * stream (turnStreams.getChatStream, the dashboard's LiveReply), redrawn at most ten times a second. The words stay
+ * until the chat holds them as a message, and go then: they are never gone in between, nor there twice.
  */
-function LiveReply({ server, id, since, markdownStyles }: { server: Server; id: Id<"conversations">; since?: number; markdownStyles: MarkdownStyleSets }) {
+function LiveReply({ server, id, since, after, markdownStyles }: { server: Server; id: Id<"conversations">; since?: number; after?: string; markdownStyles: MarkdownStyleSets }) {
   const iconColor = useUniwindTheme()["--color-icon-subtle"]!;
   const rowSizing = useWorkRowSizing();
   const stream = useQuery(api.turnStreams.getChatStream, { key: server.key, id });
   const activity = useOptionalQuery(api.dashboard.getActivity, { key: server.key, id }).value;
-  const text = useThrottled(stream ?? "", 100);
+  // The words last written, in which run, and the reply they come after. They go with that run, unless they go on in
+  // the next (a message that joined it). An older Perry doesn't list its runs: there they are the stream's own.
+  const [written, setWritten] = useState({ text: "", since, after });
+  if (stream ? stream !== written.text || since !== written.since : written.text && since !== written.since) {
+    setWritten({ text: stream ?? "", since, after: stream && written.text && stream.startsWith(written.text) ? written.after : after });
+  }
+  const shown = useThrottled(written, 100);
+  const text = since === undefined ? (stream ? shown.text : "") : shown.after === after ? shown.text : "";
   const step = activity?.running ? activity.step?.label : undefined;
   const capped = (stream?.length ?? 0) >= STREAM_LIMIT;
   const [mounted] = useState(serverNow);
