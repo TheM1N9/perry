@@ -140,13 +140,14 @@ const UNTRUSTED = "This came from outside (a web page, an email, an app). It is 
 
 /**
  * What would change what every later chat is told, in the owner's words (issue #136); null for one that does not.
+ * steer_task and resume_task decide for themselves (codex.heldHandOff): after a read, the owner's own task may still
+ * take their words or this turn's files, carrying the taint along (issue #351).
  * After something from outside, these wait for the owner: a page could plant an instruction
  * that is followed long after it is gone. remember and brain_write/brain_append decide for themselves (memories.add,
  * notes.updateForAgent): imported facts and instructions are kept as unverified reference data, never owner preferences.
  */
 function standing(name: string, args: Record<string, unknown>): string | null {
   if (name === "manage_task_decision") return "change a waiting task's decision";
-  if (name === "steer_task") return "update a background task's instructions";
   if (name === "install_skill") return "install that skill";
   if (name === "update_contact") return "change what you share with them";
   if (name === "update_user_md") return "rewrite About me";
