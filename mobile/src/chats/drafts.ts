@@ -1,5 +1,5 @@
 /**
- * What was typed or attached and not sent, per chat ("new" for a chat not made yet). Kept on the phone, so it is still
+ * What was typed or attached and not sent, per chat ("new" for a chat not made yet, "to-do" for the box on To-dos). Kept on the phone, so it is still
  * there after leaving the chat or closing the app, and forgotten on unpairing. Bounded: the oldest goes first.
  */
 import { moved, onPhone, type LocalFile } from "./files";

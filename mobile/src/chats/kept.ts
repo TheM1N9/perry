@@ -1,4 +1,10 @@
-/** Small JSON values the app keeps on the phone between launches: the chat list as last seen, drafts, messages not yet sent. */
+/**
+ * Small JSON values the app keeps on the phone between launches: the chat list as last seen, drafts, messages not yet sent.
+ *
+ * Only ever add to what is kept, never rename it, remove it or change what it means: an update that doesn't work is taken
+ * back (src/updates), and the version before it then reads what the newer one wrote. The same goes for every file
+ * written here, and for the pairing (src/perry/store.ts).
+ */
 import { File, Paths } from "expo-file-system";
 
 const file = (name: string) => new File(Paths.document, `perry-${name}.json`);

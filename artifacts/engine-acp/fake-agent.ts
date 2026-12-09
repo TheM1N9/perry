@@ -39,7 +39,8 @@
  *   SLOW             a long reply, 30 chunks 400 ms apart, that stops on session/cancel
  *   MARKDOWN <chars> [chunk]  a Markdown reply of that many characters in small chunks 20 ms apart
  *   LINGER <seconds> anywhere in the message (a job's or task's prompt, after Perry's own words): a
- *                    chunk a second for that long, that stops on session/cancel
+ *                    chunk a second for that long, that stops on session/cancel; a JSON string after it is
+ *                    what it says, a word a second, then nothing more
  *   HANG             one chunk, then nothing, and session/cancel is ignored
  *   EARLY            an empty end_turn at once, then the reply as updates after it
  *   RECALL           the messages this session has had before, to show it was resumed
@@ -555,10 +556,11 @@ async function turn(client: AgentContext, session: Live, prompt: ContentBlock[],
     });
     return done("end_turn");
   }
-  const linger = /\bLINGER (\d+)\b/.exec(text);
+  const linger = /\bLINGER (\d+)\b(?: ("(?:[^"\\\n]|\\.)*"))?/.exec(text);
   if (linger) {
     log({ lingering: Number(linger[1]), prompt: text.slice(0, 80) });
-    const finished = await stream(Array.from({ length: Number(linger[1]) }, (_, index) => `second ${index + 1}. `), 1000);
+    const words = linger[2] ? (JSON.parse(linger[2]) as string).split(/(?<=\s)/) : undefined;
+    const finished = await stream(Array.from({ length: Number(linger[1]) }, (_, index) => words ? words[index] ?? "" : `second ${index + 1}. `), 1000);
     return done(finished ? "end_turn" : "cancelled");
   }
   if (text.startsWith("SLOW")) {

@@ -9,9 +9,11 @@ import { oldSettingsTab } from "@/lib/settings";
  * Next.js puts the nonce on its own scripts, and with 'strict-dynamic' only
  * they and the scripts they load run, so markup injected into a page cannot
  * run a script. Styles stay 'unsafe-inline': React renders style attributes,
- * which a nonce cannot cover, and a style cannot run code. Images may come from
- * anywhere (connector logos, pictures in replies), and PostHog is the only
- * other host the page talks to. No upgrade-insecure-requests: Perry is opened
+ * which a nonce cannot cover, and a style cannot run code. Images are Perry's
+ * own, and the apps' logos from Composio: a picture's address can carry words
+ * from a chat, so one from any other site is got by Perry when the owner asks
+ * for it (convex/web.ts, picture). PostHog is the only other host the page
+ * talks to. No upgrade-insecure-requests: Perry is opened
  * over plain HTTP on the LAN too.
  *
  * /settings, which is no page of its own: it opens on General, and the old
@@ -42,7 +44,7 @@ function contentSecurityPolicy(nonce: string): string {
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src * data: blob:",
+    "img-src 'self' data: blob: https://logos.composio.dev",
     "media-src 'self' blob: data:",
     "font-src 'self' data:",
     "connect-src 'self' https://us.i.posthog.com https://us-assets.i.posthog.com",

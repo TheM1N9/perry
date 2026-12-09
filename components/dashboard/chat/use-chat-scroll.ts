@@ -209,7 +209,7 @@ export function useChatScroll(scope: string | null, ready = true) {
       // or a step in it changes layout, including clicks synthesized by
       // keyboard activation. Up next and the lines before it grow the content
       // like a reply does, so the observer below follows them.
-      if (event.target instanceof Element && event.target.closest("[data-work] button[aria-expanded], [data-work-steps] button[aria-expanded]")) release();
+      if (event.target instanceof Element && event.target.closest("[data-work] button[aria-expanded], [data-work-steps] button[aria-expanded], [data-work-timeline] button[aria-expanded], [data-agent-ask] button[aria-expanded]")) release();
     };
     const pointerdown = (event: PointerEvent) => {
       if (event.target === element) readerInput(); // Native scrollbar drag/track.

@@ -27,6 +27,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ActionButton, attempt } from "../common";
 import { ApprovalCard } from "../approval-card";
+import { useDraft } from "../chat/chat-store";
 import { NativeQuestions } from "../chat/questions";
 import { GoalDialog, ScheduleDialog, TaskDialog, TaskDependenciesDialog, WatchDialog, type Editing } from "./work-forms";
 import { NeedQuestion } from "./board-needs";
@@ -310,13 +311,13 @@ function Act({ action, primary = false }: { action: Action; primary?: boolean })
 }
 
 /** A result ready for review: accept it, or say what to change and Perry carries on from it. */
-function CompletionActions({ task }: { task: Doc<"tasks"> }) {
+export function CompletionActions({ task, note = true }: { task: Doc<"tasks">; note?: boolean }) {
   const { dashboardKey } = useSession();
   const resolve = useMutation(api.tasks.resolveCompletionFromDashboard);
-  const [changes, setChanges] = useState("");
+  const version = task.completion!.version;
+  const [changes, setChanges] = useDraft(`task.${task._id}.changes.${version}`);
   const [sending, setSending] = useState(false);
   const pending = useRef(false);
-  const version = task.completion!.version;
   const perform = async (action: "complete" | "continue", text?: string) => {
     if (pending.current) throw new Error("Please wait for the current action to finish.");
     pending.current = true;
@@ -325,7 +326,7 @@ function CompletionActions({ task }: { task: Doc<"tasks"> }) {
     finally { pending.current = false; setSending(false); }
   };
   return <div className="space-y-2" data-completion-actions>
-    <p className="text-xs text-muted-foreground">Perry saved this result and stopped for your review. Nothing is running.</p>
+    {note && <p className="text-xs text-muted-foreground">Perry saved this result and stopped for your review. Nothing is running.</p>}
     <div className="flex flex-wrap gap-2">
       <ActionButton disabled={sending} action={() => perform("complete")} success="Accepted. The task is done." data-accept>Accept</ActionButton>
     </div>
@@ -346,15 +347,15 @@ function CompletionActions({ task }: { task: Doc<"tasks"> }) {
 }
 
 /** Answer the task's current question in place. */
-function Answer({ task, yesNo = false }: { task: Doc<"tasks">; yesNo?: boolean }) {
+export function Answer({ task, yesNo = false }: { task: Doc<"tasks">; yesNo?: boolean }) {
   const { dashboardKey } = useSession();
   const answerTask = useMutation(api.tasks.answerFromDashboard);
   const snooze = useMutation(api.taskDecisions.snoozeFromDashboard);
   const drop = useMutation(api.taskDecisions.dropFromDashboard);
-  const [answer, setAnswer] = useState("");
+  const version = task.decision?.version;
+  const [answer, setAnswer] = useDraft(`task.${task._id}.answer.${version ?? ""}`);
   const [sending, setSending] = useState(false);
   const pending = useRef(false);
-  const version = task.decision?.version;
   const perform = async (action: () => Promise<unknown>) => {
     if (pending.current) throw new Error("Please wait for your current answer to finish.");
     pending.current = true;
@@ -383,7 +384,7 @@ function Answer({ task, yesNo = false }: { task: Doc<"tasks">; yesNo?: boolean }
       const text = answer.trim();
       if (!text || pending.current) return;
       void attempt(() => perform(() => answerTask({ key: dashboardKey, id: task._id, answer: text, decisionVersion: version })), { success: "Answered. It carries on." })
-        .then((ok) => { if (ok) setAnswer(current => current.trim() === text ? "" : current); });
+        .then((ok) => { if (ok) setAnswer(""); });
     }}>
       <InputGroup className="h-9">
         <InputGroupInput aria-label={`Answer for ${task.title}`} placeholder={yesNo ? "Or reply in your own words" : "Reply…"} value={answer} readOnly={sending} onChange={(event) => setAnswer(event.target.value)} className="text-sm" />
