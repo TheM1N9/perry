@@ -77,6 +77,8 @@ const TaskBar = dynamic(() => import("../task-bar").then((module) => module.Task
 
 const messageKey = (message: ChatMessage) => message.id;
 const workKey = (work: Turn) => work.runId;
+/** A message's stages before its computer has taken it. */
+const UNCLAIMED: ReadonlySet<NonNullable<ChatMessage["delivery"]>["stage"]> = new Set(["uploading", "sending", "preparing", "transcribing", "queued"]);
 
 type ChatId = Id<"conversations">;
 /**
@@ -425,11 +427,16 @@ export function ChatScreen() {
   }, [replying, conversation, shownPending]);
   // When it was sent, as first seen: kept by its key (the request id a sent message is listed under), so the working
   // time does not jump when the server's own time for it replaces this computer's.
-  const [replySent, setReplySent] = useState<{ key: string; at: number } | undefined>(undefined);
-  if (replyHead && replySent?.key !== replyHead.key) setReplySent({ key: replyHead.key, at: replyHead.at });
+  // `late`: first seen once its computer had taken it (opened or reloaded mid-reply), so any slot wait went unseen here.
+  const [replySent, setReplySent] = useState<{ key: string; at: number; late: boolean } | undefined>(undefined);
+  if (replyHead && replySent?.key !== replyHead.key) setReplySent({ key: replyHead.key, at: replyHead.at, late: !UNCLAIMED.has(replyHead.delivery?.stage ?? "sending") });
   const sentAt = replyHead && (replySent?.key === replyHead.key ? replySent.at : replyHead.at);
-  // A slot wait is not working time: once a slot frees, the time counts from then.
-  const replySince = sentAt !== undefined ? Math.max(sentAt, slot.freedAt ?? 0)
+  // A slot wait is not working time: once a slot frees, the time counts from then. A wait that went unseen here is told by
+  // the turn: one taken a slot notice or more after the send waited, and counts from when it was taken, as whoever
+  // watched saw it. Only when first seen late, so the time never jumps back while watched.
+  const late = replyHead !== undefined && replySent?.key === replyHead.key && replySent.late;
+  const unseenWait = late && sentAt !== undefined && workingSince !== undefined && workingSince - sentAt >= SLOT_NOTICE_MS ? workingSince : 0;
+  const replySince = sentAt !== undefined ? Math.max(sentAt, slot.freedAt ?? 0, unseenWait)
     : workingSince !== undefined && liveWork ? Math.max(liveWork.startedAt, workingSince) : workingSince;
   const historicalWork = useStableRecords(useMemo(() => [...workOf.values()], [workOf]), workKey);
   const stableWorkOf = useMemo(() => new Map(historicalWork.map((item) => [item.runId, item])), [historicalWork]);

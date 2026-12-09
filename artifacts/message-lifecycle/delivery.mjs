@@ -47,7 +47,10 @@ try {
   browser=await openChat(base,key);
   const pageUntil=(expression,label=expression)=>until(()=>browser.evaluate(`Boolean(${expression})`).catch(error=>{if(/context|navigated|closed/.test(String(error)))return false;throw error;}),label);
   const row=text=>`Array.from(document.querySelectorAll('[data-role=user], [data-up-next] li')).find(el=>el.textContent.includes(${JSON.stringify(text)}))`;
-  const stage=async(text,value)=>{await pageUntil(`${row(text)}?.querySelector('[data-message-delivery="${value}"]')`,`${text}: ${value}`);check(`${text}: ${value}`,true);};
+  // A message says its stage under it, unless a reply is on its way for it: then that reply's working row says it (queued
+  // long enough, as "Waiting for a free slot"), and once its engine has it ("sent") neither says anything.
+  const stage=async(text,value)=>{const reply=value==="sent"?"!reply":`${JSON.stringify(value==="queued"?["queued","waiting-for-slot"]:[value])}.includes(reply?.getAttribute('data-reply-stage'))`;
+    await pageUntil(`(()=>{const el=${row(text)};if(!el)return false;const own=el.querySelector('[data-message-delivery]');if(own)return own.getAttribute('data-message-delivery')===${JSON.stringify(value)};const reply=document.querySelector('[data-reply-stage]');return ${reply};})()`,`${text}: ${value}`);check(`${text}: ${value}`,true);};
   const go=async id=>{await browser.send("Page.navigate",{url:`${base}/chat/${id}`});await pageUntil("document.querySelector('#composer')&&document.readyState==='complete'");};
   const shot=async name=>writeFileSync(join(output,name),Buffer.from((await browser.send("Page.captureScreenshot",{format:"png",captureBeyondViewport:false})).data,"base64"));
   await go(chat);
@@ -77,16 +80,17 @@ try {
   check("phone stage fits without horizontal overflow",await browser.evaluate("document.documentElement.scrollWidth<=innerWidth"));
   check("queue stage is visible without hover",await browser.evaluate(`(()=>{const status=${row(fallback.text)}.querySelector('[data-message-delivery]');const r=status.getBoundingClientRect();return getComputedStyle(status).opacity==='1'&&r.width>0;})()`));
   await call("codex:finishTurn",{token,id:initialTurn,response:"Synthetic completed reply"});
-  await pageUntil(`${row(initial.text)}&&!${row(initial.text)}.querySelector('[data-message-delivery]')`);
+  // The message replied to says nothing under it already, so wait for the reply itself to land.
+  await pageUntil(`${row(initial.text)}&&!${row(initial.text)}.querySelector('[data-message-delivery]')&&Array.from(document.querySelectorAll('[data-role=assistant]')).some(el=>el.textContent.includes('Synthetic completed reply'))`);
   check("saved history clears transient delivery labels",await browser.evaluate(`!${row(follow.text)}.querySelector('[data-message-delivery]')`));
   await go(heldChat);await stage("Held message","held");
   for(const engine of ["claude","grok"]){
     const other=await call("dashboard:createChat",{key});const entry=await prepare(`${engine} message`,false,other);const turn=await enqueue(entry,engine);
     await go(other);await stage(entry.text,"queued");await call("codex:claimTurn",{token,id:turn});await stage(entry.text,"starting");
+    check(`${engine} uses its own engine label`,await browser.evaluate(`document.querySelector('[data-reply-stage]').textContent.includes(${JSON.stringify(engine==="claude"?"Claude Code":"Grok")})`));
     if(engine==="grok")await call("codex:streamTurn",{token,id:turn,text:"Actual synthetic engine output without a startup marker"});
     else await call("codex:setCodexTurn",{token,id:turn,codexTurnId:`synthetic-${engine}-turn`});
     await stage(entry.text,"sent");
-    check(`${engine} uses its own engine label`,await browser.evaluate(`${row(entry.text)}.querySelector('[data-message-delivery]').textContent.includes(${JSON.stringify(engine==="claude"?"Claude Code":"Grok")})`));
     await call("codex:finishTurn",{token,id:turn,stopped:true});
   }
   // In a chat of their own, so the message Retry sends leaves the main chat as the steps after these expect it.
