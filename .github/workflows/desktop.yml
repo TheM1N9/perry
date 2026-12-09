@@ -77,10 +77,10 @@ jobs:
           - { name: macOS, os: macos-latest, perry: perry-cli-darwin-arm64 }
           - { name: Windows, os: windows-latest, perry: perry-cli-win32-x64 }
           - { name: Linux, os: ubuntu-latest, perry: perry-cli-linux-x64 }
-    # The Mac build runs on the owner's own Mac (a self-hosted runner labelled perry-mac) for main, a tag or a manual
-    # run: GitHub's macOS arm64 runners are often short. A pull request's never does, so no PR's code runs there, and
-    # PR workflows from outside contributors also wait for approval (the repository's setting).
-    runs-on: ${{ matrix.os == 'macos-latest' && github.event_name != 'pull_request' && fromJSON('["self-hosted","macOS","ARM64","perry-mac"]') || matrix.os }}
+    # The Mac build runs on the owner's own Mac (a self-hosted runner labelled perry-mac) for main, a tag, a manual run
+    # or a pull request from a branch of this repository: GitHub's macOS arm64 runners are often short. A pull request
+    # from a fork never does, so no outsider's code runs there; their PR workflows also wait for approval.
+    runs-on: ${{ matrix.os == 'macos-latest' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","perry-mac"]') || matrix.os }}
     timeout-minutes: 45
     env:
       # electron-builder skips all Mac signing on a pull request, the ad hoc one too, and an Apple Silicon Mac
