@@ -84,7 +84,7 @@ export function ProjectScreen() {
 function Instructions({ project }: { project: ProjectView }) {
   const { dashboardKey } = useSession();
   const save = useMutation(api.projects.setInstructions);
-  const instructions = useAutosave({ draftKey: `project.${project.id}`, saved: project.instructions, save: (text) => save({ key: dashboardKey, id: project.id, instructions: text }) });
+  const instructions = useAutosave({ draftKey: `project.${project.id}`, saved: project.instructions, save: (text, onWritten) => save({ key: dashboardKey, id: project.id, instructions: text }, { onWritten }) });
   return (
     <Field>
       <FieldLabel htmlFor="project-instructions" className="sr-only">Instructions for {project.name}</FieldLabel>

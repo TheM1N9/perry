@@ -45,6 +45,10 @@ The exit code is 0 only when every check passed.
     confirmation.
   Switches, the theme, the default engine, the key and the login are set back
   afterwards; each run starts from a fresh temporary home anyway.
+- **A saved field still asks "Leave page?".** Once the Name is saved and the
+  page has the server's answer, General is opened again at once; a navigation
+  held by the browser's prompt fails the check (issue #480). Every navigation a
+  prompt held is listed under `notes.heldNavigations`.
 - **A new layout breaks the phone width or a long value.** No section may
   scroll sideways at 1280, 390 or 320. At 320, every switch must still share
   a line with its name (General's diagnostics is checked with Reload showing). The seeded computer has a long folder path

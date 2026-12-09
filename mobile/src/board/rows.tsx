@@ -3,7 +3,7 @@
  * with its thread rows' anatomy (features/threads/thread-list-v2-items.tsx): a symbol for what kind of thing it is,
  * the title first, where it stands under it in its colour, then a line of detail, and a spinner at the end of a row
  * that is working. What a row says follows the desktop's Board cards (components/dashboard/screens/board.tsx,
- * board-needs.tsx): the question in a sentence, a failure's reason, else where it stands.
+ * board-card.tsx): the question in a sentence, a failure's reason, else where it stands.
  */
 import { router, useIsFocused } from "expo-router";
 import { memo, useEffect, useState, type ReactNode } from "react";

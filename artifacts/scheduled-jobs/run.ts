@@ -196,7 +196,7 @@ try {
   };
   for (const kind of ["scheduled", "folder"] as const) {
     const stayed = await runMade(kind);
-    check(`offlineComputer_owners${kind === "folder" ? "Folder" : ""}JobStaysPinned`, stayed.pinnedTo === "Old PC" && stayed.sessionKept && stayed.status !== "done" && /runner for this chat is offline/.test(stayed.error ?? ""), stayed);
+    check(`offlineComputer_owners${kind === "folder" ? "Folder" : ""}JobStaysPinned`, stayed.pinnedTo === "Old PC" && stayed.sessionKept && stayed.status !== "done" && /chat's computer is offline/.test(stayed.error ?? ""), stayed);
   }
   const own = await call<string>("dashboard:createChat", { key: KEY });
   sql(`UPDATE "doc_conversations" SET doc = json_set(doc, '$.codexRunnerId', ?, '$.engine', 'claude') WHERE _id = ?`, [old, own]);

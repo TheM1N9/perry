@@ -199,6 +199,8 @@ type Session = {
   config: SessionConfigOption[];
   /** A mode was written to it (forceFirstModeWrite). */
   modeWritten?: boolean;
+  /** A model was written to it: an agent that offers thinking levels only after one (Kiro) has been shown them. */
+  modelWritten?: boolean;
   /** The instructions a prompt the session took last gave it, in this process; unset, it has had none. */
   given?: string;
   /** A session/load is replaying it: its updates are dropped. The time of the last one. */
@@ -485,7 +487,7 @@ ${line}`.slice(-4000); this.onText(line); });
   /** Models a session offered, kept under Perry's home so a status after a restart still has them. */
   protected learnedModels(): EngineModel[] {
     if (this.learned) return this.learned;
-    try { this.learned = (JSON.parse(readFileSync(this.learnedPath, "utf8")) as { models?: EngineModel[] }).models ?? []; }
+    try { this.learned = foldLevels((JSON.parse(readFileSync(this.learnedPath, "utf8")) as { models?: EngineModel[] }).models ?? []); }
     catch { this.learned = []; }
     return this.learned;
   }
@@ -503,7 +505,10 @@ ${line}`.slice(-4000); this.onText(line); });
     const efforts = effort?.type === "select" ? this.values(effort) : [];
     const known = this.learnedModels();
     const knownDefault = fresh ? undefined : known.find((item) => item.isDefault)?.id;
-    const models = this.values(model).map((value): EngineModel => {
+    const defaultId = knownDefault ?? String(model.currentValue);
+    // The default learned before may be a model folded from its levels (foldLevels).
+    const isDefault = (value: { value: string; name: string }) => value.value === defaultId || levelOf({ id: value.value, name: value.name })?.base === defaultId;
+    const listed = this.values(model).map((value): EngineModel => {
       const previous = known.find((item) => item.id === value.value);
       const selected = value.value === model.currentValue;
       // Session effort options describe the selected model only. Retain other
@@ -513,10 +518,11 @@ ${line}`.slice(-4000); this.onText(line); });
       const currentDefault = selected && effort?.type === "select" && levels?.includes(String(effort.currentValue)) ? String(effort.currentValue) : undefined;
       const defaultEffort = selected ? (!fresh && previousDefault) || currentDefault : previousDefault;
       return {
-        id: value.value, name: value.name, isDefault: value.value === (knownDefault ?? model.currentValue),
+        id: value.value, name: value.name, isDefault: isDefault(value),
         ...(levels !== undefined ? { efforts: levels, ...(defaultEffort ? { defaultEffort } : {}) } : {}),
       };
     });
+    const models = effort ? listed : foldLevels(listed, String(model.currentValue), known, fresh);
     if (!models.length || json(models) === json(this.learned)) return;
     this.learned = models;
     try {
@@ -651,20 +657,51 @@ ${line}`.slice(-4000); this.onText(line); });
   private async configure(conn: Connection, session: Session, input: TurnInput) {
     await this.setMode(conn, session, input.access);
     const model = this.option(session.config, "model");
+    // An agent with a model per thinking level (foldLevels) takes the chat's level as the model's variant.
+    const variant = model?.type === "select" && !this.option(session.config, "thought_level") ? this.variant(model, input) : undefined;
+    const wanted = variant ?? input.model;
     // Routing picked it from the models Perry last heard of: one the engine no longer offers leaves the engine's own.
-    if (input.model && input.model !== DEFAULT_MODEL) {
+    if (wanted && wanted !== DEFAULT_MODEL) {
       if (model?.type !== "select") {
         if (!input.modelFallback) throw new Error(`${this.label} did not offer model selection for this session. Choose another engine or update it in Settings → Engines, then try again.`);
-      } else if (this.options.allowUnlistedModel || this.values(model).some((item) => item.value === input.model)) await this.setOption(conn, session, model, input.model);
-      else if (input.modelFallback) this.warn(`${this.label} no longer offers the model ${input.model}; this turn runs on ${String(model.currentValue)}, its own.`);
-      else throw new Error(`${this.label} no longer offers the model ${input.model}. Choose another model for this chat, then try again.`);
+      } else if (this.options.allowUnlistedModel || this.values(model).some((item) => item.value === wanted)) {
+        // A thinking level the session does not offer yet may come with the model: it is written once even when unchanged.
+        const force = Boolean(input.effort) && !session.modelWritten && !this.option(session.config, "thought_level");
+        await this.setOption(conn, session, model, wanted, force);
+        session.modelWritten = true;
+      }
+      else if (input.modelFallback) this.warn(`${this.label} no longer offers the model ${wanted}; this turn runs on ${String(model.currentValue)}, its own.`);
+      else throw new Error(`${this.label} no longer offers the model ${wanted}. Choose another model for this chat, then try again.`);
     }
+    if (variant) return;
     // The model can change which efforts there are, so this is looked up after it.
     const effort = this.option(session.config, "thought_level");
     if (input.effort && effort?.type === "select") {
       if (this.values(effort).some((item) => item.value === input.effort)) await this.setOption(conn, session, effort, input.effort);
       else if (!input.modelFallback) throw new Error(`${this.label} no longer offers the thinking level ${input.effort}. Choose Default or another thinking level for this chat, then try again.`);
     }
+  }
+
+  /**
+   * The listed model for a folded one ("gemini-4-x") at the chat's level, or
+   * at the level learned as its default; with only a level, the session's
+   * model at that level. Undefined when the agent lists the model as it is.
+   */
+  private variant(model: SessionConfigOption, input: TurnInput): string | undefined {
+    const values = this.values(model);
+    const current = values.find((item) => item.value === model.currentValue);
+    const base = input.model && input.model !== DEFAULT_MODEL ? input.model
+      : input.effort && current ? levelOf({ id: current.value, name: current.name })?.base : undefined;
+    if (!base || values.some((item) => item.value === base)) return undefined;
+    const variants = values.flatMap((item) => {
+      const found = levelOf({ id: item.value, name: item.name });
+      return found?.base === base ? [{ id: item.value, level: found.level }] : [];
+    });
+    if (!variants.length) return undefined;
+    const level = input.effort || this.learnedModels().find((item) => item.id === base)?.defaultEffort;
+    const picked = variants.find((item) => item.level === level);
+    if (!picked && input.effort && !input.modelFallback) throw new Error(`${this.label} no longer offers the thinking level ${input.effort}. Choose Default or another thinking level for this chat, then try again.`);
+    return (picked ?? variants.find((item) => item.id === model.currentValue) ?? variants[0]).id;
   }
 
   /** The session's mode for an access. ACP lets it change at any time, a prompt running or not. */
@@ -1043,7 +1080,7 @@ ${line}`.slice(-4000); this.onText(line); });
     if (!session || !turn || turn.stop.signal.aborted) return turn ? cancelled : decline();
     turn.lastActivity = Date.now();
     const known = turn.tools.get(request.toolCall.toolCallId);
-    const call = { ...known, ...Object.fromEntries(Object.entries(request.toolCall).filter(([, value]) => value !== undefined && value !== null)) } as ToolCall;
+    const call = this.callOf({ ...known, ...Object.fromEntries(Object.entries(request.toolCall).filter(([, value]) => value !== undefined && value !== null)) } as ToolCall);
     const allowOnce = pick("accept");
     // The backend checks chat, turn and target. A routine reaction needs only the agent's one-call permission.
     if (turn.reactionTool && (call.name ?? call.title) === turn.reactionTool && (!call.kind || call.kind === "other")) {
@@ -1074,6 +1111,9 @@ ${line}`.slice(-4000); this.onText(line); });
       turn.lastActivity = Date.now();
     }
   }
+
+  /** A permission request's tool call as this agent means it (Pi's confirms for file changes). */
+  protected callOf(call: ToolCall): ToolCall { return call; }
 
   private toRequest(turn: Turn, call: ToolCall, options: PermissionOption[]): EngineRequest {
     const choices: RequestOption[] = options.map((option) => ({ id: option.optionId, kind: OPTION_KINDS[option.kind], label: option.name }));
@@ -1110,6 +1150,45 @@ export const DEFAULT_MODEL = "default";
 /** An engine's models, else its default as the one choice, so a chat can still be moved to it. */
 export function modelsOr(models: EngineModel[], label: string): EngineModel[] {
   return models.length ? models : [{ id: DEFAULT_MODEL, name: `${label} (its default model)`, isDefault: true }];
+}
+
+/** Thinking levels, most first, as engines with a level option list them. */
+const LEVELS = ["max", "xhigh", "high", "medium", "low", "minimal"];
+
+/** "gemini-4-x-high" named "Gemini 4 X (High)": model "gemini-4-x" ("Gemini 4 X") at level "high". */
+export function levelOf(model: { id: string; name: string }): { base: string; name: string; level: string } | undefined {
+  const id = model.id.match(/^(.+)-([a-z]+)$/i);
+  const name = model.name.match(/^(.+?)\s*\(([a-z]+)\)$/i);
+  const level = id?.[2].toLowerCase();
+  return level && LEVELS.includes(level) && name?.[2].toLowerCase() === level ? { base: id![1], name: name![1], level } : undefined;
+}
+
+/**
+ * Some agents (Antigravity) offer one model per thinking level and no level
+ * option. Those become one model with its levels, as the others are shown;
+ * the chat's level picks the variant again when the turn is configured.
+ * A model already carrying levels is left as it is.
+ */
+export function foldLevels(models: EngineModel[], current?: string, known: EngineModel[] = [], fresh = false): EngineModel[] {
+  const groups = new Map<string, Array<{ model: EngineModel; level: string }>>();
+  for (const model of models) {
+    const found = !model.efforts?.length && levelOf(model);
+    if (found) groups.set(found.base, [...(groups.get(found.base) ?? []), { model, level: found.level }]);
+  }
+  return models.flatMap((model): EngineModel[] => {
+    const found = levelOf(model);
+    const variants = found && groups.get(found.base);
+    if (!found || !variants || variants.length < 2) return [model];
+    if (variants[0].model !== model) return [];
+    const efforts = variants.map((item) => item.level).sort((a, b) => LEVELS.indexOf(a) - LEVELS.indexOf(b));
+    // As for a level option (learn): a new session says the agent's default, otherwise the one learned before stands.
+    const selected = variants.find((item) => item.model.id === current)?.level;
+    const previous = known.find((item) => item.id === found.base)?.defaultEffort;
+    const learned = previous && efforts.includes(previous) ? previous : undefined;
+    const defaultEffort = (selected && (fresh || !learned) ? selected : learned)
+      ?? variants.find((item) => item.model.isDefault)?.level ?? variants[0].level;
+    return [{ id: found.base, name: found.name, isDefault: variants.some((item) => item.model.isDefault), efforts, defaultEffort }];
+  });
 }
 
 /**

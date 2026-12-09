@@ -39,16 +39,17 @@ Board in light and dark.
   owner's own words.
 - `theBoardOpens`: the Board loads in Chrome and finishes loading its columns, so the checks after it
   look at a working page.
-- `doneIsFoldedAway`: Done holds no cards until it is opened. Once open it shows the last few days, with "Show older"
-  for the rest.
+- `doneIsFoldedAway`: Done holds no cards until it is opened. Once open it shows the last few days, twenty cards at a
+  time, with "Show older" for the rest.
 - `needsYouIsAQuestionWithButtons`: every Needs you card is one plain question with at least one button, and shows
-  no ids, paths, JSON or tool names. The 4-day-old question says "Waiting 4 days", and the expired approval appears
-  once.
+  no ids, paths, JSON or tool names. The 4-day-old question's age is amber and says "Waiting 4 days" when
+  pointed at, and the expired approval appears once.
 - `resultsReadyHaveTheirOwnColumn`: saved results sit in "Ready for review", with Accept and Ask for changes.
 - `everyFailureSaysWhyAndWhatNext`: every failed card has a reason line and a next step. Stack traces stay hidden.
 - `perrysUpkeepIsOffTheBoard`: none of Perry's own schedules, its own failed idea, or the scheduler's noise is on the
-  board. The upkeep line counts the 4 distinct problems.
-- `goalsShowProgressAndANudge`: each stuck goal shows "0 of 8", "No progress in 13 days", and an Archive button.
+  board. The toolbar's Upkeep counts the 4 distinct problems.
+- `goalsShowProgressAndANudge`: each stuck goal's card shows "0 of 8", its next step and an Archive button; opened, it says
+  "No progress in 13 days".
 - `updatesBadgeCountsOnlyWhatNeedsTheOwner`: the badge is 4: the failed notifications (one line), the receipts task
   that failed twice (one line), the archive task, and the owner's failed schedule. Updates hides the scheduler noise.
 - `screenshotsLightDarkDesktopPhone`: the screenshots are taken, and at phone width the page does not scroll sideways.

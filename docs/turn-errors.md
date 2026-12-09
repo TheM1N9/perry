@@ -6,7 +6,7 @@ both `codexTurns` and `runs`. Values are exact, lowercase wire values:
 
 | Code | Producer condition | Suggested action |
 | --- | --- | --- |
-| `offline` | No connected runner can take a turn, or recovery abandons an offline runner's turn | Start Perry on the computer and retry |
+| `offline` | No connected runner can take a turn, or recovery abandons an offline runner's turn | Open Perry on the computer and retry |
 | `engine_old` | The compatibility/version check rejects the engine | Update in Settings → Engines and retry |
 | `limit` | The engine rejects a turn for its plan's usage/rate limit | Wait for reset or choose another engine/model |
 | `idle_timeout` | The idle watchdog stops an unresponsive engine | Retry using the retained session |

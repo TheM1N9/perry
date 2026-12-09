@@ -191,7 +191,7 @@ export function Welcome() {
       {showEngineChoice && <FieldSet>
         <FieldLegend variant="label">Choose the engine Perry uses</FieldLegend>
         <FieldDescription>Use your existing plan. Your choice is saved for future chats.</FieldDescription>
-        {engines === undefined ? <Spinner /> : !engines.length ? <p className="text-sm text-muted-foreground">Start Perry&apos;s runner to see the engines on this computer.</p>
+        {engines === undefined ? <Spinner /> : !engines.length ? <p className="text-sm text-muted-foreground">Waiting for this computer&hellip;</p>
           : <EngineChoice engines={engines} value={selectedEngine} current={savedEngine} onChange={(kind) => { setEngine(kind); setError(""); }} disabled={Boolean(busy)} />}
         {engineSetup}
       </FieldSet>}

@@ -351,9 +351,13 @@ export class BackendClient {
    * `idempotent`: running it twice changes nothing more than once (it carries a request id, or sets a state rather
    * than toggling one; see SERVER-CONTRACT in convex/lib/idempotency.ts), so a dropped connection is retried instead
    * of ending in "could not confirm".
+   *
+   * `onWritten` is called as soon as the server has taken the write, before the queries are fetched again: for a
+   * caller that must know the moment nothing is left to lose (an autosave's "Leave page?" guard).
    */
-  async mutation<M extends FunctionReference<"mutation", any>>(ref: M, args?: FunctionArgs<M>, options: { waitForQueries?: boolean; idempotent?: boolean } = {}): Promise<FunctionReturnType<M>> {
+  async mutation<M extends FunctionReference<"mutation", any>>(ref: M, args?: FunctionArgs<M>, options: { waitForQueries?: boolean; idempotent?: boolean; onWritten?: () => void } = {}): Promise<FunctionReturnType<M>> {
     const result = await this.trackedCall<M>(ref, args, "mutation", options.idempotent);
+    options.onWritten?.();
     const refreshed = this.refresh(result.writes);
     if (options.waitForQueries === false) refreshed.catch(() => { /* each query reports its own failure */ });
     else await refreshed;

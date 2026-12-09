@@ -18,7 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { SaveStatus, useAutosave } from "../autosave";
+import { SaveStatus, useAutosave, type AutosaveSave } from "../autosave";
 import { ActionButton, APPS, ChannelIcon, EmptyState, List, ListSkeleton, Section, SettingRow, StatusBadge } from "../common";
 import { PersonAvatar } from "../person-avatar";
 
@@ -161,7 +161,7 @@ export function PersonScreen() {
           </header>
 
           <Section title="May share" tip="All Perry knows of you in their chat. Nothing else of yours reaches it." className="mt-8 first-of-type:mt-8">
-            <Brief key={person.id} id={person.id} name={person.name} brief={person.brief ?? ""} save={(brief) => set({ key: dashboardKey, id: person.id, brief })} />
+            <Brief key={person.id} id={person.id} name={person.name} brief={person.brief ?? ""} save={(brief, onWritten) => set({ key: dashboardKey, id: person.id, brief }, { onWritten })} />
           </Section>
 
           <Section title="Remembered">
@@ -277,7 +277,7 @@ function AvatarEditor({ person }: { person: PersonView }) {
 }
 
 /** What Perry may share with one person, saved as you type. */
-function Brief({ id, name, brief, save }: { id: string; name: string; brief: string; save: (brief: string) => Promise<unknown> }) {
+function Brief({ id, name, brief, save }: { id: string; name: string; brief: string; save: AutosaveSave }) {
   const text = useAutosave({ draftKey: `contact.${id}`, saved: brief, save });
   return (
     <div className="grid gap-2">

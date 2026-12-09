@@ -17,7 +17,8 @@
  * only Node, npm and Bun, so none of the owner's own CLIs is found. For each
  * engine, through the same calls Settings and the chat make: install it from
  * Settings into ~/.perry/engines/<engine>, sign in (its device code, page or
- * key shown), its models and thinking levels, pick a model, a turn streamed,
+ * key shown), its models and thinking levels, pick a model, a turn streamed
+ * (and Kiro's thinking level on the model it starts on),
  * a command approved, a reply stopped, a message steered in, and after the
  * runner restarts, the chat resumed. Then one of them as the default engine,
  * Settings photographed, and result.json written.
@@ -161,7 +162,7 @@ const app = await perry({
     FAKE_ACP_HOME: FAKE_HOME, FAKE_ACP_LOGIN_MS: "2500", PI_CODING_AGENT_DIR: join(FAKE_HOME, "pi-agent"),
     // Keys that would sign an engine in without its sign-in: none of this computer's.
     ...Object.fromEntries(["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "XAI_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY", "DEEPSEEK_API_KEY",
-      "COPILOT_GITHUB_TOKEN", "FACTORY_API_KEY", "KIRO_API_KEY"].map((name) => [name, ""])),
+      "COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "FACTORY_API_KEY", "KIRO_API_KEY"].map((name) => [name, ""])),
   }),
 });
 const { KEY, check, call, until, rows, exchange, getChat, lastReply, messagesOf } = app;
@@ -175,7 +176,8 @@ const why = (name: string) => {
   return { agent: log().filter((entry) => entry.profile === kind).slice(-10).map((entry) => JSON.stringify(entry).slice(0, 300)), runner: app.logs.runner.split("\n").filter(Boolean).slice(-12) };
 };
 const step = async (name: string, run: () => Promise<unknown>) => {
-  try { const note = await run(); check(name, note !== false, note === false ? why(name) : note); }
+  // A step passes only on what it saw (true, or what it found): false, undefined or nothing found fails it.
+  try { const note = await run(); check(name, Boolean(note), note ? note : why(name)); }
   catch (error) { check(name, false, { error: String(error instanceof Error ? error.stack ?? error.message : error).slice(0, 1500), ...why(name) }); }
 };
 const chats: Partial<Record<Engine["kind"], string>> = {};
@@ -232,6 +234,15 @@ try {
       const turn = await exchange(chat, `hello from the ${kind} run`, 120);
       const prompt = log().filter((entry) => entry.profile === kind && entry.prompt === `hello from the ${kind} run`).at(-1);
       return turn.reply.includes(`Fake ${kind} reply`) && turn.streamed.length > 1 && prompt?.model === MODELS[kind][1] && { streamedSnapshots: turn.streamed.length, model: prompt.model, mode: prompt.mode };
+    });
+    if (kind === "kiro") await step("kiro: a thinking level on the model it starts on", async () => {
+      // Kiro offers its thinking level only once a model is set: the model goes out even when it is the session's own.
+      const other = await call<string>("dashboard:createChat", { key: KEY });
+      await call("dashboard:setChatModel", { key: KEY, id: other, engine: kind, model: MODELS[kind][0] });
+      await call("dashboard:setChatEffort", { key: KEY, id: other, effort: "high" });
+      await exchange(other, "hello from kiro at a thinking level", 120);
+      const prompt = log().filter((entry) => entry.profile === kind && entry.prompt === "hello from kiro at a thinking level").at(-1);
+      return prompt?.model === MODELS[kind][0] && prompt.effort === "high" && { model: prompt.model, effort: prompt.effort };
     });
     await step(`${kind}: Perry's tools reach it`, async () => {
       // Pi and Cursor read them from their own settings, through the bridge that reads the running turn from a file.

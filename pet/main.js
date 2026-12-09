@@ -19,16 +19,16 @@
  * dashboard key changed), anything else shows it.
  *
  * With --desktop (`perry desktop`, or Perry.app) this is also the Perry
- * desktop app (pet/desktop): the dashboard in a window, a tray and
- * notifications, with him an optional window of it ("Show pet"). The
- * Notetaker, its calendar heads-ups and Perry's knowing this computer is
- * there then run here (duties.js), whether or not he is on screen. One
- * process: whoever holds the lock is told what a later start asked for,
- * and says who it is in desktop.json (`holder`), so `perry start` can see
- * the app is running and start nothing more (scripts/pet.ts).
+ * desktop app (pet/desktop): the dashboard in a window, a tray,
+ * notifications and hold-to-talk, with him an optional window of it ("Show
+ * pet"). The Notetaker, its calendar heads-ups and Perry's knowing this
+ * computer is there then run here (duties.js), whether or not he is on
+ * screen. One process: whoever holds the lock is told what a later start
+ * asked for, and says who it is in desktop.json (`holder`), so `perry start`
+ * can see the app is running and start nothing more (scripts/pet.ts).
  */
 
-import { app, BrowserWindow, Menu, Notification, Tray, ipcMain, nativeImage, nativeTheme, net, powerMonitor, screen, shell } from "electron";
+import { app, autoUpdater, BrowserWindow, Menu, Notification, Tray, ipcMain, nativeImage, nativeTheme, net, powerMonitor, screen, shell } from "electron";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -36,7 +36,7 @@ import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SCREEN_RECORDING_SETTINGS, capture, lookKey } from "./look.js";
 import { DEFAULT_HOTKEY, hotkeys, transcribe, warmUp } from "./voice.js";
-import { listener } from "./listen.js";
+import { listener, settingsPage } from "./listen.js";
 import { noticeCalls } from "./notice-calls.js";
 import { meetingNotice, recordingTrayIcon } from "./meeting-notice.js";
 import { createDesktop } from "./desktop/index.js";
@@ -258,6 +258,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   let win = null;
   let tray = null;
   let quitting = false;
+  /** When the app goes without Perry (leave). */
+  let leaving = false;
   /** The desktop app (pet/desktop), made below; and whether, as a mode of it, he is off: no window at all. */
   let desktop = null;
   let petAway = false;
@@ -752,8 +754,19 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     return changed;
   };
 
+  /**
+   * The app goes, and Perry stays as he is: another takes over, it starts again on an update, its window closed with no
+   * tray to keep it, or the computer is shutting down or the owner logging out, which nothing may hold up.
+   */
+  const leave = () => {
+    leaving = true;
+    app.quit();
+  };
+
   desktop = createDesktop({
-    petDir: HERE, repo: REPO, home: HOME, reportError: reportPetError, quit: () => app.quit(),
+    petDir: HERE, repo: REPO, home: HOME, reportError: reportPetError, quit: () => app.quit(), leave,
+    // For hold-to-talk: the same speech models, and the microphone chosen for him and for meetings.
+    models: MODELS, microphone: () => readState().meetingMicrophone ?? "",
     connectionChanged: () => { if (reconnect()) void load(); },
     otherPerry: () => { if (SERVER_ID) void load(); },
     pet: {
@@ -813,7 +826,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     // The installed app opened: it takes over from this one (handingOver, above), with him as he is now.
     if (data?.packaged === true && !app.isPackaged) {
       if (!desktop.enabled()) desktopFile.save({ pet: wanted });
-      return app.quit();
+      return leave();
     }
     // `perry stop` or `perry pet off` (--keep-app): the desktop app stays, as it starts and stops Perry itself; off, he goes.
     if (args.includes("--quit") && args.includes("--keep-app") && desktop.enabled()) {
@@ -829,7 +842,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     if (args.includes("--quit")) {
       // Taking over (`perry update`): the one that replaces this is the desktop app too.
       if (args.includes("--restart") && desktop.enabled()) desktopFile.save({ resume: true });
-      return app.quit();
+      return leave();
     }
     const changed = reconnect();
     if (args.includes("--reload") || changed) void load();
@@ -1004,10 +1017,15 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       sendToPet("pet:meeting", state);
       meetingPrompt?.listening(state);
       refreshMenu();
-    } });
+    },
+    // The microphone chosen in his menu or on the card, by name: device ids differ between his page and the listening one.
+    microphone: () => readState().meetingMicrophone ?? "",
+    saveMicrophone: (name) => saveState({ meetingMicrophone: name || undefined }) });
     meetingPrompt = meetingNotice({ here: HERE, start: listenNow, onError: reportPetError,
       stop: () => meetings.stop(),
       keepGoing: () => meetings.keepGoing(), holdEnding: (held) => meetings.holdEnding(held), forget: () => meetings.forgetEnded(),
+      microphones: () => meetings.microphones(), useMicrophone: (name) => meetings.useMicrophone(name),
+      fix: (problem) => { const page = settingsPage(problem); if (page) openExternal(page); },
       discard: (id) => callMeeting("meetings:discard", { id }),
       // The pill is at the top of the screen; he looks up at its questions and nods when notes are ready.
       react: (kind) => sendToPet("pet:meeting-notice", kind),
@@ -1049,6 +1067,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       return { hotkey: listenKeys.current(), error: result.error ?? null };
     });
     ipcMain.on("pet:last-heard", (event, text) => { if (ownPage(event) && typeof text === "string") lastHeard = text.slice(0, 50_000); });
+    // The microphone chosen in his menu, by name, so meetings hear the one his dictation does.
+    ipcMain.on("pet:microphone", (event, name) => { if (ownPage(event) && typeof name === "string") saveState({ meetingMicrophone: name.slice(0, 200) || undefined }); });
     ipcMain.handle("pet:set-paste-hotkey", (event, accelerator) => {
       if (!ownPage(event) || typeof accelerator !== "string") return { hotkey: null, error: "invalid" };
       const result = pasteKeys.change(accelerator);
@@ -1083,7 +1103,14 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     }
 
     watchHealth();
-    app.once("before-quit", () => {
+    autoUpdater.once("before-quit-for-update", () => { leaving = true; });
+    // macOS and Linux say so before they end a session (Windows sends no before-quit then). One called off is a while ago.
+    let endingAt = 0;
+    powerMonitor.on("shutdown", () => { endingAt = Date.now(); });
+    if (process.platform !== "win32") for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"]) process.on(signal, leave);
+    const beforeQuit = (event) => {
+      if (!leaving && Date.now() - endingAt > 60_000 && !desktop.mayQuit(() => app.quit())) return event.preventDefault();
+      app.off("before-quit", beforeQuit);
       quitting = true;
       ++loads;
       loadRequest?.abort();
@@ -1105,7 +1132,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       meetingPrompt.dispose();
       meetings.dispose();
       desktop.dispose();
-    });
+    };
+    app.on("before-quit", beforeQuit);
     if (asDesktop) void desktop.enable({ hidden: resumed || argv.includes("--hidden") }).then(desktopUp, error => { stopDuties(); reportPetError("Could not start the desktop app", error); });
     void load();
   }).catch(fatalPetError);

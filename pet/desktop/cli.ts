@@ -40,7 +40,7 @@ export async function desktop(args: string[]): Promise<boolean> {
     say(red(`  Could not get Electron: ${program.error}`));
     return false;
   }
-  // The app's "Start Perry" runs this same Bun when there is no `perry` launcher.
+  // The app starts Perry with this same Bun when there is no `perry` launcher.
   process.env.PERRY_BUN = process.execPath;
   launch(program.path, ["--desktop"]);
   await done("desktop app opened");

@@ -325,7 +325,7 @@ export const requestAuth = mutation({
     assertDashboardKey(args.key);
     const runner = await ctx.db.get(args.runnerId);
     const label = ENGINE_LABELS[args.engine];
-    if (!runner || !isOnline(runner)) throw new Error(`Start Perry on this computer before connecting ${label}.`);
+    if (!runner || !isOnline(runner)) throw new Error(`Open Perry on that computer before connecting ${label}.`);
     const status = statusesOf(runner).find((item) => item.kind === args.engine);
     // An engine too old for Perry is updated first: signing it in would lead nowhere.
     const old = tooOld(runner, args.engine);
