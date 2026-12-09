@@ -1,5 +1,5 @@
 {
-  "ranAt": "2026-12-05T08:01:12.300Z",
+  "ranAt": "2026-12-09T16:52:31.779Z",
   "engines": [
     "fx",
     "kiro",
@@ -52,6 +52,7 @@
     "kiro: signed in from Settings": true,
     "kiro: its models and thinking levels for the picker": true,
     "kiro: a turn on the model picked, streamed": true,
+    "kiro: a thinking level on the model it starts on": true,
     "kiro: Perry's tools reach it": true,
     "kiro: a command waits for approval, approved": true,
     "kiro: a reply stopped": true,
@@ -200,7 +201,7 @@
       ]
     },
     "fx: a turn on the model picked, streamed": {
-      "streamedSnapshots": 10,
+      "streamedSnapshots": 12,
       "model": "fx-fake-deep",
       "mode": "ask"
     },
@@ -257,8 +258,12 @@
       ]
     },
     "kiro: a turn on the model picked, streamed": {
-      "streamedSnapshots": 10,
+      "streamedSnapshots": 11,
       "model": "kiro-fake-sonnet"
+    },
+    "kiro: a thinking level on the model it starts on": {
+      "model": "kiro-fake-auto",
+      "effort": "high"
     },
     "kiro: Perry's tools reach it": {
       "over": "stdio",
@@ -312,7 +317,7 @@
       ]
     },
     "muse: a turn on the model picked, streamed": {
-      "streamedSnapshots": 10,
+      "streamedSnapshots": 11,
       "model": "muse-fake-2"
     },
     "muse: Perry's tools reach it": {
@@ -372,7 +377,7 @@
       ]
     },
     "pi: a turn on the model picked, streamed": {
-      "streamedSnapshots": 10,
+      "streamedSnapshots": 13,
       "model": "pi-fake-copilot",
       "mode": "medium"
     },
@@ -429,7 +434,7 @@
       ]
     },
     "copilot: a turn on the model picked, streamed": {
-      "streamedSnapshots": 10,
+      "streamedSnapshots": 12,
       "model": "copilot-fake-claude"
     },
     "copilot: Perry's tools reach it": {
@@ -485,7 +490,7 @@
       ]
     },
     "droid: a turn on the model picked, streamed": {
-      "streamedSnapshots": 11,
+      "streamedSnapshots": 12,
       "model": "droid-fake-2"
     },
     "droid: Perry's tools reach it": {
@@ -497,7 +502,7 @@
       "asked": "execute"
     },
     "droid: a reply stopped": {
-      "reply": "step 1. step 2. step 3. step 4. step 5."
+      "reply": "step 1. step 2. step 3. step 4."
     },
     "droid: a message sent mid-reply reaches it": {
       "how": "answered next"
@@ -541,7 +546,7 @@
       ]
     },
     "kimi: a turn on the model picked, streamed": {
-      "streamedSnapshots": 10,
+      "streamedSnapshots": 13,
       "model": "kimi-fake-k3-turbo"
     },
     "kimi: Perry's tools reach it": {
@@ -591,7 +596,7 @@
       ]
     },
     "devin: a turn on the model picked, streamed": {
-      "streamedSnapshots": 11,
+      "streamedSnapshots": 12,
       "model": "devin-fake-2",
       "mode": "accept-edits"
     },
@@ -703,7 +708,7 @@
       ]
     },
     "cursor: a turn on the model picked, streamed": {
-      "streamedSnapshots": 12,
+      "streamedSnapshots": 13,
       "model": "cursor-fake-sonnet",
       "mode": "agent"
     },
@@ -773,32 +778,32 @@
     "runnerLog": [
       "\u001b[2m    approve or decline it in the dashboard or on Telegram\u001b[0m",
       "\u001b[2m  approved in the dashboard or on Telegram.\u001b[0m",
-      "\u001b[2m  saved turn 12p8y9tc90xqdecqqdbdg4djxy\u001b[0m",
+      "\u001b[2m  saved turn xka6c4zqqfp91eb2e5m1k13ksr\u001b[0m",
       "\u001b[33m  stopping the Gemini CLI turn, as asked\u001b[0m",
-      "\u001b[2m  saved turn 20ags3n7h5xh26bv0whaey1rgx\u001b[0m",
-      "\u001b[2m  saved turn 7772a04jq7tdpaga00mk09casb\u001b[0m",
-      "\u001b[2m  saved turn j4jd75w2fqyxgksvhnv9f18j6y\u001b[0m",
-      "\u001b[2m  installing Cursor: \"/home/owner/.bun/bin/bun\" \"/home/owner/.t3/worktrees/perry/t3-4ac92f57-35cd8792e131fde3/runner/engine-download.ts\" cursor cursor\u001b[0m",
+      "\u001b[2m  saved turn xmr3gqnwk5v452w9xrdpye00b1\u001b[0m",
+      "\u001b[2m  saved turn xedw8sz17v0tnmvredbrfpyevy\u001b[0m",
+      "\u001b[2m  saved turn ywnyhdjgtpcekstrycr46qad7k\u001b[0m",
+      "\u001b[2m  installing Cursor: \"/Users/owner/.bun/bin/bun\" \"/Users/owner/.t3/worktrees/perry/t3-9db60d52-e5a877dcf2e9b417/runner/engine-download.ts\" cursor cursor\u001b[0m",
       "\u001b[32m  installed Cursor 2026.09.18\u001b[0m",
-      "\u001b[2m  saved turn emq2tczhp8zzwv2jcsh74wb7j3\u001b[0m",
-      "\u001b[2m  saved turn f56m0gmy0j43t3ztcd15a40drv\u001b[0m",
+      "\u001b[2m  saved turn y1yd2vgdzfqjjdq9jfemgq17t2\u001b[0m",
+      "\u001b[2m  saved turn hytghq0fymagcfcw36n1xr3629\u001b[0m",
       "\u001b[1m  Assistant wants to run:\u001b[0m",
       "    \u001b[36mecho approved-cursor\u001b[0m",
-      "\u001b[2m    in /tmp/perry-engines-t3-imh7x3/workspace\u001b[0m",
+      "\u001b[2m    in /var/folders/71/g5rld1650y7dsh41r_m9rc680000gn/T/perry-engines-t3-tivypp/workspace\u001b[0m",
       "\u001b[2m    The owner asked for it\u001b[0m",
       "\u001b[2m    approve or decline it in the dashboard or on Telegram\u001b[0m",
       "\u001b[2m  approved in the dashboard or on Telegram.\u001b[0m",
-      "\u001b[2m  saved turn 95t090qajnx28tnd23c5192sca\u001b[0m",
+      "\u001b[2m  saved turn dkmx8rwxzwfmywnz8zz5c25ztq\u001b[0m",
       "\u001b[33m  stopping the Cursor turn, as asked\u001b[0m",
-      "\u001b[2m  saved turn teg2f51p1t2a7brmmcv9dytdta\u001b[0m",
-      "\u001b[2m  saved turn b4e4amh15p78my23qsd2k7r0cs\u001b[0m",
-      "\u001b[2m  saved turn v9vy42e88apkvqy106absv45m4\u001b[0m",
+      "\u001b[2m  saved turn 4xq8w32c1ryr3mknmq9ck2p9rf\u001b[0m",
+      "\u001b[2m  saved turn 5dvmb9n3maxgr0c31w9mey24q1\u001b[0m",
+      "\u001b[2m  saved turn gs5775e4e6zkj331420tc19c6a\u001b[0m",
       "\u001b[2m",
       "  runner stopped. Assistant has no hands here now.",
       "\u001b[0m",
       "\u001b[1mAssistant runner\u001b[0m",
-      "\u001b[2m  machine    THIS-PC (linux)\u001b[0m",
-      "\u001b[2m  directory  /tmp/perry-engines-t3-imh7x3/workspace\u001b[0m",
+      "\u001b[2m  machine    THIS-PC (darwin)\u001b[0m",
+      "\u001b[2m  directory  /var/folders/71/g5rld1650y7dsh41r_m9rc680000gn/T/perry-engines-t3-tivypp/workspace\u001b[0m",
       "\u001b[2m  access     set per chat: Ask, Auto or Full access, from the chat or Settings\u001b[0m",
       "\u001b[2m  connection outbound only, nothing is listening here\u001b[0m",
       "\u001b[2m",
@@ -806,18 +811,18 @@
       "\u001b[0m",
       "\u001b[32m  connected.",
       "\u001b[0m",
-      "\u001b[2m  saved turn s5s01dkjad1fqgcyny8aedtxa6\u001b[0m",
+      "\u001b[2m  saved turn kw2qwfzy9w2e4qgjpnv2hqktc2\u001b[0m",
       "\u001b[33m  Kiro could not resume this chat's session (Kiro cannot resume a session.); starting a new one.\u001b[0m",
-      "\u001b[2m  saved turn yqad4wkxd9zzhr2d67ynq6034s\u001b[0m",
-      "\u001b[2m  saved turn zyyrb7hp5037e6p92nhprs68cd\u001b[0m",
-      "\u001b[2m  saved turn se0geq9ehptewemxmxw97ec4wp\u001b[0m",
-      "\u001b[2m  saved turn 2pzcqvfv7nmn0man1hcnez7ee7\u001b[0m",
-      "\u001b[2m  saved turn 4f6eyaa32ytydyra620r4jspc2\u001b[0m",
-      "\u001b[2m  saved turn 02serdj58k5cer7wdcf9shph56\u001b[0m",
-      "\u001b[2m  saved turn 5f3jkwvz5y95360nrjczww8stm\u001b[0m",
-      "\u001b[2m  saved turn jz0869zbdcxpwtppnj7x03yvds\u001b[0m",
-      "\u001b[2m  saved turn j0yg8wdw7n13vwj0e53mg9e7rk\u001b[0m",
-      "\u001b[2m  saved turn qms5p33w2w21em4ftxhnyzjhh3\u001b[0m",
+      "\u001b[2m  saved turn wjhj23k8707y8m3aswj39e57f4\u001b[0m",
+      "\u001b[2m  saved turn cs49wrx7124j6tvfvsfw0v2sq0\u001b[0m",
+      "\u001b[2m  saved turn hdv1r4qkdp77rgjt3vackrbv90\u001b[0m",
+      "\u001b[2m  saved turn st6xzqmrta1m6d98wr8maa4yp7\u001b[0m",
+      "\u001b[2m  saved turn r9aptk5zjded37yfdeq8ss9q6x\u001b[0m",
+      "\u001b[2m  saved turn xw12rrsnwqw2z5getmzrn0133p\u001b[0m",
+      "\u001b[2m  saved turn 3tj0b5ngvwc4y9badjnagwppta\u001b[0m",
+      "\u001b[2m  saved turn 4p6mzj9rk6ey2fsggrw5n1kgre\u001b[0m",
+      "\u001b[2m  saved turn e08p8awqj2nsvyd4cb9s8nzja7\u001b[0m",
+      "\u001b[2m  saved turn re5b76d62f04jb8ma0r0jzgd31\u001b[0m",
       "\u001b[2m",
       "  runner stopped. Assistant has no hands here now.",
       "\u001b[0m"

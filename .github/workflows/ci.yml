@@ -24,7 +24,10 @@ jobs:
           - { os: windows-latest, shards: 2 }
           - { os: macos-latest, shards: 1 }
           - { os: ubuntu-latest, shards: 1 }
-    runs-on: ${{ matrix.os }}
+    # The Mac check runs on the owner's own Mac (a self-hosted runner labelled perry-mac) for main, a tag, a manual run
+    # or a pull request from a branch of this repository: GitHub's macOS arm64 runners are often short. A pull request
+    # from a fork never does, so no outsider's code runs there; their PR workflows also wait for approval.
+    runs-on: ${{ matrix.os == 'macos-latest' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","perry-mac"]') || matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -57,10 +60,11 @@ jobs:
       - run: bun scripts/smoke.ts ${{ runner.os == 'Windows' && '--register' || '' }}
       - run: bun scripts/ci-replays.ts 1 ${{ matrix.shards }} --start 150,55
       # The desktop pet looking at the screen on a Mac (issue #152), with no Screen Recording permission: what he
-      # says to allow, the window in front, and how `perry pet` starts him (artifacts/screen-look/look.ts).
-      - if: runner.os == 'macOS'
+      # says to allow, the window in front, and how `perry pet` starts him (artifacts/screen-look/look.ts). Only on
+      # GitHub's throwaway Macs: on the owner's own, Electron may have that permission, and the picture would be theirs.
+      - if: runner.os == 'macOS' && runner.environment == 'github-hosted'
         run: pnpm install --dir pet --frozen-lockfile
-      - if: runner.os == 'macOS'
+      - if: runner.os == 'macOS' && runner.environment == 'github-hosted'
         run: bun artifacts/screen-look/look.ts "$RUNNER_TEMP/screen-look"
       - if: always()
         uses: actions/upload-artifact@v4

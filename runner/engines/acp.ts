@@ -200,6 +200,8 @@ type Session = {
   config: SessionConfigOption[];
   /** A mode was written to it (forceFirstModeWrite). */
   modeWritten?: boolean;
+  /** A model was written to it: an agent that offers thinking levels only after one (Kiro) has been shown them. */
+  modelWritten?: boolean;
   /** The instructions a prompt the session took last gave it, in this process; unset, it has had none. */
   given?: string;
   /** A session/load is replaying it: its updates are dropped. The time of the last one. */
@@ -676,7 +678,12 @@ ${line}`.slice(-4000); this.onText(line); });
     if (wanted && wanted !== DEFAULT_MODEL) {
       if (model?.type !== "select") {
         if (!input.modelFallback) throw new Error(`${this.label} did not offer model selection for this session. Choose another engine or update it in Settings → Engines, then try again.`);
-      } else if (this.options.allowUnlistedModel || this.values(model).some((item) => item.value === wanted)) await this.setOption(conn, session, model, wanted);
+      } else if (this.options.allowUnlistedModel || this.values(model).some((item) => item.value === wanted)) {
+        // A thinking level the session does not offer yet may come with the model: it is written once even when unchanged.
+        const force = Boolean(input.effort) && !session.modelWritten && !this.option(session.config, "thought_level");
+        await this.setOption(conn, session, model, wanted, force);
+        session.modelWritten = true;
+      }
       else if (input.modelFallback) this.warn(`${this.label} no longer offers the model ${wanted}; this turn runs on ${String(model.currentValue)}, its own.`);
       else throw new Error(`${this.label} no longer offers the model ${wanted}. Choose another model for this chat, then try again.`);
     }
@@ -1172,7 +1179,7 @@ ${line}`.slice(-4000); this.onText(line); });
     if (!session || !turn || turn.stop.signal.aborted) return turn ? cancelled : decline();
     turn.lastActivity = Date.now();
     const known = turn.tools.get(request.toolCall.toolCallId);
-    const call = { ...known, ...Object.fromEntries(Object.entries(request.toolCall).filter(([, value]) => value !== undefined && value !== null)) } as ToolCall;
+    const call = this.callOf({ ...known, ...Object.fromEntries(Object.entries(request.toolCall).filter(([, value]) => value !== undefined && value !== null)) } as ToolCall);
     const allowOnce = pick("accept");
     // The backend checks chat, turn and target. A routine reaction needs only the agent's one-call permission.
     if (turn.reactionTool && (call.name ?? call.title) === turn.reactionTool && (!call.kind || call.kind === "other")) {
@@ -1203,6 +1210,9 @@ ${line}`.slice(-4000); this.onText(line); });
       turn.lastActivity = Date.now();
     }
   }
+
+  /** A permission request's tool call as this agent means it (Pi's confirms for file changes). */
+  protected callOf(call: ToolCall): ToolCall { return call; }
 
   private toRequest(turn: Turn, call: ToolCall, options: PermissionOption[]): EngineRequest {
     const choices: RequestOption[] = options.map((option) => ({ id: option.optionId, kind: OPTION_KINDS[option.kind], label: option.name }));

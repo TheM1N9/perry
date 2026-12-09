@@ -46,7 +46,8 @@ export class KiroEngine extends CliAcpEngine {
     const line = ran.stdout.split("\n").find((row) => row.trim().startsWith("{"));
     const who = line ? JSON.parse(line) as { account?: unknown; accountType?: string; email?: string } : {};
     if (ran.code === 0 && who.account !== null && (who.email || who.accountType)) return { signedIn: true, label: who.accountType ? `Kiro (${who.accountType})` : "Kiro", email: who.email };
-    return this.key() ? { signedIn: true, label: "KIRO_API_KEY" } : { signedIn: false };
+    // A key the agent turned away is not a sign-in, as for the shared key fallback (CliAcpEngine.accountOf).
+    return this.key() && this.seen() !== false ? { signedIn: true, label: "KIRO_API_KEY" } : { signedIn: false };
   }
 
   protected async models(cli: Cli): Promise<EngineModel[]> {

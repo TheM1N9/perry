@@ -1985,6 +1985,12 @@ export default defineSchema({
      * on it retains outside provenance and standing-instruction protection (mcp.ts).
      */
     outsideAt: v.optional(v.number()),
+    /**
+     * Background tasks the owner's own message in this turn answered (blocked or failed in this chat when the turn
+     * started) or started (queued before any outside read). Bound by the server, never by a tool argument: after an
+     * outside read, only these may still be steered or resumed (issue #351). Unset for a turn that is not the owner's message.
+     */
+    ownerTasks: v.optional(v.array(v.id("tasks"))),
     /** The memories the reply said it relied on (its last line, taken off; memories.MEMORY_LINE). */
     memoryIds: v.optional(v.array(v.id("memories"))),
     /** Attachment key for media the turn produced, such as generated images. */
