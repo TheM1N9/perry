@@ -450,8 +450,9 @@ async function main() {
   const quickEngines = (...preferred: Array<EngineKind | undefined>): Engine[] => {
     const ready = (engine?: Engine): engine is Engine => Boolean(engine?.quickTurn && engine.capabilities.quickTurns && statuses.get(engine.kind)?.signedIn
       && !tooOld(engine.kind) && !updating.has(engine.kind) && rooms[engine.kind] !== "out" && (spent.get(engine.kind) ?? 0) < Date.now()
-      // An engine that runs one turn at a time (Cursor's tools.json is the running turn's) waits for its chat's to end.
-      && (engine.capabilities.concurrentTurns || ![...active.values()].some((turn) => turn.engine === engine)));
+      // An engine that runs one turn at a time (Cursor's tools.json is the running turn's) takes one: none while a chat
+      // runs on it or is being claimed for it, nor while another quick turn, even one given up on, still runs there.
+      && (engine.capabilities.concurrentTurns || (![...active.values()].some((turn) => turn.engine === engine) && claiming !== engine.kind && !quickBusy(engine))));
     const roomy = (engine: Engine) => (rooms[engine.kind] ?? "room") === "room";
     const first = [...preferred, defaultEngine].map((kind) => kind ? engines.get(kind) : undefined).filter(ready);
     const rest = [...engines.values()].filter(ready).sort((a, b) => (used[a.kind] ?? 50) - (used[b.kind] ?? 50) || ENGINES.indexOf(a.kind) - ENGINES.indexOf(b.kind));
@@ -477,6 +478,8 @@ async function main() {
     const effort = effortFor(model, tier);
     return { ...(model ? { model: model.id } : {}), ...(effort ? { effort } : {}) };
   };
+  /** Whether a quick turn runs on an engine: one counted here, or one the engine still runs after its caller gave up on it. */
+  const quickBusy = (engine: Engine) => (quickRunning.get(engine.kind) ?? 0) > 0 || engine.quickBusy?.() === true;
   /** A quick turn on an engine, counted while it runs. */
   const quickly = async <T,>(engine: Engine | undefined, work: () => Promise<T>): Promise<T> => {
     if (!engine) return work();
@@ -1345,7 +1348,7 @@ ${text}` } : asked;
           if (next.engine && updating.has(next.engine)) continue;
           const engine = next.engine ? engines.get(next.engine) : undefined;
           // One turn at a time on such an engine, a quick one (a title, a write-up, a review) included.
-          if (engine && !engine.capabilities.concurrentTurns && ([...active.values()].some((turn) => turn.engine === engine) || (quickRunning.get(engine.kind) ?? 0) > 0)) continue;
+          if (engine && !engine.capabilities.concurrentTurns && ([...active.values()].some((turn) => turn.engine === engine) || quickBusy(engine))) continue;
           claiming = next.engine ?? null;
           notIdle(next.conversationId);
           // The engine starts as soon as the claim answers; the queues it changed refresh behind it.
@@ -1394,7 +1397,8 @@ ${text}` } : asked;
   const UPDATE_MS = Number(process.env.PERRY_ENGINE_UPDATE_MS) || 10 * 60_000;
   /** What runs on an engine here: its turns (a reply, a compaction) and quick turns. An update waits for all of them. */
   const busyOn = (kind: EngineKind) =>
-    [...active.values()].filter((turn) => turn.engine?.kind === kind).length + (quickRunning.get(kind) ?? 0) + (claiming === kind ? 1 : 0);
+    [...active.values()].filter((turn) => turn.engine?.kind === kind).length + (quickRunning.get(kind) ?? 0) + (claiming === kind ? 1 : 0)
+    + (engines.get(kind)?.quickBusy?.() ? 1 : 0);
   /**
    * Update an engine's CLI the way it was installed here (versions.ts,
    * updatePlan), and look at it again. Never while anything runs on it: from

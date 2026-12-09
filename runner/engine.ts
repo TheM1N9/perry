@@ -349,6 +349,8 @@ export type TurnInput = {
   preparation?: boolean;
   /** The skills the message names, for an engine with `capabilities.skills`. */
   skills?: NamedSkill[];
+  /** A quick turn's time, as a clock time: a turn whose setup ends past it never sends its prompt (engines/acp.ts). */
+  deadline?: number;
 };
 
 export type TurnSink = {
@@ -438,6 +440,11 @@ export interface Engine {
   idleCompact?(cursor: string): Promise<"compacted" | "skipped" | "interrupted">;
   /** For `quickTurns`. Throws on failure or when out of time; the error may carry the `model` it tried. */
   quickTurn?(turn: QuickTurn): Promise<{ text: string; model?: string }>;
+  /**
+   * Whether a quick turn still runs on it, also one its caller stopped waiting for: an engine that runs one turn at a
+   * time takes nothing else until it ends.
+   */
+  quickBusy?(): boolean;
   /** The plan's limits, read without spending any of them; null when this sign-in has none (an API key). */
   /** `fresh`: read now, not a reading from the last minute (Settings → Engines's refresh). */
   limits?(fresh?: boolean): Promise<PlanLimits | null>;

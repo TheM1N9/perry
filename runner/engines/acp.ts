@@ -821,6 +821,11 @@ ${line}`.slice(-4000); this.onText(line); });
     };
     session.turn = turn;
     const blocks = await this.blocks(conn, session, input, input.prompt, input.attachments);
+    // A quick turn whose setup took longer than its time: no prompt goes out, so no model work starts after it.
+    if (input.deadline !== undefined && Date.now() >= input.deadline) {
+      delete session.turn;
+      return { state: "cancelled", cursor: session.id, text: "", images: [], error: `${this.label} was not ready in time.` };
+    }
     const watchdog = setInterval(() => this.checkIdle(conn, session, turn), 5_000);
     let failure: string | undefined;
     let last: PromptResponse | undefined;
@@ -944,8 +949,14 @@ ${line}`.slice(-4000); this.onText(line); });
    * answer thrown away, so nothing it read reaches the answer. ACP takes no schema: the answer's shape is asked for
    * in words and checked here.
    */
+  /** Quick turns under way here, counted until each turn itself ends (quickBusy). */
+  private quickTurns = 0;
+  quickBusy(): boolean { return this.quickTurns > 0; }
+
   async quickTurn(turn: QuickTurn): Promise<{ text: string; model?: string }> {
     const cwd = mkdtempSync(join(tmpdir(), "perry-quick-"));
+    const deadline = Date.now() + turn.timeoutMs;
+    this.quickTurns += 1;
     let handle: TurnHandle | undefined;
     let cursor: string | undefined;
     let tool: string | undefined;
@@ -960,6 +971,7 @@ ${line}`.slice(-4000); this.onText(line); });
       attachments: [],
       cwd,
       access: "supervised",
+      deadline,
       ...(turn.model ? { model: turn.model, modelFallback: true } : {}),
       ...(turn.effort ? { effort: turn.effort } : {}),
     }, {
@@ -978,6 +990,7 @@ ${line}`.slice(-4000); this.onText(line); });
       },
     }).finally(() => {
       // When the turn itself is over, even one that outlived its time: its session and folder go with it.
+      this.quickTurns -= 1;
       if (cursor) this.conn?.sessions.delete(cursor);
       rmSync(cwd, { recursive: true, force: true });
     });
@@ -988,7 +1001,7 @@ ${line}`.slice(-4000); this.onText(line); });
       timer = setTimeout(() => {
         late = true;
         stop();
-        reject(new Error(`${this.label} took longer than ${Math.round(turn.timeoutMs / 1000)}s.`));
+        reject(new Error(`${this.label} took longer than ${turn.timeoutMs < 1000 ? `${turn.timeoutMs}ms` : `${Math.round(turn.timeoutMs / 1000)}s`}.`));
       }, turn.timeoutMs);
     });
     try {
