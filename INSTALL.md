@@ -377,8 +377,9 @@ both.
   doesn't sign it out either, since that would sign you out of Claude Code in
   your terminal too: run `claude auth logout` for that.
 - **Models.** Claude Code's own list for your account, as its last session
-  gave it; until one has run, its aliases (`default`, `sonnet`, `opus`, `haiku`).
-  Chat names and the reviewer use `haiku` on a Claude chat
+  gave it; until one has run, a starting list (Default, Fable 5.2, Opus 5.5,
+  Sonnet 5.5, Haiku 5.5).
+  Chat names and the reviewer use its Haiku model on a Claude chat
   (`PERRY_CLAUDE_TITLE_MODEL`, `PERRY_CLAUDE_REVIEW_MODEL` pick another).
 - **Access.** Ask uses Claude Code's default mode: anything that is not
   read-only is asked, in the dashboard or the runner's terminal. On macOS, Linux

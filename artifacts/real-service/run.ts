@@ -404,11 +404,14 @@ async function run() {
     const before = his();
     const supervisor = supervisorPid();
     // A Quit can be over in half a second, before this sees it begin. What perry run started is paused first, so the
-    // Quit has to wait for it (QUIT_MS) and then force it: perry start is sure to come while it is still going.
+    // Quit has to wait for it (QUIT_MS) and then force it. Under launchd perry start is then sure to come while it is
+    // still going. systemd sends SIGCONT with its SIGTERM, so on Linux the Quit can still be over first: this is then a
+    // start right after a Quit, checked the same way.
     for (const { pid } of before) if (pid !== supervisor) process.kill(pid, "SIGSTOP");
     const quit = command(perry("stop", "--quit"), 60);
     await until("the Quit begun", 20, () => { try { return readFileSync(join(HOME, "service", "stopped"), "utf8").split("\n")[1] === "quit"; } catch { return false; } });
-    must(quit.child.exitCode === null, "the Quit had ended by then");
+    const during = quit.child.exitCode === null;
+    must(during || !MAC, "the Quit had ended by then");
     const at = Date.now();
     const [ended, started] = await Promise.all([quit.ended, ran(perry("start"), 180)]);
     must(ended.code === 0, `the Quit ended with ${ended.code}: ${ended.out}`);
@@ -418,7 +421,7 @@ async function run() {
     must(!left.length, `left by the one quit: ${list(left)}`);
     await sleep(15_000);
     must(await ready(at, 5) === pid, "another perry run took over");
-    return `quit in ${ended.seconds}s, started in ${started.seconds}s, and still up`;
+    return `quit in ${ended.seconds}s, started ${during ? "during it" : "after it (systemd ended him at once)"} in ${started.seconds}s, and still up`;
   });
   await step("a perry run that hangs: Quit forces it, and he stays off", async () => {
     const before = his();

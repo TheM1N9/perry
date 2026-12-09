@@ -61,7 +61,8 @@ export class GeminiEngine extends CliAcpEngine {
 
   protected async account(): Promise<Account> {
     const method = this.method();
-    if (method === "gemini-api-key") return (await this.secret("GEMINI_API_KEY").catch(() => undefined)) ? { signedIn: true, label: "Gemini API key" } : { signedIn: false };
+    // A key the agent turned away (a revoked one) stays signed out until a sign-in from Settings takes.
+    if (method === "gemini-api-key") return this.seen() !== false && (await this.secret("GEMINI_API_KEY").catch(() => undefined)) ? { signedIn: true, label: "Gemini API key" } : { signedIn: false };
     if (method === "oauth-personal") return { signedIn: this.seen() === true, label: "Google account" };
     return { signedIn: false };
   }
