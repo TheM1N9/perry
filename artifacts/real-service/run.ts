@@ -403,6 +403,9 @@ async function run() {
   await step("perry start before a Quit has finished", async () => {
     const before = his();
     const supervisor = supervisorPid();
+    // A Quit can be over in half a second, before this sees it begin. What perry run started is paused first, so the
+    // Quit has to wait for it (QUIT_MS) and then force it: perry start is sure to come while it is still going.
+    for (const { pid } of before) if (pid !== supervisor) process.kill(pid, "SIGSTOP");
     const quit = command(perry("stop", "--quit"), 60);
     await until("the Quit begun", 20, () => { try { return readFileSync(join(HOME, "service", "stopped"), "utf8").split("\n")[1] === "quit"; } catch { return false; } });
     must(quit.child.exitCode === null, "the Quit had ended by then");
