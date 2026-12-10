@@ -98,7 +98,7 @@ class AnywhereLink(val setup: AnywhereSetup, ports: List<Int>) {
     val secret = setup.secret.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
     val endpoint = Endpoint.bind(EndpointOptions(preset = presetN0(), secretKey = secret, relayMode = setup.relays?.let { RelayMode.customFromUrls(it) }))
     // Closing the endpoint is what ends a dial under way.
-    val limit = scope.launch { delay(DIAL_LIMIT); endpoint.shutdown() }
+    val limit = scope.launch { delay(DIAL_LIMIT); quietly { endpoint.shutdown() } }
     try {
       val made = Line(endpoint, endpoint.connect(EndpointAddr(EndpointId.fromString(setup.perry), null, emptyList()), ALPN))
       if (ended) throw CancellationException("closed")
