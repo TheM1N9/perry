@@ -174,10 +174,12 @@ actor AnywhereCaller {
 
   /// One connection of the app's, for as long as either end wants it.
   func carry(_ socket: LoopbackSocket) async {
-    guard let line = try? await live(), let stream = try? await line.connection.openBi() else { return socket.cut() }
-    let (send, recv) = (stream.send(), stream.recv())
+    guard let line = try? await live() else { return socket.cut() }
+    // Counted before the stream is opened, so the idle watcher doesn't let go of the line meanwhile.
     line.streams += 1
     defer { line.streams -= 1; line.usedAt = .now }
+    guard let stream = try? await line.connection.openBi() else { return socket.cut() }
+    let (send, recv) = (stream.send(), stream.recv())
     let up = Task {
       var stopped = false
       while let bytes = await socket.read() {

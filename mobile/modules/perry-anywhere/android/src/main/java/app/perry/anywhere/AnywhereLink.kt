@@ -154,17 +154,23 @@ class AnywhereLink(val setup: AnywhereSetup, ports: List<Int>) {
 
   /** One connection of the app's, for as long as either end wants it. */
   private suspend fun carry(socket: Socket) {
-    val line: Line
-    val stream = try {
+    val line = try {
       socket.tcpNoDelay = true
-      line = live()
+      live()
+    } catch (_: Exception) {
+      return cut(socket)
+    }
+    // Counted before the stream is opened, so the idle watcher doesn't let go of the line meanwhile.
+    line.streams++
+    val stream = try {
       line.connection.openBi()
     } catch (_: Exception) {
+      line.streams--
+      line.usedAt = now()
       return cut(socket)
     }
     val send = stream.send()
     val recv = stream.recv()
-    line.streams++
     val up = scope.launch {
       var stopped = false
       val buffer = ByteArray(CHUNK)
