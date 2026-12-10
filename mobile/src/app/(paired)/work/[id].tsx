@@ -27,6 +27,7 @@ import { Elapsed, took } from "~/board/tick";
 import { newRequestId } from "~/chats/outbox";
 import { RunSteps } from "~/chats/work";
 import { usePerry } from "~/perry/provider";
+import { computerName } from "~/perry/server";
 import { useUnsent } from "~/perry/unsent";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
@@ -121,7 +122,7 @@ function Item({ view, thread, serverKey }: { view: ThreadView; thread: BoardThre
         <ListSection>
           {engine ? <Fact label="Engine" value={engine} /> : null}
           {engine && thread.holder?.machine ? <View className="ml-4 h-px bg-border-subtle" /> : null}
-          {thread.holder?.machine ? <Fact label="Computer" value={thread.holder.machine} /> : null}
+          {thread.holder?.machine ? <Fact label="Computer" value={computerName(thread.holder.machine)} /> : null}
         </ListSection>
       ) : null}
       {view.plan?.length ? (

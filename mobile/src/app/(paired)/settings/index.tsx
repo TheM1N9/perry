@@ -1,10 +1,10 @@
 // From T3 Code's apps/mobile/src/features/settings/SettingsRouteScreen.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
-// Perry's edits: Perry's own rows in T3's grouped list (the computer and Pause first, this phone's pages, what stays on
+// Perry's edits: Perry's own rows in T3's grouped list (the computer, Pause and Update first, this phone's pages, what stays on
 // the computer, About, Unpair); no search, sidebar or environment filter.
 /**
- * Settings, opened from the gear on Chats: Perry on the computer and whether it is reachable, Pause, this phone's
- * Notifications, Chats and Connection, the app's own update, what is only on the computer, About, and Unpair. Each row is a label and where
- * it stands; the details are a page down.
+ * Settings, opened from the gear on Chats: Perry's computer and whether it is reachable, Pause, updating it, this phone's
+ * Notifications, Chats and Connection, the app's own update, what is only on the computer, About, and Unpair. Each row
+ * is a label and where it stands; the details are a page down.
  */
 import Constants from "expo-constants";
 import { useState } from "react";
@@ -20,6 +20,7 @@ import { connectionWord, pushWord, SettingsPage } from "~/settings/page";
 import { ListActionRow } from "~/t3/components/ui/ListActionRow";
 import { ListSection } from "~/t3/components/ui/ListSection";
 import { SettingsRow } from "~/t3/features/settings/components/SettingsRow";
+import { usePerryUpdate } from "~/updates/perry";
 import { AppUpdateSection } from "~/updates/rows";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
@@ -35,6 +36,7 @@ export default function Settings() {
   const [pauseError, setPauseError] = useState("");
   const pause = usePauseControl({ serverKey: key, view, disabled: !online, onError: setPauseError });
   const retention = useRetention(key, serverId);
+  const update = usePerryUpdate();
   const [ask, sheet] = useAsk();
   const missed = !pause.isPaused ? view?.missed.length ?? 0 : 0;
   const app = Constants.expoConfig?.version ?? "";
@@ -50,8 +52,8 @@ export default function Settings() {
 
   return (
     <SettingsPage testID="settings">
-      <ListSection footer={pauseError || undefined}>
-        <SettingsRow testID="settings-perry" icon="desktopcomputer" label={name ? `Perry on ${name}` : "Perry on your computer"} value={connectionWord(connection)} href="/settings/connection" />
+      <ListSection footer={[pauseError, update.footer].filter(Boolean).join(" ") || undefined}>
+        <SettingsRow testID="settings-perry" icon="desktopcomputer" label={name || "Perry on your computer"} value={connectionWord(connection)} href="/settings/connection" />
         <ListActionRow testID="settings-pause" icon={pause.isPaused ? "play" : "pause"} label={pause.isPaused ? "Resume Perry" : "Pause Perry"}
           detail={view ? pause.isPaused ? "Paused" : "Running" : undefined}
           accessibilityLabel={view ? `${pause.isPaused ? "Resume Perry" : "Pause Perry"}, ${pause.isPaused ? "paused" : "running"}` : undefined} disabled={pause.off} loading={pause.busy} onPress={() => { setPauseError(""); pause.open(); }} />
@@ -59,6 +61,7 @@ export default function Settings() {
           <SettingsRow testID="settings-missed" icon="calendar.badge.clock" label={`${missed === 1 ? "1 schedule" : `${missed} schedules`} missed a run`}
             value="Run now or Skip them on the Board" valuePosition="below" href="/board" />
         ) : null}
+        {update.row}
       </ListSection>
       <ListSection title="This phone">
         <SettingsRow testID="settings-notifications" icon="bell.badge" label="Notifications" value={status.kind === "checking" && !online ? undefined : pushWord(status)} href="/settings/notifications" />
