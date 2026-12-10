@@ -18,7 +18,7 @@ export const SHORTCUTS = {
   talk: {
     label: "Talk to Perry",
     description: "Anywhere, with the desktop pet on: hold, speak, let go.",
-    default: "CommandOrControl+Shift+Space",
+    default: "Alt+Space",
     global: true,
   },
   desktopTalk: {

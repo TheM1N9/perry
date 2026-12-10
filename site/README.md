@@ -9,6 +9,10 @@ pnpm typecheck
 pnpm build && pnpm start
 ```
 
+## Pictures
+
+`public/v7/` holds the page's pictures: painted backdrops and Perry in clay (generated), and `shot-*.png`, real dashboard screens taken from a throwaway Perry with made-up content by `bun artifacts/landing-shots/run.ts` (run from the repo root after `pnpm build`). Re-run it when those screens change.
+
 ## Analytics, speed and logs
 
 The public site uses Vercel Web Analytics and Speed Insights through its `/_vercel/*` routes. These are separate from the local dashboard and do not read its data. Their scripts are loaded by `app/layout.tsx`.
@@ -29,9 +33,9 @@ Sent with `track()` from `lib/analytics.ts`, which lists them with their propert
 
 | Event | Properties | Sent when |
 | --- | --- | --- |
-| `CTA click` | `cta`: `get_perry` or `see_day`; `from`: `nav`, `hero` or `close` | a Get Perry button, or See a day with Perry |
-| `GitHub click` | `link`: `repo` or `install_guide` | the footer's GitHub or Install guide link |
-| `Copy command` | `command`: `install` or `run`; `os`: `unix` or `windows`; `copied`: whether the clipboard took it | a Copy button in Setup |
+| `Download` | `os`: `mac`, `windows`, `linux` or `deb`; `from`: `nav`, `hero` or `close` | a link to a desktop installer |
+| `GitHub click` | `link`: `repo` or `install_guide` | a GitHub, Install guide or Windows & Linux link |
+| `Copy command` | `command`: `install`; `os`: `unix`; `copied`: whether the clipboard took it | the install line's Copy button |
 
 ### Outside Vercel
 

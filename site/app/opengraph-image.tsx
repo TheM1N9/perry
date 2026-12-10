@@ -2,61 +2,46 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ImageResponse } from "next/og";
 
-export const alt = "Perry, the only AI assistant you need.";
+export const alt = "Perry, the AI assistant that lives on your computer. Message it from anywhere; it does the work on your machine.";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
-// ImageResponse can't read woff2, so the card has its own copies of Inter Tight.
-const semibold = await readFile(join(process.cwd(), "app/og/inter-tight-600.woff"));
-const regular = await readFile(join(process.cwd(), "app/og/inter-tight-400.woff"));
+// ImageResponse can't read woff2, so the card has its own copies of Inter Tight, and its own pictures.
+const dir = join(process.cwd(), "app/og");
+const [semibold, regular, logo, wash] = await Promise.all([
+  readFile(join(dir, "inter-tight-600.woff")),
+  readFile(join(dir, "inter-tight-400.woff")),
+  readFile(join(dir, "logo.png")),
+  readFile(join(dir, "wash.jpg")),
+]);
+const dataUrl = (bytes: Buffer, type: string) => `data:${type};base64,${bytes.toString("base64")}`;
 
+/** The share card: the app icon and Perry's name on the site's sunlit page, with the one line that says what he is. */
 export default function Image() {
   return new ImageResponse(
     (
-      <div
-        style={{
-          width: "100%",
-          height: "100%",
-          display: "flex",
-          background: "#f5f5f7",
-          color: "#1d1d1f",
-          fontFamily: "Inter Tight",
-          padding: "72px 80px",
-        }}
-      >
-        <div style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", width: 640 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 14, fontSize: 30, fontWeight: 600 }}>
+      <div style={{ width: "100%", height: "100%", display: "flex", position: "relative", fontFamily: "Inter Tight", color: "#1b1a17", background: "#f6f3ec" }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={dataUrl(wash, "image/jpeg")} width={1200} height={630} style={{ position: "absolute", inset: 0, objectFit: "cover" }} alt="" />
+        <div style={{ position: "absolute", inset: 0, display: "flex", background: "linear-gradient(90deg, rgba(246,243,236,0.92) 0%, rgba(246,243,236,0.7) 48%, rgba(246,243,236,0) 78%)" }} />
+        <div style={{ position: "relative", display: "flex", flexDirection: "column", justifyContent: "space-between", padding: "64px 76px 66px", width: 760 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 16, fontSize: 38, fontWeight: 600, letterSpacing: "-0.03em" }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={dataUrl(logo, "image/png")} width={64} height={64} style={{ borderRadius: 15 }} alt="" />
             Perry
           </div>
-          <div style={{ display: "flex", fontSize: 68, fontWeight: 600, lineHeight: 1.04, letterSpacing: "-0.03em" }}>
-            The only AI assistant you need.
+          <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
+            <div style={{ display: "flex", fontSize: 60, fontWeight: 600, lineHeight: 1.04, letterSpacing: "-0.035em" }}>The AI assistant that lives on your computer.</div>
+            <div style={{ display: "flex", fontSize: 25, lineHeight: 1.35, color: "#4a4740" }}>Message it from WhatsApp, Telegram, your phone or the web. It does the work on your machine and asks before anything leaves.</div>
           </div>
-          <div style={{ display: "flex", fontSize: 28, color: "#6e6e73" }}>Lives in your Telegram. Works on your computer.</div>
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 10, fontSize: 19, color: "#4a4740" }}>
+            {["Free & open source", "Mac · Windows · Linux", "Runs on your AI plan"].map((t) => (
+              <div key={t} style={{ display: "flex", alignItems: "center", flexShrink: 0, whiteSpace: "nowrap", height: 44, padding: "0 18px", borderRadius: 999, background: "rgba(255,255,255,0.75)", border: "1px solid rgba(27,26,23,0.1)" }}>{t}</div>
+            ))}
+          </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", marginLeft: 40, width: 392 }}>
-          {/* The mascot, as drawn in components/mascot/Platypus.tsx (static here: no hooks in ImageResponse). */}
-          <svg width="360" height="393" viewBox="0 0 240 262">
-            <path d="M160 208c34-10 64 2 66 18 2 17-26 24-62 14z" fill="#d9822a" />
-            <path d="M58 152c0-46 28-70 62-70s62 24 62 70v50c0 30-26 42-62 42s-62-12-62-42z" fill="#26b5a9" />
-            <ellipse cx="60" cy="182" rx="10" ry="20" fill="#1b8e85" />
-            <ellipse cx="180" cy="182" rx="10" ry="20" fill="#1b8e85" />
-            <ellipse cx="94" cy="246" rx="20" ry="8" fill="#f5a13a" />
-            <ellipse cx="146" cy="246" rx="20" ry="8" fill="#f5a13a" />
-            <ellipse cx="100" cy="116" rx="13" ry="15" fill="#fff" />
-            <ellipse cx="140" cy="116" rx="13" ry="15" fill="#fff" />
-            <circle cx="98" cy="120" r="5.6" fill="#101214" />
-            <circle cx="138" cy="120" r="5.6" fill="#101214" />
-            <path d="M87.5 110a13 15 0 0 1 25 0z" fill="#1b8e85" />
-            <path d="M127.5 110a13 15 0 0 1 25 0z" fill="#1b8e85" />
-            <path d="M70 148c0-12 24-17 50-17s50 5 50 17c0 15-22 21-50 21s-50-6-50-21z" fill="#f5a13a" />
-            <path d="M78 156c14 7 70 7 84 0" stroke="#d9822a" strokeWidth="2.6" strokeLinecap="round" fill="none" />
-            <g transform="rotate(-7 120 90)">
-              <ellipse cx="120" cy="89" rx="72" ry="11" fill="#4b3326" />
-              <path d="M84 89c2-26 14-38 26-35 6 2 14 2 20 0 12-3 24 9 26 35z" fill="#4b3326" />
-              <path d="M85 80h70v8H85z" fill="#2a1c15" />
-            </g>
-          </svg>
-        </div>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={dataUrl(logo, "image/png")} width={340} height={340} style={{ position: "absolute", right: 70, top: 145, borderRadius: 78, boxShadow: "0 40px 80px rgba(70,50,15,0.35)" }} alt="" />
       </div>
     ),
     {
