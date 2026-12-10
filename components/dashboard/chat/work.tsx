@@ -260,12 +260,23 @@ export function Interrupted({ detail, onRetry, busy = false }: { detail?: string
   </div>;
 }
 
-export function LiveWork({ work, state, omitText, from, since, children }: { work: Turn; state: "working" | "waiting" | "unresponsive"; omitText?: string; from?: number; since?: number; children?: ReactNode }) {
-  return <div className="mb-4" data-work data-work-state={state} data-run={work.runId}>
-    <p className="nums border-b border-border/60 px-1 pb-2 pt-1 text-sm leading-relaxed text-muted-foreground">
-      {state === "unresponsive" ? "Computer unresponsive" : state === "waiting" ? "Waiting for your approval" : <>Working for <Ticking since={Math.max(work.startedAt, since ?? 0)} /></>}
+/**
+ * The reply on its way, from the moment its message is sent: "Working for 12s" over its steps. Before its engine's turn
+ * has begun there are no steps yet, and `status` says where the message is ("Connecting to Claude"); the header is the
+ * same one throughout, timed from `since` (the send), so it carries on into the steps without a jump. `paused`: it
+ * waits for something outside it (a free slot, a usage reset), and says "Waiting for" rather than "Working for".
+ */
+export function LiveWork({ work, state, omitText, from, since, status, children }: {
+  work?: Turn; state: "working" | "paused" | "waiting" | "unresponsive"; omitText?: string; from?: number; since?: number; status?: ReactNode; children?: ReactNode;
+}) {
+  const start = since ?? work?.startedAt;
+  const time = start === undefined ? null : <> for <Ticking since={start} /></>;
+  return <div className="mb-4" data-work data-work-state={state} data-run={work?.runId}>
+    <p className="nums border-b border-border/60 px-1 pb-2 pt-1 text-sm leading-relaxed text-muted-foreground" data-work-header>
+      {state === "unresponsive" ? "Computer unresponsive" : state === "waiting" ? "Waiting for your approval" : <>{state === "paused" ? "Waiting" : "Working"}{time}</>}
     </p>
-    <RunSteps runIds={work.runIds} live held={state === "waiting"} unresponsive={state === "unresponsive"} omitText={omitText} streamsReply from={from} />
+    {work && <RunSteps runIds={work.runIds} live held={state === "waiting"} unresponsive={state === "unresponsive"} omitText={omitText} streamsReply from={from} />}
+    {status}
     {children}
   </div>;
 }

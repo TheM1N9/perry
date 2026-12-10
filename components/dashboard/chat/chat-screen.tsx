@@ -57,7 +57,7 @@ import { InteractiveAnswer } from "./interactive-answer";
 import { ChatFiles } from "./markdown";
 import { MessageEditor, type MessageEdit } from "./message-editor";
 import { LiveReply } from "./live-reply";
-import { MessageRow, PendingRow, type ChatMessage } from "./message";
+import { MessageRow, PendingRow, ReplyInProgress, type ChatMessage } from "./message";
 import { Interrupted, LANDING_MS, pairWork, RunSteps, SLOT_NOTICE_MS, WorkSummary, type Turn } from "./work";
 import { NowAction, ThreadNow, type NowLine } from "./thread-now";
 import { UpNext, type UpNextItem } from "./up-next";
@@ -77,6 +77,8 @@ const TaskBar = dynamic(() => import("../task-bar").then((module) => module.Task
 
 const messageKey = (message: ChatMessage) => message.id;
 const workKey = (work: Turn) => work.runId;
+/** A message's stages before its computer has taken it. */
+const UNCLAIMED: ReadonlySet<NonNullable<ChatMessage["delivery"]>["stage"]> = new Set(["uploading", "sending", "preparing", "transcribing", "queued"]);
 
 type ChatId = Id<"conversations">;
 /**
@@ -84,6 +86,8 @@ type ChatId = Id<"conversations">;
  * `queued`: sent with Queue, so it waits under Up next, not in the conversation.
  */
 type Pending = { id: ChatId | null; scope: string; requestId: string; correlated?: true; text: string; attachments: Attachment[]; baselineCount: number; duringReply: boolean; queued?: boolean; delivery: NonNullable<ChatMessage["delivery"]>;
+  /** When it was sent, which the reply's working time counts from. */
+  createdAt: number;
   /** Not sent: why, and whether it goes again by itself once Perry is reachable. */
   failed?: { error: string; retryable: boolean } };
 /** A queued message being edited in the composer, and the draft the composer had before, given back after. */
@@ -407,9 +411,33 @@ export function ChatScreen() {
   const fileQuery = useOptionalQuery(api.dashboard.getChatFiles, chatArgs);
   const chatFiles = fileQuery.value;
   const { workOf, liveWork, failedWork, compaction: compacting, lastReply } = useMemo(() => pairWork(work ?? [], messages), [work, messages, deadlineRevision]);
-  // A reply is on its way: not one held for a reset (said at the end of the timeline), and not messages sent
-  // during a /compact, which wait behind it under Up next rather than show a reply thinking.
-  const replying = !(summary?.isAgent && !summary.taskId) && !chat?.waiting && Boolean(liveWork || (waiting && compacting?.status !== "running"));
+  // A reply is on its way, held for a usage reset too (its row says so, and the end of the timeline says when), but
+  // not messages sent during a /compact, which wait behind it under Up next rather than show a reply working.
+  const replying = !(summary?.isAgent && !summary.taskId) && Boolean(chat?.waiting || liveWork || (waiting && compacting?.status !== "running"));
+  // The message the reply on its way is for: the oldest of yours not saved yet, listed by the server or still on its way
+  // there. Never a follow-up (one that joins a reply, or sent while one runs): that keeps its own marker. Its stage is said
+  // in the reply's working row, not under it.
+  const replyHead = useMemo(() => {
+    if (!replying) return undefined;
+    const listed = conversation.find((message) => message.role === "user" && message.pending && !message.steer && !message.delivery?.following
+      && message.delivery?.stage !== "stopped" && message.delivery?.stage !== "failed");
+    if (listed) return { key: listed.attachmentKey ?? listed.id, row: listed.id, at: listed.createdAt, delivery: listed.delivery };
+    const sending = shownPending.find((item) => !item.failed && !item.queued && !item.duringReply);
+    return sending && { key: sending.requestId, row: `pending:${sending.requestId}`, at: sending.createdAt, delivery: sending.delivery };
+  }, [replying, conversation, shownPending]);
+  // When it was sent, as first seen: kept by its key (the request id a sent message is listed under), so the working
+  // time does not jump when the server's own time for it replaces this computer's.
+  // `late`: first seen once its computer had taken it (opened or reloaded mid-reply), so any slot wait went unseen here.
+  const [replySent, setReplySent] = useState<{ key: string; at: number; late: boolean } | undefined>(undefined);
+  if (replyHead && replySent?.key !== replyHead.key) setReplySent({ key: replyHead.key, at: replyHead.at, late: !UNCLAIMED.has(replyHead.delivery?.stage ?? "sending") });
+  const sentAt = replyHead && (replySent?.key === replyHead.key ? replySent.at : replyHead.at);
+  // A slot wait is not working time: once a slot frees, the time counts from then. A wait that went unseen here is told by
+  // the turn: one taken a slot notice or more after the send waited, and counts from when it was taken, as whoever
+  // watched saw it. Only when first seen late, so the time never jumps back while watched.
+  const late = replyHead !== undefined && replySent?.key === replyHead.key && replySent.late;
+  const unseenWait = late && sentAt !== undefined && workingSince !== undefined && workingSince - sentAt >= SLOT_NOTICE_MS ? workingSince : 0;
+  const replySince = sentAt !== undefined ? Math.max(sentAt, slot.freedAt ?? 0, unseenWait)
+    : workingSince !== undefined && liveWork ? Math.max(liveWork.startedAt, workingSince) : workingSince;
   const historicalWork = useStableRecords(useMemo(() => [...workOf.values()], [workOf]), workKey);
   const stableWorkOf = useMemo(() => new Map(historicalWork.map((item) => [item.runId, item])), [historicalWork]);
   const rowWork = useMemo(() => new Map([...workOf].map(([id, item]) => [id, stableWorkOf.get(item.runId)])), [workOf, stableWorkOf]);
@@ -693,7 +721,7 @@ export function ChatScreen() {
     const { requestId } = job;
     const optimisticFiles = job.files.map(file => ({ url: URL.createObjectURL(file), fileName: file.name, contentType: file.type || "application/octet-stream" }));
     const row: Pending = {
-      id: job.chatId as ChatId | null, scope: job.scope, requestId, correlated: true, text: job.text, attachments: optimisticFiles, baselineCount: 0,
+      id: job.chatId as ChatId | null, scope: job.scope, requestId, correlated: true, text: job.text, attachments: optimisticFiles, baselineCount: 0, createdAt: job.createdAt,
       duringReply: job.duringReply, ...(job.mode === "queue" ? { queued: true } : {}),
       delivery: !job.args && job.files.length ? { stage: "uploading", upload: { index: 1, total: job.files.length } } : { stage: "sending" },
     };
@@ -829,7 +857,7 @@ export function ChatScreen() {
     outbox.current.set(job.requestId, job);
     void saveOutboxJob(job);
     setPending(items => items.some(item => item.requestId === job.requestId) ? items : [...items, {
-      id: job.chatId as ChatId | null, scope: job.scope, requestId: job.requestId, correlated: true, text: job.text, baselineCount: 0,
+      id: job.chatId as ChatId | null, scope: job.scope, requestId: job.requestId, correlated: true, text: job.text, baselineCount: 0, createdAt: job.createdAt,
       attachments: job.files.map(file => ({ url: URL.createObjectURL(file), fileName: file.name, contentType: file.type || "application/octet-stream" })),
       duringReply: false, ...(job.mode === "queue" ? { queued: true } : {}), delivery: { stage: "failed" },
       failed: { error: job.error ?? "Not sent: the page closed before Perry confirmed it.", retryable: job.retryable ?? true },
@@ -875,7 +903,7 @@ export function ChatScreen() {
     setBusy(true); setError("");
     // The copy being replaced is removed before the new one is listed, so it is not part of the baseline.
     const entry: Pending = {
-      id: selectedId, scope: draftScope, requestId: randomUUID(), text: shown, attachments: source?.attachments ?? [], duringReply: false, delivery: { stage: "sending" },
+      id: selectedId, scope: draftScope, requestId: randomUUID(), text: shown, attachments: source?.attachments ?? [], duringReply: false, delivery: { stage: "sending" }, createdAt: Date.now(),
       baselineCount: messages.filter((message) => message.role === "user" && message.text === shown).length - (source?.text === shown ? 1 : 0),
     };
     try {
@@ -1096,7 +1124,9 @@ export function ChatScreen() {
           {!selectedId ? shownPending.length > 0 ? (
             <div className="flex flex-col gap-4 py-6">
               {shownPending.filter(item => !item.queued || item.failed).map(item => <PendingRow key={item.requestId} text={item.text} attachments={item.attachments} skills={skillNames} delivery={item.delivery}
-                {...unsentActions(item)} />)}
+                replyingTo={replyHead?.row === `pending:${item.requestId}`} {...unsentActions(item)} />)}
+              {/* No chat yet, so nothing streams: the reply's working row until the chat is made and opens. */}
+              {replyHead && <ReplyInProgress since={replySince} stage={replyHead.delivery} engine={engine} />}
             </div>
           ) : (
             <div className="flex flex-col items-center gap-2 py-6 text-center">
@@ -1120,13 +1150,14 @@ export function ChatScreen() {
                 if ("live" in entry) return <Enter key={entry.key} on={enters(entry.key)}>
                   {chat?.taskPlan && chat.taskPlan.plan.length > 0 && <PlanChecklist steps={chat.taskPlan.plan} active={["queued", "running", "blocked"].includes(chat.taskPlan.status)} running={chat.isRunning && chat.taskPlan.status === "running"} />}
                   <LiveReply conversationId={selectedId} onContentChange={followLiveReply} workFrom={entry.from}
-                    work={liveWork} agents={agentsForWork(agents, liveWork)} approving={here.length > 0} unresponsive={chat?.unresponsive} waitingForSlot={waitingForSlot} since={workingSince} />
+                    work={liveWork} agents={agentsForWork(agents, liveWork)} approving={here.length > 0} unresponsive={chat?.unresponsive} waitingForSlot={waitingForSlot}
+                    since={waitingForSlot ? sentAt : replySince} stage={replyHead?.delivery} engine={engine} />
                   {here.map((approval) => <LiveApproval key={approval.id} approval={approval} />)}
                 </Enter>;
                 if ("work" in entry) return <RunSteps key={entry.key} runIds={entry.work.runIds} live={entry.work.status === "running"}
                   held={here.length > 0} unresponsive={Boolean(chat?.unresponsive)} from={entry.from} before={entry.before} />;
                 if ("artifact" in entry) return <InteractiveAnswer key={entry.key} artifact={entry.artifact} />;
-                if ("pending" in entry) return <Enter key={entry.key} on={enters(entry.key)}><PendingRow text={entry.pending.text} attachments={entry.pending.attachments} skills={skillNames} delivery={entry.pending.delivery}
+                if ("pending" in entry) return <Enter key={entry.key} on={enters(entry.key)}><PendingRow text={entry.pending.text} attachments={entry.pending.attachments} skills={skillNames} delivery={entry.pending.delivery} replyingTo={replyHead?.row === entry.key}
                   {...unsentActions(entry.pending)} /></Enter>;
                 const { message } = entry;
                 const quiet = message.role === "assistant" ? hadLive : Boolean(message.attachmentKey && rowMotion.current.known.has(`pending:${message.attachmentKey}`));
@@ -1142,6 +1173,7 @@ export function ChatScreen() {
                   canEdit={!app && !summary?.isAgent}
                   canRegenerate={message.id === lastMessage?.id && !waiting && !app && !summary?.isAgent}
                   canBranch={!app && !summary?.isAgent}
+                  replyingTo={replyHead?.row === message.id}
                   busy={busy}
                   skills={skillNames}
                   onEdit={editRow}

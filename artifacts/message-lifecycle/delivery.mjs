@@ -46,8 +46,25 @@ try {
   process.env.PERRY_E2E_BROWSER ??= process.platform==="win32"?"C:/Program Files/Google/Chrome/Application/chrome.exe":process.platform==="darwin"?"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome":"/usr/bin/google-chrome";
   browser=await openChat(base,key);
   const pageUntil=(expression,label=expression)=>until(()=>browser.evaluate(`Boolean(${expression})`).catch(error=>{if(/context|navigated|closed/.test(String(error)))return false;throw error;}),label);
+  // Page code here is a function run with its arguments as values (Runtime.callFunctionOn), never a script built from them.
+  const inPage=async(fn,...args)=>{
+    const {result:global}=await browser.send("Runtime.evaluate",{expression:"globalThis"});
+    const result=await browser.send("Runtime.callFunctionOn",{functionDeclaration:fn.toString(),objectId:global.objectId,arguments:args.map(value=>({value})),returnByValue:true,awaitPromise:true});
+    if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description??result.exceptionDetails.text);
+    return result.result.value;
+  };
+  const inPageUntil=(label,fn,...args)=>until(()=>inPage(fn,...args).catch(error=>{if(/context|navigated|closed/.test(String(error)))return false;throw error;}),label);
   const row=text=>`Array.from(document.querySelectorAll('[data-role=user], [data-up-next] li')).find(el=>el.textContent.includes(${JSON.stringify(text)}))`;
-  const stage=async(text,value)=>{await pageUntil(`${row(text)}?.querySelector('[data-message-delivery="${value}"]')`,`${text}: ${value}`);check(`${text}: ${value}`,true);};
+  // A message says its stage under it, unless a reply is on its way for it: then that reply's working row says it (queued
+  // long enough, as "Waiting for a free slot"), and once its engine has it ("sent") neither says anything.
+  const stage=async(text,value)=>{await inPageUntil(`${text}: ${value}`,(words,want)=>{
+    const el=Array.from(document.querySelectorAll('[data-role=user], [data-up-next] li')).find(item=>item.textContent.includes(words));
+    if(!el)return false;
+    const own=el.querySelector('[data-message-delivery]');
+    if(own)return own.getAttribute('data-message-delivery')===want;
+    const reply=document.querySelector('[data-reply-stage]')?.getAttribute('data-reply-stage');
+    return want==="sent"?!reply:want==="queued"?reply==="queued"||reply==="waiting-for-slot":reply===want;
+  },text,value);check(`${text}: ${value}`,true);};
   const go=async id=>{await browser.send("Page.navigate",{url:`${base}/chat/${id}`});await pageUntil("document.querySelector('#composer')&&document.readyState==='complete'");};
   const shot=async name=>writeFileSync(join(output,name),Buffer.from((await browser.send("Page.captureScreenshot",{format:"png",captureBeyondViewport:false})).data,"base64"));
   await go(chat);
@@ -77,16 +94,18 @@ try {
   check("phone stage fits without horizontal overflow",await browser.evaluate("document.documentElement.scrollWidth<=innerWidth"));
   check("queue stage is visible without hover",await browser.evaluate(`(()=>{const status=${row(fallback.text)}.querySelector('[data-message-delivery]');const r=status.getBoundingClientRect();return getComputedStyle(status).opacity==='1'&&r.width>0;})()`));
   await call("codex:finishTurn",{token,id:initialTurn,response:"Synthetic completed reply"});
-  await pageUntil(`${row(initial.text)}&&!${row(initial.text)}.querySelector('[data-message-delivery]')`);
+  // The message replied to says nothing under it already, so wait for the reply itself to land.
+  await inPageUntil("Initial message: reply landed",words=>{const el=Array.from(document.querySelectorAll('[data-role=user]')).find(item=>item.textContent.includes(words));
+    return Boolean(el)&&!el.querySelector('[data-message-delivery]')&&Array.from(document.querySelectorAll('[data-role=assistant]')).some(item=>item.textContent.includes('Synthetic completed reply'));},initial.text);
   check("saved history clears transient delivery labels",await browser.evaluate(`!${row(follow.text)}.querySelector('[data-message-delivery]')`));
   await go(heldChat);await stage("Held message","held");
   for(const engine of ["claude","grok"]){
     const other=await call("dashboard:createChat",{key});const entry=await prepare(`${engine} message`,false,other);const turn=await enqueue(entry,engine);
     await go(other);await stage(entry.text,"queued");await call("codex:claimTurn",{token,id:turn});await stage(entry.text,"starting");
+    check(`${engine} uses its own engine label`,await inPage(name=>document.querySelector('[data-reply-stage]').textContent.includes(name),engine==="claude"?"Claude Code":"Grok"));
     if(engine==="grok")await call("codex:streamTurn",{token,id:turn,text:"Actual synthetic engine output without a startup marker"});
     else await call("codex:setCodexTurn",{token,id:turn,codexTurnId:`synthetic-${engine}-turn`});
     await stage(entry.text,"sent");
-    check(`${engine} uses its own engine label`,await browser.evaluate(`${row(entry.text)}.querySelector('[data-message-delivery]').textContent.includes(${JSON.stringify(engine==="claude"?"Claude Code":"Grok")})`));
     await call("codex:finishTurn",{token,id:turn,stopped:true});
   }
   // In a chat of their own, so the message Retry sends leaves the main chat as the steps after these expect it.
@@ -95,14 +114,6 @@ try {
   // The actual send handler runs; only its transport is held, then rejected (until `pass` lets sends through).
   await browser.evaluate(`(()=>{const original=window.fetch;window.__deliveryTransport={};window.fetch=(url,options)=>{if(url==='/api/backend/call'&&!window.__deliveryTransport.pass&&JSON.parse(options?.body||'{}').path==='dashboard:sendChat')return new Promise(resolve=>{window.__deliveryTransport.release=()=>resolve(new Response(JSON.stringify({error:'Synthetic send rejected'}),{status:400,headers:{'content-type':'application/json'}}));});return original(url,options);};document.querySelector('#composer').focus();return true;})()`);
   // A rejected send stays in the chat as it was written, with Retry, Edit and Discard; nothing goes back silently.
-  // Page code here is a function run with its arguments as values (Runtime.callFunctionOn), never a script built from them.
-  const inPage=async(fn,...args)=>{
-    const {result:global}=await browser.send("Runtime.evaluate",{expression:"globalThis"});
-    const result=await browser.send("Runtime.callFunctionOn",{functionDeclaration:fn.toString(),objectId:global.objectId,arguments:args.map(value=>({value})),returnByValue:true,awaitPromise:true});
-    if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description??result.exceptionDetails.text);
-    return result.result.value;
-  };
-  const inPageUntil=(label,fn,...args)=>until(()=>inPage(fn,...args).catch(error=>{if(/context|navigated|closed/.test(String(error)))return false;throw error;}),label);
   /** The failed row holding `text`, and what it says and offers. */
   const failedState=text=>inPage(words=>{
     const row=Array.from(document.querySelectorAll('[data-pending=failed]')).find(el=>el.textContent.includes(words));
