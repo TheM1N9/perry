@@ -74,8 +74,10 @@ export const sweep = internalMutation({
       trouble.set(kind, { key: stateKey(kind, `${level}:${window?.label ?? "limit"}:${hourOf(window?.resetsAt ?? hit?.at)}`), text: `${warning.title}. ${warning.detail}` });
     }
     if (outChanged) await ctx.db.patch(install._id, { engineOutSince: outSince });
-    // What was still waiting to be said of an engine with nothing wrong now is let go.
-    const closures = await settleNotices(ctx, new Set(ENGINES.filter((kind) => !trouble.has(kind)).map((kind) => `engine-${kind}`)),
+    // What was still waiting to be said of an engine that is well again is let go.
+    // Only an engine that is signed in with room is past its trouble: one that is out of view (its computer off, uninstalled) is not.
+    const recovered = ENGINES.filter((kind) => !trouble.has(kind) && ready(kind) && (!usage[kind] || standing(usage[kind], now).level === "ok"));
+    const closures = await settleNotices(ctx, new Set(recovered.map((kind) => `engine-${kind}`)),
       (topic, key) => {
         const label = ENGINE_LABELS[topic.slice("engine-".length) as EngineKind] ?? "An engine";
         return key.includes(":signed-out:") ? `${label} is signed in again.` : `${label} has room on its plan again.`;
