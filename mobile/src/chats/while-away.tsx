@@ -11,7 +11,8 @@ import { Button, Text } from "~/ui";
 
 /** When this phone last looked, and the gap still to be told if it was not dismissed: kept, so a closed app tells it when it opens. */
 type Kept = { looked?: number; pending?: number };
-const KEPT = "away";
+/** One file for each Perry paired, so a phone paired anew to another computer starts clean. */
+const keptOf = (serverId: string) => `away-${serverId}`;
 
 const href = (ref: AwayRef) => {
   switch (ref.kind) {
@@ -23,7 +24,8 @@ const href = (ref: AwayRef) => {
 };
 
 /** From when this phone was away, or null: checked when the app comes to the front, and every few minutes while it is. */
-function useAwaySince(): [number | null, () => void] {
+function useAwaySince(serverId: string): [number | null, () => void] {
+  const KEPT = keptOf(serverId);
   const [since, setSince] = useState<number | null>(() => readKeptNow<Kept>(KEPT)?.pending ?? null);
   useEffect(() => {
     const look = () => {
@@ -38,13 +40,13 @@ function useAwaySince(): [number | null, () => void] {
     const timer = setInterval(() => { if (AppState.currentState === "active") look(); }, LOOK_MS);
     const subscription = AppState.addEventListener("change", (state) => { if (state === "active") look(); });
     return () => { clearInterval(timer); subscription.remove(); };
-  }, []);
+  }, [KEPT]);
   return [since, () => { writeKept(KEPT, { looked: serverNow() }); setSince(null); }];
 }
 
 /** What happened since this phone last looked, once, after a few hours away: the same lines the dashboard shows. */
-export function WhileAway({ serverKey }: { serverKey: string }) {
-  const [since, dismiss] = useAwaySince();
+export function WhileAway({ serverKey, serverId }: { serverKey: string; serverId: string }) {
+  const [since, dismiss] = useAwaySince(serverId);
   const summary = useOptionalQuery(api.away.summary, since === null ? "skip" : { key: serverKey, since }, { missingOk: true }).value;
   const seen = useMutation(api.away.seen);
   const done = () => { dismiss(); void seen({ key: serverKey, at: serverNow() }).catch(() => {}); };

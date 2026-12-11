@@ -34,10 +34,12 @@ export type AwaySummary = {
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
-/** The chat's name, or nothing when it is gone (deleted chats are left out). */
+/** The chat's name, or nothing when it is gone (deleted chats are left out) or it is a built-in job's, which runs all day and is never news. */
 async function chatName(ctx: QueryCtx, id: Id<"conversations">): Promise<string | null> {
   const chat = await ctx.db.get(id);
-  return chat ? chat.title?.trim() || "A chat" : null;
+  if (!chat) return null;
+  if (chat.jobId && (await ctx.db.get(chat.jobId))?.builtin) return null;
+  return chat.title?.trim() || "A chat";
 }
 
 export const summary = query({
