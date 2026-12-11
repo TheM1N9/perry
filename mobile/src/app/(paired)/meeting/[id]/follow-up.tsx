@@ -40,7 +40,7 @@ export default function FollowUp() {
     asked.current = true;
     void draft({ key, id: meeting.id }).catch((cause: unknown) => setSaid(errorText(cause)));
   }, [meeting, offline, draft, key]);
-  const writing = followUp?.state === "writing" || (meeting?.status === "done" && !followUp && !said);
+  const writing = followUp?.state === "writing" || (meeting?.status === "done" && !followUp && !said && !offline);
   return (
     <View className="flex-1 bg-screen">
       <Stack.Screen options={{ title: "Follow-up" }} />

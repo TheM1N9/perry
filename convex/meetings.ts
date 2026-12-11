@@ -41,8 +41,8 @@ const MOST_ATTEMPTS = 3;
 const WRITING_TTL_MS = 24 * 60 * 60_000;
 /** The calendar is read this far ahead. */
 const LOOK_AHEAD_MS = 24 * 60 * 60_000;
-/** A follow-up draft nobody wrote by then says so, rather than saying "writing" for ever. */
-const FOLLOW_UP_TTL_MS = 10 * 60_000;
+/** A follow-up draft nobody wrote by then (counted from when a runner took it, else from when it was asked for) says so, rather than saying "writing" for ever. */
+const FOLLOW_UP_TTL_MS = 15 * 60_000;
 /** "Started by mistake?" can throw away a meeting that ended this recently, and none older. */
 const DISCARD_MS = 10 * 60_000;
 /** Notes written this recently are announced by the pet that recorded them. */
@@ -682,8 +682,8 @@ export const pendingFollowUps = query({
     await authenticate(ctx, args.token);
     if (await pausedAt(ctx)) return [];
     const engine = (await ctx.db.query("installation").first())?.meetingEngine;
-    // The newest finished meetings: a draft is asked for on one the owner has open, and the ones before go unlooked at.
-    const rows = await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "done")).order("desc").take(100);
+    // Finished meetings, each a small row (words are in another table): a draft may be asked for on any of them.
+    const rows = await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "done")).collect();
     return rows.filter((row) => row.followUp?.state === "writing" && !row.followUp.claim).slice(0, 3).map((row) => ({ id: row._id, ...(engine ? { engine } : {}) }));
   },
 });
@@ -776,8 +776,8 @@ export const sweep = internalMutation({
       if ((row.endedAt ?? row.startedAt) < now - WRITING_TTL_MS) await ctx.db.patch(row._id, { status: "failed", error: "No engine was free to write this up. The transcript is safe; try again." });
       else if (row.claimedAt && row.claimedAt < now - CLAIM_MS) await ctx.db.patch(row._id, { claim: undefined, claimedAt: undefined });
     }
-    for (const row of await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "done")).order("desc").take(100)) {
-      if (row.followUp?.state === "writing" && row.followUp.at < now - FOLLOW_UP_TTL_MS) {
+    for (const row of await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "done")).collect()) {
+      if (row.followUp?.state === "writing" && (row.followUp.claimedAt ?? row.followUp.at) < now - FOLLOW_UP_TTL_MS) {
         const { claim: _claim, claimedAt: _claimedAt, ...kept } = row.followUp;
         await ctx.db.patch(row._id, { followUp: { ...kept, state: "failed", error: "No engine was free to draft this. Try again." } });
       }

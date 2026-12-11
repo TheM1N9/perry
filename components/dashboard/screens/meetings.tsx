@@ -212,6 +212,8 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
   const [jump, setJump] = useState<{ at: number; n: number }>();
   const [rewriting, setRewriting] = useState(false);
   const [following, setFollowing] = useState(false);
+  // The first request for a draft was refused: the dialog says so and offers it again, rather than waiting for one.
+  const [askFailed, setAskFailed] = useState(false);
   const draft = useMutation(api.meetings.draftFollowUp);
   const titleBox = useRef<HTMLInputElement>(null);
   // Set by the menu's Rename, read when the menu hands back the focus.
@@ -251,9 +253,13 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
     toast.success("Transcript copied.");
   };
   const showAt = (at: number) => { setJump((last) => ({ at, n: (last?.n ?? 0) + 1 })); setTranscript(true); };
+  const requestDraft = async () => {
+    setAskFailed(false);
+    if (!await attempt(() => draft({ key, id: meeting.id }))) setAskFailed(true);
+  };
   const openFollowUp = () => {
     setFollowing(true);
-    if (!meeting.followUp) void attempt(() => draft({ key, id: meeting.id }));
+    if (!meeting.followUp) void requestDraft();
   };
   const askPerry = async () => {
     const chat = await createChat({ key });
@@ -263,7 +269,7 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
 
   return <>
     <TopBar actions={<>
-      <Button size="sm" variant="ghost" aria-pressed={transcript} className={cn(transcript && "bg-muted")} onClick={() => setTranscript(!transcript)}><TextQuoteIcon />Transcript</Button>
+      <Button size="sm" variant="ghost" aria-pressed={transcript} className={cn(transcript && "bg-muted")} onClick={() => { setTranscript(!transcript); setJump(undefined); }}><TextQuoteIcon />Transcript</Button>
       <DropdownMenu>
         <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Meeting options" />}><MoreHorizontalIcon /></DropdownMenuTrigger>
         {/* Rename hands the focus to the title once the menu has closed, so the menu doesn't take it back. */}
@@ -342,10 +348,10 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
           </>}
         </div>
       </main>
-      {transcript && <TranscriptPanel meeting={meeting} jump={jump} onClose={() => setTranscript(false)} />}
+      {transcript && <TranscriptPanel meeting={meeting} jump={jump} onClose={() => { setTranscript(false); setJump(undefined); }} />}
     </div>
     <RewriteDialog meeting={meeting} open={rewriting} onOpenChange={setRewriting} />
-    <FollowUpDialog meeting={meeting} open={following} onOpenChange={setFollowing} />
+    <FollowUpDialog meeting={meeting} open={following} failed={askFailed} onDraft={requestDraft} onOpenChange={setFollowing} />
   </>;
 }
 /** Problems with the recording, one line each, above the notes. */
@@ -433,9 +439,7 @@ function RewriteDialog({ meeting, open, onOpenChange }: { meeting: MeetingView; 
 }
 
 /** The follow-up email: drafted from the notes, kept on the meeting. Copy it or open it in the mail app; Perry sends nothing. */
-function FollowUpDialog({ meeting, open, onOpenChange }: { meeting: MeetingView; open: boolean; onOpenChange: (open: boolean) => void }) {
-  const { dashboardKey: key } = useSession();
-  const draft = useMutation(api.meetings.draftFollowUp);
+function FollowUpDialog({ meeting, open, failed, onDraft, onOpenChange }: { meeting: MeetingView; open: boolean; failed: boolean; onDraft: () => Promise<unknown>; onOpenChange: (open: boolean) => void }) {
   const followUp = meeting.followUp;
   const writing = followUp?.state === "writing";
   const to = emailsOf(meeting.attendees);
@@ -450,11 +454,11 @@ function FollowUpDialog({ meeting, open, onOpenChange }: { meeting: MeetingView;
           {followUp?.state === "failed" && <p role="alert" className="text-sm text-destructive">{followUp.error ?? "Couldn’t draft this."}</p>}
           {followUp?.body !== undefined
             ? <FollowUpForm key={`${followUp.at}`} subject={followUp.subject ?? ""} body={followUp.body} to={to} />
-            : !followUp && <div role="status" className="flex items-center gap-3 py-6 text-sm"><Spinner />Drafting from your notes…</div>}
+            : !followUp && !failed && <div role="status" className="flex items-center gap-3 py-6 text-sm"><Spinner />Drafting from your notes…</div>}
         </>}
       <DialogFooter>
         <Button variant="ghost" onClick={() => onOpenChange(false)}>Close</Button>
-        {followUp && !writing && <ActionButton variant="outline" action={() => draft({ key, id: meeting.id })}><RefreshCwIcon />{followUp.state === "failed" ? "Try again" : "Draft again"}</ActionButton>}
+        {(followUp || failed) && !writing && <ActionButton variant="outline" action={onDraft}><RefreshCwIcon />{followUp?.state === "done" ? "Draft again" : "Try again"}</ActionButton>}
       </DialogFooter>
     </DialogContent>
   </Dialog>;
@@ -522,6 +526,8 @@ function TranscriptPanel({ meeting, jump, onClose }: { meeting: MeetingView; jum
   // An action item's time: the line said then is shown and marked, wherever it is among the earlier speech.
   const [marked, setMarked] = useState<number>();
   const jumped = useRef<number | undefined>(undefined);
+  // The marked line is scrolled to once it is on the page, which after a search is cleared is a render later.
+  const pending = useRef(false);
   useLayoutEffect(() => {
     if (!jump || !segments || jumped.current === jump.n) return;
     const said = segments.filter((segment) => segment.text);
@@ -532,13 +538,16 @@ function TranscriptPanel({ meeting, jump, onClose }: { meeting: MeetingView; jum
     setSearch("");
     setVisibleSegments((count) => Math.max(count, said.length - index));
     following.current = false;
+    pending.current = true;
     setMarked(said[index].seq);
   }, [jump, segments]);
   useLayoutEffect(() => {
     const list = box.current;
-    const line = marked === undefined ? null : list?.querySelector<HTMLElement>(`[data-seq="${marked}"]`);
-    if (list && line) list.scrollTop += line.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 3;
-  }, [marked, jump?.n]);
+    const line = marked === undefined || !pending.current ? null : list?.querySelector<HTMLElement>(`[data-seq="${marked}"]`);
+    if (!list || !line) return;
+    pending.current = false;
+    list.scrollTop += line.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 3;
+  }, [marked, jump?.n, search, visibleSegments]);
   const matches = (text: string) => !search || text.toLocaleLowerCase().includes(search.toLocaleLowerCase());
   const shown = (segments ?? []).filter((segment) => segment.text && matches(segment.text));
   return <aside ref={panel} aria-label="Transcript" onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) onClose(); }}

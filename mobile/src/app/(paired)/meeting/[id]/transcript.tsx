@@ -36,9 +36,13 @@ export default function Transcript() {
   // The kept transcript, shown because Perry can't answer: said so, as the notes page says it.
   // An action item's time: the line said then is marked and scrolled to, once, wherever it is in the call.
   const target = at !== undefined && Number.isFinite(Number(at)) ? Number(at) : undefined;
-  const mark = target === undefined || !said ? -1 : said.reduce((found, segment, index) => (segment.startMs <= target ? index : found), 0);
+  const mark = target === undefined || !said?.length ? -1 : said.reduce((found, segment, index) => (segment.startMs <= target ? index : found), 0);
   const list = useRef<FlatList<MeetingSegment>>(null);
   const scrolled = useRef(false);
+  // A far line is not measured until the list has gone near it: it goes to where it roughly is, then is asked again.
+  const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const tries = useRef(0);
+  useEffect(() => () => clearTimeout(retry.current), []);
   useEffect(() => {
     if (mark < 0 || scrolled.current) return;
     scrolled.current = true;
@@ -50,16 +54,17 @@ export default function Transcript() {
       <Stack.Screen options={{ title: "Transcript" }} />
       <FlatList
         ref={list}
-        // Far lines are measured when scrolled to: the list goes to where they roughly are, then is asked again.
         onScrollToIndexFailed={(info) => {
+          if (tries.current++ >= 6) return;
           list.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
-          scrolled.current = false;
+          clearTimeout(retry.current);
+          retry.current = setTimeout(() => list.current?.scrollToIndex({ index: info.index, viewPosition: 0.3, animated: false }), 120);
         }}
         testID="meeting-transcript-page"
         data={said ?? []}
         keyExtractor={(segment) => String(segment.seq)}
         contentInsetAdjustmentBehavior="automatic"
-        initialNumToRender={Math.max(30, mark + 6)}
+        initialNumToRender={30}
         contentContainerStyle={{ width: "100%", maxWidth: 640, alignSelf: "center", paddingHorizontal: 16, paddingTop: 12, paddingBottom: 40, gap: 18 }}
         ListHeaderComponent={
           <View className="gap-3">
