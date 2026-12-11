@@ -31,6 +31,10 @@ const hourOf = (at: number | undefined) => at === undefined ? 0 : Math.round(at 
 /** A plan window is a state of its own: the notice is said once for each reset of it. */
 const stateKey = (kind: EngineKind, state: string) => `engine:${kind}:${state}`;
 
+/**
+ * Every few minutes, and cheap: the computers and the engines they reported are read from the few runner rows,
+ * and the runs of the week (to know which engines are relied on) only when some engine is in trouble.
+ */
 export const sweep = internalMutation({
   args: {},
   returns: v.null(),
@@ -40,53 +44,51 @@ export const sweep = internalMutation({
     const now = Date.now();
     const runners = await liveRunners(ctx);
     const online = runners.filter(isOnline);
-    // Nothing is known of a computer that is off: its engines are neither signed out nor in (a computer gone for long is #597's).
+    // Nothing is known of a computer that is off: its engines are neither signed out nor in (a computer gone for long is computerHealth's).
     if (!online.length) return null;
-    const reliedOn = new Set<EngineKind>(await usedEngines(ctx));
-    for (const kind of [await defaultEngine(ctx), await guestEngine(ctx), install.meetingEngine]) if (kind) reliedOn.add(kind);
     const usage = usageByEngine(runners);
     const ready = (kind: EngineKind) => online.some((runner) => engineReady(runner, kind));
     const installedOn = (kind: EngineKind) => online.filter((runner) => statusesOf(runner).some((status) => status.kind === kind && status.installed));
     const timeZone = install.timezone;
-    // Another signed-in engine with room, for the owner to pick if they choose: never picked for them.
-    const other = (kind: EngineKind) => ENGINES.filter((engine) => engine !== kind && ready(engine) && roomOf(engine, usage[engine], now, BACKGROUND_CAP).state === "room")
-      .sort((a, b) => Number(reliedOn.has(b)) - Number(reliedOn.has(a)))[0];
+
+    // What is wrong with each engine now, if anything: signed out, or its plan low (a window of a day or more) or used up.
+    const trouble = new Map<EngineKind, { key: string; text: string }>();
     const outSince = { ...install.engineOutSince };
     let outChanged = false;
-    const speaks = noticeOn(install.notices, "health");
-    /** Engines with nothing wrong now: what was still waiting to be said of them is let go. */
-    const fine = new Set<string>();
-    const say = async (key: string, text: string, kind: EngineKind) => {
-      if (!speaks || await noticeSaid(ctx, key)) return;
-      await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "health", key, text, topic: `engine-${kind}` });
-    };
-
-    for (const kind of reliedOn) {
-      const label = ENGINE_LABELS[kind];
+    for (const kind of ENGINES) {
       const where = installedOn(kind);
-      // Signed out: installed on a computer that is on, and signed in on none of them.
       if (where.length && !ready(kind)) {
         if (outSince[kind] === undefined) { outSince[kind] = now; outChanged = true; }
-        if (now - outSince[kind]! < SIGNED_OUT_FOR_MS) continue;
-        const names = where.map((runner) => runner.name).join(", ");
-        await say(stateKey(kind, `signed-out:${outSince[kind]}`), `${label} is signed out on ${names}, so replies and background jobs that use it wait. Sign in again in Settings → Engines.`, kind);
+        // A short sign-out is a computer restarting or a read that failed: not yet something to say.
+        if (now - outSince[kind]! >= SIGNED_OUT_FOR_MS) {
+          trouble.set(kind, { key: stateKey(kind, `signed-out:${outSince[kind]}`), text: `${ENGINE_LABELS[kind]} is signed out on ${where.map((runner) => runner.name).join(", ")}, so replies and background jobs that use it wait. Sign in again in Settings → Engines.` });
+        }
         continue;
       }
       if (outSince[kind] !== undefined) { delete outSince[kind]; outChanged = true; }
-      if (!ready(kind)) continue;
+      if (!ready(kind) || !usage[kind]) continue;
       const { level, window, hit } = standing(usage[kind], now);
-      const warning = limitWarning(kind, usage[kind], now, timeZone);
-      if (!warning || level === "ok") fine.add(`engine-${kind}`);
-      if (!warning || level === "ok" || (level === "low" && window?.minutes !== undefined && window.minutes < DAY_MIN)) continue;
-      const instead = other(kind);
-      const suggestion = instead ? ` ${ENGINE_LABELS[instead]} is signed in and has room: say so if you want to use it until then (Settings → Engines).` : "";
+      const warning = level === "ok" ? null : limitWarning(kind, usage[kind], now, timeZone);
+      if (!warning || (level === "low" && window?.minutes !== undefined && window.minutes < DAY_MIN)) continue;
       // Once for each reset of the window that decides it; a limit with no reset to name, once for each time it was hit.
-      await say(stateKey(kind, `${level}:${window?.label ?? "limit"}:${hourOf(window?.resetsAt ?? hit?.at)}`), `${warning.title}. ${warning.detail}${suggestion}`, kind);
+      trouble.set(kind, { key: stateKey(kind, `${level}:${window?.label ?? "limit"}:${hourOf(window?.resetsAt ?? hit?.at)}`), text: `${warning.title}. ${warning.detail}` });
     }
-    // An engine no longer relied on is let go, so a new sign-out later counts as new.
-    for (const kind of Object.keys(outSince)) if (!reliedOn.has(kind as EngineKind)) { delete outSince[kind]; outChanged = true; }
-    await withdrawNotices(ctx, fine);
     if (outChanged) await ctx.db.patch(install._id, { engineOutSince: outSince });
+    // What was still waiting to be said of an engine with nothing wrong now is let go.
+    await withdrawNotices(ctx, new Set(ENGINES.filter((kind) => !trouble.has(kind)).map((kind) => `engine-${kind}`)));
+    if (!trouble.size || !noticeOn(install.notices, "health")) return null;
+
+    // Only the engines the owner relies on are worth a notice: the default, the one for chats with other people, for meetings, or any Perry ran on this week.
+    const reliedOn = new Set<EngineKind>(await usedEngines(ctx));
+    for (const kind of [await defaultEngine(ctx), await guestEngine(ctx), install.meetingEngine]) if (kind) reliedOn.add(kind);
+    for (const [kind, found] of trouble) {
+      if (!reliedOn.has(kind) || await noticeSaid(ctx, found.key)) continue;
+      // Another signed-in engine with room, for the owner to pick if they choose: never picked for them.
+      const instead = ENGINES.filter((engine) => engine !== kind && ready(engine) && roomOf(engine, usage[engine], now, BACKGROUND_CAP).state === "room")
+        .sort((a, b) => Number(reliedOn.has(b)) - Number(reliedOn.has(a)))[0];
+      const suggestion = instead && !found.key.includes(":signed-out:") ? ` ${ENGINE_LABELS[instead]} is signed in and has room: say so if you want to use it until then (Settings → Engines).` : "";
+      await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "health", key: found.key, text: `${found.text}${suggestion}`, topic: `engine-${kind}` });
+    }
     return null;
   },
 });
