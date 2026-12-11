@@ -7,6 +7,8 @@ import { router, Stack } from "expo-router";
 import { useEffect, useState } from "react";
 import { Alert, BackHandler, Linking, ScrollView, View } from "react-native";
 import { useMeetingRecording } from "~/library/record";
+import { usePerry } from "~/perry/provider";
+import { UPDATE_PERRY_TO_RECORD } from "~/perry/skew";
 import { AppText as Text, AppTextInput } from "~/t3/components/ui/AppText";
 import { Button } from "~/t3/components/ui/Button";
 
@@ -21,6 +23,9 @@ const clockOf = (ms: number) => {
 
 export default function RecordMeeting() {
   const recording = useMeetingRecording();
+  const { connection } = usePerry();
+  // Known only while connected; when Perry is out of reach the first start says what is wrong.
+  const unsupported = connection.status === "online" && !connection.version.phoneRecording;
   const [title, setTitle] = useState("");
   const { phase, doneId } = recording;
   const live = phase === "recording" || phase === "paused" || phase === "finishing";
@@ -51,7 +56,8 @@ export default function RecordMeeting() {
       {/* Back would leave the recording; Stop ends it. */}
       <Stack.Screen options={{ title: "Record a meeting", headerBackVisible: !live, gestureEnabled: !live }} />
       <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 16, paddingBottom: 48, gap: 16, maxWidth: 640, width: "100%", alignSelf: "center" }} keyboardShouldPersistTaps="handled">
-        {!live && phase !== "done" ? (
+        {unsupported && !live && phase !== "done" ? <Text accessibilityRole="alert" className="text-base text-foreground">{UPDATE_PERRY_TO_RECORD}</Text> : null}
+        {!unsupported && !live && phase !== "done" ? (
           <View className="gap-4">
             <Text className="text-base text-foreground">Perry writes the meeting up when you stop, like the ones the desktop pet records.</Text>
             <AppTextInput

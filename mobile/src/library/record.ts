@@ -20,6 +20,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { sizeOf, uploadFile, type LocalFile } from "~/chats/files";
 import { usePerry } from "~/perry/provider";
+import { skewMessage, UPDATE_PERRY_TO_RECORD } from "~/perry/skew";
 
 /** Each file holds this much recording: short enough for a long meeting to be written down as it goes (and for Perry's local Whisper, which reads ten minutes at most). */
 export const PIECE_MS = 8 * 60_000;
@@ -196,8 +197,9 @@ export function useMeetingRecording() {
     } catch (error) {
       if (state.id) void client.mutation(api.meetings.abandonPhone, { key, id: state.id }).catch(() => {});
       state.id = null;
+      void setAudioModeAsync({ allowsRecording: false, allowsBackgroundRecording: false }).catch(() => {});
       setPhaseNow("idle");
-      if (state.mounted) setProblem({ message: `Couldn't start recording: ${error instanceof Error ? error.message : String(error)}` });
+      if (state.mounted) setProblem({ message: skewMessage(error, (e) => `Couldn't start recording: ${e instanceof Error ? e.message : String(e)}`, UPDATE_PERRY_TO_RECORD) });
     }
   }, [client, key, openRecorder, recorder]);
 
