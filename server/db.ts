@@ -1,6 +1,6 @@
 import { ORDINARY_NOTES, noteWriteTags } from "../lib/notes-read-dependencies";
 import { randomBytes } from "node:crypto";
-import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 import { protectCredential } from "../convex/lib/credential-encryption";
 import { migrateCredentialDatabase } from "./credential-encryption";
 import { merge, senderHasAll, SINGLETON_TABLES, singletonId, type Meta, type WireRow } from "./sync/core";
@@ -137,8 +137,18 @@ const phrase = (term: string) => `"${term.replace(/"/g, '""')}"`;
 
 // --- The store ---------------------------------------------------------------
 
+/** How many compiled statements a store keeps; past it, the least recently used goes. */
+const STATEMENT_CACHE = 256;
+
 export class Store {
   private lastCreation = 0;
+  /**
+   * Compiled statements by their SQL, so each is compiled once instead of on every read and write (compiling was a fifth
+   * of the server's CPU under load). One being iterated is lent to that iteration alone: the same SQL asked for
+   * meanwhile is compiled afresh and not kept. Weakly held, so an iteration dropped unfinished doesn't keep it.
+   */
+  private statements = new Map<string, StatementSync>();
+  private iterating = new WeakSet<StatementSync>();
   private vectors = new Map<string, VectorIndex>();
   /** Two-way sync's record of each write (server/sync/tracker.ts); set by the runtime. */
   sync: Tracker | null = null;
@@ -175,7 +185,7 @@ export class Store {
   private ensureSearch(table: string, index: SearchDef) {
     const name = `search:${table}:${index.name}`;
     const version = `${SEARCH_VERSION}:${index.searchField}:${TOKENIZER}`;
-    const known = (this.sql.prepare("SELECT version FROM _indexes WHERE name = ?").get(name) as { version: string } | undefined)?.version;
+    const known = (this.prepare("SELECT version FROM _indexes WHERE name = ?").get(name) as { version: string } | undefined)?.version;
     const fts = searchTable(table, index.name);
     const ids = searchIds(table, index.name);
     const field = extract(index.searchField).replace("doc,", "new.doc,");
@@ -203,7 +213,7 @@ export class Store {
       DELETE FROM ${fts} WHERE rowid = (SELECT rowid FROM ${ids} WHERE id = old._id);
       DELETE FROM ${ids} WHERE id = old._id;
     END`);
-    const counts = this.sql.prepare(`SELECT (SELECT count(*) FROM ${docTable(table)}) AS docs, (SELECT count(*) FROM ${ids}) AS indexed`).get() as { docs: number; indexed: number };
+    const counts = this.prepare(`SELECT (SELECT count(*) FROM ${docTable(table)}) AS docs, (SELECT count(*) FROM ${ids}) AS indexed`).get() as { docs: number; indexed: number };
     if (known === version && counts.docs === counts.indexed) return;
     this.sql.exec("BEGIN IMMEDIATE");
     try {
@@ -211,7 +221,7 @@ export class Store {
       this.sql.exec(`DELETE FROM ${ids}`);
       this.sql.exec(`INSERT INTO ${ids} (id) SELECT _id FROM ${docTable(table)} ORDER BY _creationTime`);
       this.sql.exec(`INSERT INTO ${fts} (rowid, body) SELECT i.rowid, coalesce(${extract(index.searchField).replace("doc,", "d.doc,")}, '') FROM ${ids} i JOIN ${docTable(table)} d ON d._id = i.id`);
-      this.sql.prepare("INSERT INTO _indexes (name, version) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET version = excluded.version").run(name, version);
+      this.prepare("INSERT INTO _indexes (name, version) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET version = excluded.version").run(name, version);
       this.sql.exec("COMMIT");
     } catch (error) {
       this.sql.exec("ROLLBACK");
@@ -224,8 +234,8 @@ export class Store {
     const terms = searchTerms(text);
     if (!terms.length) return null;
     const typing = !/\s$/.test(text);
-    const total = (this.sql.prepare(`SELECT count(*) AS n FROM ${searchIds(table, index)}`).get() as { n: number }).n;
-    const vocab = this.sql.prepare(`SELECT doc FROM ${searchVocab(table, index)} WHERE term = ?`);
+    const total = (this.prepare(`SELECT count(*) AS n FROM ${searchIds(table, index)}`).get() as { n: number }).n;
+    const vocab = this.prepare(`SELECT doc FROM ${searchVocab(table, index)} WHERE term = ?`);
     // A word that splits into several (a code, a date) is kept: it is a phrase, and phrases are rare.
     const common = (term: string) => /^[\p{L}\p{N}\p{M}]+$/u.test(term) && ((vocab.get(term.normalize("NFD").replace(/[̀-ͯ]/g, "")) as { doc: number } | undefined)?.doc ?? 0) > Math.max(50, total * COMMON_SHARE);
     const rare = terms.filter((term) => !common(term));
@@ -272,6 +282,21 @@ export class Store {
     return this.lastCreation;
   }
 
+  /** The compiled statement for this SQL: the kept one, unless an iteration has it now. */
+  private prepare(sqlText: string): StatementSync {
+    const kept = this.statements.get(sqlText);
+    if (kept && !this.iterating.has(kept)) {
+      this.statements.delete(sqlText);
+      this.statements.set(sqlText, kept);
+      return kept;
+    }
+    const statement = this.sql.prepare(sqlText);
+    if (kept) return statement;
+    this.statements.set(sqlText, statement);
+    if (this.statements.size > STATEMENT_CACHE) this.statements.delete(this.statements.keys().next().value!);
+    return statement;
+  }
+
   private table(name: string): TableDef {
     const def = this.tables[name];
     if (!def) throw new Error(`No table named "${name}" in the schema.`);
@@ -280,7 +305,7 @@ export class Store {
 
   tableOf(id: unknown): string | null {
     if (typeof id !== "string" || !id) return null;
-    const row = this.sql.prepare("SELECT tbl FROM _ids WHERE id = ?").get(id) as { tbl: string } | undefined;
+    const row = this.prepare("SELECT tbl FROM _ids WHERE id = ?").get(id) as { tbl: string } | undefined;
     return row?.tbl ?? null;
   }
 
@@ -292,12 +317,12 @@ export class Store {
   idTable(id: unknown): string | null {
     const table = this.tableOf(id);
     if (table || typeof id !== "string" || !id) return table;
-    const file = this.sql.prepare("SELECT 1 AS found FROM _storage WHERE id = ?").get(id) as { found: number } | undefined;
+    const file = this.prepare("SELECT 1 AS found FROM _storage WHERE id = ?").get(id) as { found: number } | undefined;
     return file ? "_storage" : null;
   }
 
   private row(table: string, id: string): Doc | null {
-    const row = this.sql.prepare(`SELECT _id, _creationTime, doc FROM ${docTable(table)} WHERE _id = ?`).get(id) as { _id: string; _creationTime: number; doc: string } | undefined;
+    const row = this.prepare(`SELECT _id, _creationTime, doc FROM ${docTable(table)} WHERE _id = ?`).get(id) as { _id: string; _creationTime: number; doc: string } | undefined;
     return row ? { _id: row._id, _creationTime: row._creationTime, ...JSON.parse(row.doc) } : null;
   }
 
@@ -319,8 +344,8 @@ export class Store {
     const id = keep?._id ?? (fixed && !this.tableOf(fixed) ? fixed : newId());
     const { _id: _ignoredId, _creationTime: _ignoredTime, ...given } = value;
     const fields = this.takeVectors(table, id, protectCredential(table, given), false);
-    this.sql.prepare("INSERT INTO _ids (id, tbl) VALUES (?, ?)").run(id, table);
-    this.sql.prepare(`INSERT INTO ${docTable(table)} (_id, _creationTime, doc) VALUES (?, ?, ?)`)
+    this.prepare("INSERT INTO _ids (id, tbl) VALUES (?, ?)").run(id, table);
+    this.prepare(`INSERT INTO ${docTable(table)} (_id, _creationTime, doc) VALUES (?, ?, ?)`)
       .run(id, keep?._creationTime ?? this.creationTime(), JSON.stringify(fields));
     this.touched(table, id);
     if (table === "notes") noteWriteTags(writes, fields);
@@ -335,7 +360,7 @@ export class Store {
     const { _id, _creationTime, ...fields } = replacing ? value : { ...current, ...value };
     // A field set to undefined is removed, as in Convex.
     const kept = Object.fromEntries(Object.entries(this.takeVectors(table, id, protectCredential(table, fields), replacing)).filter(([, field]) => field !== undefined));
-    this.sql.prepare(`UPDATE ${docTable(table)} SET doc = ? WHERE _id = ?`).run(JSON.stringify(kept), id);
+    this.prepare(`UPDATE ${docTable(table)} SET doc = ? WHERE _id = ?`).run(JSON.stringify(kept), id);
     this.touched(table, id);
     if (table === "notes") noteWriteTags(writes, current, kept);
     if (this.sync?.tracks(table)) {
@@ -361,8 +386,8 @@ export class Store {
     const table = this.tableOf(id);
     if (!table) throw new Error(`Document ${id} does not exist.`);
     const current = table === "notes" ? this.row(table, id) : null;
-    this.sql.prepare(`DELETE FROM ${docTable(table)} WHERE _id = ?`).run(id);
-    this.sql.prepare("DELETE FROM _ids WHERE id = ?").run(id);
+    this.prepare(`DELETE FROM ${docTable(table)} WHERE _id = ?`).run(id);
+    this.prepare("DELETE FROM _ids WHERE id = ?").run(id);
     if (table === "notes") noteWriteTags(writes, current);
     this.touched(table, id);
     this.sync?.record("delete", table, id, []);
@@ -375,7 +400,7 @@ export class Store {
   vectorFieldsOf(table: string, id: string): Map<string, number[]> {
     const found = new Map<string, number[]>();
     for (const def of this.tables[table]?.vectorIndexes ?? []) {
-      const row = this.sql.prepare(`SELECT vec FROM ${vectorTable(table, def.name)} WHERE id = ?`).get(id) as { vec: Uint8Array } | undefined;
+      const row = this.prepare(`SELECT vec FROM ${vectorTable(table, def.name)} WHERE id = ?`).get(id) as { vec: Uint8Array } | undefined;
       if (row) found.set(def.vectorField, [...floatsOf(row.vec)]);
     }
     return found;
@@ -384,7 +409,7 @@ export class Store {
   /** A document as another computer is sent it: its fields, vectors included, and its creation time. */
   wireDoc(table: string, id: string): { ct: number; doc: Record<string, unknown> } | null {
     if (!this.tables[table]) return null;
-    const row = this.sql.prepare(`SELECT _creationTime, doc FROM ${docTable(table)} WHERE _id = ?`).get(id) as { _creationTime: number; doc: string } | undefined;
+    const row = this.prepare(`SELECT _creationTime, doc FROM ${docTable(table)} WHERE _id = ?`).get(id) as { _creationTime: number; doc: string } | undefined;
     if (!row) return null;
     const doc = JSON.parse(row.doc) as Record<string, unknown>;
     for (const [field, vector] of this.vectorFieldsOf(table, id)) doc[field] = vector;
@@ -416,10 +441,10 @@ export class Store {
     let after: Record<string, unknown> | null = null;
     if (merged.alive && merged.doc) {
       after = Object.fromEntries(Object.entries(merged.doc).filter(([field]) => !vectorFields.has(field)));
-      if (existing) this.sql.prepare(`UPDATE ${docTable(row.tbl)} SET doc = ? WHERE _id = ?`).run(JSON.stringify(after), row.id);
+      if (existing) this.prepare(`UPDATE ${docTable(row.tbl)} SET doc = ? WHERE _id = ?`).run(JSON.stringify(after), row.id);
       else {
-        this.sql.prepare("INSERT INTO _ids (id, tbl) VALUES (?, ?)").run(row.id, row.tbl);
-        this.sql.prepare(`INSERT INTO ${docTable(row.tbl)} (_id, _creationTime, doc) VALUES (?, ?, ?)`).run(row.id, row.ct ?? this.creationTime(), JSON.stringify(after));
+        this.prepare("INSERT INTO _ids (id, tbl) VALUES (?, ?)").run(row.id, row.tbl);
+        this.prepare(`INSERT INTO ${docTable(row.tbl)} (_id, _creationTime, doc) VALUES (?, ?, ?)`).run(row.id, row.ct ?? this.creationTime(), JSON.stringify(after));
       }
       for (const index of vectorDefs) {
         const field = index.vectorField;
@@ -428,8 +453,8 @@ export class Store {
       }
       this.touched(row.tbl, row.id);
     } else if (existing) {
-      this.sql.prepare(`DELETE FROM ${docTable(row.tbl)} WHERE _id = ?`).run(row.id);
-      this.sql.prepare("DELETE FROM _ids WHERE id = ?").run(row.id);
+      this.prepare(`DELETE FROM ${docTable(row.tbl)} WHERE _id = ?`).run(row.id);
+      this.prepare("DELETE FROM _ids WHERE id = ?").run(row.id);
       this.touched(row.tbl, row.id);
     }
     sync.write(row.id, row.tbl, merged, senderHasAll(merged, row) ? via : null);
@@ -444,7 +469,7 @@ export class Store {
     const now = sync.clock.now();
     for (const table of Object.keys(this.tables)) {
       if (local.has(table)) continue;
-      for (const row of this.sql.prepare(`SELECT _id, doc FROM ${docTable(table)} ORDER BY _creationTime`).all() as Array<{ _id: string; doc: string }>) {
+      for (const row of this.prepare(`SELECT _id, doc FROM ${docTable(table)} ORDER BY _creationTime`).all() as Array<{ _id: string; doc: string }>) {
         if (sync.meta(row._id)) continue;
         const fields = [...Object.keys(JSON.parse(row.doc)), ...this.vectorFieldsOf(table, row._id).keys()];
         sync.write(row._id, table, { alive: true, lifeAt: now, resetAt: now, clocks: Object.fromEntries(fields.map((field) => [field, now])) }, null);
@@ -456,7 +481,7 @@ export class Store {
   clearSynced(local: ReadonlySet<string>) {
     for (const table of Object.keys(this.tables)) {
       if (local.has(table)) continue;
-      this.sql.prepare("DELETE FROM _ids WHERE tbl = ?").run(table);
+      this.prepare("DELETE FROM _ids WHERE tbl = ?").run(table);
       this.sql.exec(`DELETE FROM ${docTable(table)}`);
       for (const def of this.tables[table].vectorIndexes ?? []) this.sql.exec(`DELETE FROM ${vectorTable(table, def.name)}`);
     }
@@ -470,16 +495,22 @@ export class Store {
 
   /** Every document of a table, oldest first; for export and import. */
   all(table: string): Doc[] {
-    return (this.sql.prepare(`SELECT _id, _creationTime, doc FROM ${docTable(table)} ORDER BY _creationTime`).all() as Array<{ _id: string; _creationTime: number; doc: string }>)
+    return (this.prepare(`SELECT _id, _creationTime, doc FROM ${docTable(table)} ORDER BY _creationTime`).all() as Array<{ _id: string; _creationTime: number; doc: string }>)
       .map((row) => ({ _id: row._id, _creationTime: row._creationTime, ...JSON.parse(row.doc) }));
   }
 
   /** @internal rows for a query plan; used by Query. */
   rows(sqlText: string, params: SQLInputValue[]): Iterable<Doc> {
-    const statement = this.sql.prepare(sqlText);
-    const iterator = statement.iterate(...params) as Iterable<{ _id: string; _creationTime: number; doc: string }>;
+    // Started on the first row asked for, and the statement lent until the iteration ends (or is closed early).
+    const store = this;
     return (function* () {
-      for (const row of iterator) yield { _id: row._id, _creationTime: row._creationTime, ...JSON.parse(row.doc) } as Doc;
+      const statement = store.prepare(sqlText);
+      store.iterating.add(statement);
+      try {
+        for (const row of statement.iterate(...params) as Iterable<{ _id: string; _creationTime: number; doc: string }>) {
+          yield { _id: row._id, _creationTime: row._creationTime, ...JSON.parse(row.doc) } as Doc;
+        }
+      } finally { store.iterating.delete(statement); }
     })();
   }
 }
