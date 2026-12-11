@@ -30,7 +30,7 @@ To run it again: `git show <this PR's first commit>:artifacts/apps-paint/run.ts 
 
 The sidebar's hover warm-up (`components/dashboard/warm.ts`) now starts all of Brain's first queries (it asked only `notes:list`, and Brain then waited on two more waves), and the keys Apps & skills reads first.
 
-Rest 300 ms on the sidebar link, then click (`survey.ts`, `HOVER=…`), at 150 ms of delay:
+Rest 300 ms on the sidebar link, then click (`survey.ts` from this PR, `HOVER=…`; restore it with `git show <commit>:artifacts/apps-paint/survey.ts`), at 150 ms of delay:
 
 | Page | main | branch |
 |---|---:|---:|
