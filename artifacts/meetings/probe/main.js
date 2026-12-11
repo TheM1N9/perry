@@ -295,8 +295,11 @@ app.whenReady().then(async () => {
       report.loopbackCoverage = "unsupported";
       report.checks.partialCaptureExplained = Boolean(state.systemError);
     } else {
+      // A runner has nobody to answer macOS's System Audio Recording prompt: the tap either errors, hands back a track
+      // that is already ended, or never starts (the pet's "didn't start in time"). Each leaves a stated reason and the
+      // microphone side; none is a pass for the computer's sound.
       report.loopbackCoverage = "permission-blocked";
-      report.checks.partialCaptureExplained = process.platform === "darwin" && Boolean(state.systemError) && /notallowed|permission|denied|no audio|ended|unsupported/i.test(state.system);
+      report.checks.partialCaptureExplained = process.platform === "darwin" && Boolean(state.systemError) && /notallowed|permission|denied|no audio|ended|unsupported|didn't start in time/i.test(state.system);
     }
     if (process.env.PERRY_MEETING_CLOUD_PROBE === "1") {
       const meetingId = report.meetingId;
