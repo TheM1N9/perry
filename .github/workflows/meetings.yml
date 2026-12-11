@@ -90,6 +90,9 @@ jobs:
             pet/pnpm-lock.yaml
       - name: Install a sound server and a virtual display
         run: |
+          # The runner image lists Microsoft's package repository, which now answers 403 and fails the update;
+          # nothing here comes from it.
+          sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null | sudo xargs -0 -r rm -f
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils xvfb
           # Ubuntu 24.04 blocks the user namespaces Chromium's sandbox needs.
