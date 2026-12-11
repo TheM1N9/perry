@@ -34,10 +34,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { target: darwin-arm64, os: macos-latest }
-          - { target: linux-x64, os: ubuntu-latest }
-          - { target: win32-x64, os: windows-latest }
+        # A pull request builds the Linux and Windows ones only: the macOS build runs on the owner's Mac and only the
+        # macOS installer and the release carry it, both built for main, a tag or a manual run (desktop.yml).
+        include: ${{ fromJSON(github.event_name == 'pull_request'
+          && '[{"target":"linux-x64","os":"ubuntu-latest"},{"target":"win32-x64","os":"windows-latest"}]'
+          || '[{"target":"darwin-arm64","os":"macos-latest"},{"target":"linux-x64","os":"ubuntu-latest"},{"target":"win32-x64","os":"windows-latest"}]') }}
     # The Mac build runs on the owner's own Mac (a self-hosted runner labelled perry-mac) for main, a tag, a manual run
     # or a pull request from a branch of this repository: GitHub's macOS arm64 runners are often short. A pull request
     # from a fork never does, so no outsider's code runs there; their PR workflows also wait for approval.
