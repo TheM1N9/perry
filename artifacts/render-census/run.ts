@@ -18,11 +18,12 @@ const num = (name: string, fallback: number) => Number(process.env[name]) > 0 ? 
 if (argv[0] === "--compare") {
   const [a, b] = [argv[1], argv[2]].map((file) => JSON.parse(readFileSync(resolve(file!), "utf8")) as Census);
   const rows: Array<[string, number | null | undefined, number | null | undefined]> = [
+    ["peak: rows mounted", a.peak?.rows, b.peak?.rows], ["peak: DOM nodes", a.peak?.nodes, b.peak?.nodes], ["peak: heap MB", a.peak?.heapMB, b.peak?.heapMB],
     ["load: rows mounted", a.load.rows, b.load.rows], ["load: DOM nodes", a.load.nodes, b.load.nodes], ["load: heap MB", a.load.heapMB, b.load.heapMB],
     ["load: commits", a.load.commits, b.load.commits], ["load: renders", a.load.renders, b.load.renders],
     ["stream: commits/tick", a.stream.commitsPerTick, b.stream.commitsPerTick], ["stream: renders/tick", a.stream.rendersPerTick, b.stream.rendersPerTick],
     ["stream: row renders/tick", a.stream.rowRendersPerTick, b.stream.rowRendersPerTick], ["stream: script ms/tick", a.stream.scriptMsPerTick, b.stream.scriptMsPerTick],
-    ["stream: long frames", a.stream.longFrames, b.stream.longFrames],
+    ["stream: long frames", a.stream.longFrames, b.stream.longFrames], ["after stream: DOM nodes", a.stream.nodes, b.stream.nodes], ["after stream: heap MB", a.stream.heapMB, b.stream.heapMB],
     ["soak: heap MB/lap", a.soak.heapMBPerLap, b.soak.heapMBPerLap], ["soak: nodes/lap", a.soak.nodesPerLap, b.soak.nodesPerLap], ["soak: listeners/lap", a.soak.listenersPerLap, b.soak.listenersPerLap],
     ["soak: final heap MB", a.soak.laps.at(-1)?.heapMB, b.soak.laps.at(-1)?.heapMB],
   ];
@@ -34,6 +35,9 @@ if (argv[0] === "--compare") {
 type Sample = { heapMB: number; nodes: number; listeners: number; rows: number };
 type Census = {
   label: string; config: Record<string, number>;
+  /** Everything paged in, before the reader goes back to the end. */
+  peak: Sample;
+  /** After the reader is back at the end ("Jump to latest"), once it has settled. */
   load: Sample & { commits: number; renders: number };
   stream: { ticks: number; seconds: number; commitsPerTick: number; rendersPerTick: number; rowRendersPerTick: number; scriptMsPerTick: number; longFrames: number; heapMB: number; nodes: number };
   soak: { laps: Sample[]; heapMBPerLap: number; nodesPerLap: number; listenersPerLap: number };
@@ -175,7 +179,11 @@ try {
     quiet = state.loading || state.button ? 0 : quiet + 1;
     await sleep(state.loading || state.button ? 150 : 400);
   }
-  await js(`(() => { const s = document.getElementById('content'); s.scrollTop = s.scrollHeight; return true; })()`);
+  const peak = await sample();
+  console.log(`peak    rows ${peak.rows}  nodes ${peak.nodes}  heap ${peak.heapMB} MB`);
+  // Back to the end as a reader does it: the button, which also has the chat follow its end again.
+  await js(`(() => { const button = [...document.querySelectorAll('button')].find((b) => b.innerText.includes('Jump to latest')); if (button) button.click(); else { const s = document.getElementById('content'); s.scrollTop = s.scrollHeight; } return true; })()`);
+  await sleep(1500);
   const counted = await js<{ commits: number; renders: number }>(`({ commits: __census.commits, renders: __census.renders })`);
   if (!counted.commits) throw new Error("the page counted no commits: React never called the DevTools hook");
   if (!counted.renders) throw new Error("the page counted no renders: PerformedWork is not set in this build");
@@ -232,7 +240,7 @@ try {
   const soak = { laps, heapMBPerLap: slope(settled.map((s) => s.heapMB)), nodesPerLap: slope(settled.map((s) => s.nodes)), listenersPerLap: slope(settled.map((s) => s.listeners)) };
   console.log(`soak    per lap after the first: heap ${soak.heapMBPerLap} MB  nodes ${soak.nodesPerLap}  listeners ${soak.listenersPerLap}`);
 
-  const census: Census = { label: LABEL, config: { messages: MESSAGES, replyChars: REPLY_CHARS, chats: CHATS, laps: LAPS }, load, stream, soak };
+  const census: Census = { label: LABEL, config: { messages: MESSAGES, replyChars: REPLY_CHARS, chats: CHATS, laps: LAPS }, peak, load, stream, soak };
   writeFileSync(join(OUT, `${LABEL}.json`), `${JSON.stringify(census, null, 2)}\n`);
   console.log(`wrote ${join(OUT, `${LABEL}.json`)}`);
 } catch (error) {
