@@ -704,6 +704,8 @@ export function ChatScreen() {
     };
     // The message shows at once, and the composer is empty for the next one; a failure keeps it in the chat, with Retry.
     setDraft(""); draftControl.current?.writeCitations([]); setFiles([]); setError(""); setNotice("");
+    // Sent: dictation closes with the message, and what it was still writing down is not for the next one.
+    composer.current?.endDictation();
     await deliver(job);
   }
 
@@ -973,7 +975,7 @@ export function ChatScreen() {
     if (!queueEdit || busy) return;
     setBusy(true); setError("");
     try {
-      if (await editQueued({ key: dashboardKey, conversationId: queueEdit.conversationId, id: queueEdit.id, text })) endQueueEdit();
+      if (await editQueued({ key: dashboardKey, conversationId: queueEdit.conversationId, id: queueEdit.id, text })) { composer.current?.endDictation(); endQueueEdit(); }
       else {
         setQueueEdit(null);
         setError("That message started before your edit was saved. Your words are still in the composer.");
@@ -1300,6 +1302,7 @@ export function ChatScreen() {
           <Composer
             ref={composer}
             assistant={assistant}
+            scope={draftScope}
             draft={draft}
             citations={queueEdit ? [] : citations}
             onCitationsChange={setCitations}
