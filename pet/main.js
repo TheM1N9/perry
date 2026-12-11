@@ -40,6 +40,7 @@ import { listener, settingsPage } from "./listen.js";
 import { noticeCalls } from "./notice-calls.js";
 import { meetingNotice, recordingTrayIcon } from "./meeting-notice.js";
 import { createDesktop } from "./desktop/index.js";
+import { linkIn } from "./desktop/links.js";
 import { appDuties } from "./duties.js";
 import { desktopState, reachable, readSettings, settingsFile } from "./desktop/server.js";
 import { watchPath } from "./desktop/watch.js";
@@ -816,10 +817,19 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   const stopDuties = () => { duties?.dispose(); duties = null; };
   // For the end-to-end check (artifacts/desktop-app), which asks for DevTools.
   if (process.env.PERRY_PET_DEVTOOLS_PORT) {
-    globalThis.perryDesktop = desktop;
-    // And for artifacts/one-app: what runs with the pet off, and the Notetaker.
+    globalThis.perryDesktop = desktop;    // And for artifacts/one-app: what runs with the pet off, and the Notetaker.
     globalThis.perryOneApp = { duties: () => duties?.inspect() ?? null, meeting: () => meetings?.state() ?? null, petOn: () => !petAway };
   }
+
+  // A perry:// link the system opened (Windows and Linux hand it over in the command line, below; a Mac, here, even
+  // before the app is ready): the desktop app comes to the page it means (links.js). Held until it is up.
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
+    desktop.link(url);
+  });
+  // Opened by one: its page is shown once the desktop app starts (below).
+  const startedWith = argv.includes("--quit") ? null : linkIn(argv);
+  if (startedWith) desktop.link(startedWith);
 
   app.on("second-instance", (_event, _commandLine, _cwd, data) => {
     const args = data?.argv ?? [];
@@ -828,6 +838,10 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       if (!desktop.enabled()) desktopFile.save({ pet: wanted });
       return leave();
     }
+    // A perry:// link opened it (Windows and Linux): the window comes to the page it means. Before the app is up it
+    // is held, and the `--desktop` below starts it there.
+    const opened = args.includes("--quit") ? null : linkIn(args);
+    if (opened && desktop.link(opened) && desktop.enabled()) return;
     // `perry stop` or `perry pet off` (--keep-app): the desktop app stays, as it starts and stops Perry itself; off, he goes.
     if (args.includes("--quit") && args.includes("--keep-app") && desktop.enabled()) {
       if (args.includes("--pet-off") && !petAway) { desktopFile.save({ pet: false }); sendHome(); refreshMenu(); }
