@@ -772,20 +772,45 @@ export const setTyped = mutation({
     assertDashboardKey(args.key);
     const meeting = await ctx.db.get(args.id);
     if (!meeting || meeting.typed !== undefined || meeting.status === "done" || meeting.status === "failed") return null;
-    const now = Date.now();
-    const last = (meeting.endedAt ?? now) - meeting.startedAt;
-    const before = [...(meeting.typedMarks ?? [])];
-    const typedMarks = args.lines.slice(-MOST_MARKS).flatMap((line) => {
-      const text = line.text.trim().slice(0, MARK_CHARS);
-      if (!text) return [];
-      if (line.ago === undefined || !Number.isFinite(line.ago)) {
-        const known = before.findIndex((mark) => mark.text === text);
-        return known < 0 ? [] : [before.splice(known, 1)[0]];
-      }
-      return [{ text, at: Math.round(Math.min(last, Math.max(0, now - Math.max(0, line.ago) - meeting.startedAt))) }];
-    });
-    await ctx.db.patch(args.id, { typedMarks });
+    await ctx.db.patch(args.id, { typedMarks: markedLines(meeting, args.lines) });
     return null;
+  },
+});
+
+/** The lines of notes with the time each was written, as kept on the meeting (see setTyped). */
+function markedLines(meeting: Doc<"meetings">, lines: Array<{ text: string; ago?: number }>): TypedMark[] {
+  const now = Date.now();
+  const last = (meeting.endedAt ?? now) - meeting.startedAt;
+  const before = [...(meeting.typedMarks ?? [])];
+  return lines.slice(-MOST_MARKS).flatMap((line) => {
+    const text = line.text.trim().slice(0, MARK_CHARS);
+    if (!text) return [];
+    if (line.ago === undefined || !Number.isFinite(line.ago)) {
+      const known = before.findIndex((mark) => mark.text === text);
+      return known < 0 ? [] : [before.splice(known, 1)[0]];
+    }
+    return [{ text, at: Math.round(Math.min(last, Math.max(0, now - Math.max(0, line.ago) - meeting.startedAt))) }];
+  });
+}
+
+/**
+ * The notes written on the phone while it records (the phone has no note editor of its own): the words go onto the
+ * meeting's page as the dashboard's editor saves them, and each line's time is kept as setTyped does, in one write.
+ * Taken until the first write-up has the notes. `from` is the words the phone last wrote there ("" at first): a page that
+ * has changed since (typed in the dashboard meanwhile) is not overwritten, and false comes back.
+ */
+export const setPhoneNotes = mutation({
+  args: { key: vKey, id: v.id("meetings"), from: v.string(), content: v.string(), lines: v.array(v.object({ text: v.string(), ago: v.optional(v.number()) })) },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const meeting = await ctx.db.get(args.id);
+    if (!meeting || meeting.typed !== undefined || meeting.status === "done" || meeting.status === "failed") return true;
+    const note = meeting.noteId ? await ctx.db.get(meeting.noteId) : null;
+    if (note && note.content !== args.from && note.content !== args.content) return false;
+    if (note) await writePage(ctx, note, { content: args.content }, { by: "owner" });
+    await ctx.db.patch(args.id, { typedMarks: markedLines(meeting, args.lines) });
+    return true;
   },
 });
 
