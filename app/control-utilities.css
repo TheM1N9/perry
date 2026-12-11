@@ -48,6 +48,40 @@ SOFTWARE.
   }
 }
 
+/*
+ * Perry: indicators that run for minutes (a chat working, the pet waiting on you) move in steps, so the browser only
+ * draws a frame when what is shown changes, not on every refresh of the screen: a stepped value that holds between
+ * steps leaves nothing to draw (pingdotgg/t3code#3978, #18191). The pulse holds bright and dim for most of its cycle
+ * with short stepped fades; the working ring turns in twelve steps a second. Reduced motion stops both
+ * (app/globals.css), as it did the smooth ones.
+ */
+@theme inline {
+  --animate-status-pulse: status-pulse 2s infinite;
+  --animate-status-spin: status-spin 1s steps(12) infinite;
+
+  @keyframes status-pulse {
+    0%,
+    40% {
+      opacity: 1;
+      animation-timing-function: steps(6);
+    }
+    50%,
+    90% {
+      opacity: 0.5;
+      animation-timing-function: steps(6);
+    }
+    100% {
+      opacity: 1;
+    }
+  }
+
+  @keyframes status-spin {
+    to {
+      rotate: 360deg;
+    }
+  }
+}
+
 /* Custom variants */
 @custom-variant data-open {
   &:where([data-state="open"]),
@@ -595,7 +629,9 @@ SOFTWARE.
   background-clip: text;
   -webkit-background-clip: text;
   -webkit-text-fill-color: var(--shimmer-text-fill, transparent);
-  animation: tw-shimmer var(--shimmer-duration, 2s) linear infinite;
+  /* Perry: thirty steps a sweep, not a frame per screen refresh (pingdotgg/t3code#18191); the gradient is painted again
+     at each step, so the steps are what it costs. */
+  animation: tw-shimmer var(--shimmer-duration, 2s) steps(30) infinite;
 
   @variant dark {
     --_highlight: var(

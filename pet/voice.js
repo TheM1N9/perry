@@ -2,7 +2,7 @@
  * Talking to Perry: speech to text on this computer (whisper.js, in this
  * process), and the hotkey.
  *
- * The hotkey (Ctrl+Shift+Space, Cmd+Shift+Space on a Mac) works from
+ * The hotkey (Option+Space on a Mac, Alt+Space elsewhere) works from
  * anywhere. Tap it to start listening and tap again to send; or hold it while
  * you speak and let go to send. Esc cancels. Holding needs to hear the key
  * come up, which Electron's shortcuts cannot: uiohook-napi does, where it
@@ -29,7 +29,7 @@ const PASTE_WAITS_MS = 1_500;
 const PASTE_RESTORE_MS = 600;
 
 /** As convex/lib/shortcuts.ts has it, until the dashboard says otherwise. */
-export const DEFAULT_HOTKEY = "CommandOrControl+Shift+Space";
+export const DEFAULT_HOTKEY = "Alt+Space";
 
 /** Electron's name for a key, as uiohook names it, for hearing it go down and come up. */
 const HOOK_NAMES = {

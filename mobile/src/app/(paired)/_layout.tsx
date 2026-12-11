@@ -28,6 +28,8 @@ import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { font, useColors } from "~/theme";
 import { useGlassHeader } from "~/ui/header";
 import { forgetUpdates, useAppUpdates } from "~/updates/app-update";
+import { PerryUpdateWatch } from "~/updates/perry";
+import { clearNote } from "~/updates/perry-note";
 import { WentBackNotice } from "~/updates/went-back";
 
 // A chat opened straight from a link or a notification still has the tabs under it to go back to.
@@ -47,6 +49,7 @@ export default function PairedLayout() {
         <TodoNotices key={session.server.key}><Screens /></TodoNotices>
         <Place key={`${session.server.serverId}\n${session.server.key}`} serverId={session.server.serverId} />
         <WentBackNotice />
+        <PerryUpdateWatch key={session.server.serverId} />
       </PushProvider>
     </BackendProvider>
   );
@@ -78,7 +81,7 @@ function Outbox() {
   // The session swaps its client when the phone moves to another of the server's addresses: messages on their way go on over it.
   useEffect(() => outbox.attach(client), [outbox, client]);
   // Unpairing ends the session: so do the messages being sent, the drafts, a new chat's picks, the projects' names, where the app was, the chat list, Board, to-dos and Library kept
-  // for offline, the Library's downloads, and where the app's updates come from.
+  // for offline, the Library's downloads, where the app's updates come from, and that Perry was updating.
   useEffect(() => () => {
     outbox.close();
     clearDrafts();
@@ -92,6 +95,7 @@ function Outbox() {
     clearFiles();
     forgetKeptRetention();
     forgetUpdates();
+    clearNote();
   }, [outbox]);
   return null;
 }
@@ -134,6 +138,7 @@ function Screens() {
           contentStyle: { backgroundColor: theme["--color-sheet-solid"] } }} />
       {/* A Library file and a meeting's notes and transcript, over the Library tab. */}
       <Stack.Screen name="file/[id]" options={{ ...glass, title: "" }} />
+      <Stack.Screen name="meeting/record" options={{ ...glass, title: "Record a meeting" }} />
       <Stack.Screen name="meeting/[id]/index" options={{ ...glass, title: "" }} />
       <Stack.Screen name="meeting/[id]/transcript" options={{ ...glass, title: "Transcript" }} />
       {/* Settings, from the gear on Chats, and its pages. */}

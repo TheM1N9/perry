@@ -12,7 +12,7 @@
  */
 import { BackendError, type BackendClient } from "@/client/backend";
 import { api } from "@/convex/_generated/api";
-import { probeAddresses, type AddressProbe, type Gate, type ServerVersion } from "./server";
+import { probeAddresses, probeServer, unencrypted, type AddressProbe, type Gate, type ServerVersion } from "./server";
 
 export type Connection =
   | { status: "connecting" }
@@ -40,6 +40,12 @@ const STREAM_OPEN_TIMEOUT_MS = 15_000;
 const CHECK_TIMEOUT_MS = 10_000;
 /** A probe's answer handed on to the watch for the address it found is used within this long, else asked again. */
 const FOUND_FRESH_MS = 10_000;
+/**
+ * Back within this long of leaving, on the same network, the address in use is asked on its own whether it is still
+ * this Perry, and taken as soon as it says so; the look for the best address goes on beside it rather than before it,
+ * so a return no longer waits on the better addresses' grace (T3 Code #53329).
+ */
+const RETURN_REUSE_MS = 30 * 60_000;
 
 export type NetworkState = { connected: boolean; changedAt: number };
 
@@ -48,6 +54,35 @@ export type NetworkState = { connected: boolean; changedAt: number };
  * asked. Taken only on that same network, while fresh.
  */
 export type Found = { url: string; version: ServerVersion; at: number; network: number };
+
+/**
+ * When Perry was last seen working, across restarts of the watch. `left`: the address it was live at when the watch
+ * last stopped while live (the app going to the background), when, and on which network (its changedAt).
+ */
+export type Seen = { at: number; left?: { url: string; at: number; network: number } };
+
+/** The look the app started as it launched (provider.tsx), and when it answered. */
+/** The look started as the app launched (provider.tsx); `abort` ends it once nothing will take its answer. */
+export type LaunchProbe = { probe: Promise<AddressProbe>; settledAt?: number; abort: () => void };
+
+/** The reused address, if it answers now as this Perry (its version as it is now); otherwise null. Its clock is noted only then. */
+async function reused(url: string, serverId: string, signal: AbortSignal): Promise<AddressProbe | null> {
+  let note: (() => void) | undefined;
+  const probe = await probeServer(url, { signal, clock: (given) => { note = given; } });
+  if (probe.kind !== "ok" || probe.version.serverId !== serverId) return null;
+  note?.();
+  return { kind: "ok", url, version: probe.version };
+}
+
+/** The probe's answer, or null once the signal aborts first. */
+function until<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | null> {
+  return new Promise((resolve) => {
+    const aborted = () => resolve(null);
+    if (signal.aborted) return aborted();
+    signal.addEventListener("abort", aborted, { once: true });
+    void promise.then(resolve, () => resolve(null)).finally(() => signal.removeEventListener("abort", aborted));
+  });
+}
 
 const PHONE_OFFLINE = "This phone is offline. Perry reconnects when it's back.";
 
@@ -85,10 +120,12 @@ function holdStream(client: BackendClient, gate: Gate, signal: AbortSignal, conn
   });
 }
 
+const okOnly = (probe: AddressProbe | null): AddressProbe | null => probe?.kind === "ok" ? probe : null;
+
 export async function watchConnection(options: {
   /** The address the client talks to, and all of the server's addresses in the order to try them. */
   url: string;
-  urls: string[];
+  urls: () => Promise<string[]>;
   serverId: string;
   key: string;
   client: BackendClient;
@@ -96,7 +133,7 @@ export async function watchConnection(options: {
   signal: AbortSignal;
   network: () => NetworkState;
   /** When Perry was last seen working, across restarts of this watch. */
-  seen: { at: number };
+  seen: Seen;
   /** Addresses that have answered before, for the longer first wait on a ts.net certificate (E20). */
   warm: Set<string>;
   /**
@@ -104,13 +141,22 @@ export async function watchConnection(options: {
    * Taken once, and only while fresh.
    */
   found: { current: Found | null };
+  /**
+   * The look for the server's addresses the app started as it launched, before the first screen (provider.tsx): the
+   * first watch takes its answer instead of asking again, while the phone's network is the one it was asked on. Taken once.
+   */
+  launch?: { current: LaunchProbe | null };
   report: (connection: Connection) => void;
   /** Another of the server's addresses answers instead: the caller opens a client for it. */
   moved: (url: string) => void;
+  /** Whether Perry has said that this phone was removed (anywhere.ts): after that he doesn't answer it at all. */
+  removed: () => Promise<boolean>;
   refused: () => void;
 }) {
-  const { url, urls, serverId, key, client, gate, signal, network, seen, warm, found, report, moved, refused } = options;
+  const { url, urls, serverId, key, client, gate, signal, network, seen, warm, found, launch, report, moved, removed, refused } = options;
   let attempt = 0;
+  /** An answer already in hand for the next turn: the look that ran beside a reused address whose check failed. */
+  let next: AddressProbe | null = null;
   let restartingSince: number | null = null;
   const restarting = (now = Date.now()) => {
     restartingSince ??= now;
@@ -128,14 +174,48 @@ export async function watchConnection(options: {
         await wait(BACKOFF_MS.at(-1)!, signal);
         continue;
       }
+      const gone = await removed();
+      if (signal.aborted) break;
+      if (gone) return refused();
       const handed = found.current;
       found.current = null;
+      const early = launch?.current ?? null;
+      if (launch) launch.current = null;
+      const left = seen.left;
+      seen.left = undefined;
       const onNetwork = network().changedAt;
       const fresh = handed && handed.url === url && handed.version.serverId === serverId && handed.network === onNetwork
         && Date.now() - handed.at < FOUND_FRESH_MS;
-      const probe: AddressProbe = fresh ? { kind: "ok", url, version: handed.version } : await probeAddresses(urls, { serverId, signal, warm, paired: true,
+      // The launch's look still pending doesn't hold back the full look (which also has Perry Anywhere's address):
+      // both run, and the launch's answer is taken only if it found Perry first.
+      const launchedOrAsked = async (pending: Promise<AddressProbe>): Promise<AddressProbe> => {
+        const asked = ask();
+        const first = await Promise.race([until(pending, signal).then(okOnly), asked.then(() => null, () => null)]);
+        if (first) return first;
+        early?.abort();
+        return signal.aborted ? { kind: "unreachable", reason: "Stopped.", tailnet: false, silent: true } : await asked;
+      };
+      const ask = async () => probeAddresses(await urls(), { serverId, signal, warm, paired: true,
         // The address in use is only worth waiting for once it has been used.
         ...(seen.at > -Infinity ? { current: url } : {}) });
+      // Back soon on the same network: the address it was live at, asked on its own, and the look beside it. Only an
+      // encrypted one (or Tailscale's): a plain-http address waits for the look, which prefers an encrypted one (E21).
+      const reuse: boolean = !fresh && !next && left !== undefined && left.url === url && !unencrypted(url)
+        && Date.now() - left.at < RETURN_REUSE_MS && onNetwork === left.network;
+      const alongside: Promise<AddressProbe | null> | null = reuse ? ask().catch(() => null) : null;
+      const given = next;
+      next = null;
+      // The launch's look, while the network is the one it was asked on and its answer is fresh.
+      // It looked only at the paired addresses, not Perry Anywhere's, so only an answer that found Perry is taken;
+      // anything else goes to the full look.
+      const launched = early && onNetwork === 0 && (early.settledAt === undefined || Date.now() - early.settledAt < FOUND_FRESH_MS) ? early.probe : null;
+      if (early && !launched) early.abort();
+      // The key goes to the reused address only once it has said it is this Perry, as after any look.
+      // Whichever comes first: a silent address doesn't hold the return past the look beside it.
+      const verified = alongside ? await Promise.race([reused(url, serverId, signal), alongside.then(() => null)]) : null;
+      const probe: AddressProbe = fresh ? { kind: "ok", url, version: handed.version }
+        : verified ?? (alongside ? await until(alongside, signal) : null)
+        ?? given ?? (launched ? await launchedOrAsked(launched) : await ask());
       if (signal.aborted) break;
       if (probe.kind === "ok" && probe.url !== url) {
         found.current = { url: probe.url, version: probe.version, at: Date.now(), network: onNetwork };
@@ -172,13 +252,23 @@ export async function watchConnection(options: {
         let opened = false;
         let checked = false;
         let over = false;
+        let live = false;
         const online = () => {
           if (!opened || !checked || over || local.signal.aborted) return;
           attempt = 0;
           restartingSince = null;
           seen.at = Date.now();
+          live = true;
           report({ status: "online", version: probe.version });
         };
+        // The look beside a reused address: a better address that answers takes over, as after any look.
+        void alongside?.then((result) => {
+          if (!result || signal.aborted || local.signal.aborted) return;
+          if (result.kind === "ok" && result.url !== url) {
+            found.current = { url: result.url, version: result.version, at: Date.now(), network: onNetwork };
+            moved(result.url);
+          }
+        });
         const held = holdStream(client, gate, local.signal, () => { opened = true; online(); }).then(() => { over = true; });
         try {
           try {
@@ -191,7 +281,12 @@ export async function watchConnection(options: {
           checked = true;
           online();
           await held;
-          if (signal.aborted) break;
+          if (signal.aborted) {
+            // Left while live (the app going to the background): where it was, for a quick return. Not when the
+            // network changed meanwhile: the address is then this network's no longer.
+            if (live && network().changedAt === onNetwork) seen.left = { url, at: Date.now(), network: onNetwork };
+            break;
+          }
           if (opened) {
             // Dropped or went silent: look again at once, as reconnecting until that says otherwise.
             seen.at = Date.now();
@@ -206,6 +301,13 @@ export async function watchConnection(options: {
           if (signal.aborted) break;
           // A refused key: a 401 is caught by the fetch itself; a 403 on this check means the same (E6).
           if (error instanceof BackendError && error.status === 403) return refused();
+          if (verified && alongside) {
+            // The reused address said it was this Perry, then failed the check: the look beside it says where things
+            // stand, now, with nothing reported first. Once: that next turn is an ordinary one.
+            next = await until(alongside, signal);
+            if (signal.aborted) break;
+            continue;
+          }
           const serverDown = error instanceof BackendError && [502, 503, 504].includes(error.status);
           // It fell asleep in between: no answer at all, where one that restarts refuses.
           const silent = error instanceof Error && error.name === "TimeoutError";

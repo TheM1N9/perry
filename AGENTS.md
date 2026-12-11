@@ -26,6 +26,12 @@ The dashboard and the pet stay open for days.
 - Anything kept mounted offscreen must stay small, since it still re-renders on every update.
 - A leak that only shows after an hour is a bug like any other.
 
+## Branches: qa, then main
+
+- Open every pull request against `qa` (`gh pr create --base qa`), never against `main`.
+- `main` is production. It changes only by merging `qa` into it once `qa` passes CI, in one pull request from `qa` to `main`.
+- Start new work from `origin/qa`, which has everything merged so far.
+
 ## Code review
 
 - Before every push, review the change with OpenQodex: `pnpm dlx openqodex@0.27.0 review` from the repository root (or the launcher `~/.openqodex/bin/openqodex review` where it is installed). It reviews unpushed commits plus uncommitted changes; `review '#<PR>'` reviews a pull request.

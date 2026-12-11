@@ -88,16 +88,16 @@ export function PlanLeft({ engine, usage, now }: { engine: EngineOverview; usage
   if (!engine.reportsLimits || !limits?.windows.length) return null;
   const old = now - limits.at > FRESH_MS;
   return (
-    <ul aria-label={`${ENGINE_LABELS[engine.kind]} limits`} className="mt-3 grid grid-cols-2 gap-x-7 gap-y-4 sm:grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))]" data-plan={engine.kind}>
+    <ul aria-label={`${ENGINE_LABELS[engine.kind]} limits`} className="mt-3 grid gap-x-8 gap-y-3 sm:grid-cols-[repeat(auto-fit,minmax(14rem,1fr))]" data-plan={engine.kind}>
       {limits.windows.map((window) => <li key={window.id} className="min-w-0" data-window={window.id}><WindowLeft window={window} old={old} now={now} /></li>)}
     </ul>
   );
 }
 
-/** One limit: what is left, beside what an even pace would have left, and when it resets. */
+/** One limit, as a meter: its name and what is left (or when it is back), over a thin bar with what an even pace would have left. */
 function WindowLeft({ window, old, now }: { window: PlanWindow; old: boolean; now: number }) {
-  const name = <span className="text-xs text-muted-foreground">{window.label}</span>;
-  if (window.resetsAt && window.resetsAt <= now) return <>{name}<p className="mt-1 text-sm text-muted-foreground">Has reset since</p></>;
+  const name = <span className="text-xs font-medium text-muted-foreground">{window.label}</span>;
+  if (window.resetsAt && window.resetsAt <= now) return <div className="flex items-baseline justify-between gap-x-3">{name}<span className="text-sm text-muted-foreground">Has reset since</span></div>;
   const used = usedNow(window, now);
   const out = used >= 100;
   // The last of it still shows as 1%: only what is gone reads as none.
@@ -107,24 +107,27 @@ function WindowLeft({ window, old, now }: { window: PlanWindow; old: boolean; no
   const pace = even === undefined ? `${left}% left` : `${left}% left. An even pace would leave ${Math.round(even)}%.`;
   return (
     <>
-      <div className="flex min-h-4 flex-wrap items-center justify-between gap-x-2">{name}{low && <Note tone="warning">Running low</Note>}</div>
-      <p className={cn("mt-0.5 flex items-center gap-1.5 text-2xl leading-8 font-semibold tracking-tight nums", out && "text-destructive")}>
-        {out ? <><CircleXIcon aria-hidden className="size-5" />Used up</> : <span>{left}%<span className="text-sm font-medium tracking-normal"> left</span></span>}
-      </p>
-      <TextTip tip={pace} className="mt-1 block py-1">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <span className="flex flex-wrap items-baseline gap-x-2">{name}{low && <Note tone="warning">Running low</Note>}</span>
+        <span className="text-sm nums">
+          {out ? <span className="font-medium text-destructive"><CircleXIcon aria-hidden className="mr-1 inline size-3.5 align-[-2px]" />Used up</span>
+            : <span className={cn("font-medium", low && "text-warning")}>{left}% left</span>}
+          {window.resetsAt && <span className="text-muted-foreground"> · {out ? "back" : "resets"} {resetTime(window.resetsAt, now)}</span>}
+        </span>
+      </div>
+      <TextTip tip={pace} className="block py-1.5">
         <span className="sr-only">{pace}</span>
-        <span aria-hidden className={cn("relative block h-2 rounded-full", old ? "bg-muted" : out ? "bg-destructive/25" : low ? "bg-warning/25" : "bg-primary/20")}>
+        <span aria-hidden className={cn("relative block h-1.5 rounded-full", old ? "bg-muted" : out ? "bg-destructive/25" : low ? "bg-warning/25" : "bg-primary/20")}>
           <span className={cn("absolute inset-y-0 left-0 rounded-full", old ? "bg-muted-foreground" : low ? "bg-warning" : "bg-primary")} style={{ width: `${left}%` }} />
-          {even !== undefined && <span className="absolute -inset-y-1 w-[3px] -translate-x-1/2 rounded-full bg-foreground ring-2 ring-background" style={{ left: `${even}%` }} data-even={Math.round(even)} />}
+          {even !== undefined && <span className="absolute -inset-y-0.5 w-0.5 -translate-x-1/2 rounded-full bg-foreground ring-2 ring-background" style={{ left: `${even}%` }} data-even={Math.round(even)} />}
         </span>
       </TextTip>
-      {window.resetsAt && <p className="text-xs text-muted-foreground nums">{out ? "Back" : "Resets"} {resetTime(window.resetsAt, now)}</p>}
     </>
   );
 }
 
 /** What the mark on the bars is. */
-export const EvenPaceKey = () => <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><span aria-hidden className="h-3.5 w-[3px] rounded-full bg-foreground" />Even pace</span>;
+export const EvenPaceKey = () => <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><span aria-hidden className="h-2.5 w-0.5 rounded-full bg-foreground" />Even pace</span>;
 
 /** Settings → Engines, last: which chats, schedules and background tasks used the most in the last 7 days. */
 export function PerryUsed() {

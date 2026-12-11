@@ -27,6 +27,15 @@ export async function readCachedChats(serverId: string): Promise<CachedChat[] | 
   return saved.serverId === serverId ? chats : null;
 }
 
+/** The same, at once, for the first frame of a cold start: the list is small (30 rows, no message words). */
+export function readCachedChatsNow(serverId: string): CachedChat[] | null {
+  const saved = readKeptNow<{ serverId?: string; chats?: CachedChat[] }>("chats");
+  if (!saved || !Array.isArray(saved.chats)) return null;
+  const chats = saved.chats.map(rowOf);
+  if (saved.chats.some((chat) => "preview" in chat)) { writes++; writeKept("chats", { serverId: saved.serverId, chats }); }
+  return saved.serverId === serverId ? chats : null;
+}
+
 /** One chat of that list, for its screen before Perry has answered. */
 export function cachedChat(serverId: string, id: string): CachedChat | undefined {
   const saved = readKeptNow<{ serverId?: string; chats?: CachedChat[] }>("chats");

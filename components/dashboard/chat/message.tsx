@@ -3,8 +3,9 @@
 import { BrainIcon, CheckIcon, CircleAlertIcon, Clock3Icon, CopyIcon, FilePlusIcon, GitBranchIcon, PencilIcon, RefreshCwIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import Link from "next/link";
 import { Fragment, memo, useMemo, type ReactNode } from "react";
-import type { ChatAgent, ChatMessage as ServerMessage, QueuedTurn } from "@/convex/dashboard";
+import type { ChatAgent, ChatMessage as ServerMessage, MessageDelivery, QueuedTurn } from "@/convex/dashboard";
 import { STARTING } from "@/convex/lib/activity";
+import type { EngineKind } from "@/convex/lib/engines";
 import { fullDate, timeOf } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
@@ -16,9 +17,11 @@ import { AgentRows } from "./agents";
 import { AttachmentList, type Attachment } from "./attachments";
 import { Markdown } from "./markdown";
 import { QueueRemoveButton } from "./queue-remove-button";
-import { LiveWork, Spinner, WorkSummary, type Turn } from "./work";
+import { LiveWork, WorkSummary, type Turn } from "./work";
+import { WorkLogBlock, WorkLogRow } from "./work-log";
+import { ProviderIcon } from "../provider-icon";
 import { ReactionBadges, ReactionPicker } from "./reactions";
-import { MessageDeliveryStatus } from "./message-delivery";
+import { BEFORE_START, MessageDeliveryStatus, deliveryText } from "./message-delivery";
 
 export type ChatMessage = { attachmentKey?: string; id: string; role: string; text: string; createdAt: number; attachments: Attachment[]; pending?: boolean; delivery?: ServerMessage["delivery"]; queued?: QueuedTurn; steer?: ServerMessage["steer"]; memories?: Array<{ id: string; text: string }>; reactions?: { owner?: string; perry?: string } };
 
@@ -39,11 +42,35 @@ function CopyAction({ text }: { text: string }) {
 }
 
 /**
+ * A saved reply stops being styled, laid out and painted once it has been scrolled out of view (content-visibility), so
+ * a chat of hundreds of loaded messages costs a streamed tick or a resize only what is in view
+ * (pingdotgg/t3code#42582). It is drawn in full first and given content-visibility only once out of view: Chrome lays
+ * out an element that gets it at its placeholder height and leaves it unpainted for a frame, which on screen is a blank
+ * flash and a jump. Out of view it keeps its last drawn height, and Chrome draws it again before it scrolls back in.
+ * Only the reply's body, full width: the actions below it sit outside the row's box (-ml-2) and would be clipped, and a
+ * bubble of yours is as wide as its words, which a skipped box has none of. The reply being written is never one.
+ */
+let awayObserver: IntersectionObserver | undefined;
+function skipWhileAway(element: HTMLDivElement | null) {
+  if (!element || typeof IntersectionObserver === "undefined") return;
+  awayObserver ??= new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) continue;
+      (entry.target as HTMLElement).style.contentVisibility = "auto";
+      awayObserver!.unobserve(entry.target);
+    }
+  });
+  awayObserver.observe(element);
+  return () => awayObserver?.unobserve(element);
+}
+const REMEMBERED_HEIGHT = "[contain-intrinsic-height:auto_16rem]";
+
+/**
  * One turn. Yours sit right in a quiet bubble; the assistant's run the full
  * width of the column, unboxed, since that is what you read. The actions show
  * on hover and focus, and always on the newest reply.
  */
-export const MessageRow = memo(function MessageRow({ message, work, agents, assistant, latest, canRegenerate, canEdit, canBranch = true, busy, skills, onEdit, onRegenerate, onBranch, onSaveNote, onReact }: {
+export const MessageRow = memo(function MessageRow({ message, work, agents, assistant, latest, canRegenerate, canEdit, canBranch = true, busy, skills, replyingTo = false, onEdit, onRegenerate, onBranch, onSaveNote, onReact }: {
   message: ChatMessage;
   /** The run that wrote this reply, when it took steps: "Worked for 46s" above it. */
   work?: Turn;
@@ -54,6 +81,8 @@ export const MessageRow = memo(function MessageRow({ message, work, agents, assi
   canEdit: boolean;
   /** Off in a Telegram or WhatsApp chat, which only the web app's own chats branch from. */
   canBranch?: boolean;
+  /** The reply on its way is for this message, and says its stage in its working row (ReplyInProgress), not under it. */
+  replyingTo?: boolean;
   busy: boolean;
   /** The skills there are, so a "$name" of one is marked in your messages. */
   skills?: ReadonlySet<string>;
@@ -79,14 +108,14 @@ export const MessageRow = memo(function MessageRow({ message, work, agents, assi
             </BubbleContent>
           </Bubble>
         ) : (
-          <div className="w-full min-w-0">
+          <div ref={skipWhileAway} className={cn("w-full min-w-0", REMEMBERED_HEIGHT)}>
             {work && <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={message.text}><AgentRows agents={agents ?? []} /></WorkSummary>}
             <div data-cite-text data-message-text><Markdown text={message.text} /></div>
             <AttachmentList attachments={message.attachments} />
             {message.memories && message.memories.length > 0 && <FromMemory memories={message.memories} />}
           </div>
         )}
-        {mine && <MessageDeliveryStatus delivery={message.delivery} />}
+        {mine && !replyingTo && <MessageDeliveryStatus delivery={message.delivery} />}
         {/* Waiting in the queue it is under Up next (up-next.tsx); here only while it waits behind nothing (dashboard.QueuedTurn, now). */}
         {mine && message.queued && <QueueRemoveButton queued={message.queued} />}
         <MessageFooter className="flex-wrap gap-x-2 gap-y-1 px-0 font-normal">
@@ -147,8 +176,10 @@ function FromMemory({ memories }: { memories: Array<{ id: string; text: string }
  * Your message, shown the moment you send it while it uploads and Perry takes it in. One that could not be sent stays
  * here, in place, saying why, with Retry, Edit (back into the composer) and Discard (undone from its toast).
  */
-export function PendingRow({ text, attachments, skills, delivery, failed, requestId, onRetry, onEdit, onDiscard }: {
+export function PendingRow({ text, attachments, skills, delivery, replyingTo = false, failed, requestId, onRetry, onEdit, onDiscard }: {
   text: string; attachments: Attachment[]; skills?: ReadonlySet<string>; delivery?: ServerMessage["delivery"];
+  /** The reply on its way is for this message, and says its stage in its working row (ReplyInProgress), not under it. */
+  replyingTo?: boolean;
   /** Not sent: why, whether it goes again by itself, and whether Perry is out of reach right now. */
   failed?: { error: string; retryable: boolean; offline: boolean };
   requestId?: string;
@@ -175,7 +206,7 @@ export function PendingRow({ text, attachments, skills, delivery, failed, reques
             <Button type="button" variant="ghost" size="xs" onClick={() => onEdit?.(requestId)}><PencilIcon />Edit</Button>
             <Button type="button" variant="ghost" size="xs" className="text-muted-foreground" onClick={() => onDiscard?.(requestId)}><XIcon />Discard</Button>
           </div>
-        ) : <MessageDeliveryStatus delivery={delivery ?? { stage: "sending" }} />}
+        ) : !replyingTo && <MessageDeliveryStatus delivery={delivery ?? { stage: "sending" }} />}
       </MessageContent>
     </Message>
   );
@@ -183,46 +214,66 @@ export function PendingRow({ text, attachments, skills, delivery, failed, reques
 
 const NO_AGENTS: ChatAgent[] = [];
 
+/** The slot wait's words: Perry's own queue, before the message's stage on the computer means anything. */
+const FREE_SLOT: [string, string] = ["Waiting for a free slot", "Your computer is running as many replies as it can. This one starts when one finishes."];
+
 /**
- * The reply being written: "Working for 12s" and the step it is on
- * (work.tsx, LiveWork), every step a click away, so none goes by unseen;
- * then what has streamed of the words, or "Thinking" before the turn's run
- * is in.
+ * Where the reply stands before its engine's turn has begun, as T3 Code says it: the engine's mark and
+ * "Connecting to Claude". The one live region for it: the message it is for says nothing under its bubble meanwhile.
  */
-export function ReplyInProgress({ streaming, fullText = streaming, work, workFrom, agents = NO_AGENTS, approving = false, unresponsive = false, waitingForSlot = false, since }: {
+function ReplyStage({ engine, label, detail, step, moving }: { engine?: EngineKind; label: string; detail: string; step: string; moving: boolean }) {
+  return <div className="pt-2" role="status" aria-live="polite" aria-atomic="true" data-reply-stage={step}>
+    <WorkLogBlock>
+      <WorkLogRow title={detail} data-step={step} icon={<ProviderIcon engine={engine} aria-hidden />}
+        label={<span className={cn("block truncate", moving && "shimmer motion-reduce:shimmer-none")}>{label}</span>} />
+    </WorkLogBlock>
+  </div>;
+}
+
+/**
+ * The reply on its way, from the moment its message is sent: "Working for 12s" (work.tsx, LiveWork) over where the
+ * message is ("Connecting to Claude") until its engine's turn begins, then over the steps, every one a click away, so
+ * none goes by unseen; then what has streamed of the words.
+ */
+export function ReplyInProgress({ streaming, fullText = streaming, work, workFrom, agents = NO_AGENTS, approving = false, unresponsive = false, waitingForSlot = false, since, stage, engine }: {
   streaming?: string; fullText?: string; work?: Turn; workFrom?: number; agents?: ChatAgent[]; approving?: boolean; unresponsive?: boolean;
   /** Not started: held in Perry's queue until its computer has a free slot. */
   waitingForSlot?: boolean;
-  /** When its turn started on the computer, which is later than the run when it waited for a slot. */
+  /** When the reply began: its message sent, or a slot freed for it (a slot wait is not working time). */
   since?: number;
+  /** Where the message it is for is, until its engine's turn has begun. */
+  stage?: MessageDelivery;
+  /** The chat's engine, for a stage that does not name one. */
+  engine?: EngineKind;
 }) {
-  // Over (its reply on its way to the page), held for the owner's approval, or with its computer gone: not writing.
+  const before = stage && BEFORE_START.has(stage.stage) ? stage : undefined;
+  // Waiting on something outside it: a free slot, or its engine's usage to reset.
+  const paused = waitingForSlot || before?.stage === "held";
+  // Over (its reply on its way to the page), held for the owner's approval, paused, or with its computer gone: not writing.
   const over = work?.finishedAt !== undefined;
-  const busy = unresponsive || over || approving;
+  const busy = unresponsive || over || approving || paused;
+  const writing = streaming !== undefined;
   // A typewriter tick changes only the words: the activity above them renders when it changes, not with each tick.
-  const activity = useMemo(() => work && !waitingForSlot && (over
-    ? <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={fullText} from={workFrom}><AgentRows agents={agents} /></WorkSummary>
-    : <LiveWork work={work} state={unresponsive ? "unresponsive" : approving ? "waiting" : "working"} omitText={fullText} from={workFrom} since={since}><AgentRows agents={agents} /></LiveWork>),
-  [work, waitingForSlot, over, fullText, workFrom, agents, unresponsive, approving, since]);
+  const activity = useMemo(() => {
+    if (work && over) return <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={fullText} from={workFrom}><AgentRows agents={agents} /></WorkSummary>;
+    const [label, detail] = waitingForSlot ? FREE_SLOT : before ? deliveryText(before, engine, true) : [STARTING.label, ""];
+    // Its stage until the turn begins; "Thinking" when it has begun with nothing to show yet.
+    const status = waitingForSlot || before || (!work && !writing)
+      ? <ReplyStage engine={before?.engine ?? engine} label={label} detail={detail} moving={!busy}
+        step={waitingForSlot ? "waiting-for-slot" : before ? before.stage : STARTING.label} />
+      : undefined;
+    return <LiveWork work={waitingForSlot ? undefined : work} state={unresponsive ? "unresponsive" : approving ? "waiting" : paused ? "paused" : "working"}
+      omitText={fullText} from={workFrom} since={since} status={status}><AgentRows agents={agents} /></LiveWork>;
+  }, [work, waitingForSlot, over, fullText, workFrom, agents, unresponsive, approving, since, before, engine, writing, busy, paused]);
   return (
-    <div className="min-w-0 space-y-2" data-role="assistant" {...(unresponsive ? { "data-unresponsive": true } : streaming !== undefined ? { "data-streaming": true } : { "data-thinking": true })}>
+    <div className="min-w-0 space-y-2" data-role="assistant" {...(unresponsive ? { "data-unresponsive": true } : writing ? { "data-streaming": true } : { "data-thinking": true })}>
       {activity}
-      {streaming !== undefined ? (
+      {writing && (
         <div>
           <div data-cite-text><Markdown text={streaming} streaming /></div>
           {!busy && <span className="mt-1 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-foreground/60 align-middle motion-reduce:animate-none" aria-hidden />}
         </div>
-      ) : (waitingForSlot || !work) && (waitingForSlot ? (
-        <p className="flex items-center gap-2 text-md font-medium text-muted-foreground" data-step="waiting-for-slot" title="Your computer is running as many replies as it can. This one starts when one finishes.">
-          <Clock3Icon className="size-4" aria-hidden />
-          <span>Waiting for a free slot</span>
-        </p>
-      ) : (
-        <p className="flex items-center gap-2 text-md font-medium" data-step={STARTING.label}>
-          <Spinner />
-          <span className="shimmer motion-reduce:shimmer-none">{STARTING.label}</span>
-        </p>
-      ))}
+      )}
     </div>
   );
 }

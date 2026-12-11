@@ -10,14 +10,14 @@
  * tab layout's), from the header before it, and from T3's floating button on Android.
  */
 import { Stack, useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, View, type TextInputInstance } from "react-native";
 import type { SearchBarCommands } from "react-native-screens";
 import { useConvex, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { whyNotSettle } from "@/lib/settled";
 import { NoEngineNotice } from "~/chats/no-engine";
-import { readCachedChats, writeCachedChats, type CachedChat } from "~/chats/cache";
+import { readCachedChatsNow, writeCachedChats, type CachedChat } from "~/chats/cache";
 import type { ChatListItem } from "~/chats/contract";
 import { chatLabel, chatLine, when } from "~/chats/labels";
 import { isWaiting, outboxFor, useOutbox } from "~/chats/outbox";
@@ -91,7 +91,7 @@ function headerStatus(connection: Connection, paused: boolean, wasOnline: boolea
 function unreachable(connection: Connection, kept: boolean): { lead: string; message: string; why: string; retry: boolean } | null {
   if (connection.status !== "offline" && connection.status !== "restarting") return null;
   const phone = connection.status === "offline" && connection.cause === "phone";
-  const lead = phone ? "You're offline." : "Can't reach Perry.";
+  const lead = phone ? "You're offline." : connection.status === "restarting" ? "Perry is restarting." : "Can't reach Perry.";
   const list = !kept ? "" : phone ? "These are your chats as last seen; they open when you're back online." : "These are your chats as last seen; they open when Perry is back.";
   // The box's own words when they name something to do (a Wi-Fi sign-in, Tailscale), not an address that didn't answer.
   const why = connection.status === "restarting" ? "It reconnects on its own."
@@ -200,13 +200,15 @@ export default function Chats() {
   const [lastWrong, setLastWrong] = useState(wrong);
   if (wrong !== null && wrong !== lastWrong) setLastWrong(wrong);
 
-  // The list as last seen: painted at once on a cold start while Perry's list comes, and kept for offline (E49).
-  const [cached, setCached] = useState<CachedChat[] | null>(null);
-  useEffect(() => {
-    let current = true;
-    void readCachedChats(serverId).then((saved) => { if (current) setCached((shown) => shown ?? saved?.filter((chat) => !chat.label || !JOB_LABELS.has(chat.label)) ?? null); });
-    return () => { current = false; };
-  }, [serverId]);
+  // The list as last seen: painted at once on a cold start while Perry's list comes, and kept for offline (E49). Read
+  // as the screen is first drawn, so its first frame has the rows (T3 Code #49478); again for another Perry.
+  const keptList = (id: string) => readCachedChatsNow(id)?.filter((chat) => !chat.label || !JOB_LABELS.has(chat.label)) ?? null;
+  const [cachedFor, setCachedFor] = useState(serverId);
+  const [cached, setCached] = useState<CachedChat[] | null>(() => keptList(serverId));
+  if (cachedFor !== serverId) {
+    setCachedFor(serverId);
+    setCached(keptList(serverId));
+  }
   // A first page that failed keeps what was kept: its empty list isn't Perry's.
   const firstPage = useMemo(() => search || project || loadingFirst || error ? null : chats.slice(0, 30).map((chat): CachedChat => ({
     id: chat.id, title: chat.title, lastMessageAt: chat.lastMessageAt, ...(chatLabel(chat) ? { label: chatLabel(chat) } : {}), ...(chat.unseen ? { unseen: true } : {}),
@@ -271,7 +273,24 @@ export default function Chats() {
   useEffect(() => onSettle((chat) => latestSettle.current(chat)), []);
   const unsettleRow = (chat: ChatListItem) => void withThreadDismissal(chat.id, () => unsettle(chat), (ok) => ok);
 
-  const rows = (showCached ? keptRows! : chats).map((chat: ChatListItem | CachedChat): HomeListRow => {
+  // What a row's press and swipe do, found by the chat's id when they happen: a row keeps the same functions while it
+  // shows the same thing, so the memoized row isn't drawn again on every update of the list (T3 Code #12116, #21255).
+  const shownChats: ReadonlyArray<ChatListItem | CachedChat> = showCached ? keptRows! : chats;
+  const latest = useRef({ chats: shownChats, openChat, settleRow, unsettleRow });
+  useLayoutEffect(() => { latest.current = { chats: shownChats, openChat, settleRow, unsettleRow }; });
+  const [rowActions] = useState(() => {
+    const find = (id: string) => latest.current.chats.find((chat) => chat.id === id);
+    const full = (id: string) => { const chat = find(id); return chat && "status" in chat ? chat : undefined; };
+    return {
+      open: (id: string) => { const chat = find(id); if (chat) latest.current.openChat(chat); },
+      settle: (id: string) => { const chat = full(id); if (chat) latest.current.settleRow(chat); },
+      unsettle: (id: string) => { const chat = full(id); if (chat) latest.current.unsettleRow(chat); },
+    };
+  });
+  // Each chat's row as last built, with what it was built from; only the chats shown now are kept.
+  const builtRows = useRef<{ list: HomeListRow[]; byId: Map<string, { made: string; row: HomeListRow }> }>({ list: [], byId: new Map() });
+  const nextBuilt = new Map<string, { made: string; row: HomeListRow }>();
+  const built = shownChats.map((chat): HomeListRow => {
     const full = "status" in chat ? chat : null;
     // Under its project's own name the project needn't be said on each.
     const { label, labelIcon } = chatLine(full ? chatLabel(full) : (chat as CachedChat).label, project ? undefined : chat.projectId, projects);
@@ -280,15 +299,16 @@ export default function Chats() {
     const settled = full?.settledAt !== undefined;
     const why = full && !settled ? whyNotSettle(full) : null;
     // Settling needs Perry: out of reach, a row loaded before keeps no swipe.
-    const swipeAction: ThreadRowSwipeAction | null = !full || showCached || offline || !settledKnown || why ? null : settled
-      ? { label: "Unsettle", icon: "arrow.uturn.backward", accessibilityLabel: `Unsettle ${chat.title}`, swipeHint: "Opens the chat. Swipe left to unsettle.", onPress: () => unsettleRow(full) }
-      : { label: "Settle", icon: "checkmark", accessibilityLabel: `Settle ${chat.title}`, swipeHint: "Opens the chat. Swipe left to settle.", onPress: () => settleRow(full) };
+    const swipe = !full || showCached || offline || !settledKnown || why ? null : settled
+      ? { kind: "unsettle", label: "Unsettle", icon: "arrow.uturn.backward", accessibilityLabel: `Unsettle ${chat.title}`, swipeHint: "Opens the chat. Swipe left to unsettle." } as const
+      : { kind: "settle", label: "Settle", icon: "checkmark", accessibilityLabel: `Settle ${chat.title}`, swipeHint: "Opens the chat. Swipe left to settle." } as const;
     // What an approval wants goes under the title; else the last message, unless a search shows the words it found.
     const asks = state?.kind === "approval" ? state.line : undefined;
     // Only from Perry: the kept list holds no message words (cache.ts).
     const preview = search || asks ? undefined : full?.preview;
-    const spoken = (at: number) => [chat.title, stateWords(state, at), label, full?.snippet && search ? full.snippet : preview, time].filter(Boolean).join(", ");
-    return {
+    const spokenParts = [chat.title, label, full?.snippet && search ? full.snippet : preview, time] as const;
+    const spoken = (at: number) => [spokenParts[0], stateWords(state, at), ...spokenParts.slice(1)].filter(Boolean).join(", ");
+    const data = {
       key: chat.id,
       threadKey: chat.id,
       testID: "chat-row",
@@ -305,16 +325,28 @@ export default function Chats() {
       pinned: full?.pinned,
       snippet: full?.snippet,
       searchQuery: search,
-      // The chat's title, where it stands, then what it is: what VoiceOver says, and what the checks read.
-      // A working chat's says for how long from the row's own second clock, which only working rows run.
-      accessibilityLabel: state?.kind === "working" ? spoken : spoken(Date.now()),
-      accessibilityHint: readOnly ? "Opens when Perry is back." : swipeAction ? swipeAction.swipeHint : why ? `Opens the chat. It can't be settled now: ${why}` : "Opens the chat.",
+      accessibilityHint: readOnly ? "Opens when Perry is back." : swipe ? swipe.swipeHint : why ? `Opens the chat. It can't be settled now: ${why}` : "Opens the chat.",
       disabled: readOnly,
-      onPress: () => openChat(chat),
-      swipeAction,
       resetKey: `${full?.settledAt ?? ""}:${left[chat.id] ?? 0}`,
     };
+    // A working chat's spoken label says for how long from the row's own second clock, which only working rows run.
+    const spokenNow = state?.kind === "working" ? null : spoken(Date.now());
+    const made = JSON.stringify([data, swipe, state, spokenParts, spokenNow]);
+    const before = builtRows.current.byId.get(chat.id);
+    const row: HomeListRow = before?.made === made ? before.row : {
+      ...data,
+      // The chat's title, where it stands, then what it is: what VoiceOver says, and what the checks read.
+      accessibilityLabel: spokenNow ?? spoken,
+      onPress: () => rowActions.open(chat.id),
+      swipeAction: swipe && { label: swipe.label, icon: swipe.icon, accessibilityLabel: swipe.accessibilityLabel, swipeHint: swipe.swipeHint, onPress: () => (swipe.kind === "settle" ? rowActions.settle : rowActions.unsettle)(chat.id) },
+    };
+    nextBuilt.set(chat.id, { made, row });
+    return row;
   });
+  // Every row last time's, in the same order: the list is last time's too.
+  const previous = builtRows.current.list;
+  const rows = built.length === previous.length && built.every((row, index) => row === previous[index]) ? previous : built;
+  builtRows.current = { list: rows, byId: nextBuilt };
 
   // T3's title: Perry's name, or Perry's status in its place while something is wrong.
   // A connection on its way shows T3's spinner; a pause its symbol; out of reach (a restart too), T3's crossed-out

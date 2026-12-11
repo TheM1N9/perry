@@ -72,11 +72,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # What each carries: the perry command's release, for Apple Silicon Macs, for Windows, for Linux.
-          - { name: macOS, os: macos-latest, perry: perry-cli-darwin-arm64 }
-          - { name: Windows, os: windows-latest, perry: perry-cli-win32-x64 }
-          - { name: Linux, os: ubuntu-latest, perry: perry-cli-linux-x64 }
+        # What each carries: the perry command's release, for Apple Silicon Macs, for Windows, for Linux. The Mac
+        # installer is built only for main, a tag or a manual run, never for a pull request (prebuilt.yml likewise).
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"name":"Windows","os":"windows-latest","perry":"perry-cli-win32-x64"},{"name":"Linux","os":"ubuntu-latest","perry":"perry-cli-linux-x64"}]' || '[{"name":"macOS","os":"macos-latest","perry":"perry-cli-darwin-arm64"},{"name":"Windows","os":"windows-latest","perry":"perry-cli-win32-x64"},{"name":"Linux","os":"ubuntu-latest","perry":"perry-cli-linux-x64"}]') }}
     # The Mac build runs on the owner's own Mac (a self-hosted runner labelled perry-mac) for main, a tag, a manual run
     # or a pull request from a branch of this repository: GitHub's macOS arm64 runners are often short. A pull request
     # from a fork never does, so no outsider's code runs there; their PR workflows also wait for approval.
@@ -87,14 +85,15 @@ jobs:
       # calls an app without it damaged. There is no certificate here for a pull request to reach.
       CSC_FOR_PULL_REQUEST: 'true'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: pnpm
+          # Not on the owner's Mac, which keeps pnpm's store between runs (ci.yml says why).
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
           cache-dependency-path: |
             pet/pnpm-lock.yaml
             pet/installer/pnpm-lock.yaml
@@ -163,7 +162,7 @@ jobs:
           grep -q "perry" "$RUNNER_TEMP/perry-help.txt"
       # What the setup-over-a-running-Perry check found (artifacts/desktop-setup-stop), passed or not.
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           retention-days: 14
           name: desktop-setup-stop-${{ matrix.name }}
@@ -171,7 +170,7 @@ jobs:
           if-no-files-found: ignore
       # And the move from what the app's old setup left (artifacts/desktop-move), on Linux.
       - if: always() && runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           retention-days: 14
           name: desktop-move-linux
@@ -179,13 +178,13 @@ jobs:
           if-no-files-found: ignore
       # And a release updated: by perry update, from the dashboard, by a newer app (artifacts/release-update), on Linux.
       - if: always() && runner.os == 'Linux'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           retention-days: 14
           name: release-update-linux
           path: ${{ runner.temp }}/release-update
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           retention-days: 14
           name: perry-desktop-${{ matrix.name }}
@@ -209,11 +208,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - run: pnpm --dir mobile install --frozen-lockfile
@@ -222,7 +221,7 @@ jobs:
         working-directory: mobile
         env:
           PERRY_IOS_PUSH: 'off'
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: phone-app-unsigned
           path: ${{ runner.temp }}/phone-app
@@ -238,10 +237,10 @@ jobs:
     timeout-minutes: 5
     environment: phone-app-signing
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -252,7 +251,7 @@ jobs:
         env:
           PHONE_UPDATE_KEY: ${{ secrets.PHONE_UPDATE_KEY }}
       - run: tar -czf "$RUNNER_TEMP/phone-app.tar.gz" -C "$RUNNER_TEMP" phone-app
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: phone-app
           path: ${{ runner.temp }}/phone-app.tar.gz

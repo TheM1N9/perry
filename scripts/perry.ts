@@ -262,9 +262,15 @@ export async function runnerReady(): Promise<boolean> {
  * file left by a crash may name a process that took its number since. What can't be told counts as there.
  */
 function perryProcessAlive(file: string): boolean {
-  // Only the first line: PATHS.stopped says more below it.
   let record: string;
-  try { record = readFileSync(file, "utf8").split("\n")[0].trim(); } catch { return false; }
+  try { record = readFileSync(file, "utf8"); } catch { return false; }
+  return recordAlive(record);
+}
+
+/** The same, of what such a file said. */
+function recordAlive(said: string): boolean {
+  // Only the first line: PATHS.stopped says more below it.
+  const record = said.split("\n")[0].trim();
   const parts = /^(\d+)(?: (\d+))?$/.exec(record);
   const pid = Number(parts?.[1]);
   if (!parts || !Number.isSafeInteger(pid) || pid <= 0) return false;
@@ -296,9 +302,20 @@ function stoppedBy(): "stop" | "quit" | null {
   try { return readFileSync(PATHS.stopped, "utf8").split("\n")[1] === "quit" ? "quit" : "stop"; } catch { return null; }
 }
 
-/** An update that stops Perry and starts him again: the desktop app leaves him to it. */
+/**
+ * An update that stops Perry and starts him again: the desktop app leaves him to it. One that began before this one and
+ * still runs (the dashboard's, under a terminal's) is named again when this one ends, rather than hidden.
+ */
 async function whileUpdating<T>(work: () => Promise<T>): Promise<T> {
-  const clear = () => { try { if (readFileSync(PATHS.updating, "utf8") === String(process.pid)) rmSync(PATHS.updating); } catch { /* already gone */ } };
+  let before: string | null = null;
+  try { before = readFileSync(PATHS.updating, "utf8"); } catch { /* none runs */ }
+  const clear = () => {
+    try {
+      if (readFileSync(PATHS.updating, "utf8") !== String(process.pid)) return;
+      if (before && before !== String(process.pid) && recordAlive(before)) writeFileSync(PATHS.updating, before);
+      else rmSync(PATHS.updating);
+    } catch { /* already gone */ }
+  };
   mkdirSync(dirname(PATHS.updating), { recursive: true, mode: 0o700 });
   writeFileSync(PATHS.updating, String(process.pid));
   // A step that fails exits from where it is.
@@ -688,9 +705,11 @@ async function runForeground(background = false) {
       const proc = dashboard.proc;
       const up = !dashboard.ending && proc?.exitCode === null && proc.signalCode === null && await dashboardUp();
       if (stopping || paused || dashboard.proc !== proc) return;
+      // It answered, then ended before this went on: its answer is not the next one's, which has its own time to start.
+      if (up && (proc.exitCode !== null || proc.signalCode !== null)) return;
       if (up) {
         // The runner can't do without the dashboard, and died for as long as it was away: its wait, minutes by now, is over.
-        for (const child of dashboardWasUp ? [] : children) {
+        for (const child of dashboardWasUp ? [] : children.filter((one) => one !== dashboard)) {
           if (child.proc?.pid && child.proc.exitCode === null && child.proc.signalCode === null) continue;
           clearTimeout(child.retry);
           child.failures = 0;
@@ -1037,10 +1056,12 @@ async function uninstall(args: string[]): Promise<boolean> {
     }
   }
 
-  const { uninstall: removeService } = await import("./service");
+  const { uninstall: removeService, serviceState } = await import("./service");
   // An open app would bring him back, and his service with him.
-  noteStopped("stop");
+  const unnote = noteStopped("stop");
   removeService();
+  // Not stopped after all: a stop noted beside a Perry still running would keep the next update from starting him.
+  if (serviceState().running) unnote();
   const pet = await import("./pet");
   if (pet.installed()) await pet.off();
   pet.removeLauncher();

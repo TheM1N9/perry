@@ -4,7 +4,7 @@ import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/s
 import type { Doc, Id } from "./_generated/dataModel";
 import { assertDashboardKey } from "./lib/auth";
 import { canInstall, ENGINE_LABELS, LOCKED_DOWN_BEFORE, refusal, updateOf, type EngineKind, type EngineUpdate, type LoginInteraction } from "./lib/engines";
-import { defaultEngine } from "./installation";
+import { defaultEngine, guestEngine } from "./installation";
 import { authenticate } from "./runner";
 import { vEngine, vEngineStatus, vLoginInteraction } from "./schema";
 
@@ -65,9 +65,18 @@ export const engineUsable = (runner: Doc<"runners">, engine: EngineKind) => engi
 export const engineLockable = (runner: Doc<"runners">, engine: EngineKind) =>
   statusesOf(runner).some((status) => status.kind === engine && (status.guestLockdown ?? status.kind === LOCKED_DOWN_BEFORE));
 
+/** The same JSON whatever the order of its keys; undefined fields count as absent, as they are once stored. */
+const canonical = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) =>
+  item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
+
 /**
  * Keep what the runner found. A model list that came back empty while signed
  * in (a listing that failed for a moment) keeps the one from before.
+ *
+ * The runner reports every half minute, and nearly always nothing has changed:
+ * then nothing is written, so no change goes out to every open dashboard and
+ * phone and none of them asks its queries again (pingdotgg/t3code#16775). An
+ * engine's updatedAt moves only when its status does.
  */
 export async function recordEngines(ctx: MutationCtx, runner: Doc<"runners">, reported: EngineStatus[]) {
   const before = statusesOf(runner);
@@ -81,6 +90,9 @@ export async function recordEngines(ctx: MutationCtx, runner: Doc<"runners">, re
     models: status.models.length ? status.models : before.find((item) => item.kind === status.kind)?.models ?? [],
     updatedAt: now,
   }));
+  const withoutTimes = (list: Reported[]) => canonical(list.map(({ updatedAt: _updatedAt, ...status }) => status));
+  // Only stored statuses compare: a runner from before engines (codex* fields alone) is written over once.
+  if (runner.engines && withoutTimes(runner.engines) === withoutTimes(engines)) return;
   const codex = engines.find((status) => status.kind === "codex");
   await ctx.db.patch(runner._id, {
     engines,
@@ -155,6 +167,15 @@ export const preferred = query({
   handler: async (ctx, args): Promise<EngineKind | null> => {
     await authenticate(ctx, args.token);
     return (await defaultEngine(ctx)) ?? null;
+  },
+});
+
+/** The engine the owner chose for chats with other people: one more of their own choices for the runner's quick turns. Null until chosen. */
+export const guest = query({
+  args: { token: v.string() },
+  handler: async (ctx, args): Promise<EngineKind | null> => {
+    await authenticate(ctx, args.token);
+    return (await guestEngine(ctx)) ?? null;
   },
 });
 
@@ -256,7 +277,6 @@ export type EngineView = {
   error?: string;
   /** Its CLI should be updated: it is older than Perry works with, or a newer release is out. */
   update?: EngineUpdate;
-  updatedAt: number;
   request?: { kind: "login" | "logout"; status: "queued" | "running" | "done" | "error"; interaction?: LoginInteraction; error?: string };
   /** Its last update from Settings (engineUpdates.ts): how it is going, or how it went. */
   updating?: EngineUpdating;
@@ -264,6 +284,8 @@ export type EngineView = {
   methods?: Array<{ id: string; label: string }>;
   /** Perry can install it on this computer from Settings (lib/engines.ts canInstall). */
   installable?: boolean;
+  /** It can be locked down for a chat with someone else: no shell, files or computer (engineLockable). */
+  lockable?: true;
 };
 
 export type EngineUpdating = Pick<Doc<"engineUpdates">, "status" | "command" | "waitingFor" | "from" | "to" | "output" | "error" | "requestedAt" | "finishedAt" | "install">;
@@ -306,8 +328,8 @@ export const list = query({
             auth: status.auth,
             message: status.message,
             error: status.error,
-            updatedAt: status.updatedAt,
             ...(status.methods?.length ? { methods: status.methods } : {}),
+            ...(engineLockable(runner, status.kind) ? { lockable: true as const } : {}),
             ...(canInstall(status.kind, runner.platform as NodeJS.Platform | undefined) ? { installable: true } : {}),
             ...(request ? { request: { kind: request.kind, status: request.status, interaction: request.interaction, error: request.error } } : {}),
           };

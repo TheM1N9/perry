@@ -1,0 +1,154 @@
+{
+  "ranAt": "2026-12-09T19:59:37.581Z",
+  "label": "before",
+  "before": {
+    "sendingInTheRow": {
+      "liveStatuses": 1,
+      "promptMarker": "sending",
+      "promptMarkerText": "Sending…",
+      "sentMarkers": 0,
+      "reply": true
+    },
+    "connectingInTheRow": {
+      "header": "Working for <1s",
+      "liveStatuses": 1,
+      "promptMarker": "starting",
+      "promptMarkerText": "Starting Grok Build",
+      "sentMarkers": 0,
+      "reply": true
+    },
+    "queuedInTheRow": {
+      "header": "Working for 1s",
+      "liveStatuses": 1,
+      "promptMarker": "queued",
+      "promptMarkerText": "Queued for a reply",
+      "sentMarkers": 0,
+      "reply": true
+    },
+    "slot": {
+      "liveStatuses": 1,
+      "promptMarker": "queued",
+      "promptMarkerText": "Queued for a reply",
+      "sentMarkers": 0,
+      "reply": true
+    }
+  },
+  "connecting": {
+    "stages": [
+      "-",
+      "streaming",
+      "-"
+    ],
+    "firstHeaderAfterMs": 401,
+    "headers": [
+      "Working for <1s",
+      "Working for 1s",
+      "Working for <1s",
+      "Working for 1s",
+      "Working for 2s",
+      "Working for 3s",
+      "Working for 4s",
+      "Working for 5s",
+      "Working for 6s",
+      "Working for 7s",
+      "Working for 8s",
+      "Working for 9s",
+      "Working for 10s"
+    ],
+    "markers": [
+      "sending",
+      "preparing",
+      "queued",
+      "starting",
+      "sent",
+      ""
+    ]
+  },
+  "followUp": {
+    "followMarker": "sent",
+    "followText": "Added to the reply",
+    "inUpNext": false,
+    "firstMarker": "sent",
+    "sent": 2
+  },
+  "held": {
+    "markers": [
+      "held"
+    ],
+    "texts": [
+      "Waiting for usage reset"
+    ],
+    "note": "Grok Build's usage resets at 10 Dec, 1:28 AM IST. This work resumes automatically after that reset.\n·\nStop this reply"
+  },
+  "failedSend": {
+    "text": "Not sent yet. It sends when Perry is reachable.\nRetry\nEdit\nDiscard",
+    "buttons": [
+      "Retry",
+      "Edit",
+      "Discard"
+    ],
+    "row": false,
+    "header": false
+  },
+  "endings": {
+    "stopped": {
+      "row": true,
+      "markers": []
+    },
+    "failed": {
+      "row": true,
+      "markers": []
+    }
+  },
+  "overflow": {
+    "1-sending-phone-light": 0,
+    "1-sending-phone-dark": 0,
+    "2-connecting-phone-light": 0,
+    "2-connecting-phone-dark": 0,
+    "5-free-slot-phone-light": 0,
+    "5-free-slot-phone-dark": 0,
+    "6-follow-up-phone-light": 0,
+    "6-follow-up-phone-dark": 0,
+    "7-held-phone-light": 0,
+    "7-held-phone-dark": 0,
+    "8-failed-send-phone-light": 0,
+    "8-failed-send-phone-dark": 0
+  },
+  "checks": {
+    "noPageErrors": true
+  },
+  "notes": {
+    "noPageErrors": [],
+    "runnerLog": [
+      "\u001b[2mSkills updated: scroll, workers\u001b[0m",
+      "\u001b[1mAssistant runner\u001b[0m",
+      "\u001b[2m  machine    THIS-PC (darwin)\u001b[0m",
+      "\u001b[2m  directory  /var/folders/71/g5rld1650y7dsh41r_m9rc680000gn/T/perry-chat-working-row-2VeoPp/workspace\u001b[0m",
+      "\u001b[2m  access     set per chat: Ask, Auto or Full access, from the chat or Settings\u001b[0m",
+      "\u001b[2m  connection outbound only, nothing is listening here\u001b[0m",
+      "\u001b[2m",
+      "  `pnpm run service stop` takes Assistant's hands away.",
+      "\u001b[0m",
+      "\u001b[32m  connected.",
+      "\u001b[0m",
+      "\u001b[2m  saved turn j1p6ezfa522ch2qy6b78vd11mb\u001b[0m",
+      "\u001b[2m  saved turn a9509zajqcq0qcam6behh8wkb5\u001b[0m",
+      "\u001b[33m  stopping the Grok Build turn, as asked\u001b[0m",
+      "\u001b[2m  saved turn 9d1qj9v5byx3dfkb0pmak7xqrn\u001b[0m",
+      "\u001b[2m  saved turn yee423nkz4v1ts8f0kgcksq60t\u001b[0m",
+      "\u001b[2m  steered the Grok Build turn with a new message\u001b[0m",
+      "\u001b[33m  stopping the Grok Build turn, as asked\u001b[0m",
+      "\u001b[2m  saved turn hfnrz50a0850x6rq89r77sc70p\u001b[0m",
+      "\u001b[2m  saved turn vcaefxfxqrsdzf51yjmh7rw1kv\u001b[0m",
+      "\u001b[33m  Grok Build refused the turn for your plan's limit\u001b[0m",
+      "\u001b[2m  saved turn wbbydjk99jcn5er6kypfe099ek\u001b[0m",
+      "\u001b[2m  saved turn 37bnwv0yta35g7bmtp7zx8vsc4\u001b[0m",
+      "\u001b[2m  saved turn xxgwtxzv58k36k20tky448zbgf\u001b[0m",
+      "\u001b[2m",
+      "  runner stopped. Assistant has no hands here now.",
+      "\u001b[0m"
+    ],
+    "tempHomeRemoved": true
+  },
+  "passed": true
+}

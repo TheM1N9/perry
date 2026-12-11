@@ -23,7 +23,7 @@ import { BackendError, WriteOutcomeUnknownError, type BackendClient } from "@/cl
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { attachStorage } from "./contract";
-import { moved, uploadFile, type LocalFile } from "./files";
+import { dropOwnCopy, moved, uploadFile, type LocalFile } from "./files";
 import { clearKept, readKept, writeKept } from "./kept";
 import type { Picks } from "./picks";
 
@@ -119,20 +119,21 @@ export class Outbox {
     void this.restore();
   }
 
-  /** What the last launch left unsent comes back: waiting, if it waited for a connection, else as not sent; each one that reached Perry after all is marked sent. */
+  /** What the last launch left unsent comes back: waiting, if it waited for a connection (or for Perry's word on it, its answer lost), else as not sent; each one that reached Perry after all is marked sent. */
   private async restore() {
     const kept = await readKept<Kept>(KEPT);
     if (this.closed || kept?.serverId !== this.serverId || !Array.isArray(kept.items)) return;
     this.unsent = new Map([...(Array.isArray(kept.unsent) ? kept.unsent : []), ...this.unsent]);
     const known = new Set(this.items.map((item) => item.requestId));
     const back = kept.items.filter((item) => !known.has(item.requestId) && item.stage !== "sent")
-      .map((item): Outgoing => ({ ...item, files: item.files.map(moved), stage: "failed", error: item.stage === "failed" && item.error ? item.error : INTERRUPTED, transient: isWaiting(item), upload: undefined }));
+      .map((item): Outgoing => ({ ...item, files: item.files.map(moved), stage: "failed", error: item.stage === "failed" && item.error ? item.error : INTERRUPTED, transient: isWaiting(item) || item.stage === "checking", upload: undefined }));
     const all = [...back, ...this.items];
     // Too many: the oldest given up make room, never one that still goes.
     let over = all.length - MAX_ENTRIES;
     this.items = all.filter((item) => isPending(item) || over-- <= 0);
     this.changed();
-    const interrupted = back.filter((item) => item.chatId && !item.transient);
+    const asking = new Set(kept.items.filter((item) => item.stage === "checking").map((item) => item.requestId));
+    const interrupted = back.filter((item) => item.chatId && (!item.transient || asking.has(item.requestId)));
     for (const chatId of new Set(interrupted.map((item) => item.chatId!))) {
       this.unsure.add(chatId);
       void Promise.all(interrupted.filter((item) => item.chatId === chatId).map((item) => this.confirm(item.requestId, chatId))).then(() => {
@@ -177,6 +178,8 @@ export class Outbox {
       signal.addEventListener("abort", done);
     });
   }
+
+  connectedNow = () => this.client.connectionSnapshot() === "connected";
 
   /** Tell the screens, and keep what is not yet sent for the next launch. */
   private changed() {
@@ -338,13 +341,18 @@ export class Outbox {
     this.discard(requestId);
   }
 
-  /** Remove a message. What its chat was picked with stays for the next one, and those that waited behind it go. */
+  /**
+   * Remove a message. What its chat was picked with stays for the next one, and those that waited behind it go. So do
+   * the copies of its files the app made for itself (a picked photo, a voice note): Perry has them, or the owner took
+   * the message back.
+   */
   discard(requestId: string) {
     const item = this.get(requestId);
     this.running.get(requestId)?.abort();
     this.running.delete(requestId);
     this.items = this.items.filter((other) => other !== item);
     this.changed();
+    for (const file of item?.files ?? []) dropOwnCopy(file.uri);
     if (item && !this.closed && this.client.connectionSnapshot() === "connected") this.retryTransient(chatOf(item));
   }
 
@@ -499,8 +507,12 @@ export function outboxFor(server: { serverId: string; key: string }, client: Bac
   return current;
 }
 
-/** A message on its way to Perry: the app doesn't restart into an update over it (src/updates). */
-export const sendingNow = () => Boolean(current && !current.closed && current.snapshot().some((item) => item.stage !== "sent" && item.stage !== "failed"));
+/**
+ * A message on its way to Perry: the app doesn't restart into an update over it (src/updates). One whose answer was lost
+ * doesn't count while there is no connection to ask over: it is kept, and goes on after the restart.
+ */
+export const sendingNow = () => Boolean(current && !current.closed && current.snapshot().some((item) =>
+  item.stage !== "sent" && item.stage !== "failed" && (item.stage !== "checking" || current!.connectedNow())));
 
 export function useOutbox(outbox: Outbox): Outgoing[] {
   return useSyncExternalStore(outbox.subscribe, outbox.snapshot, outbox.snapshot);

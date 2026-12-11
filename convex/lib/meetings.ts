@@ -34,6 +34,26 @@ export const MEETING_PART_CHARS = 90_000;
 
 export type Spoken = { source: "you" | "them"; startMs: number; text: string };
 
+/**
+ * What to tell the owner about a recording's sound, one line each: the computer's side missing says why (heard.systemWhy,
+ * from the pet that recorded it) and what to do; rows from before the reason was kept get the plain line.
+ */
+export function heardLines(heard: { mic: boolean; system: boolean; systemWhy?: string } | undefined): string[] {
+  if (!heard) return [];
+  const lines: string[] = [];
+  if (!heard.system && heard.systemWhy !== "phone") {
+    lines.push(({
+      permission: "Microphone only: macOS hasn’t allowed Perry to hear the computer’s sound. Open System Settings → Privacy & Security → Screen & System Audio Recording, turn Perry on under System Audio Recording Only, then start the next meeting.",
+      "old-os": "Microphone only: hearing the computer’s sound needs macOS 14.2 or newer.",
+      "missing-tool": "Microphone only: hearing the computer’s sound on Linux needs `parec` (the pulseaudio-utils package, which PipeWire also uses). Install it, then start the next meeting.",
+      unsupported: "Microphone only: this computer can’t capture its own sound.",
+      ended: "The computer’s sound stopped being captured partway through, so the other side is missing after that.",
+    } as Record<string, string>)[heard.systemWhy ?? ""] ?? "Microphone only: the computer’s sound could not be captured.");
+  }
+  if (!heard.mic) lines.push("Computer sound only: the microphone could not be captured.");
+  return lines;
+}
+
 export function clockOf(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
   const hours = Math.floor(seconds / 3600);

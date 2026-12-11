@@ -16,6 +16,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { chatModel, currentModel, effortUnused, type Access, type ModelOption } from "@/convex/lib/commands";
 import type { EngineKind } from "@/convex/lib/engines";
 import { readDraft } from "./drafts";
+import { computerName } from "~/perry/server";
 import { clearKept, readKeptNow, writeKept } from "./kept";
 import { outboxFor, type Outbox } from "./outbox";
 
@@ -154,7 +155,8 @@ export function useChatPicks(server: { key: string; serverId: string }, id: Id<"
   const computersNow = computersRead.gone ? null : computersRead.value;
   // Until Perry says which a project's chats can use, only the one picked in it is known to be among them.
   const before = project ? known.computers?.filter((item) => item.id === (sending ?? own).runnerId) : known.computers;
-  const all = (computersNow === undefined ? (id ? undefined : before) : computersNow && computersNow.computers as Computer[]) ?? null;
+  const listed = (computersNow === undefined ? (id ? undefined : before) : computersNow && computersNow.computers as Computer[]) ?? null;
+  const all = useMemo(() => listed?.map((item) => ({ ...item, name: computerName(item.name) })) ?? null, [listed]);
   const usable = useMemo(() => all?.filter((item) => item.online && item.engines.length) ?? [], [all]);
   // A computer picked for a new chat that has gone offline since is not where it runs.
   const target = id ? undefined : usable.find((item) => item.id === (sending ?? own).runnerId);
@@ -190,7 +192,7 @@ export function useChatPicks(server: { key: string; serverId: string }, id: Id<"
   const has = sending ? { ...chat, ...sending } : chat;
   const set = Boolean(id || sending);
   const preferred = own.engine ?? last?.engine;
-  const engine = set ? has?.engine : preferred && target && !target.engines.includes(preferred) ? target.engines[0] : preferred;
+  const engine = set ? has?.engine : preferred && target && !target.engines.includes(preferred) ? (last?.engine && target.engines.includes(last.engine) ? last.engine : target.engines[0]) : preferred;
   const candidate = set ? has?.model : own.model ?? last?.model;
   const modelId = (set || models.some((option) => option.id === candidate && option.engine === engine) ? candidate : undefined) || currentModel(models, undefined, engine);
   const model = chatModel(models, modelId, engine);

@@ -1,4 +1,5 @@
 // From T3 Code's apps/mobile/src/components/ui/ListRowLayout.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
+// Perry's edit: a detail that is something to do is in the accent colour.
 import type { ReactNode } from "react";
 import { Platform, useWindowDimensions, View } from "react-native";
 
@@ -13,6 +14,8 @@ export interface ListRowContentProps {
   readonly label: string;
   readonly description?: string;
   readonly detail?: string;
+  /** The detail is something to do, not only where it stands. */
+  readonly detailCalls?: boolean;
   /** Rich secondary content under the description, such as scores with emphasized values. */
   readonly meta?: ReactNode;
   readonly disabled?: boolean;
@@ -24,6 +27,7 @@ export function ListRowLayout({
   label,
   description,
   detail,
+  detailCalls,
   meta,
   disabled,
   accessory,
@@ -66,7 +70,7 @@ export function ListRowLayout({
         ) : null}
         {meta}
         {detail && stackDetail ? (
-          <AppText textRole="footnote" className="text-foreground-muted">
+          <AppText textRole="footnote" className={detailCalls ? "text-primary-text" : "text-foreground-muted"}>
             {detail}
           </AppText>
         ) : null}
@@ -74,7 +78,7 @@ export function ListRowLayout({
       {detail && !stackDetail ? (
         <AppText
           textRole="footnote"
-          className="max-w-[40%] shrink text-right text-foreground-muted"
+          className={cn("max-w-[40%] shrink text-right", detailCalls ? "text-primary-text" : "text-foreground-muted")}
           numberOfLines={1}
           ellipsizeMode="middle"
         >

@@ -2,8 +2,8 @@
 
 import { FileIcon, FileTextIcon, PuzzleIcon } from "lucide-react";
 import Link from "next/link";
-import { createContext, memo, useContext, useRef, type ReactNode } from "react";
-import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+import { createContext, memo, useContext, useMemo, useRef, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps, type Options as RenderOptions } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { SKILL_MENTION } from "@/convex/lib/commands";
@@ -148,6 +148,101 @@ function skillLinks({ skills }: { skills?: ReadonlySet<string> }) {
   };
 }
 
+/** What a message's links need from the message that holds them: its skills, and where a note's link goes. */
+type MarkdownOptions = {
+  skills?: ReadonlySet<string>;
+  /** Where a note's link goes instead, in a window that is not the dashboard's (the pet's). */
+  openNote?: (href: string) => void;
+};
+const Options = createContext<MarkdownOptions>({});
+
+/**
+ * A link: a skill's mention, one of the owner's notes, a file on this computer, a page of Perry's, or the web. Defined
+ * once, here, reading what it needs from context: a renderer made on each render is a new component type on each
+ * streamed tick, and React remounted every link, table and code block in the growing block (pingdotgg/t3code#9677).
+ */
+function MarkdownLink({ node: _node, href, children, ...props }: ComponentProps<"a"> & ExtraProps) {
+  const { skills, openNote } = useContext(Options);
+  const skill = href?.startsWith("/apps/skills?") ? new URLSearchParams(href.split("?")[1]).get("skill") : null;
+  if (href && skill && skills?.has(skill)) return <Tooltip>
+    <TooltipTrigger render={<Link href={href} data-skill-mention={skill} aria-label={`$${skill}: the ${skill} skill`} />}
+      className="rounded-md bg-primary/10 px-1.5 py-0.5 font-medium text-primary no-underline outline-none [box-decoration-break:clone] hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring/50">
+      <PuzzleIcon className="mr-1 inline size-3.5 align-[-2px]" aria-hidden />{children}
+    </TooltipTrigger>
+    <TooltipContent>The {skill} skill</TooltipContent>
+  </Tooltip>;
+  if (href?.startsWith("/brain/") || href?.startsWith("/notes/")) return <Link href={href} data-note-link className="inline-flex items-baseline gap-1" onClick={openNote ? (event) => { event.preventDefault(); openNote(href); } : undefined}>
+    <FileTextIcon className="size-3.5 self-center" aria-hidden />{children}
+  </Link>;
+  // Emptied by urlTransform (javascript: and the like): an empty link would open Perry again.
+  if (!href) return <span>{children}</span>;
+  const path = filePath(href);
+  if (path !== null) return <FileLink path={path}>{children}</FileLink>;
+  if (href.startsWith("/")) return <Link href={href}>{children}</Link>;
+  return <a {...props} href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+}
+
+const COMPONENTS: Components = {
+  a: MarkdownLink,
+  img: ({ node: _node, src, alt }) => typeof src === "string" && src ? <ChatImage src={src} alt={alt} /> : null,
+  pre: ({ node: _node, children }) => <Code>{children}</Code>,
+  table: ({ node: _node, ...props }) => <div className="overflow-hidden rounded-lg border"><Table {...props} /></div>,
+  thead: ({ node: _node, ...props }) => <TableHeader className="bg-muted/50" {...props} />,
+  tbody: ({ node: _node, ...props }) => <TableBody {...props} />,
+  tr: ({ node: _node, ...props }) => <TableRow className="hover:bg-transparent" {...props} />,
+  th: ({ node: _node, style, ...props }) => <TableHead className="h-9 px-3 font-semibold [overflow-wrap:normal]" style={style} {...props} />,
+  td: ({ node: _node, style, ...props }) => <TableCell className="px-3 py-2 align-top whitespace-normal [overflow-wrap:normal]" style={style} {...props} />,
+  input: ({ node: _node, type, checked, ...props }) => type === "checkbox"
+    ? <Checkbox checked={Boolean(checked)} readOnly tabIndex={-1} className="mr-2 inline-flex align-[-2px]" />
+    : <input type={type} checked={checked} {...props} />,
+};
+
+type Plugins = NonNullable<RenderOptions["remarkPlugins"]>;
+const SAVED: Plugins = [remarkGfm, remarkBreaks];
+const STREAMING: Plugins = [remarkGfm, [streamingMarkdown, { streaming: true }], remarkBreaks];
+
+/** The skills a text can mention: none without a "$", so most texts are kept once whatever skills there are. */
+const mentioned = (text: string, skills?: ReadonlySet<string>) => skills?.size && text.includes("$") ? skills : undefined;
+
+/** One parse of `text` into React elements (react-markdown's Markdown is a plain function: no hooks, no state). */
+function parse(text: string, skills: ReadonlySet<string> | undefined, streaming: boolean): ReactElement {
+  const plugins = streaming ? STREAMING : SAVED;
+  return ReactMarkdown({
+    children: text, urlTransform, components: COMPONENTS,
+    remarkPlugins: skills ? [...plugins, [skillLinks, { skills }]] : plugins,
+  });
+}
+
+/**
+ * Finished Markdown, rendered: opening a chat again, loading earlier messages or opening a fold mounts its replies
+ * again, and each was parsed again (pingdotgg/t3code#27480). The least recently used goes first, bounded by the source
+ * text kept (500,000 characters); a text over a quarter of that is never kept, so one huge reply can't push out the
+ * rest. The elements hold no state: what a link or a code block reads (files, skills, highlighting) is read as it renders.
+ */
+const RENDERED_CHARS = 500_000;
+const rendered = new Map<string, { element: ReactElement; chars: number }>();
+let renderedChars = 0;
+
+function cachedParse(text: string, skills: ReadonlySet<string> | undefined): ReactElement {
+  if (text.length > RENDERED_CHARS / 4) return parse(text, skills, false);
+  const key = skills ? `${[...skills].sort().join(" ")}\u0000${text}` : text;
+  const hit = rendered.get(key);
+  if (hit) {
+    rendered.delete(key);
+    rendered.set(key, hit);
+    return hit.element;
+  }
+  const element = parse(text, skills, false);
+  rendered.set(key, { element, chars: key.length });
+  renderedChars += key.length;
+  for (const [old, entry] of rendered) {
+    if (renderedChars <= RENDERED_CHARS) break;
+    rendered.delete(old);
+    renderedChars -= entry.chars;
+  }
+  return element;
+}
+
 /**
  * Messages are GitHub-flavoured Markdown, with single line breaks kept as a
  * chat reader expects. Raw HTML stays text, since replies quote web pages and
@@ -155,57 +250,18 @@ function skillLinks({ skills }: { skills?: ReadonlySet<string> }) {
  * pages (/brain/…, or /notes/… from before Brain), which opens it here. A checklist's boxes and a table are
  * Perry's own, read-only: ticking one would not tell Perry anything.
  */
-type MarkdownProps = {
+type MarkdownProps = MarkdownOptions & {
   text: string;
   /** Repair only the live reply's unfinished tail; saved Markdown stays exact. */
   streaming?: boolean;
-  skills?: ReadonlySet<string>;
-  /** Where a note's link goes instead, in a window that is not the dashboard's (the pet's). */
-  openNote?: (href: string) => void;
 };
 
 /** One run of Markdown through the parser: the whole message, or one block of a streamed one. */
 export const MarkdownSource = memo(function MarkdownSource({ text, openNote, skills, streaming = false }: MarkdownProps) {
-  return (
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, [streamingMarkdown, { streaming }], remarkBreaks, [skillLinks, { skills }]]}
-        urlTransform={urlTransform}
-        components={{
-          a: ({ node: _node, href, children, ...props }) => {
-            const skill = href?.startsWith("/apps/skills?") ? new URLSearchParams(href.split("?")[1]).get("skill") : null;
-            if (href && skill && skills?.has(skill)) return <Tooltip>
-              <TooltipTrigger render={<Link href={href} data-skill-mention={skill} aria-label={`$${skill}: the ${skill} skill`} />}
-                className="rounded-md bg-primary/10 px-1.5 py-0.5 font-medium text-primary no-underline outline-none [box-decoration-break:clone] hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring/50">
-                <PuzzleIcon className="mr-1 inline size-3.5 align-[-2px]" aria-hidden />{children}
-              </TooltipTrigger>
-              <TooltipContent>The {skill} skill</TooltipContent>
-            </Tooltip>;
-            if (href?.startsWith("/brain/") || href?.startsWith("/notes/")) return <Link href={href} data-note-link className="inline-flex items-baseline gap-1" onClick={openNote ? (event) => { event.preventDefault(); openNote(href); } : undefined}>
-              <FileTextIcon className="size-3.5 self-center" aria-hidden />{children}
-            </Link>;
-            // Emptied by urlTransform (javascript: and the like): an empty link would open Perry again.
-            if (!href) return <span>{children}</span>;
-            const path = filePath(href);
-            if (path !== null) return <FileLink path={path}>{children}</FileLink>;
-            if (href.startsWith("/")) return <Link href={href}>{children}</Link>;
-            return <a {...props} href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
-          },
-          img: ({ node: _node, src, alt }) => typeof src === "string" && src ? <ChatImage src={src} alt={alt} /> : null,
-          pre: ({ node: _node, children }) => <Code>{children}</Code>,
-          table: ({ node: _node, ...props }) => <div className="overflow-hidden rounded-lg border"><Table {...props} /></div>,
-          thead: ({ node: _node, ...props }) => <TableHeader className="bg-muted/50" {...props} />,
-          tbody: ({ node: _node, ...props }) => <TableBody {...props} />,
-          tr: ({ node: _node, ...props }) => <TableRow className="hover:bg-transparent" {...props} />,
-          th: ({ node: _node, style, ...props }) => <TableHead className="h-9 px-3 font-semibold [overflow-wrap:normal]" style={style} {...props} />,
-          td: ({ node: _node, style, ...props }) => <TableCell className="px-3 py-2 align-top whitespace-normal [overflow-wrap:normal]" style={style} {...props} />,
-          input: ({ node: _node, type, checked, ...props }) => type === "checkbox"
-            ? <Checkbox checked={Boolean(checked)} readOnly tabIndex={-1} className="mr-2 inline-flex align-[-2px]" />
-            : <input type={type} checked={checked} {...props} />,
-        }}
-      >
-        {text}
-      </ReactMarkdown>
-  );
+  const options = useMemo(() => ({ skills, openNote }), [skills, openNote]);
+  const used = mentioned(text, skills);
+  // Only the live block is repaired, and it changes on every tick: it is the one never kept.
+  return <Options.Provider value={options}>{streaming ? parse(text, used, true) : cachedParse(text, used)}</Options.Provider>;
 });
 
 /**

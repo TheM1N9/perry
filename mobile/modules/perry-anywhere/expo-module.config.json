@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["AnywhereModule"],
+    "appDelegateSubscribers": ["AnywhereAppDelegate"]
+  },
+  "android": {
+    "modules": ["app.perry.anywhere.AnywhereModule"]
+  }
+}

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="site/public/film/poster.jpg" alt="Perry, a personal AI assistant that runs on your computer" width="640">
+  <img src="site/public/og.png" alt="Perry, a personal AI assistant that runs on your computer" width="640">
 </p>
 
 # Perry
@@ -7,6 +7,8 @@
 A personal AI assistant that runs on your computer. Chat on the web, WhatsApp or Telegram. Perry remembers your preferences, works with your files and connected accounts, and keeps track of work between conversations.
 
 Use your own coding-agent account: Codex with ChatGPT, Claude Code with Claude, Grok Build, Cursor, fx, Kiro, Muse Code, Pi, OpenCode, GitHub Copilot, Factory Droid, Kimi Code, Devin, the Gemini CLI, or Antigravity (experimental). Perry installs any of them from Settings → Engines, except fx and Kiro on Windows, which have no Windows build. Usage counts against the engine's plan. Optional integrations and cloud services can have their own costs.
+
+**Download:** [Mac](https://github.com/TheM1N9/perry/releases/download/nightly/Perry-mac-arm64.dmg) · [Windows](https://github.com/TheM1N9/perry/releases/download/nightly/Perry-win-x64.exe) · [Linux AppImage](https://github.com/TheM1N9/perry/releases/download/nightly/Perry-linux-x86_64.AppImage) · [Debian / Ubuntu](https://github.com/TheM1N9/perry/releases/download/nightly/Perry-linux-amd64.deb)
 
 [Install](#install) · [What's new](#whats-new) · [Setup guide](INSTALL.md) · [Download source ZIP](https://github.com/TheM1N9/perry/archive/refs/heads/main.zip) · [Report an issue](https://github.com/TheM1N9/perry/issues)
 
@@ -16,7 +18,18 @@ Use your own coding-agent account: Codex with ChatGPT, Claude Code with Claude, 
 
 ### With the desktop app (no terminal)
 
-Install the Perry app for your system ([docs/desktop-install.md](docs/desktop-install.md)), open it and choose **Set up Perry on this computer**. The app carries Perry, built for your system: it puts him in Perry's own folder and starts him in the background, with nothing to download or build; nothing else on your computer changes and nothing needs an administrator. The dashboard then opens and asks which engine Perry should use, installs it with a button, and signs you in with another. Already running Perry on another computer? Choose **Pair with your Perry on another computer** instead.
+Download the Perry app for your system. Each link downloads the installer from the latest nightly build:
+
+| System | Download |
+| --- | --- |
+| Mac with Apple Silicon (M1 or later), macOS 13+ | [Perry-mac-arm64.dmg](https://github.com/TheM1N9/perry/releases/download/nightly/Perry-mac-arm64.dmg) |
+| Windows (x64) | [Perry-win-x64.exe](https://github.com/TheM1N9/perry/releases/download/nightly/Perry-win-x64.exe) |
+| Linux, any distribution (x64) | [Perry-linux-x86_64.AppImage](https://github.com/TheM1N9/perry/releases/download/nightly/Perry-linux-x86_64.AppImage) |
+| Debian or Ubuntu (x64) | [Perry-linux-amd64.deb](https://github.com/TheM1N9/perry/releases/download/nightly/Perry-linux-amd64.deb) |
+
+The installers aren't signed yet, so macOS and Windows ask you to confirm the first time you open Perry. [docs/desktop-install.md](docs/desktop-install.md#macos) shows how, for each system. Checksums are in [SHA256SUMS](https://github.com/TheM1N9/perry/releases/download/nightly/SHA256SUMS); every file is on the [nightly release page](https://github.com/TheM1N9/perry/releases/tag/nightly).
+
+Open the app and choose **Set up Perry on this computer**. The app carries Perry, built for your system: it puts him in Perry's own folder and starts him in the background, with nothing to download or build; nothing else on your computer changes and nothing needs an administrator. The dashboard then opens and asks which engine Perry should use, installs it with a button, and signs you in with another. Already running Perry on another computer? Choose **Pair with your Perry on another computer** instead.
 
 ### Or with a command
 
@@ -106,7 +119,6 @@ Supported engine names are `codex`, `claude`, `grok`, `cursor`, `fx`, `kiro`, `m
 ## Voice and the desktop pet
 
 - **Talk instead of typing.** Use voice input in the dashboard or hold the desktop pet's hotkey. The pet's voice input is transcribed on your machine.
-- **Write with Riff.** Open Riff from the sidebar, create a document, then dictate and ask for edits, images or links. It uses your browser's speech service, which may process audio online. Typed instructions work too.
 - **Take meeting notes.** The optional pet can detect microphone activity and suggest recording. You choose when recording starts. Calendar connections help it suggest upcoming meetings. Transcription is local by default; optional Groq transcription sends audio to Groq.
 - **Ask about your screen.** Show the pet your current window or let Perry look when your question needs it. The chat shows the captured picture. Screen access can be turned off in Settings.
 

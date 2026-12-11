@@ -9,6 +9,8 @@ import { timezoneOf } from "./jobs";
 import { insertPage, removePage, scrubbed, writePage } from "./pages";
 import { pausedAt } from "./pause";
 import { authenticate } from "./runner";
+import { vEngine } from "./schema";
+import type { EngineKind } from "./lib/engines";
 import { insert as insertTodo, runningPets } from "./todos";
 
 /**
@@ -41,6 +43,8 @@ const WRITING_TTL_MS = 24 * 60 * 60_000;
 const LOOK_AHEAD_MS = 24 * 60 * 60_000;
 /** "Started by mistake?" can throw away a meeting that ended this recently, and none older. */
 const DISCARD_MS = 10 * 60_000;
+/** A phone's recording whose pieces are still being written down is given this long without one finishing. */
+const PIECES_STALL_MS = 30 * 60_000;
 /** Notes written this recently are announced by the pet that recorded them. */
 const ANNOUNCE_MS = 10 * 60_000;
 
@@ -52,7 +56,7 @@ export type MeetingSummary = {
 };
 export type MeetingView = MeetingSummary & {
   summary: string; thoughts: string;
-  joinUrl?: string; attendees?: string[]; template: MeetingTemplate; heard?: { mic: boolean; system: boolean }; droppedMs?: number; stopAsked: boolean;
+  joinUrl?: string; attendees?: string[]; template: MeetingTemplate; heard?: { mic: boolean; system: boolean; systemWhy?: string }; droppedMs?: number; stopAsked: boolean;
   actions: Array<{ text: string; owner?: string; added: boolean }>;
   /** The owner changed the page since the last write-up, so writing it again would replace that. */
   editedSince: boolean;
@@ -121,7 +125,7 @@ export const start = mutation({
     const now = Date.now();
     const speech = (await ctx.db.query("installation").first())?.meetingSpeech ?? { provider: "local" as const, model: "small" as const, language: "en", vocabulary: "" };
     for (const open of await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "listening")).collect()) {
-      if (open.device === args.device) await closeOut(ctx, open, "Perry was cut off before this call ended, so this is what he heard until then.");
+      if (open.device === args.device && !open.phone) await closeOut(ctx, open, "Perry was cut off before this call ended, so this is what he heard until then.");
     }
     const asked = args.askedId ? await ctx.db.get(args.askedId) : null;
     if (args.askedId && (asked?.status !== "asked" || asked.device !== args.device)) throw new Error("This listening request has expired.");
@@ -150,12 +154,14 @@ export const start = mutation({
 
 /** Which sides it could hear, once it knows. */
 export const heard = mutation({
-  args: { key: vKey, device: vDevice, id: v.id("meetings"), mic: v.boolean(), system: v.boolean() },
+  args: { key: vKey, device: vDevice, id: v.id("meetings"), mic: v.boolean(), system: v.boolean(), systemWhy: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const meeting = await ctx.db.get(args.id);
-    if (meeting && meeting.device === args.device && meeting.status === "listening") await ctx.db.patch(args.id, { heard: { mic: args.mic, system: args.system } });
+    if (meeting && meeting.device === args.device && !meeting.phone && meeting.status === "listening") {
+      await ctx.db.patch(args.id, { heard: { mic: args.mic, system: args.system, ...(args.systemWhy && !args.system ? { systemWhy: args.systemWhy.slice(0, 40) } : {}) } });
+    }
     return null;
   },
 });
@@ -166,7 +172,7 @@ export const alive = mutation({
   handler: async (ctx, args): Promise<{ gone: boolean }> => {
     assertDashboardKey(args.key);
     const meeting = await ctx.db.get(args.id);
-    if (!meeting || meeting.device !== args.device || meeting.status !== "listening") return { gone: true };
+    if (!meeting || meeting.device !== args.device || meeting.phone || meeting.status !== "listening") return { gone: true };
     if (meeting.status === "listening") await ctx.db.patch(args.id, { aliveAt: Date.now() });
     return { gone: false };
   },
@@ -181,7 +187,7 @@ export const appendSegments = mutation({
   handler: async (ctx, args): Promise<{ gone: boolean }> => {
     assertDashboardKey(args.key);
     const meeting = await ctx.db.get(args.id);
-    if (!meeting || meeting.device !== args.device || meeting.status !== "listening") return { gone: true };
+    if (!meeting || meeting.device !== args.device || meeting.phone || meeting.status !== "listening") return { gone: true };
     let added = 0;
     for (const segment of args.segments) {
       const text = segment.text.trim().slice(0, 4000);
@@ -203,7 +209,7 @@ export const finish = mutation({
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const meeting = await ctx.db.get(args.id);
-    if (!meeting || meeting.device !== args.device || meeting.status !== "listening") return null;
+    if (!meeting || meeting.device !== args.device || meeting.phone || meeting.status !== "listening") return null;
     if (args.droppedMs) await ctx.db.patch(args.id, { droppedMs: args.droppedMs });
     await closeOut(ctx, meeting, args.error?.slice(0, 500));
     return null;
@@ -217,8 +223,126 @@ export const abandon = mutation({
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const meeting = await ctx.db.get(args.id);
-    if (meeting && meeting.device === args.device && meeting.status === "listening") await removeMeeting(ctx, args.id);
+    if (meeting && meeting.device === args.device && !meeting.phone && meeting.status === "listening") await removeMeeting(ctx, args.id);
     return null;
+  },
+});
+
+// --- The phone -------------------------------------------------------------------------------------
+
+/**
+ * The owner records a meeting on their phone, microphone only (a phone cannot hear what other apps play). It is sent in
+ * pieces of a few minutes (phonePiece), so a long meeting is written down as it goes and one lost piece loses only itself.
+ * No pet is involved; `phone` keeps the pets' own calls away from the row.
+ */
+export const startPhone = mutation({
+  args: { key: vKey, title: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const now = Date.now();
+    const speech = (await ctx.db.query("installation").first())?.meetingSpeech ?? { provider: "local" as const, model: "small" as const, language: "en", vocabulary: "" };
+    // One left open by a phone that went away is closed first, so it is written up and not left "recording".
+    for (const open of await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "listening")).collect()) {
+      if (open.phone && !open.phone.finishing) await closeOut(ctx, open, "The phone started another recording before this one ended, so this is what was written down until then.");
+    }
+    const given = args.title?.trim().slice(0, 160);
+    const title = given || await defaultTitle(ctx, now);
+    const noteId = await insertPage(ctx, { title, content: "", author: { by: "owner" } });
+    const id = await ctx.db.insert("meetings", {
+      title, speech, status: "listening", startedAt: now, aliveAt: now, segments: 0, noteId, ...(given ? { named: true } : {}),
+      phone: { pending: 0 }, heard: { mic: true, system: false, systemWhy: "phone" },
+    });
+    return { id, title, startedAt: now };
+  },
+});
+
+/** Still recording; `stopAsked` when Stop was pressed in the dashboard, and `gone` when it was deleted. */
+export const phoneAlive = mutation({
+  args: { key: vKey, id: v.id("meetings") },
+  handler: async (ctx, args): Promise<{ gone: boolean; stopAsked: boolean }> => {
+    assertDashboardKey(args.key);
+    const meeting = await ctx.db.get(args.id);
+    if (!meeting?.phone || meeting.status !== "listening") return { gone: true, stopAsked: false };
+    await ctx.db.patch(args.id, { aliveAt: Date.now() });
+    return { gone: false, stopAsked: meeting.stopAsked === true };
+  },
+});
+
+/** A piece of the recording has been uploaded (to an address from dashboard.generateUploadUrl): written down in the background. */
+export const addPhonePiece = mutation({
+  args: { key: vKey, id: v.id("meetings"), piece: v.number(), startMs: v.number(), durationMs: v.number(), storageId: v.id("_storage") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const meeting = await ctx.db.get(args.id);
+    if (!meeting?.phone || meeting.status !== "listening") throw new Error("This recording has ended.");
+    if (!Number.isSafeInteger(args.piece) || args.piece < 0 || args.piece > 999 || args.startMs < 0 || args.durationMs < 500 || args.durationMs > 12 * 60_000) throw new Error("Invalid recording piece.");
+    await ctx.db.patch(args.id, { phone: { ...meeting.phone, pending: meeting.phone.pending + 1 }, aliveAt: Date.now() });
+    await ctx.scheduler.runAfter(0, internal.speech.phonePiece, { id: args.id, piece: args.piece, startMs: args.startMs, durationMs: args.durationMs, storageId: args.storageId });
+    return null;
+  },
+});
+
+/** A piece is written down (or could not be): its words are saved once, and a stopped recording closes with its last. */
+export const phonePieceDone = internalMutation({
+  args: {
+    id: v.id("meetings"), piece: v.number(), droppedMs: v.optional(v.number()),
+    segments: v.array(v.object({ seq: v.number(), startMs: v.number(), endMs: v.number(), text: v.string() })),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const meeting = await ctx.db.get(args.id);
+    if (!meeting?.phone) return null;
+    let added = 0;
+    for (const segment of args.segments) {
+      const text = segment.text.trim().slice(0, 4000);
+      if (!text) continue;
+      const existing = await ctx.db.query("meetingSegments").withIndex("by_meeting", (q) => q.eq("meetingId", args.id).eq("seq", segment.seq)).first();
+      if (existing) continue;
+      await ctx.db.insert("meetingSegments", { ...segment, text, source: "you", meetingId: args.id });
+      added += 1;
+    }
+    const phone = { ...meeting.phone, pending: Math.max(0, meeting.phone.pending - 1) };
+    const dropped = (meeting.droppedMs ?? 0) + (args.droppedMs ?? 0);
+    await ctx.db.patch(args.id, { phone, segments: meeting.segments + added, aliveAt: Date.now(), ...(dropped ? { droppedMs: dropped } : {}) });
+    if (phone.finishing && phone.pending === 0 && meeting.status === "listening") await closeOut(ctx, { ...meeting, segments: meeting.segments + added });
+    return null;
+  },
+});
+
+/** The owner stopped: closed once every piece sent is written down. */
+export const finishPhone = mutation({
+  args: { key: vKey, id: v.id("meetings") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const meeting = await ctx.db.get(args.id);
+    if (!meeting?.phone || meeting.status !== "listening") return null;
+    if (meeting.phone.pending > 0) await ctx.db.patch(args.id, { phone: { ...meeting.phone, finishing: true }, aliveAt: Date.now() });
+    else await closeOut(ctx, meeting);
+    return null;
+  },
+});
+
+/** Cancelled before anything was kept: nothing is left behind. */
+export const abandonPhone = mutation({
+  args: { key: vKey, id: v.id("meetings") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const meeting = await ctx.db.get(args.id);
+    if (meeting?.phone && meeting.status === "listening" && meeting.segments === 0 && meeting.phone.pending === 0) await removeMeeting(ctx, args.id);
+    return null;
+  },
+});
+
+/** What a piece needs to be written down: the speech settings, while the meeting is still taking pieces. */
+export const phoneContext = internalQuery({
+  args: { id: v.id("meetings") },
+  handler: async (ctx, args) => {
+    const meeting = await ctx.db.get(args.id);
+    if (!meeting?.phone) return null;
+    return { speech: meeting.speech ?? { provider: "local" as const, model: "small" as const, language: "en", vocabulary: "" } };
   },
 });
 
@@ -232,10 +356,10 @@ export const pet = query({
     const [nearest] = await runningPets(ctx, now);
     const askedRows = nearest?.device === args.device ? await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "asked").gt("startedAt", now - ASK_WAIT_MS)).collect() : [];
     const asked = askedRows.find((row) => row.device === args.device);
-    const listening = (await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "listening")).collect()).find((row) => row.device === args.device);
+    const listening = (await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "listening")).collect()).find((row) => row.device === args.device && !row.phone);
     const rows = await ctx.db.query("upcomingMeetings").collect();
     const [written] = (await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "done").gt("startedAt", now - 12 * 60 * 60_000)).collect())
-      .filter((row) => row.device === args.device && row.writtenAt !== undefined && now - row.writtenAt < ANNOUNCE_MS)
+      .filter((row) => row.device === args.device && !row.phone && row.writtenAt !== undefined && now - row.writtenAt < ANNOUNCE_MS)
       .sort((a, b) => b.writtenAt! - a.writtenAt!);
     return {
       ...(asked ? { asked: { id: asked._id, title: asked.title } } : {}),
@@ -260,7 +384,7 @@ export const discard = mutation({
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const meeting = await ctx.db.get(args.id);
-    if (!meeting || meeting.device !== args.device || !meeting.endedAt || Date.now() - meeting.endedAt > DISCARD_MS) return null;
+    if (!meeting || meeting.device !== args.device || meeting.phone || !meeting.endedAt || Date.now() - meeting.endedAt > DISCARD_MS) return null;
     if (meeting.status === "asked" || meeting.status === "listening") return null;
     const note = meeting.noteId ? await ctx.db.get(meeting.noteId) : null;
     await removeMeeting(ctx, args.id, Boolean(note?.content.trim()));
@@ -452,12 +576,12 @@ export const settings = query({
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const install = await ctx.db.query("installation").first();
-    return { headsUp: install?.meetingHeadsUp !== false, notice: install?.meetingNotice !== false, speech: install?.meetingSpeech ?? { provider: "local" as const, model: "small" as const, language: "en", vocabulary: "" } };
+    return { headsUp: install?.meetingHeadsUp !== false, notice: install?.meetingNotice !== false, speech: install?.meetingSpeech ?? { provider: "local" as const, model: "small" as const, language: "en", vocabulary: "" }, engine: install?.meetingEngine ?? null };
   },
 });
 
 export const setSettings = mutation({
-  args: { key: vKey, headsUp: v.optional(v.boolean()), notice: v.optional(v.boolean()), speech: v.optional(v.object({ provider: v.union(v.literal("local"), v.literal("groq")), model: v.union(v.literal("small"), v.literal("large-v3-turbo")), language: v.string(), vocabulary: v.string() })) },
+  args: { key: vKey, headsUp: v.optional(v.boolean()), notice: v.optional(v.boolean()), speech: v.optional(v.object({ provider: v.union(v.literal("local"), v.literal("groq")), model: v.union(v.literal("small"), v.literal("large-v3-turbo")), language: v.string(), vocabulary: v.string() })), engine: v.optional(v.union(vEngine, v.null())) },
   returns: v.null(),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
@@ -465,7 +589,7 @@ export const setSettings = mutation({
     if (!install) throw new Error("Run pnpm run setup first.");
     if (args.speech && (!/^(auto|[a-z]{2})$/.test(args.speech.language) || args.speech.vocabulary.length > 800)) throw new Error("Choose a speech language and keep vocabulary under 800 characters.");
     if (args.speech?.provider === "local" && args.speech.language === "auto") throw new Error("Choose a language for the local speech model.");
-    await ctx.db.patch(install._id, { ...(args.headsUp === undefined ? {} : { meetingHeadsUp: args.headsUp }), ...(args.notice === undefined ? {} : { meetingNotice: args.notice }), ...(args.speech ? { meetingSpeech: args.speech } : {}) });
+    await ctx.db.patch(install._id, { ...(args.headsUp === undefined ? {} : { meetingHeadsUp: args.headsUp }), ...(args.notice === undefined ? {} : { meetingNotice: args.notice }), ...(args.speech ? { meetingSpeech: args.speech } : {}), ...(args.engine === undefined ? {} : { meetingEngine: args.engine ?? undefined }) });
     return null;
   },
 });
@@ -475,13 +599,15 @@ export const setSettings = mutation({
 /** Meetings waiting for a write-up. Only ids: the words come with the claim, so a long transcript is not sent each time this is read. */
 export const pendingNotes = query({
   args: { token: v.string() },
-  handler: async (ctx, args): Promise<Array<{ id: Id<"meetings"> }>> => {
+  handler: async (ctx, args): Promise<Array<{ id: Id<"meetings">; engine?: EngineKind }>> => {
     await authenticate(ctx, args.token);
     // Writing up takes a model call: paused, none is made (pause.ts).
     if (await pausedAt(ctx)) return [];
     const now = Date.now();
     const rows = await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "writing")).collect();
-    return rows.filter((row) => (row.claimedAt ?? 0) < now - CLAIM_MS).slice(0, 5).map((row) => ({ id: row._id }));
+    // The engine Settings → Meetings names, tried first (runner/index.ts writeMeetings).
+    const engine = (await ctx.db.query("installation").first())?.meetingEngine;
+    return rows.filter((row) => (row.claimedAt ?? 0) < now - CLAIM_MS).slice(0, 5).map((row) => ({ id: row._id, ...(engine ? { engine } : {}) }));
   },
 });
 
@@ -613,7 +739,9 @@ export const sweep = internalMutation({
   handler: async (ctx) => {
     const now = Date.now();
     for (const row of await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "listening")).collect()) {
-      if (row.aliveAt < now - CUT_OFF_MS) await closeOut(ctx, row, "Perry was cut off before this call ended, so this is what he heard until then.");
+      // A phone that has stopped is waiting for its last pieces to be written down, which can take a while.
+      const waiting = row.phone?.finishing && row.phone.pending > 0 && row.aliveAt > now - PIECES_STALL_MS;
+      if (row.aliveAt < now - CUT_OFF_MS && !waiting) await closeOut(ctx, row, row.phone ? "The phone stopped sending this recording, so this is what was written down until then." : "Perry was cut off before this call ended, so this is what he heard until then.");
     }
     for (const row of await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "asked")).collect()) {
       if (row.startedAt < now - ASK_WAIT_MS) await removeMeeting(ctx, row._id);

@@ -41,6 +41,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { EmptyState, ListSkeleton, Page, TopBar } from "../common";
 import { useNoteSaves } from "./notes";
 import { ModelMenu, shortModelName } from "../chat/model-menu";
+import { ProviderIcon } from "../provider-icon";
 import { Markdown } from "../chat/markdown";
 
 /* ================================ Home ================================ */
@@ -561,7 +562,7 @@ function LiveDocument({ note, chatId }: { note: NoteView; chatId: Id<"conversati
   }
 
   const modelChip = "h-11 shrink-0 gap-1.5 rounded-full px-3 text-muted-foreground hover:text-foreground md:h-8 md:px-2.5";
-  const chip = <><CpuIcon className="size-3.5 shrink-0" /><span className="whitespace-nowrap" data-riff-model>{modelInfo ? shortModelName(modelInfo.name) : "Default"}</span><ChevronDownIcon className="size-3 shrink-0 opacity-60" /></>;
+  const chip = <>{modelInfo?.engine ? <ProviderIcon engine={modelInfo.engine} className="size-3.5" aria-hidden /> : <CpuIcon className="size-3.5 shrink-0" />}<span className="whitespace-nowrap" data-riff-model>{modelInfo ? shortModelName(modelInfo.name) : "Default"}</span><ChevronDownIcon className="size-3 shrink-0 opacity-60" /></>;
   const menu = <ModelMenu models={models} model={engine && modelId ? modelKey(engine, modelId) : undefined} onModel={pickModel} modelInfo={modelInfo} effort={effort} onEffort={pickEffort} />;
   const micLabel = !speech.supported ? "Dictation isn't available here" : listening ? "Stop dictating" : "Dictate";
   // "Alt+M" as aria-keyshortcuts writes it: CommandOrControl is Meta on a Mac, Control elsewhere.

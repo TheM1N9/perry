@@ -3,7 +3,7 @@
  * the computer it runs on; at the right its menu (chat-menu.tsx). Settling it goes back to Chats, where its Undo is.
  */
 import { Stack, useRouter } from "expo-router";
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { Alert, Platform, useWindowDimensions, View } from "react-native";
 import { errorText } from "@/lib/format";
 import { AppText as Text } from "~/t3/components/ui/AppText";
@@ -30,18 +30,24 @@ export function ChatHeader({ title, line, background, menu }: { title: string; l
       {line ? <Text testID="chat-line" numberOfLines={1} maxFontSizeMultiplier={1.3} className="text-xs text-foreground-muted">{line}</Text> : null}
     </View>
   );
-  return (
-    <Stack.Screen options={{
-      title,
-      headerStyle: { backgroundColor: background },
-      ...(ios ? {
-        headerTitle: "",
-        headerBackVisible: true,
-        unstable_headerLeftItems: () => [{ type: "custom", element: label, hidesSharedBackground: true }],
-        unstable_headerRightItems: () => menu ? [{ type: "custom", element: menu }] : [],
-      } : { headerTitleAlign: "left", headerTitle: () => label, headerRight: () => menu }),
-    }} />
-  );
+  // The same object while nothing in it changes: a new one is set on the navigator each time.
+  const options = useMemo(() => ({
+    title,
+    headerStyle: { backgroundColor: background },
+    // What New chat had in the bar goes as its screen becomes a chat: the one it made, or one a notification opens.
+    ...(ios ? {
+      headerTitle: "",
+      headerBackVisible: true,
+      unstable_headerLeftItems: () => [{ type: "custom", element: label, hidesSharedBackground: true }],
+      unstable_headerRightItems: () => menu ? [{ type: "custom", element: menu }] : [],
+      headerTitleAlign: undefined, headerRight: undefined,
+    } : {
+      headerTitleAlign: "left", headerTitle: () => label, headerRight: () => menu,
+      unstable_headerLeftItems: undefined, unstable_headerRightItems: undefined,
+    }),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `label` is made from these
+  }), [title, line, background, menu, ios, width]);
+  return <Stack.Screen options={options as ComponentProps<typeof Stack.Screen>["options"]} />;
 }
 
 /** `inList`: opened from the Chats tab, which settles it with Undo; from elsewhere it settles where it is, under a line that says so. */

@@ -195,6 +195,10 @@ const config = {
   detectUpdateChannel: false,
   // An app carrying Perry is given its channel's update feed below; one without (built from a checkout) has none.
   publish: null,
+  // perry:// opens this app: a sign-in finished in the browser comes back to it (pet/desktop/links.js). electron-builder
+  // writes it into the Mac's Info.plist (CFBundleURLTypes) and the Linux .desktop file (MimeType). Windows has no
+  // installer entry for it: the app registers itself as it starts (registerLinks).
+  protocols: [{ name: "Perry", schemes: ["perry"] }],
   mac: {
     category: "public.app-category.productivity",
     icon: join(RESOURCES, "icon-mac.png"),

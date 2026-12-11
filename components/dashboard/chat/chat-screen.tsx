@@ -21,6 +21,7 @@ import { loadOutbox, removeOutboxJob, saveOutboxJob, writeDraft, type OutboxJob 
 import { useFileDrafts } from "./use-file-drafts";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import type { ChatAgent } from "@/convex/dashboard";
 import type { Artifact } from "@/convex/interactive";
 import {
   ACCESS_HINTS, ACCESS_LABELS, ACCESSES, chatModel, currentModel, describeAccess, describeEfforts, describeModels, effortUnused, findModel,
@@ -57,7 +58,7 @@ import { InteractiveAnswer } from "./interactive-answer";
 import { ChatFiles } from "./markdown";
 import { MessageEditor, type MessageEdit } from "./message-editor";
 import { LiveReply } from "./live-reply";
-import { MessageRow, PendingRow, type ChatMessage } from "./message";
+import { MessageRow, PendingRow, ReplyInProgress, type ChatMessage } from "./message";
 import { Interrupted, LANDING_MS, pairWork, RunSteps, SLOT_NOTICE_MS, WorkSummary, type Turn } from "./work";
 import { NowAction, ThreadNow, type NowLine } from "./thread-now";
 import { UpNext, type UpNextItem } from "./up-next";
@@ -76,7 +77,11 @@ import { SettleButton, SettledNotice } from "../settle";
 const TaskBar = dynamic(() => import("../task-bar").then((module) => module.TaskBar), { ssr: false });
 
 const messageKey = (message: ChatMessage) => message.id;
+const agentKey = (agent: ChatAgent) => agent.id;
+const NO_AGENTS: ChatAgent[] = [];
 const workKey = (work: Turn) => work.runId;
+/** A message's stages before its computer has taken it. */
+const UNCLAIMED: ReadonlySet<NonNullable<ChatMessage["delivery"]>["stage"]> = new Set(["uploading", "sending", "preparing", "transcribing", "queued"]);
 
 type ChatId = Id<"conversations">;
 /**
@@ -84,6 +89,8 @@ type ChatId = Id<"conversations">;
  * `queued`: sent with Queue, so it waits under Up next, not in the conversation.
  */
 type Pending = { id: ChatId | null; scope: string; requestId: string; correlated?: true; text: string; attachments: Attachment[]; baselineCount: number; duringReply: boolean; queued?: boolean; delivery: NonNullable<ChatMessage["delivery"]>;
+  /** When it was sent, which the reply's working time counts from. */
+  createdAt: number;
   /** Not sent: why, and whether it goes again by itself once Perry is reachable. */
   failed?: { error: string; retryable: boolean } };
 /** A queued message being edited in the composer, and the draft the composer had before, given back after. */
@@ -160,10 +167,14 @@ export function ChatScreen() {
   const summary = useChatSummary(selectedId) ?? undefined;
   const parent = useChatSummary(summary?.parentConversationId) ?? undefined;
   const chat = useQuery(api.dashboard.getChat, selectedId ? { key: dashboardKey, id: selectedId } : "skip");
-  const chatArgs = selectedId && chat ? { key: dashboardKey, id: selectedId } : "skip";
+  // A chat in the chat list is there, and the list says whether it is someone else's: its details are asked for beside
+  // getChat rather than one round trip after it. One the list doesn't have (yet) waits for getChat, which says whether
+  // it is there at all; one gone since, once getChat says so, stops asking.
+  const known = chat !== undefined ? chat : summary;
+  const chatArgs = selectedId && known ? { key: dashboardKey, id: selectedId } : "skip";
   const agentQuery = useOptionalQuery(api.dashboard.getChatAgents, chatArgs);
-  const agents = agentQuery.value ?? [];
-  const ownerChatReady = Boolean(chat && !chat.contact);
+  const agents = useStableRecords(agentQuery.value ?? NO_AGENTS, agentKey);
+  const ownerChatReady = Boolean(known && !known.contact);
   const { results: newest, status: messageStatus, loadMore } = usePaginatedQuery(
     api.dashboard.getChatMessages,
     selectedId ? { key: dashboardKey, id: selectedId } : "skip",
@@ -407,12 +418,50 @@ export function ChatScreen() {
   const fileQuery = useOptionalQuery(api.dashboard.getChatFiles, chatArgs);
   const chatFiles = fileQuery.value;
   const { workOf, liveWork, failedWork, compaction: compacting, lastReply } = useMemo(() => pairWork(work ?? [], messages), [work, messages, deadlineRevision]);
-  // A reply is on its way: not one held for a reset (said at the end of the timeline), and not messages sent
-  // during a /compact, which wait behind it under Up next rather than show a reply thinking.
-  const replying = !(summary?.isAgent && !summary.taskId) && !chat?.waiting && Boolean(liveWork || (waiting && compacting?.status !== "running"));
+  // A reply is on its way, held for a usage reset too (its row says so, and the end of the timeline says when), but
+  // not messages sent during a /compact, which wait behind it under Up next rather than show a reply working.
+  const replying = !(summary?.isAgent && !summary.taskId) && Boolean(chat?.waiting || liveWork || (waiting && compacting?.status !== "running"));
+  // The message the reply on its way is for: the oldest of yours not saved yet, listed by the server or still on its way
+  // there. Never a follow-up (one that joins a reply, or sent while one runs): that keeps its own marker. Its stage is said
+  // in the reply's working row, not under it.
+  const replyHead = useMemo(() => {
+    if (!replying) return undefined;
+    const listed = conversation.find((message) => message.role === "user" && message.pending && !message.steer && !message.delivery?.following
+      && message.delivery?.stage !== "stopped" && message.delivery?.stage !== "failed");
+    if (listed) return { key: listed.attachmentKey ?? listed.id, row: listed.id, at: listed.createdAt, delivery: listed.delivery };
+    const sending = shownPending.find((item) => !item.failed && !item.queued && !item.duringReply);
+    return sending && { key: sending.requestId, row: `pending:${sending.requestId}`, at: sending.createdAt, delivery: sending.delivery };
+  }, [replying, conversation, shownPending]);
+  // When it was sent, as first seen: kept by its key (the request id a sent message is listed under), so the working
+  // time does not jump when the server's own time for it replaces this computer's.
+  // `late`: first seen once its computer had taken it (opened or reloaded mid-reply), so any slot wait went unseen here.
+  const [replySent, setReplySent] = useState<{ key: string; at: number; late: boolean } | undefined>(undefined);
+  if (replyHead && replySent?.key !== replyHead.key) setReplySent({ key: replyHead.key, at: replyHead.at, late: !UNCLAIMED.has(replyHead.delivery?.stage ?? "sending") });
+  const sentAt = replyHead && (replySent?.key === replyHead.key ? replySent.at : replyHead.at);
+  // A slot wait is not working time: once a slot frees, the time counts from then. A wait that went unseen here is told by
+  // the turn: one taken a slot notice or more after the send waited, and counts from when it was taken, as whoever
+  // watched saw it. Only when first seen late, so the time never jumps back while watched.
+  const late = replyHead !== undefined && replySent?.key === replyHead.key && replySent.late;
+  const unseenWait = late && sentAt !== undefined && workingSince !== undefined && workingSince - sentAt >= SLOT_NOTICE_MS ? workingSince : 0;
+  const replySince = sentAt !== undefined ? Math.max(sentAt, slot.freedAt ?? 0, unseenWait)
+    : workingSince !== undefined && liveWork ? Math.max(liveWork.startedAt, workingSince) : workingSince;
   const historicalWork = useStableRecords(useMemo(() => [...workOf.values()], [workOf]), workKey);
   const stableWorkOf = useMemo(() => new Map(historicalWork.map((item) => [item.runId, item])), [historicalWork]);
   const rowWork = useMemo(() => new Map([...workOf].map(([id, item]) => [id, stableWorkOf.get(item.runId)])), [workOf, stableWorkOf]);
+  // Each reply's agents, the same array while they are the same agents, so a refetch of the chat's agents (one of them
+  // working) re-renders only the rows whose agents changed, not every row with one.
+  const shownRowAgents = useRef(new Map<string, ChatAgent[]>());
+  const rowAgents = useMemo(() => {
+    const next = new Map<string, ChatAgent[]>();
+    for (const [id, item] of rowWork) {
+      const found = agentsForWork(agents, item);
+      if (!found) continue;
+      const before = shownRowAgents.current.get(id);
+      next.set(id, before?.length === found.length && before.every((agent, index) => agent === found[index]) ? before : found);
+    }
+    return next;
+  }, [agents, rowWork]);
+  useLayoutEffect(() => { shownRowAgents.current = rowAgents; }, [rowAgents]);
   const timeline = useMemo(() => {
     const anchors = new Map<string, string>();
     for (const message of conversation) {
@@ -485,7 +534,7 @@ export function ChatScreen() {
   const preferredEngine = draftEngine ?? lastPicks?.engine;
   const targetEngines = computerOptions?.computers.find((item) => item.id === draftTarget)?.engines;
   const engine: EngineKind | undefined = selectedId ? chat?.engine
-    : preferredEngine && targetEngines?.length && !targetEngines.includes(preferredEngine) ? targetEngines[0] : preferredEngine;
+    : preferredEngine && targetEngines?.length && !targetEngines.includes(preferredEngine) ? (defaultEngine && targetEngines.includes(defaultEngine) ? defaultEngine : targetEngines[0]) : preferredEngine;
   // Perry never picks an engine for the owner: with none for this chat and no default, it asks (below).
   const noEngine = defaultEngine === null && !engine && !chat?.contact && (!selectedId || chat !== undefined);
   const candidateModel = selectedId ? chat?.model : draftModel ?? lastPicks?.model;
@@ -676,6 +725,8 @@ export function ChatScreen() {
     };
     // The message shows at once, and the composer is empty for the next one; a failure keeps it in the chat, with Retry.
     setDraft(""); draftControl.current?.writeCitations([]); setFiles([]); setError(""); setNotice("");
+    // Sent: dictation closes with the message, and what it was still writing down is not for the next one.
+    composer.current?.endDictation();
     await deliver(job);
   }
 
@@ -693,7 +744,7 @@ export function ChatScreen() {
     const { requestId } = job;
     const optimisticFiles = job.files.map(file => ({ url: URL.createObjectURL(file), fileName: file.name, contentType: file.type || "application/octet-stream" }));
     const row: Pending = {
-      id: job.chatId as ChatId | null, scope: job.scope, requestId, correlated: true, text: job.text, attachments: optimisticFiles, baselineCount: 0,
+      id: job.chatId as ChatId | null, scope: job.scope, requestId, correlated: true, text: job.text, attachments: optimisticFiles, baselineCount: 0, createdAt: job.createdAt,
       duringReply: job.duringReply, ...(job.mode === "queue" ? { queued: true } : {}),
       delivery: !job.args && job.files.length ? { stage: "uploading", upload: { index: 1, total: job.files.length } } : { stage: "sending" },
     };
@@ -829,7 +880,7 @@ export function ChatScreen() {
     outbox.current.set(job.requestId, job);
     void saveOutboxJob(job);
     setPending(items => items.some(item => item.requestId === job.requestId) ? items : [...items, {
-      id: job.chatId as ChatId | null, scope: job.scope, requestId: job.requestId, correlated: true, text: job.text, baselineCount: 0,
+      id: job.chatId as ChatId | null, scope: job.scope, requestId: job.requestId, correlated: true, text: job.text, baselineCount: 0, createdAt: job.createdAt,
       attachments: job.files.map(file => ({ url: URL.createObjectURL(file), fileName: file.name, contentType: file.type || "application/octet-stream" })),
       duringReply: false, ...(job.mode === "queue" ? { queued: true } : {}), delivery: { stage: "failed" },
       failed: { error: job.error ?? "Not sent: the page closed before Perry confirmed it.", retryable: job.retryable ?? true },
@@ -875,7 +926,7 @@ export function ChatScreen() {
     setBusy(true); setError("");
     // The copy being replaced is removed before the new one is listed, so it is not part of the baseline.
     const entry: Pending = {
-      id: selectedId, scope: draftScope, requestId: randomUUID(), text: shown, attachments: source?.attachments ?? [], duringReply: false, delivery: { stage: "sending" },
+      id: selectedId, scope: draftScope, requestId: randomUUID(), text: shown, attachments: source?.attachments ?? [], duringReply: false, delivery: { stage: "sending" }, createdAt: Date.now(),
       baselineCount: messages.filter((message) => message.role === "user" && message.text === shown).length - (source?.text === shown ? 1 : 0),
     };
     try {
@@ -945,7 +996,7 @@ export function ChatScreen() {
     if (!queueEdit || busy) return;
     setBusy(true); setError("");
     try {
-      if (await editQueued({ key: dashboardKey, conversationId: queueEdit.conversationId, id: queueEdit.id, text })) endQueueEdit();
+      if (await editQueued({ key: dashboardKey, conversationId: queueEdit.conversationId, id: queueEdit.id, text })) { composer.current?.endDictation(); endQueueEdit(); }
       else {
         setQueueEdit(null);
         setError("That message started before your edit was saved. Your words are still in the composer.");
@@ -1096,7 +1147,9 @@ export function ChatScreen() {
           {!selectedId ? shownPending.length > 0 ? (
             <div className="flex flex-col gap-4 py-6">
               {shownPending.filter(item => !item.queued || item.failed).map(item => <PendingRow key={item.requestId} text={item.text} attachments={item.attachments} skills={skillNames} delivery={item.delivery}
-                {...unsentActions(item)} />)}
+                replyingTo={replyHead?.row === `pending:${item.requestId}`} {...unsentActions(item)} />)}
+              {/* No chat yet, so nothing streams: the reply's working row until the chat is made and opens. */}
+              {replyHead && <ReplyInProgress since={replySince} stage={replyHead.delivery} engine={engine} />}
             </div>
           ) : (
             <div className="flex flex-col items-center gap-2 py-6 text-center">
@@ -1120,13 +1173,14 @@ export function ChatScreen() {
                 if ("live" in entry) return <Enter key={entry.key} on={enters(entry.key)}>
                   {chat?.taskPlan && chat.taskPlan.plan.length > 0 && <PlanChecklist steps={chat.taskPlan.plan} active={["queued", "running", "blocked"].includes(chat.taskPlan.status)} running={chat.isRunning && chat.taskPlan.status === "running"} />}
                   <LiveReply conversationId={selectedId} onContentChange={followLiveReply} workFrom={entry.from}
-                    work={liveWork} agents={agentsForWork(agents, liveWork)} approving={here.length > 0} unresponsive={chat?.unresponsive} waitingForSlot={waitingForSlot} since={workingSince} />
+                    work={liveWork} agents={agentsForWork(agents, liveWork)} approving={here.length > 0} unresponsive={chat?.unresponsive} waitingForSlot={waitingForSlot}
+                    since={waitingForSlot ? sentAt : replySince} stage={replyHead?.delivery} engine={engine} />
                   {here.map((approval) => <LiveApproval key={approval.id} approval={approval} />)}
                 </Enter>;
                 if ("work" in entry) return <RunSteps key={entry.key} runIds={entry.work.runIds} live={entry.work.status === "running"}
                   held={here.length > 0} unresponsive={Boolean(chat?.unresponsive)} from={entry.from} before={entry.before} />;
                 if ("artifact" in entry) return <InteractiveAnswer key={entry.key} artifact={entry.artifact} />;
-                if ("pending" in entry) return <Enter key={entry.key} on={enters(entry.key)}><PendingRow text={entry.pending.text} attachments={entry.pending.attachments} skills={skillNames} delivery={entry.pending.delivery}
+                if ("pending" in entry) return <Enter key={entry.key} on={enters(entry.key)}><PendingRow text={entry.pending.text} attachments={entry.pending.attachments} skills={skillNames} delivery={entry.pending.delivery} replyingTo={replyHead?.row === entry.key}
                   {...unsentActions(entry.pending)} /></Enter>;
                 const { message } = entry;
                 const quiet = message.role === "assistant" ? hadLive : Boolean(message.attachmentKey && rowMotion.current.known.has(`pending:${message.attachmentKey}`));
@@ -1136,12 +1190,13 @@ export function ChatScreen() {
                   key={message.id}
                   message={message}
                   work={rowWork.get(message.id)}
-                  agents={agentsForWork(agents, rowWork.get(message.id))}
+                  agents={rowAgents.get(message.id)}
                   assistant={assistant}
                   latest={message.id === lastMessage?.id}
                   canEdit={!app && !summary?.isAgent}
                   canRegenerate={message.id === lastMessage?.id && !waiting && !app && !summary?.isAgent}
                   canBranch={!app && !summary?.isAgent}
+                  replyingTo={replyHead?.row === message.id}
                   busy={busy}
                   skills={skillNames}
                   onEdit={editRow}
@@ -1196,7 +1251,7 @@ export function ChatScreen() {
           <ChatAnnouncer chatId={selectedId ?? null} status={summary?.status} />
           {summary?.taskId && ownerChatReady && <TaskBar key={summary.taskId} taskId={summary.taskId} />}
           {summary?.isAgent && parent ? <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/50 bg-muted/30 px-4 py-3 text-sm" data-agent-bar>
-            <BotIcon className="size-4 text-muted-foreground" /><span className="font-medium">{model || ENGINE_LABELS[engine ?? "codex"]}</span><span className="text-muted-foreground">{effort}</span>
+            <BotIcon className="size-4 text-muted-foreground" /><span className="font-medium">{model || (engine ? ENGINE_LABELS[engine] : "")}</span><span className="text-muted-foreground">{effort}</span>
             <span className="flex-1 text-muted-foreground"><AgentStatus agent={summary.agent} /></span><span className="text-xs text-muted-foreground">Runs on its own</span>
             <Link href={`/chat/${parent.id}`} className="inline-flex min-h-11 touch-manipulation items-center gap-1.5 rounded-md px-2 font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><ArrowUpLeftIcon className="size-4" />Open parent</Link>
           </div> : <ComposerDraft ref={draftControl} refreshSkills={refreshSkills} storageKey={`perry.prompt.${paramId ?? (inProject ? `project.${inProject}` : "new")}`}>{({ draft, setDraft, citations, setCitations, before, setBefore }) => {
@@ -1268,6 +1323,7 @@ export function ChatScreen() {
           <Composer
             ref={composer}
             assistant={assistant}
+            scope={draftScope}
             draft={draft}
             citations={queueEdit ? [] : citations}
             onCitationsChange={setCitations}

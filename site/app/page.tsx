@@ -1,27 +1,22 @@
-import { Apps } from "@/components/sections/Apps";
-import { Close, Footer } from "@/components/sections/Close";
-import { Day } from "@/components/sections/Day";
-import { Hero } from "@/components/sections/Hero";
-import { Nav } from "@/components/sections/Nav";
-import { Night } from "@/components/sections/Night";
-import { Promise } from "@/components/sections/Promise";
-import { Setup } from "@/components/sections/Setup";
-import { FilmSection } from "@/components/fx/Film";
-import { film } from "@/lib/film";
+import { Features } from "@/components/landing/Features";
+import { Hero } from "@/components/landing/Hero";
+import { Nav } from "@/components/landing/Nav";
+import { Close, Everyday, Footer, Privacy } from "@/components/landing/Rest";
 
+/*
+ * A character-led hero (Perry in clay on his name), then each feature as a
+ * chapter of numbered notes beside a real screen on a painted backdrop, the
+ * everyday things, privacy, and the install.
+ */
 export default function Page() {
-  const perryFilm = film();
   return (
     <>
       <Nav />
       <main id="main">
         <Hero />
-        <FilmSection film={perryFilm} />
-        <Day />
-        <Night />
-        <Promise />
-        <Apps />
-        <Setup />
+        <Features />
+        <Everyday />
+        <Privacy />
         <Close />
       </main>
       <Footer />
