@@ -92,6 +92,7 @@ export function heardLines(heard: { mic: boolean; system: boolean; systemWhy?: s
   if (!heard.system && heard.systemWhy !== "phone") {
     lines.push(({
       permission: "Microphone only: macOS hasn’t allowed Perry to hear the computer’s sound. Open System Settings → Privacy & Security → Screen & System Audio Recording, turn Perry on under System Audio Recording Only, then start the next meeting.",
+      "windows-permission": "Microphone only: Windows wouldn’t let Perry capture the computer’s sound. Check Settings → Privacy & security, and that no other app holds the sound device exclusively, then start the next meeting.",
       "old-os": "Microphone only: hearing the computer’s sound needs macOS 14.2 or newer.",
       "missing-tool": "Microphone only: hearing the computer’s sound on Linux needs `parec` (the pulseaudio-utils package, which PipeWire also uses). Install it, then start the next meeting.",
       unsupported: "Microphone only: this computer can’t capture its own sound.",

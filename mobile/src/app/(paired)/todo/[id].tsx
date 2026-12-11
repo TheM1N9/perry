@@ -1,6 +1,6 @@
 /**
  * A to-do's sheet, over the To-dos tab: its title, when it is due (the phone's own picker, src/todos/when-field*.tsx),
- * how it repeats (the desktop's choices, lib/when.ts REPEATS), and Delete, asked first in a native action sheet.
+ * how it repeats (the desktop's choices, lib/when.ts REPEATS), and Delete, which closes the sheet and leaves Undo on the list.
  * A new time or repeat is set at once; a new title when the title is left or the sheet closes, however it closes.
  *
  * The sheet holds one scroll view with T3's sheet header at its top (its title and a round Done), as iOS's form sheet
@@ -15,7 +15,7 @@ import { api } from "@/convex/_generated/api";
 import type { Board, TodoView } from "@/convex/todos";
 import { errorText } from "@/lib/format";
 import { describeSchedule, REPEAT_NAMES, REPEATS, repeatOf, type Repeat } from "@/lib/when";
-import { useAsk } from "~/board/ask";
+import { haptic } from "~/board/motion";
 import { usePerry } from "~/perry/provider";
 import { useUnsent } from "~/perry/unsent";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
@@ -67,7 +67,6 @@ export default function TodoSheet() {
 function Editor({ todo, zone, readOnly }: { todo: TodoView; zone: string; readOnly: boolean }) {
   const actions = useTodoActions(zone);
   const sayTodo = useSayTodo();
-  const [ask, askSheet] = useAsk();
   // Keep edits separate from the list's optimistic title, including if the write rolls back.
   const [draft, setDraft] = useState<string | null>(null);
   useUnsent(draft ?? "");
@@ -124,12 +123,8 @@ function Editor({ todo, zone, readOnly }: { todo: TodoView; zone: string; readOn
     const dueAt = flushTime.current?.() ?? todo.dueAt;
     void actions.repeat({ ...todo, dueAt }, repeat).catch(failed("Couldn't change the repeat"));
   };
-  const remove = () => ask({
-    title: `Delete “${todo.title}”?`,
-    message: "You can undo it for a few seconds.",
-    choice: { label: "Delete", destructive: true },
-    onChoose: () => { deleted.current = true; router.back(); actions.remove(todo); },
-  });
+  // No question first: Undo is on the list for a few seconds once the sheet closes.
+  const remove = () => { haptic.warning(); deleted.current = true; router.back(); actions.remove(todo); };
 
   return (
     <>
@@ -166,7 +161,6 @@ function Editor({ todo, zone, readOnly }: { todo: TodoView; zone: string; readOn
       <ListSection>
         <ListActionRow icon="trash" label="Delete" tone="danger" disabled={readOnly} onPress={remove} />
       </ListSection>
-      {askSheet}
     </>
   );
 }

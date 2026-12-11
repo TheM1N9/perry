@@ -10,6 +10,7 @@ import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { usePerry } from "~/perry/provider";
 import { Toast } from "~/t3/components/ui/Toast";
+import { haptic } from "~/ui/haptic";
 
 export type TodoNotice = { readonly message: string; readonly undo?: () => void; readonly failed?: boolean };
 type Said = TodoNotice & { readonly id: number };
@@ -68,7 +69,7 @@ export function TodoUndoNotice() {
       {notice.failed
         ? <Toast message={notice.message} tone="danger" dismissMode="button" onDismiss={() => clear(notice.id)} />
         : <Toast message={notice.message} dismissMode="swipe" onDismiss={() => clear(notice.id)}
-            action={undo ? { label: "Undo", onPress: () => { clear(notice.id); undo(); } } : undefined} />}
+            action={undo ? { label: "Undo", onPress: () => { haptic.light(); clear(notice.id); undo(); } } : undefined} />}
     </View>
   );
 }

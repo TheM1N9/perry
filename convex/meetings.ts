@@ -262,7 +262,10 @@ export const startPhone = mutation({
     const speech = (await ctx.db.query("installation").first())?.meetingSpeech ?? { provider: "local" as const, model: "small" as const, language: "en", vocabulary: "" };
     // One left open by a phone that went away is closed first, so it is written up and not left "recording".
     for (const open of await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "listening")).collect()) {
-      if (open.phone && !open.phone.finishing) await closeOut(ctx, open, "The phone started another recording before this one ended, so this is what was written down until then.");
+      if (!open.phone || open.phone.finishing) continue;
+      // Pieces still being written down: the old one closes with the last of them, as when Stop is pressed.
+      if (open.phone.pending > 0) await ctx.db.patch(open._id, { phone: { ...open.phone, finishing: true } });
+      else await closeOut(ctx, open, "The phone started another recording before this one ended, so this is what was written down until then.");
     }
     const given = args.title?.trim().slice(0, 160);
     const title = given || await defaultTitle(ctx, now);
@@ -275,27 +278,31 @@ export const startPhone = mutation({
   },
 });
 
-/** Still recording; `stopAsked` when Stop was pressed in the dashboard, and `gone` when it was deleted. */
+/** Still recording; `stopAsked` when Stop was pressed in the dashboard, `gone` when it was deleted, and `closed` when Perry closed it out (what was sent is kept). */
 export const phoneAlive = mutation({
   args: { key: vKey, id: v.id("meetings") },
-  handler: async (ctx, args): Promise<{ gone: boolean; stopAsked: boolean }> => {
+  handler: async (ctx, args): Promise<{ gone: boolean; closed: boolean; stopAsked: boolean }> => {
     assertDashboardKey(args.key);
     const meeting = await ctx.db.get(args.id);
-    if (!meeting?.phone || meeting.status !== "listening") return { gone: true, stopAsked: false };
+    if (!meeting?.phone) return { gone: true, closed: false, stopAsked: false };
+    if (meeting.status !== "listening") return { gone: false, closed: true, stopAsked: false };
     await ctx.db.patch(args.id, { aliveAt: Date.now() });
-    return { gone: false, stopAsked: meeting.stopAsked === true };
+    return { gone: false, closed: false, stopAsked: meeting.stopAsked === true };
   },
 });
 
 /** A piece of the recording has been uploaded (to an address from dashboard.generateUploadUrl): written down in the background. */
 export const addPhonePiece = mutation({
   args: { key: vKey, id: v.id("meetings"), piece: v.number(), startMs: v.number(), durationMs: v.number(), storageId: v.id("_storage") },
-  returns: v.null(),
+  returns: v.union(v.null(), v.string()),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const meeting = await ctx.db.get(args.id);
-    if (!meeting?.phone || meeting.status !== "listening") throw new Error("This recording has ended.");
-    if (!Number.isSafeInteger(args.piece) || args.piece < 0 || args.piece > 999 || args.startMs < 0 || args.durationMs < 500 || args.durationMs > 12 * 60_000) throw new Error("Invalid recording piece.");
+    // A refused piece's upload is not kept (the sound of a meeting is never left in storage), and the refusal is
+    // returned rather than thrown: a thrown error would roll the delete back. The phone does not send it again.
+    const refuse = async (why: string) => { await ctx.storage.delete(args.storageId).catch(() => {}); return why; };
+    if (!meeting?.phone || meeting.status !== "listening") return refuse("This recording has ended.");
+    if (!Number.isSafeInteger(args.piece) || args.piece < 0 || args.piece > 999 || args.startMs < 0 || args.durationMs < 500 || args.durationMs > 12 * 60_000) return refuse("Invalid recording piece.");
     await ctx.db.patch(args.id, { phone: { ...meeting.phone, pending: meeting.phone.pending + 1 }, aliveAt: Date.now() });
     await ctx.scheduler.runAfter(0, internal.speech.phonePiece, { id: args.id, piece: args.piece, startMs: args.startMs, durationMs: args.durationMs, storageId: args.storageId });
     return null;

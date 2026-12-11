@@ -36,7 +36,8 @@ on:
       - 'film/**'
       - '**/*.md'
   push:
-    branches: [main]
+    # qa: the Windows and Linux installers, once per push; main and tags: all three.
+    branches: [main, qa]
     # A stable release; path filters never apply to a tag.
     tags: ['v*']
     paths-ignore:
@@ -76,11 +77,9 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           build() { echo "build=$1" >> "$GITHUB_OUTPUT"; echo "build=$1"; exit 0; }
-          [ "$EVENT" = pull_request ] && [ "$BASE" = qa ] || build true
-          files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate -q '.[].filename') || build true
-          [ -n "$files" ] && [ "$(printf '%s\n' "$files" | wc -l)" -lt 3000 ] || build true
-          printf '%s\n' "$files" | grep -qE '^(runner|scripts|pet|patches)/|^install\.(sh|ps1)$|^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|next\.config\.mjs)$|^\.github/workflows/(desktop|prebuilt)\.yml$' && build true
-          build false
+          # A pull request into qa builds none: the push to qa that merges it builds them, once.
+          [ "$EVENT" = pull_request ] && [ "$BASE" = qa ] && build false
+          build true
 
   # Perry prebuilt and the perry command's release archives, which the installers carry and the nightly publishes.
   # On main they wait for the phone app's update, which Perry carries, and are built without it when there is none.
@@ -101,7 +100,7 @@ jobs:
       matrix:
         # What each carries: the perry command's release, for Apple Silicon Macs, for Windows, for Linux. The Mac
         # installer is built only for main, a tag or a manual run, never for a pull request (prebuilt.yml likewise).
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"name":"Windows","os":"windows-latest","perry":"perry-cli-win32-x64"},{"name":"Linux","os":"ubuntu-latest","perry":"perry-cli-linux-x64"}]' || '[{"name":"macOS","os":"macos-latest","perry":"perry-cli-darwin-arm64"},{"name":"Windows","os":"windows-latest","perry":"perry-cli-win32-x64"},{"name":"Linux","os":"ubuntu-latest","perry":"perry-cli-linux-x64"}]') }}
+        include: ${{ fromJSON((github.event_name == 'pull_request' || github.ref == 'refs/heads/qa') && '[{"name":"Windows","os":"windows-latest","perry":"perry-cli-win32-x64"},{"name":"Linux","os":"ubuntu-latest","perry":"perry-cli-linux-x64"}]' || '[{"name":"macOS","os":"macos-latest","perry":"perry-cli-darwin-arm64"},{"name":"Windows","os":"windows-latest","perry":"perry-cli-win32-x64"},{"name":"Linux","os":"ubuntu-latest","perry":"perry-cli-linux-x64"}]') }}
     # The Mac build runs on the owner's own Mac (a self-hosted runner labelled perry-mac) for main, a tag, a manual run
     # or a pull request from a branch of this repository: GitHub's macOS arm64 runners are often short. A pull request
     # from a fork never does, so no outsider's code runs there; their PR workflows also wait for approval.

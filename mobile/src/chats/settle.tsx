@@ -13,6 +13,7 @@ import { deletesIn } from "@/lib/settled";
 import { usePerry } from "~/perry/provider";
 import { font, radius, space, TARGET, useColors } from "~/theme";
 import { Text } from "~/ui";
+import { haptic } from "~/ui/haptic";
 
 export type Retention = { autoSettleDays: number | null; deleteSettledDays: number | null; lastCleanup: { at: number; chats: number; bytes: number } | null };
 
@@ -59,6 +60,7 @@ export function useSettleChat(key: string) {
   // Each settle or unsettle numbers its notice: an older one's answer doesn't take a newer one's notice.
   const latest = useRef(0);
   const settle = async (chat: { id: string; title: string }): Promise<boolean> => {
+    haptic.light();
     const op = ++latest.current;
     // Undo shows as the row leaves, as T3's does; Perry's answer can still turn it into a note or a refusal. Its
     // seconds count from that answer, so a slow one doesn't eat them; until then it waits for as long as a send might.
@@ -83,6 +85,7 @@ export function useSettleChat(key: string) {
   const unsettle = async (chat: { id: string; title: string }, asUndo = false): Promise<boolean> => {
     // An Undo of a settle Perry refused, or of a chat that was already settled, has nothing to undo; the notice says so.
     // Numbered before the wait: a settle that starts meanwhile is newer, and keeps its notice.
+    if (asUndo) haptic.light();
     const before = latest.current;
     // An Undo tapped before Perry answered the settle: the answer doesn't bring its notice back for five more seconds.
     if (asUndo) current.current = null;

@@ -14,6 +14,7 @@ import type { Board, TodoView } from "@/convex/todos";
 import { errorText } from "@/lib/format";
 import { repeatOf, type Repeat } from "@/lib/when";
 import { serverNow } from "~/perry/clock";
+import { haptic } from "~/ui/haptic";
 import { usePerry } from "~/perry/provider";
 import { findTodo, tomorrowOf, withoutTodo, withTodo } from "./list";
 import { useSayTodo } from "./undo";
@@ -74,13 +75,21 @@ export function useTodoActions(zone: string | undefined) {
 
     /** Ticked off; one that repeats has its next on the list, so it has nothing to undo. */
     done: (todo: TodoView) => {
-      void markDone(todo, true).then(() => sayTodo(todo.repeat
+      void markDone(todo, true).then(() => haptic.success()).then(() => sayTodo(todo.repeat
         ? { message: `Done: “${todo.title}”. The next one is on your list.` }
         : { message: `Done: “${todo.title}”`, undo: () => void markDone(todo, false).catch(failed("Couldn't put it back")) }),
       failed(`Couldn't tick off “${todo.title}”`));
     },
 
-    undone: (todo: TodoView) => void markDone(todo, false).catch(failed(`Couldn't put back “${todo.title}”`)),
+    /** Put back; Undo ticks it off again. */
+    undone: (todo: TodoView) => {
+      // A repeat's next one is already on the list, and ticking it off again would add another: nothing to undo.
+      void markDone(todo, false).then(
+        () => sayTodo(todo.repeat
+          ? { message: `Back on your list: “${todo.title}”` }
+          : { message: `Back on your list: “${todo.title}”`, undo: () => void markDone(todo, true).catch(failed("Couldn't tick it off again")) }),
+        failed(`Couldn't put back “${todo.title}”`));
+    },
 
     tomorrow: (todo: TodoView) => {
       const before = todo.dueAt ?? null;
