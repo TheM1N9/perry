@@ -34,8 +34,6 @@ export const topicName = (topic: string) => topic.slice(0, 40);
 
 /** A notice's place in `sent.fromId`: the server's own memory that this was said, whichever pet, phone or computer asked. */
 export const NOTICE = "notice:";
-/** How long a notice may wait to be said; after it, it is let go (push waits no longer, and a record is pruned in two weeks). */
-const WAIT_MOST_MS = 24 * 3_600_000;
 
 /** Where the phone's notification for a notice goes, so a later one about the same topic replaces it (notify.ts, pushItem). */
 export const PUSH = "push:";
@@ -44,29 +42,37 @@ export const collapseOf = (topic: string) => `notice-${topic}`.slice(0, 60);
 /** What a notice says once the problem it raised is over, if it went out: a short "good news" for the same topic. */
 export type Closure = { key: string; topic: string; text: string };
 
+/** How far back a notice may still be open: its record is pruned after this (notify.ts, forgetOld). */
+const OPEN_FOR_MS = 14 * 86_400_000;
+
 /**
  * The problems in these topics are over (the engine is signed in again, the computer is back): a notice of one that
  * is still waiting, for a phone to be told or for quiet hours or a call to end, is let go, so the owner is not told
- * of what has passed. One that did go out is answered with `closing(topic)`, if it has words for it. Those are
- * returned to be raised as "good news" (notify.notice), one for each notice that went out, keyed by it.
+ * of what has passed. One that did go out is answered with `closing(topic, key)`, if it has words for it: at most one
+ * for each topic, for the newest that went out. Those are returned to be raised as "good news" (notify.notice).
  *
- * Only health notices are settled: the good news that closes one carries the same topic, and is not itself a problem.
+ * Only health notices are settled (an indexed read of those of the last two weeks, which are few): the good news
+ * that closes one carries the same topic, and is not itself a problem. A problem can last days, so this is not
+ * bounded by how long a notice may wait.
  */
-export async function settleNotices(ctx: MutationCtx, topics: Set<string>, closing?: (topic: string) => string | undefined): Promise<Closure[]> {
-  const closures: Closure[] = [];
-  if (!topics.size) return closures;
+export async function settleNotices(ctx: MutationCtx, topics: Set<string>, closing?: (topic: string, key: string) => string | undefined): Promise<Closure[]> {
+  if (!topics.size) return [];
   const now = Date.now();
-  const recent = await ctx.db.query("sent").withIndex("by_sent", (q) => q.gte("sentAt", now - WAIT_MOST_MS)).collect();
-  for (const row of recent) {
-    if (row.noticeClass !== "health" || !row.name || !topics.has(row.name) || !row.fromId?.startsWith(NOTICE) || row.cancelledAt !== undefined) continue;
+  const health = await ctx.db.query("sent").withIndex("by_notice", (q) => q.eq("noticeClass", "health").gte("createdAt", now - OPEN_FOR_MS)).collect();
+  const newest = new Map<string, Closure & { at: number }>();
+  for (const row of health) {
+    if (!row.name || !topics.has(row.name)) continue;
+    if (row.deliveryState === "held") {
+      await ctx.db.patch(row._id, { deliveryState: "failed", cancelledAt: now, seenAt: now, deliveryError: "No longer needed." });
+      continue;
+    }
+    if (!row.fromId?.startsWith(NOTICE) || row.cancelledAt !== undefined) continue;
     await ctx.db.patch(row._id, { cancelledAt: now });
     // It went out if a phone was pushed to for it, or a messaging app was sent it, after it was raised.
-    const wentOut = recent.some((other) => other.createdAt >= row.createdAt && other.noticeClass === "health" && (other.fromId === `${PUSH}${collapseOf(row.name!)}` || (other.name === row.name && other.channel !== "web" && other.deliveryState === "delivered")));
-    const text = wentOut ? closing?.(row.name) : undefined;
-    if (text) closures.push({ key: `${row.fromId.slice(NOTICE.length)}:closed`, topic: row.name, text });
+    const wentOut = health.some((other) => other.createdAt >= row.createdAt && (other.fromId === `${PUSH}${collapseOf(row.name!)}` || (other.name === row.name && other.channel !== "web" && other.deliveryState === "delivered")));
+    const key = row.fromId.slice(NOTICE.length);
+    const text = wentOut ? closing?.(row.name, key) : undefined;
+    if (text && row.createdAt >= (newest.get(row.name)?.at ?? 0)) newest.set(row.name, { key: `${key}:closed`, topic: row.name, text, at: row.createdAt });
   }
-  for (const row of await ctx.db.query("sent").withIndex("by_delivery", (q) => q.eq("deliveryState", "held")).take(200)) {
-    if (row.noticeClass === "health" && row.name && topics.has(row.name)) await ctx.db.patch(row._id, { deliveryState: "failed", cancelledAt: now, seenAt: now, deliveryError: "No longer needed." });
-  }
-  return closures;
+  return [...newest.values()].map(({ at: _at, ...closure }) => closure);
 }

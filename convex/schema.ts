@@ -1906,7 +1906,8 @@ export default defineSchema({
     .index("by_job_turn", ["jobTurnId"])
     .index("by_decision_task", ["taskDecision.taskId", "createdAt"])
     .index("by_decision_turn", ["taskDecision.turnId"])
-    .index("by_from", ["fromId", "createdAt"]),
+    .index("by_from", ["fromId", "createdAt"])
+    .index("by_notice", ["noticeClass", "createdAt"]),
 
   /**
    * What is waiting to go out on WhatsApp. The connection lives in the server

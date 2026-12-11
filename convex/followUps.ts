@@ -8,7 +8,7 @@ import { noticeSaid } from "./notify";
 /**
  * What the owner said in a call they would do (issue #601): a day later, one heads-up for each meeting that has
  * such things not on the to-do list yet, with what they were. Built from the meeting's saved actions, so it costs no
- * engine turn. The owner answers in the chat (Perry adds the to-dos), or ticks them in the meeting's notes.
+ * engine turn. The owner adds them from the meeting's notes, or asks Perry to.
  */
 const FROM_MS = 20 * 3_600_000;
 const TO_MS = 48 * 3_600_000;
@@ -23,7 +23,8 @@ function isMine(owner: string | undefined, ownerName: string | undefined): boole
   const mine = ownerName?.trim().toLowerCase();
   if (!mine) return false;
   const named = who.toLowerCase();
-  return named === mine || mine.split(/\s+/)[0] === named.split(/\s+/)[0];
+  // A first name alone is the owner's; another person with the same first name and a surname is not.
+  return named === mine || (!/\s/.test(named) && mine.split(/\s+/)[0] === named);
 }
 
 export const sweep = internalMutation({
@@ -45,7 +46,7 @@ export const sweep = internalMutation({
       const more = open.length > MOST_LISTED ? `\n…and ${open.length - MOST_LISTED} more.` : "";
       await ctx.scheduler.runAfter(0, internal.notify.notice, {
         kind: "headsUp", key, topic: `followup-${meeting._id}`,
-        text: `From “${clip(meeting.title, 80)}”, you said you'd:\n${list}${more}\nWant these on your to-do list? Say so, or add them in the meeting's notes.`,
+        text: `From “${clip(meeting.title, 80)}”, you said you'd:\n${list}${more}\nAdd them to your to-do list from the meeting's notes, or ask me to.`,
       });
     }
     return null;

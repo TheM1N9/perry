@@ -817,7 +817,7 @@ export const finished = internalMutation({
     await noteFailing(ctx, job, args.error, args.offline === true);
     // A limit held it and the owner was told (tellOnce); now it ran, with nothing of its own to report: say that it did.
     if (!args.error && job.recovery && !job.builtin && !(result && result !== QUIET)) {
-      await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "news", key: `job:${job._id}:recovered:${job.recovery.at}`, topic: `job-${job._id}`, text: `“${job.name}” ran again after the limit reset.` });
+      await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "news", key: `job:${job._id}:recovered:${job.recovery.at}`, topic: `job-${job._id}`, text: `“${job.name}” ran again after hitting its plan's limit.` });
     }
     // Stopped by a plan's limit: it runs again where there is room, or after the reset.
     const recovering = args.error && LIMIT_HIT.test(args.error) && await recoverJob(ctx, (await ctx.db.get(job._id))!);

@@ -76,7 +76,10 @@ export const sweep = internalMutation({
     if (outChanged) await ctx.db.patch(install._id, { engineOutSince: outSince });
     // What was still waiting to be said of an engine with nothing wrong now is let go.
     const closures = await settleNotices(ctx, new Set(ENGINES.filter((kind) => !trouble.has(kind)).map((kind) => `engine-${kind}`)),
-      (topic) => `${ENGINE_LABELS[topic.slice("engine-".length) as EngineKind] ?? "An engine"} is ready again.`);
+      (topic, key) => {
+        const label = ENGINE_LABELS[topic.slice("engine-".length) as EngineKind] ?? "An engine";
+        return key.includes(":signed-out:") ? `${label} is signed in again.` : `${label} has room on its plan again.`;
+      });
     for (const closure of closures) await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "news", ...closure });
     if (!trouble.size || !noticeOn(install.notices, "health")) return null;
 

@@ -1284,7 +1284,7 @@ const calendarTime = (at: number, timezone: string) => new Date(at).toLocaleStri
 /** A change to a meeting that has not started and is within the week: a heads-up, once for that change. */
 async function calendarChanged(ctx: MutationCtx, key: string, before: Doc<"upcomingMeetings">, text: string, now: number) {
   if (before.startsAt <= now || before.startsAt > now + CHANGE_WITHIN_MS) return;
-  await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "headsUp", key, text, topic: `calendar-${before.eventId}` });
+  await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "headsUp", key, text, topic: `cal-${before._id}` });
 }
 
 /** What the calendar says now, over what it said: a dismissal stays with its event, and an event no longer there goes. */
@@ -1309,7 +1309,7 @@ export const replaceUpcoming = internalMutation({
     for (const row of gone) {
       await ctx.db.delete(row._id);
       // A few, for something yet to start; a read that lost many at once is not the calendar's doing.
-      if (same && gone.length <= 3) await calendarChanged(ctx, `cal:${row.eventId}:gone:${row.startsAt}`, row, `“${row.title}” (${calendarTime(row.startsAt, timezone)}) is no longer on your calendar.`, now);
+      if (same && gone.length <= 3) await calendarChanged(ctx, `cal:${row._id}:gone:${row.startsAt}`, row, `“${row.title}” (${calendarTime(row.startsAt, timezone)}) was moved or removed from your calendar.`, now);
     }
     for (const event of args.events) {
       const row = byEvent.get(event.eventId);
@@ -1317,7 +1317,7 @@ export const replaceUpcoming = internalMutation({
       // Moved to another time, it is a new heads-up.
       else {
         await ctx.db.patch(row._id, { description: undefined, ...event, ...(row.startsAt !== event.startsAt ? { dismissedAt: undefined } : {}) });
-        if (same && Math.abs(row.startsAt - event.startsAt) >= MOVED_MS) await calendarChanged(ctx, `cal:${event.eventId}:moved:${event.startsAt}`, row, `“${event.title}” moved from ${calendarTime(row.startsAt, timezone)} to ${calendarTime(event.startsAt, timezone)}.`, now);
+        if (same && Math.abs(row.startsAt - event.startsAt) >= MOVED_MS) await calendarChanged(ctx, `cal:${row._id}:moved:${event.startsAt}`, row, `“${event.title}” moved from ${calendarTime(row.startsAt, timezone)} to ${calendarTime(event.startsAt, timezone)}.`, now);
       }
     }
     if (install && args.calendar) await ctx.db.patch(install._id, { meetingCalendar: args.calendar });
