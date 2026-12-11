@@ -145,7 +145,7 @@ export class Store {
   /**
    * Compiled statements by their SQL, so each is compiled once instead of on every read and write (compiling was a fifth
    * of the server's CPU under load). One being iterated is lent to that iteration alone: the same SQL asked for
-   * meanwhile is compiled afresh and not kept. Weakly held, so an iteration dropped unfinished doesn't keep it.
+   * meanwhile is compiled afresh, and that one is kept from then on.
    */
   private statements = new Map<string, StatementSync>();
   private iterating = new WeakSet<StatementSync>();
@@ -290,8 +290,9 @@ export class Store {
       this.statements.set(sqlText, kept);
       return kept;
     }
+    // An iteration has the kept one: this one is kept instead, so one dropped unfinished is not held here for good.
     const statement = this.sql.prepare(sqlText);
-    if (kept) return statement;
+    this.statements.delete(sqlText);
     this.statements.set(sqlText, statement);
     if (this.statements.size > STATEMENT_CACHE) this.statements.delete(this.statements.keys().next().value!);
     return statement;
