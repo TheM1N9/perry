@@ -1456,7 +1456,7 @@ function Panel({ tab, onTab, needs, status, mode, menu, onClose, onOpenApp, chil
       <header className="flex items-center gap-3 px-4 pt-3 pb-3">
         <span className="relative shrink-0">
           <PlatypusArt head className="size-9 rounded-full bg-brand-soft" />
-          <span className={cn("absolute right-0 bottom-0 size-2.5 rounded-full border-2 border-background", mode === "call" ? "bg-destructive" : mode === "you" ? "animate-pulse bg-primary" : mode === "busy" ? "animate-pulse bg-muted-foreground" : "bg-success")} aria-hidden />
+          <span className={cn("absolute right-0 bottom-0 size-2.5 rounded-full border-2 border-background", mode === "call" ? "bg-destructive" : mode === "you" ? "animate-status-pulse bg-primary" : mode === "busy" ? "animate-status-pulse bg-muted-foreground" : "bg-success")} aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-sm leading-tight font-semibold tracking-[-0.01em]">Perry</p>

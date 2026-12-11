@@ -73,6 +73,8 @@ type Subscription = {
   generation?: number;
   /** The last ask did not reach the server: a screen that takes it up from the background asks again. */
   missed?: boolean;
+  /** A change touched it while the page was hidden, and no answer has come since (hiddenDue): not current. */
+  deferred?: boolean;
   /** Answered since a listener took it up, not kept from when the last one left (isCurrent). */
   current?: boolean;
   retainedBytes?: number;
@@ -124,6 +126,77 @@ const AWAY_TRIES = 10;
 /** A change asks again the queries kept only in the background this long after it, or after their last round. */
 const BACKGROUND_PAUSE_MS = 2_000;
 
+/**
+ * The server writes a comment on the change stream every 15 s (app/api/backend/events). This long without a byte, the
+ * connection is taken for dead and opened again: a computer that slept, a proxy that stalled, a network that changed
+ * under it all leave a stream that never fails, only goes quiet, and the page stale with it (pingdotgg/t3code#48468).
+ */
+const STREAM_SILENCE_MS = 35_000;
+/** How often that silence is looked at, by the wall clock, which goes on while a computer sleeps. */
+const STREAM_CHECK_MS = 5_000;
+/**
+ * Silent longer than one keep-alive and a margin: after the clock jumped (the computer slept) or when the page comes
+ * back into view, the stream is opened again at once rather than waited on to the full silence.
+ */
+const STREAM_STALE_MS = 20_000;
+/** A gap between two silence checks this much longer than asked for means the clock jumped. */
+const CLOCK_JUMP_MS = 10_000;
+/** How long a chat's state read ahead on hover (scheduleChatPrefetch) is held for the click, once it has come. */
+const CHAT_PREFETCH_HOLD_MS = 10_000;
+
+/**
+ * Kept current while the page is hidden. Everything else a change touches waits until the page is shown again, so a
+ * tab in the background asks Perry nothing while replies stream (pingdotgg/t3code#49750, #9052). The pet's ask to open
+ * a page is claimed by a hidden tab when no tab is in view (components/dashboard/shell.tsx).
+ */
+const HIDDEN_LIVE = new Set(["pet:openRequest"]);
+
+/** The key a list's item keeps from one answer to the next, when it has one. */
+function itemKey(item: unknown): string | undefined {
+  if (typeof item !== "object" || item === null) return undefined;
+  const id = (item as { _id?: unknown; id?: unknown })._id ?? (item as { id?: unknown }).id;
+  return typeof id === "string" ? id : undefined;
+}
+
+/**
+ * `next`, with every part that says the same as in `previous` replaced by the previous object, so a screen's memoized
+ * rows skip what did not change. A list's items are matched by their id where they have one, so a row that moved keeps
+ * its object too; the whole of `previous` comes back when nothing in it changed (pingdotgg/t3code#20392). Answers are
+ * plain JSON, so plain objects and arrays are all there is to walk.
+ */
+export function reuseUnchanged<T>(previous: unknown, next: T): T {
+  if (Object.is(previous, next) || typeof previous !== "object" || typeof next !== "object" || previous === null || next === null
+    || Array.isArray(previous) !== Array.isArray(next)) return next;
+  if (Array.isArray(next)) {
+    const before = previous as unknown[];
+    let byKey: Map<string, unknown> | undefined;
+    for (const item of before) {
+      const key = itemKey(item);
+      if (key !== undefined) (byKey ??= new Map()).set(key, item);
+    }
+    let same = before.length === next.length;
+    const merged = next.map((item, index) => {
+      const key = byKey && itemKey(item);
+      const reused = reuseUnchanged(key !== undefined && byKey!.has(key) ? byKey!.get(key) : before[index], item);
+      if (reused !== before[index]) same = false;
+      return reused;
+    });
+    return (same ? before : merged) as T;
+  }
+  const before = previous as Record<string, unknown>;
+  const keys = Object.keys(next);
+  let same = keys.length === Object.keys(before).length;
+  const merged = keys.map((key): [string, unknown] => {
+    const value = (next as Record<string, unknown>)[key];
+    const had = Object.hasOwn(before, key);
+    const reused = had ? reuseUnchanged(before[key], value) : value;
+    if (!had || reused !== before[key]) same = false;
+    return [key, reused];
+  });
+  // fromEntries, not assignment: a key named "__proto__" in an answer stays a key.
+  return (same ? before : Object.fromEntries(merged)) as T;
+}
+
 
 export const functionName = (ref: AnyFunction | string) => typeof ref === "string" ? ref : getFunctionName(ref);
 const keyOf = (name: string, args: unknown) => `${name}\u0000${JSON.stringify(args ?? {})}`;
@@ -170,6 +243,14 @@ export class BackendClient {
   private backgroundTimer?: ReturnType<typeof setTimeout>;
   private backgroundRunning = false;
   private refreshPending?: { due: Map<Subscription, number>; promise: Promise<unknown>; resolve: (value: unknown) => void; timer?: ReturnType<typeof setTimeout> };
+  /** Live queries a change left to ask again while the page was hidden (HIDDEN_LIVE): asked when it is shown again. */
+  private hiddenDue = new Set<Subscription>();
+  /** Stops listening for the page being shown or hidden; set once a query is live in a browser, run on close. */
+  private stopWatchingVisibility?: () => void;
+  /** While the change stream is open or waiting to be: opens it again now if it has gone quiet, and says whether it did. */
+  private reviveStaleStream?: () => boolean;
+  /** A hovered chat's state, held a moment for the click (scheduleChatPrefetch): one chat at a time. */
+  private chatHold?: { stop: () => void; timer?: ReturnType<typeof setTimeout> };
   /** Lets pagination discard its load-more fallback on redaction/session changes. */
   chatCacheGeneration = 0;
   /**
@@ -437,6 +518,7 @@ export class BackendClient {
     // A prefetch's listener can span lock/re-unlock. Its invalidated request
     // cannot satisfy a new subscriber, even though the subscription is active.
     if (wasIdle || due || (!sub.loaded && sub.revision > 0)) void this.fetch(sub);
+    this.watchVisibility();
     this.connect();
     return () => {
       sub!.listeners.delete(listener);
@@ -472,7 +554,7 @@ export class BackendClient {
   /** Whether what `snapshot` gives was read since a screen took it up, rather than kept from before it opened. */
   isCurrent(name: string, args: unknown): boolean {
     const sub = this.subscriptions.get(keyOf(name, args));
-    return Boolean(sub?.loaded && sub.current && !sub.missed && !this.backgroundDue.has(sub));
+    return Boolean(sub?.loaded && sub.current && !sub.missed && !sub.deferred && !this.backgroundDue.has(sub));
   }
 
   private keepIdle(key: string, sub: Subscription) {
@@ -484,6 +566,7 @@ export class BackendClient {
     sub.serverFailures = undefined;
     this.refreshPending?.due.delete(sub);
     this.backgroundDue.delete(sub);
+    this.hiddenDue.delete(sub);
     sub.again = false;
     sub.current = false;
     sub.controller?.abort();
@@ -552,6 +635,7 @@ export class BackendClient {
     clearTimeout(this.hoverTimer);
     const timer = setTimeout(() => {
       if (this.closed || this.prefetching) return;
+      this.holdChat(key, id);
       const args = { key, id, paginationOpts: { numItems: CHAT_PAGE_SIZE, cursor: null } };
       if (this.snapshot("dashboard:getChatMessages", args).loaded) return;
       this.prefetching = true;
@@ -565,15 +649,39 @@ export class BackendClient {
     return () => clearTimeout(timer);
   }
 
+  /**
+   * The chat itself and its runs, by the arguments the chat screen asks with (components/dashboard/chat/chat-screen.tsx),
+   * held a moment for the click. Unlike its first page of messages, nothing of a chat is kept once no screen shows it
+   * (recent-chat.ts), so these are held by a listener of their own, in the background (subscribe), and let go after
+   * CHAT_PREFETCH_HOLD_MS or when another chat is hovered: one chat is held at a time.
+   */
+  private holdChat(key: string, id: string) {
+    this.releaseChatHold();
+    const args = { key, id };
+    const stops = ["dashboard:getChat", "dashboard:getChatRuns"].map((name) => this.subscribe(name, args, () => {}, { background: true }));
+    const hold: NonNullable<BackendClient["chatHold"]> = { stop: () => { for (const stop of stops) stop(); } };
+    hold.timer = setTimeout(() => { if (this.chatHold === hold) this.releaseChatHold(); }, CHAT_PREFETCH_HOLD_MS);
+    this.chatHold = hold;
+  }
+
+  private releaseChatHold() {
+    const hold = this.chatHold;
+    this.chatHold = undefined;
+    clearTimeout(hold?.timer);
+    hold?.stop();
+  }
+
   /** Call synchronously on lock/unlock, before another session can render. */
   clearChatCache(error?: Error) {
     this.chatCacheGeneration++;
     clearTimeout(this.hoverTimer);
+    this.releaseChatHold();
     const optimistic = this.discardOptimisticUpdates();
     for (const [key, sub] of this.subscriptions) {
       // What only the background keeps goes too: a read asked ahead (a Board item's replies) may hold the same words.
       if (!isChatPayload(sub.name) && !this.inBackground(sub)) continue;
       this.backgroundDue.delete(sub);
+      this.hiddenDue.delete(sub);
       clearTimeout(sub.expiry);
       sub.revision++;
       clearTimeout(sub.retry);
@@ -645,6 +753,8 @@ export class BackendClient {
     sub.inFlight = (async () => {
       do {
         sub.again = false;
+        // Asked now, so no longer left for the page being shown.
+        this.hiddenDue.delete(sub);
         const revision = sub.revision;
         const generation = this.unshownGeneration;
         const controller = new AbortController();
@@ -664,19 +774,21 @@ export class BackendClient {
           if (revision !== sub.revision || this.closed) continue;
           const text = result.text ?? JSON.stringify(result.value);
           const changed = !sub.loaded || sub.error || text !== (sub.text ?? JSON.stringify(sub.value));
-          const confirmed = !sub.current || sub.missed;
+          const confirmed = !sub.current || sub.missed || sub.deferred;
           sub.reads = result.reads ?? null;
           sub.error = undefined;
           sub.retryDelay = undefined;
           sub.serverFailures = undefined;
           sub.missed = false;
+          sub.deferred = false;
           sub.current = sub.listeners.size > 0;
           sub.generation = generation;
           sub.loaded = true;
           sub.etag = result.etag;
           sub.text = result.etag ? text : undefined;
           sub.at = result.at;
-          if (changed) sub.value = result.same ? JSON.parse(text) : result.value;
+          // What says the same as before keeps its objects, so only the rows that changed draw again.
+          if (changed) sub.value = reuseUnchanged(sub.value, result.same ? JSON.parse(text) : result.value);
           sub.retainedBytes = retainedChatBytes(sub.name, sub.args, sub.value);
           const optimistic = this.replayOptimisticUpdates();
           // The same answer as the one kept is told too: it is now the current one (isCurrent).
@@ -764,9 +876,10 @@ export class BackendClient {
 
   /**
    * Re-run the live queries that read any of these tables; all of them when not known. `reopened`: the change stream
-   * has just opened again, after a time it heard nothing, so a vault change may have gone by unheard.
+   * has just opened again, after a time it heard nothing, so a vault change may have gone by unheard. `heard`: the
+   * change stream told of it, not a write of this page's own: while the page is hidden, what it touched waits.
    */
-  refresh(tables?: string[], reopened = false): Promise<unknown> {
+  refresh(tables?: string[], reopened = false, heard = false): Promise<unknown> {
     // A mutation that wrote nothing (the dashboard's timezone, unchanged, on every page load) changed no answer.
     // Asking again would fetch every query still loading a second time once its first answer came.
     if (tables?.length === 0) return Promise.resolve();
@@ -797,8 +910,51 @@ export class BackendClient {
       for (const listener of [...this.droppedListeners]) listener();
     }
     // A vault change asks every live query again: Perry hides the saved value wherever it may show.
-    const changed = [...this.subscriptions.values()].filter(sub => sub.listeners.size > 0
+    let changed = [...this.subscriptions.values()].filter(sub => sub.listeners.size > 0
       && (!wanted || sub.reads === null || readsChanged(sub.reads, wanted) || sensitive));
+    // A hidden page's queries wait to be shown (askHiddenDue); a write of its own is still asked at once, so the write
+    // settles showing itself (mutation), and what HIDDEN_LIVE names goes on.
+    if (heard && this.hidden()) {
+      changed = changed.filter((sub) => {
+        if (HIDDEN_LIVE.has(sub.name)) return true;
+        this.backgroundDue.delete(sub);
+        this.hiddenDue.add(sub);
+        sub.deferred = true;
+        return false;
+      });
+    }
+    return this.ask(changed, scrubbed);
+  }
+
+  /** The page is hidden in a browser: not the phone app, the runner or a script, which have no document. */
+  private hidden() {
+    return typeof document !== "undefined" && document.visibilityState === "hidden";
+  }
+
+  /**
+   * Listen for the page being shown again, once a query is live in a browser. On the way back, a change stream gone
+   * quiet meanwhile is opened again, which asks everything; otherwise what changed while hidden is asked now.
+   */
+  private watchVisibility() {
+    if (this.stopWatchingVisibility || this.closed || typeof document === "undefined" || typeof document.addEventListener !== "function") return;
+    const shown = () => {
+      if (document.visibilityState !== "visible" || this.closed) return;
+      if (!this.reviveStaleStream?.()) this.askHiddenDue();
+    };
+    document.addEventListener("visibilitychange", shown);
+    this.stopWatchingVisibility = () => document.removeEventListener("visibilitychange", shown);
+  }
+
+  /** What changed while the page was hidden, asked now that it is shown. */
+  private askHiddenDue() {
+    if (!this.hiddenDue.size || this.closed) return;
+    const due = [...this.hiddenDue].filter((sub) => sub.listeners.size > 0 && this.subscriptions.get(keyOf(sub.name, sub.args)) === sub);
+    this.hiddenDue.clear();
+    void this.ask(due, () => false);
+  }
+
+  /** Ask these again: what a screen shows together after a moment (batched), what only the background keeps later. */
+  private ask(changed: Subscription[], scrubbed: (sub: Subscription) => boolean): Promise<unknown> {
     // Kept only in the background: asked again later, unless emptied above, which is asked now, after what is on screen.
     const later = changed.filter((sub) => this.inBackground(sub) && !scrubbed(sub));
     if (later.length) this.askInBackground(later);
@@ -912,13 +1068,40 @@ export class BackendClient {
       // React Native (the phone app shares this client) has a window without its events.
       const browser = typeof window !== "undefined" && typeof window.addEventListener === "function";
       if (browser) { window.addEventListener("offline", offline); window.addEventListener("online", online); }
+      // Nothing heard for STREAM_SILENCE_MS ends the attempt, whether it is still opening or reading, and so does less
+      // once the clock has jumped (the computer slept). One ended so is opened again with no wait: nothing says Perry is
+      // away, only that this connection is. The check goes by the wall clock, so a timer the browser holds back in a
+      // hidden tab only checks later, never wrongly; bytes still arrive there as they come.
+      let heard = Date.now();
+      let checked = heard;
+      let quick = false;
+      let watchdog: ReturnType<typeof setTimeout> | undefined;
+      const revive = () => { quick = true; attempt?.abort(); wake?.(); };
+      const check = () => {
+        const now = Date.now();
+        const slept = now - checked > STREAM_CHECK_MS + CLOCK_JUMP_MS;
+        checked = now;
+        if (now - heard > STREAM_SILENCE_MS || (slept && now - heard > STREAM_STALE_MS)) { watchdog = undefined; revive(); return; }
+        watchdog = setTimeout(check, STREAM_CHECK_MS);
+      };
+      // The page shown again (watchVisibility): a stream quiet past a keep-alive, or waiting out a backoff, goes now.
+      const reviveIfStale = () => {
+        if (!wake && Date.now() - heard <= STREAM_STALE_MS) return false;
+        revive();
+        return true;
+      };
+      this.reviveStaleStream = reviveIfStale;
       try { while (!controller.signal.aborted) {
         let retryAfter = 0;
+        quick = false;
         attempt = new AbortController();
         const { signal, release } = anySignal([controller.signal, attempt.signal]);
+        heard = checked = Date.now();
+        watchdog = setTimeout(check, STREAM_CHECK_MS);
         try {
           const response = await this.fetcher(this.resolve("/api/backend/events"), { signal,
             headers: { accept: "text/event-stream", ...(this.streamKey ? { authorization: `Bearer ${this.streamKey}` } : {}) } });
+          heard = Date.now();
           if (!response.ok || !response.body) {
             if (response.status === 429) retryAfter = Number(response.headers.get("retry-after")) * 1000 || 0;
             // Signed out, or the key changed: the queries are asked once, so what refused them is shown.
@@ -930,7 +1113,7 @@ export class BackendClient {
           this.setConnection(true);
           delay = 1_000;
           // Whatever changed while disconnected is unknown, so everything is fetched again.
-          void this.refresh(undefined, true);
+          void this.refresh(undefined, true, true);
           // Decoded by hand: pipeThrough(new TextDecoderStream()) needs TransformStream, which not every runtime has.
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
@@ -938,6 +1121,7 @@ export class BackendClient {
           for (;;) {
             const { value, done } = await reader.read();
             if (done) break;
+            heard = Date.now();
             buffer += decoder.decode(value, { stream: true });
             let end: number;
             while ((end = buffer.indexOf("\n\n")) >= 0) {
@@ -945,19 +1129,20 @@ export class BackendClient {
               buffer = buffer.slice(end + 2);
               const data = event.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
               if (!data) continue;
-              try { void this.refresh((JSON.parse(data) as { tables: string[] }).tables); }
+              try { void this.refresh((JSON.parse(data) as { tables: string[] }).tables, false, true); }
               // The server writes these itself, so one that does not parse is a bug: the page misses that refresh.
               catch (error) { console.warn("Perry: could not read a change event; the page may stay stale until the next one", error); }
             }
           }
         } catch {
           if (controller.signal.aborted) break;
-        } finally { release(); }
+        } finally { release(); clearTimeout(watchdog); watchdog = undefined; }
         this.setConnection(false);
         if (controller.signal.aborted || this.closed) break;
-        // The next wait doubles now, so the network coming back mid-wait (online) resets it for good.
-        const wait = Math.max(delay, retryAfter);
-        delay = Math.min(delay * 2, 10_000);
+        // The next wait doubles now, so the network coming back mid-wait (online) resets it for good. A stream that
+        // only went quiet (revive) is opened again at once, and leaves the backoff as it was.
+        const wait = quick ? 0 : Math.max(delay, retryAfter);
+        if (!quick) delay = Math.min(delay * 2, 10_000);
         await new Promise<void>((resolve) => {
           const done = () => { clearTimeout(timer); wake = undefined; controller.signal.removeEventListener("abort", done); resolve(); };
           const timer = setTimeout(done, wait);
@@ -966,6 +1151,8 @@ export class BackendClient {
           if (controller.signal.aborted) done();
         });
       } } finally {
+        clearTimeout(watchdog);
+        if (this.reviveStaleStream === reviveIfStale) this.reviveStaleStream = undefined;
         if (browser) { window.removeEventListener("offline", offline); window.removeEventListener("online", online); }
       }
     })();
@@ -993,6 +1180,10 @@ export class BackendClient {
     this.lifetime.abort();
     clearTimeout(this.hoverTimer);
     clearTimeout(this.backgroundTimer);
+    this.releaseChatHold();
+    this.stopWatchingVisibility?.();
+    this.stopWatchingVisibility = undefined;
+    this.hiddenDue.clear();
     this.backgroundDue.clear();
     if (this.refreshPending) { clearTimeout(this.refreshPending.timer); this.refreshPending.resolve(undefined); this.refreshPending = undefined; }
     for (const sub of this.subscriptions.values()) { clearTimeout(sub.expiry); clearTimeout(sub.retry); }
