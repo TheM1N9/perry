@@ -19,8 +19,10 @@ on:
     branches: [main, qa]
   pull_request:
 
+# Pushes to qa share one group: the run in progress finishes and only the newest waiting one follows, so a burst of
+# merges into qa queues one full run, not one per merge. Each push to main keeps a group of its own.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || (github.ref == 'refs/heads/qa' && 'qa') || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
