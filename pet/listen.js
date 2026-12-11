@@ -29,7 +29,9 @@
  * what actually arrives, and the owner sees it (`hearing`, and a live meter).
  */
 
-import { BrowserWindow, desktopCapturer, ipcMain, session as sessions, systemPreferences, utilityProcess } from "electron";
+import { BrowserWindow, ipcMain, session as sessions, systemPreferences, utilityProcess } from "electron";
+import { spawn } from "node:child_process";
+import { release as osRelease } from "node:os";
 import { join } from "node:path";
 
 /** More sound than this waiting to be written down (a slow computer), and the oldest goes, and the owner is told. */
@@ -80,6 +82,8 @@ const SYSTEM_START_MS = 20_000;
 const SETTINGS = {
   privacy: { darwin: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone", win32: "ms-settings:privacy-microphone" },
   sound: { darwin: "x-apple.systempreferences:com.apple.preference.sound?input", win32: "ms-settings:sound" },
+  // macOS 14.2+: "Screen & System Audio Recording", whose "System Audio Recording Only" list is where Perry's computer-sound permission lives.
+  systemAudio: { darwin: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" },
 };
 /** The page to open for a problem, on this computer, if it has one. */
 export const settingsPage = (fix) => SETTINGS[fix]?.[process.platform] ?? null;
@@ -98,6 +102,41 @@ export function micTrouble(raw, platform = process.platform) {
       : "The microphone couldn't be opened. Another app may be holding it, or it was just unplugged. Check your sound settings, then start again.", fix: platform === "win32" ? "privacy" : "sound" };
   }
   return { error: `The microphone couldn't be opened (${raw}).`, fix: "sound" };
+}
+
+/**
+ * How the computer's sound can be heard, per system, from what Electron 44 / Chromium 148 can do (checked in its binaries):
+ *  - Windows: WASAPI loopback through getDisplayMedia (`audio: "loopback"`, with the picture Chromium insists on).
+ *  - macOS 14.2+: Chromium's CoreAudio tap, through the same call and the same handler, but audio only: it needs the
+ *    "System Audio Recording" permission and no Screen Recording. Older macOS has no such API. Electron 44 has none of
+ *    the ScreenCaptureKit flags (MacLoopbackAudioForScreenShare, MacSckSystemAudioLoopbackOverride), and the tap is on by default.
+ *  - Linux: Chromium has no loopback (its PulseaudioLoopbackForScreenShare feature isn't in Electron's build), and hides
+ *    the PulseAudio/PipeWire "monitor" sources from getUserMedia. Perry reads the default sink's monitor with `parec`
+ *    instead (listenToMonitor), which PulseAudio and PipeWire's PulseAudio server both answer.
+ * "tap" and "display" are for the page (getDisplayMedia); "monitor" is for this process; "" is none.
+ */
+export function loopbackMode(platform = process.platform, release = osRelease()) {
+  if (platform === "win32") return "display";
+  if (platform === "linux") return "monitor";
+  if (platform !== "darwin") return "";
+  // Darwin 23.2 is macOS 14.2, the first with the audio tap.
+  const [major, minor] = release.split(".").map(Number);
+  return major > 23 || (major === 23 && minor >= 2) ? "tap" : "";
+}
+
+/**
+ * Why the computer's sound was not captured, as a code the dashboard and phone turn into words (heard.systemWhy), the
+ * sentence for the pill, and which settings page helps. `raw` is what the page or capture said.
+ */
+export function systemTrouble(raw, platform = process.platform, mode = loopbackMode(platform)) {
+  const name = /^(\w+Error)/.exec(raw ?? "")?.[1] ?? "";
+  if (platform === "darwin" && !mode) return { why: "old-os", error: "The computer's sound needs macOS 14.2 or newer. Only your microphone is being recorded." };
+  if (platform === "linux" && raw === "missing-tool") return { why: "missing-tool", error: "To record the computer's sound Perry needs `parec` (PulseAudio or PipeWire's pulseaudio-utils). Only your microphone is being recorded." };
+  if (platform === "darwin" && (raw === "no audio" || name === "NotAllowedError" || name === "SecurityError")) {
+    return { why: "permission", fix: "systemAudio", error: "macOS isn't letting Perry hear the computer's sound. Open System Settings → Privacy & Security → Screen & System Audio Recording, turn on Perry (or Electron) under System Audio Recording Only, then start again. Only your microphone is being recorded." };
+  }
+  if (platform === "win32" && name === "NotAllowedError") return { why: "permission", error: "Windows wouldn't let Perry capture the computer's sound. Only your microphone is being recorded." };
+  return { why: raw === "unsupported" ? "unsupported" : "failed", error: `The computer's sound couldn't be captured${raw && raw !== "unsupported" ? ` (${raw})` : ""}. Only your microphone is being recorded.` };
 }
 
 /** A block's RMS as 0 to 1: the speech floor (-54 dBFS, meeting-page.js) is 0, ordinary talking (-20 dBFS) is 1. */
@@ -139,7 +178,7 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
   const view = () => current
     ? { phase: current.phase, id: current.id, title: current.title, startedAt: current.startedAt, mic: current.mic, system: current.system, behindMs: behind(current), droppedMs: current.droppedMs, callActive: otherCall, words: current.words, level: current.level ?? 0, speech: current.speech?.provider === "groq" ? "Whisper Large v3 · Cloud" : current.speech?.model === "large-v3-turbo" ? "Whisper Large v3 Turbo · Local" : "Whisper Small · Local", ...(current.speechError ? { error: current.speechError } : {}), ...(current.progress ? { progress: current.progress } : {}), ...(micQuiet(current) ? { micQuietMs: micQuiet(current) } : {}), ...(current.endingAt ? { endingAt: current.endingAt, ending: current.endingWhy } : current.endingLeft ? { endingLeft: current.endingLeft, ending: current.endingWhy } : {}),
       ...(current.asking ? { asking: current.asking } : {}), ...(current.micDevice ? { device: current.micDevice } : {}), ...(current.micFallback ? { fallback: true } : {}),
-      ...(current.micError ? { micError: current.micError, fix: current.micFix } : {}), ...hearing(current), ...(lastWords(current) ? { lastWords: lastWords(current) } : {}) }
+      ...(current.micError ? { micError: current.micError, fix: current.micFix } : {}), ...(current.systemError ? { systemError: current.systemError, systemFix: current.systemFix } : {}), ...hearing(current), ...(lastWords(current) ? { lastWords: lastWords(current) } : {}) }
     : { phase: "off", callActive: otherCall, ...(lastError ? { error: lastError, failedAt: lastErrorAt, ...(lastFix ? { fix: lastFix } : {}) } : {}), ...(lastEnded ? { ended: lastEnded } : {}) };
   /**
    * Whether Perry is actually hearing the microphone, from what arrives rather than from the track being open:
@@ -359,6 +398,8 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
     clearTimeout(session.stopDeadline);
     clearTimeout(session.lastWordsTimer);
     clearTimeout(session.systemTimer);
+    session.monitor?.kill();
+    session.monitor = null;
     session.finishResolve?.();
     session.closedPage?.();
     closeWindow(session);
@@ -380,15 +421,12 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
   async function openWindow(session, allowed) {
     const partition = "perry-listening";
     const hearing = sessions.fromPartition(partition);
-    const screenAccess = process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("screen") : undefined;
-    // The picture Chromium asks for with the sound: the hidden page's own, so the screen is never touched. On a Mac,
-    // as Electron's documentation has it, a real screen's source, which is what macOS allows audio capture from.
-    hearing.setDisplayMediaRequestHandler(async (request, callback) => {
+    const mode = loopbackMode();
+    // What Chromium asks for with the sound. Windows insists on a picture, so it gets the hidden page's own, and the
+    // screen is never touched. The macOS tap asks for audio alone: no Screen Recording, no screen source to pick.
+    hearing.setDisplayMediaRequestHandler((request, callback) => {
       if (request.frame !== session.window?.webContents.mainFrame) return callback({});
-      if (process.platform !== "darwin") return callback({ video: request.frame, audio: "loopback" });
-      if (screenAccess !== "granted") return callback({});
-      const [source] = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } }).catch(() => []);
-      callback({ video: source ?? request.frame, audio: "loopback" });
+      callback(request.videoRequested ? { video: request.frame, audio: "loopback" } : { audio: "loopback" });
     });
     const win = new BrowserWindow({
       show: false, title: "Perry is listening", skipTaskbar: true,
@@ -396,7 +434,7 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
         preload: join(here, "meeting-preload.cjs"), sandbox: true, contextIsolation: true, partition,
         // Hidden, and heard all the same.
         backgroundThrottling: false, autoplayPolicy: "no-user-gesture-required",
-        additionalArguments: [`--perry-loopback=${process.platform === "linux" ? "0" : "1"}`, ...(screenAccess ? [`--perry-screen-access=${screenAccess}`] : [])],
+        additionalArguments: [`--perry-loopback=${mode}`],
       },
     });
     session.window = win;
@@ -409,21 +447,75 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
     return await win.webContents.executeJavaScript(`window.perryListen.start(${JSON.stringify(options)})`, true);
   }
 
+  /** Tell the server which sides are heard, and why not the computer's. */
+  const reportHeard = (session) => {
+    if (!session.id || session.phase !== "listening") return;
+    void call("meetings:heard", { id: session.id, mic: session.mic === "live", system: session.system === "live",
+      ...(session.systemWhy && session.system !== "live" ? { systemWhy: session.systemWhy } : {}) }).catch(() => {});
+  };
+
+  /**
+   * Linux: the default output's "monitor" through `parec`, as float32 at the page's 16 kHz, sent on to the page's mixer
+   * (the sound server does the resampling). Resolves "live" once sound (or silence) arrives, else why not. The child
+   * dies with the session (release).
+   */
+  function listenToMonitor(session) {
+    return new Promise((resolve) => {
+      const child = spawn("parec", ["--device=@DEFAULT_MONITOR@", "--format=float32le", "--rate=16000", "--channels=1", "--latency-msec=50"], { stdio: ["ignore", "pipe", "pipe"] });
+      session.monitor = child;
+      let live = false;
+      let spare = Buffer.alloc(0);
+      let said = "";
+      child.stderr.on("data", (text) => { said = (said + text).slice(-300); });
+      child.stdout.on("data", (data) => {
+        const win = session.window;
+        if (!win || win.isDestroyed()) return;
+        const bytes = spare.length ? Buffer.concat([spare, data]) : data;
+        const whole = bytes.length - (bytes.length % 4);
+        spare = bytes.subarray(whole);
+        if (!whole) return;
+        const samples = new Float32Array(whole / 4);
+        Buffer.from(samples.buffer).set(bytes.subarray(0, whole));
+        win.webContents.send("meeting:system-pcm", samples);
+        if (!live) { live = true; resolve("live"); }
+      });
+      child.on("error", (error) => { if (session.monitor === child) session.monitor = null; if (!live) resolve(error.code === "ENOENT" ? "missing-tool" : String(error.message)); });
+      child.on("close", (code) => {
+        if (session.monitor === child) session.monitor = null;
+        if (!live) return resolve(said.trim().split("\n").pop() || `parec stopped (${code})`);
+        // It ran and then went (the sound server restarted): that side is lost, the microphone carries on.
+        if (current === session && !session.released && session.phase === "listening") receiveStatus({ sender: session.window?.webContents }, { system: "ended" });
+      });
+    });
+  }
+
   /** What the computer plays, once the microphone is going: its own time, never the microphone's. */
   async function listenToComputer(session) {
     const win = session.window;
     if (!win || win.isDestroyed()) return session.system;
+    const mode = loopbackMode();
     session.system = "starting";
     report();
-    // As though from a click: Chromium allows getDisplayMedia only after one.
-    const result = await Promise.race([
-      win.webContents.executeJavaScript("window.perryListen.listenToComputer()", true),
-      new Promise((resolve) => { session.systemTimer = setTimeout(() => resolve({ system: "The computer's sound didn't start in time." }), SYSTEM_START_MS); }),
-    ]).catch((error) => ({ system: String(error?.message ?? error) }));
+    let result;
+    if (!mode) result = { system: "unsupported" };
+    else {
+      // As though from a click: Chromium allows getDisplayMedia only after one.
+      const asking = mode === "monitor" ? listenToMonitor(session) : win.webContents.executeJavaScript(`window.perryListen.listenToComputer(${JSON.stringify(mode)})`, true);
+      result = await Promise.race([
+        mode === "monitor" ? asking.then((system) => ({ system })) : asking,
+        new Promise((resolve) => { session.systemTimer = setTimeout(() => resolve({ system: "The computer's sound didn't start in time." }), SYSTEM_START_MS); }),
+      ]).catch((error) => ({ system: String(error?.message ?? error) }));
+    }
     clearTimeout(session.systemTimer);
     if (current !== session || session.released || session.phase === "stopping") return result.system;
     session.system = result.system;
-    if (session.id && session.phase === "listening") void call("meetings:heard", { id: session.id, mic: session.mic === "live", system: session.system === "live" }).catch(() => {});
+    if (result.system === "live") { session.systemWhy = null; session.systemError = null; session.systemFix = null; }
+    else {
+      const trouble = systemTrouble(result.system, process.platform, mode);
+      Object.assign(session, { systemWhy: trouble.why, systemError: trouble.error, systemFix: trouble.fix ?? null });
+      session.monitor?.kill();
+    }
+    reportHeard(session);
     report();
     return session.system;
   }
@@ -471,13 +563,20 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
     if (typeof status.device === "string") session.micDevice = status.device;
     if (typeof status.fallback === "boolean") session.micFallback = status.fallback;
     if (typeof status.muted === "boolean") session.micMuted = status.muted ? session.micMuted || Date.now() : 0;
-    if (status.system) session.system = status.system;
+    if (status.system) {
+      session.system = status.system;
+      if (status.system !== "live") {
+        const ended = status.system === "ended";
+        const trouble = ended ? { why: "ended", error: "The computer's sound stopped. Only your microphone is being recorded." } : systemTrouble(status.system);
+        Object.assign(session, { systemWhy: trouble.why, systemError: trouble.error, systemFix: trouble.fix ?? null });
+      }
+    }
     if (status.heard) session.heard = { mic: status.heard.mic, system: status.heard.system };
     if (status.signal) session.signal = { mic: status.signal.mic, system: status.signal.system };
     // For the pill's sound meter: the loudest either side was in the last second, from silence (0) to talking (1).
     if (status.peak) session.level = soundLevel(Math.max(status.peak.mic ?? 0, status.peak.system ?? 0));
     const now = { mic: session.mic === "live", system: session.system === "live" };
-    if ((now.mic !== was.mic || now.system !== was.system) && session.id && session.phase === "listening") void call("meetings:heard", { id: session.id, ...now }).catch(() => {});
+    if (now.mic !== was.mic || now.system !== was.system) reportHeard(session);
     if (session.phase === "listening" && status.runningMs) {
       const spokeAt = Math.max(session.startedAt, session.spokeAt ?? 0);
       const silentFor = Date.now() - spokeAt;
@@ -554,6 +653,7 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
         crashes: 0, failures: 0, wrote: false, spentMs: 0, heardMs: 0, droppedMs: 0, words: 0, files: new Map(), hadCall: otherCall === true,
         callEndedAt: null, endingAt: null, endingLeft: null, endingWhy: null, keptGoing: false, quietKept: null, spokeAt: 0,
         asking: null, micOpenedAt: 0, micDevice: null, micFallback: false, micError: null, micFix: null, micMuted: 0, lastWords: null,
+        systemWhy: null, systemError: null, systemFix: null, monitor: null,
       };
       lastEnded = null;
       report();
@@ -590,7 +690,7 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
         }
         session.phase = "listening";
         pump(session);
-        void call("meetings:heard", { id: session.id, mic: session.mic === "live", system: session.system === "live" }).catch(() => {});
+        reportHeard(session);
         session.alive = setInterval(() => {
           void call("meetings:alive", { id: session.id }).then(({ gone }) => { if (gone) { session.gone = true; void end(session); } }, () => {});
         }, ALIVE_MS);
