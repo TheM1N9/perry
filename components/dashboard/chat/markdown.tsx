@@ -92,7 +92,7 @@ export const ChatFiles = createContext<ReadonlyArray<{ path: string; url: string
 
 /** Perry's own pages (app/(app), and next.config.ts's short ways to them): a link to one stays in the app. */
 const PAGES = new Set(["chat", "todos", "projects", "library", "settings", "work", "brain", "notes", "apps", "inbox", "welcome", "pet",
-  "keys", "setup", "connectors", "skills", "computer", "activity", "api"]);
+  "keys", "setup", "connectors", "skills", "computer", "activity", "api", "meetings"]);
 
 /**
  * Where a link to a file on this computer points, or null for a web address

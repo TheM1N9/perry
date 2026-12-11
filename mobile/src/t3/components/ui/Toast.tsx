@@ -33,6 +33,7 @@ import { useControlTheme } from "./useControlTheme";
 import { IconButton } from "./IconButton";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SymbolView } from "./AppSymbol";
+import { haptic } from "~/ui/haptic";
 
 export type ToastProps = {
   readonly message: string;
@@ -55,6 +56,11 @@ export type ToastProps = {
 );
 
 export function Toast(props: ToastProps) {
+  // A failure or a warning is felt as well as seen, once for each message.
+  useEffect(() => {
+    if (props.tone === "danger") haptic.error();
+    else if (props.tone === "warning") haptic.warning();
+  }, [props.tone, props.message]);
   return props.dismissMode === "swipe" ? (
     <SwipeableToast {...props} />
   ) : (

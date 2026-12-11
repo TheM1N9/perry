@@ -92,7 +92,8 @@ export function useChatPages(key: string, search: string, settled?: boolean, per
   const seen = new Set<string>();
   const chats = merged.filter((chat) => !seen.has(chat.id) && Boolean(seen.add(chat.id)));
   if (loaded.length) shown.current = { scope, chats };
-  if (loaded.length && !search && !inProject && !chain.some((args) => client.isOutlived(NAME, args))) whole.current = { base, generation: client.unshownGeneration, chats };
+  // Only Perry's own pages, all of them since the vault last changed: never the rows kept from before while one is asked again.
+  if (complete && loaded.length && !search && !inProject && !chain.some((args) => client.isOutlived(NAME, args))) whole.current = { base, generation: client.unshownGeneration, chats };
 
   const done = Boolean(complete && loaded.at(-1)?.isDone);
   const loadMore = useCallback(() => {

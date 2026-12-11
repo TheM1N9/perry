@@ -141,7 +141,7 @@ export function systemTrouble(raw, platform = process.platform, mode = loopbackM
   if (platform === "darwin" && (raw === "no audio" || name === "NotAllowedError" || name === "SecurityError")) {
     return { why: "permission", fix: "systemAudio", error: "macOS isn't letting Perry hear the computer's sound. Open System Settings → Privacy & Security → Screen & System Audio Recording, turn on Perry (or Electron) under System Audio Recording Only, then start again. Only your microphone is being recorded." };
   }
-  if (platform === "win32" && name === "NotAllowedError") return { why: "permission", error: "Windows wouldn't let Perry capture the computer's sound. Only your microphone is being recorded." };
+  if (platform === "win32" && name === "NotAllowedError") return { why: "windows-permission", error: "Windows wouldn't let Perry capture the computer's sound. Only your microphone is being recorded." };
   return { why: raw === "unsupported" ? "unsupported" : "failed", error: `The computer's sound couldn't be captured${raw && raw !== "unsupported" ? ` (${raw})` : ""}. Only your microphone is being recorded.` };
 }
 
@@ -642,7 +642,7 @@ export function listener({ here, models, voices = join(models, "..", "voices"), 
     if (!mode) result = { system: "unsupported" };
     else {
       // As though from a click: Chromium allows getDisplayMedia only after one.
-      const asking = mode === "monitor" ? listenToMonitor(session) : win.webContents.executeJavaScript(`window.perryListen.listenToComputer(${JSON.stringify(mode)})`, true);
+      const asking = mode === "monitor" ? listenToMonitor(session) : win.webContents.executeJavaScript("window.perryListen.listenToComputer()", true);
       result = await Promise.race([
         mode === "monitor" ? asking.then((system) => ({ system })) : asking,
         new Promise((resolve) => { session.systemTimer = setTimeout(() => resolve({ system: "The computer's sound didn't start in time." }), SYSTEM_START_MS); }),

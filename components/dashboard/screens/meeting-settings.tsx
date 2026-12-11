@@ -9,6 +9,9 @@ import { errorText } from "@/lib/format";
 import { ENGINE_LABELS, RUNNABLE_ENGINES, type EngineKind } from "@/convex/lib/engines";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { TEMPLATES_MAX, TEMPLATE_GUIDANCE_MAX, TEMPLATE_LABEL_MAX } from "@/convex/lib/meetings";
 import { Textarea } from "@/components/ui/textarea";
 import { ActionButton, ListSkeleton, RelativeTime, Section, SettingRow, SettingRows } from "../common";
 import { ProviderIcon } from "../provider-icon";
@@ -48,6 +51,9 @@ export function MeetingSettings({ groqKey }: { groqKey?: ReactNode }) {
       </SettingRows>
       <RememberedVoices />
     </Section>
+    <Section title="Note templates" tip="How Perry lays out a call's notes. Pick one when a call starts or when you write it up again. The built-in ones stay as they are; add your own beside them.">
+      <Templates />
+    </Section>
   </>;
 }
 
@@ -75,6 +81,46 @@ function RememberedVoices() {
     <div className="flex justify-end pt-2">
       <ActionButton size="sm" variant="outline" confirm={{ title: "Delete all remembered voices?", body: "Perry forgets every voice, including those kept from past meetings. This can’t be undone.", label: "Delete all" }} action={async () => { await forgetAll({ key }); await refresh(); toast.success("All remembered voices deleted."); }}>Delete all</ActionButton>
     </div>
+  </div>;
+}
+
+type Draft = { id?: string; label: string; guidance: string };
+
+/** The built-in templates, read only, and the owner's own, which can be added, changed and deleted. */
+function Templates() {
+  const { dashboardKey: key } = useSession();
+  const choices = useQuery(api.meetings.templates, { key });
+  const save = useMutation(api.meetings.saveTemplate);
+  const remove = useMutation(api.meetings.removeTemplate);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  if (!choices) return <ListSkeleton rows={4} />;
+  const own = choices.filter((item) => item.custom).length;
+  return <div className="grid gap-3">
+    <ul className="divide-y rounded-lg border">
+      {choices.map((item) => <li key={item.id} className="flex items-start gap-3 px-3 py-2.5">
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium">{item.label}{!item.custom && <span className="ml-2 text-xs font-normal text-muted-foreground">Built in</span>}</p>
+          <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{item.guidance}</p>
+        </div>
+        {item.custom && <>
+          <Button size="sm" variant="ghost" onClick={() => setDraft({ id: item.id, label: item.label, guidance: item.guidance })}>Edit</Button>
+          <ActionButton size="sm" variant="ghost" className="text-destructive" confirm={{ title: `Delete “${item.label}”?`, body: "Calls that were going to use it are written up as General. Notes already written stay as they are.", label: "Delete" }}
+            action={() => remove({ key, id: item.id })}>Delete</ActionButton>
+        </>}
+      </li>)}
+    </ul>
+    {draft ? <div className="grid gap-2 rounded-lg border p-3">
+      <Input aria-label="Template name" placeholder="Name, such as Customer interview" value={draft.label} maxLength={TEMPLATE_LABEL_MAX} onChange={(event) => setDraft({ ...draft, label: event.target.value })} className="text-base sm:text-sm" />
+      <Textarea aria-label="How the notes should be laid out" placeholder="Sections: Context, What they said about the problem, Quotes worth keeping, and Next steps. Leave out any section with nothing in it." value={draft.guidance}
+        maxLength={TEMPLATE_GUIDANCE_MAX} onChange={(event) => setDraft({ ...draft, guidance: event.target.value })} className="min-h-28 text-base sm:text-sm" />
+      <div className="flex items-center justify-end gap-2">
+        <span className="mr-auto text-xs tabular-nums text-muted-foreground">{draft.guidance.length}/{TEMPLATE_GUIDANCE_MAX}</span>
+        <Button size="sm" variant="ghost" onClick={() => setDraft(null)}>Cancel</Button>
+        <ActionButton size="sm" disabled={!draft.label.trim() || !draft.guidance.trim()} action={async () => { await save({ key, ...draft }); setDraft(null); }}>Save template</ActionButton>
+      </div>
+    </div> : <div className="flex justify-end">
+      <Button size="sm" variant="outline" disabled={own >= TEMPLATES_MAX} onClick={() => setDraft({ label: "", guidance: "" })}>New template</Button>
+    </div>}
   </div>;
 }
 

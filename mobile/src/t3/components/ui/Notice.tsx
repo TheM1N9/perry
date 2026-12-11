@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { AccessibilityInfo, Platform, Pressable, View } from "react-native";
 
 import { cn } from "../../lib/cn";
+import { haptic } from "~/ui/haptic";
 import { AppText } from "./AppText";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { GlassSurface } from "./GlassSurface";
@@ -24,11 +25,16 @@ export function Notice(props: {
   // Read when the message changes, not when the screen it is on comes to the front.
   const announce = useRef(props.announce ?? true);
   announce.current = props.announce ?? true;
+  // Felt only where the screen says it is the one in front: a list's error from behind another screen stays quiet.
+  const felt = useRef(false);
+  felt.current = props.announce === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces the message to VoiceOver through AccessibilityInfo
   useEffect(() => {
     // Live regions reach TalkBack; VoiceOver needs an explicit announcement.
     if (Platform.OS === "ios" && announce.current) AccessibilityInfo.announceForAccessibility(props.message);
-  }, [props.message]);
+    // A failure felt as well as read, but not from a screen behind another.
+    if (danger && felt.current) haptic.error();
+  }, [props.message, danger]);
 
   const content = (
     <View className="flex-row items-start gap-3">

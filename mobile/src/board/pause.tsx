@@ -12,6 +12,7 @@ import type { PauseView } from "@/convex/pause";
 import { errorText } from "@/lib/format";
 import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText as Text } from "~/t3/components/ui/AppText";
+import { haptic } from "~/ui/haptic";
 import { useAsk } from "./ask";
 import { useSteady } from "./motion";
 
@@ -43,7 +44,7 @@ export function usePauseControl({ serverKey, view, disabled, onError }: { server
   };
   const open = () => ask(isPaused
     ? { title: "Resume Perry?", message: "Replies, tasks and schedules start again. Schedules missed while paused wait for you to run or skip them.", choice: { label: "Resume Perry" }, onChoose: () => change(false) }
-    : { title: "Pause Perry?", message: "Stops current replies and tasks, and nothing new starts until you resume. Finished work isn't undone.", choice: { label: "Pause Perry", destructive: true }, onChoose: () => change(true) });
+    : { title: "Pause Perry?", message: "Stops current replies and tasks, and nothing new starts until you resume. Finished work isn't undone.", choice: { label: "Pause Perry", destructive: true }, onChoose: () => { haptic.warning(); change(true); } });
   const off = disabled || !view || saving !== null;
   const word = saving === true ? "Pausing…" : saving === false ? "Resuming…" : isPaused ? "Resume" : "Pause";
   const button = (

@@ -335,6 +335,8 @@ export default defineSchema({
     meetingEngine: v.optional(vEngine),
     /** False once the owner turned off remembering voices (Settings → Meetings); unset: on. The voices themselves stay in ~/.perry/voices on this computer (pet/voices.js), never here. */
     meetingVoiceMemory: v.optional(v.boolean()),
+    /** Note templates the owner wrote, beside the built-in ones (convex/lib/meetings.ts). */
+    meetingTemplates: v.optional(v.array(v.object({ id: v.string(), label: v.string(), guidance: v.string() }))),
     meetingCalendar: v.optional(v.object({ at: v.number(), sources: v.array(v.string()), error: v.optional(v.string()) })),
     /** When the owner last wrote to Perry anywhere, so what goes unanswered can be told apart. */
     ownerWroteAt: v.optional(v.number()),
@@ -1149,7 +1151,7 @@ export default defineSchema({
     stopAsked: v.optional(v.boolean()),
     /**
      * Which sides it could hear. When the computer's sound was not heard, `systemWhy` says why in a word the screens
-     * turn into advice (convex/lib/meetings.ts heardLines): permission, old-os, missing-tool, unsupported, ended,
+     * turn into advice (convex/lib/meetings.ts heardLines): permission, windows-permission, old-os, missing-tool, unsupported, ended,
      * failed, or phone (recorded on a phone, which only has its microphone). Rows without it are older.
      */
     heard: v.optional(v.object({ mic: v.boolean(), system: v.boolean(), systemWhy: v.optional(v.string()) })),
@@ -1172,13 +1174,31 @@ export default defineSchema({
     named: v.optional(v.boolean()),
     /** What the owner typed before the first write-up, kept for regenerating from. */
     typed: v.optional(v.string()),
+    /**
+     * When each line of the owner's notes was written, in milliseconds from the start of the call (meetings.setTyped),
+     * kept beside the page rather than in it, so the write-up can set each line next to what was said then.
+     */
+    typedMarks: v.optional(v.array(v.object({ text: v.string(), at: v.number() }))),
     claim: v.optional(v.string()),
     claimedAt: v.optional(v.number()),
     attempts: v.optional(v.number()),
     /** The page's revision after the last write-up: the owner has edited it since if it moved on. */
     writtenRevision: v.optional(v.number()),
     writtenAt: v.optional(v.number()),
-    actions: v.optional(v.array(v.object({ text: v.string(), owner: v.optional(v.string()), todoId: v.optional(v.id("todos")) }))),
+    /** `quote`: a short line from the transcript that shows where it came from; `at`: when in the call, in ms. */
+    actions: v.optional(v.array(v.object({ text: v.string(), owner: v.optional(v.string()), quote: v.optional(v.string()), at: v.optional(v.number()), todoId: v.optional(v.id("todos")) }))),
+    /** The last follow-up email drafted from the notes, and one being written now (meetings.ts). */
+    followUp: v.optional(v.object({
+      state: v.union(v.literal("writing"), v.literal("done"), v.literal("failed")),
+      /** When it was asked for. */
+      at: v.number(),
+      claim: v.optional(v.string()),
+      claimedAt: v.optional(v.number()),
+      subject: v.optional(v.string()),
+      body: v.optional(v.string()),
+      writtenAt: v.optional(v.number()),
+      error: v.optional(v.string()),
+    })),
     error: v.optional(v.string()),
   })
     .index("by_started", ["startedAt"])
@@ -1194,7 +1214,10 @@ export default defineSchema({
     startMs: v.number(),
     endMs: v.number(),
     text: v.string(),
-  }).index("by_meeting", ["meetingId", "seq"]),
+  })
+    .index("by_meeting", ["meetingId", "seq"])
+    // Searching what was said across every meeting (meetings.search).
+    .searchIndex("search_text", { searchField: "text" }),
 
   /** The owner's next few meetings, from a connected calendar, for the pet's heads-up. Replaced by each read. */
   upcomingMeetings: defineTable({
