@@ -22,6 +22,8 @@ export { ScreenError as ErrorBoundary } from "~/ui";
 /** How long typing must pause before Perry is asked. */
 const PAUSE_MS = 250;
 const PER_TYPE = 5;
+/** The most the server gives of each type (convex/search.ts). */
+const MAX_LIMIT = 50;
 
 type ChatHit = { id: string; title: string; snippet: string };
 
@@ -48,9 +50,12 @@ export default function Search() {
       .catch(() => { if (current) setChats({ term, hits: [] }); });
     return () => { current = false; };
   }, [key, term, searchChats]);
-  const everything = found.value;
+  // "Show more" asks again with a larger limit: what was shown stays until the answer comes.
+  const last = useRef(found.value);
+  useEffect(() => { if (found.value) last.current = found.value; }, [found.value]);
+  const everything = found.value ?? (term.length >= 2 ? last.current : undefined);
   const chatHits = chats?.term === term ? chats.hits : [];
-  const more = Boolean(everything?.meetings.more || everything?.todos.more || everything?.files.more);
+  const more = limit < MAX_LIMIT && Boolean(everything?.meetings.more || everything?.todos.more || everything?.files.more);
   const empty = term.length >= 2 && everything !== undefined && chats?.term === term && !chatHits.length
     && !everything.meetings.results.length && !everything.todos.results.length && !everything.files.results.length;
   return (
@@ -86,7 +91,7 @@ export default function Search() {
             {everything.files.results.map((file) => <NavigationRow key={file.id} title={file.name} onPress={() => router.push(`/file/${file.id}`)} />)}
           </ListSection>
         ) : null}
-        {more ? <NavigationRow title="Show more" onPress={() => setLimit((count) => count + PER_TYPE * 4)} /> : null}
+        {more ? <NavigationRow title="Show more" onPress={() => setLimit((count) => Math.min(MAX_LIMIT, count + PER_TYPE * 4))} /> : null}
         {empty ? <Text textRole="footnote" className="px-2 text-foreground-muted">Nothing found for “{term}”.</Text> : null}
       </ScrollView>
     </View>

@@ -21,7 +21,8 @@ const FILES_READ = 2000;
 /** Done to-dos this recent are searched; older ones are history. */
 const DONE_DAYS = 90;
 
-const words = (text: string) => text.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+/** As the library stores its search text: lower-cased by `toLowerCase` (library.ts). */
+const words = (text: string) => text.toLowerCase().split(/\s+/).filter(Boolean);
 
 export const everything = query({
   args: { key: v.string(), q: v.string(), limit: v.optional(v.number()) },
@@ -38,7 +39,7 @@ export const everything = query({
     const open = await ctx.db.query("todos").withIndex("by_done", (q) => q.eq("doneAt", undefined)).take(TODOS_READ);
     const done = await ctx.db.query("todos").withIndex("by_done", (q) => q.gt("doneAt", Date.now() - DONE_DAYS * 86_400_000)).order("desc").take(TODOS_READ);
     for (const todo of [...open, ...done]) {
-      const title = todo.title.toLocaleLowerCase();
+      const title = todo.title.toLowerCase();
       if (!needles.every((needle) => title.includes(needle))) continue;
       if (todos.length >= limit) { moreTodos = true; break; }
       todos.push({ id: todo._id, title: todo.title, ...(todo.dueAt !== undefined ? { dueAt: todo.dueAt } : {}), done: todo.doneAt !== undefined });
