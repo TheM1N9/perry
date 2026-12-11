@@ -66,9 +66,12 @@ export const summary = query({
     let failures = 0;
     let done = 0;
     const named = new Set<string>();
+    const names = new Map<string, string | null>();
     for (const run of runs) {
       if (run.status !== "error" && run.status !== "ok") continue;
-      const name = await chatName(ctx, run.conversationId);
+      // One lookup for each chat, however many runs it had: the map lives for this call only.
+      if (!names.has(run.conversationId)) names.set(run.conversationId, await chatName(ctx, run.conversationId));
+      const name = names.get(run.conversationId)!;
       if (name === null) continue;
       if (run.status === "error") {
         failures += 1;
