@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
 /** A server error without the transport's prefixes and stack. */
 export function errorText(cause: unknown): string {
@@ -14,14 +14,39 @@ export function errorText(cause: unknown): string {
     .trim();
 }
 
+/**
+ * One clock for each rate the time is shown at, shared by everything showing it, so a page of "5 min. ago" rows ticks
+ * once and together rather than once per row (pingdotgg/t3code#21195). A clock runs only while something shows it, and
+ * leaves this map with its last listener.
+ */
+type Clock = { now: number; listeners: Set<() => void>; timer: ReturnType<typeof setInterval> };
+const clocks = new Map<number, Clock>();
+
 /** The current time, refreshed on an interval so relative times stay true. */
 export function useNow(intervalMs = 30_000) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), intervalMs);
-    return () => window.clearInterval(timer);
+  // Until a clock runs for this rate (and on the server, where none does), the time this component first rendered.
+  const [first] = useState(() => Date.now());
+  const subscribe = useCallback((notify: () => void) => {
+    let clock = clocks.get(intervalMs);
+    if (!clock) {
+      const made: Clock = { now: Date.now(), listeners: new Set(), timer: setInterval(() => {
+        made.now = Date.now();
+        for (const listener of [...made.listeners]) listener();
+      }, intervalMs) };
+      clocks.set(intervalMs, made);
+      clock = made;
+    }
+    const running = clock;
+    running.listeners.add(notify);
+    return () => {
+      running.listeners.delete(notify);
+      if (running.listeners.size || clocks.get(intervalMs) !== running) return;
+      clearInterval(running.timer);
+      clocks.delete(intervalMs);
+    };
   }, [intervalMs]);
-  return now;
+  const read = () => clocks.get(intervalMs)?.now ?? first;
+  return useSyncExternalStore(subscribe, read, () => first);
 }
 
 /** What the shared second writes, and the one interval that writes it, running only while something listens. */

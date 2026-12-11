@@ -366,7 +366,7 @@ export function StatusBadge({ tone = "neutral", children, pulse }: { tone?: Tone
   }
   return (
     <span className={cn("inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap", TONES[tone])} data-status={tone} data-pill>
-      {pulse && <span className="size-1.5 rounded-full bg-current motion-safe:animate-pulse" aria-hidden />}
+      {pulse && <span className="size-1.5 rounded-full bg-current motion-safe:animate-status-pulse" aria-hidden />}
       {children}
     </span>
   );

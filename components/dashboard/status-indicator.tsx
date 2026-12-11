@@ -60,7 +60,7 @@ function Tip({ label, children }: { label: string; children: ReactElement }) {
 
 /** The working spinner, a ring that turns, or pulses where motion is reduced. */
 function Ring() {
-  return <span className="size-3 shrink-0 rounded-full border-[1.5px] border-current/25 border-t-current motion-safe:animate-spin motion-reduce:animate-pulse" aria-hidden />;
+  return <span className="size-3 shrink-0 rounded-full border-[1.5px] border-current/25 border-t-current motion-safe:animate-status-spin motion-reduce:animate-status-pulse" aria-hidden />;
 }
 
 /** The kinds of state a label shows, each with its icon and colour, the same for chats, projects and agents. */
