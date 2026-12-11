@@ -12,7 +12,7 @@ export const APPROVAL_CATEGORY = "perry_approval";
 export const APPROVE = "approve";
 export const DENY = "deny";
 
-const KINDS = ["approval", "question", "reply", "todo", "meeting"] as const;
+const KINDS = ["approval", "question", "reply", "todo", "meeting", "health"] as const;
 
 export type Payload = {
   kind: (typeof KINDS)[number];
@@ -43,7 +43,7 @@ export function payloadOf(data: unknown): Payload | null {
  * approval or a question in a chat opens that chat, where it waits above the composer; a task's question or a change to
  * Brain opens the Board with it in a sheet; Approve or Deny pressed on the notification itself (`answering`) opens the
  * Board, which says what became of the answer. A to-do's reminder opens the To-dos tab on that to-do, and "Meeting
- * notes ready" that meeting's notes, over the Library tab.
+ * notes ready" that meeting's notes, over the Library tab; a problem opens the first screen.
  */
 export function hrefFor({ kind, chatId, approvalId, questionId, todoId, meetingId }: Payload, answering = false): Href {
   switch (kind) {
@@ -59,6 +59,9 @@ export function hrefFor({ kind, chatId, approvalId, questionId, todoId, meetingI
       return { pathname: "/todos", params: { todo: todoId ?? "" } };
     case "reply":
       return (chatId ? `/chat/${chatId}` : "/") as Href;
+    // Something Perry can't work without: the first screen, where what is wrong is said.
+    case "health":
+      return "/" as Href;
     case "meeting":
       return meetingId ? { pathname: "/meeting/[id]", params: { id: meetingId } } : { pathname: "/library", params: { view: "meetings" } };
   }

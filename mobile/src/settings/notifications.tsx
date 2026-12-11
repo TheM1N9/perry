@@ -25,6 +25,7 @@ const SETTINGS = [
   { name: "replies", label: "Finished replies", detail: "A long reply finished in a chat you weren't looking at.", initial: true },
   { name: "todos", label: "To-do reminders", detail: "A to-do is due.", initial: true },
   { name: "meetings", label: "Meeting notes", detail: "Notes from a meeting are ready.", initial: true },
+  { name: "health", label: "Problems", detail: "Perry can't work until you act, like an engine signed out or your computer offline.", initial: true },
   { name: "alsoChannels", label: "Telegram and WhatsApp too", detail: "Send them there as well as to this phone.", initial: false },
 ] as const;
 

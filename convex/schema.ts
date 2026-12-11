@@ -1,6 +1,7 @@
 import { TURN_ERROR_CODES } from "../lib/turn-errors";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { vNotices, vNoticeClass } from "./lib/notices";
 
 export const vTurnErrorCode = v.union(...TURN_ERROR_CODES.map((code) => v.literal(code)));
 
@@ -310,6 +311,10 @@ export default defineSchema({
     quietHours: v.optional(v.object({ start: v.string(), end: v.string() })),
     /** How many of Perry's own messages may reach the phone in a day; the rest wait for tomorrow. Unset: no limit. */
     dailyLimit: v.optional(v.number()),
+    /** Which of Perry's own notices may speak (lib/notices.ts); a class left out is on. */
+    notices: v.optional(vNotices),
+    /** True lets an urgent notice (and an approval or question) through quiet hours: "important only". Unset: quiet hours hold everything. */
+    quietImportant: v.optional(v.boolean()),
     /** False when the owner turned off Perry looking at the screen on his own (screen.ts). Unset: on. */
     screenLook: v.optional(v.boolean()),
     /** False once the owner turned off the pet's heads-up as a calendar meeting starts (meetings.ts). */
@@ -561,6 +566,8 @@ export default defineSchema({
     device: v.optional(v.id("petDevices")),
     /** The owner is talking to it, until about then: an update waits. */
     talkingUntil: v.optional(v.number()),
+    /** The owner is on a call or recording a meeting at this computer, until about then; the pet renews it while it lasts (todos.calling). */
+    callingUntil: v.optional(v.number()),
     seenAt: v.number(),
     activeAt: v.number(),
     /** The Talk hotkey the pet holds, or why it could not take the one asked for (another app has it). */
@@ -603,6 +610,8 @@ export default defineSchema({
       replies: v.optional(v.boolean()),
       todos: v.optional(v.boolean()),
       meetings: v.optional(v.boolean()),
+      /** Perry can't work until the owner acts: an engine signed out, a computer offline (notify.notice, class "health"). */
+      health: v.optional(v.boolean()),
       /** Show what was said in the notification; off shows only that something happened. */
       previews: v.optional(v.boolean()),
       /** Keep escalating to Telegram and WhatsApp as well, instead of the phone alone. */
@@ -1816,7 +1825,9 @@ export default defineSchema({
     createdAt: v.number(),
     sentAt: v.optional(v.number()),
     /** Why it waited. */
-    heldFor: v.optional(v.union(v.literal("quiet"), v.literal("limit"))),
+    heldFor: v.optional(v.union(v.literal("quiet"), v.literal("limit"), v.literal("call"))),
+    /** A notice of one of Perry's own classes (lib/notices.ts): it is not counted against the daily limit. */
+    noticeClass: v.optional(vNoticeClass),
   })
     .index("by_sent", ["sentAt"])
     .index("by_reserved", ["reservedAt"])
