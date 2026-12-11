@@ -42,7 +42,7 @@ jobs:
       - run: git diff --exit-code -- convex/_generated/api.d.ts server/modules.ts
       - run: pnpm exec node artifacts/macos-git-preflight/run.mjs
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           retention-days: 14
           name: installer-git-preflight-${{ runner.os }}
@@ -67,7 +67,7 @@ jobs:
       - if: runner.os == 'macOS' && runner.environment == 'github-hosted'
         run: bun artifacts/screen-look/look.ts "$RUNNER_TEMP/screen-look"
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           retention-days: 14
           name: replays-${{ runner.os }}-1-of-${{ matrix.shards }}
@@ -107,7 +107,7 @@ jobs:
       - if: runner.os != 'Linux'
         run: pnpm --dir pet exec electron ../artifacts/desktop-history/platform.mjs "${{ runner.temp }}/desktop-history"
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           retention-days: 14
           name: desktop-history-${{ runner.os }}
@@ -150,7 +150,7 @@ jobs:
           timeout 30 bash -c 'until [ -S "/run/user/$(id -u)/bus" ]; do sleep 1; done'
       - run: bun artifacts/real-service/run.ts "${{ runner.temp }}/real-service"
       - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           retention-days: 14
           name: real-service-${{ runner.os }}
@@ -190,7 +190,7 @@ jobs:
           PERRY_E2E_PLAYWRIGHT: ${{ runner.temp }}/page-recovery-browser-tools/node_modules/playwright/index.mjs
           PERRY_E2E_BROWSER: C:/Program Files/Google/Chrome/Application/chrome.exe
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           retention-days: 14
           name: replays-Windows-2-of-2

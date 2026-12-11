@@ -522,6 +522,8 @@ async function main() {
 
   if (command === "install" || command === "uninstall") {
     const ok = command === "install" ? install({ dryRun }) : uninstall({ dryRun });
+    // As a stop below: one that left Perry running takes its note back.
+    if (unnote && command === "uninstall" && serviceState(ctx).running) unnote();
     if (ok && !dryRun) console.log(`  ${green(command === "install" ? "installed" : "removed")}${dim(command === "install" ? ": it starts now and at every login" : `: Perry no longer starts on its own; ${PATHS.runnerConfig} is kept`)}`);
     process.exit(ok ? 0 : 1);
   }

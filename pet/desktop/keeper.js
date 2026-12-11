@@ -14,7 +14,9 @@
  * polled while Perry answers.
  *
  * What it is given: `answers(signal)`, whether Perry does; `standing(signal)`, what `perry running` says; `busy()`,
- * whether the app itself is at something Perry is stopped for (an update, setup); `start(signal)`, one `perry start`.
+ * whether the app itself is at something Perry is stopped for (an update, setup); `start(signal)`, one `perry start`;
+ * `leaving()`, whether a Quit is still stopping him: asked for then, the Perry who answers is the one going, and he is
+ * started (`perry start` waits for the Quit to finish first).
  */
 
 /** An outage shorter than this (the dashboard restarting on a new address, a dropped stream) is nobody's business. */
@@ -30,7 +32,7 @@ const AGAIN_MS = [5000, 20_000];
 /** How long starts are tried for: one who runs and doesn't answer, or dies each time, takes each its full time. */
 const ENOUGH_MS = 60_000;
 
-export function keepPerry({ answers, standing, busy, start, onChange, onError }) {
+export function keepPerry({ answers, standing, busy, start, leaving = () => false, onChange, onError }) {
   let state = "up";
   /** The bringing back under way: { abort, asked, wake }. One that is no longer this one ends at its next step. */
   let run = null;
@@ -70,6 +72,7 @@ export function keepPerry({ answers, standing, busy, start, onChange, onError })
       let until = began ? began + ENOUGH_MS : Date.now() + OTHERS_MS;
       let failedSince = 0;
       while (!over()) {
+        if (mine.asked && leaving()) break;
         if (await answers(signal)) return ["up"];
         const now = await standing(signal);
         if (over()) return null;

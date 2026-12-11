@@ -699,6 +699,8 @@ export function createTalk({ petDir, models, state, fetch, connection, openRoute
     cancel,
     setHotkey,
     dispose,
+    /** Whether what the owner is saying, or has said and not yet sent, would be lost now. */
+    talking: () => ["opening", "listening", "transcribing", "sending"].includes(current?.phase),
     /** Another Perry or key: what was being said was for the one before. */
     reset: () => {
       // Unlike Esc, also one on its way: what it has not yet asked of the old Perry is not asked.
