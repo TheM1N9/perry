@@ -27,3 +27,6 @@ export const noticeOn = (notices: Partial<Record<NoticeClass, boolean>> | undefi
 
 /** What a phone shows for a notice of this class when it hides previews, and the title it is shown with. */
 export const NOTICE_TITLE: Record<NoticeClass, string> = { health: "Perry needs you", brief: "Your day", headsUp: "Heads-up", news: "Good news" };
+
+/** What a later notice replaces, as kept on the notice's record: short, so the same name is found again. */
+export const topicName = (topic: string) => topic.slice(0, 40);
