@@ -73,6 +73,7 @@ import { ChatPanel, ChatPanelToggle, useChatPanel } from "./panel/chat-panel";
 import { ChatAnnouncer } from "../chat-announcer";
 import { citedMessage, SelectionCite } from "./citations";
 import { SettleButton, SettledNotice } from "../settle";
+import { useUpdateRestarting } from "../update-run";
 
 /** Only a task's own chat needs it, so it loads with one (it brings the Board's answers and forms). */
 const TaskBar = dynamic(() => import("../task-bar").then((module) => module.TaskBar), { ssr: false });
@@ -153,6 +154,7 @@ export function ChatScreen() {
   const status = useQuery(api.dashboard.getStatus, { key: dashboardKey });
   // A blink of the connection is nothing; a few seconds out of reach is worth saying.
   const connection = useConnection();
+  const updating = useUpdateRestarting();
   const connectionNow = useRef(connection);
   useLayoutEffect(() => { connectionNow.current = connection; }, [connection]);
   // When it was last in touch, said with "Offline": what is on screen is what Perry had then.
@@ -1365,7 +1367,8 @@ export function ChatScreen() {
                   {chat.moved.to ? `It goes back to ${ENGINE_LABELS[chat.moved.from]} once that has room.` : `Pick a ${ENGINE_LABELS[chat.moved.from]} model to move it back.`}
                 </ComposerNote>
               )}
-              {offline !== null && <ComposerNote tone="warning"><span data-offline><span className="font-medium">Offline.</span> Showing what {assistant} had at {timeOf(offline)}. Messages you send now go when {assistant} is back.</span></ComposerNote>}
+              {offline !== null && updating && <ComposerNote tone="warning"><span data-update-restarting><span className="font-medium">Updating {assistant}…</span> This page reloads by itself when {assistant} is back. Messages you send now go then.</span></ComposerNote>}
+              {offline !== null && !updating && <ComposerNote tone="warning"><span data-offline><span className="font-medium">Offline.</span> Showing what {assistant} had at {timeOf(offline)}. Messages you send now go when {assistant} is back.</span></ComposerNote>}
               {offline === null && <NoEngineNote render={(children) => <ComposerNote tone="warning">{children}</ComposerNote>} />}
               {limit && limitSeen !== limitMark && (
                 <ComposerNote tone={limit.level === "out" ? "error" : "warning"} onDismiss={() => setLimitSeen(limitMark)}>

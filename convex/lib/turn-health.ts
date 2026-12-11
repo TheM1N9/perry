@@ -5,6 +5,8 @@ import type { MutationCtx } from "../_generated/server";
 export const UNRESPONSIVE_AFTER_MS = 90_000;
 export const RUNNING_RECONNECT_MS = 15 * 60_000;
 export const QUEUED_RECONNECT_MS = 10 * 60_000;
+/** Perry's own upkeep (a built-in job) waits no longer than this for a computer that went away: it runs again at its next time. */
+export const UPKEEP_RECONNECT_MS = 2 * UNRESPONSIVE_AFTER_MS;
 
 type Turn = Pick<Doc<"codexTurns">, "status" | "createdAt" | "startedAt"> & {
   lastHeartbeatAt?: number;
@@ -21,11 +23,11 @@ export function lastLivenessAt(turn: Turn, runner: Runner): number {
     : Math.max(start, turn.lastHeartbeatAt ?? 0, runner?.lastSeenAt ?? 0);
 }
 
-export function turnHealth(turn: Turn, runner: Runner, now: number) {
+export function turnHealth(turn: Turn, runner: Runner, now: number, upkeep = false) {
   const lastAliveAt = lastLivenessAt(turn, runner);
   const active = turn.status === "queued" || turn.status === "running";
   const responsive = Boolean(runner && !runner.revoked && now - lastAliveAt < UNRESPONSIVE_AFTER_MS);
-  const grace = turn.status === "queued" ? QUEUED_RECONNECT_MS : RUNNING_RECONNECT_MS;
+  const grace = upkeep ? UPKEEP_RECONNECT_MS : turn.status === "queued" ? QUEUED_RECONNECT_MS : RUNNING_RECONNECT_MS;
   return {
     lastAliveAt,
     unresponsive: active && !responsive,

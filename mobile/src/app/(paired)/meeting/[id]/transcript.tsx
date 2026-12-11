@@ -75,7 +75,7 @@ export default function Transcript() {
         renderItem={({ item: segment, index }) => (
           <View className={`gap-1 ${index === mark ? "-mx-2 rounded-lg bg-subtle-strong px-2 py-1" : ""}`}>
             <View className="flex-row items-baseline gap-2">
-              <Text className="font-t3-semibold text-sm text-foreground">{segment.source === "you" ? "You" : "Others"}</Text>
+              <Text className="font-t3-semibold text-sm text-foreground">{segment.name ?? (segment.source === "you" ? "You" : "Others")}</Text>
               <Text className="text-xs tabular-nums text-foreground-tertiary">{clockOf(segment.startMs)}</Text>
             </View>
             <Text selectable className="text-base leading-6 text-foreground">{segment.text}</Text>

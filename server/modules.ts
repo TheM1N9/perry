@@ -55,6 +55,7 @@ import * as lib_graph from "../convex/lib/graph";
 import * as lib_idempotency from "../convex/lib/idempotency";
 import * as lib_internet from "../convex/lib/internet";
 import * as lib_library from "../convex/lib/library";
+import * as lib_mailwatch from "../convex/lib/mailwatch";
 import * as lib_meetings from "../convex/lib/meetings";
 import * as lib_notes from "../convex/lib/notes";
 import * as lib_pages from "../convex/lib/pages";
@@ -128,6 +129,7 @@ import * as scroll from "../convex/scroll";
 import * as secrets from "../convex/secrets";
 import * as settle from "../convex/settle";
 import * as skills from "../convex/skills";
+import * as speakers from "../convex/speakers";
 import * as speech from "../convex/speech";
 import * as sync from "../convex/sync";
 import * as taskDecisions from "../convex/taskDecisions";
@@ -201,6 +203,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/idempotency": lib_idempotency,
   "lib/internet": lib_internet,
   "lib/library": lib_library,
+  "lib/mailwatch": lib_mailwatch,
   "lib/meetings": lib_meetings,
   "lib/notes": lib_notes,
   "lib/pages": lib_pages,
@@ -274,6 +277,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "secrets": secrets,
   "settle": settle,
   "skills": skills,
+  "speakers": speakers,
   "speech": speech,
   "sync": sync,
   "taskDecisions": taskDecisions,

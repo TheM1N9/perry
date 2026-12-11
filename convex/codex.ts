@@ -313,6 +313,8 @@ export const enqueueTurn = internalMutation({
     route: v.optional(vRoute),
     /** What starts it came from outside (an event's email or file): it starts as having read outside content (mcp.ts). */
     outside: v.optional(v.boolean()),
+    /** A built-in job's run: a new session with no earlier chat to read (jobs.run). */
+    stateless: v.optional(v.boolean()),
   },
   returns: v.union(v.id("codexTurns"), v.id("codexSteers")),
   handler: async (ctx, args) => {
@@ -385,7 +387,7 @@ export const enqueueTurn = internalMutation({
     const outside = args.outside || Boolean(args.attachments?.length) || ((args.checkpoint || args.flush) && await readOutside(ctx, args.conversationId));
     const waiting = conversation.channel === "web" && !conversation.contactId && !conversation.jobId && !conversation.taskId && !args.checkpoint && !args.flush
       ? await resetWaitFor(ctx, engine) : undefined;
-    const ready = { ...message, runnerId, status: "queued" as const, ...(waiting ? { waiting } : {}), ...(outside ? { outsideAt: Date.now() } : {}) };
+    const ready = { ...message, runnerId, status: "queued" as const, ...(waiting ? { waiting } : {}), ...(outside ? { outsideAt: Date.now() } : {}), ...(args.stateless ? { stateless: true } : {}) };
     const id = preparing ? preparing._id : await ctx.db.insert("codexTurns", ready);
     if (preparing) await ctx.db.patch(id, { ...ready, preparing: undefined, steerTarget: undefined });
     if (waiting) await ctx.scheduler.runAt(waiting.until, internal.routing.releaseResetWait, { id, until: waiting.until });
@@ -762,7 +764,7 @@ export const claimTurn = mutation({
       prompt: job.resetResumes ? `Continue the previous request after the usage reset. Use the recorded progress and do not repeat completed actions.\n\nOriginal owner request:\n${prompt}` : prompt,
       mcpGrant,
       ...(conversation.projectId ? { projectId: conversation.projectId, cwd: project?.workspace?.path } : {}),
-      history: job.history ?? (resumeCursor ? undefined : await historyOf(ctx, conversation)),
+      history: job.history ?? (resumeCursor || job.stateless ? undefined : await historyOf(ctx, conversation)),
       engine,
       // Older runners already honor guest lockdown; keep native tools disabled even before they understand preparation.
       // MCP owner/guest context is resolved separately from the persisted turn and conversation.
@@ -1656,7 +1658,7 @@ export const finalizeTurn = internalAction({
   returns: v.null(),
   handler: async (ctx, args) => deliverTurnInOrder(args.id, async () => {
     const result: {
-      job: { runId: Id<"runs">; errorCode?: import("../lib/turn-errors").TurnErrorCode; kind?: "compact"; checkpoint?: boolean; prompt: string; response?: string; reactionOnly?: boolean; webReaction?: string; error?: string; status: string; model?: string; finalizedAt?: number; mediaKey?: string; memoryIds?: Id<"memories">[]; telegramMessageId?: number; stopped?: boolean; flush?: boolean; hidden?: boolean; reportedAt?: number; savedAt?: number; deliveredAt?: number };
+      job: { runId: Id<"runs">; errorCode?: import("../lib/turn-errors").TurnErrorCode; kind?: "compact"; checkpoint?: boolean; prompt: string; response?: string; reactionOnly?: boolean; webReaction?: string; error?: string; status: string; model?: string; finalizedAt?: number; mediaKey?: string; memoryIds?: Id<"memories">[]; telegramMessageId?: number; stopped?: boolean; flush?: boolean; hidden?: boolean; stateless?: boolean; reportedAt?: number; savedAt?: number; deliveredAt?: number };
       conversation: { _id: Id<"conversations">; threadId: string; channel: "web" | "telegram" | "whatsapp"; externalId: string; title?: string; jobId?: Id<"jobs">; taskId?: Id<"tasks">; contactId?: Id<"contacts"> } | null;
       steers: string[];
     } | null = await ctx.runQuery(internal.codex.getTurn, args);
@@ -1702,12 +1704,18 @@ export const finalizeTurn = internalAction({
       return null;
     }
     if (conversation.jobId) {
+      const offline = Boolean(job.error && job.errorCode === "offline" && job.stateless);
       if (!job.reportedAt) {
         // A run stopped part-way (/stop, Pause Perry) has no result to send; what it wrote stays in its chat.
         await ctx.runMutation(internal.jobs.finished, job.stopped && !job.error
           ? { id: conversation.jobId, error: "Stopped before it finished." }
-          : { id: conversation.jobId, result: job.response, error: job.error, turnId: args.id });
+          : { id: conversation.jobId, result: job.response, error: job.error, turnId: args.id, ...(offline ? { offline: true } : {}) });
         await done("reportedAt");
+      }
+      // Perry's own upkeep whose computer went away leaves nothing in its chat either: it runs again at its next time (jobs.finished).
+      if (offline) {
+        await ctx.runMutation(internal.codex.markFinalized, args);
+        return null;
       }
       // A job with nothing to say leaves no trace in its chat.
       if (!job.error && job.response?.trim() === QUIET && !job.mediaKey) {

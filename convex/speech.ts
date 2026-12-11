@@ -5,6 +5,8 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { action, internalAction, internalMutation, internalQuery, type ActionCtx } from "./_generated/server";
 import { transcribeWhatsAppVoice } from "../server/whatsapp-voice";
+import { diarizePiece, type PieceSpeakers, type Turn } from "../server/meeting-piece";
+import { withSpeakers } from "./lib/meetings";
 import { downloadModel, modelState, transcribePiece, type DictationModel, type DictationOptions } from "../server/dictation";
 import { assertDashboardKey } from "./lib/auth";
 import { ArgumentError } from "../server/validate";
@@ -52,7 +54,7 @@ export const voiceNote = internalAction({
 
 /** A piece's words as lines of about this many characters, cut at the end of a sentence, so each is a segment a screen can show. */
 const PIECE_LINE = 700;
-export function pieceSegments(text: string, piece: number, startMs: number, durationMs: number): Array<{ seq: number; startMs: number; endMs: number; text: string }> {
+export function pieceSegments(text: string, piece: number, startMs: number, durationMs: number, first = 0): Array<{ seq: number; startMs: number; endMs: number; text: string }> {
   const words = text.replace(/\s+/g, " ").trim();
   if (!words) return [];
   const lines: string[] = [];
@@ -68,8 +70,46 @@ export function pieceSegments(text: string, piece: number, startMs: number, dura
     const from = startMs + Math.round(durationMs * before / words.length);
     before += each.length + 1;
     const to = startMs + Math.min(durationMs, Math.round(durationMs * before / words.length));
-    return { seq: piece * 1000 + index, startMs: from, endMs: Math.max(from + 1, to), text: each };
+    return { seq: piece * 1000 + first + index, startMs: from, endMs: Math.max(from + 1, to), text: each };
   });
+}
+
+type Line = { seq: number; startMs: number; endMs: number; text: string; speaker?: string };
+
+/** What each voice said in a piece that was written down turn by turn, as lines, each with its speaker. */
+function linesOfTurns(turns: Turn[], piece: number, startMs: number): Line[] {
+  const lines: Line[] = [];
+  for (const turn of turns) {
+    if (!turn.text.trim()) continue;
+    for (const line of pieceSegments(turn.text, piece, startMs + turn.start * 1000, Math.max(1, (turn.end - turn.start) * 1000), lines.length)) lines.push({ ...line, ...(turn.speaker ? { speaker: turn.speaker } : {}) });
+  }
+  return lines;
+}
+
+/** The cloud's words (with their times in the piece) given to whoever was speaking then: the voice they overlap most, else the nearest. */
+function linesByTime(said: Array<{ start: number; end: number; text: string }>, turns: Turn[], piece: number, startMs: number): Line[] {
+  const voiced = turns.filter((turn) => turn.speaker);
+  const lines: Line[] = [];
+  for (const each of said) {
+    const text = each.text.trim();
+    if (!text) continue;
+    let best: (typeof voiced)[number] | undefined;
+    let most = 0;
+    for (const turn of voiced) {
+      const overlap = Math.min(each.end, turn.end) - Math.max(each.start, turn.start);
+      if (overlap > most) { most = overlap; best = turn; }
+    }
+    if (!best) {
+      const middle = (each.start + each.end) / 2;
+      best = voiced.reduce<(typeof voiced)[number] | undefined>((near, turn) => !near || Math.abs((turn.start + turn.end) / 2 - middle) < Math.abs((near.start + near.end) / 2 - middle) ? turn : near, undefined);
+    }
+    const last = lines.at(-1);
+    if (last && last.speaker === best?.speaker && last.text.length + text.length < PIECE_LINE) {
+      last.text = `${last.text} ${text}`;
+      last.endMs = Math.max(last.endMs, startMs + Math.round(each.end * 1000));
+    } else lines.push({ seq: piece * 1000 + lines.length, startMs: startMs + Math.round(each.start * 1000), endMs: startMs + Math.max(Math.round(each.end * 1000), Math.round(each.start * 1000) + 1), text, ...(best?.speaker ? { speaker: best.speaker } : {}) });
+  }
+  return lines;
 }
 
 /**
@@ -80,7 +120,8 @@ export function pieceSegments(text: string, piece: number, startMs: number, dura
 export const phonePiece = internalAction({
   args: { id: v.id("meetings"), piece: v.number(), startMs: v.number(), durationMs: v.number(), storageId: v.id("_storage") },
   handler: async (ctx, args): Promise<null> => {
-    let segments: Array<{ seq: number; startMs: number; endMs: number; text: string }> = [];
+    let segments: Line[] = [];
+    let speakers: PieceSpeakers | undefined;
     let failed = false;
     try {
       const context = await ctx.runQuery(internal.meetings.phoneContext, { id: args.id });
@@ -89,32 +130,49 @@ export const phonePiece = internalAction({
       if (!stored) throw new Error("The recording piece is no longer stored.");
       const audio = Buffer.from(await stored.arrayBuffer());
       const speech = context.speech;
-      let text: string;
+      const model = process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${speech.model}`;
+      // Who said what is told apart on this computer, with the words from either model; without it, the words are the owner's, as before.
+      const apart = process.env.PERRY_DIARIZE !== "0";
+      const signal = new AbortController().signal;
+      const inTurns = async (write: boolean) => {
+        if (!apart) return null;
+        try {
+          const found = await diarizePiece(args.id, audio, signal, { language: speech.language, model, write, memory: context.memory });
+          speakers = found.speakers;
+          return found.parts;
+        } catch (error) {
+          console.error(`meeting piece ${args.piece}'s voices were not told apart: ${error instanceof Error ? error.message : String(error)}`);
+          return null;
+        }
+      };
       if (speech.provider === "groq") {
         const key = await ctx.runQuery(internal.secrets.get, { name: "GROQ_API_KEY" });
         if (!key) throw new Error("Add a Groq speech key in Settings → Desktop pet, or select the local model.");
         const form = new FormData();
         form.set("file", new Blob([new Uint8Array(audio)], { type: "audio/mp4" }), "meeting.m4a");
         form.set("model", "whisper-large-v3");
-        form.set("response_format", "json");
+        form.set("response_format", apart ? "verbose_json" : "json");
         if (speech.language !== "auto") form.set("language", speech.language);
         if (speech.vocabulary.trim()) form.set("prompt", speech.vocabulary.trim());
         const response = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", { method: "POST", headers: { Authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(120_000) });
         if (!response.ok) throw new Error(`Groq transcription failed (${response.status}).`);
         const answer = await response.json();
         if (typeof answer.text !== "string") throw new Error("Groq returned no transcript.");
-        text = answer.text;
+        const turns = Array.isArray(answer.segments) ? await inTurns(false) : null;
+        segments = turns?.some((turn) => turn.speaker)
+          ? linesByTime(answer.segments.filter((each: { start?: unknown; end?: unknown; text?: unknown }) => typeof each.start === "number" && typeof each.end === "number" && typeof each.text === "string"), turns, args.piece, args.startMs)
+          : pieceSegments(answer.text, args.piece, args.startMs, args.durationMs);
       } else {
-        text = await transcribeWhatsAppVoice(audio, new AbortController().signal, { language: speech.language, model: process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${speech.model}` });
+        const turns = await inTurns(true);
+        segments = turns ? linesOfTurns(turns, args.piece, args.startMs) : pieceSegments(await transcribeWhatsAppVoice(audio, signal, { language: speech.language, model }), args.piece, args.startMs, args.durationMs);
       }
-      segments = pieceSegments(text, args.piece, args.startMs, args.durationMs);
     } catch (error) {
       failed = true;
       console.error(`meeting piece ${args.piece} was not written down: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       await ctx.storage.delete(args.storageId).catch(() => {});
     }
-    await ctx.runMutation(internal.meetings.phonePieceDone, { id: args.id, piece: args.piece, segments, ...(failed ? { droppedMs: args.durationMs } : {}) });
+    await ctx.runMutation(internal.meetings.phonePieceDone, { id: args.id, piece: args.piece, segments, ...(speakers ? { speakers: Object.fromEntries(Object.entries(speakers).filter(([id]) => segments.some((line) => line.speaker === id))) } : {}), ...(failed ? { droppedMs: args.durationMs } : {}) });
     return null;
   },
 });
@@ -132,7 +190,7 @@ export const context = internalQuery({
 });
 
 export const save = internalMutation({
-  args: { id: v.id("meetings"), seq: v.number(), source: v.union(v.literal("you"), v.literal("them")), startMs: v.number(), endMs: v.number(), text: v.string() },
+  args: { id: v.id("meetings"), seq: v.number(), source: v.union(v.literal("you"), v.literal("them")), speaker: v.optional(v.string()), startMs: v.number(), endMs: v.number(), text: v.string() },
   handler: async (ctx, args) => {
     const meeting = await ctx.db.get(args.id);
     if (!meeting || meeting.status !== "listening") return;
@@ -140,15 +198,16 @@ export const save = internalMutation({
     if (existing) return;
     const { id, ...segment } = args;
     await ctx.db.insert("meetingSegments", { ...segment, meetingId: id });
-    if (args.text) await ctx.db.patch(id, { segments: meeting.segments + 1, aliveAt: Date.now() });
+    if (args.text) await ctx.db.patch(id, { segments: meeting.segments + 1, aliveAt: Date.now(), ...(args.speaker ? { speakers: withSpeakers(meeting.speakers, { [args.speaker]: { source: args.source } }) } : {}) });
   },
 });
 
 /** The key stays on Perry's server. A completed chunk is saved before its answer returns to the pet. */
 export const transcribe = action({
-  args: { key: v.string(), device: v.optional(v.id("petDevices")), id: v.id("meetings"), seq: v.number(), source: v.union(v.literal("you"), v.literal("them")), startMs: v.number(), endMs: v.number(), audio: v.string() },
+  args: { key: v.string(), device: v.optional(v.id("petDevices")), id: v.id("meetings"), seq: v.number(), source: v.union(v.literal("you"), v.literal("them")), speaker: v.optional(v.string()), startMs: v.number(), endMs: v.number(), audio: v.string() },
   handler: async (ctx, args): Promise<{ text: string }> => {
     assertDashboardKey(args.key);
+    if (args.speaker !== undefined && !/^s\d{1,4}$/.test(args.speaker)) throw new Error("Invalid speech chunk.");
     if (!Number.isSafeInteger(args.seq) || args.seq < 0 || args.startMs < 0 || args.endMs <= args.startMs || args.endMs - args.startMs > 30_000 || args.audio.length > 1_400_000) throw new Error("Invalid speech chunk.");
     const { settings, saved } = await ctx.runQuery(internal.speech.context, { id: args.id, device: args.device, seq: args.seq });
     if (saved) return saved;
@@ -173,7 +232,7 @@ export const transcribe = action({
     const answer = await response.json();
     if (typeof answer.text !== "string") throw new Error("Groq returned no transcript.");
     const text = answer.text.trim().slice(0, 4000);
-    await ctx.runMutation(internal.speech.save, { id: args.id, seq: args.seq, source: args.source, startMs: args.startMs, endMs: args.endMs, text });
+    await ctx.runMutation(internal.speech.save, { id: args.id, seq: args.seq, source: args.source, ...(args.speaker ? { speaker: args.speaker } : {}), startMs: args.startMs, endMs: args.endMs, text });
     return { text };
   },
 });

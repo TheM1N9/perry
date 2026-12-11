@@ -37,3 +37,19 @@ gemini, github-copilot-cli, factory-droid and kimi-code entries' icon.svg),
 licensed under the Apache License, Version 2.0 (see
 licenses/acp-registry-LICENSE), as T3 Code shows them. Each mark belongs to its
 company and is used only to name its engine.
+
+Telling who said what on a call (pet/diarize.js) downloads two models from Hugging Face
+on first use, into ~/.perry/models, and runs them on this computer; neither is
+bundled with Perry:
+
+ - pyannote segmentation 3.0 (https://huggingface.co/pyannote/segmentation-3.0),
+   Copyright (c) 2022 CNRS, ONNX export onnx-community/pyannote-segmentation-3.0,
+   licensed under the MIT License. It cuts speech into one voice's turns.
+ - WeSpeaker ResNet34-LM (https://github.com/wenet-e2e/wespeaker), trained on
+   VoxCeleb, ONNX export onnx-community/wespeaker-voxceleb-resnet34-LM, licensed
+   under Creative Commons Attribution 4.0 International
+   (https://creativecommons.org/licenses/by/4.0/). Perry uses it unchanged, to read
+   a voiceprint from a turn of speech. Attribution: the WeSpeaker authors
+   (Hongji Wang et al., "Wespeaker: A Research and Production oriented Speaker
+   Embedding Learning Toolkit", ICASSP 2023); the VoxCeleb data it was trained on
+   is credited to its authors at https://www.robots.ox.ac.uk/~vgg/data/voxceleb/.
