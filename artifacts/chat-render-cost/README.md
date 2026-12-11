@@ -9,7 +9,7 @@ A streamed reply rebuilt its code blocks and tables from scratch on every tick. 
 
 The changes are copied from pingdotgg/t3code#9677, #27480, #33794, #11198, #23178, #42582, #11169 and #20860.
 
-`run.ts`, removed after verification, starts a production build with a fake ACP engine. It streams a 20,000-character reply with code blocks and tables, switches between two long chats, and streams at the end of a 600-row chat, all in headless Chrome. To run it again, restore it with `git show <this PR's first commit>:artifacts/chat-render-cost/run.ts`, then run `pnpm build && bun artifacts/chat-render-cost/run.ts <outDir> <label>`.
+`run.ts`, removed after verification, starts a production build with a fake ACP engine. It streams a 20,000-character reply with code blocks and tables, switches between two long chats, and streams at the end of a 600-row chat, all in headless Chrome. To run it again, restore it with `git show 608bd8e8:artifacts/chat-render-cost/run.ts`, then run `pnpm build && bun artifacts/chat-render-cost/run.ts <outDir> <label>`.
 
 | Streaming 36 code blocks and 36 tables | main | branch |
 |---|---:|---:|
