@@ -95,8 +95,11 @@ export function writtenUp(markdown: string, typed: string, expansions: readonly 
 export type TypedMark = { text: string; at: number };
 /** One of the owner's non-blank lines, numbered from 1 in the order typed, with its time when it was marked. */
 export type TypedLine = { n: number; text: string; at?: number };
-/** What Perry heard around line `line`, written to go under it. */
-export type Expansion = { line: number; detail: string };
+/**
+ * What Perry heard around line `line`, written to go under it. `text` is that line as the writer read it: when the
+ * notes have changed since (typed on while it was being written), it goes under the same words wherever they are now.
+ */
+export type Expansion = { line: number; detail: string; text?: string };
 
 const markKey = (text: string) => text.trim().slice(0, 300);
 
@@ -124,25 +127,33 @@ export function typedForWriter(lines: readonly TypedLine[]): string {
  * then Perry's detail as a quote nested under it, so the two read apart. Lines inside a code block or a table are left alone.
  */
 export function enhancedNotes(typed: string, expansions: readonly Expansion[]): string {
+  const rows = typed.trim().split("\n");
+  const numbered = rows.flatMap((text, row) => (text.trim() ? [{ text, row }] : []));
   const details = new Map<number, string>();
-  for (const { line, detail } of expansions) {
+  const taken = new Set<number>();
+  for (const { line, detail, text: said } of expansions) {
     const text = detail.split("\n").map((part) => part.replace(/^[\s>]+/, "").trim()).filter(Boolean).join(" ");
-    if (Number.isInteger(line) && text && !details.has(line)) details.set(line, text);
+    if (!text) continue;
+    // Where it was written, if those words are still there; otherwise the first place they are.
+    const at = numbered[line - 1] && (said === undefined || numbered[line - 1].text.trim() === said.trim()) ? line - 1 : said === undefined ? -1 : numbered.findIndex((row, index) => !taken.has(index) && row.text.trim() === said.trim());
+    if (at < 0 || taken.has(at)) continue;
+    taken.add(at);
+    details.set(numbered[at].row, text);
   }
   const out: string[] = [];
-  let n = 0;
   let fenced = false;
-  for (const text of typed.trim().split("\n")) {
+  rows.forEach((text, row) => {
     out.push(text);
     if (/^\s*(```|~~~)/.test(text)) fenced = !fenced;
-    if (!text.trim()) continue;
-    n += 1;
-    const detail = details.get(n);
-    if (!detail || fenced || /^\s*(```|~~~|\|)/.test(text)) continue;
+    const detail = details.get(row);
+    if (!detail || fenced || /^\s*(```|~~~|\|)/.test(text)) return;
     // Under a list item, the quote is part of the item; elsewhere it follows the line at the same indent.
     const indent = " ".repeat(/^(\s*(?:[-*+]|\d+[.)])\s+)/.exec(text)?.[1].length ?? /^\s*/.exec(text)![0].length);
     out.push(`${indent}> ${detail}`);
-  }
+    // A line right after a quote would otherwise read as more of it, unless it starts something of its own.
+    const next = rows.slice(row + 1).find((following) => following.trim());
+    if (next !== undefined && rows[row + 1].trim() && !/^\s*(?:[-*+]|\d+[.)]|#{1,6})\s/.test(next)) out.push("");
+  });
   return out.join("\n");
 }
 

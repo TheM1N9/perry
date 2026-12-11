@@ -159,7 +159,8 @@ export async function writeUpMeeting(engine: Engine, input: MeetingInput, pick: 
   return {
     title: String(parsed.title ?? "").trim(),
     markdown,
-    expansions: (parsed.lines ?? []).map((item) => ({ line: Math.trunc(item.line), detail: String(item.detail ?? "").trim() })).filter((item) => item.detail && item.line >= 1 && item.line <= typedLines.length),
+    expansions: (parsed.lines ?? []).map((item) => ({ line: Math.trunc(item.line), detail: String(item.detail ?? "").trim() })).filter((item) => item.detail && item.line >= 1 && item.line <= typedLines.length)
+      .map((item) => ({ ...item, text: typedLines[item.line - 1].text })),
     actions: (parsed.actionItems ?? []).map((item) => ({ text: String(item.text ?? "").trim(), ...(item.owner ? { owner: String(item.owner).trim() } : {}) })).filter((item) => item.text),
     model: answer.model,
   };

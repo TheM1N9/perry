@@ -779,7 +779,7 @@ export const finishNotes = mutation({
     token: v.string(), id: v.id("meetings"), claim: v.string(), title: v.optional(v.string()), markdown: v.optional(v.string()),
     actions: v.optional(v.array(v.object({ text: v.string(), owner: v.optional(v.string()) }))), error: v.optional(v.string()),
     /** What was said around some of the owner's lines (lib/meetings.ts enhancedNotes): set under them, in the page's "Your notes". */
-    expansions: v.optional(v.array(v.object({ line: v.number(), detail: v.string() }))),
+    expansions: v.optional(v.array(v.object({ line: v.number(), detail: v.string(), text: v.optional(v.string()) }))),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -804,10 +804,10 @@ export const finishNotes = mutation({
     }
     const typed = meeting.typed ?? note!.content;
     // Their words are theirs: only the lines Perry added under (what was said on the call, so scrubbed like the rest) are new.
-    const expansions: Array<{ line: number; detail: string }> = [];
+    const expansions: Array<{ line: number; detail: string; text?: string }> = [];
     for (const expansion of (args.expansions ?? []).slice(0, 100)) {
       const detail = (await scrubbed(ctx, expansion.detail.slice(0, 600))).text.trim();
-      if (detail) expansions.push({ line: expansion.line, detail });
+      if (detail) expansions.push({ line: expansion.line, detail, ...(expansion.text ? { text: expansion.text.slice(0, 2000) } : {}) });
     }
     await writePage(ctx, note!, { title, content: writtenUp(clean.text, typed, expansions) }, { by: "assistant", outside: true });
     const revision = (await ctx.db.get(note!._id))!.revision;

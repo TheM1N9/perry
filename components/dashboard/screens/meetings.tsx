@@ -138,7 +138,7 @@ function SearchResults({ q, removing }: { q: string; removing: ReadonlySet<strin
         <time dateTime={new Date(meeting.startedAt).toISOString()} className="shrink-0 text-xs tabular-nums text-muted-foreground">{new Date(meeting.startedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })} · {timeOf(meeting.startedAt)}</time>
       </div>
       {meeting.note && <p className="mt-1 text-sm text-muted-foreground"><Marked text={meeting.note} q={q} /></p>}
-      {meeting.said.length > 0 && <ul className="mt-1.5 space-y-0.5">{meeting.said.map((said) => <li key={said.startMs}>
+      {meeting.said.length > 0 && <ul className="mt-1.5 space-y-0.5">{meeting.said.map((said, index) => <li key={`${said.startMs}-${index}`}>
         <Link href={`/meetings/${meeting.id}?t=${said.startMs}`} className="-mx-2 flex items-baseline gap-3 rounded-md px-2 py-1 text-sm hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none">
           <span className="w-12 shrink-0 text-xs tabular-nums text-muted-foreground">{clockOf(said.startMs)}</span>
           <span className="min-w-0"><span className="text-xs font-medium text-muted-foreground">{said.source === "you" ? "You" : "Others"}: </span><Marked text={said.snippet} q={q} /></span>
@@ -387,7 +387,7 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
         </div>
         {!live && <MeetingChat meeting={meeting} onMoment={showMoment} />}
       </main>
-      {transcript && <TranscriptPanel meeting={meeting} moment={moment} onClose={() => setTranscript(false)} />}
+      {transcript && <TranscriptPanel meeting={meeting} moment={moment} onClose={() => { setTranscript(false); setMoment(undefined); }} />}
     </div>
     <RewriteDialog meeting={meeting} open={rewriting} onOpenChange={setRewriting} />
   </>;
@@ -525,6 +525,8 @@ function MeetingChat({ meeting, onMoment }: { meeting: MeetingView; onMoment: (m
   };
   // A time cited in an answer is a link to /meetings/<id>?t=<ms>: here it shows the moment rather than reloading the page.
   const follow = (event: MouseEvent) => {
+    // Opening it in a new tab is the link's own business.
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = (event.target as Element).closest("a");
     if (!link) return;
     const url = new URL(link.href, window.location.href);
