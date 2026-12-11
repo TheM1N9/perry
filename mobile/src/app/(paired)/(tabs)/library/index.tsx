@@ -27,7 +27,6 @@ import { useKept } from "~/library/use-kept";
 import { serverNow } from "~/perry/clock";
 import { usePrefetch } from "~/perry/prefetch";
 import { usePerry } from "~/perry/provider";
-import { UPDATE_PERRY_TO_RECORD } from "~/perry/skew";
 import { AppText as Text } from "~/t3/components/ui/AppText";
 import { Button } from "~/t3/components/ui/Button";
 import { Chip } from "~/t3/components/ui/Chip";
@@ -99,11 +98,8 @@ export default function Library() {
             <ConnectionBanner />
             <VersionSkewNotice />
             <SegmentedControl options={PANES} selected={view} onSelect={(next) => { setView(next); router.setParams({ view: next }); }} role="tab" />
-            {view === "meetings" && !offline
-              ? connection.version.phoneRecording
-                ? <Button label="Record a meeting" tone="primary" fullWidth onPress={() => router.push("/meeting/record")} />
-                // A Perry older than the app has no recording to offer: say so rather than a button that fails.
-                : <Text className="px-2 text-sm text-foreground-muted">{UPDATE_PERRY_TO_RECORD}</Text>
+            {view === "meetings" && !offline && connection.version.phoneRecording
+              ? <Button label="Record a meeting" tone="primary" fullWidth onPress={() => router.push("/meeting/record")} />
               : null}
             {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">{view === "files" ? "These are your files" : "These are your meetings"} as last seen. Nothing can be changed until Perry is back.</Text> : null}
           </View>

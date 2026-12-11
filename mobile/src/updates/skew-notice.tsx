@@ -3,6 +3,7 @@
  * beside it: a Perry behind this app is updated from here (as Settings' row does: convex/updates.ts), and an app
  * behind Perry is updated by the app's own update (app-update.ts). Gone once the two agree.
  */
+import { useFocusEffect } from "expo-router";
 import { useEffect, useState } from "react";
 import { WriteOutcomeUnknownError } from "@/client/backend";
 import { useMutation, useOptionalQuery } from "@/client/react";
@@ -10,7 +11,7 @@ import { api } from "@/convex/_generated/api";
 import { skewOf } from "~/perry/skew";
 import { usePerry } from "~/perry/provider";
 import { Button, Notice } from "~/ui";
-import { check, install, restartWhenSent, UPDATES, useAppUpdate } from "./app-update";
+import { check, install, restartWhenSent, UPDATES, updateRowInFront, useAppUpdate } from "./app-update";
 import { keepNote, useUpdateNote } from "./perry-note";
 
 export function VersionSkewNotice() {
@@ -54,13 +55,18 @@ function PerryBehind({ lost }: { lost: string[] }) {
 
 function AppBehind() {
   const update = useAppUpdate();
+  // As Settings' row does: an update taken here restarts the app once it is downloaded and no message is on its way.
+  useFocusEffect(updateRowInFront);
   const waiting = update.kind === "waiting";
   useEffect(() => waiting ? restartWhenSent() : undefined, [waiting]);
+  // Only an iPhone can take an update of the app (app-update.ts): elsewhere there is nothing here to do.
+  if (!UPDATES) return null;
   const ready = update.kind === "available" || update.kind === "ready";
   const busy = update.kind === "checking" || update.kind === "downloading" || waiting || update.kind === "restarting";
+  const why = update.kind === "failed" ? ` ${update.why}` : update.kind === "build" ? " It needs a new install of the app." : "";
   return (
-    <Notice message="Perry on your computer is newer than this app, so some of what it can do isn't here yet.">
-      {UPDATES ? <Button variant="secondary" label={ready ? "Update the app" : "Check for app updates"} busy={busy} onPress={() => { if (ready) void install(); else check(true); }} /> : null}
+    <Notice message={`Perry on your computer is newer than this app, so some of what it can do isn't here yet.${why}`}>
+      <Button variant="secondary" label={ready ? "Update the app" : "Check for app updates"} busy={busy} onPress={() => { if (ready) void install(); else check(true); }} />
     </Notice>
   );
 }
