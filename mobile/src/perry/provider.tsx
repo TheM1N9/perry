@@ -108,7 +108,11 @@ let launch: Launch = (() => {
   const server = parseServer(stored);
   if (!server || AppState.currentState === "background") return { stored, read: true, probe: null };
   const warm = new Set(parseWarm(stored, server.urls));
-  const probe: LaunchProbe = { probe: probeAddresses(server.urls, { serverId: server.serverId, warm, paired: true }) };
+  const controller = new AbortController();
+  const probe: LaunchProbe = {
+    probe: probeAddresses(server.urls, { serverId: server.serverId, warm, paired: true, signal: controller.signal }),
+    abort: () => controller.abort(),
+  };
   // When it answered: an answer from long ago (the app went to the background first) is not taken (connection.ts).
   probe.probe.then(() => { probe.settledAt = Date.now(); }, () => { probe.settledAt = Date.now(); });
   return { stored, read: true, warm, probe };
@@ -144,6 +148,7 @@ export function PerryProvider({ children }: { children: ReactNode }) {
     seen.current = { at: -Infinity };
     warm.current = new Set();
     found.current = null;
+    launchProbe.current?.abort();
     launchProbe.current = null;
     keptWarm.current = Infinity;
     forgetAnywhere();

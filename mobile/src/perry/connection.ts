@@ -62,7 +62,8 @@ export type Found = { url: string; version: ServerVersion; at: number; network: 
 export type Seen = { at: number; left?: { url: string; at: number; network: number } };
 
 /** The look the app started as it launched (provider.tsx), and when it answered. */
-export type LaunchProbe = { probe: Promise<AddressProbe>; settledAt?: number };
+/** The look started as the app launched (provider.tsx); `abort` ends it once nothing will take its answer. */
+export type LaunchProbe = { probe: Promise<AddressProbe>; settledAt?: number; abort: () => void };
 
 /** The reused address, if it answers now as this Perry (its version as it is now); otherwise null. Its clock is noted only then. */
 async function reused(url: string, serverId: string, signal: AbortSignal): Promise<AddressProbe | null> {
@@ -185,6 +186,15 @@ export async function watchConnection(options: {
       const onNetwork = network().changedAt;
       const fresh = handed && handed.url === url && handed.version.serverId === serverId && handed.network === onNetwork
         && Date.now() - handed.at < FOUND_FRESH_MS;
+      // The launch's look still pending doesn't hold back the full look (which also has Perry Anywhere's address):
+      // both run, and the launch's answer is taken only if it found Perry first.
+      const launchedOrAsked = async (pending: Promise<AddressProbe>): Promise<AddressProbe> => {
+        const asked = ask();
+        const first = await Promise.race([until(pending, signal).then(okOnly), asked.then(() => null, () => null)]);
+        if (first) return first;
+        early?.abort();
+        return signal.aborted ? { kind: "unreachable", reason: "Stopped.", tailnet: false, silent: true } : await asked;
+      };
       const ask = async () => probeAddresses(await urls(), { serverId, signal, warm, paired: true,
         // The address in use is only worth waiting for once it has been used.
         ...(seen.at > -Infinity ? { current: url } : {}) });
@@ -199,12 +209,13 @@ export async function watchConnection(options: {
       // It looked only at the paired addresses, not Perry Anywhere's, so only an answer that found Perry is taken;
       // anything else goes to the full look.
       const launched = early && onNetwork === 0 && (early.settledAt === undefined || Date.now() - early.settledAt < FOUND_FRESH_MS) ? early.probe : null;
+      if (early && !launched) early.abort();
       // The key goes to the reused address only once it has said it is this Perry, as after any look.
       // Whichever comes first: a silent address doesn't hold the return past the look beside it.
       const verified = alongside ? await Promise.race([reused(url, serverId, signal), alongside.then(() => null)]) : null;
       const probe: AddressProbe = fresh ? { kind: "ok", url, version: handed.version }
         : verified ?? (alongside ? await until(alongside, signal) : null)
-        ?? given ?? (launched ? okOnly(await until(launched, signal)) : null) ?? await ask();
+        ?? given ?? (launched ? await launchedOrAsked(launched) : await ask());
       if (signal.aborted) break;
       if (probe.kind === "ok" && probe.url !== url) {
         found.current = { url: probe.url, version: probe.version, at: Date.now(), network: onNetwork };
