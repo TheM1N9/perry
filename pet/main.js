@@ -1091,7 +1091,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     if (take(saved).error && saved !== DEFAULT_HOTKEY) take(DEFAULT_HOTKEY);
     if (!petAway) warmUp(MODELS);
     ipcMain.on("pet:open", (_event, path) => openDashboard(path));
-    meetings = listener({ here: HERE, models: MODELS, call: callMeeting, onError: reportPetError, tell: (state) => {
+    meetings = listener({ here: HERE, models: MODELS, voices: join(HOME, "voices"), call: callMeeting, onError: reportPetError, tell: (state) => {
       sendToPet("pet:meeting", state);
       meetingPrompt?.listening(state);
       duties?.calling();

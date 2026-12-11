@@ -129,5 +129,11 @@ if (/^https?:$/.test(location.protocol)) {
   });
   // `data-desktop-links`: this app opens perry:// links (links.js), so a sign-in in the browser can come back to it
   // (components/dashboard/screens/connectors.tsx). An older app has the first mark and not this one.
-  whenRoot(() => { root().dataset.desktopApp = ""; root().dataset.desktopLinks = ""; });
+  // `data-desktop-version`: which version of the app this is, for Settings ("development" from a checkout).
+  const version = ipcRenderer.sendSync("desktop:version");
+  whenRoot(() => {
+    root().dataset.desktopApp = "";
+    root().dataset.desktopLinks = "";
+    if (typeof version === "string" && version) root().dataset.desktopVersion = version;
+  });
 }

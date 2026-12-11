@@ -4,6 +4,7 @@ import type { AuthConfigRetrieveResponse, Composio } from "@composio/core";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
+import { vSource } from "./schema";
 import type { ToolCtx } from "./lib/agent";
 import { z } from "zod";
 import { hide } from "./vault";
@@ -13,6 +14,7 @@ import { DEADLINE_MS, InternetError, publicUrl, type ConnectedRead, type Interne
 import { createHash } from "node:crypto";
 import type { Id } from "./_generated/dataModel";
 import { encryptCredential, decryptCredential } from "./lib/credential-encryption";
+import { AHEAD_MS, checked, eventItems, failed, fresh, mailItems, MAX_ITEMS, MAX_PAGES, nextPage, sinceOf, type Collected, type Item } from "./lib/mailwatch";
 
 /**
  * Assistant's hands on your accounts, through Composio.
@@ -728,6 +730,97 @@ export const execute = internalAction({
       }
       const failure = await failed(error);
       return claimed ? { ...failure, state: "unknown", requestId, error: `${failure.error} The operation entered execution and will not be repeated. Check the destination account before preparing another operation.` } : failure;
+    }
+  },
+});
+
+// --- What the Heartbeat reads before it thinks (jobs.run) ----------------------------------------
+
+const MAIL_READ = "GMAIL_FETCH_EMAILS";
+const EVENTS_READ = "GOOGLECALENDAR_EVENTS_LIST";
+const WATCHED: Record<string, string> = { gmail: "Gmail", googlecalendar: "Google Calendar" };
+/** Accounts read per app: a few is every owner's; more is a connection gone wrong. */
+const ACCOUNTS_PER_APP = 4;
+
+/**
+ * Mail and calendar activity since each connected Gmail and Google Calendar account was last read, bounded as the
+ * Heartbeat's prompt says (at most ten threads and ten events, sent mail included), with fixed read-only
+ * operations pinned to each account, never a guess between accounts. An account that cannot be read says why
+ * (signed out, or the read failed) and keeps its last check, so the next one reads from there: not reading is
+ * never "nothing new". No Composio key, or no such account, is no sources.
+ */
+export const recentActivity = internalAction({
+  args: { sources: v.array(vSource), now: v.number() },
+  handler: async (ctx, args): Promise<{ configured: boolean; collected: Collected[]; error?: string }> => {
+    const apiKey: string | null = await ctx.runQuery(internal.secrets.get, { name: "COMPOSIO_API_KEY" });
+    if (!apiKey) return { configured: false, collected: [] };
+    try {
+      const composio = await client(apiKey);
+      const before = new Map(args.sources.map((source) => [source.key, source]));
+      const found: Array<{ id: string; status: string; toolkit: { slug: string } }> = [];
+      for (const toolkit of Object.keys(WATCHED)) {
+        const page = await composio.connectedAccounts.list({ userIds: [USER_ID], toolkitSlugs: [toolkit], limit: ACCOUNTS_PER_APP });
+        found.push(...page.items.slice(0, ACCOUNTS_PER_APP));
+      }
+      const health: Record<string, number> = await ctx.runQuery(internal.connectorHealth.read, { accounts: found.map((item) => ({ accountId: item.id, toolkit: item.toolkit.slug })) });
+      const known: Record<string, { identity?: string }> = await ctx.runQuery(internal.connectorAccounts.identities, { accountIds: found.map((item) => item.id) });
+      const verified = new Map<string, Promise<boolean>>();
+      // Only an operation the provider marks read-only runs here: this is a read, whatever the slug says.
+      const readOnly = (slug: string) => {
+        if (!verified.has(slug)) verified.set(slug, composio.tools.getRawComposioToolBySlug(slug).then((tool) => Boolean(tool && tool.slug === slug && tool.tags?.includes("readOnlyHint")
+          && !tool.tags.some((tag) => ["createHint", "updateHint", "destructiveHint"].includes(tag)))).catch(() => false));
+        return verified.get(slug)!;
+      };
+      const collected = await Promise.all(found.map(async (item): Promise<Collected> => {
+        const toolkit = item.toolkit.slug;
+        const base = { key: item.id, label: `${WATCHED[toolkit]}${known[item.id]?.identity ? ` (${known[item.id].identity})` : ""}` };
+        const prior = before.get(item.id);
+        if (item.status !== "ACTIVE" || health[item.id] !== undefined) {
+          return { source: failed(prior, base, health[item.id] !== undefined || ["EXPIRED", "REVOKED", "FAILED"].includes(item.status) ? "sign-in expired or revoked; reconnect it in Apps & skills → Connectors" : `not active (${item.status.toLowerCase()})`), items: [] };
+        }
+        const startedAt = Date.now();
+        const read = async (slug: string, input: Record<string, unknown>) => {
+          if (!await readOnly(slug)) throw new Error(`${slug} could not be verified as read-only`);
+          const reply = await composio.tools.execute(slug, { userId: USER_ID, connectedAccountId: item.id, arguments: input, dangerouslySkipVersionCheck: true });
+          if (!reply.successful) throw new Error(String(reply.error ?? "the read failed"));
+          return reply.data;
+        };
+        const since = sinceOf(prior, args.now);
+        // A read follows its pages (three at most), so a busy half hour or a night offline is read to its end, not cut at ten.
+        const pages = async (slug: string, input: Record<string, unknown>, parse: (data: unknown) => Item[], param: string) => {
+          const items: Item[] = [];
+          let token: string | undefined;
+          for (let page = 0; page < MAX_PAGES; page++) {
+            const data = await read(slug, { ...input, ...(token ? { [param]: token } : {}) });
+            items.push(...parse(data));
+            token = nextPage(data);
+            if (!token) break;
+          }
+          return { items, cut: token !== undefined };
+        };
+        try {
+          let read_: { items: Item[]; cut: boolean };
+          let upcoming: Item[] | undefined;
+          if (toolkit === "gmail") {
+            read_ = await pages(MAIL_READ, { query: `(in:inbox OR in:sent) after:${Math.floor(since / 1000)}`, max_results: MAX_ITEMS, include_payload: true }, mailItems, "page_token");
+          } else {
+            read_ = await pages(EVENTS_READ, { calendarId: "primary", updatedMin: new Date(since).toISOString(), showDeleted: true, singleEvents: true, maxResults: MAX_ITEMS }, eventItems, "pageToken");
+            upcoming = eventItems(await read(EVENTS_READ, { calendarId: "primary", timeMin: new Date(args.now).toISOString(), timeMax: new Date(args.now + AHEAD_MS).toISOString(), singleEvents: true, orderBy: "startTime", maxResults: MAX_ITEMS })).slice(0, MAX_ITEMS);
+          }
+          await ctx.runMutation(internal.connectorHealth.observe, { accountId: item.id, toolkit, startedAt, expired: false }).catch(() => null);
+          const { shown, older } = fresh(read_.items, prior);
+          // Still more after the pages it follows: the newest are here, and the rest is said not to be.
+          const source = checked(prior, base, read_.items, args.now, read_.cut ? "more new items than were read; only the newest are listed" : undefined);
+          return { source, items: shown, ...(older ? { older } : {}), ...(upcoming ? { upcoming } : {}) };
+        } catch (error) {
+          const expired = expiredConnection(error);
+          if (expired) await ctx.runMutation(internal.connectorHealth.observe, { accountId: item.id, toolkit, startedAt, expired: true }).catch(() => null);
+          return { source: failed(prior, base, expired ? "sign-in expired or revoked; reconnect it in Apps & skills → Connectors" : `could not be read (${message(error).slice(0, 120)})`), items: [] };
+        }
+      }));
+      return { configured: true, collected };
+    } catch (error) {
+      return { configured: true, collected: [], error: message(error) };
     }
   },
 });

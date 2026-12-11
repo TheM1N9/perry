@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
-import { calendarItems, calendarPage, checkTemplate, guidanceOf, joinable, meetingsIn, templateChoices, templateOf, transcriptText, wordsOf, writtenUp, TEMPLATES_MAX, TYPED_HEADING, type CustomTemplate, type MeetingTemplate, type TemplateChoice, type Upcoming } from "./lib/meetings";
+import { calendarItems, calendarPage, checkTemplate, chatRequestId, guidanceOf, joinable, meetingsIn, nameSegments, onlyAttendee, snippetAround, speakerName, templateChoices, templateOf, transcriptText, withSpeakers, wordsOf, writtenUp, TEMPLATES_MAX, TYPED_HEADING, type CustomTemplate, type MeetingTemplate, type Speakers, type TemplateChoice, type TypedMark, type Upcoming } from "./lib/meetings";
 import { noteHref } from "./lib/notes";
 import { timezoneOf } from "./jobs";
 import { insertPage, removePage, scrubbed, writePage } from "./pages";
@@ -67,7 +67,17 @@ export type MeetingView = MeetingSummary & {
   /** Time left on someone's write-up, for "waiting for an engine". */
   writingSince?: number;
 };
-export type MeetingSegment = { seq: number; source: "you" | "them"; startMs: number; endMs: number; text: string };
+/** `speaker` and `name` are there once voices were told apart: `name` is what the line is labelled with ("Speaker 2", "Priya", "You"). */
+export type MeetingSegment = { seq: number; source: "you" | "them"; startMs: number; endMs: number; text: string; speaker?: string; name?: string };
+/** One voice for the transcript's rename menu. */
+export type SpeakerView = {
+  id: string; label: string; named: boolean; source: "you" | "them"; recognised: boolean; suggested?: string;
+  /** The name is the calendar's (the one other invitee), not one that was given: there is nothing to clear. */
+  calendar: boolean;
+  /** How many lines this voice said, and the first of them. */
+  lines: number; sample: string;
+};
+export type SpeakersView = { speakers: SpeakerView[]; attendees: string[]; written: boolean };
 export type PetMeetings = {
   /** The dashboard's "Listen", waiting for this pet. */
   asked?: { id: Id<"meetings">; title: string };
@@ -142,7 +152,10 @@ export const start = mutation({
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const now = Date.now();
-    const speech = (await ctx.db.query("installation").first())?.meetingSpeech ?? { provider: "local" as const, model: "small" as const, language: "en", vocabulary: "" };
+    const install = await ctx.db.query("installation").first();
+    const speech = install?.meetingSpeech ?? { provider: "local" as const, model: "small" as const, language: "en", vocabulary: "" };
+    // Who said what is told apart on the pet's computer; `memory` is whether it may also know voices it was told the names of.
+    const speakers = { diarize: true, memory: install?.meetingVoiceMemory !== false };
     for (const open of await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "listening")).collect()) {
       if (open.device === args.device && !open.phone) await closeOut(ctx, open, "Perry was cut off before this call ended, so this is what he heard until then.");
     }
@@ -164,10 +177,10 @@ export const start = mutation({
     const joinUrl = joinable(args.joinUrl ?? event?.joinUrl);
     if (asked?.status === "asked") {
       await ctx.db.patch(asked._id, { ...fields, ...(joinUrl ? { joinUrl } : {}) });
-      return { id: asked._id, title, startedAt: now, speech };
+      return { id: asked._id, title, startedAt: now, speech, speakers };
     }
     const id = await ctx.db.insert("meetings", { title, ...fields, ...(joinUrl ? { joinUrl } : {}) });
-    return { id, title, startedAt: now, speech };
+    return { id, title, startedAt: now, speech, speakers };
   },
 });
 
@@ -201,22 +214,35 @@ export const alive = mutation({
 export const appendSegments = mutation({
   args: {
     key: vKey, device: vDevice, id: v.id("meetings"), droppedMs: v.optional(v.number()),
-    segments: v.array(v.object({ seq: v.number(), source: v.union(v.literal("you"), v.literal("them")), startMs: v.number(), endMs: v.number(), text: v.string() })),
+    segments: v.array(v.object({ seq: v.number(), source: v.union(v.literal("you"), v.literal("them")), speaker: v.optional(v.string()), startMs: v.number(), endMs: v.number(), text: v.string() })),
+    /** Voices met in these segments, and the names a remembered voice gave them (pet/listen.js). */
+    speakers: v.optional(v.record(v.string(), v.object({ name: v.optional(v.string()), recognised: v.optional(v.boolean()) }))),
   },
   handler: async (ctx, args): Promise<{ gone: boolean }> => {
     assertDashboardKey(args.key);
     const meeting = await ctx.db.get(args.id);
     if (!meeting || meeting.device !== args.device || meeting.phone || meeting.status !== "listening") return { gone: true };
     let added = 0;
+    const heard: Record<string, { source?: "you" | "them"; name?: string; recognised?: boolean }> = {};
     for (const segment of args.segments) {
       const text = segment.text.trim().slice(0, 4000);
       if (!text) continue;
+      if (segment.speaker && !/^s\d{1,4}$/.test(segment.speaker)) throw new Error("Invalid speaker.");
+      if (segment.speaker) heard[segment.speaker] = { source: segment.source };
       const existing = await ctx.db.query("meetingSegments").withIndex("by_meeting", (q) => q.eq("meetingId", args.id).eq("seq", segment.seq)).first();
       if (existing) continue;
       await ctx.db.insert("meetingSegments", { ...segment, text, meetingId: args.id });
       added += 1;
     }
-    await ctx.db.patch(args.id, { segments: meeting.segments + added, aliveAt: Date.now(), ...(args.droppedMs ? { droppedMs: args.droppedMs } : {}) });
+    // What the cloud saved before the pet knew who it was: the same line, now with its speaker.
+    for (const segment of args.segments) {
+      if (!segment.speaker) continue;
+      const existing = await ctx.db.query("meetingSegments").withIndex("by_meeting", (q) => q.eq("meetingId", args.id).eq("seq", segment.seq)).first();
+      if (existing && !existing.speaker) await ctx.db.patch(existing._id, { speaker: segment.speaker });
+    }
+    for (const [id, who] of Object.entries(args.speakers ?? {})) heard[id] = { ...heard[id], ...who };
+    const speakers = Object.keys(heard).length ? withSpeakers(meeting.speakers, heard) : meeting.speakers;
+    await ctx.db.patch(args.id, { segments: meeting.segments + added, aliveAt: Date.now(), ...(speakers ? { speakers } : {}), ...(args.droppedMs ? { droppedMs: args.droppedMs } : {}) });
     return { gone: false };
   },
 });
@@ -313,24 +339,32 @@ export const addPhonePiece = mutation({
 export const phonePieceDone = internalMutation({
   args: {
     id: v.id("meetings"), piece: v.number(), droppedMs: v.optional(v.number()),
-    segments: v.array(v.object({ seq: v.number(), startMs: v.number(), endMs: v.number(), text: v.string() })),
+    segments: v.array(v.object({ seq: v.number(), startMs: v.number(), endMs: v.number(), text: v.string(), speaker: v.optional(v.string()) })),
+    /** The voices heard in this piece: who each is, when a remembered voice (or the owner's own) matched. */
+    speakers: v.optional(v.record(v.string(), v.object({ name: v.optional(v.string()), you: v.optional(v.boolean()), recognised: v.optional(v.boolean()) }))),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const meeting = await ctx.db.get(args.id);
     if (!meeting?.phone) return null;
     let added = 0;
-    for (const segment of args.segments) {
+    const heard: Record<string, { source?: "you" | "them"; name?: string; recognised?: boolean }> = {};
+    for (const [id, who] of Object.entries(args.speakers ?? {})) heard[id] = { source: who.you ? "you" : "them", ...(who.name ? { name: who.name, recognised: who.recognised } : {}) };
+    for (const { speaker, ...segment } of args.segments) {
       const text = segment.text.trim().slice(0, 4000);
       if (!text) continue;
       const existing = await ctx.db.query("meetingSegments").withIndex("by_meeting", (q) => q.eq("meetingId", args.id).eq("seq", segment.seq)).first();
       if (existing) continue;
-      await ctx.db.insert("meetingSegments", { ...segment, text, source: "you", meetingId: args.id });
+      // A phone hears one microphone. With voices told apart, a line is the owner's only if its voice matched theirs.
+      const mine = speaker ? heard[speaker]?.source === "you" || meeting.speakers?.[speaker]?.source === "you" : true;
+      await ctx.db.insert("meetingSegments", { ...segment, text, source: mine ? "you" : "them", ...(speaker ? { speaker } : {}), meetingId: args.id });
+      if (speaker) heard[speaker] = { source: mine ? "you" : "them", ...heard[speaker] };
       added += 1;
     }
+    const speakers = Object.keys(heard).length ? withSpeakers(meeting.speakers, heard) : meeting.speakers;
     const phone = { ...meeting.phone, pending: Math.max(0, meeting.phone.pending - 1) };
     const dropped = (meeting.droppedMs ?? 0) + (args.droppedMs ?? 0);
-    await ctx.db.patch(args.id, { phone, segments: meeting.segments + added, aliveAt: Date.now(), ...(dropped ? { droppedMs: dropped } : {}) });
+    await ctx.db.patch(args.id, { phone, segments: meeting.segments + added, aliveAt: Date.now(), ...(speakers ? { speakers } : {}), ...(dropped ? { droppedMs: dropped } : {}) });
     if (phone.finishing && phone.pending === 0 && meeting.status === "listening") await closeOut(ctx, { ...meeting, segments: meeting.segments + added });
     return null;
   },
@@ -368,7 +402,11 @@ export const phoneContext = internalQuery({
   handler: async (ctx, args) => {
     const meeting = await ctx.db.get(args.id);
     if (!meeting?.phone) return null;
-    return { speech: meeting.speech ?? { provider: "local" as const, model: "small" as const, language: "en", vocabulary: "" } };
+    return {
+      speech: meeting.speech ?? { provider: "local" as const, model: "small" as const, language: "en", vocabulary: "" },
+      // Whether Perry may know the voices it was told the names of, and the owner's own, in this recording.
+      memory: (await ctx.db.query("installation").first())?.meetingVoiceMemory !== false,
+    };
   },
 });
 
@@ -483,7 +521,187 @@ export const transcript = query({
     assertDashboardKey(args.key);
     const id = ctx.db.normalizeId("meetings", args.id);
     if (!id) return [];
-    return (await segmentsOf(ctx, id)).sort((a, b) => a.startMs - b.startMs || a.seq - b.seq).map(({ seq, source, startMs, endMs, text }) => ({ seq, source, startMs, endMs, text }));
+    const meeting = await ctx.db.get(id);
+    const rows = (await segmentsOf(ctx, id)).sort((a, b) => a.startMs - b.startMs || a.seq - b.seq);
+    const named = nameSegments(rows, meeting?.speakers, meeting?.attendees);
+    return rows.map(({ seq, source, startMs, endMs, text, speaker }, index) => ({ seq, source, startMs, endMs, text, ...(speaker ? { speaker } : {}), name: named[index].name }));
+  },
+});
+
+/** Who spoke, for the transcript's rename menu: each voice with a line it said, and the calendar's invitees to pick from. */
+export const speakers = query({
+  args: { key: vKey, id: v.string() },
+  handler: async (ctx, args): Promise<SpeakersView> => {
+    assertDashboardKey(args.key);
+    const id = ctx.db.normalizeId("meetings", args.id);
+    const meeting = id ? await ctx.db.get(id) : null;
+    if (!meeting) return { speakers: [], attendees: [], written: false };
+    const rows = (await segmentsOf(ctx, meeting._id)).sort((a, b) => a.startMs - b.startMs || a.seq - b.seq);
+    const seen = new Map<string, { lines: number; sample: string }>();
+    for (const row of rows) {
+      if (!row.speaker || !meeting.speakers?.[row.speaker]) continue;
+      const each = seen.get(row.speaker) ?? { lines: 0, sample: row.text.slice(0, 90) };
+      each.lines += 1;
+      seen.set(row.speaker, each);
+    }
+    const attendees = meeting.attendees ?? [];
+    return {
+      attendees,
+      written: meeting.writtenRevision !== undefined,
+      speakers: [...seen.entries()].sort((a, b) => Number(a[0].slice(1)) - Number(b[0].slice(1))).map(([speaker, found]) => {
+        const info = meeting.speakers![speaker];
+        const who = speakerName(speaker, meeting.speakers, attendees);
+        return { id: speaker, label: who.label, named: who.named, calendar: who.named && !info.name && info.source !== "you", source: info.source, recognised: info.recognised === true && Boolean(info.name), ...(info.suggested && !info.name ? { suggested: info.suggested } : {}), ...found };
+      }),
+    };
+  },
+});
+
+async function speakersOf(ctx: MutationCtx, id: Id<"meetings">, speaker: string): Promise<{ meeting: Doc<"meetings">; speakers: Speakers }> {
+  const meeting = await mine(ctx, id);
+  if (!meeting.speakers?.[speaker]) throw new Error("This speaker is not in the meeting.");
+  return { meeting, speakers: { ...meeting.speakers } };
+}
+
+const voiceMemoryOn = async (ctx: { db: QueryCtx["db"] }) => (await ctx.db.query("installation").first())?.meetingVoiceMemory !== false;
+
+/**
+ * Name a speaker, once, and every line of theirs says it. Nothing is written again: the notes keep what they said
+ * until the owner asks for "Rewrite notes with names". A blank name puts the speaker back to "Speaker N". A name given
+ * is remembered with the voice on this computer, if the owner allows that (convex/speakers.ts).
+ */
+export const nameSpeaker = mutation({
+  args: { key: vKey, id: v.id("meetings"), speaker: v.string(), name: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const { speakers } = await speakersOf(ctx, args.id, args.speaker);
+    const name = args.name.trim().slice(0, 60);
+    const { name: previous, recognised: _recognised, suggested: _suggested, rejected: _rejected, ...rest } = speakers[args.speaker];
+    speakers[args.speaker] = { ...rest, ...(name ? { name } : {}), source: name ? "them" : rest.source };
+    await ctx.db.patch(args.id, { speakers });
+    if (name && await voiceMemoryOn(ctx)) await ctx.scheduler.runAfter(0, internal.speakers.remember, { id: args.id, speaker: args.speaker, name, ...(previous ? { previous } : {}) });
+    return null;
+  },
+});
+
+/** "That's me": this voice is the owner's, which also teaches Perry the owner's voice for phone recordings. */
+export const claimSpeaker = mutation({
+  args: { key: vKey, id: v.id("meetings"), speaker: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const { speakers } = await speakersOf(ctx, args.id, args.speaker);
+    speakers[args.speaker] = { source: "you" };
+    await ctx.db.patch(args.id, { speakers });
+    if (await voiceMemoryOn(ctx)) await ctx.scheduler.runAfter(0, internal.speakers.remember, { id: args.id, speaker: args.speaker });
+    return null;
+  },
+});
+
+/** "Not them" on a name Perry gave from a remembered voice: it goes, and is not given to this voice again in this meeting. */
+export const notThem = mutation({
+  args: { key: vKey, id: v.id("meetings"), speaker: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const { speakers } = await speakersOf(ctx, args.id, args.speaker);
+    const { name: _name, recognised: _recognised, ...rest } = speakers[args.speaker];
+    speakers[args.speaker] = { ...rest, rejected: true };
+    await ctx.db.patch(args.id, { speakers });
+    return null;
+  },
+});
+
+/** "Not a name": a suggestion the owner does not want is dropped. */
+export const dismissSuggestion = mutation({
+  args: { key: vKey, id: v.id("meetings"), speaker: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const { speakers } = await speakersOf(ctx, args.id, args.speaker);
+    const { suggested, ...rest } = speakers[args.speaker];
+    speakers[args.speaker] = { ...rest, ...(suggested ? { dismissed: suggested } : {}) };
+    await ctx.db.patch(args.id, { speakers });
+    return null;
+  },
+});
+
+export type MeetingHit = {
+  id: Id<"meetings">; title: string; startedAt: number; status: Doc<"meetings">["status"];
+  titleMatch: boolean;
+  /** Where its written notes matched. */
+  note?: string;
+  /** Where what was said matched, earliest first: when, who, and the words around the match. */
+  said: Array<{ startMs: number; source: "you" | "them"; snippet: string }>;
+  /** More matches in what was said than are listed. */
+  moreSaid: number;
+};
+export type MeetingSearch = { results: MeetingHit[]; more: boolean };
+
+/** Meetings read for a search, newest first, and what is read of each one's words and notes. */
+const SEARCHED_MEETINGS = 500;
+const SAID_PER_MEETING = 3;
+
+/**
+ * Search every meeting: by title, by what Perry wrote and the owner typed, and by what was said, which has its own
+ * full-text index. `limit` grows for "Show more", so each reading is a bounded one; a meeting deleted takes its
+ * words with it (removeMeeting), and one the owner deleted with Undo still pending is hidden by the page.
+ */
+export const search = query({
+  args: { key: vKey, q: v.string(), limit: v.optional(v.number()) },
+  handler: async (ctx, args): Promise<MeetingSearch> => {
+    assertDashboardKey(args.key);
+    const text = args.q.trim().slice(0, 200);
+    const limit = Math.min(100, Math.max(1, Math.floor(args.limit ?? 20)));
+    if (text.length < 2) return { results: [], more: false };
+    const needle = text.toLocaleLowerCase();
+    const recent = (await ctx.db.query("meetings").withIndex("by_started").order("desc").take(SEARCHED_MEETINGS)).filter((row) => row.status !== "asked");
+    const byId = new Map<string, Doc<"meetings">>(recent.map((row) => [row._id, row]));
+    const byNote = new Map<string, Doc<"meetings">>(recent.flatMap((row) => (row.noteId ? [[row.noteId, row] as const] : [])));
+    const found = new Map<string, MeetingHit & { score: number }>();
+    const hit = (row: Doc<"meetings">) => {
+      let entry = found.get(row._id);
+      if (!entry) {
+        entry = { id: row._id, title: row.title, startedAt: row.startedAt, status: row.status, titleMatch: false, said: [], moreSaid: 0, score: 0 };
+        found.set(row._id, entry);
+      }
+      return entry;
+    };
+    for (const row of recent) {
+      if (row.title.toLocaleLowerCase().includes(needle)) { const entry = hit(row); entry.titleMatch = true; entry.score += 1000; }
+    }
+    for (const note of await ctx.db.query("notes").withSearchIndex("search_text", (q) => q.search("search", text)).take(200)) {
+      const row = byNote.get(note._id);
+      if (!row) continue;
+      const entry = hit(row);
+      // The words, not the headings, quote marks and bullets around them.
+      entry.note = snippetAround(note.content.replace(/^\s*(?:#{1,6}|>|[-*+])\s+/gm, ""), text, 160);
+      entry.score += 5;
+    }
+    for (const segment of await ctx.db.query("meetingSegments").withSearchIndex("search_text", (q) => q.search("text", text)).take(400)) {
+      const row = byId.get(segment.meetingId) ?? await ctx.db.get(segment.meetingId);
+      if (!row || row.status === "asked") continue;
+      const entry = hit(row);
+      entry.score += 1;
+      if (entry.said.length < SAID_PER_MEETING) entry.said.push({ startMs: segment.startMs, source: segment.source, snippet: snippetAround(segment.text, text) });
+      else entry.moreSaid += 1;
+    }
+    const ordered = [...found.values()].sort((a, b) => b.score - a.score || b.startedAt - a.startedAt);
+    return {
+      results: ordered.slice(0, limit).map(({ score: _score, said, ...entry }) => ({ ...entry, said: said.sort((a, b) => a.startMs - b.startMs) })),
+      more: ordered.length > limit,
+    };
+  },
+});
+
+/** The chat about this meeting, if it has been started: one for each meeting (its request id says so), made by the first question. */
+export const chat = query({
+  args: { key: vKey, id: v.string() },
+  handler: async (ctx, args): Promise<Id<"conversations"> | null> => {
+    assertDashboardKey(args.key);
+    const chat = await ctx.db.query("conversations").withIndex("by_create_request", (q) => q.eq("createRequestId", chatRequestId(args.id))).first();
+    return chat?._id ?? null;
   },
 });
 
@@ -527,6 +745,40 @@ export const setTemplate = mutation({
     const meeting = await mine(ctx, args.id);
     if (meeting.status !== "asked" && meeting.status !== "listening") return null;
     await ctx.db.patch(args.id, { template: templateOf(args.template, await customTemplates(ctx)) });
+    return null;
+  },
+});
+
+/** Most lines of notes whose times are kept, and the longest one that is. */
+const MOST_MARKS = 400;
+const MARK_CHARS = 300;
+
+/**
+ * When the owner wrote each line of their notes: the page sends its lines with how long ago each was written (its own
+ * clock may differ from this one's), and each is kept as a time into the call. The page's words are not changed.
+ * Taken until the first write-up has the notes; after that they are as they were then.
+ */
+export const setTyped = mutation({
+  // A line without `ago` was there before this page opened: it keeps the time it already has, if any.
+  args: { key: vKey, id: v.id("meetings"), lines: v.array(v.object({ text: v.string(), ago: v.optional(v.number()) })) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const meeting = await ctx.db.get(args.id);
+    if (!meeting || meeting.typed !== undefined || meeting.status === "done" || meeting.status === "failed") return null;
+    const now = Date.now();
+    const last = (meeting.endedAt ?? now) - meeting.startedAt;
+    const before = [...(meeting.typedMarks ?? [])];
+    const typedMarks = args.lines.slice(-MOST_MARKS).flatMap((line) => {
+      const text = line.text.trim().slice(0, MARK_CHARS);
+      if (!text) return [];
+      if (line.ago === undefined || !Number.isFinite(line.ago)) {
+        const known = before.findIndex((mark) => mark.text === text);
+        return known < 0 ? [] : [before.splice(known, 1)[0]];
+      }
+      return [{ text, at: Math.round(Math.min(last, Math.max(0, now - Math.max(0, line.ago) - meeting.startedAt))) }];
+    });
+    await ctx.db.patch(args.id, { typedMarks });
     return null;
   },
 });
@@ -582,6 +834,8 @@ async function removeMeeting(ctx: MutationCtx, id: Id<"meetings">, keepNote = fa
   for (const segment of await segmentsOf(ctx, id)) await ctx.db.delete(segment._id);
   if (meeting.noteId && !keepNote) await removePage(ctx, meeting.noteId);
   await ctx.db.delete(id);
+  // Its speakers' voiceprints, kept on this computer for naming them, go with it.
+  if (meeting.speakers) await ctx.scheduler.runAfter(0, internal.speakers.dropMeeting, { id });
 }
 
 /** Delete a meeting, what was said in it and its page. A pet still listening hears it is gone and stops. */
@@ -641,12 +895,12 @@ export const settings = query({
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const install = await ctx.db.query("installation").first();
-    return { headsUp: install?.meetingHeadsUp !== false, notice: install?.meetingNotice !== false, speech: install?.meetingSpeech ?? { provider: "local" as const, model: "small" as const, language: "en", vocabulary: "" }, engine: install?.meetingEngine ?? null };
+    return { headsUp: install?.meetingHeadsUp !== false, notice: install?.meetingNotice !== false, speech: install?.meetingSpeech ?? { provider: "local" as const, model: "small" as const, language: "en", vocabulary: "" }, engine: install?.meetingEngine ?? null, voiceMemory: install?.meetingVoiceMemory !== false };
   },
 });
 
 export const setSettings = mutation({
-  args: { key: vKey, headsUp: v.optional(v.boolean()), notice: v.optional(v.boolean()), speech: v.optional(v.object({ provider: v.union(v.literal("local"), v.literal("groq")), model: v.union(v.literal("small"), v.literal("large-v3-turbo")), language: v.string(), vocabulary: v.string() })), engine: v.optional(v.union(vEngine, v.null())) },
+  args: { key: vKey, headsUp: v.optional(v.boolean()), notice: v.optional(v.boolean()), speech: v.optional(v.object({ provider: v.union(v.literal("local"), v.literal("groq")), model: v.union(v.literal("small"), v.literal("large-v3-turbo")), language: v.string(), vocabulary: v.string() })), engine: v.optional(v.union(vEngine, v.null())), voiceMemory: v.optional(v.boolean()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
@@ -654,7 +908,7 @@ export const setSettings = mutation({
     if (!install) throw new Error("Run pnpm run setup first.");
     if (args.speech && (!/^(auto|[a-z]{2})$/.test(args.speech.language) || args.speech.vocabulary.length > 800)) throw new Error("Choose a speech language and keep vocabulary under 800 characters.");
     if (args.speech?.provider === "local" && args.speech.language === "auto") throw new Error("Choose a language for the local speech model.");
-    await ctx.db.patch(install._id, { ...(args.headsUp === undefined ? {} : { meetingHeadsUp: args.headsUp }), ...(args.notice === undefined ? {} : { meetingNotice: args.notice }), ...(args.speech ? { meetingSpeech: args.speech } : {}), ...(args.engine === undefined ? {} : { meetingEngine: args.engine ?? undefined }) });
+    await ctx.db.patch(install._id, { ...(args.headsUp === undefined ? {} : { meetingHeadsUp: args.headsUp }), ...(args.notice === undefined ? {} : { meetingNotice: args.notice }), ...(args.speech ? { meetingSpeech: args.speech } : {}), ...(args.engine === undefined ? {} : { meetingEngine: args.engine ?? undefined }), ...(args.voiceMemory === undefined ? {} : { meetingVoiceMemory: args.voiceMemory }) });
     return null;
   },
 });
@@ -679,7 +933,7 @@ export const pendingNotes = query({
 /** Take one, with all it needs. Null when it is gone or taken. */
 export const claimNotes = mutation({
   args: { token: v.string(), id: v.id("meetings") },
-  handler: async (ctx, args): Promise<{ claim: string; title: string; named: boolean; transcript: string; typed: string; template: MeetingTemplate; guidance: string; attendees: string[] } | null> => {
+  handler: async (ctx, args): Promise<{ claim: string; title: string; named: boolean; transcript: string; typed: string; marks: TypedMark[]; template: MeetingTemplate; guidance: string; attendees: string[] } | null> => {
     await authenticate(ctx, args.token);
     if (await pausedAt(ctx)) return null;
     const meeting = await ctx.db.get(args.id);
@@ -693,8 +947,9 @@ export const claimNotes = mutation({
       claim,
       title: meeting.title,
       named: meeting.named === true,
-      transcript: transcriptText(await segmentsOf(ctx, args.id)),
+      transcript: transcriptText(nameSegments(await segmentsOf(ctx, args.id), meeting.speakers, meeting.attendees, "Them")),
       typed: meeting.typed ?? note?.content ?? "",
+      marks: meeting.typedMarks ?? [],
       template: templateOf(meeting.template, custom),
       guidance: guidanceOf(meeting.template, custom),
       attendees: meeting.attendees ?? [],
@@ -732,6 +987,10 @@ export const finishNotes = mutation({
   args: {
     token: v.string(), id: v.id("meetings"), claim: v.string(), title: v.optional(v.string()), markdown: v.optional(v.string()),
     actions: v.optional(v.array(v.object({ text: v.string(), owner: v.optional(v.string()), quote: v.optional(v.string()), at: v.optional(v.number()) }))), error: v.optional(v.string()),
+    /** What was said around some of the owner's lines (lib/meetings.ts enhancedNotes): set under them, in the page's "Your notes". */
+    expansions: v.optional(v.array(v.object({ line: v.number(), detail: v.string(), text: v.optional(v.string()) }))),
+    /** Names the call itself used for a voice ("Thanks, Priya"), kept for the owner to confirm; never applied. */
+    suggestions: v.optional(v.array(v.object({ speaker: v.string(), name: v.string() }))),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -755,8 +1014,21 @@ export const finishNotes = mutation({
       note = await ctx.db.get(noteId);
     }
     const typed = meeting.typed ?? note!.content;
-    await writePage(ctx, note!, { title, content: writtenUp(clean.text, typed) }, { by: "assistant", outside: true });
+    // Their words are theirs: only the lines Perry added under (what was said on the call, so scrubbed like the rest) are new.
+    const expansions: Array<{ line: number; detail: string; text?: string }> = [];
+    for (const expansion of (args.expansions ?? []).slice(0, 100)) {
+      const detail = (await scrubbed(ctx, expansion.detail.slice(0, 600))).text.trim();
+      if (detail) expansions.push({ line: expansion.line, detail, ...(expansion.text ? { text: expansion.text.slice(0, 2000) } : {}) });
+    }
+    await writePage(ctx, note!, { title, content: writtenUp(clean.text, typed, expansions) }, { by: "assistant", outside: true });
     const revision = (await ctx.db.get(note!._id))!.revision;
+    // A name said to a voice by the call: offered for one tap, to an unnamed voice only.
+    const speakers = { ...meeting.speakers };
+    for (const { speaker, name } of (args.suggestions ?? []).slice(0, 12)) {
+      const clean = name.trim().replace(/\s+/g, " ").slice(0, 60);
+      const info = speakers[speaker];
+      if (info && !info.name && info.source !== "you" && clean && info.dismissed?.toLowerCase() !== clean.toLowerCase() && !/^(you|them|others?|speaker \d+)$/i.test(clean) && !onlyAttendee(speakers, meeting.attendees)) speakers[speaker] = { ...info, suggested: clean };
+    }
     // What was said in the call is outside text: a quote is kept as the page's lines are, with secrets left out.
     const actions: NonNullable<Doc<"meetings">["actions"]> = [];
     // The runner knows the start of a run of talk; the quote's own phrase is placed to the second here.
@@ -777,6 +1049,7 @@ export const finishNotes = mutation({
       });
     }
     await ctx.db.patch(args.id, {
+      ...(meeting.speakers ? { speakers } : {}),
       title, status: "done", typed, writtenRevision: revision, writtenAt: Date.now(), claim: undefined, claimedAt: undefined, attempts: 0,
       actions,
     });
@@ -883,7 +1156,7 @@ export const transcriptForAgent = internalQuery({
     const id = ctx.db.normalizeId("meetings", args.id);
     const meeting = id ? await ctx.db.get(id) : null;
     if (!meeting) return { error: "There is no meeting by that id; list_meetings shows them." };
-    return { title: meeting.title, transcript: transcriptText(await segmentsOf(ctx, meeting._id)), ...(meeting.noteId ? { note: meeting.noteId } : {}) };
+    return { title: meeting.title, transcript: transcriptText(nameSegments(await segmentsOf(ctx, meeting._id), meeting.speakers, meeting.attendees, "Them")), ...(meeting.noteId ? { note: meeting.noteId } : {}) };
   },
 });
 

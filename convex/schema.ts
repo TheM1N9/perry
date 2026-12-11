@@ -64,6 +64,9 @@ export const vTurnAttachment = v.object({
 });
 
 export const vFileDelivery = v.object({ caption: v.optional(v.string()), replyTo: v.optional(v.string()), voiceNote: v.optional(v.boolean()) });
+/** One connected account the Heartbeat reads: when it was last read in full, the ids it already showed, and why it could not be read (lib/mailwatch.ts). */
+export const vSource = v.object({ key: v.string(), label: v.string(), checkedAt: v.optional(v.number()), seen: v.array(v.string()), problem: v.optional(v.string()) });
+
 /**
  * An event that starts a job (jobs.ts, server/triggers.ts): one Composio sends
  * from a connected app (a new email, a pull request), by the trigger instance
@@ -101,6 +104,20 @@ export const vCodexModel = v.object({
   /** Unset when reported by a runner from before thinking levels. */
   efforts: v.optional(v.array(v.string())),
   defaultEffort: v.optional(v.string()),
+});
+/** One voice on a call (convex/lib/meetings.ts SpeakerInfo). */
+export const vSpeaker = v.object({
+  name: v.optional(v.string()),
+  /** "you" is the owner: their microphone, or a voice on a phone recording that matched theirs. */
+  source: v.union(v.literal("you"), v.literal("them")),
+  /** A name the write-up heard said to them ("Thanks, Priya"), for the owner to confirm; never used until they do. */
+  suggested: v.optional(v.string()),
+  /** The name came from a voice Perry remembers rather than from the owner this time. */
+  recognised: v.optional(v.boolean()),
+  /** The owner said "Not them" to a recognised name: it is not given again. */
+  rejected: v.optional(v.boolean()),
+  /** A suggested name the owner turned down: a later write-up does not offer it again. */
+  dismissed: v.optional(v.string()),
 });
 /** The engine a chat, turn or job runs on (lib/engines.ts). */
 export const vEngine = v.union(
@@ -326,6 +343,8 @@ export default defineSchema({
     meetingSpeech: v.optional(v.object({ provider: v.union(v.literal("local"), v.literal("groq")), model: v.union(v.literal("small"), v.literal("large-v3-turbo")), language: v.string(), vocabulary: v.string() })),
     /** The engine that writes calls up (Settings → Meetings); unset follows defaultEngine. Busy or out, the next one able does (runner). */
     meetingEngine: v.optional(vEngine),
+    /** False once the owner turned off remembering voices (Settings → Meetings); unset: on. The voices themselves stay in ~/.perry/voices on this computer (pet/voices.js), never here. */
+    meetingVoiceMemory: v.optional(v.boolean()),
     /** Note templates the owner wrote, beside the built-in ones (convex/lib/meetings.ts). */
     meetingTemplates: v.optional(v.array(v.object({ id: v.string(), label: v.string(), guidance: v.string() }))),
     meetingCalendar: v.optional(v.object({ at: v.number(), sources: v.array(v.string()), error: v.optional(v.string()) })),
@@ -1162,11 +1181,18 @@ export default defineSchema({
     eventId: v.optional(v.string()),
     joinUrl: v.optional(v.string()),
     attendees: v.optional(v.array(v.string())),
+    /** Who spoke, by the ids on its segments ("s1"), and what each is called; see convex/lib/meetings.ts SpeakerInfo. Rows without it are older, or had one voice. */
+    speakers: v.optional(v.record(v.string(), vSpeaker)),
     template: v.optional(v.string()),
     /** Whether the owner or a calendar gave the title; otherwise the write-up may suggest one. */
     named: v.optional(v.boolean()),
     /** What the owner typed before the first write-up, kept for regenerating from. */
     typed: v.optional(v.string()),
+    /**
+     * When each line of the owner's notes was written, in milliseconds from the start of the call (meetings.setTyped),
+     * kept beside the page rather than in it, so the write-up can set each line next to what was said then.
+     */
+    typedMarks: v.optional(v.array(v.object({ text: v.string(), at: v.number() }))),
     claim: v.optional(v.string()),
     claimedAt: v.optional(v.number()),
     attempts: v.optional(v.number()),
@@ -1197,10 +1223,15 @@ export default defineSchema({
     meetingId: v.id("meetings"),
     seq: v.number(),
     source: v.union(v.literal("you"), v.literal("them")),
+    /** Which of the meeting's speakers (its `speakers` map) said it, when voices were told apart. */
+    speaker: v.optional(v.string()),
     startMs: v.number(),
     endMs: v.number(),
     text: v.string(),
-  }).index("by_meeting", ["meetingId", "seq"]),
+  })
+    .index("by_meeting", ["meetingId", "seq"])
+    // Searching what was said across every meeting (meetings.search).
+    .searchIndex("search_text", { searchField: "text" }),
 
   /** The owner's next few meetings, from a connected calendar, for the pet's heads-up. Replaced by each read. */
   upcomingMeetings: defineTable({
@@ -1735,6 +1766,16 @@ export default defineSchema({
     lastResult: v.optional(v.string()),
     /** Native query cursor rotates pending-decision context across Heartbeats. */
     decisionCursor: v.optional(v.string()),
+    /**
+     * What the Heartbeat's collection has seen of each account (composio.recentActivity), so a check reads only what is
+     * new. goalsAt, threadsAt: when the heartbeat last weighed the goals no initiative covers, and the threads the owner
+     * left open: it makes a turn for either only now and then, not at every half hour. before: all of this as it stood
+     * before the run in flight was given its items, which a failed run gives back (jobs.finished).
+     */
+    activity: v.optional(v.object({
+      sources: v.array(vSource), goalsAt: v.optional(v.number()), threadsAt: v.optional(v.number()),
+      before: v.optional(v.object({ sources: v.array(vSource), goalsAt: v.optional(v.number()), threadsAt: v.optional(v.number()) })),
+    })),
     lastError: v.optional(v.string()),
     /** When the owner dismissed its last error from Needs you. */
     seenAt: v.optional(v.number()),
@@ -2012,6 +2053,8 @@ export default defineSchema({
     checkpoint: v.optional(v.boolean()),
     /** Its prompt is not the owner's (a greeting after the welcome page): only the reply is saved to the chat. */
     hidden: v.optional(v.boolean()),
+    /** A built-in job's run: a new session with no earlier chat to read, everything it needs is in its prompt (jobs.run). */
+    stateless: v.optional(v.boolean()),
     /** In a chat with someone other than the owner: the runner gives the engine no shell, files or computer, only Perry's guest tools. */
     guest: v.optional(v.boolean()),
     /** There, the one message it may react to: the person's own, or a group's that tagged Perry. Unset, it reacts to none. */
