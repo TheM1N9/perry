@@ -50,6 +50,75 @@ export const voiceNote = internalAction({
   },
 });
 
+/** A piece's words as lines of about this many characters, cut at the end of a sentence, so each is a segment a screen can show. */
+const PIECE_LINE = 700;
+export function pieceSegments(text: string, piece: number, startMs: number, durationMs: number): Array<{ seq: number; startMs: number; endMs: number; text: string }> {
+  const words = text.replace(/\s+/g, " ").trim();
+  if (!words) return [];
+  const lines: string[] = [];
+  let line = "";
+  for (const sentence of words.match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g) ?? [words]) {
+    if (line && line.length + sentence.length > PIECE_LINE) { lines.push(line.trim()); line = ""; }
+    line += sentence;
+  }
+  if (line.trim()) lines.push(line.trim());
+  // A line is placed in the piece in proportion to the words before it: where it was said is not known more closely.
+  let before = 0;
+  return lines.map((each, index) => {
+    const from = startMs + Math.round(durationMs * before / words.length);
+    before += each.length + 1;
+    const to = startMs + Math.min(durationMs, Math.round(durationMs * before / words.length));
+    return { seq: piece * 1000 + index, startMs: from, endMs: Math.max(from + 1, to), text: each };
+  });
+}
+
+/**
+ * One piece of a phone's recording (convex/meetings.ts addPhonePiece), written down in the background as the meeting's own
+ * words: with Groq when the owner chose it for meetings, else on this computer. The upload is deleted either way: sound is
+ * never kept, and a piece that could not be written down is counted as missing, not retried for ever.
+ */
+export const phonePiece = internalAction({
+  args: { id: v.id("meetings"), piece: v.number(), startMs: v.number(), durationMs: v.number(), storageId: v.id("_storage") },
+  handler: async (ctx, args): Promise<null> => {
+    let segments: Array<{ seq: number; startMs: number; endMs: number; text: string }> = [];
+    let failed = false;
+    try {
+      const context = await ctx.runQuery(internal.meetings.phoneContext, { id: args.id });
+      if (!context) return null;
+      const stored = await ctx.storage.get(args.storageId);
+      if (!stored) throw new Error("The recording piece is no longer stored.");
+      const audio = Buffer.from(await stored.arrayBuffer());
+      const speech = context.speech;
+      let text: string;
+      if (speech.provider === "groq") {
+        const key = await ctx.runQuery(internal.secrets.get, { name: "GROQ_API_KEY" });
+        if (!key) throw new Error("Add a Groq speech key in Settings → Desktop pet, or select the local model.");
+        const form = new FormData();
+        form.set("file", new Blob([new Uint8Array(audio)], { type: "audio/mp4" }), "meeting.m4a");
+        form.set("model", "whisper-large-v3");
+        form.set("response_format", "json");
+        if (speech.language !== "auto") form.set("language", speech.language);
+        if (speech.vocabulary.trim()) form.set("prompt", speech.vocabulary.trim());
+        const response = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", { method: "POST", headers: { Authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(120_000) });
+        if (!response.ok) throw new Error(`Groq transcription failed (${response.status}).`);
+        const answer = await response.json();
+        if (typeof answer.text !== "string") throw new Error("Groq returned no transcript.");
+        text = answer.text;
+      } else {
+        text = await transcribeWhatsAppVoice(audio, new AbortController().signal, { language: speech.language, model: process.env.PERRY_VOICE_MODEL ?? `onnx-community/whisper-${speech.model}` });
+      }
+      segments = pieceSegments(text, args.piece, args.startMs, args.durationMs);
+    } catch (error) {
+      failed = true;
+      console.error(`meeting piece ${args.piece} was not written down: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      await ctx.storage.delete(args.storageId).catch(() => {});
+    }
+    await ctx.runMutation(internal.meetings.phonePieceDone, { id: args.id, piece: args.piece, segments, ...(failed ? { droppedMs: args.durationMs } : {}) });
+    return null;
+  },
+});
+
 export const context = internalQuery({
   args: { id: v.id("meetings"), device: v.optional(v.id("petDevices")), seq: v.number() },
   handler: async (ctx, args) => {

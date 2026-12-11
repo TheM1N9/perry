@@ -1131,8 +1131,18 @@ export default defineSchema({
     aliveAt: v.number(),
     /** The owner pressed Stop in the dashboard; the pet closes up when it sees this. */
     stopAsked: v.optional(v.boolean()),
-    /** Which sides it could hear. */
-    heard: v.optional(v.object({ mic: v.boolean(), system: v.boolean() })),
+    /**
+     * Which sides it could hear. When the computer's sound was not heard, `systemWhy` says why in a word the screens
+     * turn into advice (convex/lib/meetings.ts heardLines): permission, old-os, missing-tool, unsupported, ended,
+     * failed, or phone (recorded on a phone, which only has its microphone). Rows without it are older.
+     */
+    heard: v.optional(v.object({ mic: v.boolean(), system: v.boolean(), systemWhy: v.optional(v.string()) })),
+    /**
+     * Recorded on the owner's phone (convex/meetings.ts startPhone): no pet hears it, so none may touch it. The phone
+     * sends its recording in pieces, each written down here (convex/speech.ts phonePiece): `pending` pieces are still
+     * being written, and once the phone has stopped (`finishing`) the meeting closes when they are.
+     */
+    phone: v.optional(v.object({ pending: v.number(), finishing: v.optional(v.boolean()) })),
     segments: v.number(),
     /** Sound that went unwritten because the computer could not keep up. */
     droppedMs: v.optional(v.number()),

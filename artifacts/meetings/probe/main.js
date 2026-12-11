@@ -221,6 +221,8 @@ app.whenReady().then(async () => {
       await player.loadURL("data:text/html,<title>Remote speech through the OS output</title>");
       const audio = `data:audio/wav;base64,${readFileSync(join(home, "them.wav")).toString("base64")}`;
       await player.webContents.executeJavaScript(`window.audio = new Audio(${JSON.stringify(audio)}); window.audio.play()`);
+      // The real-microphone job has no fixture clock to wait on: let the whole phrase reach the output before closing it.
+      if (realMic) await player.webContents.executeJavaScript(`new Promise((resolve) => { window.audio.onended = window.audio.onerror = () => resolve(); setTimeout(resolve, 60000) })`);
     }
     if (!realMic) {
       await fixtureClock();
@@ -285,12 +287,13 @@ app.whenReady().then(async () => {
       report.checks.sourcesDistinct = !/proposal|friday/i.test(them) && !/budget|thousand|5[,.]?000/i.test(you);
       report.loopbackCoverage = report.checks.loopbackTranscribed ? "verified" : "failed";
     } else if (process.platform === "linux") {
-      // Electron cannot hear what Linux plays; the owner is told, and only the microphone is covered.
+      // Linux hears what it plays through `parec` (pet/listen.js listenToMonitor), so a runner with a sound server and an
+      // output device is "live" above. One without is told why, and only the microphone is covered.
       report.loopbackCoverage = "unsupported";
-      report.checks.partialCaptureExplained = state.system === "unsupported";
+      report.checks.partialCaptureExplained = Boolean(ears.state().systemError);
     } else {
       report.loopbackCoverage = "permission-blocked";
-      report.checks.partialCaptureExplained = process.platform === "darwin" && /notallowed|permission|denied|no audio|ended/i.test(state.system);
+      report.checks.partialCaptureExplained = process.platform === "darwin" && Boolean(ears.state().systemError) && /notallowed|permission|denied|no audio|ended|unsupported/i.test(state.system);
     }
     if (process.env.PERRY_MEETING_CLOUD_PROBE === "1") {
       const meetingId = report.meetingId;

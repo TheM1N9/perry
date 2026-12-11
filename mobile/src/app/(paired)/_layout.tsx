@@ -131,6 +131,7 @@ function Screens() {
           contentStyle: { backgroundColor: theme["--color-sheet-solid"] } }} />
       {/* A Library file and a meeting's notes and transcript, over the Library tab. */}
       <Stack.Screen name="file/[id]" options={{ ...glass, title: "" }} />
+      <Stack.Screen name="meeting/record" options={{ ...glass, title: "Record a meeting" }} />
       <Stack.Screen name="meeting/[id]/index" options={{ ...glass, title: "" }} />
       <Stack.Screen name="meeting/[id]/transcript" options={{ ...glass, title: "Transcript" }} />
       {/* Settings, from the gear on Chats, and its pages. */}

@@ -32,9 +32,10 @@ const command = (program, args) => {
   return ran.stdout;
 };
 
-function fixtures() {
+/** `only` limits which sides are spoken: the real-microphone job brings its own "you" and needs just "them". */
+function fixtures(only = ["you", "them"]) {
   const phrases = { you: "I will send the revised proposal on Friday. Please confirm the proposal delivery date.", them: "The approved budget is five thousand dollars. We agreed to keep the budget at five thousand dollars." };
-  for (const [source, text] of Object.entries(phrases)) {
+  for (const [source, text] of Object.entries(phrases).filter(([source]) => only.includes(source))) {
     const path = join(scratch, `${source}.wav`);
     if (process.platform === "win32") {
       const quote = (value) => `'${value.replaceAll("'", "''")}'`;
@@ -43,7 +44,8 @@ function fixtures() {
       const aiff = join(scratch, `${source}.aiff`);
       command("say", ["-r", "170", "-o", aiff, text]);
       command("afconvert", ["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", aiff, path]);
-    } else throw new Error("Native capture CI is supported on Windows and macOS.");
+    } else if (process.platform === "linux") command("espeak-ng", ["-s", "150", "-w", path, text]);
+    else throw new Error("Native capture CI is supported on Windows, macOS and Linux.");
     // Normalize the platform's WAV to PCM16/16k/mono with a quiet lead-in and tail.
     const wav = readFileSync(path);
     let data;
@@ -54,6 +56,20 @@ function fixtures() {
       if (name === "fmt ") format = wav.subarray(at + 8, at + 8 + size);
       if (name === "data") data = wav.subarray(at + 8, at + 8 + size);
       at += 8 + size + (size % 2);
+    }
+    // espeak-ng speaks at 22.05 kHz; bring it to 16 kHz by linear interpolation (plenty for speech).
+    if (format && data && format.readUInt16LE(0) === 1 && format.readUInt16LE(2) === 1 && format.readUInt16LE(14) === 16 && format.readUInt32LE(4) !== 16000) {
+      const ratio = format.readUInt32LE(4) / 16000;
+      const input = new Int16Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.length - (data.length % 2)));
+      const output = new Int16Array(Math.floor((input.length - 1) / ratio));
+      for (let at = 0; at < output.length; at++) {
+        const from = at * ratio;
+        const whole = Math.floor(from);
+        output[at] = Math.round(input[whole] + (input[whole + 1] - input[whole]) * (from - whole));
+      }
+      data = Buffer.from(output.buffer);
+      format = Buffer.from(format);
+      format.writeUInt32LE(16000, 4);
     }
     assert.ok(data && format && format.readUInt16LE(0) === 1 && format.readUInt16LE(2) === 1 && format.readUInt32LE(4) === 16000 && format.readUInt16LE(14) === 16, "Speech fixture must be PCM16/16kHz/mono");
     const padded = Buffer.concat([Buffer.alloc(32_000), data, Buffer.alloc(32_000)]);
@@ -151,6 +167,8 @@ try {
     if (realMicMode) {
       report.scope = "real default microphone: a system pipe source; getUserMedia is not replaced";
       await speechSample();
+      // Linux hears what it plays through `parec` on the default output's monitor, so the job speaks "them" into it.
+      if (process.platform === "linux") fixtures(["them"]);
     }
     else fixtures();
     const executable = createRequire(join(root, "pet/package.json"))("electron");
