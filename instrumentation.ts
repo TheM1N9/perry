@@ -4,6 +4,11 @@
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  // First, so what loads after it (the backend, and every page's code as it is first opened) is compiled once, not at every start.
+  const { enableCompileCache, flushCompileCache } = await import("./pet/compile-cache.js");
+  enableCompileCache();
   const { startBackend } = await import("./server/index");
   await startBackend();
+  // Not left to the exit: a server stopped by a signal would write nothing.
+  flushCompileCache();
 }
