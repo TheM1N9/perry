@@ -32,7 +32,60 @@ export const TYPED_HEADING = "Your notes";
 /** Past this much text, a transcript is written up in parts (runner/meeting-notes.ts). */
 export const MEETING_PART_CHARS = 90_000;
 
-export type Spoken = { source: "you" | "them"; startMs: number; text: string };
+/** `name` is what the line is labelled with once speakers are known (nameSegments); without it, the side is. */
+export type Spoken = { source: "you" | "them"; startMs: number; text: string; speaker?: string; name?: string };
+
+/**
+ * One voice on a call, by the id on its segments ("s1", "s2"…, made as voices are told apart). `source` is "you" for the
+ * owner. A name is the owner's, or a remembered voice's (`recognised`, which "Not them" undoes), or the calendar's when
+ * the call had one other person; `suggested` waits for the owner to say yes.
+ */
+export type SpeakerInfo = { name?: string; source: "you" | "them"; suggested?: string; recognised?: boolean; rejected?: boolean };
+export type Speakers = Record<string, SpeakerInfo>;
+
+/** "s3" → 3. */
+const numberOf = (id: string) => Number(/^s(\d+)$/.exec(id)?.[1] ?? 0);
+/** What an unnamed voice is called: "Speaker 3", by its id, so the write-up and the owner say the same. */
+export const speakerLabel = (id: string) => `Speaker ${numberOf(id) || id}`;
+/** The other person on a call with one other invitee, when one other voice was heard. */
+export function onlyAttendee(speakers: Speakers | undefined, attendees: readonly string[] | undefined): string | undefined {
+  const others = Object.values(speakers ?? {}).filter((speaker) => speaker.source !== "you");
+  const [only] = attendees ?? [];
+  return others.length === 1 && attendees?.length === 1 && !others[0].name && only?.trim() ? only.trim() : undefined;
+}
+
+/** What a speaker is called, and whether it is a real name (the owner's, a remembered voice's, or the calendar's). */
+export function speakerName(id: string, speakers: Speakers | undefined, attendees?: readonly string[]): { label: string; named: boolean } {
+  const info = speakers?.[id];
+  if (!info) return { label: speakerLabel(id), named: false };
+  if (info.name) return { label: info.name, named: true };
+  if (info.source === "you") return { label: "You", named: true };
+  const invited = onlyAttendee(speakers, attendees);
+  return invited ? { label: invited, named: true } : { label: speakerLabel(id), named: false };
+}
+
+/** The segments with the name each line is said by, for the pages and the write-up. Lines from before voices were told apart keep their side. */
+export function nameSegments<T extends { source: "you" | "them"; speaker?: string }>(segments: readonly T[], speakers: Speakers | undefined, attendees?: readonly string[], them = "Others"): Array<T & { name: string }> {
+  return segments.map((segment) => ({
+    ...segment,
+    name: segment.speaker && speakers?.[segment.speaker] ? speakerName(segment.speaker, speakers, attendees).label : segment.source === "you" ? "You" : them,
+  }));
+}
+
+/** What a speaker's incoming details change on the ones already known: new voices are added, and a remembered voice's name goes on one with none. */
+export function withSpeakers(known: Speakers | undefined, incoming: Record<string, { source?: "you" | "them"; name?: string; recognised?: boolean }>): Speakers {
+  const next: Speakers = { ...known };
+  for (const [id, info] of Object.entries(incoming)) {
+    if (!/^s\d{1,4}$/.test(id)) continue;
+    const name = info.name?.trim().slice(0, 60);
+    const had = next[id];
+    if (!had) next[id] = { source: info.source ?? "them", ...(name ? { name, recognised: info.recognised === true } : {}) };
+    else if (name && !had.name && !had.rejected) next[id] = { ...had, name, recognised: info.recognised === true };
+    // A voice found to be the owner's, once enough of it was heard.
+    if (info.source === "you" && next[id].source !== "you" && !next[id].name) next[id] = { ...next[id], source: "you" };
+  }
+  return next;
+}
 
 /**
  * What to tell the owner about a recording's sound, one line each: the computer's side missing says why (heard.systemWhy,
@@ -67,17 +120,17 @@ export function runsOf(segments: readonly Spoken[]): Spoken[] {
   const runs: Spoken[] = [];
   for (const segment of [...segments].sort((a, b) => a.startMs - b.startMs)) {
     const last = runs.at(-1);
-    if (last?.source === segment.source) last.text = `${last.text} ${segment.text}`;
+    if (last?.source === segment.source && last.speaker === segment.speaker && last.name === segment.name) last.text = `${last.text} ${segment.text}`;
     else runs.push({ ...segment });
   }
   return runs;
 }
 
-const nameOf = (source: Spoken["source"]) => (source === "you" ? "You" : "Them");
+const nameOf = (run: Spoken) => run.name ?? (run.source === "you" ? "You" : "Them");
 
-/** The transcript as text: "[12:03] Them: ...", a line for each turn of talking. */
+/** The transcript as text: "[12:03] Priya: ...", a line for each turn of talking; "Them" for lines from before voices were told apart. */
 export function transcriptText(segments: readonly Spoken[]): string {
-  return runsOf(segments).map((run) => `[${clockOf(run.startMs)}] ${nameOf(run.source)}: ${run.text}`).join("\n");
+  return runsOf(segments).map((run) => `[${clockOf(run.startMs)}] ${nameOf(run)}: ${run.text}`).join("\n");
 }
 
 /** What the page says beside its write-up: what Perry wrote, then the owner's own typing, unchanged. */

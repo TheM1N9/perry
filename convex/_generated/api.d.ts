@@ -128,6 +128,7 @@ import type * as scroll from "../scroll.js";
 import type * as secrets from "../secrets.js";
 import type * as settle from "../settle.js";
 import type * as skills from "../skills.js";
+import type * as speakers from "../speakers.js";
 import type * as speech from "../speech.js";
 import type * as sync from "../sync.js";
 import type * as taskDecisions from "../taskDecisions.js";
@@ -275,6 +276,7 @@ declare const fullApi: ApiFromModules<{
   secrets: typeof secrets;
   settle: typeof settle;
   skills: typeof skills;
+  speakers: typeof speakers;
   speech: typeof speech;
   sync: typeof sync;
   taskDecisions: typeof taskDecisions;

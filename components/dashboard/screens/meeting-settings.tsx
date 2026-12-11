@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { useMutation, useQuery } from "@/client/react";
+import { useAction, useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { useSession } from "@/lib/session";
 import { errorText } from "@/lib/format";
@@ -10,7 +10,7 @@ import { ENGINE_LABELS, RUNNABLE_ENGINES, type EngineKind } from "@/convex/lib/e
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { ActionButton, ListSkeleton, Section, SettingRow, SettingRows } from "../common";
+import { ActionButton, ListSkeleton, RelativeTime, Section, SettingRow, SettingRows } from "../common";
 import { ProviderIcon } from "../provider-icon";
 import { isConnected } from "./engine-default";
 
@@ -40,7 +40,42 @@ export function MeetingSettings({ groqKey }: { groqKey?: ReactNode }) {
         <NotesEngine engine={settings?.engine} />
       </SettingRows>
     </Section>
+    <Section title="Who said what" tip="Perry tells the voices on a call apart, on this computer. Name someone once and he can name them next time.">
+      <SettingRows>
+        <SettingRow label="Remember voices" htmlFor="meeting-voiceMemory" description="Voices stay on this computer: never synced to your phone or the cloud, and never sent to an engine."
+          control={<Switch id="meeting-voiceMemory" checked={settings?.voiceMemory ?? true} disabled={!settings}
+            onCheckedChange={(value) => void save({ key, voiceMemory: value }).catch((error) => toast.error(errorText(error)))} />} />
+      </SettingRows>
+      <RememberedVoices />
+    </Section>
   </>;
+}
+
+/** The people Perry knows by voice, as names only: the voiceprints are on the computer and are not sent here. */
+function RememberedVoices() {
+  const { dashboardKey: key } = useSession();
+  const read = useAction(api.speakers.voices);
+  const forget = useAction(api.speakers.forgetVoice);
+  const forgetAll = useAction(api.speakers.forgetAllVoices);
+  const [voices, setVoices] = useState<Awaited<ReturnType<typeof read>> | null | undefined>(undefined);
+  const refresh = useCallback(() => read({ key }).then(setVoices, () => setVoices(null)), [read, key]);
+  useEffect(() => { void refresh(); }, [refresh]);
+  if (voices === undefined) return <ListSkeleton rows={1} />;
+  if (voices === null) return <p className="py-3 text-sm text-muted-foreground">Couldn’t read the remembered voices on this computer.</p>;
+  const people = [...(voices.owner ? [{ name: "You", seconds: voices.owner.seconds, at: voices.owner.at, owner: true }] : []), ...voices.people.map((person) => ({ ...person, owner: false }))];
+  if (!people.length) return <p className="py-3 text-sm text-muted-foreground">No voices remembered yet. Name a speaker in a meeting’s transcript.</p>;
+  return <div className="py-2">
+    <ul className="divide-y">
+      {people.map((person) => <li key={person.owner ? "@you" : person.name} className="flex items-center gap-3 py-2 text-sm">
+        <span className="min-w-0 flex-1 truncate">{person.name}</span>
+        <span className="text-xs text-muted-foreground">learned <RelativeTime at={person.at} /></span>
+        <ActionButton size="sm" variant="ghost" aria-label={`Forget ${person.name}'s voice`} action={async () => { await forget({ key, ...(person.owner ? {} : { name: person.name }) }); await refresh(); }}>Delete</ActionButton>
+      </li>)}
+    </ul>
+    <div className="flex justify-end pt-2">
+      <ActionButton size="sm" variant="outline" action={async () => { await forgetAll({ key }); await refresh(); toast.success("All remembered voices deleted."); }}>Delete all</ActionButton>
+    </div>
+  </div>;
 }
 
 const SELECT = "h-11 w-64 max-w-full min-w-0 rounded-md border bg-background px-3 text-base focus-visible:outline-2 focus-visible:outline-ring md:pointer-fine:h-9 md:pointer-fine:text-sm";

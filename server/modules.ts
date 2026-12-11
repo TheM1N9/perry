@@ -127,6 +127,7 @@ import * as scroll from "../convex/scroll";
 import * as secrets from "../convex/secrets";
 import * as settle from "../convex/settle";
 import * as skills from "../convex/skills";
+import * as speakers from "../convex/speakers";
 import * as speech from "../convex/speech";
 import * as sync from "../convex/sync";
 import * as taskDecisions from "../convex/taskDecisions";
@@ -272,6 +273,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "secrets": secrets,
   "settle": settle,
   "skills": skills,
+  "speakers": speakers,
   "speech": speech,
   "sync": sync,
   "taskDecisions": taskDecisions,
