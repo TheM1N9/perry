@@ -509,7 +509,7 @@ async function runForeground(background = false) {
   // Nodes ignore it). The dashboard turns its own on (instrumentation.ts); only the runner's start is given it, and the
   // runner takes it from its environment before it starts anything, so the engines it runs do not cache into it too.
   // Emptied when it grows past a size (pet/compile-cache.js).
-  const compileCache = process.env.NODE_COMPILE_CACHE || compileCacheDir(HOME);
+  const compileCache = compileCacheDir(HOME);
   trimCompileCache(compileCache);
   // The native Windows launcher records both PID and process creation time before this script starts.
   if (pidFile && !background) {
