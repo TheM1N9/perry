@@ -8,8 +8,7 @@
  * As /chat/new it is New chat, which the app opens on: the question (~/chats/new-chat.tsx) in place of the messages.
  * Without a connection a message can still be written and sent; a line over the composer says it waits.
  */
-import * as Haptics from "expo-haptics";
-import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
+import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { AppState, Platform, useColorScheme, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -17,18 +16,21 @@ import Animated, { FadeInDown, FadeOut, useAnimatedReaction, useDerivedValue, us
 import { useConvex, useMutation, useOptionalQuery, usePaginatedQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { errorText } from "@/lib/format";
 import type { Work } from "@/convex/dashboard";
 import { cachedChat } from "~/chats/cache";
+import { ChatHeader, ChatOptions, useMoving } from "~/chats/chat-header";
 import { Composer, type ComposerModel } from "~/chats/composer";
 import { ApprovalDock, QuestionDock, useChatRequests, useUserInputMotion } from "~/chats/dock";
 import { ChatFeed, type Entry, type Server } from "~/chats/feed";
 import { COMPOSER_OVERLAYS, ComposerDock, useScrollToEnd, type FeedListRef } from "~/chats/feed-list";
 import { heldDraft, keepDraft, readDraft, type Draft } from "~/chats/drafts";
-import { ComposerLine, NewChatHeader, Question, QUESTION_GAP, WhereItRuns } from "~/chats/new-chat";
+import { ComposerLine, NewChatHeader, Question, QUESTION_GAP, WhereItRuns, WhichProject } from "~/chats/new-chat";
 import { NoEngineNotice } from "~/chats/no-engine";
 import { outboxFor, useOutbox } from "~/chats/outbox";
 import { levelName, modelName, sentNewChat, takeBack, useChatPicks } from "~/chats/picks";
-import { SettleControl, SettledLine } from "~/chats/settle";
+import { useNewChatProject, useProjects } from "~/chats/projects";
+import { SettledLine } from "~/chats/settle";
 import { holdChat, knownTitle, releaseChat } from "~/chats/warm";
 import { hasFold, took } from "~/chats/work";
 import type { Outcome } from "~/needs-you/decide";
@@ -45,6 +47,7 @@ import { ReadOnlyComposerBar } from "~/t3/features/threads/ReadOnlyComposerBar";
 import { useVisibleSecondClock } from "~/t3/features/threads/use-visible-second-clock";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { ConnectionBanner, Empty } from "~/ui";
+import { haptic } from "~/ui/haptic";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -70,8 +73,8 @@ function waitingLine(connection: Connection): string | null {
 const CONTENT_MAX_WIDTH = 720;
 
 export default function Thread() {
-  // `approval`, `question`: what a notification opened the chat for (src/push/payload.ts).
-  const { id: param, approval: focusApproval, question: focusQuestion, opening } = useLocalSearchParams<{ id: string; approval?: string; question?: string; opening?: string }>();
+  // `approval`, `question`: what a notification opened the chat for (src/push/payload.ts). `from`: the Board, its work, or the Library.
+  const { id: param, approval: focusApproval, question: focusQuestion, from, opening } = useLocalSearchParams<{ id: string; approval?: string; question?: string; from?: string; opening?: string }>();
   const fresh = param === "new";
   const { session, connection } = usePerry();
   const server: Server = useMemo(() => ({ url: session!.server.url, key: session!.server.key }), [session]);
@@ -171,12 +174,10 @@ export default function Thread() {
   const firstRun = run?.first;
   const lastReplyId = lastReply?.id;
 
-  // A reply that lands while the chat is open gets a light tap (it is not when it ends in an error).
+  // A reply that lands while the chat is open gets a light tap, and one that ends in an error a heavier one.
   const wasReplying = useRef(replying);
   useEffect(() => {
-    if (wasReplying.current && !replying && !chat?.lastError && Platform.OS !== "web" && AppState.currentState === "active") {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
-    }
+    if (wasReplying.current && !replying) (chat?.lastError ? haptic.error : haptic.light)();
     wasReplying.current = replying;
   }, [replying, chat?.lastError]);
 
@@ -305,15 +306,23 @@ export default function Thread() {
   // What an answer led to, when it needs saying: it failed (the card stays), or it came too late.
   const [notice, setNotice] = useState<string | null>(null);
   const clearFocus = useCallback(() => { router.setParams({ approval: undefined, question: undefined }); }, [router]);
+  // And while it is sent, and for a moment once it went through: "Sending your answer…", then what it did.
+  const [answerLine, setAnswerLine] = useState<string | null>(null);
+  useEffect(() => {
+    if (answerLine === null || answerLine.endsWith("…")) return;
+    const timer = setTimeout(() => setAnswerLine(null), 2500);
+    return () => clearTimeout(timer);
+  }, [answerLine]);
   const onApprovalOutcome = useCallback((outcome: Outcome) => {
     setNotice(outcome.tone === "warning" ? outcome.text : null);
+    setAnswerLine(outcome.tone === "warning" ? null : outcome.text);
     if (outcome.about) clearFocus();
   }, [clearFocus]);
   const shownNotice = notice ?? requests.settled;
   const dismissNotice = () => { setNotice(null); if (requests.settled) clearFocus(); };
 
   const toLatest = useCallback(() => {
-    if (Platform.OS !== "web") void Haptics.selectionAsync().catch(() => undefined);
+    haptic.select();
     void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => { freeze.set(false); });
   }, [scrollMessageToEnd, freeze, reduceMotion]);
 
@@ -321,7 +330,14 @@ export default function Thread() {
   const offline = connection.status !== "online";
 
   // --- The model, thinking, access and computer, and what New chat shows --------------------------------------------
-  const settings = useChatPicks(session!.server, id, chat, id ? outbox.picksOf(id) : mine[0]?.picks);
+  const sent = id ? outbox.picksOf(id) : mine[0]?.picks;
+  const projects = useProjects(session!.server);
+  const newIn = useNewChatProject(serverId, projects);
+  // The open chat's project: as Perry has it, else as its first message or the kept list says.
+  const inId = chat ? chat.project?.id : sent?.projectId ?? kept?.projectId;
+  const project = chat?.project ?? (inId ? projects?.find((item) => item.id === inId) : undefined);
+  const [moveTo, moved] = useMoving(session!.server, id, project);
+  const settings = useChatPicks(session!.server, id, chat, sent, id || made ? undefined : newIn?.id);
   // While a new chat is being made its settings are on their way with its message.
   const making = fresh && made !== null;
   const openSettings = useCallback(() => router.push({ pathname: "/chat-settings", params: { chat: id ?? "new" } }), [router, id]);
@@ -365,7 +381,13 @@ export default function Thread() {
     if (left.current?.key === draftKey && left.current.draft !== heldDraft(serverId, draftKey)) setAgain((count) => count + 1);
     return () => { left.current = { key: draftKey, draft: heldDraft(serverId, draftKey) }; };
   }, [focused, serverId, draftKey]);
-  const stop = useCallback(() => { if (id) void stopChat({ key, id }).catch(() => {}); }, [id, key, stopChat]);
+  const [stopping, setStopping] = useState(false);
+  const stop = useCallback(() => {
+    if (!id || stopping) return;
+    haptic.medium();
+    setStopping(true);
+    stopChat({ key, id }).catch((cause) => { setNotice(`Couldn't stop the reply: ${errorText(cause)}`); haptic.error(); }).finally(() => setStopping(false));
+  }, [id, key, stopChat, stopping]);
 
   // Out of reach stays said while the next look connects, so the composer doesn't move twice.
   const [down, setDown] = useState<string | null>(null);
@@ -387,7 +409,12 @@ export default function Thread() {
   const full = access === "full" && (fresh || Boolean(chat));
   const above = (
     <>
-      {tight && settings.computers.length ? <ComposerLine><WhereItRuns chat={settings} onOpen={openSettings} /></ComposerLine> : null}
+      {tight && (settings.computers.length || projects) ? (
+        <ComposerLine>
+          {projects ? <WhichProject serverId={serverId} projects={projects} project={newIn} /> : null}
+          <WhereItRuns chat={settings} onOpen={openSettings} />
+        </ComposerLine>
+      ) : null}
       {down && (fresh || writable) ? (
         <ComposerLine>
           <View accessibilityRole="alert" testID="waiting-line" className="flex-row items-center gap-2 px-2">
@@ -401,21 +428,17 @@ export default function Thread() {
   );
 
   const title = fresh ? "New chat" : chat?.title ?? (id ? knownTitle(client, id) : undefined) ?? kept?.title ?? "";
-  // The bar's options, the same object while nothing in them changes: a new one is set on the navigator each time.
+  // The bar's menu and line, the same while nothing in them changes: a new bar is set on the navigator each time.
   const screenColor = theme["--color-screen"];
-  const settledAt = chat?.settledAt;
-  const settleRunning = Boolean(chat?.isRunning) || busy;
-  const screenOptions = useMemo(() => ({
-    title,
-    // What New chat had in the bar goes as its screen becomes a chat: the one it made, or one a notification opens.
-    headerTitle: undefined, headerTitleAlign: undefined, unstable_headerLeftItems: undefined, unstable_headerRightItems: undefined, headerRight: undefined,
-    headerStyle: { backgroundColor: screenColor },
-    ...(id && hasChat ? { headerRight: () => <SettleControl id={id} title={title} settled={settledAt !== undefined} running={settleRunning} offline={offline} /> } : {}),
-  }), [title, screenColor, id, hasChat, settledAt, settleRunning, offline]);
+  const line = [project?.name, settings.computers.length ? settings.computer?.name : undefined].filter(Boolean).join(" · ") || undefined;
+  const menu = useMemo(
+    () => id && chat ? <ChatOptions chatKey={key} id={id} chat={chat} busy={busy} projects={projects} offline={offline} inList={!from} onMoveTo={moveTo} /> : null,
+    [key, id, chat, busy, projects, offline, from, moveTo],
+  );
   const retrySend = useCallback((requestId: string) => outbox.retry(requestId), [outbox]);
   if (!fresh && chat === null) {
     return <View style={{ flex: 1, backgroundColor: theme["--color-screen"] }}>
-      <Stack.Screen options={{ title: "Chat" }} />
+      <ChatHeader title="Chat" background={screenColor} menu={null} />
       <Empty title="This chat isn't here" message="It may have been deleted, or not synced to this computer yet." />
     </View>;
   }
@@ -431,11 +454,17 @@ export default function Thread() {
         onScrollToEnd={toLatest}
         lift={floatingControlLift}
       />
+      {answerLine && !shownNotice ? (
+        <Animated.View className="shrink-0 px-5 pb-2" entering={FadeInDown.duration(180)} exiting={FadeOut.duration(120)}>
+          <AppText accessibilityLiveRegion="polite" className="text-sm text-foreground-muted">{answerLine}</AppText>
+        </Animated.View>
+      ) : null}
       {shownNotice ? (
         <Animated.View className="shrink-0" entering={FadeInDown.duration(180)} exiting={FadeOut.duration(120)}>
           <ComposerErrorNotice message={shownNotice} onDismiss={dismissNotice} />
         </Animated.View>
       ) : null}
+      {moved}
       {waitsOnYou ? (
         <Animated.View
           className="w-full shrink-0 gap-3 self-center px-4 pb-3"
@@ -478,7 +507,7 @@ export default function Thread() {
           <View className="w-full bg-screen" onLayout={(event) => setAbovePx(Math.round(event.nativeEvent.layout.height))}><View className="w-full self-center px-[12px]" style={{ maxWidth: CONTENT_MAX_WIDTH + 24 }}>{above}</View></View>
           <Composer key={`${screenKey}:${started}:${again}`} serverId={serverId} draftKey={draftKey} busy={busy} replying={replying} bottomInset={composerBottomInset} room={composerRoom}
             focusFirst={fresh && !again && (!opening || started > 0)} model={composerModel} onModel={openSettings}
-            disabled={!writable} onSend={send} onStop={stop} />
+            disabled={!writable} onSend={send} onStop={stop} stopping={stopping} />
         </View>
       )}
     </View>
@@ -486,7 +515,9 @@ export default function Thread() {
 
   return (
     <View style={{ flex: 1, backgroundColor: theme["--color-screen"] }} onLayout={onScreenLayout}>
-      {fresh ? <NewChatHeader chatKey={key} serverId={serverId} background={screenColor} /> : <Stack.Screen options={screenOptions} />}
+      {fresh ? <NewChatHeader chatKey={key} serverId={serverId} background={screenColor} /> : (
+        <ChatHeader title={title} line={line} background={screenColor} menu={menu} />
+      )}
       <View className="px-4" onLayout={(event) => { if (fresh) setNoticePx(Math.round(event.nativeEvent.layout.height)); }}>
         {/* What the line over the composer says is enough, unless there is something to do about it, or nothing to write in. */}
         {readOnly || !(fresh || writable) || connection.status === "outdated" || connection.status === "unauthorized" || (connection.status === "offline" && (connection.cause === "network" || connection.cause === "tailscale")) ? <ConnectionBanner /> : null}
@@ -500,7 +531,8 @@ export default function Thread() {
           {...(COMPOSER_OVERLAYS ? { contentInsetEndAdjustment, keyboardOffset: composerBottomInset } : {})} />
         {/* Until a chat's first page comes (one held in memory comes at once), its layout shows with nothing in it. */}
         {asking ? (
-          <Question chatKey={key} serverId={serverId} areaHeight={questionArea} composerHeight={composerHeight} keyboardOffset={composerBottomInset} hidden={tight} onStart={start} onHeight={setQuestionPx}>
+          <Question chatKey={key} serverId={serverId} projects={projects} project={newIn} areaHeight={questionArea} composerHeight={composerHeight} keyboardOffset={composerBottomInset} hidden={tight} onStart={start} onHeight={setQuestionPx}>
+            {projects && !newIn ? <WhichProject serverId={serverId} projects={projects} /> : null}
             {settings.computers.length ? <WhereItRuns chat={settings} onOpen={openSettings} /> : null}
           </Question>
         ) : null}

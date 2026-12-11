@@ -10,11 +10,14 @@ import { NativeTabs } from "expo-router/native-tabs";
 import { Platform, View } from "react-native";
 import { useNeedsYouBadge } from "~/board/count";
 import { useUnseenBadge } from "~/chats/badge";
+import { openNewChat } from "~/chats/picks";
+import { shownProjectId } from "~/chats/projects";
 import { usePerry } from "~/perry/provider";
 import { WorkspaceTabDock } from "~/t3/features/layout/workspace/WorkspaceTabDock";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "~/t3/native/native-glass";
 import { useTodosBadge } from "~/todos/badge";
 import { useColors } from "~/theme";
+import { haptic } from "~/ui/haptic";
 
 /** Each tab's route, what it is called, its symbols and where it opens. */
 const TABS = [
@@ -67,13 +70,13 @@ function Tabs({ chatKey, serverId }: { chatKey: string; serverId: string }) {
   return (
     <View style={{ flex: 1 }}>
       {tabs}
-      <TabDock badges={badges} badgeColor={colors.destructive} />
+      <TabDock badges={badges} badgeColor={colors.destructive} serverId={serverId} />
     </View>
   );
 }
 
 /** T3's floating tabs and New chat, over the tabs (iOS 26). A chat opened from any tab covers them. */
-function TabDock({ badges, badgeColor }: { badges: Record<string, string | undefined>; badgeColor: string }) {
+function TabDock({ badges, badgeColor, serverId }: { badges: Record<string, string | undefined>; badgeColor: string; serverId: string }) {
   const router = useRouter();
   const navigation = useNavigationContainerRef();
   const target = tabsKey(useRootNavigationState() as Parameters<typeof tabsKey>[0]);
@@ -89,10 +92,16 @@ function TabDock({ badges, badgeColor }: { badges: Record<string, string | undef
       onSelectTab={(id) => {
         const tab = TABS.find((candidate) => candidate.id === id);
         if (!tab) return;
+        if (id !== selected) haptic.select();
         if (target) navigation.dispatch({ ...TabActions.jumpTo(tab.id), target });
         else router.navigate(tab.path);
       }}
-      compose={{ label: "New chat", disabled: false, onPress: () => router.push("/chat/new") }}
+      compose={{ label: "New chat", disabled: false, onPress: () => {
+        haptic.light();
+        // From a project's chats, in that project.
+        openNewChat(serverId, selected === "(chats)" ? shownProjectId(serverId) : undefined);
+        router.push("/chat/new");
+      } }}
     />
   );
 }

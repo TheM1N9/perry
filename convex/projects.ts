@@ -210,30 +210,35 @@ export const remove = mutation({
  * Move a chat into a project, or with null out of one. What it remembered for
  * its old project stays there, and what it kept to itself stays with it. A
  * chat already going is told on its next message (brain.prepareTurn).
+ * Answers with the computer the chat ran on before, which the project's own
+ * takes the place of. `ranOn` gives that back, to undo the move; null: none yet.
  */
 export const moveChat = mutation({
-  args: { key: vKey, id: v.id("conversations"), projectId: v.union(v.id("projects"), v.null()) },
-  returns: v.null(),
+  args: { key: vKey, id: v.id("conversations"), projectId: v.union(v.id("projects"), v.null()), ranOn: v.optional(v.union(v.string(), v.null())) },
+  returns: v.union(v.null(), v.object({ ranOn: v.union(v.string(), v.null()) })),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const chat = await ctx.db.get(args.id);
     if (!chat) throw new Error("Chat not found.");
     if (chat.projectId === (args.projectId ?? undefined)) return null;
     await assertWorkspaceIdle(ctx, chat);
+    const moved = { ranOn: chat.codexRunnerId ?? null };
+    // One removed meanwhile leaves the choice to Perry.
+    const runnerId = args.ranOn === undefined ? chat.codexRunnerId : (args.ranOn && ctx.db.normalizeId("runners", args.ranOn)) || undefined;
     const memberships = await ctx.db.query("workspaceFiles").withIndex("by_conversation", (q) => q.eq("conversationId", args.id)).collect();
     if (args.projectId === null) {
-      if (chat.projectId) await ctx.db.patch(chat._id, { projectId: undefined, resume: undefined, codexThreadId: undefined });
+      if (chat.projectId) await ctx.db.patch(chat._id, { projectId: undefined, resume: undefined, codexThreadId: undefined, codexRunnerId: runnerId });
       for (const row of memberships) await ctx.db.patch(row._id, { projectId: undefined });
-      return null;
+      return moved;
     }
     if (chat.contactId) throw new ArgumentError("Perry's chats with other people stay out of projects, so nothing of yours reaches them.");
     if (!canJoin(chat)) throw new ArgumentError("Your Telegram and WhatsApp chats are about everything, so they stay out of projects.");
     const project = await ctx.db.get(args.projectId);
     if (!project) throw new Error("This project was deleted.");
     if (project.workspaceRequestId) throw new ArgumentError("Wait for this project's workspace to finish moving.");
-    await ctx.db.patch(chat._id, { projectId: args.projectId, resume: undefined, codexThreadId: undefined, codexRunnerId: project.workspace?.runnerId ?? project.runnerId ?? chat.codexRunnerId });
+    await ctx.db.patch(chat._id, { projectId: args.projectId, resume: undefined, codexThreadId: undefined, codexRunnerId: project.workspace?.runnerId ?? project.runnerId ?? runnerId });
     for (const row of memberships) await ctx.db.patch(row._id, { projectId: args.projectId });
-    return null;
+    return moved;
   },
 });
 

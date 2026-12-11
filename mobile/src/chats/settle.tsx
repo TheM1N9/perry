@@ -4,7 +4,7 @@
  * none of it, and the app then shows none of it. The list's swipe and notice are T3's (src/t3/features/home).
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { AccessibilityInfo, Alert, Pressable, StyleSheet, View } from "react-native";
+import { AccessibilityInfo, Pressable, StyleSheet, View } from "react-native";
 import { BackendError, functionName } from "@/client/backend";
 import { useConvex, useMutation } from "@/client/react";
 import { api } from "@/convex/_generated/api";
@@ -13,6 +13,7 @@ import { deletesIn } from "@/lib/settled";
 import { usePerry } from "~/perry/provider";
 import { font, radius, space, TARGET, useColors } from "~/theme";
 import { Text } from "~/ui";
+import { haptic } from "~/ui/haptic";
 
 export type Retention = { autoSettleDays: number | null; deleteSettledDays: number | null; lastCleanup: { at: number; chats: number; bytes: number } | null };
 
@@ -59,6 +60,7 @@ export function useSettleChat(key: string) {
   // Each settle or unsettle numbers its notice: an older one's answer doesn't take a newer one's notice.
   const latest = useRef(0);
   const settle = async (chat: { id: string; title: string }): Promise<boolean> => {
+    haptic.light();
     const op = ++latest.current;
     // Undo shows as the row leaves, as T3's does; Perry's answer can still turn it into a note or a refusal. Its
     // seconds count from that answer, so a slow one doesn't eat them; until then it waits for as long as a send might.
@@ -83,6 +85,7 @@ export function useSettleChat(key: string) {
   const unsettle = async (chat: { id: string; title: string }, asUndo = false): Promise<boolean> => {
     // An Undo of a settle Perry refused, or of a chat that was already settled, has nothing to undo; the notice says so.
     // Numbered before the wait: a settle that starts meanwhile is newer, and keeps its notice.
+    if (asUndo) haptic.light();
     const before = latest.current;
     // An Undo tapped before Perry answered the settle: the answer doesn't bring its notice back for five more seconds.
     if (asUndo) current.current = null;
@@ -101,26 +104,15 @@ export function useSettleChat(key: string) {
   return { settle, unsettle, undo, dismiss };
 }
 
-/** In an open chat's header: Settle, or Unsettle once it is; refused with why while Perry is replying. */
-export function SettleControl({ id, title, settled, running, offline }: { id: string; title: string; settled: boolean; running: boolean; offline: boolean }) {
-  const { session } = usePerry();
-  const colors = useColors();
-  const { settle, unsettle, undo, dismiss } = useSettleChat(session!.server.key);
-  const why = settled ? null : running ? "Perry is still replying here." : null;
-  // The line above the chat says it settled; only a refusal needs saying here.
-  useEffect(() => {
-    if (!undo) return;
-    if (undo.error) Alert.alert(undo.error);
-    dismiss();
-  }, [undo, dismiss]);
-  const off = offline || Boolean(why);
-  return (
-    <Pressable testID="settle-button" accessibilityRole="button" accessibilityLabel={settled ? "Unsettle" : "Settle"} accessibilityHint={why ?? undefined} accessibilityState={{ disabled: off }}
-      disabled={off} onPress={() => void (settled ? unsettle({ id, title }) : settle({ id, title }))} hitSlop={8}
-      style={({ pressed }) => ({ minHeight: TARGET, minWidth: TARGET, alignItems: "center", justifyContent: "center", opacity: off ? 0.4 : pressed ? 0.6 : 1 })}>
-      <Text style={{ color: colors.primary, ...font("medium") }}>{settled ? "Unsettle" : "Settle"}</Text>
-    </Pressable>
-  );
+/** The Chats list while it is there: a chat settled from inside is settled on the list it goes back to, where its Undo shows. */
+let list: ((chat: { id: string; title: string }) => void) | null = null;
+export function onSettle(settle: (chat: { id: string; title: string }) => void): () => void {
+  list = settle;
+  return () => { if (list === settle) list = null; };
+}
+export function settleInList(chat: { id: string; title: string }): boolean {
+  list?.(chat);
+  return list !== null;
 }
 
 /** Above a settled chat: since when, when it goes, and the way back (T3's status line). */

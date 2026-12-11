@@ -240,16 +240,16 @@ export const setRetention = mutation({
 
 /**
  * How many chats the phone's Settled row holds: those listChatsPage gives with `settled: true`, and with `personal`
- * only the owner's own, without a schedule's (the phone's Chats leaves those to the Board).
+ * only the owner's own, without a schedule's (the phone's Chats leaves those to the Board). `projectId`: that project's.
  */
 export const settledCount = query({
-  args: { key: v.string(), personal: v.optional(v.boolean()) },
+  args: { key: v.string(), personal: v.optional(v.boolean()), projectId: v.optional(v.string()) },
   returns: v.number(),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     let count = 0;
     for await (const chat of ctx.db.query("conversations").withIndex("by_settled", (q) => q.gt("settledAt", 0))) {
-      if (args.personal && chat.jobId) continue;
+      if ((args.personal && chat.jobId) || (args.projectId && chat.projectId !== args.projectId)) continue;
       if (isSettled(chat) && (LISTED as readonly string[]).includes(chat.channel) && !await riffChat(ctx, chat._id)) count += 1;
     }
     return count;

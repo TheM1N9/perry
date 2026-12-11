@@ -14,6 +14,7 @@ import type { PendingApproval } from "@/convex/approvals";
 import { decide, describeSettled, type Outcome } from "~/needs-you/decide";
 import { TASK_REPLIES, useQuestionAnswers, useTaskAnswer, type TaskQuestionItem } from "~/needs-you/questions";
 import { usePerry } from "~/perry/provider";
+import { haptic } from "~/ui/haptic";
 import { useUnsent } from "~/perry/unsent";
 import { PendingApprovalCard, type ApprovalDecision, type PendingApprovalCardProps } from "~/t3/features/threads/PendingApprovalCard";
 import { PendingUserInputCard, type PendingUserInputCardProps, type PendingUserInputQuestion } from "~/t3/features/threads/PendingUserInputCard";
@@ -112,9 +113,14 @@ export function ApprovalDock({ approvals, offline, maxHeight, onAnswering, onOut
     if (responding !== null || offline || requestId !== approval.id) return;
     setResponding(requestId);
     onAnswering(requestId);
+    if (decision === "decline") haptic.light();
+    onOutcome({ tone: "quiet", text: "Sending your answer…", pending: true });
     const outcome = await decide(client, key, approval, decision);
     // An answer that went through keeps the buttons off until the card goes; any other can be tried again.
     if (outcome.tone !== "quiet") setResponding((current) => current === requestId ? null : current);
+    // An answer that came too late (settled elsewhere) is news, not a failure.
+    if (outcome.tone === "warning") { if (!outcome.about) haptic.error(); }
+    else if (decision !== "decline") haptic.success();
     onOutcome(outcome);
   };
   return <PendingApprovalCard canOperateThread={!offline} approval={approval} count={approvals.length} respondingApprovalId={responding} onRespond={respond} {...(maxHeight ? { maxHeight } : {})} />;
@@ -143,7 +149,7 @@ function ReplyQuestion({ request, layout, onAnswering, onAnswered }: { request: 
       onSelectOption={(question, value) => form.choose(source(question), value)}
       onChangeCustomAnswer={(question, value) => form.write(source(question), value)}
       answered={!form.unanswered} responding={form.busy} error={form.error || null}
-      onSubmit={async () => { onAnswering(request._id); if (await form.send()) onAnswered(); }} />
+      onSubmit={async () => { onAnswering(request._id); if (await form.send()) { haptic.success(); onAnswered(); } else haptic.error(); }} />
   );
 }
 
@@ -167,7 +173,7 @@ function TaskQuestion({ item, layout, onAnswered }: { item: TaskQuestionItem; la
       onSubmit={async () => {
         if (sending.current) return;
         sending.current = true;
-        try { if (await task.send(answer)) onAnswered(); } finally { sending.current = false; }
+        try { if (await task.send(answer)) { haptic.success(); onAnswered(); } else haptic.error(); } finally { sending.current = false; }
       }} />
   );
 }

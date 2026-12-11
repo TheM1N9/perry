@@ -21,6 +21,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { sizeOf, uploadFile, type LocalFile } from "~/chats/files";
 import { usePerry } from "~/perry/provider";
 import { skewMessage, UPDATE_PERRY_TO_RECORD } from "~/perry/skew";
+import { haptic } from "~/ui/haptic";
 
 /** Each file holds this much recording: short enough for a long meeting to be written down as it goes (and for Perry's local Whisper, which reads ten minutes at most). */
 export const PIECE_MS = 8 * 60_000;
@@ -163,6 +164,7 @@ export function useMeetingRecording() {
     state.busy = true;
     const work = (async () => {
       try {
+        haptic.warning();
         await closePiece();
         setPhaseNow("paused");
         if (state.mounted) setNotice(why);
@@ -185,6 +187,8 @@ export function useMeetingRecording() {
         setPhaseNow("idle");
         return setProblem({ message: "Perry can't use the microphone. Allow it in the phone's Settings → Perry, then try again.", settings: true });
       }
+      // Felt first: while the phone is set to record, iOS keeps haptics quiet.
+      haptic.rigid();
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, allowsBackgroundRecording: true });
       const meeting = await client.mutation(api.meetings.startPhone, { key, ...(title.trim() ? { title: title.trim() } : {}) });
       state.id = meeting.id;
@@ -199,6 +203,7 @@ export function useMeetingRecording() {
       state.id = null;
       void setAudioModeAsync({ allowsRecording: false, allowsBackgroundRecording: false }).catch(() => {});
       setPhaseNow("idle");
+      haptic.error();
       if (state.mounted) setProblem({ message: skewMessage(error, (e) => `Couldn't start recording: ${e instanceof Error ? e.message : String(e)}`, UPDATE_PERRY_TO_RECORD) });
     }
   }, [client, key, openRecorder, recorder]);
@@ -206,6 +211,7 @@ export function useMeetingRecording() {
   const pauseRecording = useCallback(async () => {
     const state = run.current;
     if (state.phase !== "recording" || state.busy) return;
+    haptic.medium();
     state.pieceBase = pieceMs();
     state.since = 0;
     try { recorder.pause(); state.resumable = true; } catch { /* Ended already: the status update says so. */ }
@@ -218,12 +224,14 @@ export function useMeetingRecording() {
     state.busy = true;
     const work = (async () => {
       try {
+        haptic.light();
         setNotice(null);
         // A piece the system ended is begun again as a new one; a paused one carries on.
         if (state.open && state.resumable) { recorder.record(); state.since = Date.now(); state.resumable = false; }
         else await openRecorder();
         setPhaseNow("recording");
       } catch (error) {
+        haptic.error();
         if (state.mounted) setProblem({ message: `Couldn't continue recording: ${error instanceof Error ? error.message : String(error)}` });
       } finally { state.busy = false; state.work = null; }
     })();
@@ -241,8 +249,10 @@ export function useMeetingRecording() {
     while (state.work) await state.work.catch(() => {});
     if (!state.id || (state.phase !== "recording" && state.phase !== "paused")) return;
     state.busy = true;
+    haptic.medium();
     setPhaseNow("finishing");
     const id = state.id;
+    let finished = false;
     try {
       await closePiece();
       await drain();
@@ -251,11 +261,13 @@ export function useMeetingRecording() {
         await client.mutation(api.meetings.abandonPhone, { key, id }).catch(() => {});
         state.id = null;
         setPhaseNow("idle");
+        haptic.error();
         if (state.mounted) setProblem({ message: state.failed ? "The recording couldn't be sent to Perry. Check the connection and try again." : "Nothing was recorded." });
         return;
       }
       await client.mutation(api.meetings.finishPhone, { key, id });
       state.id = null;
+      finished = true;
       if (state.mounted) {
         if (state.failed) setNotice(`${state.failed === 1 ? "One part" : `${state.failed} parts`} of the recording couldn't be sent, so the notes may miss some of it.`);
         setDoneId(id);
@@ -264,10 +276,12 @@ export function useMeetingRecording() {
     } catch (error) {
       // Still recording as far as Perry knows: closed by itself after a few minutes with what it has.
       setPhaseNow("idle");
+      haptic.error();
       if (state.mounted) setProblem({ message: `Couldn't finish the meeting: ${error instanceof Error ? error.message : String(error)}` });
     } finally {
       state.busy = false;
-      void setAudioModeAsync({ allowsRecording: false, allowsBackgroundRecording: false }).catch(() => {});
+      // The write-up is under way: felt once the phone is out of recording mode, which is when iOS lets haptics through.
+      void setAudioModeAsync({ allowsRecording: false, allowsBackgroundRecording: false }).catch(() => {}).then(() => { if (finished) haptic.success(); });
     }
   }, [client, key, closePiece, drain]);
 
@@ -313,7 +327,7 @@ export function useMeetingRecording() {
         state.busy = true;
         state.work = (async () => {
           try { await closePiece(); await openRecorder(); }
-          catch (error) { setPhaseNow("paused"); setNotice(`Recording stopped: ${error instanceof Error ? error.message : String(error)}`); }
+          catch (error) { haptic.error(); setPhaseNow("paused"); setNotice(`Recording stopped: ${error instanceof Error ? error.message : String(error)}`); }
           finally { state.busy = false; state.work = null; }
         })();
       }
