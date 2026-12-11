@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
-import { calendarItems, calendarPage, joinable, meetingsIn, templateOf, transcriptText, writtenUp, TYPED_HEADING, type MeetingTemplate, type Upcoming } from "./lib/meetings";
+import { calendarItems, calendarPage, checkTemplate, guidanceOf, joinable, meetingsIn, templateChoices, templateOf, transcriptText, wordsOf, writtenUp, TEMPLATES_MAX, TYPED_HEADING, type CustomTemplate, type MeetingTemplate, type TemplateChoice, type Upcoming } from "./lib/meetings";
 import { noteHref } from "./lib/notes";
 import { timezoneOf } from "./jobs";
 import { insertPage, removePage, scrubbed, writePage } from "./pages";
@@ -41,6 +41,8 @@ const MOST_ATTEMPTS = 3;
 const WRITING_TTL_MS = 24 * 60 * 60_000;
 /** The calendar is read this far ahead. */
 const LOOK_AHEAD_MS = 24 * 60 * 60_000;
+/** A follow-up draft nobody wrote by then (counted from when a runner took it, else from when it was asked for) says so, rather than saying "writing" for ever. */
+const FOLLOW_UP_TTL_MS = 15 * 60_000;
 /** "Started by mistake?" can throw away a meeting that ended this recently, and none older. */
 const DISCARD_MS = 10 * 60_000;
 /** A phone's recording whose pieces are still being written down is given this long without one finishing. */
@@ -57,7 +59,9 @@ export type MeetingSummary = {
 export type MeetingView = MeetingSummary & {
   summary: string; thoughts: string;
   joinUrl?: string; attendees?: string[]; template: MeetingTemplate; heard?: { mic: boolean; system: boolean; systemWhy?: string }; droppedMs?: number; stopAsked: boolean;
-  actions: Array<{ text: string; owner?: string; added: boolean }>;
+  actions: Array<{ text: string; owner?: string; quote?: string; at?: number; added: boolean }>;
+  /** The last follow-up email drafted from these notes, kept so reopening shows it. While it is being written again, the earlier draft stays. */
+  followUp?: { state: "writing" | "done" | "failed"; at: number; subject?: string; body?: string; error?: string };
   /** The owner changed the page since the last write-up, so writing it again would replace that. */
   editedSince: boolean;
   /** Time left on someone's write-up, for "waiting for an engine". */
@@ -108,6 +112,21 @@ async function mine(ctx: { db: QueryCtx["db"] }, id: Id<"meetings">): Promise<Do
   const meeting = await ctx.db.get(id);
   if (!meeting) throw new Error("This meeting was deleted.");
   return meeting;
+}
+
+/** The templates the owner wrote. */
+const customTemplates = async (ctx: { db: QueryCtx["db"] }): Promise<CustomTemplate[]> => (await ctx.db.query("installation").first())?.meetingTemplates ?? [];
+
+/** A finished page split into what Perry wrote and what the owner typed, as `get` shows them. */
+function sectionsOf(meeting: Doc<"meetings">, content: string): { summary: string; thoughts: string } {
+  const written = meeting.writtenRevision !== undefined;
+  const divider = `\n\n## ${TYPED_HEADING}\n\n`;
+  const exact = meeting.typed?.trim() ? content.indexOf(`${divider}${meeting.typed.trim()}`) : -1;
+  const boundary = exact >= 0 ? exact : meeting.typed?.trim() ? content.indexOf(divider) : -1;
+  return {
+    summary: written ? (boundary >= 0 ? content.slice(0, boundary) : content) : "",
+    thoughts: written ? (boundary >= 0 ? content.slice(boundary + divider.length).trim() : meeting.typed ?? "") : content,
+  };
 }
 
 // --- The pet ---------------------------------------------------------------------------------------
@@ -436,23 +455,21 @@ export const get = query({
     const meeting = id ? await ctx.db.get(id) : null;
     if (!meeting) return null;
     const note = meeting.noteId ? await ctx.db.get(meeting.noteId) : null;
-    const content = note?.content ?? "";
-    const written = meeting.writtenRevision !== undefined;
-    const divider = `\n\n## ${TYPED_HEADING}\n\n`;
-    const exact = meeting.typed?.trim() ? content.indexOf(`${divider}${meeting.typed.trim()}`) : -1;
-    const boundary = exact >= 0 ? exact : meeting.typed?.trim() ? content.indexOf(divider) : -1;
+    const { summary, thoughts } = sectionsOf(meeting, note?.content ?? "");
+    const followUp = meeting.followUp;
     return {
       ...summaryOf(meeting),
-      summary: written ? (boundary >= 0 ? content.slice(0, boundary) : content) : "",
-      thoughts: written ? (boundary >= 0 ? content.slice(boundary + divider.length).trim() : meeting.typed ?? "") : content,
+      summary,
+      thoughts,
       ...(!note ? { noteId: undefined } : {}),
       ...(meeting.joinUrl ? { joinUrl: meeting.joinUrl } : {}),
       ...(meeting.attendees ? { attendees: meeting.attendees } : {}),
       ...(meeting.heard ? { heard: meeting.heard } : {}),
       ...(meeting.droppedMs ? { droppedMs: meeting.droppedMs } : {}),
-      template: templateOf(meeting.template),
+      template: templateOf(meeting.template, await customTemplates(ctx)),
       stopAsked: meeting.stopAsked === true,
-      actions: (meeting.actions ?? []).map((action) => ({ text: action.text, ...(action.owner ? { owner: action.owner } : {}), added: Boolean(action.todoId) })),
+      actions: (meeting.actions ?? []).map((action) => ({ text: action.text, ...(action.owner ? { owner: action.owner } : {}), ...(action.quote ? { quote: action.quote } : {}), ...(action.at !== undefined ? { at: action.at } : {}), added: Boolean(action.todoId) })),
+      ...(followUp ? { followUp: { state: followUp.state, at: followUp.at, ...(followUp.subject !== undefined ? { subject: followUp.subject } : {}), ...(followUp.body !== undefined ? { body: followUp.body } : {}), ...(followUp.error ? { error: followUp.error } : {}) } } : {}),
       editedSince: Boolean(note && meeting.writtenRevision !== undefined && note.revision !== meeting.writtenRevision),
       ...(meeting.status === "writing" && meeting.endedAt ? { writingSince: meeting.endedAt } : {}),
     };
@@ -509,7 +526,7 @@ export const setTemplate = mutation({
     assertDashboardKey(args.key);
     const meeting = await mine(ctx, args.id);
     if (meeting.status !== "asked" && meeting.status !== "listening") return null;
-    await ctx.db.patch(args.id, { template: templateOf(args.template) });
+    await ctx.db.patch(args.id, { template: templateOf(args.template, await customTemplates(ctx)) });
     return null;
   },
 });
@@ -523,7 +540,7 @@ export const regenerate = mutation({
     const meeting = await mine(ctx, args.id);
     if (meeting.status === "listening" || meeting.status === "asked") throw new Error("It's still listening to this call.");
     if (meeting.status === "writing") throw new Error("Perry is already writing this up.");
-    await ctx.db.patch(args.id, { status: "writing", attempts: 0, claim: undefined, claimedAt: undefined, error: undefined, endedAt: meeting.endedAt ?? Date.now(), ...(args.template ? { template: templateOf(args.template) } : {}) });
+    await ctx.db.patch(args.id, { status: "writing", attempts: 0, claim: undefined, claimedAt: undefined, error: undefined, endedAt: meeting.endedAt ?? Date.now(), ...(args.template ? { template: templateOf(args.template, await customTemplates(ctx)) } : {}) });
     return null;
   },
 });
@@ -578,6 +595,47 @@ export const remove = mutation({
   },
 });
 
+/** Every template to choose from: the built-in ones, then the owner's. */
+export const templates = query({
+  args: { key: vKey },
+  handler: async (ctx, args): Promise<TemplateChoice[]> => {
+    assertDashboardKey(args.key);
+    return templateChoices(await customTemplates(ctx));
+  },
+});
+
+/** A new template of the owner's, or `id`'s changed. A meeting written up with one keeps its notes if the template changes later. */
+export const saveTemplate = mutation({
+  args: { key: vKey, id: v.optional(v.string()), label: v.string(), guidance: v.string() },
+  returns: v.string(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const install = await ctx.db.query("installation").first();
+    if (!install) throw new Error("Run pnpm run setup first.");
+    const own = install.meetingTemplates ?? [];
+    const index = args.id ? own.findIndex((item) => item.id === args.id) : -1;
+    if (args.id && index < 0) throw new Error("This template was deleted.");
+    if (index < 0 && own.length >= TEMPLATES_MAX) throw new Error(`Keep to ${TEMPLATES_MAX} templates of your own; delete one first.`);
+    const { label, guidance } = checkTemplate(args, own.filter((_, at) => at !== index));
+    const id = index >= 0 ? own[index].id : `custom-${crypto.randomUUID().slice(0, 8)}`;
+    const next = index >= 0 ? own.map((item, at) => (at === index ? { id, label, guidance } : item)) : [...own, { id, label, guidance }];
+    await ctx.db.patch(install._id, { meetingTemplates: next });
+    return id;
+  },
+});
+
+/** One of the owner's templates goes; the built-in ones cannot. A meeting that had chosen it is written up as General. */
+export const removeTemplate = mutation({
+  args: { key: vKey, id: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const install = await ctx.db.query("installation").first();
+    if (install?.meetingTemplates?.some((item) => item.id === args.id)) await ctx.db.patch(install._id, { meetingTemplates: install.meetingTemplates.filter((item) => item.id !== args.id) });
+    return null;
+  },
+});
+
 export const settings = query({
   args: { key: vKey },
   handler: async (ctx, args) => {
@@ -621,7 +679,7 @@ export const pendingNotes = query({
 /** Take one, with all it needs. Null when it is gone or taken. */
 export const claimNotes = mutation({
   args: { token: v.string(), id: v.id("meetings") },
-  handler: async (ctx, args): Promise<{ claim: string; title: string; named: boolean; transcript: string; typed: string; template: MeetingTemplate; attendees: string[] } | null> => {
+  handler: async (ctx, args): Promise<{ claim: string; title: string; named: boolean; transcript: string; typed: string; template: MeetingTemplate; guidance: string; attendees: string[] } | null> => {
     await authenticate(ctx, args.token);
     if (await pausedAt(ctx)) return null;
     const meeting = await ctx.db.get(args.id);
@@ -630,13 +688,15 @@ export const claimNotes = mutation({
     const claim = crypto.randomUUID();
     await ctx.db.patch(args.id, { claimedAt: now, claim });
     const note = meeting.noteId ? await ctx.db.get(meeting.noteId) : null;
+    const custom = await customTemplates(ctx);
     return {
       claim,
       title: meeting.title,
       named: meeting.named === true,
       transcript: transcriptText(await segmentsOf(ctx, args.id)),
       typed: meeting.typed ?? note?.content ?? "",
-      template: templateOf(meeting.template),
+      template: templateOf(meeting.template, custom),
+      guidance: guidanceOf(meeting.template, custom),
       attendees: meeting.attendees ?? [],
     };
   },
@@ -671,7 +731,7 @@ export const retryNotes = internalMutation({
 export const finishNotes = mutation({
   args: {
     token: v.string(), id: v.id("meetings"), claim: v.string(), title: v.optional(v.string()), markdown: v.optional(v.string()),
-    actions: v.optional(v.array(v.object({ text: v.string(), owner: v.optional(v.string()) }))), error: v.optional(v.string()),
+    actions: v.optional(v.array(v.object({ text: v.string(), owner: v.optional(v.string()), quote: v.optional(v.string()), at: v.optional(v.number()) }))), error: v.optional(v.string()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -697,12 +757,102 @@ export const finishNotes = mutation({
     const typed = meeting.typed ?? note!.content;
     await writePage(ctx, note!, { title, content: writtenUp(clean.text, typed) }, { by: "assistant", outside: true });
     const revision = (await ctx.db.get(note!._id))!.revision;
+    // What was said in the call is outside text: a quote is kept as the page's lines are, with secrets left out.
+    const actions: NonNullable<Doc<"meetings">["actions"]> = [];
+    // The runner knows the start of a run of talk; the quote's own phrase is placed to the second here.
+    const phrases = (args.actions ?? []).some((action) => action.quote?.trim()) ? (await segmentsOf(ctx, args.id)).sort((a, b) => a.startMs - b.startMs).map((segment) => ({ startMs: segment.startMs, words: wordsOf(segment.text) })) : [];
+    for (const action of (args.actions ?? []).slice(0, 50)) {
+      const text = action.text.slice(0, 300);
+      const quote = action.quote?.trim() ? (await scrubbed(ctx, action.quote.trim().slice(0, 300))).text : "";
+      const todoId = meeting.actions?.find((old) => old.text === text)?.todoId;
+      const needle = quote ? wordsOf(action.quote!) : "";
+      const exact = needle.length >= 8 ? phrases.find((phrase) => phrase.words.includes(needle))?.startMs : undefined;
+      actions.push({
+        text,
+        ...(action.owner?.trim() ? { owner: action.owner.trim().slice(0, 80) } : {}),
+        ...(quote ? { quote } : {}),
+        ...(exact !== undefined ? { at: exact } : action.at !== undefined && Number.isFinite(action.at) && action.at >= 0 ? { at: Math.floor(action.at) } : {}),
+        // A new write-up's actions are new, but what is already on the to-do list stays marked.
+        ...(todoId ? { todoId } : {}),
+      });
+    }
     await ctx.db.patch(args.id, {
       title, status: "done", typed, writtenRevision: revision, writtenAt: Date.now(), claim: undefined, claimedAt: undefined, attempts: 0,
-      // A new write-up's actions are new, but what is already on the to-do list stays marked.
-      actions: (args.actions ?? []).slice(0, 50).map((action) => ({ text: action.text.slice(0, 300), ...(action.owner ? { owner: action.owner.slice(0, 80) } : {}), ...(meeting.actions?.find((old) => old.text === action.text)?.todoId ? { todoId: meeting.actions.find((old) => old.text === action.text)!.todoId } : {}) })),
+      actions,
     });
     await ctx.scheduler.runAfter(0, internal.notify.app, { kind: "meeting", id: args.id, askedAt: Date.now() });
+    return null;
+  },
+});
+
+// --- The follow-up email ---------------------------------------------------------------------------
+
+/** "Draft follow-up": a runner writes an email from the finished notes. The last draft stays on the meeting; asking again replaces it. */
+export const draftFollowUp = mutation({
+  args: { key: vKey, id: v.id("meetings") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const meeting = await mine(ctx, args.id);
+    if (meeting.status !== "done") throw new Error("A follow-up is drafted from finished notes.");
+    const now = Date.now();
+    const prior = meeting.followUp;
+    if (prior?.state === "writing" && now - prior.at < FOLLOW_UP_TTL_MS) return null;
+    // The earlier draft stays while the new one is written, and if it fails.
+    await ctx.db.patch(args.id, { followUp: { state: "writing", at: now, ...(prior?.subject !== undefined ? { subject: prior.subject } : {}), ...(prior?.body !== undefined ? { body: prior.body } : {}), ...(prior?.writtenAt ? { writtenAt: prior.writtenAt } : {}) } });
+    return null;
+  },
+});
+
+/** Meetings waiting for a follow-up draft; only ids, as `pendingNotes`. */
+export const pendingFollowUps = query({
+  args: { token: v.string() },
+  handler: async (ctx, args): Promise<Array<{ id: Id<"meetings">; engine?: EngineKind }>> => {
+    await authenticate(ctx, args.token);
+    if (await pausedAt(ctx)) return [];
+    const engine = (await ctx.db.query("installation").first())?.meetingEngine;
+    // Finished meetings, each a small row (words are in another table): a draft may be asked for on any of them.
+    const rows = await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "done")).collect();
+    return rows.filter((row) => row.followUp?.state === "writing" && !row.followUp.claim).slice(0, 3).map((row) => ({ id: row._id, ...(engine ? { engine } : {}) }));
+  },
+});
+
+/** Take one, with what the email is written from: the notes without the owner's own typing, the action items and who was invited. */
+export const claimFollowUp = mutation({
+  args: { token: v.string(), id: v.id("meetings") },
+  handler: async (ctx, args): Promise<{ claim: string; title: string; notes: string; actions: Array<{ text: string; owner?: string }>; attendees: string[] } | null> => {
+    await authenticate(ctx, args.token);
+    if (await pausedAt(ctx)) return null;
+    const meeting = await ctx.db.get(args.id);
+    if (meeting?.status !== "done" || meeting.followUp?.state !== "writing" || meeting.followUp.claim) return null;
+    const claim = crypto.randomUUID();
+    await ctx.db.patch(args.id, { followUp: { ...meeting.followUp, claim, claimedAt: Date.now() } });
+    const note = meeting.noteId ? await ctx.db.get(meeting.noteId) : null;
+    return {
+      claim, title: meeting.title, notes: sectionsOf(meeting, note?.content ?? "").summary.trim(),
+      actions: (meeting.actions ?? []).map((action) => ({ text: action.text, ...(action.owner ? { owner: action.owner } : {}) })),
+      attendees: meeting.attendees ?? [],
+    };
+  },
+});
+
+/** The draft, or why not. Saved as outside text, as the write-up is: a call's words are in it. */
+export const finishFollowUp = mutation({
+  args: { token: v.string(), id: v.id("meetings"), claim: v.string(), subject: v.optional(v.string()), body: v.optional(v.string()), error: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await authenticate(ctx, args.token);
+    const meeting = await ctx.db.get(args.id);
+    const prior = meeting?.followUp;
+    if (!meeting || prior?.state !== "writing" || prior.claim !== args.claim) return null;
+    const { claim: _claim, claimedAt: _claimedAt, ...kept } = prior;
+    if (!args.body?.trim()) {
+      await ctx.db.patch(args.id, { followUp: { ...kept, state: "failed", error: `Perry couldn't draft this: ${(args.error ?? "no answer").slice(0, 300)}` } });
+      return null;
+    }
+    const subject = (await scrubbed(ctx, (args.subject ?? "").trim().slice(0, 200))).text;
+    const body = (await scrubbed(ctx, args.body.trim().slice(0, 8000))).text;
+    await ctx.db.patch(args.id, { followUp: { at: prior.at, state: "done", subject, body, writtenAt: Date.now() } });
     return null;
   },
 });
@@ -756,6 +906,12 @@ export const sweep = internalMutation({
     for (const row of await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "writing")).collect()) {
       if ((row.endedAt ?? row.startedAt) < now - WRITING_TTL_MS) await ctx.db.patch(row._id, { status: "failed", error: "No engine was free to write this up. The transcript is safe; try again." });
       else if (row.claimedAt && row.claimedAt < now - CLAIM_MS) await ctx.db.patch(row._id, { claim: undefined, claimedAt: undefined });
+    }
+    for (const row of await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "done")).collect()) {
+      if (row.followUp?.state === "writing" && (row.followUp.claimedAt ?? row.followUp.at) < now - FOLLOW_UP_TTL_MS) {
+        const { claim: _claim, claimedAt: _claimedAt, ...kept } = row.followUp;
+        await ctx.db.patch(row._id, { followUp: { ...kept, state: "failed", error: "No engine was free to draft this. Try again." } });
+      }
     }
     return null;
   },

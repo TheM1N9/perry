@@ -319,6 +319,8 @@ export default defineSchema({
     meetingSpeech: v.optional(v.object({ provider: v.union(v.literal("local"), v.literal("groq")), model: v.union(v.literal("small"), v.literal("large-v3-turbo")), language: v.string(), vocabulary: v.string() })),
     /** The engine that writes calls up (Settings → Meetings); unset follows defaultEngine. Busy or out, the next one able does (runner). */
     meetingEngine: v.optional(vEngine),
+    /** Note templates the owner wrote, beside the built-in ones (convex/lib/meetings.ts). */
+    meetingTemplates: v.optional(v.array(v.object({ id: v.string(), label: v.string(), guidance: v.string() }))),
     meetingCalendar: v.optional(v.object({ at: v.number(), sources: v.array(v.string()), error: v.optional(v.string()) })),
     /** When the owner last wrote to Perry anywhere, so what goes unanswered can be told apart. */
     ownerWroteAt: v.optional(v.number()),
@@ -1160,7 +1162,20 @@ export default defineSchema({
     /** The page's revision after the last write-up: the owner has edited it since if it moved on. */
     writtenRevision: v.optional(v.number()),
     writtenAt: v.optional(v.number()),
-    actions: v.optional(v.array(v.object({ text: v.string(), owner: v.optional(v.string()), todoId: v.optional(v.id("todos")) }))),
+    /** `quote`: a short line from the transcript that shows where it came from; `at`: when in the call, in ms. */
+    actions: v.optional(v.array(v.object({ text: v.string(), owner: v.optional(v.string()), quote: v.optional(v.string()), at: v.optional(v.number()), todoId: v.optional(v.id("todos")) }))),
+    /** The last follow-up email drafted from the notes, and one being written now (meetings.ts). */
+    followUp: v.optional(v.object({
+      state: v.union(v.literal("writing"), v.literal("done"), v.literal("failed")),
+      /** When it was asked for. */
+      at: v.number(),
+      claim: v.optional(v.string()),
+      claimedAt: v.optional(v.number()),
+      subject: v.optional(v.string()),
+      body: v.optional(v.string()),
+      writtenAt: v.optional(v.number()),
+      error: v.optional(v.string()),
+    })),
     error: v.optional(v.string()),
   })
     .index("by_started", ["startedAt"])

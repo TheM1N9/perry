@@ -141,6 +141,7 @@ function Screens() {
       <Stack.Screen name="meeting/record" options={{ ...glass, title: "Record a meeting" }} />
       <Stack.Screen name="meeting/[id]/index" options={{ ...glass, title: "" }} />
       <Stack.Screen name="meeting/[id]/transcript" options={{ ...glass, title: "Transcript" }} />
+      <Stack.Screen name="meeting/[id]/follow-up" options={{ ...glass, title: "Follow-up" }} />
       {/* Settings, from the gear on Chats, and its pages. */}
       <Stack.Screen name="settings/index" options={{ ...glass, title: "Settings" }} />
       <Stack.Screen name="settings/notifications" options={{ ...glass, title: "Notifications" }} />
