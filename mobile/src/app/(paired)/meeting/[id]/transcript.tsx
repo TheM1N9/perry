@@ -5,9 +5,9 @@
  * while the page is open. The transcript kept with the meeting's notes (src/library/cache.ts) paints first and reads
  * offline.
  */
-import { Stack, useLocalSearchParams } from "expo-router";
-import { useEffect, useRef, useState } from "react";
-import { FlatList, View } from "react-native";
+import { router, Stack, useLocalSearchParams } from "expo-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { FlatList, Pressable, View } from "react-native";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { clockOf } from "@/convex/lib/meetings";
@@ -48,6 +48,13 @@ export default function Transcript() {
     scrolled.current = true;
     list.current?.scrollToIndex({ index: mark, viewPosition: 0.3, animated: false });
   }, [mark]);
+  // Each voice told apart, once, for the "Who spoke" row; naming one is for Perry to take, so nothing is shown offline or of a kept copy.
+  const voices = useMemo(() => {
+    if (segments.value === undefined) return [];
+    const seen = new Map<string, string>();
+    for (const segment of segments.value) if (segment.speaker && segment.text.trim()) seen.set(segment.speaker, segment.name ?? segment.speaker);
+    return [...seen].sort((a, b) => Number(a[0].slice(1)) - Number(b[0].slice(1)));
+  }, [segments.value]);
   const asSeen = segments.value === undefined && kept !== undefined && (offline || segments.unavailable);
   return (
     <View className="flex-1 bg-screen">
@@ -70,6 +77,20 @@ export default function Transcript() {
           <View className="gap-3">
             <ConnectionBanner />
             {asSeen ? <Text className="text-sm text-foreground-muted">Can't reach Perry. This is the transcript as last seen.</Text> : null}
+            {voices.length && !offline ? (
+              <View accessibilityLabel="Who spoke" className="gap-2">
+                <Text accessibilityRole="header" textRole="footnote" className="px-1 font-t3-medium text-foreground-muted">Who spoke</Text>
+                <View className="flex-row flex-wrap gap-2">
+                  {voices.map(([speaker, label]) => (
+                    <Pressable key={speaker} testID="meeting-speaker-chip" accessibilityRole="button" accessibilityLabel={`${label}. Rename`}
+                      onPress={() => router.push({ pathname: "/meeting/[id]/speaker", params: { id, speaker } })}
+                      className="min-h-[36px] max-w-full justify-center rounded-full border border-control-border bg-control px-3 active:opacity-70">
+                      <Text numberOfLines={1} className="text-sm text-foreground">{label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            ) : null}
           </View>
         }
         renderItem={({ item: segment, index }) => (
