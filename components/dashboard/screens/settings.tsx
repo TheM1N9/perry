@@ -624,7 +624,7 @@ function Manners() {
           <SettingRow key={item.kind} label={item.label} tip={item.tip} htmlFor={`notice-${item.kind}`}
             control={<Switch id={`notice-${item.kind}`} checked={manners?.notices[item.kind] !== false} disabled={!manners} aria-label={item.label}
               onCheckedChange={(on) => notices({ notices: { [item.kind]: on } }, `${item.label} ${on ? "on" : "off"}.`)} />}>
-            {item.kind === "brief" && manners?.notices.brief !== false && <div className="mt-3 flex flex-wrap items-center gap-3">
+            {item.kind === "brief" && manners && manners.notices.brief !== false && <div className="mt-3 flex flex-wrap items-center gap-3">
               <span className="text-sm text-muted-foreground">Sent at</span>
               <TimePicker aria-label="Daily brief time" value={briefAt} onValueChange={(next) => { briefLatest.current = next; setBriefAt(next); }}
                 onBlur={() => { if (briefLatest.current !== manners?.briefAt) notices({ briefAt: briefLatest.current }, `Daily brief at ${briefLatest.current}.`); }} />

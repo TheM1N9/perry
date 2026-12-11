@@ -56,8 +56,9 @@ export const sweep = internalMutation({
     const tasks = (await ctx.db.query("tasks").withIndex("by_status", (q) => q.eq("status", "blocked")).collect()).filter((task) => task.question && (task.decision?.snoozedUntil ?? 0) <= now).length;
     const waiting = [approvals ? plural(approvals, "approval") : "", questions ? plural(questions, "question") : "", tasks ? plural(tasks, "task") : ""].filter(Boolean);
     if (waiting.length) lines.push(`${waiting.join(", ")} waiting on you`);
-    if (todos.streak >= 2) lines.push(`A ${todos.streak}-day to-do streak`);
+    // A streak is company for a brief, not a reason for one.
     if (!lines.length) return null;
+    if (todos.streak >= 2) lines.push(`A ${todos.streak}-day to-do streak`);
     await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "brief", key: `brief:${today}`, topic: "brief", text: `Today:\n${lines.map((line) => `• ${line}`).join("\n")}` });
     return null;
   },
