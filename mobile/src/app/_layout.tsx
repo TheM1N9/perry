@@ -13,7 +13,7 @@ import { StyleSheet, useColorScheme, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { OverlayPortalHost } from "~/t3/components/ui/OverlayPortal";
-import { useSwitching } from "~/perry/pair-link";
+import { useHolding, useSwitching } from "~/perry/pair-link";
 import { PerryProvider, usePerry } from "~/perry/provider";
 import { useColors } from "~/theme";
 import { Loading } from "~/ui";
@@ -41,22 +41,24 @@ export default function RootLayout() {
 }
 
 /**
- * Pairing until there is a server, the tabs after. Switching to another Perry (src/perry/pair-link.ts), one "Pairing…"
+ * Pairing (app/pair) until there is a server, the tabs after. Switching to another Perry (src/perry/pair-link.ts), one "Pairing…"
  * covers both swaps, which happen without sliding, until the new pairing's tabs are up.
  */
 function Navigation() {
   const { ready, session } = usePerry();
   const switching = useSwitching();
+  // A pairing that just worked keeps the pairing screens up a moment, for the Connect button's tick (onboarding/flow.tsx).
+  const holding = useHolding();
   const colors = useColors();
   if (!ready) return null;
   const animation = switching ? "none" : undefined;
   return (
     <View style={styles.root}>
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
-        <Stack.Protected guard={session !== null}>
+        <Stack.Protected guard={session !== null && !holding}>
           <Stack.Screen name="(paired)" options={{ animation }} />
         </Stack.Protected>
-        <Stack.Protected guard={session === null}>
+        <Stack.Protected guard={session === null || holding}>
           <Stack.Screen name="pair" options={{ animation }} />
         </Stack.Protected>
       </Stack>

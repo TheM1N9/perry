@@ -1978,6 +1978,8 @@ export const getStatus = query({
     pairingExpiresAt?: number;
     telegramConfigured: boolean;
     onboarding: Onboarding;
+    /** The Get started checklist in the sidebar; unset on an install that never went through the welcome page. */
+    getStarted?: { dismissed: boolean; appConnected: boolean };
     assistantName: string;
     /** Unset until the owner chooses one: the welcome page asks first. */
     defaultEngine?: EngineKind;
@@ -2007,6 +2009,7 @@ export const getStatus = query({
       pairingExpiresAt: install.pairingExpiresAt,
       telegramConfigured: Boolean(telegramToken),
       onboarding: install.onboarding,
+      ...(install.getStarted ? { getStarted: install.getStarted } : {}),
       assistantName: persona.name,
       ...(install.defaultEngine ? { defaultEngine: install.defaultEngine } : {}),
     };
@@ -2150,6 +2153,38 @@ export const finishOnboarding = mutation({
   },
 });
 
+/**
+ * The welcome page's end: what the owner chose for the assistant and wrote about themselves is saved (none of it,
+ * when they skipped "Make it yours"), onboarding is done, and the Get started checklist begins. The dashboard
+ * opens on a new chat, where the assistant greets them by name; nothing is sent to the assistant here.
+ */
+export const completeOnboarding = mutation({
+  args: { key: vKey, name: v.optional(v.string()), personality: v.optional(v.string()), userMd: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    assertDashboardKey(args.key);
+    if (args.name !== undefined || args.personality !== undefined) {
+      await ctx.runMutation(internal.persona.writeIdentity, { name: args.name, personality: args.personality, by: "owner" });
+    }
+    const userMd = args.userMd?.trim();
+    if (userMd) await ctx.runMutation(internal.persona.writeUser, { text: userMd, by: "owner" });
+    await ctx.runMutation(internal.installation.setOnboarding, { state: "done" });
+    await ctx.runMutation(internal.installation.setGetStarted, { begin: true });
+    return null;
+  },
+});
+
+/** The Get started checklist: dismissed from the sidebar, or told an app was connected on the welcome page. */
+export const updateGetStarted = mutation({
+  args: { key: vKey, dismissed: v.optional(v.boolean()), appConnected: v.optional(v.boolean()) },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    assertDashboardKey(args.key);
+    await ctx.runMutation(internal.installation.setGetStarted, { dismissed: args.dismissed, appConnected: args.appConnected });
+    return null;
+  },
+});
+
 /** What the short welcome page already asked, so the first chat does not ask it again, and only that. */
 function alreadySaid(answered: { name: boolean; help: boolean }): string {
   const known = [answered.name && "what to call them", answered.help && "what they want help with"].filter(Boolean);
@@ -2164,6 +2199,7 @@ export const skipOnboarding = mutation({
   handler: async (ctx, args): Promise<null> => {
     assertDashboardKey(args.key);
     await ctx.runMutation(internal.installation.setOnboarding, { state: "skipped" });
+    await ctx.runMutation(internal.installation.setGetStarted, { begin: true });
     return null;
   },
 });

@@ -172,6 +172,8 @@ export type EngineStatus = {
   guestLockdown?: boolean;
   /** The ways in the owner picks from in Settings, when there are several (login's `method`). */
   methods?: Array<{ id: string; label: string }>;
+  /** The engine's desktop app found on this computer (runner/apps.ts), as it is named there. */
+  app?: { name: string };
 };
 
 export type LoginFlow = {
@@ -180,6 +182,12 @@ export type LoginFlow = {
   /** Settles once signing in finished or failed. */
   done: Promise<void>;
   cancel(): void;
+  /**
+   * Gives a flow that shows `{ type: "browser", needsCode: true }` the code the
+   * page ended on, which the owner pasted in the dashboard. It goes to the
+   * CLI's own prompt and nowhere else: Perry keeps no copy.
+   */
+  submitCode?(code: string): void;
 };
 
 /** Perry's MCP server (convex/mcp.ts), both ways an engine may take it. */

@@ -64,7 +64,11 @@ const already: LoginFlow = { interaction: null, done: Promise.resolve(), cancel:
  * finishes when the CLI does. A CLI that prints neither, and waits, is ended,
  * and Settings says what to run instead, following the sign-in until it shows.
  */
-export async function cliSignIn(cli: Cli, args: string[], options: { env?: Record<string, string>; what: string; terminal: string; signedIn: () => Promise<boolean>; after?: () => void }): Promise<LoginFlow> {
+export async function cliSignIn(cli: Cli, args: string[], options: {
+  env?: Record<string, string>; what: string; terminal: string; signedIn: () => Promise<boolean>; after?: () => void;
+  /** It prints a link and takes the code that page ends on, pasted back (Claude Code's "Paste code here if prompted"): the prompt it shows. */
+  paste?: RegExp;
+}): Promise<LoginFlow> {
   const windows = process.platform === "win32";
   const env = Object.fromEntries(Object.entries({ ...process.env, ...options.env }).filter((entry): entry is [string, string] => entry[1] !== undefined));
   // As spawnEngine does it: a .cmd shim runs under cmd.exe on Windows. The command line goes to node-pty as one
@@ -87,7 +91,7 @@ export async function cliSignIn(cli: Cli, args: string[], options: { env?: Recor
       const text = strip(printed);
       // "Press Enter to open the browser": it is opened here, as asked.
       if (!pressed && /press (enter|return)/i.test(text)) { pressed = true; terminal.write("\r"); }
-      const url = URL_PATTERN.test(text), code = CODE_PATTERN.test(text);
+      const url = URL_PATTERN.test(text), code = !options.paste && CODE_PATTERN.test(text);
       // A code may come a line after its link.
       if (url && code) finish();
       else if (url && !settle) settle = setTimeout(finish, 1_500);
@@ -98,24 +102,32 @@ export async function cliSignIn(cli: Cli, args: string[], options: { env?: Recor
       reading.dispose();
       const text = strip(printed);
       const url = text.match(URL_PATTERN)?.[0];
-      const code = text.match(CODE_PATTERN)?.[1];
+      const code = options.paste ? undefined : text.match(CODE_PATTERN)?.[1];
       done(url || code ? { url, code } : null);
     }
     void exited.then(() => finish());
   });
   const after = <T,>(work: Promise<T>) => work.finally(() => options.after?.());
+  let cancelled = false;
   const failed = (code: number | null) => {
     if (code === 0) return;
+    if (cancelled) throw new Error("Signing in was cancelled.");
     const last = strip(printed).trim().split("\n").map((line) => line.trim()).filter(Boolean).at(-1);
     throw new Error(last || `${options.what} did not finish.`);
   };
   if (shown?.url || shown?.code) {
     const interaction = shown.code
       ? { type: "deviceCode" as const, verificationUrl: shown.url ?? "", userCode: shown.code }
-      : { type: "browser" as const, url: shown.url! };
+      : { type: "browser" as const, url: shown.url!, ...(options.paste?.test(strip(printed)) ? { needsCode: true as const } : {}) };
     // Not finished in ten minutes: given up on, as waitForSignIn does.
     const cap = setTimeout(() => terminal.kill(), 10 * 60_000);
-    return { interaction, done: after(exited.finally(() => clearTimeout(cap)).then(failed)), cancel: () => terminal.kill() };
+    return {
+      interaction,
+      done: after(exited.finally(() => clearTimeout(cap)).then(failed)),
+      cancel: () => { cancelled = true; terminal.kill(); },
+      // The code goes to the CLI's own prompt; Perry keeps nothing of it.
+      ...("needsCode" in interaction ? { submitCode: (pasted: string) => terminal.write(`${pasted.trim()}\r`) } : {}),
+    };
   }
   // It finished without asking anything: signed in already, or failed.
   if (status !== undefined) {

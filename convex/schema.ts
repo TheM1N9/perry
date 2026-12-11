@@ -127,7 +127,7 @@ export const vEngine = v.union(
 );
 /** What the owner does to finish signing an engine in (lib/engines.ts, LoginInteraction). */
 export const vLoginInteraction = v.union(
-  v.object({ type: v.literal("browser"), url: v.string() }),
+  v.object({ type: v.literal("browser"), url: v.string(), needsCode: v.optional(v.boolean()) }),
   v.object({ type: v.literal("deviceCode"), verificationUrl: v.string(), userCode: v.string() }),
   v.object({ type: v.literal("terminal"), command: v.string() }),
   v.object({ type: v.literal("credentials"), message: v.string() }),
@@ -155,6 +155,8 @@ export const vEngineStatus = v.object({
   guestLockdown: v.optional(v.boolean()),
   /** The ways in, for an engine with more than one (fx's providers, Gemini's key or Google): Settings shows a button each. */
   methods: v.optional(v.array(v.object({ id: v.string(), label: v.string() }))),
+  /** The engine's desktop app is on that computer (runner/apps.ts): a sign-in there is usually the one its CLI takes. */
+  app: v.optional(v.object({ name: v.string() })),
 });
 /** An engine's plan limits, as it reports them (lib/usage.ts, PlanLimits). */
 export const vPlanLimits = v.object({
@@ -206,6 +208,8 @@ export const vEngineAuth = v.object({
   method: v.optional(v.string()),
   status: v.union(v.literal("queued"), v.literal("running"), v.literal("done"), v.literal("error")),
   interaction: v.optional(vLoginInteraction),
+  /** A code the owner pasted for a sign-in that waits for one (engines.submitAuthCode), until the runner takes it. */
+  code: v.optional(v.string()),
   error: v.optional(v.string()),
 });
 
@@ -372,6 +376,12 @@ export default defineSchema({
      * rather than sent to it.
      */
     onboarding: v.optional(v.union(v.literal("pending"), v.literal("done"), v.literal("skipped"))),
+    /**
+     * The "Get started" checklist in the sidebar, after the welcome page: set when the page ends (never on an install
+     * from before it, which is not nagged), dismissed by the owner. `appConnected` is a Composio app connected there,
+     * which is the one checklist item the other data does not show.
+     */
+    getStarted: v.optional(v.object({ startedAt: v.number(), dismissed: v.optional(v.boolean()), appConnected: v.optional(v.boolean()) })),
     /**
      * Pause Perry (pause.ts): while set, nothing starts (turns, schedules,
      * watches, the heartbeat, events, background tasks) and what was running
@@ -600,6 +610,8 @@ export default defineSchema({
     hotkeyHold: v.optional(v.string()),
     /** The same for his other global shortcuts, by shortcut id (convex/lib/shortcuts.ts): Look. */
     keys: v.optional(v.record(v.string(), v.object({ hotkey: v.optional(v.string()), error: v.optional(v.string()) }))),
+    /** What the desktop app on that computer has been allowed by the system, by permission (pet:permissions): the dashboard's Get started checklist reads it. */
+    permissions: v.optional(v.record(v.string(), v.boolean())),
   }),
 
   /**
@@ -895,6 +907,8 @@ export default defineSchema({
     finishedAt: v.optional(v.number()),
     /** Installing a CLI that isn't on that computer, into Perry's own folder for it (runner/versions.ts, installPlan). */
     install: v.optional(v.boolean()),
+    /** Sign the engine in once the install is done (engines.setUp), so one tap installs and signs in. */
+    signIn: v.optional(v.boolean()),
   }).index("by_runner_engine", ["runnerId", "engine"]),
 
   /**
