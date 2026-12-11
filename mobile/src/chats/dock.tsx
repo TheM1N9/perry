@@ -118,7 +118,8 @@ export function ApprovalDock({ approvals, offline, maxHeight, onAnswering, onOut
     const outcome = await decide(client, key, approval, decision);
     // An answer that went through keeps the buttons off until the card goes; any other can be tried again.
     if (outcome.tone !== "quiet") setResponding((current) => current === requestId ? null : current);
-    if (outcome.tone === "warning") haptic.error();
+    // An answer that came too late (settled elsewhere) is news, not a failure.
+    if (outcome.tone === "warning") { if (!outcome.about) haptic.error(); }
     else if (decision !== "decline") haptic.success();
     onOutcome(outcome);
   };

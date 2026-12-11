@@ -25,12 +25,15 @@ export function Notice(props: {
   // Read when the message changes, not when the screen it is on comes to the front.
   const announce = useRef(props.announce ?? true);
   announce.current = props.announce ?? true;
+  // Felt only where the screen says it is the one in front: a list's error from behind another screen stays quiet.
+  const felt = useRef(false);
+  felt.current = props.announce === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces the message to VoiceOver through AccessibilityInfo
   useEffect(() => {
     // Live regions reach TalkBack; VoiceOver needs an explicit announcement.
     if (Platform.OS === "ios" && announce.current) AccessibilityInfo.announceForAccessibility(props.message);
     // A failure felt as well as read, but not from a screen behind another.
-    if (danger && announce.current) haptic.error();
+    if (danger && felt.current) haptic.error();
   }, [props.message, danger]);
 
   const content = (

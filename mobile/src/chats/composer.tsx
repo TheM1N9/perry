@@ -73,7 +73,6 @@ const FILES_HEIGHT = 84;
 const CONTROLS_WIDTH = 96;
 /** Room to spare before words go back beside the controls, so they don't go to and fro at the edge. */
 const FITS_WITH = 12;
-/** A tap's feedback where there is a motor to give it. */
 
 const ATTACH_ACTIONS = [
   { id: "photos", title: "Photos", image: "photo" },

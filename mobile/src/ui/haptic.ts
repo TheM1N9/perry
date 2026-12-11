@@ -16,14 +16,17 @@ const android = Platform.OS === "android";
 const native = Platform.OS === "ios" || android;
 
 let enabled = true;
+/** Whether it was switched before the kept answer came: the newer pick stands. */
+let switched = false;
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 const changed = () => listeners.forEach((listener) => listener());
-if (native) void readKept<{ on: boolean }>(KEPT).then((kept) => { if (kept?.on === false && enabled) { enabled = false; changed(); } });
+if (native) void readKept<{ on: boolean }>(KEPT).then((kept) => { if (kept?.on === false && !switched) { enabled = false; changed(); } });
 
 export const useHaptics = () => useSyncExternalStore(subscribe, () => enabled, () => enabled);
 export function setHaptics(on: boolean) {
   enabled = on;
+  switched = true;
   writeKept(KEPT, { on });
   changed();
 }

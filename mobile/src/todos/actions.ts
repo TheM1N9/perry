@@ -83,8 +83,11 @@ export function useTodoActions(zone: string | undefined) {
 
     /** Put back; Undo ticks it off again. */
     undone: (todo: TodoView) => {
+      // A repeat's next one is already on the list, and ticking it off again would add another: nothing to undo.
       void markDone(todo, false).then(
-        () => sayTodo({ message: `Back on your list: “${todo.title}”`, undo: () => void markDone(todo, true).catch(failed("Couldn't tick it off again")) }),
+        () => sayTodo(todo.repeat
+          ? { message: `Back on your list: “${todo.title}”` }
+          : { message: `Back on your list: “${todo.title}”`, undo: () => void markDone(todo, true).catch(failed("Couldn't tick it off again")) }),
         failed(`Couldn't put back “${todo.title}”`));
     },
 

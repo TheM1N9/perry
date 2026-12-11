@@ -1,7 +1,7 @@
 /**
  * A chat's settings, from the logo in its composer: the model that answers, how long it thinks, what it may do and,
- * with a choice of computers, where it runs. Each choice counts at once (and goes back, with a buzz and the reason, if Perry
-doesn't take it) and the sheet stays until it is closed.
+ * with a choice of computers, where it runs. Each choice counts at once (and goes back, with a buzz and the
+ * reason, if Perry doesn't take it) and the sheet stays until it is closed.
  */
 import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
