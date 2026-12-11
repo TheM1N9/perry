@@ -16,7 +16,7 @@ import { choose, jobAsk, routeOf, type Route } from "./routing";
 import { assertRunning, missedPatch, pausedAt } from "./pause";
 import { ArgumentError } from "../server/validate";
 import { clip } from "./lib/plain";
-import { topicName, withdrawNotices } from "./lib/notices";
+import { settleNotices, topicName } from "./lib/notices";
 import { describe, quietNote, sinceOf, WINDOW_MS, type Collected, type Source } from "./lib/mailwatch";
 import { FORGET_SESSION } from "./engines";
 
@@ -758,7 +758,10 @@ async function noteFailing(ctx: MutationCtx, job: Doc<"jobs">, error: string | u
   if (!error) {
     if (!job.failing) return;
     await ctx.db.patch(job._id, { failing: undefined });
-    if (job.failing.count >= FAILING_AFTER) await withdrawNotices(ctx, new Set([topicName(`job-${job._id}`)]));
+    if (job.failing.count >= FAILING_AFTER) {
+      const closures = await settleNotices(ctx, new Set([topicName(`job-${job._id}`)]), () => `“${job.name}” ran fine again.`);
+      for (const closure of closures) await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "news", ...closure });
+    }
     return;
   }
   if (offline || LIMIT_HIT.test(error)) return;
@@ -812,6 +815,10 @@ export const finished = internalMutation({
     }
     await ctx.db.patch(job._id, { lastResult: report === undefined ? undefined : clip(report, 500), lastError: args.error === undefined || job.duplicateOf ? undefined : clip(args.error, 500), ...(args.error ? {} : { recovery: undefined }) });
     await noteFailing(ctx, job, args.error, args.offline === true);
+    // A limit held it and the owner was told (tellOnce); now it ran, with nothing of its own to report: say that it did.
+    if (!args.error && job.recovery && !job.builtin && !(result && result !== QUIET)) {
+      await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "news", key: `job:${job._id}:recovered:${job.recovery.at}`, topic: `job-${job._id}`, text: `“${job.name}” ran again after the limit reset.` });
+    }
     // Stopped by a plan's limit: it runs again where there is room, or after the reset.
     const recovering = args.error && LIMIT_HIT.test(args.error) && await recoverJob(ctx, (await ctx.db.get(job._id))!);
     if (job.activeFiles?.length && !recovering) {

@@ -4,7 +4,7 @@ import { v } from "convex/values";
 import { engineReady, isOnline, statusesOf } from "./engines";
 import { defaultEngine, guestEngine } from "./installation";
 import { ENGINE_LABELS, ENGINES, type EngineKind } from "./lib/engines";
-import { noticeOn, withdrawNotices } from "./lib/notices";
+import { noticeOn, settleNotices } from "./lib/notices";
 import { BACKGROUND_CAP, roomOf } from "./lib/routing";
 import { limitWarning, standing } from "./lib/usage";
 import { noticeSaid } from "./notify";
@@ -75,7 +75,9 @@ export const sweep = internalMutation({
     }
     if (outChanged) await ctx.db.patch(install._id, { engineOutSince: outSince });
     // What was still waiting to be said of an engine with nothing wrong now is let go.
-    await withdrawNotices(ctx, new Set(ENGINES.filter((kind) => !trouble.has(kind)).map((kind) => `engine-${kind}`)));
+    const closures = await settleNotices(ctx, new Set(ENGINES.filter((kind) => !trouble.has(kind)).map((kind) => `engine-${kind}`)),
+      (topic) => `${ENGINE_LABELS[topic.slice("engine-".length) as EngineKind] ?? "An engine"} is ready again.`);
+    for (const closure of closures) await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "news", ...closure });
     if (!trouble.size || !noticeOn(install.notices, "health")) return null;
 
     // Only the engines the owner relies on are worth a notice: the default, the one for chats with other people, for meetings, or any Perry ran on this week.

@@ -635,6 +635,10 @@ export default defineSchema({
       meetings: v.optional(v.boolean()),
       /** Perry can't work until the owner acts: an engine signed out, a computer offline (notify.notice, class "health"). */
       health: v.optional(v.boolean()),
+      /** A problem fixed, or a long task finished (notify.notice, class "news"). */
+      news: v.optional(v.boolean()),
+      /** A meeting moved or cancelled, and what to follow up after one (class "headsUp"). */
+      headsUps: v.optional(v.boolean()),
       /** Show what was said in the notification; off shows only that something happened. */
       previews: v.optional(v.boolean()),
       /** Keep escalating to Telegram and WhatsApp as well, instead of the phone alone. */

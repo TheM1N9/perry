@@ -1273,6 +1273,20 @@ export const worthReading = internalQuery({
   },
 });
 
+/** A meeting moved by less than this is not worth a word. */
+const MOVED_MS = 10 * 60_000;
+/** Changes are told for meetings starting within this time from now. */
+const CHANGE_WITHIN_MS = 7 * 24 * 3_600_000;
+
+/** "Tue 15:00", on the owner's clock. */
+const calendarTime = (at: number, timezone: string) => new Date(at).toLocaleString("en-GB", { timeZone: timezone, weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+
+/** A change to a meeting that has not started and is within the week: a heads-up, once for that change. */
+async function calendarChanged(ctx: MutationCtx, key: string, before: Doc<"upcomingMeetings">, text: string, now: number) {
+  if (before.startsAt <= now || before.startsAt > now + CHANGE_WITHIN_MS) return;
+  await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "headsUp", key, text, topic: `calendar-${before.eventId}` });
+}
+
 /** What the calendar says now, over what it said: a dismissal stays with its event, and an event no longer there goes. */
 export const replaceUpcoming = internalMutation({
   args: {
@@ -1286,12 +1300,25 @@ export const replaceUpcoming = internalMutation({
     const rows = await ctx.db.query("upcomingMeetings").collect();
     const seen = new Set(args.events.map((event) => event.eventId));
     const byEvent = new Map(rows.map((row) => [row.eventId, row]));
-    for (const row of rows) if (!seen.has(row.eventId)) await ctx.db.delete(row._id);
+    const timezone = install?.timezone ?? "UTC";
+    const now = Date.now();
+    // Told of only while the calendar is read from the same places as before: one disconnected takes its events away, and they were not cancelled.
+    const before = install?.meetingCalendar;
+    const same = Boolean(args.calendar && before && !before.error && args.calendar.sources.length === before.sources.length && args.calendar.sources.every((source) => before.sources.includes(source)));
+    const gone = rows.filter((row) => !seen.has(row.eventId));
+    for (const row of gone) {
+      await ctx.db.delete(row._id);
+      // A few, for something yet to start; a read that lost many at once is not the calendar's doing.
+      if (same && gone.length <= 3) await calendarChanged(ctx, `cal:${row.eventId}:gone:${row.startsAt}`, row, `“${row.title}” (${calendarTime(row.startsAt, timezone)}) is no longer on your calendar.`, now);
+    }
     for (const event of args.events) {
       const row = byEvent.get(event.eventId);
       if (!row) await ctx.db.insert("upcomingMeetings", event);
       // Moved to another time, it is a new heads-up.
-      else await ctx.db.patch(row._id, { description: undefined, ...event, ...(row.startsAt !== event.startsAt ? { dismissedAt: undefined } : {}) });
+      else {
+        await ctx.db.patch(row._id, { description: undefined, ...event, ...(row.startsAt !== event.startsAt ? { dismissedAt: undefined } : {}) });
+        if (same && Math.abs(row.startsAt - event.startsAt) >= MOVED_MS) await calendarChanged(ctx, `cal:${event.eventId}:moved:${event.startsAt}`, row, `“${event.title}” moved from ${calendarTime(row.startsAt, timezone)} to ${calendarTime(event.startsAt, timezone)}.`, now);
+      }
     }
     if (install && args.calendar) await ctx.db.patch(install._id, { meetingCalendar: args.calendar });
     return null;

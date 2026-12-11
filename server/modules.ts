@@ -28,6 +28,7 @@ import * as devices from "../convex/devices";
 import * as engineHealth from "../convex/engineHealth";
 import * as engineUpdates from "../convex/engineUpdates";
 import * as engines from "../convex/engines";
+import * as followUps from "../convex/followUps";
 import * as health from "../convex/health";
 import * as history from "../convex/history";
 import * as http from "../convex/http";
@@ -182,6 +183,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "engineHealth": engineHealth,
   "engineUpdates": engineUpdates,
   "engines": engines,
+  "followUps": followUps,
   "health": health,
   "history": history,
   "http": http,
