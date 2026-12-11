@@ -227,8 +227,10 @@ export function useMeetingRecording() {
         if (state.mounted) setProblem({ message: `Couldn't continue recording: ${error instanceof Error ? error.message : String(error)}` });
       } finally { state.busy = false; state.work = null; }
     })();
+    // Continuing a paused file has no await, so the work can finish before it is assigned: cleared here as well.
     state.work = work;
     await work;
+    if (state.work === work) state.work = null;
   }, [recorder, openRecorder]);
 
   /** Stop: the last piece sent, the meeting closed once Perry has written down every piece, and where to find it. */
