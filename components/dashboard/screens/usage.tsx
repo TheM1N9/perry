@@ -108,14 +108,13 @@ function WindowLeft({ window, old, now }: { window: PlanWindow; old: boolean; no
   return (
     <>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        {name}
-        <span className="flex flex-wrap items-baseline justify-end gap-x-1.5 text-sm nums">
-          {out ? <span className="inline-flex items-center gap-1 font-medium text-destructive"><CircleXIcon aria-hidden className="size-3.5 self-center" />Used up</span>
+        <span className="flex flex-wrap items-baseline gap-x-2">{name}{low && <Note tone="warning">Running low</Note>}</span>
+        <span className="text-sm nums">
+          {out ? <span className="font-medium text-destructive"><CircleXIcon aria-hidden className="mr-1 inline size-3.5 align-[-2px]" />Used up</span>
             : <span className={cn("font-medium", low && "text-warning")}>{left}% left</span>}
-          {window.resetsAt && <span className="text-muted-foreground">· {out ? "back" : "resets"} {resetTime(window.resetsAt, now)}</span>}
+          {window.resetsAt && <span className="text-muted-foreground"> · {out ? "back" : "resets"} {resetTime(window.resetsAt, now)}</span>}
         </span>
       </div>
-      {low && <div className="mt-0.5 text-right"><Note tone="warning">Running low</Note></div>}
       <TextTip tip={pace} className="block py-1.5">
         <span className="sr-only">{pace}</span>
         <span aria-hidden className={cn("relative block h-1.5 rounded-full", old ? "bg-muted" : out ? "bg-destructive/25" : low ? "bg-warning/25" : "bg-primary/20")}>
