@@ -13,6 +13,7 @@ import type * as away from "../away.js";
 import type * as board from "../board.js";
 import type * as brain from "../brain.js";
 import type * as brainMap from "../brainMap.js";
+import type * as brief from "../brief.js";
 import type * as channels from "../channels.js";
 import type * as codex from "../codex.js";
 import type * as compaction from "../compaction.js";
@@ -170,6 +171,7 @@ declare const fullApi: ApiFromModules<{
   board: typeof board;
   brain: typeof brain;
   brainMap: typeof brainMap;
+  brief: typeof brief;
   channels: typeof channels;
   codex: typeof codex;
   compaction: typeof compaction;

@@ -558,7 +558,7 @@ const LIMITS = [
 /** Perry's own notices, each its own switch (convex/lib/notices.ts). None counts against the daily limit; a call holds all but the first. */
 const NOTICE_SWITCHES = [
   { kind: "health", label: "Problems", tip: "When Perry can't work until you act: an engine signed out or out of plan, a connector to sign in again, your computer offline for long." },
-  { kind: "brief", label: "Daily brief", tip: "What is on today, once each morning." },
+  { kind: "brief", label: "Daily brief", tip: "What is on today, once a day: meetings, overdue and undated to-dos, what waits on you. Nothing is sent on a day with nothing on." },
   { kind: "headsUp", label: "Heads-ups", tip: "A meeting moved or cancelled, and what to follow up after one." },
   { kind: "news", label: "Good news", tip: "A problem fixed, or a long task finished." },
 ] as const;
@@ -582,8 +582,12 @@ function Manners() {
   }, [manners]);
   const store = (next: { setting: "quietHours"; quietHours?: { start: string; end: string } } | { setting: "dailyLimit"; dailyLimit?: number }, success: string) =>
     void save({ key: dashboardKey, ...next }).then(() => toast.success(success), (cause) => toast.error(errorText(cause)));
+  // The brief's time, kept as it changes: a time field can still change as focus leaves it, in the same event as the blur that saves.
+  const [briefAt, setBriefAt] = useState("08:00");
+  const briefLatest = useRef(briefAt);
+  useEffect(() => { if (manners) { briefLatest.current = manners.briefAt; setBriefAt(manners.briefAt); } }, [manners?.briefAt]);
   const setNotices = useMutation(api.dashboard.setNotices);
-  const notices = (next: { notices?: Partial<Record<"health" | "brief" | "headsUp" | "news", boolean>>; quietImportant?: boolean }, success: string) =>
+  const notices = (next: { notices?: Partial<Record<"health" | "brief" | "headsUp" | "news", boolean>>; quietImportant?: boolean; briefAt?: string }, success: string) =>
     void setNotices({ key: dashboardKey, ...next }).then(() => toast.success(success), (cause) => toast.error(errorText(cause)));
   const limit = manners?.dailyLimit;
   const hours =(on: boolean, start = latest.current.start, end = latest.current.end) => on ? { quietHours: { start, end } } : {};
@@ -619,7 +623,13 @@ function Manners() {
         {NOTICE_SWITCHES.map((item) => (
           <SettingRow key={item.kind} label={item.label} tip={item.tip} htmlFor={`notice-${item.kind}`}
             control={<Switch id={`notice-${item.kind}`} checked={manners?.notices[item.kind] !== false} disabled={!manners} aria-label={item.label}
-              onCheckedChange={(on) => notices({ notices: { [item.kind]: on } }, `${item.label} ${on ? "on" : "off"}.`)} />} />
+              onCheckedChange={(on) => notices({ notices: { [item.kind]: on } }, `${item.label} ${on ? "on" : "off"}.`)} />}>
+            {item.kind === "brief" && manners?.notices.brief !== false && <div className="mt-3 flex flex-wrap items-center gap-3">
+              <span className="text-sm text-muted-foreground">Sent at</span>
+              <TimePicker aria-label="Daily brief time" value={briefAt} onValueChange={(next) => { briefLatest.current = next; setBriefAt(next); }}
+                onBlur={() => { if (briefLatest.current !== manners?.briefAt) notices({ briefAt: briefLatest.current }, `Daily brief at ${briefLatest.current}.`); }} />
+            </div>}
+          </SettingRow>
         ))}
         <AwayChannel />
       </SettingRows>

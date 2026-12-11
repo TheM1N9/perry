@@ -12,7 +12,7 @@ export const APPROVAL_CATEGORY = "perry_approval";
 export const APPROVE = "approve";
 export const DENY = "deny";
 
-const KINDS = ["approval", "question", "reply", "todo", "meeting", "health", "news", "headsup"] as const;
+const KINDS = ["approval", "question", "reply", "todo", "meeting", "health", "news", "headsup", "brief"] as const;
 
 export type Payload = {
   kind: (typeof KINDS)[number];
@@ -63,6 +63,7 @@ export function hrefFor({ kind, chatId, approvalId, questionId, todoId, meetingI
     case "health":
     case "news":
     case "headsup":
+    case "brief":
       return "/" as Href;
     case "meeting":
       return meetingId ? { pathname: "/meeting/[id]", params: { id: meetingId } } : { pathname: "/library", params: { view: "meetings" } };

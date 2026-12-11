@@ -138,7 +138,9 @@ export const reviewDecision = internalAction({
 });
 
 /** The phone push that carries each class of notice, where it has one. */
-const NOTICE_PUSH: Partial<Record<NoticeClass, PushKind>> = { health: "health", news: "news", headsUp: "headsup" };
+const NOTICE_PUSH: Partial<Record<NoticeClass, PushKind>> = { health: "health", news: "news", headsUp: "headsup", brief: "brief" };
+/** The other way: which class of notice a push kind carries. */
+const NOTICE_OF: Partial<Record<PushKind, NoticeClass>> = { health: "health", news: "news", headsup: "headsUp", brief: "brief" };
 
 /** Whether a notice for this key was already raised, so a sweep need not ask again. */
 export async function noticeSaid(ctx: QueryCtx, key: string): Promise<boolean> {
@@ -751,8 +753,8 @@ async function pushItem(ctx: QueryCtx, kind: PushKind, id: string, askedAt: numb
       urgent: true, ttl: day,
     };
   }
-  if (kind === "health" || kind === "news" || kind === "headsup") {
-    const cls: NoticeClass = kind === "headsup" ? "headsUp" : kind;
+  const cls = NOTICE_OF[kind];
+  if (cls) {
     const rowId = ctx.db.normalizeId("sent", id);
     const row = rowId ? await ctx.db.get(rowId) : null;
     if (row?.noticeClass !== cls || row.cancelledAt !== undefined) return null;
@@ -814,7 +816,8 @@ export const app = internalMutation({
     const later = async (ms = 60_000) => { await ctx.scheduler.runAfter(Math.max(1_000, Math.min(ms, 60_000)), internal.notify.app, args); return null; };
     const [pet] = await runningPets(ctx, now);
     const escalating = args.kind === "approval" && now - args.askedAt >= ESCALATE_MS;
-    if (!escalating && now - Math.max(deskUsedAt(), pet?.activeAt ?? 0) < DESK_ACTIVE_MS) {
+    // The daily brief is for the morning, at the desk or not: it does not wait for the owner to leave it.
+    if (!escalating && args.kind !== "brief" && now - Math.max(deskUsedAt(), pet?.activeAt ?? 0) < DESK_ACTIVE_MS) {
       if (args.kind === "reply" || args.kind === "meeting") return null;
       return await later(args.kind === "approval" ? args.askedAt + ESCALATE_MS - now : undefined);
     }
