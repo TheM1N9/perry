@@ -37,6 +37,7 @@ import { PetNeedsYou } from "./needs-you";
 import { PetTip } from "./tip";
 import { useVoice, type HotkeyState, type VoiceBridge } from "./voice";
 import { useMeetings, type MeetingBridge } from "./meetings";
+import { NotesPill } from "./notes-pill";
 import { applyWords, corrections, readWords, writeWords } from "./voice-words";
 import { clockOf } from "@/convex/lib/meetings";
 
@@ -977,7 +978,7 @@ function Pet() {
   }
 
   // Nothing else to say, and talking has not been tried: he shows how, in the keys it is really on.
-  if (!bubble && offering && hotkey.hotkey) {
+  if (!bubble && offering && hotkey.hotkey && meeting.state.phase === "off") {
     ambient = true;
     bubble = (
       <Bubble id="try-talking" title="Say hi to me" onClose={() => { preferences.setItem(OFFERS_STORAGE, String(MOST_OFFERS)); setOffering(false); }}>
@@ -1046,12 +1047,19 @@ function Pet() {
           ) : unreadUpdates ? (
             <Button variant="link" className="h-auto p-0 text-xs font-normal" onClick={() => { setTab("needs"); setOpen(true); }}>{plural(unreadUpdates, "update")} to read</Button>
           ) : "Here when you need him";
+  // The time notes have been taken, as the pill and the mascot's tag write it.
+  const notesSince = meeting.state.startedAt;
+  const elapsed = <Ticking format={(at) => clockOf(at - (notesSince ?? at))} />;
   const panel = (
     <Panel tab={tab} onTab={setTab} needs={needs} onClose={() => setOpen(false)} onOpenApp={() => openPath("/")}
-      status={meeting.state.phase === "listening" ? <Button variant="link" className="h-auto p-0 text-xs" onClick={meeting.stop}>Listening · <Ticking format={(at) => clockOf(at - (meeting.state.startedAt ?? at))} /> · Stop</Button> : status}
+      status={meeting.state.phase === "listening" ? "Listening" : status}
+      notes={window.perryPet?.startMeeting ? (
+        <NotesPill state={meeting.state} hotkey={meeting.hotkey.hotkey} clock={elapsed}
+          onStart={() => void meeting.start()} onStop={meeting.stop}
+          onOpenNotes={() => { if (meeting.state.id) openPath(`/meetings/${meeting.state.id}`); }} />
+      ) : undefined}
       mode={meeting.state.phase === "listening" ? "call" : voice.state === "listening" ? "you" : petChat?.isRunning || voice.state === "transcribing" ? "busy" : "idle"}
       menu={window.perryPet ? <PetMenu voice={localVoice} onVoice={changeVoice} quiet={quiet} onQuiet={() => quietFor(quiet ? 0 : Date.now() + QUIET_MS)} /> : undefined}>
-      {window.perryPet?.startMeeting && meeting.state.phase === "off" && <div className="flex justify-end px-3 pt-2"><Button variant="ghost" size="sm" onClick={() => void meeting.start()}>Take notes</Button></div>}
       {tab === "chat" ? (
         <PetChat chatId={chatId} choosing={choosing} onChatId={setChatId} draft={draft} onDraft={setDraft} open={openPath}
           voice={window.perryPet ? voice : undefined} hotkey={hotkey.hotkey} hold={hotkey.hold ?? null} byHotkey={talkSends.current} sendSignal={sendSignal}
@@ -1068,6 +1076,7 @@ function Pet() {
     <Stage bubble={open ? panel : bubble}>
       <Body mood={meeting.state.phase === "listening" || voice.state === "listening" ? "listening" : urgent ? "urgent" : petChat?.isRunning || voice.state === "transcribing" ? "thinking" : "idle"}
         asleep={asleep} cheer={cheer} glance={glance} nod={nod} badge={open ? 0 : needs} onTouch={wake}
+        recording={!open && meeting.state.phase === "listening" && window.perryPet?.startMeeting ? elapsed : undefined}
         pose={voice.state === "idle" ? (step ?? awayStep)?.pose : undefined}
         onClick={() => setOpen((value) => !value)} />
     </Stage>
@@ -1221,7 +1230,7 @@ function BubbleButton({ primary, onClick, children }: { primary?: boolean; onCli
  * drag moves him, and dropped on the circle that shows at the bottom middle
  * of the screen while he is dragged, he hides.
  */
-function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 0, badge = 0, onClick, onTouch }: {
+function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 0, badge = 0, recording, onClick, onTouch }: {
   mood: "idle" | "urgent" | "thinking" | "listening";
   /** What he is doing, shown by the prop beside him. */
   pose?: Pose;
@@ -1229,6 +1238,8 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
   /** Off duty: hat off, napping. */
   asleep: boolean;
   cheer?: number; badge?: number; onClick: () => void;
+  /** Notes are being taken and his panel is shut: how long, under him, and a red dot on him. Clicking him opens the panel, where Stop is. */
+  recording?: ReactNode;
   /** Looking up at the Notetaker's pill; a nod when its notes are ready. */
   glance?: boolean; nod?: number;
   /** Pressed on: he wakes. */
@@ -1372,7 +1383,7 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
         type="button"
         data-solid
         data-state={asleep ? "asleep" : "awake"}
-        aria-label={`Perry. Click to open him${badge ? `; ${badge} waiting on you` : ""}; drag to move him.`}
+        aria-label={`Perry. Click to open him${recording ? "; taking notes" : ""}${badge ? `; ${badge} waiting on you` : ""}; drag to move him.`}
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}
@@ -1398,6 +1409,17 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
       <AnimatePresence>
         {pose && !asleep && <Prop key={pose} pose={pose} reduced={Boolean(reduced)} />}
       </AnimatePresence>
+      {recording && (
+        <>
+          <span aria-hidden className="pointer-events-none absolute top-3 left-3 grid size-5 place-items-center rounded-full border-2 border-background bg-destructive shadow">
+            <i className="size-1.5 rounded-full bg-background motion-safe:animate-pulse" />
+          </span>
+          {/* Over his feet, inside the button, so a click on it is a click on him. */}
+          <span role="timer" aria-label="Taking notes" className="pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 rounded-full bg-destructive px-2 py-px text-2xs font-semibold text-background shadow">
+            {recording}
+          </span>
+        </>
+      )}
       {badge > 0 && (
         <span className="pointer-events-none absolute top-1 right-0 grid h-5 min-w-5 place-items-center rounded-full bg-warning px-1.5 text-2xs font-bold text-background shadow" aria-hidden>
           {badge}
@@ -1440,10 +1462,12 @@ function Prop({ pose, reduced }: { pose: Pose; reduced: boolean }) {
 }
 
 /** His panel: a small Perry, with your chats, your to-dos, and what is waiting on you. */
-function Panel({ tab, onTab, needs, status, mode, menu, onClose, onOpenApp, children }: {
+function Panel({ tab, onTab, needs, status, notes, mode, menu, onClose, onOpenApp, children }: {
   tab: Tab; onTab: (tab: Tab) => void; needs: number;
   /** What he is up to, under his name. */
   status: ReactNode;
+  /** Take notes, start to stop, beside the menu. */
+  notes?: ReactNode;
   /** What he is doing, as the colour of his dot: listening to you, to a call, working on something, or nothing. */
   mode: "you" | "call" | "busy" | "idle";
   menu?: ReactNode;
@@ -1465,7 +1489,7 @@ function Panel({ tab, onTab, needs, status, mode, menu, onClose, onOpenApp, chil
       className="relative flex max-h-full max-w-[calc(100vw-1.5rem)] shrink-0 flex-col overflow-hidden rounded-[20px] border bg-background text-foreground shadow-overlay"
     >
       <ResizeGrips size={panel} />
-      <header className="flex items-center gap-3 px-4 pt-3 pb-3">
+      <header className="@container/head flex items-center gap-2 px-4 pt-3 pb-3">
         <span className="relative shrink-0">
           <PlatypusArt head className="size-9 rounded-full bg-brand-soft" />
           <span className={cn("absolute right-0 bottom-0 size-2.5 rounded-full border-2 border-background", mode === "call" ? "bg-destructive" : mode === "you" ? "animate-pulse bg-primary" : mode === "busy" ? "animate-pulse bg-muted-foreground" : "bg-success")} aria-hidden />
@@ -1474,6 +1498,7 @@ function Panel({ tab, onTab, needs, status, mode, menu, onClose, onOpenApp, chil
           <p className="text-sm leading-tight font-semibold tracking-[-0.01em]">Perry</p>
           <p className="truncate text-xs leading-tight text-muted-foreground" aria-live="polite">{status}</p>
         </div>
+        {notes}
         {menu}
         <PetTip label="Open Perry" side="bottom">
           <Button variant="ghost" size="icon" className="text-muted-foreground" aria-label="Open Perry" onClick={onOpenApp}><ExternalLinkIcon /></Button>
