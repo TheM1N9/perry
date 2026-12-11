@@ -82,6 +82,7 @@ export function Meetings() {
   const [search, setSearch] = useState("");
   const searched = useSettled(search.trim());
   const searching = searched.length >= 2;
+  const [view, setView] = useState<"meetings" | "commitments">("meetings");
   const live = meetings?.find(isLive);
   const past = useMemo(() => {
     const days: Array<{ day: string; meetings: MeetingSummary[] }> = [];
@@ -94,8 +95,12 @@ export function Meetings() {
     return days;
   }, [meetings, live, now]);
   return <Page title="Meetings" description="Your calls, written down."
-    actions={!live && <ActionButton action={() => takeNotes()}><MicIcon />Take notes</ActionButton>}>
+    actions={<>
+      <Button variant="outline" aria-pressed={view === "commitments"} onClick={() => setView(view === "commitments" ? "meetings" : "commitments")}>Commitments</Button>
+      {!live && <ActionButton action={() => takeNotes()}><MicIcon />Take notes</ActionButton>}
+    </>}>
     {live && <LiveMeeting meeting={live} />}
+    {view === "commitments" ? <Commitments removing={removing} /> : <>
     <div className="relative mb-8">
       <SearchIcon aria-hidden className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" />
       <Input type="search" aria-label="Search meetings" placeholder="Search titles, notes and what was said" value={search} onChange={(event) => setSearch(event.target.value)} className="pl-9 text-base sm:text-sm" />
@@ -108,6 +113,7 @@ export function Meetings() {
       <h2 className="text-xs font-medium text-muted-foreground">{day}</h2>
       <List label={day}>{rows.map((meeting) => <MeetingRow key={meeting.id} meeting={meeting} />)}</List>
     </section>)}
+    </>}
     </>}
   </Page>;
 }
@@ -123,6 +129,49 @@ function useSettled(value: string, delay = 250) {
 }
 
 const RESULTS_PER_PAGE = 20;
+
+/**
+ * Everything taken on in your meetings, in one list: what was promised, by whom (only when the call named them), and the
+ * words it stands on, with a link to that moment. Yours can become a to-do; a to-do that is ticked marks it done.
+ */
+function Commitments({ removing }: { removing: ReadonlySet<string> }) {
+  const { dashboardKey: key } = useSession();
+  const [limit, setLimit] = useState(50);
+  const found = useQuery(api.meetings.commitments, { key, limit });
+  const add = useMutation(api.meetings.addAction);
+  const last = useRef(found);
+  useEffect(() => { if (found) last.current = found; }, [found]);
+  const shown = found ?? last.current;
+  if (!shown) return <ListSkeleton rows={4} />;
+  const items = shown.items.filter((item) => !removing.has(item.meeting));
+  if (!items.length) return <EmptyState title="No promises yet">Action items from your meeting notes collect here, with who took them on and what was said.</EmptyState>;
+  const mine = items.filter((item) => item.owner?.toLowerCase() === "you");
+  const groups = [
+    { title: "Yours", rows: mine },
+    { title: "Others", rows: items.filter((item) => item.owner && item.owner.toLowerCase() !== "you") },
+    { title: "No owner named", rows: items.filter((item) => !item.owner) },
+  ].filter((group) => group.rows.length);
+  return <div className="grid gap-8">
+    {groups.map((group) => <section key={group.title} aria-label={group.title}>
+      <h2 className="mb-1 text-xs font-medium text-muted-foreground">{group.title}</h2>
+      <List label={group.title}>{group.rows.map((item) => <li key={`${item.meeting}-${item.index}`} className="py-3">
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <p className={cn("font-medium", item.todo?.done && "text-muted-foreground line-through")}>{item.owner && group.title === "Others" ? <span>{item.owner}: </span> : null}{item.text}</p>
+            {item.quote && <p className="mt-0.5 text-sm text-muted-foreground">“{item.quote}”</p>}
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              <Link href={item.at !== undefined ? `/meetings/${item.meeting}?t=${item.at}` : `/meetings/${item.meeting}`} className="underline-offset-2 hover:underline">{item.title}</Link>
+              {" · "}{new Date(item.startedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}{item.at !== undefined ? ` · ${clockOf(item.at)}` : ""}
+            </p>
+          </div>
+          {group.title === "Yours" && (item.todo ? <StatusBadge>{item.todo.done ? "Done" : "On your to-dos"}</StatusBadge>
+            : <ActionButton size="sm" variant="outline" action={() => add({ key, id: item.meeting, index: item.index })}>Add to to-dos</ActionButton>)}
+        </div>
+      </li>)}</List>
+    </section>)}
+    {shown.more && <Button size="sm" variant="ghost" className="justify-self-start text-muted-foreground" onClick={() => setLimit((count) => count + 50)}>Show more</Button>}
+  </div>;
+}
 
 /** Meetings matching a search, with where: in the title, in the notes, and at what moment in the call. */
 function SearchResults({ q, removing }: { q: string; removing: ReadonlySet<string> }) {

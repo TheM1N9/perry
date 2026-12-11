@@ -812,6 +812,46 @@ export const rename = mutation({
   },
 });
 
+/** One promise made in a meeting: who, the words it stands on, and the to-do it became, if it did. */
+export type Commitment = {
+  meeting: Id<"meetings">; title: string; startedAt: number; index: number;
+  text: string; owner?: string; quote?: string; at?: number;
+  todo?: { id: Id<"todos">; done: boolean };
+};
+const COMMITMENT_MEETINGS = 300;
+
+/**
+ * Every action item taken on in the owner's meetings, newest meeting first, in one list: the Commitments view. An item has
+ * what its write-up gave it (an owner only when the call named one, the words it came from, the moment), never more: a
+ * due date is not made up, and an owner is not guessed. One with a to-do is done when that to-do is ticked.
+ * TODO(#602): nudge the owner about theirs as they come due, once the proactive notices exist.
+ */
+export const commitments = query({
+  args: { key: vKey, limit: v.optional(v.number()) },
+  handler: async (ctx, args): Promise<{ items: Commitment[]; more: boolean }> => {
+    assertDashboardKey(args.key);
+    const limit = Math.min(200, Math.max(1, Math.floor(args.limit ?? 50)));
+    const items: Commitment[] = [];
+    let more = false;
+    // Read newest first and stop at the page: a long history is never loaded whole.
+    let read = 0;
+    outer: for await (const meeting of ctx.db.query("meetings").withIndex("by_started").order("desc")) {
+      if (++read > COMMITMENT_MEETINGS) break;
+      if (meeting.status !== "done") continue;
+      for (const [index, action] of (meeting.actions ?? []).entries()) {
+        if (items.length >= limit) { more = true; break outer; }
+        const todo = action.todoId ? await ctx.db.get(action.todoId) : null;
+        items.push({
+          meeting: meeting._id, title: meeting.title, startedAt: meeting.startedAt, index, text: action.text,
+          ...(action.owner ? { owner: action.owner } : {}), ...(action.quote ? { quote: action.quote } : {}), ...(action.at !== undefined ? { at: action.at } : {}),
+          ...(todo ? { todo: { id: todo._id, done: todo.doneAt !== undefined } } : {}),
+        });
+      }
+    }
+    return { items, more };
+  },
+});
+
 /** An action item from the write-up, onto the owner's to-do list. Only they do this: a call's words never add to it. */
 export const addAction = mutation({
   args: { key: vKey, id: v.id("meetings"), index: v.number() },
