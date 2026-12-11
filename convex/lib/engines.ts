@@ -139,6 +139,31 @@ export function canInstall(kind: EngineKind, platform?: NodeJS.Platform): boolea
   return !platform || !("platforms" in source) || !source.platforms || source.platforms.includes(platform);
 }
 
+/**
+ * The engine Perry suggests to someone with no AI plan: OpenCode's free models need no account, so it is
+ * ready once installed (runner/engines/opencode.ts). The dashboard's first page offers it when nothing else is found.
+ */
+export const FREE_ENGINE: EngineKind = "opencode";
+
+/**
+ * The desktop apps that say an engine's account is probably on this computer: signing in to the engine's CLI
+ * is then the same account. `name` is what Perry calls the app; `mac` is the bundle in /Applications or
+ * ~/Applications, `win` its folder in %LOCALAPPDATA%\Programs (or %LOCALAPPDATA% itself). The runner looks
+ * for them with a plain file check (runner/apps.ts) and reports a find as the engine's `app`.
+ */
+export const ENGINE_APPS: Partial<Record<EngineKind, Array<{ name: string; mac?: string; win?: string }>>> = {
+  claude: [{ name: "Claude", mac: "Claude.app", win: "AnthropicClaude" }],
+  codex: [{ name: "ChatGPT", mac: "ChatGPT.app" }, { name: "Codex", mac: "Codex.app", win: "Codex" }],
+  cursor: [{ name: "Cursor", mac: "Cursor.app", win: "cursor" }],
+  kiro: [{ name: "Kiro", mac: "Kiro.app", win: "Kiro" }],
+  antigravity: [{ name: "Antigravity", mac: "Antigravity.app", win: "Antigravity" }],
+  opencode: [{ name: "OpenCode", mac: "OpenCode.app", win: "OpenCode" }],
+  grok: [{ name: "Grok", mac: "Grok.app" }],
+  copilot: [{ name: "GitHub Copilot", mac: "GitHub Copilot.app" }],
+  devin: [{ name: "Devin", mac: "Devin.app", win: "Devin" }],
+  droid: [{ name: "Factory", mac: "Factory.app", win: "Factory" }],
+};
+
 export const isEngine = (value: unknown): value is EngineKind => (ENGINES as readonly unknown[]).includes(value);
 
 /**
@@ -156,7 +181,8 @@ export const engineOf = (item?: { engine?: EngineKind } | null): EngineKind | un
  * CLI keeps the credentials there.
  */
 export type LoginInteraction =
-  | { type: "browser"; url: string }
+  /** `needsCode`: the page ends on a code that the CLI waits for, to paste back (engines.submitAuthCode). */
+  | { type: "browser"; url: string; needsCode?: boolean }
   | { type: "deviceCode"; verificationUrl: string; userCode: string }
   | { type: "terminal"; command: string }
   | { type: "credentials"; message: string };

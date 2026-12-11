@@ -432,7 +432,7 @@ share sheet need a simulator or a phone.
 | `src/library/` | The Library tab's parts: filters, recency groups and meeting words (`list.ts`), tiles and rows, the kept lists, the downloads with their cap and share (`files.ts`, `files.web.ts` in a browser), and the meeting's header menu |
 | `src/push/` | Registering for push, taps and notification buttons |
 | `src/updates/` | The iPhone app's own updates: the check, the rows in Settings, and the notice when one was taken back. Updating Perry on his computer: the row (`perry.tsx`) and what is kept of it over his restart (`perry-note.ts`) |
-| `src/ui/` | The shared building blocks, the thin progress line and the steady status (`progress-line.tsx`, `steady.ts`) |
+| `src/ui/` | The shared building blocks, the thin progress line and the steady status (`progress-line.tsx`, `steady.ts`), and `Picture` (`picture.tsx`), expo-image with a disk cache for photos, thumbnails and web pictures, cleared on unpairing |
 | `src/theme.ts` | Colours, fonts, radius and spacing from the dashboard |
 | `metro.config.js` | Lets the app import `../client`, `../lib`, `../convex/_generated` and `../convex/lib` |
 

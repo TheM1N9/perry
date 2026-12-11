@@ -7,7 +7,7 @@ import { APPROVAL_TTL_MS, asker, ASK, BRAIN_TTL_MS, ESCALATE_MS, isPendingForOwn
 import { DESK_ACTIVE_MS, deskUsedAt, recipientsFor, vPushKind, type PushKind, type Recipient } from "./push";
 import { questionWaiting } from "./questions";
 import { inCall, runningPets } from "./todos";
-import { noticeOn, NOTICE_TITLE, URGENT, vNoticeClass, type NoticeClass } from "./lib/notices";
+import { collapseOf, NOTICE, PUSH, noticeOn, NOTICE_TITLE, topicName, URGENT, vNoticeClass, type NoticeClass } from "./lib/notices";
 import { hide, savedValues } from "./vault";
 import type { PushMessage } from "../server/push";
 import { loadConversation } from "./brain";
@@ -137,26 +137,8 @@ export const reviewDecision = internalAction({
   },
 });
 
-/** A notice's place in `sent.fromId`: the server's own memory that this was said, whichever pet, phone or computer asked. */
-const NOTICE = "notice:";
 /** The phone push that carries each class of notice, where it has one. */
-const NOTICE_PUSH: Partial<Record<NoticeClass, PushKind>> = { health: "health" };
-
-/**
- * What a notice was about is over (the engine is signed in again): any of that topic still waiting, for a phone to
- * be told or for quiet hours or a call to end, is let go, so the owner is not told of a problem that has passed.
- */
-export async function withdrawNotices(ctx: MutationCtx, topics: Set<string>): Promise<void> {
-  if (!topics.size) return;
-  const now = Date.now();
-  const recent = await ctx.db.query("sent").withIndex("by_sent", (q) => q.gte("sentAt", now - WAIT_MOST_MS)).collect();
-  for (const row of recent) {
-    if (row.noticeClass && row.name && topics.has(row.name) && row.fromId?.startsWith(NOTICE) && row.cancelledAt === undefined) await ctx.db.patch(row._id, { cancelledAt: now });
-  }
-  for (const row of await ctx.db.query("sent").withIndex("by_delivery", (q) => q.eq("deliveryState", "held")).take(200)) {
-    if (row.noticeClass && row.name && topics.has(row.name)) await ctx.db.patch(row._id, { deliveryState: "failed", cancelledAt: now, seenAt: now, deliveryError: "No longer needed." });
-  }
-}
+const NOTICE_PUSH: Partial<Record<NoticeClass, PushKind>> = { health: "health", news: "news", headsUp: "headsup" };
 
 /** Whether a notice for this key was already raised, so a sweep need not ask again. */
 export async function noticeSaid(ctx: QueryCtx, key: string): Promise<boolean> {
@@ -188,7 +170,7 @@ export const notice = internalAction({
     const target: Target | null = await ctx.runQuery(internal.channels.target, {});
     if (!target) return true;
     const admitted: { id: Id<"sent">; held: boolean } = await ctx.runMutation(internal.notify.admit, {
-      from: "other", text: args.text, noticeClass: args.kind, channel: target.channel, ...(args.topic ? { name: args.topic.slice(0, 40) } : {}),
+      from: "other", text: args.text, noticeClass: args.kind, channel: target.channel, ...(args.topic ? { name: topicName(args.topic) } : {}),
       ...(target.channel !== "web" ? { recipient: target.externalId } : {}), keepsRules: target.channel !== "web",
     });
     if (!admitted.held) await send(ctx, target, args.text, undefined, [admitted.id]);
@@ -208,7 +190,7 @@ export const recordNotice = internalMutation({
     if (await ctx.db.query("sent").withIndex("by_from", (q) => q.eq("fromId", fromId)).first()) return null;
     const now = Date.now();
     // Not a message to anyone: the record of one, which a push reads its words from. Channel "web" is never held nor counted.
-    const id = await ctx.db.insert("sent", { from: "other", fromId, ...(args.topic ? { name: args.topic.slice(0, 40) } : {}), text: args.text, channel: "web", noticeClass: args.kind, createdAt: now, sentAt: now, seenAt: now, deliveryState: "delivered" });
+    const id = await ctx.db.insert("sent", { from: "other", fromId, ...(args.topic ? { name: topicName(args.topic) } : {}), text: args.text, channel: "web", noticeClass: args.kind, createdAt: now, sentAt: now, seenAt: now, deliveryState: "delivered" });
     await forgetOld(ctx);
     return id;
   },
@@ -666,8 +648,6 @@ export const releaseHeld = internalAction({
 
 /** The notification category the app registers for Approve and Deny on the notification itself, with actions "approve" and "deny". */
 const APPROVAL_CATEGORY = "perry_approval";
-/** Marks a push's row in `sent`: `push:<what it replaces>`. */
-const PUSH = "push:";
 /** A push that has waited this long is let go. */
 const WAIT_MOST_MS = 24 * 3_600_000;
 const PREVIEW_CHARS = 140;
@@ -771,17 +751,18 @@ async function pushItem(ctx: QueryCtx, kind: PushKind, id: string, askedAt: numb
       urgent: true, ttl: day,
     };
   }
-  if (kind === "health") {
+  if (kind === "health" || kind === "news" || kind === "headsup") {
+    const cls: NoticeClass = kind === "headsup" ? "headsUp" : kind;
     const rowId = ctx.db.normalizeId("sent", id);
     const row = rowId ? await ctx.db.get(rowId) : null;
-    if (row?.noticeClass !== "health" || row.cancelledAt !== undefined) return null;
-    // What a later push replaces: the topic the notice was raised for, else this notice alone.
-    const collapse = `health-${row.name ?? row._id}`.slice(0, 60);
+    if (row?.noticeClass !== cls || row.cancelledAt !== undefined) return null;
+    const title = NOTICE_TITLE[cls];
+    // What a later push replaces: the topic the notice was raised for (a problem and its good news share one), else this notice alone.
     return {
-      collapse, thread: "health", data: { kind, noticeId: row._id },
-      title: NOTICE_TITLE.health, hidden: "Open Perry to see what's wrong.",
-      shown: { title: NOTICE_TITLE.health, body: preview(row.text, secrets) },
-      urgent: true, notice: "health", ttl: day,
+      collapse: collapseOf(row.name ?? row._id), thread: "notices", data: { kind, noticeId: row._id },
+      title, hidden: cls === "health" ? "Open Perry to see what's wrong." : "Open Perry to see it.",
+      shown: { title, body: preview(row.text, secrets) },
+      ...(URGENT[cls] ? { urgent: true } : {}), notice: cls, ttl: day,
     };
   }
   const rowId = ctx.db.normalizeId("meetings", id);

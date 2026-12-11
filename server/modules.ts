@@ -16,6 +16,7 @@ import * as channels from "../convex/channels";
 import * as codex from "../convex/codex";
 import * as compaction from "../convex/compaction";
 import * as composio from "../convex/composio";
+import * as computerHealth from "../convex/computerHealth";
 import * as computers from "../convex/computers";
 import * as connectorAccounts from "../convex/connectorAccounts";
 import * as connectorHealth from "../convex/connectorHealth";
@@ -27,6 +28,7 @@ import * as devices from "../convex/devices";
 import * as engineHealth from "../convex/engineHealth";
 import * as engineUpdates from "../convex/engineUpdates";
 import * as engines from "../convex/engines";
+import * as followUps from "../convex/followUps";
 import * as health from "../convex/health";
 import * as history from "../convex/history";
 import * as http from "../convex/http";
@@ -169,6 +171,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "codex": codex,
   "compaction": compaction,
   "composio": composio,
+  "computerHealth": computerHealth,
   "computers": computers,
   "connectorAccounts": connectorAccounts,
   "connectorHealth": connectorHealth,
@@ -180,6 +183,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "engineHealth": engineHealth,
   "engineUpdates": engineUpdates,
   "engines": engines,
+  "followUps": followUps,
   "health": health,
   "history": history,
   "http": http,

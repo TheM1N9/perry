@@ -1364,7 +1364,7 @@ try {
       desktop = await launch([], { PERRY_HOME: laptop });
       const one = desktop;
       const text = () => one.page<string>(`document.body.innerText`);
-      await until(async () => (await text()).includes("Pair with your Perry"), "the desktop's pairing screen", 60);
+      await until(() => one.page<boolean>(`(() => { for (const id of ["welcome-go", "pick-add", "start-go"]) document.getElementById(id)?.click(); return Boolean(document.getElementById("pairing")); })()`), "the desktop's pairing screen", 60);
       const { code } = await call<{ code: string }>("devices:pairStart", { key: KEY, kind: "desktop" });
       await one.page(`document.getElementById("address").value = ${JSON.stringify(DASH)}; document.getElementById("code").value = ${JSON.stringify(code)}; document.getElementById("pairing").requestSubmit(), true`);
       await until(() => one.signedIn(DASH), "the dashboard on the paired desktop", 90);

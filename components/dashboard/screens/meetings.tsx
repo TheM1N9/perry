@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowUpIcon, CheckIcon, ChevronDownIcon, CopyIcon, FileTextIcon, MailIcon, MessageSquareIcon, MicIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, SquareIcon, TextQuoteIcon, Trash2Icon, TriangleAlertIcon, VideoIcon, XIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
@@ -774,8 +774,11 @@ function TranscriptPanel({ meeting, jump, onClose, onRewrite }: { meeting: Meeti
     pending.current = false;
     list.scrollTop += line.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 3;
   }, [marked, jump?.n, search, visibleSegments]);
-  const matches = (text: string) => !search || text.toLocaleLowerCase().includes(search.toLocaleLowerCase());
-  const shown = (segments ?? []).filter((segment) => segment.text && matches(segment.text));
+  // Memoised on what is filtered, so a line arriving while live (or a refetch of the same lines) filters once and draws one row.
+  const shown = useMemo(() => {
+    const needle = search.toLocaleLowerCase();
+    return (segments ?? []).filter((segment) => segment.text && (!needle || segment.text.toLocaleLowerCase().includes(needle)));
+  }, [segments, search]);
   return <aside ref={panel} aria-label="Transcript" onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) onClose(); }}
     className="fixed inset-0 z-30 flex flex-col bg-background lg:sticky lg:inset-auto lg:top-12 lg:z-0 lg:h-[calc(100dvh-3rem)] lg:w-[400px] lg:shrink-0 lg:border-l">
     <div className="flex items-center gap-2 px-4 pt-3 pb-2">
@@ -792,14 +795,20 @@ function TranscriptPanel({ meeting, jump, onClose, onRewrite }: { meeting: Meeti
       onScroll={(event) => { const el = event.currentTarget; following.current = el.scrollHeight - el.clientHeight - el.scrollTop < 40; }}>
       {shown.length > visibleSegments && <Button variant="ghost" size="sm" onClick={() => { following.current = false; setVisibleSegments((count) => count + 200); }}>Show earlier speech</Button>}
       {segments === undefined ? <ListSkeleton rows={3} /> : !segments.length ? <EmptyState title={live ? "Listening for the conversation" : "No speech transcribed"}>{meeting.status === "asked" ? "Keep the Perry desktop app open on your computer." : live ? "The first words appear after a phrase is transcribed. The local model downloads once on first use." : "Check your microphone and system audio before the next recording."}</EmptyState>
-        : shown.slice(-visibleSegments).map((segment) => <div key={segment.seq} data-seq={segment.seq} className={cn(segment.seq === marked && "-mx-2 -my-1 rounded-md bg-warning/15 px-2 py-1")}>
-          <p className="mb-1 flex items-baseline gap-2 text-xs"><span className="font-medium">{segment.name ?? (segment.source === "you" ? "You" : "Others")}</span><span className="tabular-nums text-muted-foreground">{clockOf(segment.startMs)}</span></p>
-          <p className="whitespace-pre-wrap text-sm leading-6"><Highlighted text={segment.text} search={search} /></p>
-        </div>)}
+        : shown.slice(-visibleSegments).map((segment) => <TranscriptLine key={segment.seq} seq={segment.seq} name={segment.name ?? (segment.source === "you" ? "You" : "Others")}
+          startMs={segment.startMs} text={segment.text} search={search} marked={segment.seq === marked} />)}
       {search && segments?.length && !shown.length ? <p className="text-sm text-muted-foreground">No matching speech.</p> : null}
     </div>
   </aside>;
 }
+
+/** One line of speech. Its inputs are plain values, so a refetch that hands back the same lines as new objects redraws none of them. */
+const TranscriptLine = memo(function TranscriptLine({ seq, name, startMs, text, search, marked }: { seq: number; name: string; startMs: number; text: string; search: string; marked: boolean }) {
+  return <div data-seq={seq} className={cn(marked && "-mx-2 -my-1 rounded-md bg-warning/15 px-2 py-1")}>
+    <p className="mb-1 flex items-baseline gap-2 text-xs"><span className="font-medium">{name}</span><span className="tabular-nums text-muted-foreground">{clockOf(startMs)}</span></p>
+    <p className="whitespace-pre-wrap text-sm leading-6"><Highlighted text={text} search={search} /></p>
+  </div>;
+});
 
 /**
  * Who spoke, above the transcript: a chip for each voice, to name them once and have every line say it. A name Perry
