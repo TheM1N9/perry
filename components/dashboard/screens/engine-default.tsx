@@ -156,3 +156,77 @@ export function DefaultEngine() {
     </section>
   );
 }
+
+/**
+ * Settings → Engines, under the default: the engine for chats with other people and the work that reads your
+ * accounts with no shell or files (the heartbeat). Among the engines a computer can lock down only, so Perry never
+ * picks one: unset, the default engine serves while it can be locked down, and otherwise Perry asks here.
+ */
+export function GuestEngine() {
+  const { dashboardKey } = useSession();
+  const now = useNow(30_000);
+  const current = useQuery(api.dashboard.getGuestEngine, { key: dashboardKey });
+  const preferred = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
+  const computers = useQuery(api.engines.list, { key: dashboardKey });
+  const { value: plans } = usePlans();
+  const setGuest = useMutation(api.dashboard.setGuestEngine).withOptimisticUpdate((store, args) => {
+    store.setQuery(api.dashboard.getGuestEngine, { key: args.key }, args.engine);
+  });
+  // Settings waits for all of them before it shows this (EnginesSection).
+  if (current === undefined || preferred === undefined || computers === undefined) return null;
+  const lockable = computers.map((computer) => ({ ...computer, engines: computer.engines.filter((engine) => engine.lockable) }));
+  // With none chosen, the default serves while a computer can lock it down, signed in or not (routing's lockedEngine).
+  const lockableKinds = new Set(lockable.flatMap((computer) => computer.engines.map((engine) => engine.kind)));
+  const defaultLocks = Boolean(preferred && lockableKinds.has(preferred));
+  const shown = current ?? (defaultLocks && preferred ? preferred : null);
+  const options = defaultOptions(lockable, plans?.engines ?? [], shown, now);
+  const chosen = options.find((option) => option.kind === shown);
+  const names = [...new Set(lockable.flatMap((computer) => computer.engines.map((engine) => engine.label)))].sort().join(" and ");
+  // With none chosen, the default serves while it can be locked down; otherwise Perry waits to be told.
+  const serving = !current && defaultLocks && preferred;
+  const description = !options.length ? "No engine that can be locked down is on a connected computer."
+    : serving ? `${ENGINE_LABELS[preferred]}, your default engine, serves them until you choose one.`
+      : !current ? `${preferred ? `${ENGINE_LABELS[preferred]}, your default engine, can't be locked down. ` : ""}Choose one.${names ? ` Only ${names} can be locked down.` : ""}`
+        : preferred && !defaultLocks ? `${ENGINE_LABELS[preferred]}, your default engine, can't be locked down, so it can't take them.`
+          : undefined;
+  /** Back to the default engine serving them: only while it can be locked down; otherwise Perry would ask again. */
+  const useDefault = () => {
+    void setGuest({ key: dashboardKey, engine: null })
+      .then(() => toast.success("Chats with other people now follow your default engine."), (cause) => toast.error(`Couldn't change the engine for chats with other people. ${errorText(cause)}`));
+  };
+  const choose = (engine: EngineKind | null) => {
+    if (!engine || engine === current) return;
+    void setGuest({ key: dashboardKey, engine })
+      .then(() => toast.success(`Chats with other people now use ${ENGINE_LABELS[engine]}.`), (cause) => toast.error(`Couldn't change the engine for chats with other people. ${errorText(cause)}`));
+  };
+  return (
+    <section aria-label="Engine for chats with other people" className="mt-6 scroll-mt-16 rounded-sm outline-offset-8 outline-primary/50 data-found:outline-2">
+      <SettingRows>
+        <SettingRow label="Engine for chats with other people" tip="Also used for the heartbeat and other work that reads your accounts with no shell or file access. Only engines that can be locked down are listed."
+          description={description}
+          control={options.length ? (
+            <>
+              {chosen?.trouble && <StatusBadge tone="warning">{chosen.trouble}</StatusBadge>}
+              {chosen?.fix && <Button size="sm" variant="outline" nativeButton={false} render={<Link href={chosen.fix.href} />}>{chosen.fix.label}</Button>}
+              {current && defaultLocks && <Button size="sm" variant="ghost" onClick={useDefault}>Use my default engine</Button>}
+              <Select modal={false} items={options.map(({ kind, label }) => ({ value: kind, label }))} value={current} onValueChange={choose}>
+                <SelectTrigger aria-label="Engine for chats with other people" className="min-h-11 w-48 sm:min-h-9">
+                  <SelectValue>{() => chosen ? <><ProviderIcon engine={chosen.kind} aria-hidden />{chosen.label}</> : serving ? <><ProviderIcon engine={preferred} aria-hidden />{ENGINE_LABELS[preferred]}</> : "Choose an engine"}</SelectValue>
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false} align="end" className="w-88 max-w-(--available-width)">
+                  {options.map((option) => (
+                    <SelectItem key={option.kind} value={option.kind} label={option.label} className="min-h-11 sm:min-h-9">
+                      <ProviderIcon engine={option.kind} aria-hidden className="self-center" />
+                      <span className="shrink-0">{option.label}</span>
+                      <span className="w-0 flex-1 truncate text-right text-xs leading-5 text-muted-foreground">{option.detail}</span>
+                      {(option.trouble ?? option.left) && <span className="shrink-0 text-xs leading-5 text-muted-foreground nums">{option.trouble ?? option.left}</span>}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </>
+          ) : undefined} />
+      </SettingRows>
+    </section>
+  );
+}

@@ -424,16 +424,17 @@ async function main() {
   /** The owner's default engine, as the server has it; unset until chosen. */
   let defaultEngine: EngineKind | undefined;
   watch(api.engines.preferred, { token }, (engine) => { defaultEngine = engine ?? undefined; });
-  /** How much of each engine's plan is used, as the server reads it (convex/routing.ts, used). */
-  let used: Partial<Record<EngineKind, number>> = {};
-  watch(api.routing.used, { token }, (next) => { used = next ?? {}; });
+  /** The engine the owner chose for chats with other people, as the server has it; unset until chosen. */
+  let guestEngine: EngineKind | undefined;
+  watch(api.engines.guest, { token }, (engine) => { guestEngine = engine ?? undefined; });
   /**
-   * An engine for quick side turns (the reviewer, chat names), as routing
-   * would have it: the preferred one (the chat's), else the owner's default
-   * engine, else the one with the most of its plan left, among those that run
-   * them, are signed in, are not being updated and whose plan has room; with
-   * none that has room, the same order among the rest, and its own plan has
-   * the last word.
+   * An engine for quick side turns (the reviewer, chat names), only among the
+   * ones the owner chose: the preferred one (the chat's), else their default
+   * engine, else the one they chose for chats with other people, among those
+   * that run them, are signed in, are not being updated and whose plan has
+   * room; with none that has room, the same order among them, and its own
+   * plan has the last word. None of them ready: no engine, and the side
+   * turn is skipped rather than given to one the owner never chose.
    */
   /**
    * Engines that told a quick turn their plan's limit is reached, until when: passed over meanwhile, as an engine
@@ -443,9 +444,11 @@ async function main() {
   const SPENT_MS = 60 * 60_000;
   const LIMIT = /\b(usage|weekly|daily|monthly|rate|5-hour|hourly) limit|hit (your|the) [\w -]*limit|quota|out of credits|insufficient (credits|balance)|purchase more credits/i;
   /**
-   * The engines that may take a quick turn, best first: those `preferred` names (a chat's own engine, the one
-   * Settings → Meetings names), then the owner's default, then the rest by how little of their plan is used.
-   * Those with room come before those running low; one out of room, signed out, too old, updating or spent is left out.
+   * The engines that may take a quick turn, best first, only among those the owner chose: those `preferred` names
+   * (a chat's own engine, the one Settings → Meetings names), then the owner's default, then the engine for chats
+   * with other people. Those with room come before those running low; one out of room, signed out, too old,
+   * updating or spent is left out. None of them able: none, and the side turn is skipped rather than given to an
+   * engine the owner never chose.
    */
   const quickEngines = (...preferred: Array<EngineKind | undefined>): Engine[] => {
     const ready = (engine?: Engine): engine is Engine => Boolean(engine?.quickTurn && engine.capabilities.quickTurns && statuses.get(engine.kind)?.signedIn
@@ -454,13 +457,12 @@ async function main() {
       // runs on it or is being claimed for it, nor while another quick turn, even one given up on, still runs there.
       && (engine.capabilities.concurrentTurns || (![...active.values()].some((turn) => turn.engine === engine) && claiming !== engine.kind && !quickBusy(engine))));
     const roomy = (engine: Engine) => (rooms[engine.kind] ?? "room") === "room";
-    const first = [...preferred, defaultEngine].map((kind) => kind ? engines.get(kind) : undefined).filter(ready);
-    const rest = [...engines.values()].filter(ready).sort((a, b) => (used[a.kind] ?? 50) - (used[b.kind] ?? 50) || ENGINES.indexOf(a.kind) - ENGINES.indexOf(b.kind));
-    return [...new Set([...first.filter(roomy), ...rest.filter(roomy), ...first, ...rest])];
+    const chosen = [...preferred, defaultEngine, guestEngine].map((kind) => kind ? engines.get(kind) : undefined).filter(ready);
+    return [...new Set([...chosen.filter(roomy), ...chosen])];
   };
   const quickEngine = (...preferred: Array<EngineKind | undefined>): Engine | undefined => quickEngines(...preferred)[0];
   /** Whether an engine picked earlier may still take a quick turn: asked right before each, as it may be updating or busy by now. */
-  const stillQuick = (engine: Engine) => quickEngines().includes(engine);
+  const stillQuick = (engine: Engine) => quickEngines(engine.kind).includes(engine);
   /** An engine's quick turn failed: when it was for want of plan, it is passed over for a while. */
   const quickFailed = (engine: Engine, error: unknown) => {
     if (LIMIT.test(message(error))) spent.set(engine.kind, Date.now() + SPENT_MS);
@@ -1520,7 +1522,7 @@ ${text}` } : asked;
     for (const request of requests ?? []) {
       if (naming.has(request.id)) continue;
       const namers = quickEngines(request.engine);
-      if (!namers.length) return;
+      if (!namers.length) continue;
       naming.add(request.id);
       void (async () => {
         if (!await client.mutation(api.titles.claim, { token, id: request.id })) return;
@@ -1552,7 +1554,6 @@ ${text}` } : asked;
   let meetingLease: ReturnType<typeof setInterval> | undefined;
   const writeMeetings = async () => {
     if (writingMeeting) return;
-    if (!quickEngine()) return;
     writingMeeting = true;
     try {
       const requests = await client.query(api.meetings.pendingNotes, { token });

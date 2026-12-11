@@ -513,7 +513,7 @@ export function ChatScreen() {
   const preferredEngine = draftEngine ?? lastPicks?.engine;
   const targetEngines = computerOptions?.computers.find((item) => item.id === draftTarget)?.engines;
   const engine: EngineKind | undefined = selectedId ? chat?.engine
-    : preferredEngine && targetEngines?.length && !targetEngines.includes(preferredEngine) ? targetEngines[0] : preferredEngine;
+    : preferredEngine && targetEngines?.length && !targetEngines.includes(preferredEngine) ? (defaultEngine && targetEngines.includes(defaultEngine) ? defaultEngine : targetEngines[0]) : preferredEngine;
   // Perry never picks an engine for the owner: with none for this chat and no default, it asks (below).
   const noEngine = defaultEngine === null && !engine && !chat?.contact && (!selectedId || chat !== undefined);
   const candidateModel = selectedId ? chat?.model : draftModel ?? lastPicks?.model;
@@ -1228,7 +1228,7 @@ export function ChatScreen() {
           <ChatAnnouncer chatId={selectedId ?? null} status={summary?.status} />
           {summary?.taskId && ownerChatReady && <TaskBar key={summary.taskId} taskId={summary.taskId} />}
           {summary?.isAgent && parent ? <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/50 bg-muted/30 px-4 py-3 text-sm" data-agent-bar>
-            <BotIcon className="size-4 text-muted-foreground" /><span className="font-medium">{model || ENGINE_LABELS[engine ?? "codex"]}</span><span className="text-muted-foreground">{effort}</span>
+            <BotIcon className="size-4 text-muted-foreground" /><span className="font-medium">{model || (engine ? ENGINE_LABELS[engine] : "")}</span><span className="text-muted-foreground">{effort}</span>
             <span className="flex-1 text-muted-foreground"><AgentStatus agent={summary.agent} /></span><span className="text-xs text-muted-foreground">Runs on its own</span>
             <Link href={`/chat/${parent.id}`} className="inline-flex min-h-11 touch-manipulation items-center gap-1.5 rounded-md px-2 font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><ArrowUpLeftIcon className="size-4" />Open parent</Link>
           </div> : <ComposerDraft ref={draftControl} refreshSkills={refreshSkills} storageKey={`perry.prompt.${paramId ?? (inProject ? `project.${inProject}` : "new")}`}>{({ draft, setDraft, citations, setCitations, before, setBefore }) => {

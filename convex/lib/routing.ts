@@ -27,7 +27,9 @@ import { resetsText, usedNow, type EngineUsage } from "./usage";
  * moves only when its engine's plan is used up: the owner is there, and the last of a plan is
  * theirs. An engine that is only signed out is not routed around: the work stays, and says so.
  * With no engine for the work and no default chosen there is nothing to route: Perry asks the
- * owner to choose (codex.enqueueTurn), and routing never picks a default for them.
+ * owner to choose (codex.enqueueTurn), and routing never picks a default for them. Ties
+ * between engines with equally much plan left go to the engines the owner chose, then by name:
+ * no vendor comes first.
  *
  * Pure, with no server imports: the server routes with it, and the dashboard explains it.
  */
@@ -181,6 +183,8 @@ export type RouteInput = {
   current?: EngineKind;
   /** The owner's default engine (installation.defaultEngine): the work's engine when nothing else names one. */
   preferred?: EngineKind;
+  /** Why `preferred` is the owner's, in the run's details. Unset: "your default engine". */
+  preferredIs?: string;
   /** What `current` is, in the run's details, when it is not simply where the work already was. */
   currentIs?: string;
   /** Signed in and recent enough on a computer that is online. */
@@ -198,6 +202,9 @@ export type RouteInput = {
   now: number;
   timeZone?: string;
 };
+
+/** The last tie-break between engines: by name, so no vendor comes first. */
+const byName = (a: EngineKind, b: EngineKind) => ENGINE_LABELS[a].localeCompare(ENGINE_LABELS[b]);
 
 const clockAt = (at: number, timeZone?: string) => new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone });
 
@@ -251,7 +258,7 @@ export function route(input: RouteInput): Choice | null {
   };
 
   const where = owner?.engine === home ? "as picked" : perry?.engine === home ? "as Perry picked"
-    : home === input.preferred ? "your default engine" : input.currentIs ?? "where it already was";
+    : home === input.preferred ? input.preferredIs ?? "your default engine" : input.currentIs ?? "where it already was";
   // Its own engine, or the default, while that has room.
   if (usable.includes(home) && room(home).state === "room") {
     return choose(home, `On ${ENGINE_LABELS[home]}, ${where}, which has room.`);
@@ -270,14 +277,14 @@ export function route(input: RouteInput): Choice | null {
     const choice = choose(home, `Kept on ${ENGINE_LABELS[home]}, as you asked.`);
     return { ...choice, wait: { until, why: `${whyNot(home)}, and you asked to keep it there: it waits until ${clockAt(until, timeZone)}.` } };
   }
-  // Elsewhere: the default engine when it has room, else the signed-in engine with the most of its plan left.
+  // Elsewhere: the owner's engine when it has room, else the signed-in engine with the most of its plan left.
   const first = (engine: EngineKind) => engine === input.preferred ? 0 : 1;
   const roomy = usable.filter((engine) => room(engine).state === "room")
-    .sort((a, b) => first(a) - first(b) || (room(a).used ?? 50) - (room(b).used ?? 50) || ENGINES.indexOf(a) - ENGINES.indexOf(b));
+    .sort((a, b) => first(a) - first(b) || (room(a).used ?? 50) - (room(b).used ?? 50) || byName(a, b));
   if (roomy.length) {
     const to = roomy[0];
     const moved: Moved = { engine: home, ...(pick(home).model ? { model: pick(home).model } : {}), why: whyNot(home) };
-    const there = to === input.preferred ? "your default engine" : "the signed-in engine with the most of its plan left";
+    const there = to === input.preferred ? input.preferredIs ?? "your default engine" : "the signed-in engine with the most of its plan left";
     return choose(to, `Moved from ${ENGINE_LABELS[home]} to ${ENGINE_LABELS[to]}, ${there}: ${moved.why}.`, moved);
   }
   // Nowhere has room. A chat stays where it is, and its engine has the last word (a chat refused by it is not
@@ -291,7 +298,7 @@ export function route(input: RouteInput): Choice | null {
   const spare = (engine: EngineKind) => roomOf(engine, usage[engine], now, ESSENTIAL_CAP, timeZone);
   if (essential) {
     const to = usable.filter((engine) => spare(engine).state === "room")
-      .sort((a, b) => Number(b === home) - Number(a === home) || first(a) - first(b) || (spare(a).used ?? 50) - (spare(b).used ?? 50) || ENGINES.indexOf(a) - ENGINES.indexOf(b))[0];
+      .sort((a, b) => Number(b === home) - Number(a === home) || first(a) - first(b) || (spare(a).used ?? 50) - (spare(b).used ?? 50) || byName(a, b))[0];
     if (to) {
       const past = `${whyNot(to)}, past the ${BACKGROUND_CAP}% other background work stops at, but ${work.kind === "job" && work.builtin === "heartbeat" ? "the heartbeat" : "a reminder"} is essential and cheap, so it runs within ${ESSENTIAL_CAP}%`;
       if (to === home) return choose(home, `On ${ENGINE_LABELS[home]}, ${where}: ${past}.`);
@@ -304,7 +311,7 @@ export function route(input: RouteInput): Choice | null {
   const soonest = eligible.map((engine) => ({
     engine,
     until: avoid.has(engine) && held(engine).state === "room" ? now + HIT_HOLD_MS : held(engine).until ?? now + HIT_HOLD_MS,
-  })).sort((a, b) => a.until - b.until)[0];
+  })).sort((a, b) => a.until - b.until || first(a.engine) - first(b.engine) || byName(a.engine, b.engine))[0];
   const until = Math.max(now, soonest.until) + RESET_MARGIN_MS;
   const choice = choose(soonest.engine, `Waited for ${ENGINE_LABELS[soonest.engine]}.`);
   return {
@@ -315,17 +322,38 @@ export function route(input: RouteInput): Choice | null {
 }
 
 /**
+ * The engine for work that must be locked down (no shell, files or computer):
+ * the one the owner chose for it, else their default engine when that can be
+ * locked down. Never one Perry picks: with neither, undefined, and the owner
+ * is asked (GUEST_ENGINE_ASK).
+ */
+export function lockedEngine(chosen: EngineKind | undefined, preferred: EngineKind | undefined, lockable: EngineKind[]): EngineKind | undefined {
+  return chosen ?? (preferred && lockable.includes(preferred) ? preferred : undefined);
+}
+
+/** Said to the owner when no engine is chosen for chats with other people, and the default can't be locked down. */
+export const guestEngineAsk = (lockable: EngineKind[], preferred?: EngineKind) =>
+  `${preferred ? `${ENGINE_LABELS[preferred]}, your default engine, can't be locked down. ` : ""}Pick an engine for chats with other people in Settings → Engines. ${lockable.length ? `Only ${named(lockable)} can be locked down.` : "None that can be locked down is installed on a computer that is online."}`;
+
+/** Engines by name, as a sentence has them: "Codex and Claude Code". */
+const named = (engines: EngineKind[]) => new Intl.ListFormat("en", { style: "long", type: "conjunction" }).format(engines.map((engine) => ENGINE_LABELS[engine]));
+
+/**
  * A turn in a chat with someone else (issue #200): routed as an owner's chat
  * is, but only among the engines that can be locked down for it
  * (`lockable`: no shell, files or computer, only Perry's guest tools). The
- * owner's default engine while it is one of them and has room, else the
- * lockable signed-in engine with the most of its plan left; an engine that
- * runs out moves the chat to another lockable one. With none signed in, or
- * none with room, there is no turn: `none` says why, for the owner.
+ * engine the owner chose for such chats (`guest`), else their default engine
+ * while it is one that can be locked down, and has room; when it has none,
+ * the lockable signed-in engine with the most of its plan left. With neither
+ * chosen, or none signed in or with room, there is no turn: `none` says why,
+ * for the owner. Perry never picks an engine the owner did not choose to
+ * start with.
  */
-export type GuestInput = Omit<RouteInput, "work" | "attended" | "perry" | "current" | "currentIs"> & {
-  /** Engines whose runner can lock them down for this chat. */
+export type GuestInput = Omit<RouteInput, "work" | "attended" | "perry" | "current" | "currentIs" | "preferredIs"> & {
+  /** Engines that can be locked down on the chat's computers, signed in or not. */
   lockable: EngineKind[];
+  /** The engine the owner chose for chats with other people (installation.guestEngine). */
+  guest?: EngineKind;
 };
 
 export function routeGuest(input: GuestInput): Choice | { none: string } {
@@ -336,33 +364,39 @@ export function routeGuest(input: GuestInput): Choice | { none: string } {
   const avoid = new Set(input.avoid ?? []);
   const room = (engine: EngineKind) => roomOf(engine, input.usage[engine], now, 100, timeZone);
   const open = usable.filter((engine) => !avoid.has(engine));
-  const notLocked = input.preferred && !lockable.includes(input.preferred) ? `${label(input.preferred)}, your default engine, can't be locked down. ` : "";
+  const asked = "Chats with other people need an engine that can be locked down (no shell, files or computer)";
+  const chosen = lockedEngine(input.guest, input.preferred, lockable);
+  if (!chosen) return { none: guestEngineAsk(lockable, input.preferred) };
+  const choose = "Pick another engine for chats with other people in Settings → Engines.";
+  // The chosen engine is not here to answer: said first, so the engine that is not the owner's choice is not blamed.
+  const absent = usable.includes(chosen) ? "" : `${label(chosen)}, the engine for chats with other people, isn't signed in on a computer that is online. `;
   if (!open.length) {
     const why = !input.engines.length ? "No engine is signed in on a computer that is online"
-      : !usable.length ? `None of the signed-in engines (${list(input.engines)}) can be locked down: no shell, files or computer. Only ${list(lockable)} can`
+      : !usable.length ? `None of the signed-in engines (${list(input.engines)}) can be locked down. Only ${named(lockable)} can`
         : `${list(usable)} refused it for a plan's limit`;
-    return { none: `${notLocked}${why}.` };
+    return { none: `${absent}${why}. ${choose}` };
   }
   const among = (engine?: EngineKind) => engine && usable.includes(engine) ? engine : undefined;
-  const preferred = among(input.preferred);
-  // Without the default among them, the lockable engine with the most of its plan left is where it starts.
+  const preferred = among(chosen);
+  // With the chosen engine not among them, the lockable engine with the most of its plan left is where it starts.
   const roomiest = [...open].sort((a, b) => (room(a).state === "out" ? 1 : 0) - (room(b).state === "out" ? 1 : 0)
-    || (room(a).used ?? 50) - (room(b).used ?? 50) || ENGINES.indexOf(a) - ENGINES.indexOf(b))[0];
+    || (room(a).used ?? 50) - (room(b).used ?? 50) || byName(a, b))[0];
   const owner = input.owner?.engine && usable.includes(input.owner.engine) ? input.owner : input.owner?.effort ? { effort: input.owner.effort } : undefined;
-  // It follows the default as a phone chat does: the engine it was last moved to is not kept.
+  // It follows the chosen engine as a phone chat follows the default: the engine it was last moved to is not kept.
   const current = preferred ? undefined : roomiest;
   const choice = route({
     ...input, work: { kind: "chat" }, attended: true, engines: usable, owner, current, preferred,
+    preferredIs: input.guest ? "the engine you chose for chats with other people" : "your default engine",
     currentIs: "the one that can be locked down with the most of its plan left",
   });
-  if (!choice) return { none: `${notLocked}No engine that can be locked down is signed in.` };
+  if (!choice) return { none: `${absent}${asked}, and none is signed in. ${choose}` };
   // Every lockable engine is used up: a turn there would only be refused.
   const left = room(choice.engine);
-  if (left.state === "out" || avoid.has(choice.engine)) return { none: `${notLocked}${left.why ?? `${label(choice.engine)} refused it for its plan's limit`}, and no other engine that can be locked down has room.` };
+  if (left.state === "out" || avoid.has(choice.engine)) return { none: `${absent}${asked}. ${left.why ?? `${label(choice.engine)} refused it for its plan's limit`}, and no other engine that can be locked down has room. ${choose}` };
   // Lockable engines passed over for their plan, which the move (if any) does not say already.
   const passed = usable.filter((engine) => engine !== choice.engine && engine !== choice.movedFrom?.engine && (avoid.has(engine) || room(engine).state === "out"))
     .map((engine) => avoid.has(engine) ? `${label(engine)} refused it for its plan's limit` : room(engine).why);
-  const why = `Chats with other people run only where they can be locked down (no shell, files or computer): ${list(usable)}. ${notLocked}${choice.why}${passed.length ? ` ${passed.join("; ")}.` : ""}`;
+  const why = `Chats with other people run only where they can be locked down (no shell, files or computer): ${list(usable)}. ${choice.why}${passed.length ? ` ${passed.join("; ")}.` : ""}`;
   return { ...choice, why };
 }
 
@@ -371,7 +405,7 @@ export const ROUTING_RULE = [
   "Tiers: quick (chat names, reviews, the heartbeat, reminders) runs an engine's fastest model at low; standard (chats, recurring and event jobs, the daily summary, short background tasks) its default model at its default level; deep (background tasks with a long brief, memory consolidation) its strongest at high.",
   `The engine is the work's own (a model picked for it, or its chat's engine), else the owner's default engine, while it has room. Background work leaves an engine at ${BACKGROUND_CAP}% of any window for the default engine if that has room, else the signed-in engine with the most of its plan left, and waits for the first reset when every engine is past it; the heartbeat and reminders, essential and cheap, go on up to ${ESSENTIAL_CAP}% instead of waiting. Main web chats wait for their selected engine's reported reset and resume automatically; when no reset is known, another signed-in engine can answer. With no default engine chosen, Perry asks the owner to choose one rather than picking.`,
   "The owner's pick wins over Perry's, and Perry's over the tier's.",
-  "Chats with other people run only on engines that can be locked down (no shell, files or computer), routed the same way among them.",
+  "Chats with other people run only on engines that can be locked down (no shell, files or computer), on the engine the owner chose for them (else the default engine, when it can be locked down), routed the same way among them; with neither, Perry asks the owner to choose one. Engines tied on plan left go by the owner's choice, then by name.",
 ].join(" ");
 
 /** What a run was given, in a few words: "Grok Build · grok-fake-heavy at high". */

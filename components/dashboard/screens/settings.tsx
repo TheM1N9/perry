@@ -48,7 +48,7 @@ import { EvenPaceKey, Note, PerryUsed, PlanLeft, planNote, PlansRead, usedText, 
 import { evenLeft, FRESH_MS } from "@/convex/lib/usage";
 import type { EngineOverview } from "@/convex/usage";
 import { ProviderIcon } from "../provider-icon";
-import { DefaultEngine, isConnected } from "./engine-default";
+import { DefaultEngine, GuestEngine, isConnected } from "./engine-default";
 import { dashboardAnalyticsAllowed, setDashboardAnalyticsConsent } from "@/lib/analytics";
 import { ActionButton, attempt, CodeDisplay, CommandLine, EmptyState, InfoTip, List, ListSkeleton, SecretInput, Section, SettingRow, SettingRows, StatusBadge } from "../common";
 import { Internet } from "./internet";
@@ -89,12 +89,13 @@ function EnginesSection() {
   const { dashboardKey } = useSession();
   const computers = useQuery(api.engines.list, { key: dashboardKey });
   const current = useQuery(api.dashboard.getDefaultEngine, { key: dashboardKey });
+  const guest = useQuery(api.dashboard.getGuestEngine, { key: dashboardKey });
   const { value: plans, unavailable } = usePlans();
-  if (computers === undefined || current === undefined || (plans === undefined && !unavailable)) {
+  if (computers === undefined || current === undefined || guest === undefined || (plans === undefined && !unavailable)) {
     // Not a Section: a search jump (?find=Engines) would mark this and lose it when the real one mounts.
     return <div aria-busy data-section-loading><ListSkeleton rows={4} /></div>;
   }
-  return <><DefaultEngine /><Engines /><PerryUsed /></>;
+  return <><DefaultEngine /><GuestEngine /><Engines /><PerryUsed /></>;
 }
 
 /** Settings → Devices: what is paired, the computers Perry works on, and sync. Shown together, as Engines is, so a jump to Sync lands on it. */

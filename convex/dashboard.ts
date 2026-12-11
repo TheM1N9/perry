@@ -13,16 +13,17 @@ import { assertDashboardKey } from "./lib/auth";
 import { problemWith, resolve as resolveShortcuts, SHORTCUT_IDS, SHORTCUTS, type ShortcutId, type Shortcuts } from "./lib/shortcuts";
 import { ABSOLUTE_PATH, stepsKey } from "./media";
 import { chatDeleted, index as indexInLibrary, storedElsewhere } from "./library";
-import { defaultAccess, defaultEngine, engineFor, type Onboarding } from "./installation";
+import { defaultAccess, defaultEngine, engineFor, guestEngine, type Onboarding } from "./installation";
 import { callName, DEFAULT_NAME, readPersona, type Persona, type PersonaVersion } from "./persona";
 import { PAUSED_ERROR, type Access } from "./lib/commands";
 import { assertRunning } from "./pause";
-import type { EngineKind } from "./lib/engines";
+import { ENGINE_LABELS, type EngineKind } from "./lib/engines";
 import type { CatalogApp, ConnectedAccount, TokenAuthOption } from "./composio";
 import { policyOf, type Policy } from "./runner";
 import { turnHealth } from "./lib/turn-health";
 import { vAccess, vEngine, vMemoryKind, vPolicy } from "./schema";
-import { pickPatch } from "./engines";
+import { engineLockable, pickPatch } from "./engines";
+import { liveRunners } from "./usage";
 import { chatRunner, engineModels } from "./models";
 import { ArgumentError } from "../server/validate";
 import { APPROVAL_TTL_MS, accessChanged } from "./approvals";
@@ -1649,6 +1650,33 @@ export const setDefaultEngine = mutation({
   handler: async (ctx, args): Promise<null> => {
     assertDashboardKey(args.key);
     await ctx.runMutation(internal.installation.setDefaultEngine, { engine: args.engine });
+    return null;
+  },
+});
+
+/** The engine chosen for chats with other people (and work that reads without shell or files), for Settings. Null until chosen. */
+export const getGuestEngine = query({
+  args: { key: vKey },
+  handler: async (ctx, args): Promise<EngineKind | null> => {
+    assertDashboardKey(args.key);
+    return (await guestEngine(ctx)) ?? null;
+  },
+});
+
+/**
+ * The owner chose the engine for chats with other people: only one that a
+ * computer can lock down (no shell, files or computer). Null goes back to the
+ * default engine, which serves them while it can be locked down.
+ */
+export const setGuestEngine = mutation({
+  args: { key: vKey, engine: v.union(vEngine, v.null()) },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    assertDashboardKey(args.key);
+    if (args.engine && !(await liveRunners(ctx)).some((runner) => engineLockable(runner, args.engine!))) {
+      throw new ArgumentError(`${ENGINE_LABELS[args.engine]} can't be locked down, so it can't take chats with other people.`);
+    }
+    await ctx.runMutation(internal.installation.setGuestEngine, { engine: args.engine });
     return null;
   },
 });

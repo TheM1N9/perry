@@ -175,7 +175,7 @@ export function useChatPicks(server: { key: string; serverId: string }, id: Id<"
   const has = sending ? { ...chat, ...sending } : chat;
   const set = Boolean(id || sending);
   const preferred = own.engine ?? last?.engine;
-  const engine = set ? has?.engine : preferred && target && !target.engines.includes(preferred) ? target.engines[0] : preferred;
+  const engine = set ? has?.engine : preferred && target && !target.engines.includes(preferred) ? (last?.engine && target.engines.includes(last.engine) ? last.engine : target.engines[0]) : preferred;
   const candidate = set ? has?.model : own.model ?? last?.model;
   const modelId = (set || models.some((option) => option.id === candidate && option.engine === engine) ? candidate : undefined) || currentModel(models, undefined, engine);
   const model = chatModel(models, modelId, engine);

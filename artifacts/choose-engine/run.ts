@@ -14,7 +14,7 @@ import { ENGINE_LABELS, RUNNABLE_ENGINES } from "../../convex/lib/engines";
 // production build (`pnpm build` first) on spare ports, each with a temp PERRY_HOME, the real runner and
 // headless Chrome:
 //   A. a new install: nothing answers before a choice, the welcome page asks (and signs in), Settings changes it;
-//   B. an install from before the choice, made by taking askEngine off a new one: it keeps Codex, written down;
+//   B. an install from before the choice, made by taking askEngine off a new one: it is asked for a default (none is picked), and its chats keep the engine they ran on;
 //   C. the choice `perry setup` made while Perry was stopped, taken when it starts, and one made while it runs.
 // Every CLI is a stand-in (fake-cli.ts for Codex, Claude Code and npm; the fake ACP agent for Grok Build) first
 // on a PATH with every folder holding a real codex, claude or grok taken out, and HOME, USERPROFILE, CODEX_HOME
@@ -45,7 +45,7 @@ import { ENGINE_LABELS, RUNNABLE_ENGINES } from "../../convex/lib/engines";
 //  11. A turn after the choice runs on another engine; a chat started before the choice runs on Codex anyway.
 //  12. Settings cannot change the default, or changing it moves a web chat already started, or new chats and
 //      schedules ignore it.
-//  13. An install from before loses Codex: it is asked again, its chats or a job's model move engine, or its
+//  13. An install from before is given a default Perry picked, or its chats or a job's model move engine, or its
 //      Codex thread is not resumed.
 //  14. A command resolves to the owner's real codex, claude or grok, or a test Perry touches the owner's home.
 //  15. The pages throw.
@@ -514,8 +514,9 @@ async function dashboard() {
     const install = b.rows("installation")[0];
     const job = heartbeat ? b.rows("jobs").find((row) => row._id === heartbeat!.id) : undefined;
     const status = await b.call<{ defaultEngine?: string; onboarding: string }>("dashboard:getStatus", { key: b.KEY });
-    check("upgradeKeepsCodex", !("askEngine" in seeded) && !seeded.defaultEngine && install.defaultEngine === "codex" && !install.askEngine && status.defaultEngine === "codex"
-      && (await b.conversation(old)).engine === "codex" && job?.engine === "codex" && job?.model === "gpt-fake",
+    // Perry picks nothing for it: no default, asked once; the chat that ran on Codex (its thread) stays on it, and the job, with no chat that ran, stays unset.
+    check("upgradeAsksAndKeepsChats", !("askEngine" in seeded) && !seeded.defaultEngine && !install.defaultEngine && install.askEngine === true && !status.defaultEngine
+      && (await b.conversation(old)).engine === "codex" && !job?.engine && job?.model === "gpt-fake",
       { seeded: { askEngine: seeded.askEngine, defaultEngine: seeded.defaultEngine }, after: { defaultEngine: install.defaultEngine, askEngine: install.askEngine }, chat: (await b.conversation(old)).engine, job: job && { model: job.model, engine: job.engine } });
     const runner = b.start("runner");
     stopsB.push(() => b.stop(runner));
