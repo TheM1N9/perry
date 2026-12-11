@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@huggingface/transformers": "4.3.2",
-    "electron": "44.9.1",
+    "electron": "45.6.1",
     "electron-updater": "6.8.11",
     "uiohook-napi": "1.5.5"
   }
