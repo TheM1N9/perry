@@ -137,6 +137,7 @@ function Screens() {
         : { presentation: "formSheet", sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true, sheetCornerRadius: 24, headerShown: false,
           contentStyle: { backgroundColor: theme["--color-sheet-solid"] } }} />
       {/* A Library file and a meeting's notes and transcript, over the Library tab. */}
+      <Stack.Screen name="search" options={{ ...glass, title: "Search" }} />
       <Stack.Screen name="file/[id]" options={{ ...glass, title: "" }} />
       <Stack.Screen name="meeting/record" options={{ ...glass, title: "Record a meeting" }} />
       <Stack.Screen name="meeting/[id]/index" options={{ ...glass, title: "" }} />

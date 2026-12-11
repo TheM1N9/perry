@@ -126,6 +126,7 @@ import type * as runner from "../runner.js";
 import type * as runs from "../runs.js";
 import type * as screen from "../screen.js";
 import type * as scroll from "../scroll.js";
+import type * as search from "../search.js";
 import type * as secrets from "../secrets.js";
 import type * as settle from "../settle.js";
 import type * as skills from "../skills.js";
@@ -275,6 +276,7 @@ declare const fullApi: ApiFromModules<{
   runs: typeof runs;
   screen: typeof screen;
   scroll: typeof scroll;
+  search: typeof search;
   secrets: typeof secrets;
   settle: typeof settle;
   skills: typeof skills;
