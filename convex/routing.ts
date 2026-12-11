@@ -252,6 +252,8 @@ export const jobBlocked = internalQuery({
     if (!job) return null;
     const ask = await jobAsk(ctx, job);
     const online = (await liveRunners(ctx)).filter(isOnline);
+    // Every computer is offline: no turn is started for a runner that is not there to take it. It runs at its next time.
+    if (!online.length) return "No computer is online to run it. It runs at its next time once Perry is open on one.";
     const usable = (engine: EngineKind) => online.some((runner) => engineUsable(runner, engine));
     // No engine chosen at all: routing has nowhere to send it, whatever is signed in (a lockable Codex included).
     const lockable = ENGINES.filter((engine) => online.some((runner) => engineLockable(runner, engine)));

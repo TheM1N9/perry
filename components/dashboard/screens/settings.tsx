@@ -555,6 +555,14 @@ const LIMITS = [
   ...[3, 5, 8, 12].map((n) => ({ value: String(n), label: `${n} a day` })),
 ];
 
+/** Perry's own notices, each its own switch (convex/lib/notices.ts). None counts against the daily limit; a call holds all but the first. */
+const NOTICE_SWITCHES = [
+  { kind: "health", label: "Problems", tip: "When Perry can't work until you act: an engine signed out or out of plan, a connector to sign in again, your computer offline for long." },
+  { kind: "brief", label: "Daily brief", tip: "What is on today, once each morning." },
+  { kind: "headsUp", label: "Heads-ups", tip: "A meeting moved or cancelled, and what to follow up after one." },
+  { kind: "news", label: "Good news", tip: "A problem fixed, or a long task finished." },
+] as const;
+
 /**
  * When Perry's own messages (schedules, watches, the heartbeat) may reach
  * your phone. Due reminders always do, and web chats never buzz anything.
@@ -574,8 +582,11 @@ function Manners() {
   }, [manners]);
   const store = (next: { setting: "quietHours"; quietHours?: { start: string; end: string } } | { setting: "dailyLimit"; dailyLimit?: number }, success: string) =>
     void save({ key: dashboardKey, ...next }).then(() => toast.success(success), (cause) => toast.error(errorText(cause)));
+  const setNotices = useMutation(api.dashboard.setNotices);
+  const notices = (next: { notices?: Partial<Record<"health" | "brief" | "headsUp" | "news", boolean>>; quietImportant?: boolean }, success: string) =>
+    void setNotices({ key: dashboardKey, ...next }).then(() => toast.success(success), (cause) => toast.error(errorText(cause)));
   const limit = manners?.dailyLimit;
-  const hours = (on: boolean, start = latest.current.start, end = latest.current.end) => on ? { quietHours: { start, end } } : {};
+  const hours =(on: boolean, start = latest.current.start, end = latest.current.end) => on ? { quietHours: { start, end } } : {};
   const saveHours = () => { const { on, start, end } = latest.current; if (on) store({ setting: "quietHours", ...hours(true, start, end) }, `Quiet from ${start} to ${end}.`); };
   return (
     <Section title="Messages from Perry" tip="Schedules, watches and check-ins. What quiet hours or the daily limit hold back arrives together later. Due reminders always arrive.">
@@ -601,6 +612,15 @@ function Manners() {
               <SelectContent>{LIMITS.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
             </Select>
           </>} />
+        <SettingRow label="Quiet hours: problems still come through" htmlFor="quiet-important"
+          tip="With this on, quiet hours hold everything except what Perry can't carry on without: an engine signed out, a computer offline, an approval or a question."
+          control={<Switch id="quiet-important" checked={manners?.quietImportant === true} disabled={!manners || !quiet.on} aria-label="Quiet hours: problems still come through"
+            onCheckedChange={(on) => notices({ quietImportant: on }, on ? "Problems come through quiet hours." : "Quiet hours hold everything.")} />} />
+        {NOTICE_SWITCHES.map((item) => (
+          <SettingRow key={item.kind} label={item.label} tip={item.tip} htmlFor={`notice-${item.kind}`}
+            control={<Switch id={`notice-${item.kind}`} checked={manners?.notices[item.kind] !== false} disabled={!manners} aria-label={item.label}
+              onCheckedChange={(on) => notices({ notices: { [item.kind]: on } }, `${item.label} ${on ? "on" : "off"}.`)} />} />
+        ))}
         <AwayChannel />
       </SettingRows>
     </Section>

@@ -10,6 +10,7 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
+import { NOTICE_CLASSES, noticeOn, vNotices, type NoticeClass } from "./lib/notices";
 import { problemWith, resolve as resolveShortcuts, SHORTCUT_IDS, SHORTCUTS, type ShortcutId, type Shortcuts } from "./lib/shortcuts";
 import { ABSOLUTE_PATH, stepsKey } from "./media";
 import { chatDeleted, index as indexInLibrary, storedElsewhere } from "./library";
@@ -1607,11 +1608,12 @@ export const getLastPicks = query({
 /** Quiet hours and the day's limit for Perry's own messages (notify.ts), and what is waiting because of them. */
 export const getManners = query({
   args: { key: vKey },
-  handler: async (ctx, args): Promise<{ quietHours?: { start: string; end: string }; dailyLimit?: number; waiting: number }> => {
+  handler: async (ctx, args): Promise<{ quietHours?: { start: string; end: string }; dailyLimit?: number; waiting: number; notices: Record<NoticeClass, boolean>; quietImportant: boolean }> => {
     assertDashboardKey(args.key);
     const install = await ctx.db.query("installation").first();
     const waiting = (await ctx.db.query("sent").withIndex("by_sent", (q) => q.eq("sentAt", undefined)).collect()).length;
-    return { ...(install?.quietHours ? { quietHours: install.quietHours } : {}), ...(install?.dailyLimit ? { dailyLimit: install.dailyLimit } : {}), waiting };
+    return { ...(install?.quietHours ? { quietHours: install.quietHours } : {}), ...(install?.dailyLimit ? { dailyLimit: install.dailyLimit } : {}), waiting,
+      notices: Object.fromEntries(NOTICE_CLASSES.map((kind) => [kind, noticeOn(install?.notices, kind)])) as Record<NoticeClass, boolean>, quietImportant: install?.quietImportant === true };
   },
 });
 
@@ -1621,6 +1623,17 @@ export const setManners = mutation({
   handler: async (ctx, args): Promise<null> => {
     assertDashboardKey(args.key);
     await ctx.runMutation(internal.installation.setManners, { quietHours: args.quietHours, dailyLimit: args.dailyLimit, setting: args.setting });
+    return null;
+  },
+});
+
+/** Which of Perry's own notices may speak, and whether quiet hours let an urgent one through: Settings → Messages from Perry. */
+export const setNotices = mutation({
+  args: { key: vKey, notices: v.optional(vNotices), quietImportant: v.optional(v.boolean()) },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    assertDashboardKey(args.key);
+    await ctx.runMutation(internal.installation.setNotices, { notices: args.notices, quietImportant: args.quietImportant });
     return null;
   },
 });

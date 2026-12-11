@@ -840,6 +840,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
   };
   /** What runs while the desktop app is on, pet or no pet (duties.js); made once the Notetaker is. */
   let duties = null;
+  /** The call detector's last word (notice-calls.js), for duties started after it. */
+  let callNow = false;
   function startDuties() {
     if (duties || !meetings || !meetingPrompt || !listenKeys || quitting) return;
     duties = appDuties({
@@ -849,6 +851,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       // His page checks in itself while it is up, and says when the owner is talking to him.
       pageUp: () => Boolean(petPage()),
       presence: () => presenceNow(),
+      callActive: () => callNow,
     });
   }
   const stopDuties = () => { duties?.dispose(); duties = null; };
@@ -1154,6 +1157,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
     stopNoticing = noticeCalls((call) => {
       meetingPrompt.call(call);
       meetings.callActive(call.active);
+      callNow = call.active === true;
+      duties?.calling();
       sendToPet("pet:call-active", call.active);
     });
     // Looking at the screen: his chat's button and Perry's look_at_screen ask for the picture; the Look hotkey sends it to the page.

@@ -1,6 +1,7 @@
 import { TURN_ERROR_CODES } from "../lib/turn-errors";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { vNotices, vNoticeClass } from "./lib/notices";
 
 export const vTurnErrorCode = v.union(...TURN_ERROR_CODES.map((code) => v.literal(code)));
 
@@ -63,6 +64,9 @@ export const vTurnAttachment = v.object({
 });
 
 export const vFileDelivery = v.object({ caption: v.optional(v.string()), replyTo: v.optional(v.string()), voiceNote: v.optional(v.boolean()) });
+/** One connected account the Heartbeat reads: when it was last read in full, the ids it already showed, and why it could not be read (lib/mailwatch.ts). */
+export const vSource = v.object({ key: v.string(), label: v.string(), checkedAt: v.optional(v.number()), seen: v.array(v.string()), problem: v.optional(v.string()) });
+
 /**
  * An event that starts a job (jobs.ts, server/triggers.ts): one Composio sends
  * from a connected app (a new email, a pull request), by the trigger instance
@@ -324,6 +328,10 @@ export default defineSchema({
     quietHours: v.optional(v.object({ start: v.string(), end: v.string() })),
     /** How many of Perry's own messages may reach the phone in a day; the rest wait for tomorrow. Unset: no limit. */
     dailyLimit: v.optional(v.number()),
+    /** Which of Perry's own notices may speak (lib/notices.ts); a class left out is on. */
+    notices: v.optional(vNotices),
+    /** True lets an urgent notice (and an approval or question) through quiet hours: "important only". Unset: quiet hours hold everything. */
+    quietImportant: v.optional(v.boolean()),
     /** False when the owner turned off Perry looking at the screen on his own (screen.ts). Unset: on. */
     screenLook: v.optional(v.boolean()),
     /** False once the owner turned off the pet's heads-up as a calendar meeting starts (meetings.ts). */
@@ -577,6 +585,8 @@ export default defineSchema({
     device: v.optional(v.id("petDevices")),
     /** The owner is talking to it, until about then: an update waits. */
     talkingUntil: v.optional(v.number()),
+    /** The owner is on a call or recording a meeting at this computer, until about then; the pet renews it while it lasts (todos.calling). */
+    callingUntil: v.optional(v.number()),
     seenAt: v.number(),
     activeAt: v.number(),
     /** The Talk hotkey the pet holds, or why it could not take the one asked for (another app has it). */
@@ -619,6 +629,8 @@ export default defineSchema({
       replies: v.optional(v.boolean()),
       todos: v.optional(v.boolean()),
       meetings: v.optional(v.boolean()),
+      /** Perry can't work until the owner acts: an engine signed out, a computer offline (notify.notice, class "health"). */
+      health: v.optional(v.boolean()),
       /** Show what was said in the notification; off shows only that something happened. */
       previews: v.optional(v.boolean()),
       /** Keep escalating to Telegram and WhatsApp as well, instead of the phone alone. */
@@ -1755,6 +1767,16 @@ export default defineSchema({
     lastResult: v.optional(v.string()),
     /** Native query cursor rotates pending-decision context across Heartbeats. */
     decisionCursor: v.optional(v.string()),
+    /**
+     * What the Heartbeat's collection has seen of each account (composio.recentActivity), so a check reads only what is
+     * new. goalsAt, threadsAt: when the heartbeat last weighed the goals no initiative covers, and the threads the owner
+     * left open: it makes a turn for either only now and then, not at every half hour. before: all of this as it stood
+     * before the run in flight was given its items, which a failed run gives back (jobs.finished).
+     */
+    activity: v.optional(v.object({
+      sources: v.array(vSource), goalsAt: v.optional(v.number()), threadsAt: v.optional(v.number()),
+      before: v.optional(v.object({ sources: v.array(vSource), goalsAt: v.optional(v.number()), threadsAt: v.optional(v.number()) })),
+    })),
     lastError: v.optional(v.string()),
     /** When the owner dismissed its last error from Needs you. */
     seenAt: v.optional(v.number()),
@@ -1847,7 +1869,9 @@ export default defineSchema({
     createdAt: v.number(),
     sentAt: v.optional(v.number()),
     /** Why it waited. */
-    heldFor: v.optional(v.union(v.literal("quiet"), v.literal("limit"))),
+    heldFor: v.optional(v.union(v.literal("quiet"), v.literal("limit"), v.literal("call"))),
+    /** A notice of one of Perry's own classes (lib/notices.ts): it is not counted against the daily limit. */
+    noticeClass: v.optional(vNoticeClass),
   })
     .index("by_sent", ["sentAt"])
     .index("by_reserved", ["reservedAt"])
@@ -2030,6 +2054,8 @@ export default defineSchema({
     checkpoint: v.optional(v.boolean()),
     /** Its prompt is not the owner's (a greeting after the welcome page): only the reply is saved to the chat. */
     hidden: v.optional(v.boolean()),
+    /** A built-in job's run: a new session with no earlier chat to read, everything it needs is in its prompt (jobs.run). */
+    stateless: v.optional(v.boolean()),
     /** In a chat with someone other than the owner: the runner gives the engine no shell, files or computer, only Perry's guest tools. */
     guest: v.optional(v.boolean()),
     /** There, the one message it may react to: the person's own, or a group's that tagged Perry. Unset, it reacts to none. */
