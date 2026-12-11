@@ -63,6 +63,9 @@ export const vTurnAttachment = v.object({
 });
 
 export const vFileDelivery = v.object({ caption: v.optional(v.string()), replyTo: v.optional(v.string()), voiceNote: v.optional(v.boolean()) });
+/** One connected account the Heartbeat reads: when it was last read in full, the ids it already showed, and why it could not be read (lib/mailwatch.ts). */
+export const vSource = v.object({ key: v.string(), label: v.string(), checkedAt: v.optional(v.number()), seen: v.array(v.string()), problem: v.optional(v.string()) });
+
 /**
  * An event that starts a job (jobs.ts, server/triggers.ts): one Composio sends
  * from a connected app (a new email, a pull request), by the trigger instance
@@ -1752,6 +1755,16 @@ export default defineSchema({
     lastResult: v.optional(v.string()),
     /** Native query cursor rotates pending-decision context across Heartbeats. */
     decisionCursor: v.optional(v.string()),
+    /**
+     * What the Heartbeat's collection has seen of each account (composio.recentActivity), so a check reads only what is
+     * new. goalsAt, threadsAt: when the heartbeat last weighed the goals no initiative covers, and the threads the owner
+     * left open: it makes a turn for either only now and then, not at every half hour. before: all of this as it stood
+     * before the run in flight was given its items, which a failed run gives back (jobs.finished).
+     */
+    activity: v.optional(v.object({
+      sources: v.array(vSource), goalsAt: v.optional(v.number()), threadsAt: v.optional(v.number()),
+      before: v.optional(v.object({ sources: v.array(vSource), goalsAt: v.optional(v.number()), threadsAt: v.optional(v.number()) })),
+    })),
     lastError: v.optional(v.string()),
     /** When the owner dismissed its last error from Needs you. */
     seenAt: v.optional(v.number()),
@@ -2027,6 +2040,8 @@ export default defineSchema({
     checkpoint: v.optional(v.boolean()),
     /** Its prompt is not the owner's (a greeting after the welcome page): only the reply is saved to the chat. */
     hidden: v.optional(v.boolean()),
+    /** A built-in job's run: a new session with no earlier chat to read, everything it needs is in its prompt (jobs.run). */
+    stateless: v.optional(v.boolean()),
     /** In a chat with someone other than the owner: the runner gives the engine no shell, files or computer, only Perry's guest tools. */
     guest: v.optional(v.boolean()),
     /** There, the one message it may react to: the person's own, or a group's that tagged Perry. Unset, it reacts to none. */

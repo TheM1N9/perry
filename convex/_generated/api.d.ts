@@ -55,6 +55,7 @@ import type * as lib_graph from "../lib/graph.js";
 import type * as lib_idempotency from "../lib/idempotency.js";
 import type * as lib_internet from "../lib/internet.js";
 import type * as lib_library from "../lib/library.js";
+import type * as lib_mailwatch from "../lib/mailwatch.js";
 import type * as lib_meetings from "../lib/meetings.js";
 import type * as lib_notes from "../lib/notes.js";
 import type * as lib_pages from "../lib/pages.js";
@@ -203,6 +204,7 @@ declare const fullApi: ApiFromModules<{
   "lib/idempotency": typeof lib_idempotency;
   "lib/internet": typeof lib_internet;
   "lib/library": typeof lib_library;
+  "lib/mailwatch": typeof lib_mailwatch;
   "lib/meetings": typeof lib_meetings;
   "lib/notes": typeof lib_notes;
   "lib/pages": typeof lib_pages;

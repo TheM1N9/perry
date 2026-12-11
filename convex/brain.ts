@@ -220,7 +220,7 @@ async function settleMissed(ctx: ActionCtx, command: { action: "run" | "skip"; w
  * (runner/engines/codex.ts). About me and the pinned sections go only when the
  * chat's session has not seen them as they are (lib/told.ts).
  */
-async function prepareTurn(ctx: ActionCtx, conversation: Doc<"conversations">, query: string, settings: { engine?: EngineKind; model?: string }) {
+async function prepareTurn(ctx: ActionCtx, conversation: Doc<"conversations">, query: string, settings: { engine?: EngineKind; model?: string }, stateless?: boolean) {
   const { engine } = settings;
   const resume = resumeOf(conversation, engine);
   const fresh = !resume;
@@ -235,7 +235,8 @@ async function prepareTurn(ctx: ActionCtx, conversation: Doc<"conversations">, q
     ...(engine ? { engine } : {}),
     ...(conversation.contextWindow ? { window: conversation.contextWindow } : {}),
   }).catch((error) => { console.error(`Memory context unavailable: ${String(error)}`); return null; });
-  const history = fresh ? await historyOf(ctx, conversation) : undefined;
+  // A built-in job's run has nothing to read from earlier runs: it is given what it needs, and starts light.
+  const history = fresh && !stateless ? await historyOf(ctx, conversation) : undefined;
   // Codex knows the date but not the time, and "remind me in an hour" needs both.
   const now = `It is now ${ownerNow(await ctx.runQuery(internal.jobs.ownerTimezone, {}))}.`;
   // Who the assistant is opens the instructions. Who the owner is (About me) comes with the memory; USER.md
@@ -556,6 +557,8 @@ export const handleTurn = internalAction({
     guestMessage: v.optional(vGuestMessage),
     /** It carries something from outside (an event that started a job: an email, a file): the turn starts as having read it (issue #136). */
     outside: v.optional(v.boolean()),
+    /** A built-in job's run: a new session with no earlier chat to read (jobs.run). */
+    stateless: v.optional(v.boolean()),
     policy: v.optional(v.union(v.literal("steer"), v.literal("queue"))),
   },
   returns: v.null(),
@@ -723,7 +726,7 @@ export const handleTurn = internalAction({
       if (telegramToken && !stuck) await sendTyping(telegramToken, args.externalId);
       if (channel === "whatsapp" && !stuck) await ctx.runMutation(internal.whatsapp.typing, { to: args.externalId });
 
-      const turn = guest ? await guestTurn(ctx, conversation, guest, settings.engine, args.guestContext, Boolean(args.guestMessage)) : await prepareTurn(ctx, conversation, args.hidden ? "" : said, settings);
+      const turn = guest ? await guestTurn(ctx, conversation, guest, settings.engine, args.guestContext, Boolean(args.guestMessage)) : await prepareTurn(ctx, conversation, args.hidden ? "" : said, settings, args.stateless);
       // What the assistant sent here on its own since the owner last wrote: their message may answer it.
       const sent = guest ? [] : conversation.unprompted ?? [];
       if (sent.length) {
@@ -751,6 +754,7 @@ export const handleTurn = internalAction({
           // The owner's message joins a reply that is running; a job's prompt waits its turn.
           policy: args.policy ?? (conversation.jobId || conversation.taskId || args.outside ? "queue" : "steer"),
           ...(args.outside ? { outside: true } : {}),
+          ...(args.stateless ? { stateless: true } : {}),
         });
         delegated = true;
         if (guest) await ctx.runMutation(internal.routing.guestsStuck, { why: null });
@@ -765,11 +769,12 @@ export const handleTurn = internalAction({
         // Paused while it was on its way: a job has missed a run and a task waits, rather than failing (pause.ts).
         const paused = message === PAUSED_ERROR;
         if (paused && (conversation.jobId || conversation.taskId)) await ctx.runMutation(internal.pause.held, { conversationId: conversation._id });
-        else if (conversation.jobId) await ctx.runMutation(internal.jobs.finished, { id: conversation.jobId, error: message });
+        else if (conversation.jobId) await ctx.runMutation(internal.jobs.finished, { id: conversation.jobId, error: message, ...(turnErrorCode(error) === "offline" ? { offline: true } : {}) });
         else if (conversation.taskId) await ctx.runMutation(internal.tasks.afterTurn, { id: conversation.taskId, error: message });
         // The message stays in the chat with the error under it, as a turn would have saved it: the owner's
         // (in any channel, so the dashboard shows what failed) and a job's prompt alike. It never became a turn.
-        if (!args.hidden) {
+        // Perry's own upkeep that found no computer leaves nothing in its chat (jobs.finished), as codex.finalizeTurn does.
+        if (!args.hidden && !(args.stateless && turnErrorCode(error) === "offline")) {
           await saveMessages(ctx, { threadId: conversation.threadId, userId: userIdOf(conversation), runId, order: "next", messages: [{ role: "user", content: prompt }] })
             .catch((saveError) => console.error(`could not keep the message: ${String(saveError)}`));
         }
