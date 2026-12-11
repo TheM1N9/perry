@@ -409,7 +409,8 @@ export function ChatScreen() {
   // starts at the default and nothing is kept per revision.
   const [rowWindow, setRowWindow] = useState({ chat: selectedId, rows: MOUNTED_ROWS });
   const mountedRows = rowWindow.chat === selectedId ? rowWindow.rows : MOUNTED_ROWS;
-  const hiddenRows = Math.max(0, conversation.length - mountedRows);
+  // Messages still on their way (the newest page carries them beside its own) do not push a saved row out of the window.
+  const hiddenRows = Math.max(0, conversation.length - conversation.reduce((count, message) => count + (message.pending ? 1 : 0), 0) - mountedRows);
   const mounted = useMemo(() => hiddenRows ? conversation.slice(hiddenRows) : conversation, [conversation, hiddenRows]);
   const showRows = useCallback((rows: number) => setRowWindow((now) => ({ chat: selectedId, rows: Math.max(rows, now.chat === selectedId ? now.rows : MOUNTED_ROWS) })), [selectedId]);
   // A queued message edited in the composer that started meanwhile: the words stay in the composer, unsaved.
