@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertDashboardKey } from "./lib/auth";
 import { calendarItems, calendarPage, checkTemplate, chatRequestId, guidanceOf, joinable, meetingsIn, nameSegments, onlyAttendee, snippetAround, speakerName, templateChoices, templateOf, transcriptText, withSpeakers, wordsOf, writtenUp, TEMPLATES_MAX, TYPED_HEADING, type CustomTemplate, type MeetingTemplate, type Speakers, type TemplateChoice, type TypedMark, type Upcoming } from "./lib/meetings";
+import { decisionsIn, sameMeetings } from "./lib/brief";
 import { noteHref } from "./lib/notes";
 import { timezoneOf } from "./jobs";
 import { insertPage, removePage, scrubbed, writePage } from "./pages";
@@ -1207,7 +1208,7 @@ export const worthReading = internalQuery({
 /** What the calendar says now, over what it said: a dismissal stays with its event, and an event no longer there goes. */
 export const replaceUpcoming = internalMutation({
   args: {
-    events: v.array(v.object({ eventId: v.string(), title: v.string(), startsAt: v.number(), endsAt: v.number(), joinUrl: v.optional(v.string()), attendees: v.optional(v.array(v.string())) })),
+    events: v.array(v.object({ eventId: v.string(), title: v.string(), startsAt: v.number(), endsAt: v.number(), joinUrl: v.optional(v.string()), attendees: v.optional(v.array(v.string())), description: v.optional(v.string()) })),
     calendar: v.optional(v.object({ at: v.number(), sources: v.array(v.string()) })),
   },
   returns: v.null(),
@@ -1222,7 +1223,7 @@ export const replaceUpcoming = internalMutation({
       const row = byEvent.get(event.eventId);
       if (!row) await ctx.db.insert("upcomingMeetings", event);
       // Moved to another time, it is a new heads-up.
-      else await ctx.db.patch(row._id, { ...event, ...(row.startsAt !== event.startsAt ? { dismissedAt: undefined } : {}) });
+      else await ctx.db.patch(row._id, { description: undefined, ...event, ...(row.startsAt !== event.startsAt ? { dismissedAt: undefined } : {}) });
     }
     if (install && args.calendar) await ctx.db.patch(install._id, { meetingCalendar: args.calendar });
     return null;
@@ -1238,6 +1239,43 @@ export const recommendations = query({
     const events = (await ctx.db.query("upcomingMeetings").collect())
       .filter((event) => event.endsAt > now).sort((a, b) => a.startsAt - b.startsAt).slice(0, 20);
     return { events, calendar: install?.meetingCalendar ?? null, enabled: install?.meetingHeadsUp !== false };
+  },
+});
+
+/** What a brief says of the earlier meetings that are this one again, and what is left from them. */
+export type Brief = {
+  agenda?: string;
+  before: Array<{ id: Id<"meetings">; title: string; startedAt: number; decisions: string[] }>;
+  open: Array<{ text: string; owner?: string; meeting: Id<"meetings">; title: string }>;
+};
+
+/**
+ * The brief for a calendar meeting: the last meetings with the same title or someone in common, what was decided there,
+ * and the action items from them that are still undone (one with a to-do is undone until that to-do is ticked). Read when
+ * opened on the Meetings page, from what is stored: no engine turn.
+ * TODO(#602): say it once, shortly before the meeting, in the pet and as a phone notice, once the proactive notices exist.
+ */
+export const brief = query({
+  args: { key: vKey, eventId: v.string() },
+  handler: async (ctx, args): Promise<Brief | null> => {
+    assertDashboardKey(args.key);
+    const event = await ctx.db.query("upcomingMeetings").withIndex("by_event", (q) => q.eq("eventId", args.eventId)).first();
+    if (!event) return null;
+    const past = (await ctx.db.query("meetings").withIndex("by_started").order("desc").take(300)).filter((meeting) => meeting.status === "done" && meeting.startedAt < event.startsAt && meeting.eventId !== event.eventId);
+    const same = sameMeetings(event, past);
+    const before: Brief["before"] = [];
+    const open: Brief["open"] = [];
+    for (const meeting of same) {
+      const note = meeting.noteId ? await ctx.db.get(meeting.noteId) : null;
+      before.push({ id: meeting._id, title: meeting.title, startedAt: meeting.startedAt, decisions: note ? decisionsIn(note.content) : [] });
+      for (const action of meeting.actions ?? []) {
+        const todo = action.todoId ? await ctx.db.get(action.todoId) : null;
+        // Ticked off, or a to-do the owner deleted: not open.
+        if (action.todoId && (!todo || todo.doneAt !== undefined)) continue;
+        if (open.length < 8) open.push({ text: action.text, ...(action.owner ? { owner: action.owner } : {}), meeting: meeting._id, title: meeting.title });
+      }
+    }
+    return { ...(event.description ? { agenda: event.description } : {}), before, open };
   },
 });
 
