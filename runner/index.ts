@@ -79,8 +79,13 @@ import { installCoreSkills } from "./core-skills";
 import { TurnTrace } from "./trace";
 import { appOf } from "./apps";
 import { addEngineBins, installPlan, runUpdate, updatePlan, withVersions } from "./versions";
+import { compileCacheDir } from "../pet/compile-cache.js";
 import { TURN_IDLE_MIN, TURN_MAX_MIN } from "../convex/lib/turnLimits";
 import { LIMIT_HIT, LIMITS_EVERY_MS } from "../convex/lib/usage";
+
+// Perry's compile cache (scripts/perry.ts) is for this process, which Node has already set up from it: the engines and
+// commands it starts are not handed it, or they would cache their own code into it.
+if (process.env.NODE_COMPILE_CACHE === compileCacheDir(HOME)) delete process.env.NODE_COMPILE_CACHE;
 
 const CONFIG_DIR = HOME;
 /** Finished turns not yet delivered. The folder keeps its name from before engines, so none is lost on update. */

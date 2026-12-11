@@ -9,6 +9,6 @@ export async function register() {
   enableCompileCache();
   const { startBackend } = await import("./server/index");
   await startBackend();
-  // Not left to the exit: a server stopped by a signal would write nothing.
+  // Written now as well as at exit: it is what the next start reads, whether or not this one exits cleanly.
   flushCompileCache();
 }
