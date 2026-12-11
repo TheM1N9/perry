@@ -202,7 +202,8 @@ app.whenReady().then(async () => {
     // Listening begins with the microphone; the computer's sound answers in its own time and never holds it up.
     report.checks.microphoneDoesNotWaitForSystemAudio = opened.phase === "listening" && opened.mic === "live";
     for (let at = 0; at < 120 && ears.state().system === "starting"; at++) await sleep(250);
-    const state = { ...opened, system: ears.state().system };
+    // Read while listening: once the meeting is off, view() no longer carries the system error.
+    const state = { ...opened, system: ears.state().system, systemError: ears.state().systemError };
     report.settled = state;
     if (state.phase !== "listening" || state.mic !== "live") throw new Error(`Microphone capture did not start: ${JSON.stringify(state)}`);
     if (process.platform === "win32" && state.system !== "live") throw new Error(`WASAPI loopback did not start: ${state.system}`);
@@ -284,16 +285,21 @@ app.whenReady().then(async () => {
     if (state.system === "live") {
       report.checks.loopbackTranscribed = /budget|thousand|5[,.]?000/i.test(them);
       report.checks.loopbackPhraseAccuracy = report.wordErrorRate.them <= 0.2;
-      report.checks.sourcesDistinct = !/proposal|friday/i.test(them) && !/budget|thousand|5[,.]?000/i.test(you);
+      // Each side carries only its own words. With the real microphone "you" is the speech sample, so the computer's side
+      // that comes back with those words is the microphone recorded twice, which the fixture's words alone would not show.
+      report.checks.sourcesDistinct = !/proposal|friday|country|fellow americans/i.test(them) && !/budget|thousand|5[,.]?000/i.test(you);
       report.loopbackCoverage = report.checks.loopbackTranscribed ? "verified" : "failed";
     } else if (process.platform === "linux") {
       // Linux hears what it plays through `parec` (pet/listen.js listenToMonitor), so a runner with a sound server and an
       // output device is "live" above. One without is told why, and only the microphone is covered.
       report.loopbackCoverage = "unsupported";
-      report.checks.partialCaptureExplained = Boolean(ears.state().systemError);
+      report.checks.partialCaptureExplained = Boolean(state.systemError);
     } else {
+      // A runner has nobody to answer macOS's System Audio Recording prompt: the tap either errors, hands back a track
+      // that is already ended, or never starts (the pet's "didn't start in time"). Each leaves a stated reason and the
+      // microphone side; none is a pass for the computer's sound.
       report.loopbackCoverage = "permission-blocked";
-      report.checks.partialCaptureExplained = process.platform === "darwin" && Boolean(ears.state().systemError) && /notallowed|permission|denied|no audio|ended|unsupported/i.test(state.system);
+      report.checks.partialCaptureExplained = process.platform === "darwin" && Boolean(state.systemError) && /notallowed|permission|denied|no audio|ended|unsupported|didn't start in time/i.test(state.system);
     }
     if (process.env.PERRY_MEETING_CLOUD_PROBE === "1") {
       const meetingId = report.meetingId;

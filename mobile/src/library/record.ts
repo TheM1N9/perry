@@ -75,6 +75,8 @@ export function useMeetingRecording() {
     doneMs: 0, pieceBase: 0, since: 0, piece: 0,
     /** A stop or rotation that is under way: the recorder's own "finished" is then expected. */
     busy: false,
+    /** The rotation or interruption that holds `busy`, so Stop can wait for it instead of racing it. */
+    work: null as Promise<void> | null,
     /** A file is being recorded (or is paused): it is stopped to be sent; and whether paused by the owner, who may carry on in it. */
     open: false, resumable: false,
     mounted: true,
@@ -104,7 +106,9 @@ export function useMeetingRecording() {
               if (uploaded.kind === "expired") throw new BackendError(uploaded.error, 403);
               throw new BackendError(uploaded.error, uploaded.status);
             }
-            await client.mutation(api.meetings.addPhonePiece, { key, id: state.id!, piece: item.piece, startMs: item.startMs, durationMs: item.durationMs, storageId: uploaded.storageId as Id<"_storage"> });
+            const refused = await client.mutation(api.meetings.addPhonePiece, { key, id: state.id!, piece: item.piece, startMs: item.startMs, durationMs: item.durationMs, storageId: uploaded.storageId as Id<"_storage"> });
+            // Perry kept none of it (the recording ended): asking again does not help.
+            if (refused !== null) break;
             delivered = true;
             break;
           } catch (error) {
@@ -157,12 +161,16 @@ export function useMeetingRecording() {
     const state = run.current;
     if (state.busy || state.phase !== "recording") return;
     state.busy = true;
-    try {
-      haptic.warning();
-      await closePiece();
-      setPhaseNow("paused");
-      if (state.mounted) setNotice(why);
-    } finally { state.busy = false; }
+    const work = (async () => {
+      try {
+        haptic.warning();
+        await closePiece();
+        setPhaseNow("paused");
+        if (state.mounted) setNotice(why);
+      } finally { state.busy = false; state.work = null; }
+    })();
+    state.work = work;
+    await work;
   }, [closePiece]);
 
   const start = useCallback(async (title: string) => {
@@ -212,22 +220,29 @@ export function useMeetingRecording() {
     const state = run.current;
     if (state.phase !== "paused" || state.busy) return;
     state.busy = true;
-    try {
-      haptic.light();
-      setNotice(null);
-      // A piece the system ended is begun again as a new one; a paused one carries on.
-      if (state.open && state.resumable) { recorder.record(); state.since = Date.now(); state.resumable = false; }
-      else await openRecorder();
-      setPhaseNow("recording");
-    } catch (error) {
-      haptic.error();
-      if (state.mounted) setProblem({ message: `Couldn't continue recording: ${error instanceof Error ? error.message : String(error)}` });
-    } finally { state.busy = false; }
+    const work = (async () => {
+      try {
+        haptic.light();
+        setNotice(null);
+        // A piece the system ended is begun again as a new one; a paused one carries on.
+        if (state.open && state.resumable) { recorder.record(); state.since = Date.now(); state.resumable = false; }
+        else await openRecorder();
+        setPhaseNow("recording");
+      } catch (error) {
+        haptic.error();
+        if (state.mounted) setProblem({ message: `Couldn't continue recording: ${error instanceof Error ? error.message : String(error)}` });
+      } finally { state.busy = false; state.work = null; }
+    })();
+    state.work = work;
+    await work;
   }, [recorder, openRecorder]);
 
   /** Stop: the last piece sent, the meeting closed once Perry has written down every piece, and where to find it. */
   const stop = useCallback(async () => {
     const state = run.current;
+    if (!state.id || (state.phase !== "recording" && state.phase !== "paused")) return;
+    // A piece being rotated (or the microphone being taken) finishes first: Stop then closes whatever it left open.
+    while (state.work) await state.work.catch(() => {});
     if (!state.id || (state.phase !== "recording" && state.phase !== "paused")) return;
     state.busy = true;
     haptic.medium();
@@ -281,6 +296,23 @@ export function useMeetingRecording() {
     setElapsedMs(0); setSent(0); setWaiting(0);
   }, [client, key, recorder]);
 
+  /** Perry closed the meeting itself (the phone was out of contact for minutes): what it had is kept, so recording ends and the meeting is shown. */
+  const closedByPerry = useCallback(async () => {
+    const state = run.current;
+    while (state.work) await state.work.catch(() => {});
+    const id = state.id;
+    if (!id || state.phase === "done") return;
+    state.abort.abort();
+    state.open = false;
+    try { if (recorder.isRecording) await recorder.stop(); } catch { /* Ended already. */ }
+    state.queue.length = 0;
+    state.id = null;
+    void setAudioModeAsync({ allowsRecording: false, allowsBackgroundRecording: false }).catch(() => {});
+    if (!state.mounted) return;
+    setDoneId(id);
+    setPhaseNow("done");
+  }, [recorder]);
+
   // The clock, the piece's end, and Perry told it is still going; each stops with the recording and with the screen.
   useEffect(() => {
     if (phase !== "recording" && phase !== "paused" && phase !== "finishing") return;
@@ -289,10 +321,10 @@ export function useMeetingRecording() {
       setElapsedMs(totalMs());
       if (state.phase === "recording" && !state.busy && pieceMs() >= PIECE_MS) {
         state.busy = true;
-        void (async () => {
+        state.work = (async () => {
           try { await closePiece(); await openRecorder(); }
           catch (error) { haptic.error(); setPhaseNow("paused"); setNotice(`Recording stopped: ${error instanceof Error ? error.message : String(error)}`); }
-          finally { state.busy = false; }
+          finally { state.busy = false; state.work = null; }
         })();
       }
     }, 500);
@@ -301,6 +333,7 @@ export function useMeetingRecording() {
       if (!state.id || state.phase === "finishing") return;
       void client.mutation(api.meetings.phoneAlive, { key, id: state.id }).then((answer) => {
         if (answer.gone) void discard();
+        else if (answer.closed) void closedByPerry();
         else if (answer.stopAsked) void stop();
       }, () => { /* Offline for a moment: the next one tells. */ });
     }, ALIVE_MS);
@@ -308,7 +341,7 @@ export function useMeetingRecording() {
       if ((update.hasError || update.mediaServicesDidReset || update.isFinished) && !run.current.busy) void interrupted("The recording was interrupted, perhaps by a call. What was recorded is kept; continue when you're ready.");
     });
     return () => { clearInterval(tick); clearInterval(alive); status.remove(); };
-  }, [phase, client, key, recorder, closePiece, openRecorder, interrupted, discard, stop]);
+  }, [phase, client, key, recorder, closePiece, openRecorder, interrupted, discard, closedByPerry, stop]);
 
   // Leaving the screen ends the recording: what was sent is written up by Perry, and the microphone is let go.
   useEffect(() => {

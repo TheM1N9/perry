@@ -330,7 +330,8 @@
       }
     },
     /** Open what the computer plays, once the microphone is going; the answer is how that went. */
-    async listenToComputer(mode = bridge.loopback) {
+    async listenToComputer() {
+      const mode = bridge.loopback;
       if (mode !== "tap" && mode !== "display") return { system: "unsupported" };
       try {
         const stream = await openSystem(mode);
