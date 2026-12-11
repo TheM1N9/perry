@@ -14,6 +14,10 @@ const config = {
   // WhatsApp's client (server/whatsapp.ts) is loaded by Node as it ships, not bundled.
   serverExternalPackages: ["baileys", "qrcode"],
   poweredByHeader: false,
+  // The React Compiler runs only on files that opt in with "use memo" (components/dashboard/chat/ so far), not on the
+  // whole app: its closures are measured there first (artifacts/render-census) because a compiled long-lived
+  // component can keep old renders alive.
+  reactCompiler: { compilationMode: "annotation" },
   // Pages' modules load when a page is first opened, not all of them as the server starts (issue #401): one
   // person's dashboard opens a few of its pages, and the server keeps running for days.
   experimental: { preloadEntriesOnStart: false },
