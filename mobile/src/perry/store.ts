@@ -16,3 +16,9 @@ export const readAnywhere = () => SecureStore.getItem(ANYWHERE);
 export const writeAnywhere = (value: string) => SecureStore.setItemAsync(ANYWHERE, value, { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY });
 export const readInstallId = () => SecureStore.getItemAsync(INSTALL);
 export const writeInstallId = (value: string) => SecureStore.setItemAsync(INSTALL, value);
+
+/** A pairing made before the intents existed has no copy for them yet: once at launch, not only when it next changes. */
+{
+  const paired = readStored();
+  if (paired) void keepForIntents(paired);
+}

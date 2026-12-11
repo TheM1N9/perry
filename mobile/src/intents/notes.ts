@@ -29,7 +29,7 @@ export function routeNotesLink(path: string, initial: boolean): string | null | 
 /** The record screen: takes the command that opened it or that arrives while it is open. */
 export function useNotesCommands(recording: { phase: string; start: (title: string) => unknown; stop: () => unknown }, open: boolean) {
   const now = useRef(recording);
-  now.current = recording;
+  useEffect(() => { now.current = recording; });
   useEffect(() => {
     recordingOpen = open;
     return () => { recordingOpen = false; };
