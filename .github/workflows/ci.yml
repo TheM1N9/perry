@@ -19,21 +19,70 @@ on:
     branches: [main, qa]
   pull_request:
 
+# Pushes to qa share one group: the run in progress finishes and only the newest waiting one follows, so a burst of
+# merges into qa queues one full run, not one per merge. Each push to main keeps a group of its own.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || (github.ref == 'refs/heads/qa' && 'qa') || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # What this run needs, from the files it changes (as T3 Code's CI does). A pull request into qa that touches nothing
+  # platform-specific runs on Linux only, so it never waits for the owner's Mac; one that touches only docs, the site,
+  # the phone app or film skips the app's checks. A push (qa or main), a pull request into main (a release) and a
+  # manual run run everything, on every system, before anything ships. Fails open: if the changed files can't be read,
+  # everything runs.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      pull-requests: read
+    outputs:
+      app: ${{ steps.detect.outputs.app }}
+      full: ${{ steps.detect.outputs.full }}
+      desktop: ${{ steps.detect.outputs.desktop }}
+      site: ${{ steps.detect.outputs.site }}
+      mobile: ${{ steps.detect.outputs.mobile }}
+      files: ${{ steps.detect.outputs.files }}
+    steps:
+      - id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -u
+          out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; echo "$1=$2"; }
+          everything() { for gate in app full desktop site mobile; do out "$gate" true; done; exit 0; }
+          [ "$EVENT" = pull_request ] && [ "$BASE" = qa ] || everything
+          files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate -q '.[].filename') || everything
+          # GitHub lists at most 3,000 files for a pull request; past that the list may be partial.
+          [ -n "$files" ] && [ "$(printf '%s\n' "$files" | wc -l)" -lt 3000 ] || everything
+          any() { printf '%s\n' "$files" | grep -qE "$1" && echo true || echo false; }
+          # Everything but docs, the site, the phone app, film and Markdown is the app.
+          out app "$(printf '%s\n' "$files" | grep -qvE '^(docs|site|mobile|film)/|\.md$' && echo true || echo false)"
+          # Code that behaves differently on each system: the runner, the scripts that install and start Perry, the
+          # desktop app and pet, installers, patches, dependencies and the workflows themselves.
+          full=$(any '^(runner|scripts|pet|patches|\.github)/|^install\.(sh|ps1)$|^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$')
+          out full "$full"
+          out desktop "$([ "$full" = true ] && echo true || any '^(pet|artifacts/desktop-history)/')"
+          out site "$(any '^site/')"
+          out mobile "$(any '^(mobile|client|convex)/|^(package\.json|pnpm-lock\.yaml)$')"
+          # For scripts/ci-replays.ts, which skips the replays a change can't affect.
+          { echo "files<<CHANGED_FILES"; printf '%s\n' "$files"; echo "CHANGED_FILES"; } >> "$GITHUB_OUTPUT"
+
   check:
     name: check (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # start: as the replays job below has it for the same system.
-          - { os: windows-latest, shards: 2, start: '230,185' }
-          - { os: macos-latest, shards: 1, start: '0' }
-          - { os: ubuntu-latest, shards: 2, start: '145,90' }
+        # start: as the replays job below has it for the same system. Linux only unless the change is platform-specific.
+        include: ${{ fromJSON(needs.changes.outputs.full == 'true'
+          && '[{"os":"windows-latest","shards":2,"start":"230,185"},{"os":"macos-latest","shards":1,"start":"0"},{"os":"ubuntu-latest","shards":2,"start":"145,90"}]'
+          || '[{"os":"ubuntu-latest","shards":2,"start":"145,90"}]') }}
     # The Mac check runs on the owner's own Mac (a self-hosted runner labelled perry-mac) for main, a tag, a manual run
     # or a pull request from a branch of this repository: GitHub's macOS arm64 runners are often short. A pull request
     # from a fork never does, so no outsider's code runs there; their PR workflows also wait for approval.
@@ -70,7 +119,14 @@ jobs:
       - run: pnpm test
       # On Windows the runner is disposable, so the smoke test also has Task Scheduler read the task it would install.
       - run: bun scripts/smoke.ts ${{ runner.os == 'Windows' && '--register' || '' }}
-      - run: bun scripts/ci-replays.ts 1 ${{ matrix.shards }} --start ${{ matrix.start }}
+      - name: Replays (the first half)
+        # bash on every system: Windows' default shell is PowerShell.
+        shell: bash
+        env:
+          CHANGED: ${{ needs.changes.outputs.files }}
+        run: |
+          [ -n "$CHANGED" ] && printf '%s\n' "$CHANGED" > "$RUNNER_TEMP/changed.txt" && changed="--changed $RUNNER_TEMP/changed.txt"
+          bun scripts/ci-replays.ts 1 ${{ matrix.shards }} --start ${{ matrix.start }} ${changed:-}
       # The desktop pet looking at the screen on a Mac (issue #152), with no Screen Recording permission: what he
       # says to allow, the window in front, and how `perry pet` starts him (artifacts/screen-look/look.ts). Only on
       # GitHub's throwaway Macs: on the owner's own, Electron may have that permission, and the picture would be theirs.
@@ -95,6 +151,8 @@ jobs:
   # mouse wiring in a real Electron window. Only the pet's packages, so it is quick.
   desktop-history:
     name: desktop history (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -130,10 +188,12 @@ jobs:
   # updated overnight from the commit before. Only a machine that is thrown away can: the service has one name per user.
   real-service:
     name: real service (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        os: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["macos-latest","ubuntu-latest","windows-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     permissions:
@@ -172,12 +232,14 @@ jobs:
   # The other half of the Windows and Linux replays (see the top of this file).
   replays:
     name: replays (${{ matrix.os }}, 2/2)
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: windows-latest, start: '230,185' }
-          - { os: ubuntu-latest, start: '145,90' }
+        include: ${{ fromJSON(needs.changes.outputs.full == 'true'
+          && '[{"os":"windows-latest","start":"230,185"},{"os":"ubuntu-latest","start":"145,90"}]'
+          || '[{"os":"ubuntu-latest","start":"145,90"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -190,7 +252,14 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: bun scripts/ci-replays.ts 2 2 --start ${{ matrix.start }}
+      - name: Replays (the second half)
+        # bash on every system: Windows' default shell is PowerShell.
+        shell: bash
+        env:
+          CHANGED: ${{ needs.changes.outputs.files }}
+        run: |
+          [ -n "$CHANGED" ] && printf '%s\n' "$CHANGED" > "$RUNNER_TEMP/changed.txt" && changed="--changed $RUNNER_TEMP/changed.txt"
+          bun scripts/ci-replays.ts 2 2 --start ${{ matrix.start }} ${changed:-}
       - name: Prepare dashboard recovery browser driver
         if: runner.os == 'Windows'
         shell: pwsh
@@ -224,6 +293,8 @@ jobs:
 
   # The landing page in site/ is a separate Next.js app with its own lockfile.
   site:
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -244,6 +315,8 @@ jobs:
 
   # The phone app in mobile/ has its own lockfile. The root install is for the backend's types it imports.
   mobile:
+    needs: changes
+    if: needs.changes.outputs.mobile == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -278,3 +351,18 @@ jobs:
           sed -E 's/^sig="([^"]+)".*/\1/' "$update/signature" | base64 -d > signature
           openssl x509 -in app.crt -pubkey -noout > app.pub
           openssl dgst -sha256 -verify app.pub -signature signature "$update/manifest.json"
+
+  # One check that says whether this run passed (T3 Code's Check): every job either passed or was skipped because the
+  # changes job said this change can't affect it. A required check can point here instead of at each job.
+  passed:
+    name: CI passed
+    if: ${{ always() }}
+    needs: [changes, check, desktop-history, real-service, replays, site, mobile]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e '.changes.result == "success" and ([.[].result] | all(. == "success" or . == "skipped"))' > /dev/null
