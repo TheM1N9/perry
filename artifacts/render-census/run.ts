@@ -46,6 +46,7 @@ type Census = {
 const LABEL = (flag("--label") ?? "run").replace(/[^\w.-]/g, "_");
 const OUT = resolve(argv[0] ?? join(REPO, "node_modules", ".cache", "render-census"));
 const MESSAGES = num("CENSUS_MESSAGES", 600), REPLY_CHARS = num("CENSUS_REPLY_CHARS", 40_000), CHATS = num("CENSUS_CHATS", 30), LAPS = Math.max(3, num("CENSUS_LAPS", 3));
+if (LABEL === "result") throw new Error("--label result is the harness's own file name; pick another label.");
 mkdirSync(OUT, { recursive: true });
 
 // The runner's world: only the fake Grok agent, no real engine, a home of its own.
