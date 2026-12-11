@@ -44,7 +44,9 @@ export function updateState(view: UpdateView | undefined, run: UpdateRun | null,
   if (reloadRequired) return { kind: run ? "reloading" : "reload" };
   if (result?.ok) return { kind: "reloading" };
   if (result) return { kind: "failed", message: lastMessage(result), details: lastDetails(result) };
-  if (failure) return { kind: "failed", message: failure.message, details: failure.details };
+  // What this tab was told once is not the truth for long: another window may have tried again since, or the update be gone.
+  const moving = view.state !== "idle" && view.state !== "ready";
+  if (failure && !moving && view.behind > 0) return { kind: "failed", message: failure.message, details: failure.details };
   if (run?.step === "starting") return { kind: view.state === "downloading" || view.behind > 0 ? "downloading" : "checking" };
   // Handed over and not begun is the same as begun, to the owner: it takes a moment.
   if (view.state === "updating" || (view.state === "waiting" && !view.busy)) return { kind: "installing" };
