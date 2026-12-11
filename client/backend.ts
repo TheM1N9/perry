@@ -364,9 +364,14 @@ export class BackendClient {
     return result.value;
   }
 
-  async action<A extends FunctionReference<"action", any>>(ref: A, args?: FunctionArgs<A>): Promise<FunctionReturnType<A>> {
+  /**
+   * Run an action; it settles once every live query has been fetched again, as an action's effects aren't known here.
+   * `refresh: false` for one that only reads, or whose writes the change stream announces (each of its mutations'):
+   * then nothing else on the page is asked again.
+   */
+  async action<A extends FunctionReference<"action", any>>(ref: A, args?: FunctionArgs<A>, options: { refresh?: boolean } = {}): Promise<FunctionReturnType<A>> {
     const value = (await this.trackedCall<A>(ref, args, "action")).value;
-    await this.refresh();
+    if (options.refresh !== false) await this.refresh();
     return value;
   }
 

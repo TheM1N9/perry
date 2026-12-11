@@ -1055,8 +1055,11 @@ export const getChatMessages = query({
     // The chat's turns still to be saved, and every queued or running one, in index order. A long chat's finished
     // turns, each with its instructions, are not read: none of them is in flight.
     const codexTurns = (await Promise.all((["done", "error", "queued", "running"] as const).map((status) => {
-      const turns = ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", conversation._id).eq("status", status));
-      return (status === "done" || status === "error" ? turns.filter((q) => q.eq(q.field("savedAt"), undefined)) : turns).collect();
+      if (status === "done" || status === "error") {
+        return ctx.db.query("codexTurns").withIndex("by_conversation_status_saved", (q) => q.eq("conversationId", conversation._id).eq("status", status))
+          .filter((q) => q.eq(q.field("savedAt"), undefined)).collect();
+      }
+      return ctx.db.query("codexTurns").withIndex("by_conversation_status", (q) => q.eq("conversationId", conversation._id).eq("status", status)).collect();
     }))).flat();
     // Earlier Codex turns could finish before their media was uploaded. When
     // recovered later, their saved assistant message has no attachment marker.

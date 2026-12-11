@@ -436,11 +436,36 @@ async function main() {
    * plan has the last word. None of them ready: no engine, and the side
    * turn is skipped rather than given to one the owner never chose.
    */
-  const quickEngine = (preferred?: EngineKind): Engine | undefined => {
-    const ready = (engine?: Engine) => engine?.quickTurn && engine.capabilities.quickTurns && statuses.get(engine.kind)?.signedIn && !tooOld(engine.kind) && !updating.has(engine.kind) ? engine : undefined;
-    const roomy = (engine?: Engine) => ready(engine) && (rooms[engine!.kind] ?? "room") === "room" ? engine : undefined;
-    const chosen = [preferred, defaultEngine, guestEngine].map((kind) => kind ? engines.get(kind) : undefined);
-    return chosen.map(roomy).find(Boolean) ?? chosen.map(ready).find(Boolean);
+  /**
+   * Engines that told a quick turn their plan's limit is reached, until when: passed over meanwhile, as an engine
+   * the usage reports already say is out would be. One entry per engine, written over each time.
+   */
+  const spent = new Map<EngineKind, number>();
+  const SPENT_MS = 60 * 60_000;
+  const LIMIT = /\b(usage|weekly|daily|monthly|rate|5-hour|hourly) limit|hit (your|the) [\w -]*limit|quota|out of credits|insufficient (credits|balance)|purchase more credits/i;
+  /**
+   * The engines that may take a quick turn, best first, only among those the owner chose: those `preferred` names
+   * (a chat's own engine, the one Settings → Meetings names), then the owner's default, then the engine for chats
+   * with other people. Those with room come before those running low; one out of room, signed out, too old,
+   * updating or spent is left out. None of them able: none, and the side turn is skipped rather than given to an
+   * engine the owner never chose.
+   */
+  const quickEngines = (...preferred: Array<EngineKind | undefined>): Engine[] => {
+    const ready = (engine?: Engine): engine is Engine => Boolean(engine?.quickTurn && engine.capabilities.quickTurns && statuses.get(engine.kind)?.signedIn
+      && !tooOld(engine.kind) && !updating.has(engine.kind) && rooms[engine.kind] !== "out" && (spent.get(engine.kind) ?? 0) < Date.now()
+      // An engine that runs one turn at a time (Cursor's tools.json is the running turn's) takes one: none while a chat
+      // runs on it or is being claimed for it, nor while another quick turn, even one given up on, still runs there.
+      && (engine.capabilities.concurrentTurns || (![...active.values()].some((turn) => turn.engine === engine) && claiming !== engine.kind && !quickBusy(engine))));
+    const roomy = (engine: Engine) => (rooms[engine.kind] ?? "room") === "room";
+    const chosen = [...preferred, defaultEngine, guestEngine].map((kind) => kind ? engines.get(kind) : undefined).filter(ready);
+    return [...new Set([...chosen.filter(roomy), ...chosen])];
+  };
+  const quickEngine = (...preferred: Array<EngineKind | undefined>): Engine | undefined => quickEngines(...preferred)[0];
+  /** Whether an engine picked earlier may still take a quick turn: asked right before each, as it may be updating or busy by now. */
+  const stillQuick = (engine: Engine) => quickEngines().includes(engine);
+  /** An engine's quick turn failed: when it was for want of plan, it is passed over for a while. */
+  const quickFailed = (engine: Engine, error: unknown) => {
+    if (LIMIT.test(message(error))) spent.set(engine.kind, Date.now() + SPENT_MS);
   };
   /** The quick tier's model and thinking level on an engine, from the models it offers (convex/lib/routing.ts). */
   const quickPick = (engine: Engine): { model?: string; effort?: string } => {
@@ -455,12 +480,19 @@ async function main() {
     const effort = effortFor(model, tier);
     return { ...(model ? { model: model.id } : {}), ...(effort ? { effort } : {}) };
   };
+  /** Whether a quick turn runs on an engine: one counted here, or one the engine still runs after its caller gave up on it. */
+  const quickBusy = (engine: Engine) => (quickRunning.get(engine.kind) ?? 0) > 0 || engine.quickBusy?.() === true;
   /** A quick turn on an engine, counted while it runs. */
   const quickly = async <T,>(engine: Engine | undefined, work: () => Promise<T>): Promise<T> => {
     if (!engine) return work();
     quickRunning.set(engine.kind, (quickRunning.get(engine.kind) ?? 0) + 1);
     try { return await work(); }
-    finally { quickRunning.set(engine.kind, (quickRunning.get(engine.kind) ?? 1) - 1); }
+    finally {
+      quickRunning.set(engine.kind, (quickRunning.get(engine.kind) ?? 1) - 1);
+      // A chat may have waited for it on an engine that runs one turn at a time: once the engine is free (a quick turn
+      // given up on included), the queue is looked at again rather than at its next change.
+      if (!engine.capabilities.concurrentTurns) void (engine.whenQuickIdle?.() ?? Promise.resolve()).then(() => { if (!quickBusy(engine)) void pumpTurns(); });
+    }
   };
   /** Until when each running turn may go past its limits, by turn: the agent asked (take_longer). */
   let patience: Record<string, number> = {};
@@ -559,16 +591,22 @@ async function main() {
     }
     if (next === "review" && request.kind !== "tool" && request.kind !== "permission") {
       const kind = request.kind;
-      // The chat's own engine reviews when it can; with none here that can, the owner is asked.
-      const reviewer = quickEngine(engine);
-      const verdict = await quickly(reviewer, () => review(reviewer, {
+      // The chat's own engine reviews when it can, else the next able one; with none here that can, the owner is asked.
+      const action = {
         kind,
         title: request.what,
         cwd: request.cwd,
         workdir,
         paths: request.paths,
         detail: [request.detail, request.evidence].filter(Boolean).join("\n\n") || undefined,
-      }, reviewer && quickPick(reviewer)));
+      };
+      let verdict = await review(undefined, action);
+      for (const reviewer of quickEngines(engine)) {
+        if (!stillQuick(reviewer)) continue;
+        verdict = await quickly(reviewer, () => review(reviewer, action, quickPick(reviewer)));
+        if (verdict.verdict !== "error") break;
+        quickFailed(reviewer, verdict.reason);
+      }
       const run = await client.mutation(api.approvals.reviewed, { token, id, ...verdict });
       if (run) {
         console.log(`${cyan("  reviewed")} ${request.what} ${dim(`(${verdict.reason})`)}`);
@@ -1316,7 +1354,8 @@ ${text}` } : asked;
           // An engine being updated here starts nothing new until it is done (handleUpdate).
           if (next.engine && updating.has(next.engine)) continue;
           const engine = next.engine ? engines.get(next.engine) : undefined;
-          if (engine && !engine.capabilities.concurrentTurns && [...active.values()].some((turn) => turn.engine === engine)) continue;
+          // One turn at a time on such an engine, a quick one (a title, a write-up, a review) included.
+          if (engine && !engine.capabilities.concurrentTurns && ([...active.values()].some((turn) => turn.engine === engine) || quickBusy(engine))) continue;
           claiming = next.engine ?? null;
           notIdle(next.conversationId);
           // The engine starts as soon as the claim answers; the queues it changed refresh behind it.
@@ -1365,7 +1404,8 @@ ${text}` } : asked;
   const UPDATE_MS = Number(process.env.PERRY_ENGINE_UPDATE_MS) || 10 * 60_000;
   /** What runs on an engine here: its turns (a reply, a compaction) and quick turns. An update waits for all of them. */
   const busyOn = (kind: EngineKind) =>
-    [...active.values()].filter((turn) => turn.engine?.kind === kind).length + (quickRunning.get(kind) ?? 0) + (claiming === kind ? 1 : 0);
+    [...active.values()].filter((turn) => turn.engine?.kind === kind).length + (quickRunning.get(kind) ?? 0) + (claiming === kind ? 1 : 0)
+    + (engines.get(kind)?.quickBusy?.() ? 1 : 0);
   /**
    * Update an engine's CLI the way it was installed here (versions.ts,
    * updatePlan), and look at it again. Never while anything runs on it: from
@@ -1481,22 +1521,28 @@ ${text}` } : asked;
   watch(api.titles.pending, { token }, (requests) => {
     for (const request of requests ?? []) {
       if (naming.has(request.id)) continue;
-      const namer = quickEngine(request.engine);
-      if (!namer) continue;
+      const namers = quickEngines(request.engine);
+      if (!namers.length) continue;
       naming.add(request.id);
-      // Counted from here, so an update of its engine waits for the whole of it.
-      void quickly(namer, async () => {
+      void (async () => {
         if (!await client.mutation(api.titles.claim, { token, id: request.id })) return;
         let title: string | undefined;
-        try {
-          const named = await nameChat(namer, request.text, quickPick(namer));
-          title = named.title;
-          console.log(dim(`  named a chat "${title}" (${named.model ?? `${namer.label} default`})`));
-        } catch (error) {
-          console.log(yellow(`  could not name a chat: ${message(error)}`));
+        // The chat's own engine first; one that fails hands it to the next able one.
+        for (const namer of namers) {
+          if (!stillQuick(namer)) continue;
+          try {
+            // Counted while it runs, so an update of its engine waits for the whole of it.
+            const named = await quickly(namer, () => nameChat(namer, request.text, quickPick(namer)));
+            title = named.title;
+            console.log(dim(`  named a chat "${title}" (${named.model ?? `${namer.label} default`})`));
+            break;
+          } catch (error) {
+            quickFailed(namer, error);
+            console.log(yellow(`  could not name a chat with ${namer.label}: ${message(error)}`));
+          }
         }
         await client.mutation(api.titles.finish, { token, id: request.id, title });
-      })
+      })()
         .catch((error) => console.error(red(`  Could not save a chat's name: ${message(error)}`)))
         .finally(() => naming.delete(request.id));
     }
@@ -1508,31 +1554,57 @@ ${text}` } : asked;
   let meetingLease: ReturnType<typeof setInterval> | undefined;
   const writeMeetings = async () => {
     if (writingMeeting) return;
-    const writer = quickEngine();
-    if (!writer) return;
+    if (!quickEngine()) return;
     writingMeeting = true;
     try {
       const requests = await client.query(api.meetings.pendingNotes, { token });
-      for (const request of requests) await quickly(writer, async () => {
+      for (const request of requests) {
+        // Settings → Meetings' engine first, then the default, then the next able one, each in turn as one fails.
+        const writers = quickEngines(request.engine);
+        if (!writers.length) break;
         const meeting = await client.mutation(api.meetings.claimNotes, { token, id: request.id });
-        if (!meeting) return;
+        if (!meeting) continue;
         const checkpoint = join(HOME, "meeting-writeups", `${request.id}.json`);
         meetingLease = setInterval(() => {
           void client.mutation(api.meetings.renewNotes, { token, id: request.id, claim: meeting.claim }).catch(() => {});
         }, 60_000);
+        const failures: string[] = [];
         try {
-          const written = await writeUpMeeting(writer, meeting, standardPick(writer), checkpoint);
-          console.log(dim(`  wrote up a call (${written.model ?? `${writer.label} default`})`));
-          await client.mutation(api.meetings.finishNotes, { token, id: request.id, claim: meeting.claim, title: written.title, markdown: written.markdown, actions: written.actions });
-          if (existsSync(checkpoint)) unlinkSync(checkpoint);
+          // Only the writing moves to the next engine; a write-up that is done is saved, however long that takes.
+          let written: Awaited<ReturnType<typeof writeUpMeeting>> | undefined;
+          for (const writer of writers) {
+            if (!stillQuick(writer)) continue;
+            try {
+              written = await quickly(writer, () => writeUpMeeting(writer, meeting, standardPick(writer), checkpoint));
+              console.log(dim(`  wrote up a call (${written.model ?? `${writer.label} default`})`));
+              break;
+            } catch (error) {
+              quickFailed(writer, error);
+              failures.push(`${writer.label}: ${message(error)}`);
+              console.log(yellow(`  could not write up a call with ${writer.label}: ${message(error)}`));
+            }
+          }
+          const result = written
+            ? { title: written.title, markdown: written.markdown, actions: written.actions }
+            : { error: failures.join(" · ") || "No engine was free to write this up. The transcript is safe; try again." };
+          for (let attempt = 1; ; attempt++) {
+            try {
+              await client.mutation(api.meetings.finishNotes, { token, id: request.id, claim: meeting.claim, ...result });
+              break;
+            } catch (error) {
+              // The claim's lease runs out in its own time; until then this one keeps what it wrote.
+              if (attempt >= 3) throw error;
+              await new Promise((done) => setTimeout(done, attempt * 5000));
+            }
+          }
+          if (written && existsSync(checkpoint)) unlinkSync(checkpoint);
         } catch (error) {
-          console.log(yellow(`  could not write up a call: ${message(error)}`));
-          await client.mutation(api.meetings.finishNotes, { token, id: request.id, claim: meeting.claim, error: message(error) });
+          console.error(red(`  Could not save a call's write-up: ${message(error)}`));
         } finally {
           clearInterval(meetingLease);
           meetingLease = undefined;
         }
-      });
+      }
     } catch (error) {
       console.error(red(`  Could not save a call's write-up: ${message(error)}`));
     } finally {

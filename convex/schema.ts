@@ -317,6 +317,8 @@ export default defineSchema({
     /** False once the owner turned off the pet asking when an app starts using the microphone (pet/listen.js). */
     meetingNotice: v.optional(v.boolean()),
     meetingSpeech: v.optional(v.object({ provider: v.union(v.literal("local"), v.literal("groq")), model: v.union(v.literal("small"), v.literal("large-v3-turbo")), language: v.string(), vocabulary: v.string() })),
+    /** The engine that writes calls up (Settings → Meetings); unset follows defaultEngine. Busy or out, the next one able does (runner). */
+    meetingEngine: v.optional(vEngine),
     meetingCalendar: v.optional(v.object({ at: v.number(), sources: v.array(v.string()), error: v.optional(v.string()) })),
     /** When the owner last wrote to Perry anywhere, so what goes unanswered can be told apart. */
     ownerWroteAt: v.optional(v.number()),
@@ -2060,6 +2062,8 @@ export default defineSchema({
     .index("by_status", ["status"])
     .index("by_run", ["runId"])
     .index("by_conversation_status", ["conversationId", "status"])
+    // A chat's finished turns not saved yet (getChatMessages): found in the index, without reading each turn's instructions.
+    .index("by_conversation_status_saved", ["conversationId", "status", "savedAt"])
     .index("by_reset_wait", ["waiting.until"]),
 
   /** Bounded stream bookkeeping; reply text is stored as append-only deltas. */
