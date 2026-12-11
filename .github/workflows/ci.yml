@@ -2,8 +2,12 @@
 # Needs no secrets: the smoke test (scripts/smoke.ts) uses no server and no engine, and the replays use stand-ins.
 #
 # The replays (scripts/ci-replays.ts holds the list) run after the build in each check job. Windows has the most
-# of them and the slowest machine, so a second Windows job builds on its own and runs the other half; the split
-# accounts for the check job's setup and the second job's browser replay (--start).
+# of them and the slowest machine, and Linux has multi-device-sync (about 4.5 minutes alone), so on both a second job
+# builds on its own and runs the other half. --start is each job's own measured time outside the replays (setup,
+# typechecks, the build, and on Windows the second job's browser replay), the same in both jobs of a system, so the
+# halves finish together.
+#
+# A newer push to a pull request cancels its older run. Runs on main are never cancelled: each has a group of its own.
 #
 # A job GitHub cancels because it had no runner to give it (macOS arm64, at busy times) is re-run by
 # rerun-unstarted.yml once CI finishes; a job that ran and failed is not.
@@ -15,6 +19,10 @@ on:
     branches: [main, qa]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     name: check (${{ matrix.os }})
@@ -22,9 +30,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, shards: 2 }
-          - { os: macos-latest, shards: 1 }
-          - { os: ubuntu-latest, shards: 1 }
+          # start: as the replays job below has it for the same system.
+          - { os: windows-latest, shards: 2, start: '230,185' }
+          - { os: macos-latest, shards: 1, start: '0' }
+          - { os: ubuntu-latest, shards: 2, start: '145,90' }
     # The Mac check runs on the owner's own Mac (a self-hosted runner labelled perry-mac) for main, a tag, a manual run
     # or a pull request from a branch of this repository: GitHub's macOS arm64 runners are often short. A pull request
     # from a fork never does, so no outsider's code runs there; their PR workflows also wait for approval.
@@ -36,7 +45,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+          # The owner's Mac keeps pnpm's store between runs: restoring the 500 MB cache there only downloads it again
+          # over their connection (2 to 5 minutes).
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
       - uses: oven-sh/setup-bun@v2
       - run: pnpm install --frozen-lockfile
       - run: pnpm codegen
@@ -59,7 +70,7 @@ jobs:
       - run: pnpm test
       # On Windows the runner is disposable, so the smoke test also has Task Scheduler read the task it would install.
       - run: bun scripts/smoke.ts ${{ runner.os == 'Windows' && '--register' || '' }}
-      - run: bun scripts/ci-replays.ts 1 ${{ matrix.shards }} --start 150,55
+      - run: bun scripts/ci-replays.ts 1 ${{ matrix.shards }} --start ${{ matrix.start }}
       # The desktop pet looking at the screen on a Mac (issue #152), with no Screen Recording permission: what he
       # says to allow, the window in front, and how `perry pet` starts him (artifacts/screen-look/look.ts). Only on
       # GitHub's throwaway Macs: on the owner's own, Electron may have that permission, and the picture would be theirs.
@@ -158,10 +169,16 @@ jobs:
           path: ${{ runner.temp }}/real-service
           if-no-files-found: ignore
 
-  # The other half of the Windows replays (see the top of this file).
-  windows-replays:
-    name: replays (windows-latest, 2/2)
-    runs-on: windows-latest
+  # The other half of the Windows and Linux replays (see the top of this file).
+  replays:
+    name: replays (${{ matrix.os }}, 2/2)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, start: '230,185' }
+          - { os: ubuntu-latest, start: '145,90' }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -173,8 +190,9 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: bun scripts/ci-replays.ts 2 2 --start 150,55
+      - run: bun scripts/ci-replays.ts 2 2 --start ${{ matrix.start }}
       - name: Prepare dashboard recovery browser driver
+        if: runner.os == 'Windows'
         shell: pwsh
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
@@ -184,6 +202,7 @@ jobs:
           Set-Content -LiteralPath (Join-Path $browserTools 'package.json') -Value '{"private":true,"type":"module"}'
           pnpm --dir $browserTools add --ignore-scripts --save-exact playwright@1.62.1
       - name: Verify dashboard read recovery
+        if: runner.os == 'Windows'
         timeout-minutes: 5
         run: pnpm exec node --experimental-transform-types --import ./artifacts/secrets-at-rest/node-loader.mjs artifacts/page-recovery/run.ts "${{ runner.temp }}/page-recovery"
         env:
@@ -194,7 +213,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           retention-days: 14
-          name: replays-Windows-2-of-2
+          name: replays-${{ runner.os }}-2-of-2
           path: |
             ${{ runner.temp }}/replays
             ${{ runner.temp }}/page-recovery
