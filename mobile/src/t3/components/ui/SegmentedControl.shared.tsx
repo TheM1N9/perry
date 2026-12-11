@@ -1,5 +1,5 @@
 // From T3 Code's apps/mobile/src/components/ui/SegmentedControl.shared.tsx, Copyright (c) 2026 T3 Tools Inc., MIT (see licenses/t3code-LICENSE).
-// Perry's edit: `disabled`.
+// Perry's edit: `disabled`, and a selection haptic on a change (the iPhone's native picker has its own).
 import { useState } from "react";
 import { I18nManager, Platform, Pressable, View } from "react-native";
 import Animated, {
@@ -9,6 +9,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { haptic } from "~/ui/haptic";
 import { segmentedControlColors } from "./segmentedControlColors";
 import { AppText } from "./AppText";
 import { useControlTheme } from "./useControlTheme";
@@ -74,7 +75,7 @@ export function SegmentedControl<Value extends string | number>(
               accessibilityLabel={option.accessibilityLabel ?? option.label}
               accessibilityState={{ selected, disabled: props.disabled }}
               disabled={props.disabled}
-              onPress={() => props.onSelect(option.value)}
+              onPress={() => { if (!selected) haptic.select(); props.onSelect(option.value); }}
               className="flex-1 items-center justify-center rounded-full px-2 py-1 active:opacity-70"
               style={{ minHeight: minHeight - 6 }}
             >

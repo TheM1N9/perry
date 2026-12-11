@@ -14,7 +14,7 @@ import { useGT } from "../../lib/gt";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import type { MenuAction } from "@react-native-menu/menu";
-import * as Haptics from "expo-haptics";
+import { haptic } from "~/ui/haptic";
 import {
   createContext,
   use,
@@ -508,7 +508,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
       if (dismissalRef.current) return;
       armedRef.current = armed;
       if (mountedRef.current && contentRef.current === content && armed) {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        haptic.soft();
       }
     },
     [content],

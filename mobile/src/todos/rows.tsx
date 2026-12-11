@@ -73,9 +73,8 @@ export const TodoRow = memo(function TodoRow({ todo, now, first, readOnly, offli
   }, []);
   const tick = () => {
     if (locked || ticking) return;
-    if (done) { actions.undone(todo); return; }
+    if (done) { haptic.light(); actions.undone(todo); return; }
     setTicking(true);
-    haptic.success();
     ticked.current = () => { ticked.current = null; actions.done(todo); };
     timer.current = setTimeout(() => { timer.current = null; setTicking(false); ticked.current?.(); }, 150);
   };

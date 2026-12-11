@@ -7,9 +7,8 @@
  * is, still holding its place, then its height and the gap after it close, so whatever follows rises with the layout
  * itself, frame by frame. No exiting "ghost" or sliding sibling, which is what drew rows over each other.
  */
-import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, View } from "react-native";
+import { View } from "react-native";
 import Animated, { cancelAnimation, Easing, FadeIn, ReduceMotion, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withSequence, withTiming } from "react-native-reanimated";
 
 /** A status waits this long before it shows, and once shown stays at least as long. */
@@ -31,12 +30,7 @@ export function useSteady(on: boolean, waitMs = STEADY_MS): boolean {
   return shown;
 }
 
-export const haptic = {
-  /** Allow once, an answer sent. */
-  success: () => { if (Platform.OS !== "web") void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined); },
-  /** Decline. */
-  light: () => { if (Platform.OS !== "web") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined); },
-};
+export { haptic } from "~/ui/haptic";
 
 /** A lane, a row or a line coming in: a plain fade where it lands, as under Reduce Motion. */
 export const FADE_IN = FadeIn.duration(140).reduceMotion(ReduceMotion.Never);

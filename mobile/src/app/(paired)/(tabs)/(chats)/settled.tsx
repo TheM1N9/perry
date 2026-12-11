@@ -1,4 +1,4 @@
-import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { View } from "react-native";
 import type { Id } from "@/convex/_generated/dataModel";
 import { deletesIn } from "@/lib/settled";
@@ -29,6 +29,7 @@ export { ScreenError as ErrorBoundary } from "~/ui";
  * days says when. Only the owner's own chats, as on Chats: a schedule's are on the Board. `project`: only that one's, from its chats.
  */
 export default function Settled() {
+  const focused = useIsFocused();
   const { project } = useLocalSearchParams<{ project?: Id<"projects"> }>();
   const { session, connection } = usePerry();
   const { key } = session!.server;
@@ -71,7 +72,7 @@ export default function Settled() {
   const header = (
     <View className="gap-3 px-4 pb-2 pt-2">
       <ConnectionBanner />
-      {error ? <T3Notice tone="danger" message={error.message} /> : null}
+      {error ? <T3Notice tone="danger" announce={focused} message={error.message} /> : null}
       {sorted.length ? <AppText textRole="footnote" className="px-1 text-foreground-muted">A new message, or a swipe left, brings a chat back.</AppText> : null}
     </View>
   );

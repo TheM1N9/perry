@@ -140,6 +140,7 @@ function TaskForm({ item, onAnswering }: { item: TaskQuestionItem; onAnswering: 
       haptic.success();
       if (shown.current) router.back();
     } else {
+      haptic.error();
       setSending(false);
       onAnswering(false);
     }
@@ -223,6 +224,7 @@ function ApprovalForm({ approval, onAnswering }: { approval: PendingApproval; on
       if (outcome.tone === "quiet" && choice !== "decline") haptic.success();
       if (shown.current) router.back();
     } else {
+      haptic.error();
       setWarning(outcome.text);
       setAnswering(null);
       onAnswering(false);
