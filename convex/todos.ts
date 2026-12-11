@@ -452,6 +452,30 @@ export const presence = mutation({
   },
 });
 
+/** A pet says it is in a call this long; it says so again every half minute while the call lasts, so a pet that dies lets go. */
+const CALLING_MS = 3 * 60_000;
+
+/** Whether the owner is on a call or recording a meeting at any computer whose pet is running: what holds a notice that can wait (notify.ts). */
+export async function inCall(ctx: QueryCtx, now = Date.now()): Promise<boolean> {
+  return (await runningPets(ctx, now)).some((pet) => (pet.callingUntil ?? 0) > now);
+}
+
+/**
+ * The pet on a computer says a call began or ended there (pet/duties.js), apart from its check-in, which
+ * the pet's page makes too and which says nothing of calls. A computer with no check-in yet is left alone:
+ * its next word makes the row.
+ */
+export const calling = mutation({
+  args: { key: v.string(), active: v.boolean(), device: v.optional(v.id("petDevices")) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    assertDashboardKey(args.key);
+    const existing = (await ctx.db.query("petPresence").collect()).find((pet) => pet.device === args.device);
+    if (existing) await ctx.db.patch(existing._id, { callingUntil: args.active ? Date.now() + CALLING_MS : undefined });
+    return null;
+  },
+});
+
 // --- The agent's tools (tools.ts) ------------------------------------------
 
 type AgentTodo = { id: string; title: string; due?: string; repeat?: string; done?: string; addedBy: string };

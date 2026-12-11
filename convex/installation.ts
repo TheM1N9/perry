@@ -6,6 +6,7 @@ import { anonymousBytes } from "../lib/process-memory";
 import { embedderReady } from "./lib/embed";
 import { isRunnable, parseModelKey, RUNNABLE_ENGINES, type EngineKind } from "./lib/engines";
 import { vAccess, vChannel, vEngine } from "./schema";
+import { vNotices } from "./lib/notices";
 
 /**
  * Who owns this install, and how they proved it.
@@ -394,6 +395,21 @@ export const setManners = internalMutation({
     await ctx.db.patch(install._id, args.setting === "quietHours" ? { quietHours: args.quietHours }
       : args.setting === "dailyLimit" ? { dailyLimit: args.dailyLimit }
       : { quietHours: args.quietHours, dailyLimit: args.dailyLimit });
+    return null;
+  },
+});
+
+/** Which of Perry's own notices may speak, and whether quiet hours let an urgent one through (lib/notices.ts). Those named change; the rest stay. */
+export const setNotices = internalMutation({
+  args: { notices: v.optional(vNotices), quietImportant: v.optional(v.boolean()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const install = await read(ctx);
+    if (!install) throw new ArgumentError("Run pnpm run setup first.");
+    await ctx.db.patch(install._id, {
+      ...(args.notices ? { notices: { ...install.notices, ...args.notices } } : {}),
+      ...(args.quietImportant !== undefined ? { quietImportant: args.quietImportant } : {}),
+    });
     return null;
   },
 });
