@@ -1098,7 +1098,8 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       if (meetings.state().phase === "off") { if (!meetingPrompt.answer()) void listenNow(); }
       else void meetings.stop();
     });
-    listenKeys.change(readState().listenHotkey ?? "CommandOrControl+Shift+L");
+    // Option+N (Alt+N elsewhere) until the dashboard says otherwise: convex/lib/shortcuts.ts has the same.
+    listenKeys.change(readState().listenHotkey ?? "Alt+N");
     const pasteLast = () => {
       if (!lastHeard) return sendToPet("pet:pasted", "nothing");
       void voice.paste(lastHeard).then((how) => sendToPet("pet:pasted", how), () => sendToPet("pet:pasted", "failed"));
@@ -1192,6 +1193,7 @@ if (!app.requestSingleInstanceLock({ argv, packaged: app.isPackaged })) {
       stopDuties();
       meetingPrompt.dispose();
       meetings.dispose();
+      for (const keys of [listenKeys, pasteKeys, look]) keys?.dispose();
       desktop.dispose();
     };
     app.on("before-quit", beforeQuit);
