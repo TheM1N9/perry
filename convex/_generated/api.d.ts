@@ -57,6 +57,7 @@ import type * as lib_internet from "../lib/internet.js";
 import type * as lib_library from "../lib/library.js";
 import type * as lib_meetings from "../lib/meetings.js";
 import type * as lib_notes from "../lib/notes.js";
+import type * as lib_notices from "../lib/notices.js";
 import type * as lib_pages from "../lib/pages.js";
 import type * as lib_plain from "../lib/plain.js";
 import type * as lib_price from "../lib/price.js";
@@ -204,6 +205,7 @@ declare const fullApi: ApiFromModules<{
   "lib/library": typeof lib_library;
   "lib/meetings": typeof lib_meetings;
   "lib/notes": typeof lib_notes;
+  "lib/notices": typeof lib_notices;
   "lib/pages": typeof lib_pages;
   "lib/plain": typeof lib_plain;
   "lib/price": typeof lib_price;
