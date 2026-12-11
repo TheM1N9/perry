@@ -6,9 +6,13 @@ import { useMutation, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { useSession } from "@/lib/session";
 import { errorText } from "@/lib/format";
+import { ENGINE_LABELS, RUNNABLE_ENGINES, type EngineKind } from "@/convex/lib/engines";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ActionButton, ListSkeleton, Section, SettingRow, SettingRows } from "../common";
+import { ProviderIcon } from "../provider-icon";
+import { isConnected } from "./engine-default";
 
 /**
  * Meeting notes and transcription, in Settings; apart from the Meetings screen so Settings loads without its editors.
@@ -33,6 +37,7 @@ export function MeetingSettings({ groqKey }: { groqKey?: ReactNode }) {
             control={<Switch id={`meeting-${field}`} checked={settings?.[field] ?? true} disabled={!settings}
               onCheckedChange={(value) => void save({ key, [field]: value }).catch((error) => toast.error(errorText(error)))} />} />
         ))}
+        <NotesEngine engine={settings?.engine} />
       </SettingRows>
     </Section>
   </>;
@@ -63,4 +68,50 @@ function SpeechSettings({ speech }: { speech: { provider: "local" | "groq"; mode
       <ActionButton size="sm" variant="outline" disabled={JSON.stringify(draft) === JSON.stringify(speech)} action={() => save({ key, speech: draft })}>Save speech settings</ActionButton>
     </div>
   </SettingRows>;
+}
+
+/**
+ * The engine that writes calls up, among the connected ones; "Default engine" follows Settings → Engines. When it is
+ * busy, out of its plan or signed out, the runner hands the write-up to the next one able (runner/index.ts).
+ */
+function NotesEngine({ engine }: { engine: EngineKind | null | undefined }) {
+  const { dashboardKey: key } = useSession();
+  const computers = useQuery(api.engines.list, { key });
+  const fallback = useQuery(api.dashboard.getDefaultEngine, { key });
+  const save = useMutation(api.meetings.setSettings).withOptimisticUpdate((store, args) => {
+    const now = store.getQuery(api.meetings.settings, { key: args.key });
+    if (now && args.engine !== undefined) store.setQuery(api.meetings.settings, { key: args.key }, { ...now, engine: args.engine });
+  });
+  const connected = new Set(computers?.flatMap((computer) => computer.engines.filter(isConnected).map((item) => item.kind)) ?? []);
+  // The chosen one stays listed, signed out or not, so the setting never reads as something it isn't.
+  const kinds = RUNNABLE_ENGINES.filter((kind) => connected.has(kind) || kind === engine).sort((a, b) => ENGINE_LABELS[a].localeCompare(ENGINE_LABELS[b]));
+  const items = [{ value: "default", label: fallback ? `Default engine (${ENGINE_LABELS[fallback]})` : "Default engine" }, ...kinds.map((kind) => ({ value: kind, label: ENGINE_LABELS[kind] }))];
+  const choose = (value: string | null) => {
+    if (!value) return;
+    const next = value === "default" ? null : value as EngineKind;
+    if (next === (engine ?? null)) return;
+    void save({ key, engine: next }).then(
+      () => toast.success(next ? `${ENGINE_LABELS[next]} writes your meeting notes now.` : "Your default engine writes your meeting notes now."),
+      (error) => toast.error(`Couldn't change who writes meeting notes. ${errorText(error)}`),
+    );
+  };
+  return (
+    <SettingRow label="Write notes with" htmlFor="meeting-engine"
+      tip="The engine that writes up each call. If it's busy, out of its plan or signed out, the next connected engine writes it instead."
+      control={
+        <Select modal={false} items={items} value={engine ?? "default"} onValueChange={choose} disabled={engine === undefined || computers === undefined}>
+          <SelectTrigger id="meeting-engine" aria-label="Write notes with" className="min-h-11 w-56 sm:min-h-9">
+            <SelectValue>{() => engine ? <><ProviderIcon engine={engine} aria-hidden />{ENGINE_LABELS[engine]}</> : items[0].label}</SelectValue>
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false} align="end">
+            {items.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.value !== "default" && <ProviderIcon engine={item.value as EngineKind} aria-hidden />}
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      } />
+  );
 }

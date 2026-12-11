@@ -9,6 +9,8 @@ import { timezoneOf } from "./jobs";
 import { insertPage, removePage, scrubbed, writePage } from "./pages";
 import { pausedAt } from "./pause";
 import { authenticate } from "./runner";
+import { vEngine } from "./schema";
+import type { EngineKind } from "./lib/engines";
 import { insert as insertTodo, runningPets } from "./todos";
 
 /**
@@ -452,12 +454,12 @@ export const settings = query({
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const install = await ctx.db.query("installation").first();
-    return { headsUp: install?.meetingHeadsUp !== false, notice: install?.meetingNotice !== false, speech: install?.meetingSpeech ?? { provider: "local" as const, model: "small" as const, language: "en", vocabulary: "" } };
+    return { headsUp: install?.meetingHeadsUp !== false, notice: install?.meetingNotice !== false, speech: install?.meetingSpeech ?? { provider: "local" as const, model: "small" as const, language: "en", vocabulary: "" }, engine: install?.meetingEngine ?? null };
   },
 });
 
 export const setSettings = mutation({
-  args: { key: vKey, headsUp: v.optional(v.boolean()), notice: v.optional(v.boolean()), speech: v.optional(v.object({ provider: v.union(v.literal("local"), v.literal("groq")), model: v.union(v.literal("small"), v.literal("large-v3-turbo")), language: v.string(), vocabulary: v.string() })) },
+  args: { key: vKey, headsUp: v.optional(v.boolean()), notice: v.optional(v.boolean()), speech: v.optional(v.object({ provider: v.union(v.literal("local"), v.literal("groq")), model: v.union(v.literal("small"), v.literal("large-v3-turbo")), language: v.string(), vocabulary: v.string() })), engine: v.optional(v.union(vEngine, v.null())) },
   returns: v.null(),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
@@ -465,7 +467,7 @@ export const setSettings = mutation({
     if (!install) throw new Error("Run pnpm run setup first.");
     if (args.speech && (!/^(auto|[a-z]{2})$/.test(args.speech.language) || args.speech.vocabulary.length > 800)) throw new Error("Choose a speech language and keep vocabulary under 800 characters.");
     if (args.speech?.provider === "local" && args.speech.language === "auto") throw new Error("Choose a language for the local speech model.");
-    await ctx.db.patch(install._id, { ...(args.headsUp === undefined ? {} : { meetingHeadsUp: args.headsUp }), ...(args.notice === undefined ? {} : { meetingNotice: args.notice }), ...(args.speech ? { meetingSpeech: args.speech } : {}) });
+    await ctx.db.patch(install._id, { ...(args.headsUp === undefined ? {} : { meetingHeadsUp: args.headsUp }), ...(args.notice === undefined ? {} : { meetingNotice: args.notice }), ...(args.speech ? { meetingSpeech: args.speech } : {}), ...(args.engine === undefined ? {} : { meetingEngine: args.engine ?? undefined }) });
     return null;
   },
 });
@@ -475,13 +477,15 @@ export const setSettings = mutation({
 /** Meetings waiting for a write-up. Only ids: the words come with the claim, so a long transcript is not sent each time this is read. */
 export const pendingNotes = query({
   args: { token: v.string() },
-  handler: async (ctx, args): Promise<Array<{ id: Id<"meetings"> }>> => {
+  handler: async (ctx, args): Promise<Array<{ id: Id<"meetings">; engine?: EngineKind }>> => {
     await authenticate(ctx, args.token);
     // Writing up takes a model call: paused, none is made (pause.ts).
     if (await pausedAt(ctx)) return [];
     const now = Date.now();
     const rows = await ctx.db.query("meetings").withIndex("by_status", (q) => q.eq("status", "writing")).collect();
-    return rows.filter((row) => (row.claimedAt ?? 0) < now - CLAIM_MS).slice(0, 5).map((row) => ({ id: row._id }));
+    // The engine Settings → Meetings names, tried first (runner/index.ts writeMeetings).
+    const engine = (await ctx.db.query("installation").first())?.meetingEngine;
+    return rows.filter((row) => (row.claimedAt ?? 0) < now - CLAIM_MS).slice(0, 5).map((row) => ({ id: row._id, ...(engine ? { engine } : {}) }));
   },
 });
 
