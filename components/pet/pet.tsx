@@ -70,6 +70,8 @@ type Bridge = VoiceBridge & MeetingBridge & {
   /** A drag of him starts (with where his body's middle is in the window) and ends; dropped on the circle it shows, he hides. */
   dragStart: (bodyX: number, bodyY: number) => void;
   dragEnd: () => void;
+  /** His panel's size, from its free corner: "start", "move" with the size asked for, "end"; "reset" for the size it started at. The window follows, and the place says what came of it. */
+  resize?: (phase: "start" | "move" | "end" | "reset", width?: number, height?: number) => void;
   onArmed: (listener: (armed: boolean) => void) => () => void;
   /** Seconds since the last key or mouse input anywhere on this computer. */
   idleSeconds: () => Promise<number>;
@@ -1108,10 +1110,18 @@ function useGoesBy(id: string | null, ms: number, counting: boolean, onGone: () 
 /**
  * Where he stands in his window (pet/main.js): how far up and left of its
  * bottom-right corner, and whether his bubble and panel open below him. The
- * window is kept wholly on screen, and moves round him near an edge.
+ * window is kept wholly on screen, and moves round him near an edge. It is
+ * as big as his panel (`panel`, the size the owner made it) needs; `spot` is
+ * where his spot is from the window's top-left, for dragging him; `toRight`
+ * whether the panel grows to the right (the window is at the screen's left
+ * edge); `room` the biggest the panel may now be made.
  */
-type Place = { x: number; y: number; below: boolean };
+type Place = { x: number; y: number; below: boolean; spot?: { x: number; y: number }; panel?: Size; toRight?: boolean; room?: Size };
+type Size = { width: number; height: number };
 const CORNER: Place = { x: 0, y: 0, below: false };
+/** What the panel is, in a plain browser or a pet window from before it could be resized. */
+const PANEL_START: Size = { width: 372, height: 480 };
+const PANEL_MIN: Size = { width: 340, height: 420 };
 const PlaceContext = createContext<Place>(CORNER);
 
 /**
@@ -1309,7 +1319,8 @@ function Body({ mood, pose, level = 0, asleep, cheer = 0, glance = false, nod = 
     dragged.current = false;
     onTouch?.();
     event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { x: event.screenX, y: event.screenY, left: window.screenX + place.x, top: window.screenY + place.y, moved: false };
+    const spot = place.spot ?? place;
+    drag.current = { x: event.screenX, y: event.screenY, left: window.screenX + spot.x, top: window.screenY + spot.y, moved: false };
     // Letting go ends the drag wherever the pointer is, even if something took the capture from him on the way.
     const controller = new AbortController();
     dragEvents.current = controller;
@@ -1440,7 +1451,7 @@ function Panel({ tab, onTab, needs, status, mode, menu, onClose, onOpenApp, chil
 }) {
   const tabs: Array<[Tab, string, typeof MessageCircleIcon]> = [["chat", "Chat", MessageCircleIcon], ["todos", "To-dos", ListTodoIcon], ["needs", "Needs you", InboxIcon]];
   // Above him, or below him near the top of the screen; shorter where there is less room.
-  const { below } = useContext(PlaceContext);
+  const { below, panel = PANEL_START } = useContext(PlaceContext);
   return (
     <motion.section
       key="panel"
@@ -1450,9 +1461,10 @@ function Panel({ tab, onTab, needs, status, mode, menu, onClose, onOpenApp, chil
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: below ? -8 : 8, scale: 0.97 }}
       transition={{ type: "spring", stiffness: 420, damping: 30 }}
-      style={{ transformOrigin: below ? "85% 0%" : "85% 100%" }}
-      className="flex h-[480px] max-h-full w-[372px] max-w-[calc(100vw-1.5rem)] shrink-0 flex-col overflow-hidden rounded-[20px] border bg-background text-foreground shadow-overlay"
+      style={{ transformOrigin: below ? "85% 0%" : "85% 100%", width: panel.width, height: panel.height }}
+      className="relative flex max-h-full max-w-[calc(100vw-1.5rem)] shrink-0 flex-col overflow-hidden rounded-[20px] border bg-background text-foreground shadow-overlay"
     >
+      <ResizeGrips size={panel} />
       <header className="flex items-center gap-3 px-4 pt-3 pb-3">
         <span className="relative shrink-0">
           <PlatypusArt head className="size-9 rounded-full bg-brand-soft" />
@@ -1483,6 +1495,89 @@ function Panel({ tab, onTab, needs, status, mode, menu, onClose, onOpenApp, chil
         <TabsContent value={tab} className="flex min-h-0 flex-col">{children}</TabsContent>
       </Tabs>
     </motion.section>
+  );
+}
+
+/**
+ * The panel's free edges and corner, the ones away from him: the top and left
+ * (the bottom and left below him; the right once the window is at the left
+ * edge of the screen). Dragged, they ask the window for a size, once a
+ * frame; it answers with the place, and the panel is the size it says.
+ * Double-clicked, the panel goes back to the size it started at.
+ */
+function ResizeGrips({ size }: { size: Size }) {
+  const { below, toRight, room } = useContext(PlaceContext);
+  const resize = window.perryPet?.resize;
+  const limit = useRef(room);
+  limit.current = room;
+  const drag = useRef<{ x: number; y: number; width: number; height: number; sx: number; sy: number } | null>(null);
+  const events = useRef<AbortController | null>(null);
+  const frame = useRef(0);
+  const asked = useRef<Size | null>(null);
+  const send = () => {
+    frame.current = 0;
+    const next = asked.current;
+    asked.current = null;
+    if (next) window.perryPet?.resize?.("move", next.width, next.height);
+  };
+  const stop = () => {
+    events.current?.abort();
+    events.current = null;
+    cancelAnimationFrame(frame.current);
+    frame.current = 0;
+    if (!drag.current) return;
+    drag.current = null;
+    // The last size asked for is not lost to a frame that never came.
+    send();
+    window.perryPet?.resize?.("end");
+  };
+  // Gone mid-drag (the panel closed, or the page went): the window is told it is over, and nothing is left running.
+  useEffect(() => stop, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!resize) return null;
+  const sign = { x: toRight ? 1 : -1, y: below ? 1 : -1 };
+  const down = (axes: { x: boolean; y: boolean }) => (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    stop();
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { x: event.screenX, y: event.screenY, width: size.width, height: size.height, sx: axes.x ? sign.x : 0, sy: axes.y ? sign.y : 0 };
+    window.perryPet?.resize?.("start");
+    // Letting go ends it wherever the pointer is, even if something took the capture on the way.
+    const controller = new AbortController();
+    events.current = controller;
+    window.addEventListener("pointerup", stop, { capture: true, signal: controller.signal });
+    window.addEventListener("pointercancel", stop, { capture: true, signal: controller.signal });
+  };
+  const move = (event: ReactPointerEvent<HTMLElement>) => {
+    const start = drag.current;
+    if (!start) return;
+    // The size the pointer is at, within what the screen has room for. Past a limit, the pointer's start is moved up to it, so coming back shrinks at once.
+    const fit = (from: number, direction: number, now: number, at: number, low: number, high: number) => {
+      if (!direction) return { value: from, at };
+      const raw = from + direction * (now - at);
+      const value = Math.min(Math.max(raw, low), Math.max(low, high));
+      return { value, at: at + direction * (raw - value) };
+    };
+    const w = fit(start.width, start.sx, event.screenX, start.x, PANEL_MIN.width, limit.current?.width ?? Infinity);
+    const h = fit(start.height, start.sy, event.screenY, start.y, PANEL_MIN.height, limit.current?.height ?? Infinity);
+    start.x = w.at;
+    start.y = h.at;
+    asked.current = { width: w.value, height: h.value };
+    if (!frame.current) frame.current = requestAnimationFrame(send);
+  };
+  const reset = () => { stop(); window.perryPet?.resize?.("reset"); };
+  const edge = "absolute z-10 touch-none";
+  const grip = (axes: { x: boolean; y: boolean }) => ({ onPointerDown: down(axes), onPointerMove: move, onDoubleClick: reset });
+  return (
+    <>
+      <span aria-hidden {...grip({ x: true, y: false })} className={cn(edge, "inset-y-5 w-1.5 cursor-ew-resize", toRight ? "right-0" : "left-0")} />
+      <span aria-hidden {...grip({ x: false, y: true })} className={cn(edge, "inset-x-5 h-1.5 cursor-ns-resize", below ? "bottom-0" : "top-0")} />
+      <span aria-hidden {...grip({ x: true, y: true })}
+        className={cn(edge, "grid size-5 place-items-center text-muted-foreground/50 transition-colors hover:text-foreground", toRight === below ? "cursor-nwse-resize" : "cursor-nesw-resize", toRight ? "right-0" : "left-0", below ? "bottom-0" : "top-0")}>
+        <svg viewBox="0 0 8 8" className="size-2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"
+          style={{ transform: `scale(${toRight ? -1 : 1}, ${below ? -1 : 1})` }}><path d="M1 7V1h6" /></svg>
+      </span>
+    </>
   );
 }
 

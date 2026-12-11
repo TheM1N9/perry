@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld("perryPet", {
   // A drag of him: where his body is in the window as it starts, and its end; whether he is over the circle that hides him.
   dragStart: (bodyX, bodyY) => ipcRenderer.send("pet:drag", "start", Number(bodyX), Number(bodyY)),
   dragEnd: () => ipcRenderer.send("pet:drag", "end"),
+  // His panel's size, from its free corner: "start", "move" with the size asked for, "end"; "reset" for the size it started at. His window follows, and his place says what he made of it.
+  resize: (phase, width, height) => ipcRenderer.send("pet:resize", String(phase), Number(width), Number(height)),
   onArmed: (listener) => {
     const handler = (_event, armed) => listener(Boolean(armed));
     ipcRenderer.on("pet:armed", handler);
