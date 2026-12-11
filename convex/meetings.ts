@@ -652,48 +652,53 @@ export const search = query({
   args: { key: vKey, q: v.string(), limit: v.optional(v.number()) },
   handler: async (ctx, args): Promise<MeetingSearch> => {
     assertDashboardKey(args.key);
-    const text = args.q.trim().slice(0, 200);
-    const limit = Math.min(100, Math.max(1, Math.floor(args.limit ?? 20)));
-    if (text.length < 2) return { results: [], more: false };
-    const needle = text.toLocaleLowerCase();
-    const recent = (await ctx.db.query("meetings").withIndex("by_started").order("desc").take(SEARCHED_MEETINGS)).filter((row) => row.status !== "asked");
-    const byId = new Map<string, Doc<"meetings">>(recent.map((row) => [row._id, row]));
-    const byNote = new Map<string, Doc<"meetings">>(recent.flatMap((row) => (row.noteId ? [[row.noteId, row] as const] : [])));
-    const found = new Map<string, MeetingHit & { score: number }>();
-    const hit = (row: Doc<"meetings">) => {
-      let entry = found.get(row._id);
-      if (!entry) {
-        entry = { id: row._id, title: row.title, startedAt: row.startedAt, status: row.status, titleMatch: false, said: [], moreSaid: 0, score: 0 };
-        found.set(row._id, entry);
-      }
-      return entry;
-    };
-    for (const row of recent) {
-      if (row.title.toLocaleLowerCase().includes(needle)) { const entry = hit(row); entry.titleMatch = true; entry.score += 1000; }
-    }
-    for (const note of await ctx.db.query("notes").withSearchIndex("search_text", (q) => q.search("search", text)).take(200)) {
-      const row = byNote.get(note._id);
-      if (!row) continue;
-      const entry = hit(row);
-      // The words, not the headings, quote marks and bullets around them.
-      entry.note = snippetAround(note.content.replace(/^\s*(?:#{1,6}|>|[-*+])\s+/gm, ""), text, 160);
-      entry.score += 5;
-    }
-    for (const segment of await ctx.db.query("meetingSegments").withSearchIndex("search_text", (q) => q.search("text", text)).take(400)) {
-      const row = byId.get(segment.meetingId) ?? await ctx.db.get(segment.meetingId);
-      if (!row || row.status === "asked") continue;
-      const entry = hit(row);
-      entry.score += 1;
-      if (entry.said.length < SAID_PER_MEETING) entry.said.push({ startMs: segment.startMs, source: segment.source, snippet: snippetAround(segment.text, text) });
-      else entry.moreSaid += 1;
-    }
-    const ordered = [...found.values()].sort((a, b) => b.score - a.score || b.startedAt - a.startedAt);
-    return {
-      results: ordered.slice(0, limit).map(({ score: _score, said, ...entry }) => ({ ...entry, said: said.sort((a, b) => a.startMs - b.startMs) })),
-      more: ordered.length > limit,
-    };
+    return searchMeetings(ctx, args.q, args.limit);
   },
 });
+
+/** The search itself, also what the one search for everything reads (search.ts). */
+export async function searchMeetings(ctx: QueryCtx, q: string, limitAsked?: number): Promise<MeetingSearch> {
+  const text = q.trim().slice(0, 200);
+  const limit = Math.min(100, Math.max(1, Math.floor(limitAsked ?? 20)));
+  if (text.length < 2) return { results: [], more: false };
+  const needle = text.toLocaleLowerCase();
+  const recent = (await ctx.db.query("meetings").withIndex("by_started").order("desc").take(SEARCHED_MEETINGS)).filter((row) => row.status !== "asked");
+  const byId = new Map<string, Doc<"meetings">>(recent.map((row) => [row._id, row]));
+  const byNote = new Map<string, Doc<"meetings">>(recent.flatMap((row) => (row.noteId ? [[row.noteId, row] as const] : [])));
+  const found = new Map<string, MeetingHit & { score: number }>();
+  const hit = (row: Doc<"meetings">) => {
+    let entry = found.get(row._id);
+    if (!entry) {
+      entry = { id: row._id, title: row.title, startedAt: row.startedAt, status: row.status, titleMatch: false, said: [], moreSaid: 0, score: 0 };
+      found.set(row._id, entry);
+    }
+    return entry;
+  };
+  for (const row of recent) {
+    if (row.title.toLocaleLowerCase().includes(needle)) { const entry = hit(row); entry.titleMatch = true; entry.score += 1000; }
+  }
+  for (const note of await ctx.db.query("notes").withSearchIndex("search_text", (q) => q.search("search", text)).take(200)) {
+    const row = byNote.get(note._id);
+    if (!row) continue;
+    const entry = hit(row);
+    // The words, not the headings, quote marks and bullets around them.
+    entry.note = snippetAround(note.content.replace(/^\s*(?:#{1,6}|>|[-*+])\s+/gm, ""), text, 160);
+    entry.score += 5;
+  }
+  for (const segment of await ctx.db.query("meetingSegments").withSearchIndex("search_text", (q) => q.search("text", text)).take(400)) {
+    const row = byId.get(segment.meetingId) ?? await ctx.db.get(segment.meetingId);
+    if (!row || row.status === "asked") continue;
+    const entry = hit(row);
+    entry.score += 1;
+    if (entry.said.length < SAID_PER_MEETING) entry.said.push({ startMs: segment.startMs, source: segment.source, snippet: snippetAround(segment.text, text) });
+    else entry.moreSaid += 1;
+  }
+  const ordered = [...found.values()].sort((a, b) => b.score - a.score || b.startedAt - a.startedAt);
+  return {
+    results: ordered.slice(0, limit).map(({ score: _score, said, ...entry }) => ({ ...entry, said: said.sort((a, b) => a.startMs - b.startMs) })),
+    more: ordered.length > limit,
+  };
+}
 
 /** The chat about this meeting, if it has been started: one for each meeting (its request id says so), made by the first question. */
 export const chat = query({

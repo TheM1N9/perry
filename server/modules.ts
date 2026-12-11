@@ -127,6 +127,7 @@ import * as runner from "../convex/runner";
 import * as runs from "../convex/runs";
 import * as screen from "../convex/screen";
 import * as scroll from "../convex/scroll";
+import * as search from "../convex/search";
 import * as secrets from "../convex/secrets";
 import * as settle from "../convex/settle";
 import * as skills from "../convex/skills";
@@ -276,6 +277,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "runs": runs,
   "screen": screen,
   "scroll": scroll,
+  "search": search,
   "secrets": secrets,
   "settle": settle,
   "skills": skills,
