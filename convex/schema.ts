@@ -2051,7 +2051,7 @@ export default defineSchema({
     finalizedAt: v.optional(v.number()),
     /**
      * When its inputs (instructions, history, recalled) were let go: once a turn is finalized nothing reads them, and
-     * they were most of every turn's ~120 kB, read back by every sweep and list of turns (codex.ts, clearInputs).
+     * they were most of every turn's ~120 kB, read back by every sweep and list of turns (codex.ts, clearedInputs).
      */
     inputsClearedAt: v.optional(v.number()),
   })
