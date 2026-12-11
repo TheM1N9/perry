@@ -53,6 +53,7 @@ import { PlanChecklist } from "./plan";
 import { PAUSED_TOAST, usePause } from "../pause";
 import type { Attachment } from "./attachments";
 import { NoEngineNote } from "../default-engine";
+import { HealthNotice } from "../health-notice";
 import { ComposerDraft, type ComposerHandle, type DraftHandle, Composer, ComposerNote, MAX_BYTES, MAX_FILES, levelName, type Suggestion } from "./composer";
 import { InteractiveAnswer } from "./interactive-answer";
 import { ChatFiles } from "./markdown";
@@ -1134,6 +1135,7 @@ export function ChatScreen() {
             <AlertDescription>Check the requested changes before allowing them.</AlertDescription>
             <AlertAction><Button size="sm" variant="outline" nativeButton={false} render={<a href={`#approval-${here[0].id}`} />}>Review</Button></AlertAction>
           </Alert>}
+          <HealthNotice className="mt-4" />
           {noEngine && (
             <Alert variant="quiet" className="mt-4" role="alert">
               <AlertTitle>Choose the engine {assistant} thinks with</AlertTitle>
