@@ -20,4 +20,4 @@ Under Bun the sweep went from 84 ms to 0.15 ms (`main.json`, `branch.json`). Oth
 
 The file doesn't shrink on disk until it is vacuumed, which Perry never does by itself. SQLite reuses the freed pages for new writes.
 
-To run it again: `git show <this PR's artifact commit>:artifacts/turn-sweep/run.ts > artifacts/turn-sweep/run.ts`, then make a consistent copy of the database first (`sqlite3 -readonly ~/.perry/perry.sqlite ".backup /tmp/perry-copy.sqlite"`) and run `bun artifacts/turn-sweep/run.ts /tmp/perry-copy.sqlite <out.json> 30`. Never give it the live file.
+To run it again: `git show 43028f04:artifacts/turn-sweep/run.ts > artifacts/turn-sweep/run.ts`, then make a consistent copy of the database first (`sqlite3 -readonly ~/.perry/perry.sqlite ".backup /tmp/perry-copy.sqlite"`) and run `bun artifacts/turn-sweep/run.ts /tmp/perry-copy.sqlite <out.json> 30`. Never give it the live file.
