@@ -35,9 +35,9 @@ Same machine, same script, `main` at 758ca21d against this branch, both producti
 | | main | this branch |
 | --- | ---: | ---: |
 | Backend calls from a hidden chat tab during 10 rounds of writes (30 writes) | 130 | 0 |
-| Shown again: time until the tab shows the last write | at once (it never fell behind) | 293 ms (11 calls) |
-| Stream stalled with its socket open: time until the page opens a new one | never (60 s cap) | 34.8 s |
-| Stream quiet 22 s, then the tab is shown: time until a new one opens | never (20 s cap) | 3 ms |
+| Shown again: time until the tab shows the last write | at once (it never fell behind) | 296 ms (14 calls) |
+| Stream stalled with its socket open: time until the page opens a new one | never (60 s cap) | 36.7 s (34.8 s in an earlier run) |
+| Stream quiet 22 s, then the tab is shown: time until a new one opens | never (20 s cap) | 5 ms |
 | Renders after renaming another chat (total / sidebar chat rows) | 58 / 1 | 58 / 1 |
 | Renders after pinning the open chat (total / message rows) | 217 / 0 | 217 / 0 |
 | Renders after a new message in the open chat (total / message rows) | 323 / 2 | 323 / 2 |
@@ -46,7 +46,8 @@ The chat page's renders do not change: the sidebar (`components/dashboard/chat-l
 (`useStableRecords`) already keep their rows' identities by hand. Structural sharing in the client now does the same
 for every other query, which no screen measured here relies on yet.
 
-Paints over 4 s for one indicator alone on an idle page (branch build; the old timing forced inline):
+Paints over 4 s for one indicator alone on an idle page (branch build; the old timing forced inline, and `main`'s own
+shimmer measured 723):
 
 | | smooth (before) | stepped (after) |
 | --- | ---: | ---: |

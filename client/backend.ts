@@ -913,8 +913,9 @@ export class BackendClient {
     let changed = [...this.subscriptions.values()].filter(sub => sub.listeners.size > 0
       && (!wanted || sub.reads === null || readsChanged(sub.reads, wanted) || sensitive));
     // A hidden page's queries wait to be shown (askHiddenDue); a write of its own is still asked at once, so the write
-    // settles showing itself (mutation), and what HIDDEN_LIVE names goes on.
-    if (heard && this.hidden()) {
+    // settles showing itself (mutation), and what HIDDEN_LIVE names goes on. A vault change does not wait: what it
+    // now hides must be gone before the page is seen again.
+    if (heard && !sensitive && this.hidden()) {
       changed = changed.filter((sub) => {
         if (HIDDEN_LIVE.has(sub.name)) return true;
         this.backgroundDue.delete(sub);
