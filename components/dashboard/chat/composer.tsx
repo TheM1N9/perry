@@ -17,6 +17,7 @@ import { ACCESS_ICONS } from "../access-icons";
 import { CitationChips, type Citation } from "./citations";
 import { readDraft, readDraftJson, writeDraft, writeDraftJson } from "./chat-store";
 import { ModelMenu, shortModelName } from "./model-menu";
+import { ProviderIcon } from "../provider-icon";
 
 export const MAX_FILES = 10;
 export const MAX_BYTES = 50 * 1024 * 1024;
@@ -297,7 +298,7 @@ function ModelPickers({ models, model, onModel, modelInfo, effort, onEffort, acc
       )}
       <Popover>
         <PopoverTrigger render={<Button type="button" variant="ghost" size="sm" className="h-8 max-w-56 rounded-full text-muted-foreground max-sm:text-xs" aria-label={modelInfo ? `Reply options: ${modelInfo.name}` : "Reply options"} data-model-chip />}>
-          <SlidersHorizontalIcon className="size-3.5" /><span className="truncate">{modelInfo ? shortModelName(modelInfo.name) : "Reply options"}</span>
+          {modelInfo?.engine ? <ProviderIcon engine={modelInfo.engine} className="size-3.5" aria-hidden /> : <SlidersHorizontalIcon className="size-3.5" />}<span className="truncate">{modelInfo ? shortModelName(modelInfo.name) : "Reply options"}</span>
         </PopoverTrigger>
         <PopoverContent side="top" align="start" className="w-[min(34rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0" aria-label="Reply options">
           <p className="border-b px-3 py-2 text-xs text-muted-foreground">Model and thinking apply from the next reply.</p>
