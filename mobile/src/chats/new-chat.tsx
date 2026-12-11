@@ -6,7 +6,7 @@
  * moves with the keyboard frame by frame. Where it no longer fits it goes, and what it offered moves above the composer.
  */
 import { Stack, useRouter } from "expo-router";
-import { useEffect, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
@@ -23,21 +23,24 @@ import type { ChatPicks } from "./picks";
 export const QUESTION_GAP = 16;
 const STARTERS = ["Plan my week", "Summarise a file", "Remind me about something"];
 
-/** The bar: Back as its chevron alone, the title beside it, and what waits on the owner. */
-export function NewChatHeader({ chatKey, serverId, background }: { chatKey: string; serverId: string; background: string }) {
+/**
+ * The bar: Back as its chevron alone, the title beside it, and what waits on the owner. Its options stay the same object
+ * while nothing in them changes: each new one is set on the navigator again.
+ */
+export const NewChatHeader = memo(function NewChatHeader({ chatKey, serverId, background }: { chatKey: string; serverId: string; background: string }) {
   const router = useRouter();
   const waiting = useNeedsYouBadge(chatKey, serverId);
-  const title = <Text accessibilityRole="header" maxFontSizeMultiplier={1.4} className="font-t3-bold text-lg text-foreground" style={{ paddingHorizontal: Platform.OS === "ios" ? 4 : 0 }}>New chat</Text>;
-  const pill = waiting ? (
-    // Back to the tabs under this, not a second set of them over it.
-    <Pressable testID="waiting" accessibilityRole="button" accessibilityLabel={`${waiting} waiting for you`} accessibilityHint="Opens the Board." onPress={() => router.dismissTo("/board")}
-      className={Platform.OS === "ios" ? "h-[36px] flex-row items-center gap-1.5 px-2 active:opacity-60" : "mr-3 h-[40px] flex-row items-center gap-1.5 rounded-full bg-secondary px-3.5 active:opacity-60"}>
-      <SymbolView name="exclamationmark.shield" size={17} tintColorClassName="accent-warning-foreground" type="monochrome" />
-      <Text maxFontSizeMultiplier={1.4} className="font-t3-semibold text-sm text-foreground">{waiting} waiting</Text>
-    </Pressable>
-  ) : null;
-  return (
-    <Stack.Screen options={{
+  const options = useMemo(() => {
+    const title = <Text accessibilityRole="header" maxFontSizeMultiplier={1.4} className="font-t3-bold text-lg text-foreground" style={{ paddingHorizontal: Platform.OS === "ios" ? 4 : 0 }}>New chat</Text>;
+    const pill = waiting ? (
+      // Back to the tabs under this, not a second set of them over it.
+      <Pressable testID="waiting" accessibilityRole="button" accessibilityLabel={`${waiting} waiting for you`} accessibilityHint="Opens the Board." onPress={() => router.dismissTo("/board")}
+        className={Platform.OS === "ios" ? "h-[36px] flex-row items-center gap-1.5 px-2 active:opacity-60" : "mr-3 h-[40px] flex-row items-center gap-1.5 rounded-full bg-secondary px-3.5 active:opacity-60"}>
+        <SymbolView name="exclamationmark.shield" size={17} tintColorClassName="accent-warning-foreground" type="monochrome" />
+        <Text maxFontSizeMultiplier={1.4} className="font-t3-semibold text-sm text-foreground">{waiting} waiting</Text>
+      </Pressable>
+    ) : null;
+    return {
       title: "New chat",
       headerStyle: { backgroundColor: background },
       headerBackButtonDisplayMode: "minimal",
@@ -47,9 +50,10 @@ export function NewChatHeader({ chatKey, serverId, background }: { chatKey: stri
         unstable_headerLeftItems: () => [{ type: "custom", element: title, hidesSharedBackground: true }],
         unstable_headerRightItems: () => pill ? [{ type: "custom", element: pill }] : [],
       } : { headerTitleAlign: "left", headerTitle: () => title, headerRight: () => pill }),
-    }} />
-  );
-}
+    } satisfies ComponentProps<typeof Stack.Screen>["options"];
+  }, [background, waiting, router]);
+  return <Stack.Screen options={options} />;
+});
 
 /** "on Studio Mac ›", or "Any computer ›" while Perry chooses. */
 export function WhereItRuns({ chat, onOpen }: { chat: ChatPicks; onOpen: () => void }) {

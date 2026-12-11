@@ -11,7 +11,7 @@
 // browser's list is short and has neither.
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import type { LegendListRef } from "@legendapp/list/react-native";
-import { use, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { use, useCallback, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { Platform, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent, type GestureResponderEvent } from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -57,18 +57,19 @@ export function HomeScreen(props: HomeScreenProps) {
   const { fabClearance } = useAndroidControlSizing();
   // Room for the Android New chat button only while it shows (not on Settled).
   const fabShown = use(FabTopContext) !== undefined;
-  const handleSwipeableWillOpen = (methods: SwipeableMethods, key: string) => {
+  // Stable, as T3's compiler keeps them: the memoized rows get them, and a new one each render redraws every row.
+  const handleSwipeableWillOpen = useCallback((methods: SwipeableMethods, key: string) => {
     const open = openSwipeableRef.current;
     // A recycled row's handle is the same one: closing it would close this reveal.
     if (open && open.key !== key && open.methods !== methods) open.methods.close();
     openSwipeableRef.current = { key, methods };
-  };
+  }, []);
 
-  const handleSwipeableClose = (_methods: SwipeableMethods, key: string) => {
+  const handleSwipeableClose = useCallback((_methods: SwipeableMethods, key: string) => {
     if (openSwipeableRef.current?.key === key) {
       openSwipeableRef.current = null;
     }
-  };
+  }, []);
 
   const handleScrollBeginDrag = () => {
     openSwipeableRef.current?.methods.close();

@@ -40,6 +40,11 @@ const STREAM_OPEN_TIMEOUT_MS = 15_000;
 const CHECK_TIMEOUT_MS = 10_000;
 /** A probe's answer handed on to the watch for the address it found is used within this long, else asked again. */
 const FOUND_FRESH_MS = 10_000;
+/**
+ * Back within this long of leaving, on the same network, the address in use is tried again at once, with the look for
+ * the best address going on beside it rather than before it (T3 Code #53329): one round trip sooner on each return.
+ */
+const RETURN_REUSE_MS = 30 * 60_000;
 
 export type NetworkState = { connected: boolean; changedAt: number };
 
@@ -48,6 +53,22 @@ export type NetworkState = { connected: boolean; changedAt: number };
  * asked. Taken only on that same network, while fresh.
  */
 export type Found = { url: string; version: ServerVersion; at: number; network: number };
+
+/**
+ * When Perry was last seen working, across restarts of the watch. `left`: the address it was live at when the watch
+ * last stopped while live (the app going to the background), and when.
+ */
+export type Seen = { at: number; left?: { url: string; version: ServerVersion; at: number } };
+
+/** The probe's answer, or null once the signal aborts first. */
+function until<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | null> {
+  return new Promise((resolve) => {
+    const aborted = () => resolve(null);
+    if (signal.aborted) return aborted();
+    signal.addEventListener("abort", aborted, { once: true });
+    void promise.then(resolve, () => resolve(null)).finally(() => signal.removeEventListener("abort", aborted));
+  });
+}
 
 const PHONE_OFFLINE = "This phone is offline. Perry reconnects when it's back.";
 
@@ -96,7 +117,7 @@ export async function watchConnection(options: {
   signal: AbortSignal;
   network: () => NetworkState;
   /** When Perry was last seen working, across restarts of this watch. */
-  seen: { at: number };
+  seen: Seen;
   /** Addresses that have answered before, for the longer first wait on a ts.net certificate (E20). */
   warm: Set<string>;
   /**
@@ -104,13 +125,20 @@ export async function watchConnection(options: {
    * Taken once, and only while fresh.
    */
   found: { current: Found | null };
+  /**
+   * The look for the server's addresses the app started as it launched, before the first screen (provider.tsx): the
+   * first watch takes its answer instead of asking again, while the phone's network is the one it was asked on. Taken once.
+   */
+  launch?: { current: Promise<AddressProbe> | null };
   report: (connection: Connection) => void;
   /** Another of the server's addresses answers instead: the caller opens a client for it. */
   moved: (url: string) => void;
   refused: () => void;
 }) {
-  const { url, urls, serverId, key, client, gate, signal, network, seen, warm, found, report, moved, refused } = options;
+  const { url, urls, serverId, key, client, gate, signal, network, seen, warm, found, launch, report, moved, refused } = options;
   let attempt = 0;
+  /** An answer already in hand for the next turn: the look that ran beside a reused address that did not answer. */
+  let next: AddressProbe | null = null;
   let restartingSince: number | null = null;
   const restarting = (now = Date.now()) => {
     restartingSince ??= now;
@@ -130,12 +158,25 @@ export async function watchConnection(options: {
       }
       const handed = found.current;
       found.current = null;
+      const early = launch?.current ?? null;
+      if (launch) launch.current = null;
+      const left = seen.left;
+      seen.left = undefined;
       const onNetwork = network().changedAt;
       const fresh = handed && handed.url === url && handed.version.serverId === serverId && handed.network === onNetwork
         && Date.now() - handed.at < FOUND_FRESH_MS;
-      const probe: AddressProbe = fresh ? { kind: "ok", url, version: handed.version } : await probeAddresses(urls, { serverId, signal, warm, paired: true,
+      const ask = () => probeAddresses(urls, { serverId, signal, warm, paired: true,
         // The address in use is only worth waiting for once it has been used.
         ...(seen.at > -Infinity ? { current: url } : {}) });
+      // Back soon on the same network: the address it was live at, at once, and the look beside it.
+      const reuse: boolean = !fresh && !next && left !== undefined && left.url === url && left.version.serverId === serverId
+        && Date.now() - left.at < RETURN_REUSE_MS && onNetwork <= left.at;
+      const alongside: Promise<AddressProbe | null> | null = reuse ? ask().catch(() => null) : null;
+      const given = next;
+      next = null;
+      const probe: AddressProbe = fresh ? { kind: "ok", url, version: handed.version }
+        : reuse && left ? { kind: "ok", url, version: left.version }
+        : given ?? (early && onNetwork === 0 ? await until(early, signal) : null) ?? await ask();
       if (signal.aborted) break;
       if (probe.kind === "ok" && probe.url !== url) {
         found.current = { url: probe.url, version: probe.version, at: Date.now(), network: onNetwork };
@@ -172,17 +213,32 @@ export async function watchConnection(options: {
         let opened = false;
         let checked = false;
         let over = false;
+        let live = false;
         const online = () => {
           if (!opened || !checked || over || local.signal.aborted) return;
           attempt = 0;
           restartingSince = null;
           seen.at = Date.now();
+          live = true;
           report({ status: "online", version: probe.version });
         };
+        // The look beside a reused address: a better address that answers takes over, as after any look; none
+        // answering before this one has calls off the try, and its answer is the next turn's.
+        let fallback: AddressProbe | null = null;
+        void alongside?.then((result) => {
+          if (!result || signal.aborted || local.signal.aborted) return;
+          if (result.kind === "ok" && result.url !== url) {
+            found.current = { url: result.url, version: result.version, at: Date.now(), network: onNetwork };
+            moved(result.url);
+          } else if (result.kind !== "ok" && !checked) {
+            fallback = result;
+            local.abort();
+          }
+        });
         const held = holdStream(client, gate, local.signal, () => { opened = true; online(); }).then(() => { over = true; });
         try {
           try {
-            await client.call(api.pause.status, { key }, { signal, timeoutMs: CHECK_TIMEOUT_MS });
+            await client.call(api.pause.status, { key }, { signal: local.signal, timeoutMs: CHECK_TIMEOUT_MS });
           } catch (error) {
             local.abort();
             await held;
@@ -191,7 +247,11 @@ export async function watchConnection(options: {
           checked = true;
           online();
           await held;
-          if (signal.aborted) break;
+          if (signal.aborted) {
+            // Left while live (the app going to the background): where it was, for a quick return.
+            if (live) seen.left = { url, version: probe.version, at: Date.now() };
+            break;
+          }
           if (opened) {
             // Dropped or went silent: look again at once, as reconnecting until that says otherwise.
             seen.at = Date.now();
@@ -206,6 +266,12 @@ export async function watchConnection(options: {
           if (signal.aborted) break;
           // A refused key: a 401 is caught by the fetch itself; a 403 on this check means the same (E6).
           if (error instanceof BackendError && error.status === 403) return refused();
+          if (reuse) {
+            // The reused address did not answer: the look beside it says where things stand, now, with nothing reported first.
+            next = fallback ?? await until(alongside!, signal);
+            if (signal.aborted) break;
+            continue;
+          }
           const serverDown = error instanceof BackendError && [502, 503, 504].includes(error.status);
           // It fell asleep in between: no answer at all, where one that restarts refuses.
           const silent = error instanceof Error && error.name === "TimeoutError";
