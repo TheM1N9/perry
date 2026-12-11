@@ -703,6 +703,9 @@ export default defineSchema({
   /** The first time the owner talked to the desktop pet, which the welcome page waits for. */
   petFirstWords: defineTable({ at: v.number() }),
 
+  /** When the owner last saw "While you were away" on any screen: one row, so a summary read on one device isn't repeated on another (away.ts). */
+  awaySeen: defineTable({ at: v.number() }),
+
   petSetup: defineTable({
     action: v.union(v.literal("on"), v.literal("off")),
     state: v.union(v.literal("working"), v.literal("failed"), v.literal("done")),
@@ -1243,6 +1246,8 @@ export default defineSchema({
     endsAt: v.number(),
     joinUrl: v.optional(v.string()),
     attendees: v.optional(v.array(v.string())),
+    /** What the event says it is about (its description), cut short: the agenda in the brief before it (lib/brief.ts). */
+    description: v.optional(v.string()),
     /** The owner said not now, or already started it: no more heads-ups for this one. */
     dismissedAt: v.optional(v.number()),
   }).index("by_event", ["eventId"]),

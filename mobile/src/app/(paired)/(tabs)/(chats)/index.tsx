@@ -18,6 +18,7 @@ import { api } from "@/convex/_generated/api";
 import { whyNotSettle } from "@/lib/settled";
 import { HealthNotice } from "~/chats/health-notice";
 import { NoEngineNotice } from "~/chats/no-engine";
+import { WhileAway } from "~/chats/while-away";
 import { VersionSkewNotice } from "~/updates/skew-notice";
 import { readCachedChatsNow, writeCachedChats, type CachedChat } from "~/chats/cache";
 import type { ChatListItem } from "~/chats/contract";
@@ -41,6 +42,7 @@ import { SymbolView } from "~/t3/components/ui/AppSymbol";
 import { AppText } from "~/t3/components/ui/AppText";
 import { EmptyState } from "~/t3/components/ui/EmptyState";
 import { Notice as T3Notice } from "~/t3/components/ui/Notice";
+import { NavigationRow } from "~/t3/components/ui/NavigationRow";
 import { SearchField } from "~/t3/components/ui/SearchField";
 import { AndroidHomeFabLayout } from "~/t3/features/home/AndroidHomeFab";
 import { deriveHomeEmptyState } from "~/t3/features/home/home-empty-state";
@@ -376,6 +378,7 @@ export default function Chats() {
         {connection.status === "outdated" || connection.status === "unauthorized" ? <ConnectionBanner /> : null}
         <VersionSkewNotice />
         {offline ? null : <HealthNotice serverKey={key} />}
+        {offline ? null : <WhileAway serverKey={key} serverId={serverId} />}
         {offline ? null : <NoEngineNotice serverKey={key} />}
         {projects && projectsKnown && (!search || project) ? (
           <View className="-mt-1 flex-row gap-2">
@@ -385,6 +388,7 @@ export default function Chats() {
             {project ? <Pill testID="project-instructions-pill" label="Instructions" spoken={`${project.name}'s instructions`} on onPress={() => router.push({ pathname: "/project/[id]", params: { id: project.id } })} /> : null}
           </View>
         ) : null}
+        {search.length >= 2 && !offline ? <NavigationRow title={`Search everything for “${search}”`} subtitle="Meetings, to-dos, files and more" onPress={() => router.push({ pathname: "/search", params: { q: search } })} /> : null}
         {waitingCount > 0 && !search && !project ? <NeedsYouBanner count={waitingCount} onPress={() => router.navigate("/board")} /> : null}
         {/* Android and the web: the magnifier's field. A search typed before Perry went out of reach keeps it, so it can still be cleared. */}
         {NATIVE_BAR || !(searchOpen || typed) || (readOnly && !typed) ? null : (

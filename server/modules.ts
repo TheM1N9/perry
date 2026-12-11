@@ -8,6 +8,7 @@ import * as approvals from "../convex/approvals";
 import * as archive from "../convex/archive";
 import * as assistant from "../convex/assistant";
 import * as avatars from "../convex/avatars";
+import * as away from "../convex/away";
 import * as board from "../convex/board";
 import * as brain from "../convex/brain";
 import * as brainMap from "../convex/brainMap";
@@ -41,6 +42,7 @@ import * as lib_agent from "../convex/lib/agent";
 import * as lib_anywhere from "../convex/lib/anywhere";
 import * as lib_auth from "../convex/lib/auth";
 import * as lib_avatar from "../convex/lib/avatar";
+import * as lib_brief from "../convex/lib/brief";
 import * as lib_browser from "../convex/lib/browser";
 import * as lib_budget from "../convex/lib/budget";
 import * as lib_calendar from "../convex/lib/calendar";
@@ -129,6 +131,7 @@ import * as runner from "../convex/runner";
 import * as runs from "../convex/runs";
 import * as screen from "../convex/screen";
 import * as scroll from "../convex/scroll";
+import * as search from "../convex/search";
 import * as secrets from "../convex/secrets";
 import * as settle from "../convex/settle";
 import * as skills from "../convex/skills";
@@ -159,6 +162,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "archive": archive,
   "assistant": assistant,
   "avatars": avatars,
+  "away": away,
   "board": board,
   "brain": brain,
   "brainMap": brainMap,
@@ -192,6 +196,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "lib/anywhere": lib_anywhere,
   "lib/auth": lib_auth,
   "lib/avatar": lib_avatar,
+  "lib/brief": lib_brief,
   "lib/browser": lib_browser,
   "lib/budget": lib_budget,
   "lib/calendar": lib_calendar,
@@ -280,6 +285,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "runs": runs,
   "screen": screen,
   "scroll": scroll,
+  "search": search,
   "secrets": secrets,
   "settle": settle,
   "skills": skills,
