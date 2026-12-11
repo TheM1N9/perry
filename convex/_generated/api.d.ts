@@ -26,6 +26,7 @@ import type * as dashboard from "../dashboard.js";
 import type * as devices from "../devices.js";
 import type * as engineUpdates from "../engineUpdates.js";
 import type * as engines from "../engines.js";
+import type * as health from "../health.js";
 import type * as history from "../history.js";
 import type * as http from "../http.js";
 import type * as ingest from "../ingest.js";
@@ -176,6 +177,7 @@ declare const fullApi: ApiFromModules<{
   devices: typeof devices;
   engineUpdates: typeof engineUpdates;
   engines: typeof engines;
+  health: typeof health;
   history: typeof history;
   http: typeof http;
   ingest: typeof ingest;

@@ -16,6 +16,7 @@ import type { SearchBarCommands } from "react-native-screens";
 import { useConvex, useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { whyNotSettle } from "@/lib/settled";
+import { HealthNotice } from "~/chats/health-notice";
 import { NoEngineNotice } from "~/chats/no-engine";
 import { VersionSkewNotice } from "~/updates/skew-notice";
 import { readCachedChatsNow, writeCachedChats, type CachedChat } from "~/chats/cache";
@@ -374,6 +375,7 @@ export default function Chats() {
         {/* Being out of reach is said once, below; a Perry that refuses this phone or needs an update keeps the box. */}
         {connection.status === "outdated" || connection.status === "unauthorized" ? <ConnectionBanner /> : null}
         <VersionSkewNotice />
+        {offline ? null : <HealthNotice serverKey={key} />}
         {offline ? null : <NoEngineNotice serverKey={key} />}
         {projects && projectsKnown && (!search || project) ? (
           <View className="-mt-1 flex-row gap-2">
