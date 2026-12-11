@@ -76,12 +76,13 @@ export function appDuties({ call, meetings, notice, start, listenKeys, saveListe
     const active = callActive() || ["starting", "listening"].includes(meetings.state().phase);
     if (active === callTold && (!active || Date.now() - callToldAt < RESEND_MS - 1000)) return;
     callBusy = true;
-    Promise.resolve(call("todos:calling", { active })).then(() => { callTold = active; callToldAt = Date.now(); }, (error) => {
+    let told = false;
+    Promise.resolve(call("todos:calling", { active })).then(() => { callTold = active; callToldAt = Date.now(); told = true; }, (error) => {
       if (!disposed) onError("Could not tell Perry about the call", error);
     }).finally(() => {
       callBusy = false;
-      // A call began or ended while that was in flight.
-      if (!disposed) reportCall();
+      // A call began or ended while that was in flight; a failed report waits for the next tick instead.
+      if (told && !disposed) reportCall();
     });
   };
 
