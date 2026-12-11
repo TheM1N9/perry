@@ -11,7 +11,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # qa takes every pull request; main takes qa once qa passes, so main is what ships.
+    branches: [main, qa]
   pull_request:
 
 jobs:
