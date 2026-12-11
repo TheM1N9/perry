@@ -127,7 +127,7 @@ function WindowLeft({ window, old, now }: { window: PlanWindow; old: boolean; no
 }
 
 /** What the mark on the bars is. */
-export const EvenPaceKey = () => <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><span aria-hidden className="h-3.5 w-[3px] rounded-full bg-foreground" />Even pace</span>;
+export const EvenPaceKey = () => <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><span aria-hidden className="h-2.5 w-0.5 rounded-full bg-foreground" />Even pace</span>;
 
 /** Settings → Engines, last: which chats, schedules and background tasks used the most in the last 7 days. */
 export function PerryUsed() {

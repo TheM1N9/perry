@@ -243,7 +243,7 @@ export function EngineRow({ runnerId, computer, online, engine, plan, now }: {
         </span>
         <div className="min-w-32 flex-1">
           <p className="text-sm font-medium">{engine.label}</p>
-          {(trouble || account || limits || experimental) && (
+          {(trouble || account || limits || experimental || (offer && !outdated)) && (
             <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground" data-engine-state>
               {experimental && <span>Experimental</span>}
               {trouble && (known || outdated || !online ? <Note tone="warning">{trouble}</Note> : <span>{trouble}</span>)}

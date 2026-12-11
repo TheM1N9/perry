@@ -13,28 +13,29 @@ import type { PromptHandle } from "./prompt-editor";
 /**
  * Dictation in the composer: Riff's (components/notes/live-speech.ts, Perry's own Whisper), written at the caret
  * instead of into a document. The hook closes the microphone, its meter and the recorder on unmount and when the
- * page is hidden; `halt` closes it for a send, and drops what was still being written down.
+ * page is hidden. `halt` ends it for a send, and `forget` for another chat: both drop what was still being written down
+ * (live-speech.ts, abandon), so words said for one message never land in the next.
  */
 export function useDictation(editor: RefObject<PromptHandle | null>, touched: RefObject<boolean>) {
   const meter = useRef<HTMLSpanElement>(null);
-  /** False from a send until the next start: a piece still being written down then is not for the next message. */
-  const open = useRef(false);
   const speech = useLiveSpeech((text) => {
     const box = editor.current;
-    if (!open.current || !box) return;
+    if (!box) return;
     const { before } = box.around();
     box.replaceAroundCaret(0, 0, `${before && !/\s$/.test(before) ? " " : ""}${text}`);
   }, meter);
   const listening = speech.phase === "starting" || speech.phase === "listening";
   const toggle = () => {
     if (listening) { speech.stop(); return; }
-    open.current = true;
     // A draft that was never clicked into takes the words at its end, not at the start of the box.
     if (!touched.current) editor.current?.focus("end");
     void speech.start();
   };
-  const halt = () => { open.current = false; speech.stop(); };
-  return { speech, meter, listening, toggle, halt };
+  /** The message was sent: the microphone closes with it, what failed to be written down stays for Try again. */
+  const halt = () => speech.abandon();
+  /** The box now holds another chat's draft: nothing said or kept belongs to it. */
+  const forget = () => speech.abandon(true);
+  return { speech, meter, listening, toggle, halt, forget };
 }
 
 type Dictation = ReturnType<typeof useDictation>;

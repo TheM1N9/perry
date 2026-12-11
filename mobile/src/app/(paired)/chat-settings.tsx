@@ -101,7 +101,7 @@ function Tick({ on }: { on: boolean }) {
 
 function Row({ label, engine, selected, disabled, last, onPress }: { label: string; engine?: EngineKind; selected: boolean; disabled: boolean; last: boolean; onPress: () => void }) {
   return (
-    <RowPressable accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: selected, disabled }} disabled={disabled} onPress={onPress} className="bg-grouped-card">
+    <RowPressable accessibilityRole="radio" accessibilityLabel={engine ? `${ENGINE_LABELS[engine]} ${label}` : label} accessibilityState={{ checked: selected, disabled }} disabled={disabled} onPress={onPress} className="bg-grouped-card">
       <View className="min-h-[44px] flex-row items-center gap-3 px-[14px] py-[7px]" style={{ opacity: disabled && !selected ? 0.5 : 1 }}>
         {engine ? <EngineIcon engine={engine} size={18} /> : null}
         <Text className="min-w-0 flex-1 text-base text-foreground">{label}</Text>
@@ -119,8 +119,8 @@ function EngineModels({ engine, models, picked, disabled, onPick }: { engine: En
   const shown = all || models.length <= FEW + 1 ? models : picked && !few.some((item) => item.id === picked.id) ? [picked, ...few.slice(0, FEW - 1)] : few;
   const more = models.length - shown.length;
   return (
-    // No visible engine name: each row carries the engine's logo. It stays the group's accessible name.
-    <View accessibilityLabel={`${ENGINE_LABELS[engine]} models`}>
+    // No visible engine name: each row carries the engine's logo, and says the engine's name to a screen reader.
+    <View>
       <ListSection>
         {shown.map((item, index) => <Row key={item.id} label={modelName(item)} engine={engine} selected={picked?.id === item.id} disabled={disabled} last={!more && index === shown.length - 1} onPress={() => onPick(item)} />)}
         {more ? (
