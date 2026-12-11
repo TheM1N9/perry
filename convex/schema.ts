@@ -647,6 +647,10 @@ export default defineSchema({
       meetings: v.optional(v.boolean()),
       /** Perry can't work until the owner acts: an engine signed out, a computer offline (notify.notice, class "health"). */
       health: v.optional(v.boolean()),
+      /** A problem fixed, or a long task finished (notify.notice, class "news"). */
+      news: v.optional(v.boolean()),
+      /** A meeting moved or cancelled, and what to follow up after one (class "headsUp"). */
+      headsUps: v.optional(v.boolean()),
       /** Show what was said in the notification; off shows only that something happened. */
       previews: v.optional(v.boolean()),
       /** Keep escalating to Telegram and WhatsApp as well, instead of the phone alone. */
@@ -1902,7 +1906,8 @@ export default defineSchema({
     .index("by_job_turn", ["jobTurnId"])
     .index("by_decision_task", ["taskDecision.taskId", "createdAt"])
     .index("by_decision_turn", ["taskDecision.turnId"])
-    .index("by_from", ["fromId", "createdAt"]),
+    .index("by_from", ["fromId", "createdAt"])
+    .index("by_notice", ["noticeClass", "createdAt"]),
 
   /**
    * What is waiting to go out on WhatsApp. The connection lives in the server

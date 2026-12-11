@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation, internalQuery } from "./_generated/server";
-import { topicName, withdrawNotices } from "./lib/notices";
+import { settleNotices, topicName } from "./lib/notices";
 
 /** What a connected app is called, and what Perry can't do for the owner while it needs reconnecting. */
 const APPS: Record<string, { name: string; lost: string }> = {
@@ -46,8 +46,9 @@ export const observe = internalMutation({
         text: `Your ${nameOf(args.toolkit)}${who ? ` (${who})` : ""} needs reconnecting. Until then ${app?.lost ?? "I can't use it"}. Reconnect it in Connectors.`,
       });
     } else if (!args.expired && row?.authExpiredAt !== undefined) {
-      // Reconnected before the owner was told, or while the notice waited for quiet hours or a call: it is let go.
-      await withdrawNotices(ctx, new Set([topic]));
+      // Reconnected: a notice still waiting for quiet hours or a call is let go, and one that went out is answered.
+      const closures = await settleNotices(ctx, new Set([topic]), () => `Your ${nameOf(args.toolkit)} is connected again.`);
+      for (const closure of closures) await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "news", ...closure });
     }
     return null;
   },

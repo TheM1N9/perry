@@ -3,8 +3,8 @@ import { internalMutation } from "./_generated/server";
 import { v } from "convex/values";
 import { isOnline } from "./engines";
 import { ownerClock } from "./jobs";
-import { noticeOn, withdrawNotices } from "./lib/notices";
-import { noticeSaid, noticeWentOut } from "./notify";
+import { noticeOn, settleNotices } from "./lib/notices";
+import { noticeSaid } from "./notify";
 import { liveRunners } from "./usage";
 
 /**
@@ -34,10 +34,9 @@ export const sweep = internalMutation({
     if (runners.some(isOnline)) {
       if (install.offlineSince === undefined) return null;
       await ctx.db.patch(install._id, { offlineSince: undefined });
-      // Told of already: say it is over, in the place that said it. Still waiting for quiet hours or a call: never said.
-      const said = await noticeWentOut(ctx, "computer-offline", install.offlineSince);
-      await withdrawNotices(ctx, new Set(["computer-offline"]));
-      if (said) await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "health", key: `computer:back:${install.offlineSince}`, topic: "computer-offline", text: "Your computer is back online. Scheduled jobs and the heartbeat are running again." });
+      // Told of already: say it is over, replacing it on the phone. Still waiting for quiet hours or a call: never said.
+      const closures = await settleNotices(ctx, new Set(["computer-offline"]), () => "Your computer is back online. Scheduled jobs and the heartbeat are running again.");
+      for (const closure of closures) await ctx.scheduler.runAfter(0, internal.notify.notice, { kind: "news", ...closure });
       return null;
     }
     const newest = runners.reduce((best, runner) => (runner.lastSeenAt ?? 0) > (best.lastSeenAt ?? 0) ? runner : best);
