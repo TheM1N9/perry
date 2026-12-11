@@ -221,15 +221,17 @@ function AccountRow({ app, account, busy, onConnect, onRemove }: {
 }
 
 type ConnectorsState = { configured: boolean; accounts: ConnectedAccount[]; error?: string };
-/** The accounts and catalog this tab last read, for the key they were read with. One, replaced by each read. */
+/** The accounts and catalog this tab last read, for the keys they were read with. One, replaced by each read. */
 let kept: { key: string; state: ConnectorsState | null; catalog: CatalogApp[] | null } | null = null;
 
 /**
  * Accounts Perry can use for you. It looks up what is connected at the moment
  * it needs to act, so this page alone decides what it can reach.
  */
-export function Connectors() {
+export function Connectors({ composioKey = "" }: { composioKey?: string } = {}) {
   const { dashboardKey } = useSession();
+  // What is kept is for this dashboard key and this Composio key: a new Composio key starts empty.
+  const keptFor = `${dashboardKey}\n${composioKey}`;
   const getAccounts = useAction(api.dashboard.getConnectedAccounts);
   const getCatalog = useAction(api.dashboard.getCatalog);
   const connectToolkit = useAction(api.dashboard.connectToolkit);
@@ -237,8 +239,8 @@ export function Connectors() {
   // What this tab last read, shown at once while it is read again. Not the accounts when Composio has just sent you back
   // from a sign-in: that one is judged on a fresh list.
   const returnedFromSignIn = useSearchParams()?.has("connected") ?? false;
-  const [state, setState] = useState<ConnectorsState | null>(() => kept?.key === dashboardKey && !returnedFromSignIn ? kept.state : null);
-  const [catalog, setCatalog] = useState<CatalogApp[] | null>(() => kept?.key === dashboardKey ? kept.catalog : null);
+  const [state, setState] = useState<ConnectorsState | null>(() => kept?.key === keptFor && !returnedFromSignIn ? kept.state : null);
+  const [catalog, setCatalog] = useState<CatalogApp[] | null>(() => kept?.key === keptFor ? kept.catalog : null);
   const [refreshing, setRefreshing] = useState(false);
   /** The control that started a sign-in ("app:gmail", "add:gmail", "account:<id>"), so only it spins. */
   const [busy, setBusy] = useState<string | null>(null);
@@ -252,14 +254,14 @@ export function Connectors() {
     setRefreshing(true);
     try {
       const read = await getAccounts({ key: dashboardKey });
-      kept = { key: dashboardKey, state: read, catalog: kept?.key === dashboardKey ? kept.catalog : null };
+      kept = { key: keptFor, state: read, catalog: kept?.key === keptFor ? kept.catalog : null };
       setState(read);
     } catch (cause) {
       setState((current) => ({ configured: current?.configured ?? false, accounts: current?.accounts ?? [], error: errorText(cause) }));
     } finally {
       setRefreshing(false);
     }
-  }, [dashboardKey, getAccounts]);
+  }, [dashboardKey, keptFor, getAccounts]);
   useEffect(() => { void refresh(); }, [refresh]);
   // Asked once a visit, alongside the accounts rather than after them (Perry keeps it for hours, so it is quick), while
   // the one kept is shown. Without a Composio key Perry answers at once with none.
@@ -269,10 +271,10 @@ export function Connectors() {
     catalogAsked.current = true;
     void getCatalog({ key: dashboardKey }).then((result) => {
       if (result.error) return setCatalog((shown) => shown ?? result.apps);
-      kept = { key: dashboardKey, state: kept?.key === dashboardKey ? kept.state : null, catalog: result.apps };
+      kept = { key: keptFor, state: kept?.key === keptFor ? kept.state : null, catalog: result.apps };
       setCatalog(result.apps);
     }, () => setCatalog((shown) => shown ?? []));
-  }, [dashboardKey, getCatalog]);
+  }, [dashboardKey, keptFor, getCatalog]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
