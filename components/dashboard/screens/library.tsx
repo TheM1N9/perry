@@ -81,7 +81,7 @@ export function Library() {
   const [q, setQ] = useSearchParam("q", "");
   const [typed, setTyped] = useState(q);
   const needle = useDeferredValue(typed.trim());
-  const refresh = useAction(api.library.refresh);
+  const refresh = useAction(api.library.refresh, { refresh: false });
   // Opened: what Perry wrote in his folder since, and what is gone, is caught up with.
   useEffect(() => { void refresh({ key: dashboardKey }).catch(() => {}); }, [dashboardKey, refresh]);
   // The search goes in the address once typing settles, so a reload or a link keeps it.

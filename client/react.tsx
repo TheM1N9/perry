@@ -124,10 +124,12 @@ export function useMutation<M extends Mutation>(mutation: M) {
 
 type Action = FunctionReference<"action", "public">;
 
-export function useAction<A extends Action>(action: A) {
+/** `refresh: false`: an action that only reads, or whose writes the change stream announces (client.action). */
+export function useAction<A extends Action>(action: A, options: { refresh?: boolean } = {}) {
   const client = useClient();
   const name = functionName(action);
-  return useCallback((args: FunctionArgs<A>): Promise<FunctionReturnType<A>> => client.action(name as unknown as A, args), [client, name]);
+  const refresh = options.refresh;
+  return useCallback((args: FunctionArgs<A>): Promise<FunctionReturnType<A>> => client.action(name as unknown as A, args, { refresh }), [client, name, refresh]);
 }
 
 type Paginated = FunctionReference<"query", "public", { paginationOpts: { numItems: number; cursor: string | null } }, { page: unknown[]; isDone: boolean; continueCursor: string }>;

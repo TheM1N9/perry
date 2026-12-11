@@ -220,6 +220,8 @@ function AccountRow({ app, account, busy, onConnect, onRemove }: {
   );
 }
 
+/** For the actions here that only read Composio: their writes (an account's name and health) come by the change stream. */
+const READS = { refresh: false } as const;
 type ConnectorsState = { configured: boolean; accounts: ConnectedAccount[]; error?: string };
 /** The accounts and catalog this tab last read, for the keys they were read with. One, replaced by each read. */
 let kept: { key: string; state: ConnectorsState | null; catalog: CatalogApp[] | null } | null = null;
@@ -232,8 +234,8 @@ export function Connectors({ composioKey = "" }: { composioKey?: string } = {}) 
   const { dashboardKey } = useSession();
   // What is kept is for this dashboard key and this Composio key: a new Composio key starts empty.
   const keptFor = `${dashboardKey}\n${composioKey}`;
-  const getAccounts = useAction(api.dashboard.getConnectedAccounts);
-  const getCatalog = useAction(api.dashboard.getCatalog);
+  const getAccounts = useAction(api.dashboard.getConnectedAccounts, READS);
+  const getCatalog = useAction(api.dashboard.getCatalog, READS);
   const connectToolkit = useAction(api.dashboard.connectToolkit);
   const disconnectAccount = useAction(api.dashboard.disconnectAccount);
   // What this tab last read, shown at once while it is read again. Not the accounts when Composio has just sent you back
@@ -451,7 +453,7 @@ function TokenConnectDialog({ app, onClose, onConnected }: {
   onConnected: () => void;
 }) {
   const { dashboardKey } = useSession();
-  const getOptions = useAction(api.dashboard.getTokenAuthOptions);
+  const getOptions = useAction(api.dashboard.getTokenAuthOptions, READS);
   const connectWithToken = useAction(api.dashboard.connectToolkitWithToken);
   const [options, setOptions] = useState<TokenAuthOption[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -535,7 +537,7 @@ function TokenConnectDialog({ app, onClose, onConnected }: {
 /** The lookup Perry runs before acting, to check a connection really works. */
 function ActionLookup() {
   const { dashboardKey } = useSession();
-  const searchActions = useAction(api.dashboard.searchActions);
+  const searchActions = useAction(api.dashboard.searchActions, READS);
   const [query, setQuery] = useState("");
   const [looking, setLooking] = useState(false);
   const [actions, setActions] = useState<FoundAction[] | null>(null);
