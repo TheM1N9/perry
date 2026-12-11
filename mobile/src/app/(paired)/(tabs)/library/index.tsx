@@ -96,6 +96,7 @@ export default function Library() {
           <View className="w-full gap-3 self-center pt-2" style={{ maxWidth: MAX_WIDTH }}>
             <ConnectionBanner />
             <SegmentedControl options={PANES} selected={view} onSelect={(next) => { setView(next); router.setParams({ view: next }); }} role="tab" />
+            {view === "meetings" && !offline ? <Button label="Record a meeting" tone="primary" fullWidth onPress={() => router.push("/meeting/record")} /> : null}
             {offline && shown ? <Text className="px-2 text-sm text-foreground-muted">{view === "files" ? "These are your files" : "These are your meetings"} as last seen. Nothing can be changed until Perry is back.</Text> : null}
           </View>
         );
@@ -219,7 +220,7 @@ function Meetings({ top, meetings, now, checking, unavailable }: { top: ReactNod
         unavailable ? <EmptyState variant="plain" title="Can't show your meetings" detail="Perry can't show your meetings right now. Try again in a moment." />
           : meetings === null ? checking ? <Text accessibilityLiveRegion="polite" className="px-2 pt-5 text-sm text-foreground-muted">Loading your meetings…</Text> : undefined
             : meetings.length && search ? <EmptyState variant="plain" title="Nothing matches" detail={`No meeting's title has “${typed.trim()}”.`} action={<Button label="Clear" tone="outline" onPress={() => setTyped("")} />} />
-              : <EmptyState variant="plain" title="No meetings yet" detail="The desktop pet takes notes when you record a call." />
+              : <EmptyState variant="plain" title="No meetings yet" detail="Record one here with the phone's microphone, or let the desktop pet take notes of a call." />
       }
     />
     </Animated.View>
