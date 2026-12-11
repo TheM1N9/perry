@@ -5,7 +5,6 @@ import { action, internalAction, internalMutation, internalQuery, mutation, quer
 import { assertDashboardKey } from "./lib/auth";
 import { calendarItems, calendarPage, joinable, meetingsIn, templateOf, transcriptText, writtenUp, TYPED_HEADING, type MeetingTemplate, type Upcoming } from "./lib/meetings";
 import { noteHref } from "./lib/notes";
-import { ArgumentError } from "../server/validate";
 import { timezoneOf } from "./jobs";
 import { insertPage, removePage, scrubbed, writePage } from "./pages";
 import { pausedAt } from "./pause";
@@ -276,13 +275,15 @@ export const phoneAlive = mutation({
 /** A piece of the recording has been uploaded (to an address from dashboard.generateUploadUrl): written down in the background. */
 export const addPhonePiece = mutation({
   args: { key: vKey, id: v.id("meetings"), piece: v.number(), startMs: v.number(), durationMs: v.number(), storageId: v.id("_storage") },
-  returns: v.null(),
+  returns: v.union(v.null(), v.string()),
   handler: async (ctx, args) => {
     assertDashboardKey(args.key);
     const meeting = await ctx.db.get(args.id);
-    // A refused piece's upload is not kept: the sound of a meeting is never left in storage.
-    if (!meeting?.phone || meeting.status !== "listening") { await ctx.storage.delete(args.storageId).catch(() => {}); throw new ArgumentError("This recording has ended."); }
-    if (!Number.isSafeInteger(args.piece) || args.piece < 0 || args.piece > 999 || args.startMs < 0 || args.durationMs < 500 || args.durationMs > 12 * 60_000) { await ctx.storage.delete(args.storageId).catch(() => {}); throw new ArgumentError("Invalid recording piece."); }
+    // A refused piece's upload is not kept (the sound of a meeting is never left in storage), and the refusal is
+    // returned rather than thrown: a thrown error would roll the delete back. The phone does not send it again.
+    const refuse = async (why: string) => { await ctx.storage.delete(args.storageId).catch(() => {}); return why; };
+    if (!meeting?.phone || meeting.status !== "listening") return refuse("This recording has ended.");
+    if (!Number.isSafeInteger(args.piece) || args.piece < 0 || args.piece > 999 || args.startMs < 0 || args.durationMs < 500 || args.durationMs > 12 * 60_000) return refuse("Invalid recording piece.");
     await ctx.db.patch(args.id, { phone: { ...meeting.phone, pending: meeting.phone.pending + 1 }, aliveAt: Date.now() });
     await ctx.scheduler.runAfter(0, internal.speech.phonePiece, { id: args.id, piece: args.piece, startMs: args.startMs, durationMs: args.durationMs, storageId: args.storageId });
     return null;

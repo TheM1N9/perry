@@ -105,7 +105,9 @@ export function useMeetingRecording() {
               if (uploaded.kind === "expired") throw new BackendError(uploaded.error, 403);
               throw new BackendError(uploaded.error, uploaded.status);
             }
-            await client.mutation(api.meetings.addPhonePiece, { key, id: state.id!, piece: item.piece, startMs: item.startMs, durationMs: item.durationMs, storageId: uploaded.storageId as Id<"_storage"> });
+            const refused = await client.mutation(api.meetings.addPhonePiece, { key, id: state.id!, piece: item.piece, startMs: item.startMs, durationMs: item.durationMs, storageId: uploaded.storageId as Id<"_storage"> });
+            // Perry kept none of it (the recording ended): asking again does not help.
+            if (refused !== null) break;
             delivered = true;
             break;
           } catch (error) {
@@ -212,15 +214,19 @@ export function useMeetingRecording() {
     const state = run.current;
     if (state.phase !== "paused" || state.busy) return;
     state.busy = true;
-    try {
-      setNotice(null);
-      // A piece the system ended is begun again as a new one; a paused one carries on.
-      if (state.open && state.resumable) { recorder.record(); state.since = Date.now(); state.resumable = false; }
-      else await openRecorder();
-      setPhaseNow("recording");
-    } catch (error) {
-      if (state.mounted) setProblem({ message: `Couldn't continue recording: ${error instanceof Error ? error.message : String(error)}` });
-    } finally { state.busy = false; }
+    const work = (async () => {
+      try {
+        setNotice(null);
+        // A piece the system ended is begun again as a new one; a paused one carries on.
+        if (state.open && state.resumable) { recorder.record(); state.since = Date.now(); state.resumable = false; }
+        else await openRecorder();
+        setPhaseNow("recording");
+      } catch (error) {
+        if (state.mounted) setProblem({ message: `Couldn't continue recording: ${error instanceof Error ? error.message : String(error)}` });
+      } finally { state.busy = false; state.work = null; }
+    })();
+    state.work = work;
+    await work;
   }, [recorder, openRecorder]);
 
   /** Stop: the last piece sent, the meeting closed once Perry has written down every piece, and where to find it. */
@@ -279,6 +285,7 @@ export function useMeetingRecording() {
   /** Perry closed the meeting itself (the phone was out of contact for minutes): what it had is kept, so recording ends and the meeting is shown. */
   const closedByPerry = useCallback(async () => {
     const state = run.current;
+    while (state.work) await state.work.catch(() => {});
     const id = state.id;
     if (!id || state.phase === "done") return;
     state.abort.abort();
@@ -288,7 +295,6 @@ export function useMeetingRecording() {
     state.id = null;
     void setAudioModeAsync({ allowsRecording: false, allowsBackgroundRecording: false }).catch(() => {});
     if (!state.mounted) return;
-    setNotice("Perry lost contact with the phone for a few minutes and closed this recording. What was sent is kept.");
     setDoneId(id);
     setPhaseNow("done");
   }, [recorder]);

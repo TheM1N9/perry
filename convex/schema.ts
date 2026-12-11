@@ -1133,7 +1133,7 @@ export default defineSchema({
     stopAsked: v.optional(v.boolean()),
     /**
      * Which sides it could hear. When the computer's sound was not heard, `systemWhy` says why in a word the screens
-     * turn into advice (convex/lib/meetings.ts heardLines): permission, old-os, missing-tool, unsupported, ended,
+     * turn into advice (convex/lib/meetings.ts heardLines): permission, windows-permission, old-os, missing-tool, unsupported, ended,
      * failed, or phone (recorded on a phone, which only has its microphone). Rows without it are older.
      */
     heard: v.optional(v.object({ mic: v.boolean(), system: v.boolean(), systemWhy: v.optional(v.string()) })),
