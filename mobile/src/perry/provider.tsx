@@ -8,7 +8,7 @@ import { createContext, use, useCallback, useEffect, useLayoutEffect, useMemo, u
 import { AppState } from "react-native";
 import { BackendClient } from "@/client/backend";
 import { anywhereAddress, forgetAnywhere, removedAnywhere, type Anywhere } from "./anywhere";
-import { watchConnection, type Connection, type Found, type NetworkState } from "./connection";
+import { watchConnection, type Connection, type Found, type LaunchProbe, type NetworkState, type Seen } from "./connection";
 import { redeem, RedeemError, type PairPayload } from "./pairing";
 import { duringUpdate } from "~/updates/perry-note";
 import { computerName, perryFetch, probeAddresses, type Gate } from "./server";
@@ -95,6 +95,29 @@ const keepServer = (server: Server, warm: Set<string>) => writeStored(JSON.strin
   warm: server.urls.filter((url) => warm.has(url)),
 }));
 
+/**
+ * The pairing as the app launched with it, read as this module loads, and the look for its addresses started then,
+ * while the fonts load and the first screen is drawn (T3 Code #51419): the first connection takes its answer rather
+ * than asking only after the first frame. Not in the background, where nothing connects. Taken once.
+ */
+type Launch = { stored: string | null; read: boolean; warm?: Set<string>; probe: LaunchProbe | null };
+let launch: Launch = (() => {
+  let stored: string | null;
+  // A Keychain that cannot be read yet is read again as the provider mounts.
+  try { stored = readStored(); } catch { return { stored: null, read: false, probe: null }; }
+  const server = parseServer(stored);
+  if (!server || AppState.currentState === "background") return { stored, read: true, probe: null };
+  const warm = new Set(parseWarm(stored, server.urls));
+  const controller = new AbortController();
+  const probe: LaunchProbe = {
+    probe: probeAddresses(server.urls, { serverId: server.serverId, warm, paired: true, signal: controller.signal }),
+    abort: () => controller.abort(),
+  };
+  // When it answered: an answer from long ago (the app went to the background first) is not taken (connection.ts).
+  probe.probe.then(() => { probe.settledAt = Date.now(); }, () => { probe.settledAt = Date.now(); });
+  return { stored, read: true, warm, probe };
+})();
+
 /** Unknown counts as connected: only a network the phone reports as gone stops the probing. */
 const connectedOf = (state: Network.NetworkState) => state.isConnected !== false && state.type !== Network.NetworkStateType.NONE;
 
@@ -107,7 +130,7 @@ export function PerryProvider({ children }: { children: ReactNode }) {
   const [attempt, setAttempt] = useState(0);
   const network = useRef<NetworkState>({ connected: true, changedAt: 0 });
   /** Per server: when it was last seen working, and which addresses have answered before. */
-  const seen = useRef({ at: -Infinity });
+  const seen = useRef<Seen>({ at: -Infinity });
   const warm = useRef(new Set<string>());
   /** What is being written to the Keychain: forgetting the pairing waits for it, so nothing is written after. */
   const keeping = useRef<Promise<unknown>>(Promise.resolve());
@@ -115,6 +138,8 @@ export function PerryProvider({ children }: { children: ReactNode }) {
   const keptWarm = useRef(Infinity);
   /** Where the last probe found the server, for the watch on that address (connection.ts). */
   const found = useRef<Found | null>(null);
+  /** The look started at launch, for the first watch on the pairing the app launched with. */
+  const launchProbe = useRef<LaunchProbe | null>(null);
 
   /** Back to pairing: the key is forgotten, and why is shown there. */
   const forget = useCallback(async (why: Perry["notice"]) => {
@@ -123,6 +148,8 @@ export function PerryProvider({ children }: { children: ReactNode }) {
     seen.current = { at: -Infinity };
     warm.current = new Set();
     found.current = null;
+    launchProbe.current?.abort();
+    launchProbe.current = null;
     keptWarm.current = Infinity;
     forgetAnywhere();
     await keeping.current;
@@ -142,14 +169,19 @@ export function PerryProvider({ children }: { children: ReactNode }) {
 
   // Before the first frame is drawn.
   useLayoutEffect(() => {
-    let stored: string | null = null;
+    // What the launch read, once: mounted again, the provider reads the Keychain afresh.
+    const atLaunch = launch;
+    launch = { stored: null, read: false, probe: null };
+    let stored: string | null = atLaunch.stored;
     // A Keychain that cannot be read means pairing again, not a blank app.
-    try { stored = readStored(); } catch { /* as if never paired */ }
+    if (!atLaunch.read) try { stored = readStored(); } catch { /* as if never paired */ }
     // A key kept from before (iOS keeps Keychain items over a reinstall) is checked by the connection before anything shows it works (E9).
     const server = parseServer(stored);
     if (server) {
-      warm.current = new Set(parseWarm(stored, server.urls));
-      keptWarm.current = warm.current.size;
+      // The launch's look adds the addresses that answer to the same set.
+      warm.current = atLaunch.warm ?? new Set(parseWarm(stored, server.urls));
+      keptWarm.current = parseWarm(stored, server.urls).length;
+      launchProbe.current = atLaunch.probe;
       const anywhere = storedAnywhere();
       open(anywhere ? { ...server, anywhere } : server);
     } else forgetAnywhere();
@@ -198,7 +230,7 @@ export function PerryProvider({ children }: { children: ReactNode }) {
       },
       removed: async () => server.anywhere ? removedAnywhere() : false,
       serverId: server.serverId, key: server.key, client, gate,
-      signal: controller.signal, network: () => network.current, seen: seen.current, warm: warm.current, found,
+      signal: controller.signal, network: () => network.current, seen: seen.current, warm: warm.current, found, launch: launchProbe,
       report: (connection) => {
         setConnection(duringUpdate(connection, server.serverId));
         // An address that answered for the first time is kept, so the next cold start waits no longer for it than usual.

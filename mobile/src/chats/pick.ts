@@ -26,10 +26,11 @@ export function admit(existing: LocalFile[], added: LocalFile[]): Picked {
   return { files: usable.slice(0, room), ...(problems.length ? { problem: problems.join(" ") } : {}) };
 }
 
-async function fromAsset(asset: { uri: string; fileName?: string | null; name?: string; mimeType?: string | null; fileSize?: number; size?: number }, fallbackName: string): Promise<LocalFile> {
+/** A photo's `width` and `height` (the photo picker and camera give them; a file picked as a file has none, and is sent as it is). */
+async function fromAsset(asset: { uri: string; fileName?: string | null; name?: string; mimeType?: string | null; fileSize?: number; size?: number; width?: number; height?: number }, fallbackName: string): Promise<LocalFile> {
   const name = asset.fileName ?? asset.name ?? fallbackName;
   const file: LocalFile = { uri: asset.uri, name, mime: asset.mimeType || "application/octet-stream", size: asset.fileSize ?? asset.size ?? await sizeOf(asset.uri) };
-  return await compatible(file);
+  return await compatible(file, { width: asset.width, height: asset.height });
 }
 
 const SETTINGS = "Allow it in the phone's Settings → Perry.";

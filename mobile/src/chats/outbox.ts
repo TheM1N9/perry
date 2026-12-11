@@ -23,7 +23,7 @@ import { BackendError, WriteOutcomeUnknownError, type BackendClient } from "@/cl
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { attachStorage } from "./contract";
-import { moved, uploadFile, type LocalFile } from "./files";
+import { dropOwnCopy, moved, uploadFile, type LocalFile } from "./files";
 import { clearKept, readKept, writeKept } from "./kept";
 import type { Picks } from "./picks";
 
@@ -339,13 +339,18 @@ export class Outbox {
     this.discard(requestId);
   }
 
-  /** Remove a message. What its chat was picked with stays for the next one, and those that waited behind it go. */
+  /**
+   * Remove a message. What its chat was picked with stays for the next one, and those that waited behind it go. So do
+   * the copies of its files the app made for itself (a picked photo, a voice note): Perry has them, or the owner took
+   * the message back.
+   */
   discard(requestId: string) {
     const item = this.get(requestId);
     this.running.get(requestId)?.abort();
     this.running.delete(requestId);
     this.items = this.items.filter((other) => other !== item);
     this.changed();
+    for (const file of item?.files ?? []) dropOwnCopy(file.uri);
     if (item && !this.closed && this.client.connectionSnapshot() === "connected") this.retryTransient(chatOf(item));
   }
 
