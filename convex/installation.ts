@@ -424,12 +424,14 @@ export const setManners = internalMutation({
 
 /** Which of Perry's own notices may speak, and whether quiet hours let an urgent one through (lib/notices.ts). Those named change; the rest stay. */
 export const setNotices = internalMutation({
-  args: { notices: v.optional(vNotices), quietImportant: v.optional(v.boolean()) },
+  args: { notices: v.optional(vNotices), quietImportant: v.optional(v.boolean()), briefAt: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const install = await read(ctx);
     if (!install) throw new ArgumentError("Run pnpm run setup first.");
+    if (args.briefAt !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(args.briefAt)) throw new ArgumentError("The daily brief goes at a time like 08:00.");
     await ctx.db.patch(install._id, {
+      ...(args.briefAt !== undefined ? { briefAt: args.briefAt } : {}),
       ...(args.notices ? { notices: { ...install.notices, ...args.notices } } : {}),
       ...(args.quietImportant !== undefined ? { quietImportant: args.quietImportant } : {}),
     });

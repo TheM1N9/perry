@@ -12,6 +12,7 @@ import * as away from "../convex/away";
 import * as board from "../convex/board";
 import * as brain from "../convex/brain";
 import * as brainMap from "../convex/brainMap";
+import * as brief from "../convex/brief";
 import * as channels from "../convex/channels";
 import * as codex from "../convex/codex";
 import * as compaction from "../convex/compaction";
@@ -167,6 +168,7 @@ export const modules: Record<string, Record<string, unknown>> = {
   "board": board,
   "brain": brain,
   "brainMap": brainMap,
+  "brief": brief,
   "channels": channels,
   "codex": codex,
   "compaction": compaction,

@@ -22,19 +22,19 @@ import { ArgumentError } from "../server/validate";
  */
 
 /** What may be pushed (C11), and the setting on the phone that turns each off. */
-export const PUSH_KINDS = ["approval", "question", "reply", "todo", "meeting", "health", "news", "headsup"] as const;
+export const PUSH_KINDS = ["approval", "question", "reply", "todo", "meeting", "health", "news", "headsup", "brief"] as const;
 export type PushKind = (typeof PUSH_KINDS)[number];
-export const vPushKind = v.union(v.literal("approval"), v.literal("question"), v.literal("reply"), v.literal("todo"), v.literal("meeting"), v.literal("health"), v.literal("news"), v.literal("headsup"));
-const PREF = { approval: "approvals", question: "questions", reply: "replies", todo: "todos", meeting: "meetings", health: "health", news: "news", headsup: "headsUps" } as const;
+export const vPushKind = v.union(v.literal("approval"), v.literal("question"), v.literal("reply"), v.literal("todo"), v.literal("meeting"), v.literal("health"), v.literal("news"), v.literal("headsup"), v.literal("brief"));
+const PREF = { approval: "approvals", question: "questions", reply: "replies", todo: "todos", meeting: "meetings", health: "health", news: "news", headsup: "headsUps", brief: "briefs" } as const;
 
 const vPrefs = v.object({
   approvals: v.optional(v.boolean()), questions: v.optional(v.boolean()), replies: v.optional(v.boolean()),
-  todos: v.optional(v.boolean()), meetings: v.optional(v.boolean()), health: v.optional(v.boolean()), news: v.optional(v.boolean()), headsUps: v.optional(v.boolean()), previews: v.optional(v.boolean()), alsoChannels: v.optional(v.boolean()),
+  todos: v.optional(v.boolean()), meetings: v.optional(v.boolean()), health: v.optional(v.boolean()), news: v.optional(v.boolean()), headsUps: v.optional(v.boolean()), briefs: v.optional(v.boolean()), previews: v.optional(v.boolean()), alsoChannels: v.optional(v.boolean()),
 });
 export type PushPrefs = Required<NonNullable<Doc<"petDevices">["notify"]>>;
 /** Missing means on, except sending to Telegram or WhatsApp as well. */
 const prefsOf = (device: Doc<"petDevices">): PushPrefs => ({
-  approvals: true, questions: true, replies: true, todos: true, meetings: true, health: true, news: true, headsUps: true, previews: true, alsoChannels: false, ...device.notify,
+  approvals: true, questions: true, replies: true, todos: true, meetings: true, health: true, news: true, headsUps: true, briefs: true, previews: true, alsoChannels: false, ...device.notify,
 });
 
 /** Failed sends in a row after which a token no longer stands in for Telegram or WhatsApp. It is still tried. */

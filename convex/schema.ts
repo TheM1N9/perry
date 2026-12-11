@@ -336,6 +336,10 @@ export default defineSchema({
     offlineSince: v.optional(v.number()),
     /** Engines the owner relies on that are signed out on every computer that has them, and since when (engineHealth.ts); cleared once one is signed in. */
     engineOutSince: v.optional(v.record(v.string(), v.number())),
+    /** When the daily brief goes, as HH:MM in the owner's timezone (brief.ts). Unset: 08:00. */
+    briefAt: v.optional(v.string()),
+    /** The day (YYYY-MM-DD, the owner's) a brief was last sent or let go, so there is one a day. */
+    briefDay: v.optional(v.string()),
     /** Which of Perry's own notices may speak (lib/notices.ts); a class left out is on. */
     notices: v.optional(vNotices),
     /** True lets an urgent notice (and an approval or question) through quiet hours: "important only". Unset: quiet hours hold everything. */
@@ -651,6 +655,8 @@ export default defineSchema({
       news: v.optional(v.boolean()),
       /** A meeting moved or cancelled, and what to follow up after one (class "headsUp"). */
       headsUps: v.optional(v.boolean()),
+      /** The daily brief (class "brief"). */
+      briefs: v.optional(v.boolean()),
       /** Show what was said in the notification; off shows only that something happened. */
       previews: v.optional(v.boolean()),
       /** Keep escalating to Telegram and WhatsApp as well, instead of the phone alone. */

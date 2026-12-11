@@ -1608,12 +1608,12 @@ export const getLastPicks = query({
 /** Quiet hours and the day's limit for Perry's own messages (notify.ts), and what is waiting because of them. */
 export const getManners = query({
   args: { key: vKey },
-  handler: async (ctx, args): Promise<{ quietHours?: { start: string; end: string }; dailyLimit?: number; waiting: number; notices: Record<NoticeClass, boolean>; quietImportant: boolean }> => {
+  handler: async (ctx, args): Promise<{ quietHours?: { start: string; end: string }; dailyLimit?: number; waiting: number; notices: Record<NoticeClass, boolean>; quietImportant: boolean; briefAt: string }> => {
     assertDashboardKey(args.key);
     const install = await ctx.db.query("installation").first();
     const waiting = (await ctx.db.query("sent").withIndex("by_sent", (q) => q.eq("sentAt", undefined)).collect()).length;
     return { ...(install?.quietHours ? { quietHours: install.quietHours } : {}), ...(install?.dailyLimit ? { dailyLimit: install.dailyLimit } : {}), waiting,
-      notices: Object.fromEntries(NOTICE_CLASSES.map((kind) => [kind, noticeOn(install?.notices, kind)])) as Record<NoticeClass, boolean>, quietImportant: install?.quietImportant === true };
+      notices: Object.fromEntries(NOTICE_CLASSES.map((kind) => [kind, noticeOn(install?.notices, kind)])) as Record<NoticeClass, boolean>, quietImportant: install?.quietImportant === true, briefAt: install?.briefAt ?? "08:00" };
   },
 });
 
@@ -1629,11 +1629,11 @@ export const setManners = mutation({
 
 /** Which of Perry's own notices may speak, and whether quiet hours let an urgent one through: Settings → Messages from Perry. */
 export const setNotices = mutation({
-  args: { key: vKey, notices: v.optional(vNotices), quietImportant: v.optional(v.boolean()) },
+  args: { key: vKey, notices: v.optional(vNotices), quietImportant: v.optional(v.boolean()), briefAt: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
     assertDashboardKey(args.key);
-    await ctx.runMutation(internal.installation.setNotices, { notices: args.notices, quietImportant: args.quietImportant });
+    await ctx.runMutation(internal.installation.setNotices, { notices: args.notices, quietImportant: args.quietImportant, briefAt: args.briefAt });
     return null;
   },
 });
