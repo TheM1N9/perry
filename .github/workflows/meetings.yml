@@ -53,15 +53,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-<<<<<<< HEAD
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v4
-=======
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
->>>>>>> origin/qa
         with:
           node-version: 22
           cache: pnpm
@@ -85,15 +79,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-<<<<<<< HEAD
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v4
-=======
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
->>>>>>> origin/qa
         with:
           node-version: 22
           cache: pnpm
@@ -149,15 +137,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-<<<<<<< HEAD
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v4
-=======
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
->>>>>>> origin/qa
         with:
           node-version: 22
           cache: pnpm

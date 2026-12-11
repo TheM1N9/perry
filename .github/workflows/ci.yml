@@ -40,15 +40,9 @@ jobs:
     runs-on: ${{ matrix.os == 'macos-latest' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","perry-mac"]') || matrix.os }}
     timeout-minutes: 30
     steps:
-<<<<<<< HEAD
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v4
-=======
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
->>>>>>> origin/qa
         with:
           node-version: 22
           # The owner's Mac keeps pnpm's store between runs: restoring the 500 MB cache there only downloads it again
@@ -110,15 +104,9 @@ jobs:
     permissions:
       contents: read
     steps:
-<<<<<<< HEAD
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v4
-=======
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
->>>>>>> origin/qa
         with:
           node-version: 22
           cache: pnpm
@@ -155,13 +143,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
-<<<<<<< HEAD
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-=======
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
->>>>>>> origin/qa
         with:
           node-version: 22
           cache: pnpm
@@ -198,15 +181,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-<<<<<<< HEAD
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v4
-=======
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
->>>>>>> origin/qa
         with:
           node-version: 22
           cache: pnpm
@@ -252,13 +229,8 @@ jobs:
       run:
         working-directory: site
     steps:
-<<<<<<< HEAD
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v6
-=======
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
->>>>>>> origin/qa
+      - uses: pnpm/action-setup@v6
         with:
           package_json_file: site/package.json
       - uses: actions/setup-node@v7
@@ -275,15 +247,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-<<<<<<< HEAD
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v4
-=======
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
->>>>>>> origin/qa
         with:
           node-version: 22
           cache: pnpm
