@@ -1,8 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation, internalQuery } from "./_generated/server";
-import { withdrawNotices } from "./notify";
-import { topicName } from "./lib/notices";
+import { topicName, withdrawNotices } from "./lib/notices";
 
 /** What a connected app is called, and what Perry can't do for the owner while it needs reconnecting. */
 const APPS: Record<string, { name: string; lost: string }> = {

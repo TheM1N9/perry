@@ -328,6 +328,8 @@ export default defineSchema({
     quietHours: v.optional(v.object({ start: v.string(), end: v.string() })),
     /** How many of Perry's own messages may reach the phone in a day; the rest wait for tomorrow. Unset: no limit. */
     dailyLimit: v.optional(v.number()),
+    /** When every computer was last seen, for an outage the owner was told of (computerHealth.ts); cleared when one is back. */
+    offlineSince: v.optional(v.number()),
     /** Engines the owner relies on that are signed out on every computer that has them, and since when (engineHealth.ts); cleared once one is signed in. */
     engineOutSince: v.optional(v.record(v.string(), v.number())),
     /** Which of Perry's own notices may speak (lib/notices.ts); a class left out is on. */
@@ -1749,6 +1751,8 @@ export default defineSchema({
     waiting: v.optional(vWaiting),
     /** A built-in job's last time came with no engine ready for it (jobs.noEngine): why, until a run goes through. */
     noEngine: v.optional(v.string()),
+    /** Runs in a row that failed for a reason other than a plan's limit, and when the first did (jobs.finished); cleared by a run that goes through. */
+    failing: v.optional(v.object({ count: v.number(), since: v.number() })),
     /** A limit stopped it and Perry is getting it going again: told once, cleared when a run goes through. */
     recovery: v.optional(v.object({ at: v.number(), tries: v.number() })),
     /** The chat it was set up in, where its results go (channels.ts). Unset: the owner's messaging channel. */
