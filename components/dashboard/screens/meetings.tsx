@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { CopyIcon, FileTextIcon, MessageSquareIcon, MicIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, SquareIcon, TextQuoteIcon, Trash2Icon, TriangleAlertIcon, VideoIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, ChevronDownIcon, CopyIcon, FileTextIcon, MessageSquareIcon, MicIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, SquareIcon, TextQuoteIcon, Trash2Icon, TriangleAlertIcon, VideoIcon, XIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent, MouseEvent } from "react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
-import { useAction, useConvex, useMutation, useQuery } from "@/client/react";
+import { useAction, useConvex, useMutation, usePaginatedQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
-import { MEETING_TEMPLATES, clockOf, heardLines, transcriptText } from "@/convex/lib/meetings";
+import { MEETING_TEMPLATES, chatRequestId, clockOf, heardLines, linkTimes, transcriptText, withMeetingBrief, withoutMeetingBrief } from "@/convex/lib/meetings";
 import type { MeetingTemplate } from "@/convex/lib/meetings";
 import type { MeetingSummary, MeetingView } from "@/convex/meetings";
 import type { NoteView } from "@/convex/notes";
@@ -72,6 +73,9 @@ export function Meetings() {
   const meetings = useMemo(() => listed?.filter((meeting) => !removing.has(meeting.id)), [listed, removing]);
   const takeNotes = useTakeNotes();
   const now = useNow(60_000);
+  const [search, setSearch] = useState("");
+  const searched = useSettled(search.trim());
+  const searching = searched.length >= 2;
   const live = meetings?.find(isLive);
   const past = useMemo(() => {
     const days: Array<{ day: string; meetings: MeetingSummary[] }> = [];
@@ -86,6 +90,11 @@ export function Meetings() {
   return <Page title="Meetings" description="Your calls, written down."
     actions={!live && <ActionButton action={() => takeNotes()}><MicIcon />Take notes</ActionButton>}>
     {live && <LiveMeeting meeting={live} />}
+    <div className="relative mb-8">
+      <SearchIcon aria-hidden className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" />
+      <Input type="search" aria-label="Search meetings" placeholder="Search titles, notes and what was said" value={search} onChange={(event) => setSearch(event.target.value)} className="pl-9 text-base sm:text-sm" />
+    </div>
+    {searching ? <SearchResults key={searched} q={searched} removing={removing} /> : <>
     <ComingUp />
     {meetings === undefined ? <ListSkeleton rows={4} /> : meetings.length === 0 ? <EmptyState mascot title="Your next call, written down">
       Choose Take notes when your call begins. Perry hears your microphone and the computer’s sound, then writes up the decisions and next steps. Only text is saved.
@@ -93,7 +102,59 @@ export function Meetings() {
       <h2 className="text-xs font-medium text-muted-foreground">{day}</h2>
       <List label={day}>{rows.map((meeting) => <MeetingRow key={meeting.id} meeting={meeting} />)}</List>
     </section>)}
+    </>}
   </Page>;
+}
+
+/** A value once it has stopped changing for a moment: what is typed in a search box, asked for when the typing pauses. */
+function useSettled(value: string, delay = 250) {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return settled;
+}
+
+const RESULTS_PER_PAGE = 20;
+
+/** Meetings matching a search, with where: in the title, in the notes, and at what moment in the call. */
+function SearchResults({ q, removing }: { q: string; removing: ReadonlySet<string> }) {
+  const { dashboardKey: key } = useSession();
+  const [limit, setLimit] = useState(RESULTS_PER_PAGE);
+  const found = useQuery(api.meetings.search, { key, q, limit });
+  // "Show more" asks again with a larger limit; what was shown stays until the answer comes.
+  const last = useRef(found);
+  useEffect(() => { if (found) last.current = found; }, [found]);
+  const shown = found ?? last.current;
+  const results = shown?.results.filter((meeting) => !removing.has(meeting.id));
+  if (!results) return <ListSkeleton rows={3} />;
+  if (!results.length) return <EmptyState title="Nothing found">No meeting has “{q}” in its title, notes or transcript.</EmptyState>;
+  return <section aria-label="Search results">
+    <p role="status" className="mb-1 text-xs text-muted-foreground">{results.length === 1 ? "1 meeting" : `${results.length}${shown?.more ? "+" : ""} meetings`}</p>
+    <List label="Search results">{results.map((meeting) => <li key={meeting.id} className="py-4">
+      <div className="flex items-baseline gap-3">
+        <Link href={`/meetings/${meeting.id}`} className="min-w-0 truncate font-medium underline-offset-2 hover:underline"><Marked text={meeting.title} q={q} /></Link>
+        <time dateTime={new Date(meeting.startedAt).toISOString()} className="shrink-0 text-xs tabular-nums text-muted-foreground">{new Date(meeting.startedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })} · {timeOf(meeting.startedAt)}</time>
+      </div>
+      {meeting.note && <p className="mt-1 text-sm text-muted-foreground"><Marked text={meeting.note} q={q} /></p>}
+      {meeting.said.length > 0 && <ul className="mt-1.5 space-y-0.5">{meeting.said.map((said) => <li key={said.startMs}>
+        <Link href={`/meetings/${meeting.id}?t=${said.startMs}`} className="-mx-2 flex items-baseline gap-3 rounded-md px-2 py-1 text-sm hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none">
+          <span className="w-12 shrink-0 text-xs tabular-nums text-muted-foreground">{clockOf(said.startMs)}</span>
+          <span className="min-w-0"><span className="text-xs font-medium text-muted-foreground">{said.source === "you" ? "You" : "Others"}: </span><Marked text={said.snippet} q={q} /></span>
+        </Link>
+      </li>)}</ul>}
+      {meeting.moreSaid > 0 && <p className="mt-1 text-xs text-muted-foreground">{meeting.moreSaid} more in the transcript</p>}
+    </li>)}</List>
+    {shown?.more && <Button size="sm" variant="ghost" className="mt-2 text-muted-foreground" onClick={() => setLimit((count) => count + RESULTS_PER_PAGE)}>Show more</Button>}
+  </section>;
+}
+
+/** Text with each word searched for marked. */
+function Marked({ text, q }: { text: string; q: string }) {
+  const words = q.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!words.length) return <>{text}</>;
+  return <>{text.split(new RegExp(`(${words.join("|")})`, "iu")).map((part, index) => index % 2 ? <mark key={index} className="rounded-sm bg-warning/25 text-foreground">{part}</mark> : part)}</>;
 }
 
 function MeetingRow({ meeting }: { meeting: MeetingSummary }) {
@@ -202,6 +263,9 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
   const sendChat = useMutation(api.dashboard.sendChat);
   const [title, setTitle] = useState(meeting.title);
   const [transcript, setTranscript] = useState(false);
+  // A moment in the call to show in the transcript: from a search result's link (?t=), or a time cited in the chat.
+  const [moment, setMoment] = useState<{ ms: number; n: number } | undefined>(undefined);
+  const showMoment = (ms: number) => { setTranscript(true); setMoment((current) => ({ ms, n: (current?.n ?? 0) + 1 })); };
   const [rewriting, setRewriting] = useState(false);
   const titleBox = useRef<HTMLInputElement>(null);
   // Set by the menu's Rename, read when the menu hands back the focus.
@@ -214,6 +278,11 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
   useEffect(() => { document.title = `${meeting.title} · Perry`; }, [meeting.title]);
   const live = meeting.status === "listening" || meeting.status === "asked";
   const writing = meeting.status === "writing";
+  useEffect(() => {
+    const at = new URLSearchParams(window.location.search).get("t");
+    const ms = at === null ? NaN : Number(at);
+    if (Number.isFinite(ms) && ms >= 0) { setTranscript(true); setMoment({ ms, n: 1 }); }
+  }, []);
   useChatDeadline([writing && meeting.writingSince !== undefined ? meeting.writingSince + 5 * 60_000 + 1 : undefined]);
   // Five minutes on is longer than a write-up takes: then it is waiting for an engine, and says so.
   const waiting = meeting.writingSince !== undefined && Date.now() - meeting.writingSince > 5 * 60_000;
@@ -296,7 +365,7 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
           </p>
           <Warnings meeting={meeting} />
           {live ? <section aria-label="Your notes">
-            {note ? <MeetingNotes key={note.id} note={note} focus /> : <p className="py-8 text-sm text-muted-foreground">Your notes page opens here once your computer starts listening. Keep the Perry desktop app open.</p>}
+            {note ? <MeetingNotes key={note.id} meetingId={meeting.id} note={note} focus /> : <p className="py-8 text-sm text-muted-foreground">Your notes page opens here once your computer starts listening. Keep the Perry desktop app open.</p>}
             <p className="mt-4 text-xs text-muted-foreground">Perry includes these in the summary and next steps when the call ends.</p>
           </section> : <>
             {writing ? <div role="status" className="flex items-start gap-3 rounded-xl border bg-card px-4 py-4">
@@ -316,8 +385,9 @@ function MeetingDetail({ meeting }: { meeting: MeetingView }) {
             </section>}
           </>}
         </div>
+        {!live && <MeetingChat meeting={meeting} onMoment={showMoment} />}
       </main>
-      {transcript && <TranscriptPanel meeting={meeting} onClose={() => setTranscript(false)} />}
+      {transcript && <TranscriptPanel meeting={meeting} moment={moment} onClose={() => setTranscript(false)} />}
     </div>
     <RewriteDialog meeting={meeting} open={rewriting} onOpenChange={setRewriting} />
   </>;
@@ -405,8 +475,93 @@ function RewriteDialog({ meeting, open, onOpenChange }: { meeting: MeetingView; 
   </Dialog>;
 }
 
+/** The most of a meeting's chat a page reads at once. */
+const CHAT_PAGE = 30;
+
+/**
+ * "Ask about this meeting": an ordinary Perry chat, one for each meeting (its request id says which, so it is found
+ * again, and by other tabs), asked with a brief that names the meeting and asks for the times things were said, like
+ * [12:03]. Those times are links: they open the transcript at that moment. Perry reads the transcript with the tool
+ * every chat has, so nothing about the meeting is copied into the chat. "Open in Chats" goes to the whole thing.
+ */
+function MeetingChat({ meeting, onMoment }: { meeting: MeetingView; onMoment: (ms: number) => void }) {
+  const { dashboardKey: key } = useSession();
+  const chatId = useQuery(api.meetings.chat, { key, id: meeting.id });
+  const createChat = useMutation(api.dashboard.createChat);
+  const renameChat = useMutation(api.dashboard.renameChat);
+  const sendChat = useMutation(api.dashboard.sendChat);
+  const chat = useQuery(api.dashboard.getChat, chatId ? { key, id: chatId } : "skip");
+  const { results, status } = usePaginatedQuery(api.dashboard.getChatMessages, chatId ? { key, id: chatId } : "skip", { initialNumItems: CHAT_PAGE });
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const thread = useRef<HTMLDivElement>(null);
+  const messages = useMemo(() => results.filter((message) => (message.role === "user" || message.role === "assistant") && message.text.trim())
+    .sort((a, b) => Number(Boolean(a.pending)) - Number(Boolean(b.pending)) || a.createdAt - b.createdAt), [results]);
+  const last = messages.at(-1);
+  const working = chat?.isRunning === true || sending || (last?.role === "user" && !chat?.lastError);
+  const failed = chat && !chat.isRunning && last?.role === "user" ? chat.lastError : undefined;
+  useLayoutEffect(() => {
+    if (open && thread.current) thread.current.scrollTop = thread.current.scrollHeight;
+  }, [open, messages.length, working]);
+  const ask = async (event: FormEvent) => {
+    event.preventDefault();
+    const question = text.trim();
+    if (!question || sending) return;
+    setSending(true);
+    try {
+      const id = chatId ?? await createChat({ key, requestId: chatRequestId(meeting.id) });
+      if (!chatId) await renameChat({ key, id, title: `About “${meeting.title}”`.slice(0, 100) });
+      // The brief goes with the first question only; a chat started but never answered gets it again.
+      const fresh = !chatId || (status !== "LoadingFirstPage" && !results.length);
+      await sendChat({ key, id, text: fresh ? withMeetingBrief(meeting, question) : question });
+      setText("");
+      setOpen(true);
+    } catch (error) {
+      toast.error(errorText(error));
+    } finally {
+      setSending(false);
+    }
+  };
+  // A time cited in an answer is a link to /meetings/<id>?t=<ms>: here it shows the moment rather than reloading the page.
+  const follow = (event: MouseEvent) => {
+    const link = (event.target as Element).closest("a");
+    if (!link) return;
+    const url = new URL(link.href, window.location.href);
+    const ms = Number(url.searchParams.get("t"));
+    if (url.origin !== window.location.origin || url.pathname !== `/meetings/${meeting.id}` || !url.searchParams.has("t") || !Number.isFinite(ms)) return;
+    event.preventDefault();
+    onMoment(ms);
+  };
+  const expanded = open && messages.length > 0;
+  return <section aria-label="Ask about this meeting" className="sticky bottom-0 z-10 border-t bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/85">
+    <div className="mx-auto w-full max-w-3xl px-4 py-2 sm:px-8">
+      {expanded && <>
+        <div className="flex items-center gap-1 pb-1">
+          <h2 className="flex-1 text-xs font-medium text-muted-foreground">Ask about this meeting</h2>
+          {chatId && <Button size="xs" variant="ghost" className="text-muted-foreground" nativeButton={false} render={<Link href={`/chat/${chatId}`} />}>Open in Chats</Button>}
+          <Button size="icon-xs" variant="ghost" aria-label="Hide the conversation" className="text-muted-foreground" onClick={() => setOpen(false)}><ChevronDownIcon /></Button>
+        </div>
+        <div ref={thread} tabIndex={0} aria-label="Conversation about this meeting" onClickCapture={follow} className="max-h-[45vh] space-y-4 overflow-y-auto pb-3 pr-1 outline-none">
+          {messages.map((message) => message.role === "user"
+            ? <p key={message.id} className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-2xl bg-muted px-3 py-1.5 text-sm">{withoutMeetingBrief(message.text)}</p>
+            : <div key={message.id} className="text-sm"><Markdown text={linkTimes(message.text, (ms) => `/meetings/${meeting.id}?t=${ms}`)} /></div>)}
+          {working && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner className="size-3.5" />Perry is reading the meeting…</p>}
+          {failed && <p role="alert" className="text-sm text-destructive">{failed}</p>}
+        </div>
+      </>}
+      <form onSubmit={(event) => void ask(event)} className="flex items-center gap-2">
+        <Input aria-label="Ask about this meeting" placeholder="Ask about this meeting…" value={text} maxLength={2000} onChange={(event) => setText(event.target.value)}
+          onFocus={() => { if (messages.length) setOpen(true); }} className="text-base sm:text-sm" />
+        <Button type="submit" size="icon" aria-label="Ask" disabled={!text.trim() || sending}>{sending ? <Spinner /> : <ArrowUpIcon />}</Button>
+      </form>
+      {!expanded && messages.length > 0 && <Button size="xs" variant="ghost" className="mt-1 text-muted-foreground" onClick={() => setOpen(true)}>Show the conversation</Button>}
+    </div>
+  </section>;
+}
+
 /** The transcript beside the notes: on a wide screen a column, on a narrow one over the page. */
-function TranscriptPanel({ meeting, onClose }: { meeting: MeetingView; onClose: () => void }) {
+function TranscriptPanel({ meeting, moment, onClose }: { meeting: MeetingView; moment?: { ms: number; n: number }; onClose: () => void }) {
   const { dashboardKey: key } = useSession();
   const segments = useQuery(api.meetings.transcript, { key, id: meeting.id });
   const [visibleSegments, setVisibleSegments] = useState(200);
@@ -450,6 +605,25 @@ function TranscriptPanel({ meeting, onClose }: { meeting: MeetingView; onClose: 
   useLayoutEffect(() => {
     if (box.current && following.current) box.current.scrollTop = box.current.scrollHeight;
   }, [segments?.length]);
+  // Shown at a moment (a search result, a time in the chat): that line is found, marked and scrolled to.
+  const [marked, setMarked] = useState<number | null>(null);
+  const handled = useRef<typeof moment>(undefined);
+  useEffect(() => {
+    if (!moment || handled.current === moment || !segments) return;
+    handled.current = moment;
+    const spoken = segments.filter((segment) => segment.text);
+    const target = [...spoken].reverse().find((segment) => segment.startMs <= moment.ms) ?? spoken[0];
+    if (!target) return;
+    following.current = false;
+    setSearch("");
+    setMarked(target.seq);
+    setVisibleSegments((count) => Math.max(count, spoken.length - spoken.indexOf(target)));
+  }, [moment, segments]);
+  useEffect(() => {
+    if (marked === null) return;
+    const frame = requestAnimationFrame(() => box.current?.querySelector(`[data-seq="${marked}"]`)?.scrollIntoView({ block: "center" }));
+    return () => cancelAnimationFrame(frame);
+  }, [marked, moment]);
   const matches = (text: string) => !search || text.toLocaleLowerCase().includes(search.toLocaleLowerCase());
   const shown = (segments ?? []).filter((segment) => segment.text && matches(segment.text));
   return <aside ref={panel} aria-label="Transcript" onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) onClose(); }}
@@ -467,7 +641,7 @@ function TranscriptPanel({ meeting, onClose }: { meeting: MeetingView; onClose: 
       onScroll={(event) => { const el = event.currentTarget; following.current = el.scrollHeight - el.clientHeight - el.scrollTop < 40; }}>
       {shown.length > visibleSegments && <Button variant="ghost" size="sm" onClick={() => { following.current = false; setVisibleSegments((count) => count + 200); }}>Show earlier speech</Button>}
       {segments === undefined ? <ListSkeleton rows={3} /> : !segments.length ? <EmptyState title={live ? "Listening for the conversation" : "No speech transcribed"}>{meeting.status === "asked" ? "Keep the Perry desktop app open on your computer." : live ? "The first words appear after a phrase is transcribed. The local model downloads once on first use." : "Check your microphone and system audio before the next recording."}</EmptyState>
-        : shown.slice(-visibleSegments).map((segment) => <div key={segment.seq}>
+        : shown.slice(-visibleSegments).map((segment) => <div key={segment.seq} data-seq={segment.seq} className={cn(marked === segment.seq && "-mx-2 rounded-md bg-warning/15 px-2 py-1")}>
           <p className="mb-1 flex items-baseline gap-2 text-xs"><span className="font-medium">{segment.source === "you" ? "You" : "Others"}</span><span className="tabular-nums text-muted-foreground">{clockOf(segment.startMs)}</span></p>
           <p className="whitespace-pre-wrap text-sm leading-6"><Highlighted text={segment.text} search={search} /></p>
         </div>)}
@@ -492,9 +666,66 @@ function Highlighted({ text, search }: { text: string; search: string }) {
   return <>{parts}</>;
 }
 
+/** How soon after typing stops the lines' times are sent. */
+const MARKS_DELAY_MS = 1500;
+
+/**
+ * When each line of the notes was written, sent as it goes (meetings.setTyped) so the write-up can set each beside what
+ * was said then. The notes themselves are saved as ever. Lines already there when the page opened have no time of ours;
+ * the server keeps the one it has. A line being typed keeps the time its first words were written. What is waiting is
+ * sent when the page is left.
+ */
+function useTypedMarks(meetingId: MeetingView["id"], initial: string) {
+  const { dashboardKey: key } = useSession();
+  const setTyped = useMutation(api.meetings.setTyped);
+  const send = useRef({ key, meetingId, setTyped });
+  useEffect(() => { send.current = { key, meetingId, setTyped }; });
+  const lines = useRef<Array<{ text: string; at: number | null }>>(initial.split("\n").filter((text) => text.trim()).map((text) => ({ text, at: null })));
+  const dirty = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const flush = useRef(() => {});
+  useEffect(() => {
+    flush.current = () => {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+      if (!dirty.current) return;
+      dirty.current = false;
+      const now = Date.now();
+      const { key, meetingId, setTyped } = send.current;
+      void setTyped({ key, id: meetingId, lines: lines.current.map(({ text, at }) => ({ text, ...(at === null ? {} : { ago: now - at }) })) }).catch(() => { dirty.current = true; });
+    };
+    return () => flush.current();
+  }, []);
+  return {
+    edit(content: string) {
+      const now = Date.now();
+      const before = lines.current;
+      const after = content.split("\n").filter((text) => text.trim());
+      let head = 0;
+      while (head < before.length && head < after.length && before[head].text === after[head]) head++;
+      let tail = 0;
+      while (tail < before.length - head && tail < after.length - head && before[before.length - 1 - tail].text === after[after.length - 1 - tail]) tail++;
+      lines.current = after.map((text, index) => {
+        if (index < head) return before[index];
+        if (index >= after.length - tail) return before[before.length - (after.length - index)];
+        const old = before[index];
+        // The line being typed in: a few more words, or a few fewer, on the same line.
+        return old && index < before.length - tail && (text.startsWith(old.text) || old.text.startsWith(text)) ? { text, at: old.at } : { text, at: now };
+      });
+      dirty.current = true;
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => flush.current(), MARKS_DELAY_MS);
+    },
+    flush: () => flush.current(),
+  };
+}
+
 /** Your notes during the call. `focus`: the cursor is in them when the page opens, ready to type. */
-function MeetingNotes({ note, focus }: { note: NoteView; focus?: boolean }) {
+function MeetingNotes({ meetingId, note, focus }: { meetingId: MeetingView["id"]; note: NoteView; focus?: boolean }) {
   const { controller, state } = useNoteSaves(note);
+  const marks = useTypedMarks(meetingId, note.content);
+  const edit = (content: string) => { marks.edit(content); controller.edit({ content }); };
+  const leave = () => { marks.flush(); void controller.flush(); };
   const content = state.draft?.content ?? note.content;
   const source = !useMemo(() => inspectMarkdown(note.content), [note.content]).supported;
   const box = useRef<HTMLDivElement>(null);
@@ -518,7 +749,7 @@ function MeetingNotes({ note, focus }: { note: NoteView; focus?: boolean }) {
     {(state.status === "error" || state.status === "conflict") && <p role="alert" className="mb-2 text-xs text-destructive">{state.error ?? "These notes changed elsewhere. Choose which version to keep."}</p>}
     {state.status === "conflict" && <div className="mb-3 flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => controller.keepMine()}>Keep my notes</Button><Button size="sm" variant="ghost" onClick={() => controller.useLatest()}>Load saved notes</Button></div>}
     {state.status === "error" && <Button size="sm" variant="outline" onClick={() => void controller.flush(true)}>Retry save</Button>}
-    {source ? <Textarea aria-label="Meeting notes in Markdown" value={content} onChange={(event) => controller.edit({ content: event.target.value })} onBlur={() => void controller.flush()} className="min-h-72 text-base" />
-      : <NoteEditor label="Your notes" placeholder="Write what you want to remember…" value={content} onChange={(value) => controller.edit({ content: value })} onBlur={() => void controller.flush()} />}
+    {source ? <Textarea aria-label="Meeting notes in Markdown" value={content} onChange={(event) => edit(event.target.value)} onBlur={leave} className="min-h-72 text-base" />
+      : <NoteEditor label="Your notes" placeholder="Write what you want to remember…" value={content} onChange={edit} onBlur={leave} />}
   </div>;
 }
