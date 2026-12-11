@@ -424,24 +424,23 @@ async function main() {
   /** The owner's default engine, as the server has it; unset until chosen. */
   let defaultEngine: EngineKind | undefined;
   watch(api.engines.preferred, { token }, (engine) => { defaultEngine = engine ?? undefined; });
-  /** How much of each engine's plan is used, as the server reads it (convex/routing.ts, used). */
-  let used: Partial<Record<EngineKind, number>> = {};
-  watch(api.routing.used, { token }, (next) => { used = next ?? {}; });
+  /** The engine the owner chose for chats with other people, as the server has it; unset until chosen. */
+  let guestEngine: EngineKind | undefined;
+  watch(api.engines.guest, { token }, (engine) => { guestEngine = engine ?? undefined; });
   /**
-   * An engine for quick side turns (the reviewer, chat names), as routing
-   * would have it: the preferred one (the chat's), else the owner's default
-   * engine, else the one with the most of its plan left, among those that run
-   * them, are signed in, are not being updated and whose plan has room; with
-   * none that has room, the same order among the rest, and its own plan has
-   * the last word.
+   * An engine for quick side turns (the reviewer, chat names), only among the
+   * ones the owner chose: the preferred one (the chat's), else their default
+   * engine, else the one they chose for chats with other people, among those
+   * that run them, are signed in, are not being updated and whose plan has
+   * room; with none that has room, the same order among them, and its own
+   * plan has the last word. None of them ready: no engine, and the side
+   * turn is skipped rather than given to one the owner never chose.
    */
   const quickEngine = (preferred?: EngineKind): Engine | undefined => {
     const ready = (engine?: Engine) => engine?.quickTurn && engine.capabilities.quickTurns && statuses.get(engine.kind)?.signedIn && !tooOld(engine.kind) && !updating.has(engine.kind) ? engine : undefined;
     const roomy = (engine?: Engine) => ready(engine) && (rooms[engine!.kind] ?? "room") === "room" ? engine : undefined;
-    const first = [preferred, defaultEngine].map((kind) => kind ? engines.get(kind) : undefined);
-    const rest = [...engines.values()].sort((a, b) => (used[a.kind] ?? 50) - (used[b.kind] ?? 50) || ENGINES.indexOf(a.kind) - ENGINES.indexOf(b.kind));
-    const by = (test: (engine?: Engine) => Engine | undefined) => first.map(test).find(Boolean) ?? rest.find((engine) => test(engine));
-    return by(roomy) ?? by(ready);
+    const chosen = [preferred, defaultEngine, guestEngine].map((kind) => kind ? engines.get(kind) : undefined);
+    return chosen.map(roomy).find(Boolean) ?? chosen.map(ready).find(Boolean);
   };
   /** The quick tier's model and thinking level on an engine, from the models it offers (convex/lib/routing.ts). */
   const quickPick = (engine: Engine): { model?: string; effort?: string } => {
@@ -1483,7 +1482,7 @@ ${text}` } : asked;
     for (const request of requests ?? []) {
       if (naming.has(request.id)) continue;
       const namer = quickEngine(request.engine);
-      if (!namer) return;
+      if (!namer) continue;
       naming.add(request.id);
       // Counted from here, so an update of its engine waits for the whole of it.
       void quickly(namer, async () => {

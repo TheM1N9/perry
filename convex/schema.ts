@@ -287,15 +287,22 @@ export default defineSchema({
      */
     defaultEngine: v.optional(vEngine),
     /**
-     * Made since Perry asks for the default engine, and not chosen yet. An
-     * install with neither this nor defaultEngine is from before, when Codex
-     * was the default without asking: starting the server writes that down as
-     * its choice (installation.ensure), so nothing changes for it.
+     * The engine for chats with other people and the work that reads without
+     * shell or files (the heartbeat, preparation), chosen among the engines
+     * that can be locked down (Settings → Engines). Unset, the default engine
+     * serves when it can be locked down; otherwise Perry asks, and picks none.
+     */
+    guestEngine: v.optional(vEngine),
+    /**
+     * Not chosen yet: Perry asks for the default engine before any turn. An
+     * install from before it asked (neither this nor defaultEngine) is set to
+     * this when the server starts (installation.ensure): nothing is picked
+     * for it, and what it already ran is kept on the engine it ran on.
      */
     askEngine: v.optional(v.boolean()),
     /**
      * Why chats with other people get no reply: no engine that can be locked
-     * down for them is signed in, or has room (brain.ts, guest turns). Said to
+     * down for them is chosen, signed in, or has room (brain.ts, guest turns). Said to
      * the owner once, when it starts; cleared once one can run again.
      */
     guestsStuck: v.optional(v.object({ why: v.string(), at: v.number() })),

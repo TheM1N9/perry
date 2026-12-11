@@ -4,7 +4,7 @@ import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/s
 import type { Doc, Id } from "./_generated/dataModel";
 import { assertDashboardKey } from "./lib/auth";
 import { canInstall, ENGINE_LABELS, LOCKED_DOWN_BEFORE, refusal, updateOf, type EngineKind, type EngineUpdate, type LoginInteraction } from "./lib/engines";
-import { defaultEngine } from "./installation";
+import { defaultEngine, guestEngine } from "./installation";
 import { authenticate } from "./runner";
 import { vEngine, vEngineStatus, vLoginInteraction } from "./schema";
 
@@ -158,6 +158,15 @@ export const preferred = query({
   },
 });
 
+/** The engine the owner chose for chats with other people: one more of their own choices for the runner's quick turns. Null until chosen. */
+export const guest = query({
+  args: { token: v.string() },
+  handler: async (ctx, args): Promise<EngineKind | null> => {
+    await authenticate(ctx, args.token);
+    return (await guestEngine(ctx)) ?? null;
+  },
+});
+
 /**
  * The key an engine needs from Settings → Engines, for this runner only: the
  * Gemini API key Antigravity and the Gemini CLI take. It goes into that engine's environment
@@ -264,6 +273,8 @@ export type EngineView = {
   methods?: Array<{ id: string; label: string }>;
   /** Perry can install it on this computer from Settings (lib/engines.ts canInstall). */
   installable?: boolean;
+  /** It can be locked down for a chat with someone else: no shell, files or computer (engineLockable). */
+  lockable?: true;
 };
 
 export type EngineUpdating = Pick<Doc<"engineUpdates">, "status" | "command" | "waitingFor" | "from" | "to" | "output" | "error" | "requestedAt" | "finishedAt" | "install">;
@@ -308,6 +319,7 @@ export const list = query({
             error: status.error,
             updatedAt: status.updatedAt,
             ...(status.methods?.length ? { methods: status.methods } : {}),
+            ...(engineLockable(runner, status.kind) ? { lockable: true as const } : {}),
             ...(canInstall(status.kind, runner.platform as NodeJS.Platform | undefined) ? { installable: true } : {}),
             ...(request ? { request: { kind: request.kind, status: request.status, interaction: request.interaction, error: request.error } } : {}),
           };
