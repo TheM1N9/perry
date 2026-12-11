@@ -105,6 +105,13 @@ jobs:
         run: |
           mkdir -p "${{ runner.temp }}/meeting-real-mic"
           pulseaudio --start --exit-idle-time=-1 --log-level=info --log-target=file:"${{ runner.temp }}/meeting-real-mic/pulseaudio.log"
+          # A named output, and an idle non-monitor input for the default to fall back on when the microphone is
+          # unplugged. Without it the fallback is the output's own monitor, and re-plugging the microphone drags
+          # the monitor recording (any stream on the old default source) onto the microphone.
+          pactl load-module module-null-sink sink_name=perry_ci_out sink_properties=device.description=Perry-CI-output
+          pactl set-default-sink perry_ci_out
+          pactl load-module module-null-source source_name=perry_ci_idle
+          pactl set-default-source perry_ci_idle
           pactl info
       - name: Hear a real default microphone through the production capture path
         run: xvfb-run -a pnpm exec node --experimental-transform-types --import ./artifacts/security-audit-20261028/loader.mjs artifacts/meetings/run.mjs "${{ runner.temp }}/meeting-real-mic" --real-mic
