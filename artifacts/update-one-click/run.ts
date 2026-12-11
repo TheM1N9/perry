@@ -1,6 +1,6 @@
 // One-click update, end to end: README.md. Needs the stand-in checkout it describes; touches nothing of the owner's Perry.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -24,14 +24,20 @@ const notes: Record<string, unknown> = {};
 const check = (name: string, ok: boolean, note?: unknown) => { checks[name] = ok; if (note !== undefined) notes[name] = note; console.log(`${ok ? "ok  " : "FAIL"} ${name}`); };
 const git = (cwd: string, ...args: string[]) => { const ran = spawnSync("git", args, { cwd, encoding: "utf8" }); if (ran.status !== 0) throw new Error(`git ${args.join(" ")}: ${ran.stderr}`); return ran.stdout.trim(); };
 
+/** The build Perry runs from, made again from the one kept: `cp -R` keeps the links a build leaves in it (node's cpSync would not). */
+function putBuild(kept: string) {
+  rmSync(join(CHECKOUT, ".next"), { recursive: true, force: true });
+  const copied = spawnSync("cp", ["-R", join(WORK, kept), join(CHECKOUT, ".next")]);
+  if (copied.status !== 0) throw new Error(`could not put ${kept} in place: ${copied.stderr}`);
+}
+
 // Every run starts where the stand-in was prepared: the old version checked out, the new build not yet in place, nothing newer on its origin.
 const BASE_COMMIT = readFileSync(join(WORK, "base"), "utf8").trim();
 git(CHECKOUT, "reset", "--hard", "--quiet", BASE_COMMIT);
 git(ORIGIN, "update-ref", "refs/heads/main", BASE_COMMIT);
 git(CHECKOUT, "fetch", "--quiet");
 rmSync(join(WORK, "pusher"), { recursive: true, force: true });
-rmSync(join(CHECKOUT, ".next"), { recursive: true, force: true });
-cpSync(join(WORK, "next-A"), join(CHECKOUT, ".next"), { recursive: true });
+putBuild("next-A");
 
 // A git that takes its time to fetch when asked to, so "downloading" lasts long enough to be looked at.
 mkdirSync(SHIM, { recursive: true });
@@ -92,8 +98,7 @@ const supervisor = setInterval(async () => {
     await sleep(downFor);
     if (outcome === "ok") {
       git(CHECKOUT, "merge", "--ff-only", to);
-      rmSync(join(CHECKOUT, ".next"), { recursive: true, force: true });
-      cpSync(join(WORK, "next-B"), join(CHECKOUT, ".next"), { recursive: true });
+      putBuild("next-B");
       writeFileSync(resultFile, JSON.stringify({ id: request.id, by: request.by, at: Date.now(), ok: true, from, to, title, log: "moving to the latest\ninstalling packages\nbuilding the dashboard" }));
     } else {
       writeFileSync(resultFile, JSON.stringify({ id: request.id, by: request.by, at: Date.now(), ok: false, from, to, title,
@@ -260,6 +265,13 @@ try {
   await until(async () => (await sidebarKind()) === "current", "up to date after the reload", 60);
   note("reloadedOnNewVersion", (await text()).includes("Perry is up to date"));
   await shoot("07-reloaded-on-new-version");
+  // The pet's window was open on the old build: he says so, and the click reloads him. (The desktop app does it for him after an update, pet.refresh.)
+  await until(async () => (await petText()).includes("I’ve been updated"), "the pet noticing the new version", 30);
+  await petPanel();
+  await petShot("07b-pet-on-the-old-version");
+  note("petOffersReloadOnOldBuild", (await petText()).includes("Reload"));
+  await pet!.send("Page.reload");
+  await sleep(2500);
 
   // 8. An update that fails: what went wrong, and Try again.
   outcome = "fail";
@@ -283,9 +295,11 @@ try {
   await petClickText("Try again");
   await until(async () => /Updating|Checking|Downloading/.test(await petText()) || (await settingsKind()) === "installing", "trying again", 30);
   note("petTryAgainUpdates", true, (await petText()).slice(0, 200));
-  await until(async () => (await text()).includes("Perry updated"), "reloaded after trying again", 150);
-  await until(async () => (await sidebarKind()) === "current", "up to date after trying again", 60);
-  note("tryAgainWorks", (await text()).includes("Perry is up to date"));
+  // The dashboard did not ask, so it only follows: its old failure gives way to what the server says now.
+  await until(async () => (await sidebarKind()) === "current" && (await settingsKind()) === "current", "up to date after trying again", 150);
+  note("tryAgainWorks", (await text()).includes("Perry is up to date") && !(await text()).includes("didn’t finish"));
+  await until(async () => !(await petText()).includes("Updating"), "the pet done updating", 60);
+  note("petReloadedOnTheResult", !/didn’t finish|Updating/.test(await petText()), (await petText()).slice(0, 120));
   await shoot("09-after-try-again");
 
   // 9b. And once more, from Settings' own button.

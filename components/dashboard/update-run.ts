@@ -20,7 +20,8 @@ export type UpdateRun = {
   previous?: string;
   since: number;
 };
-export type UpdateFailure = { id: number; message: string; details?: string };
+/** `sha`: the update it was about; a newer one starts afresh. */
+export type UpdateFailure = { id: number; message: string; details?: string; sha?: string };
 
 let run: UpdateRun | null | undefined;
 let failure: UpdateFailure | null = null;
@@ -69,8 +70,8 @@ export function handOver(sha: string | undefined, previous: string | undefined) 
 export function endRun() {
   if (currentRun()) store(null);
 }
-export function failRun(message: string, details?: string) {
-  failure = { id: ++failures, message, details };
+export function failRun(message: string, details?: string, sha?: string) {
+  failure = { id: ++failures, message, details, sha };
   store(null);
 }
 export function dismissFailure() {

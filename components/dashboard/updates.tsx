@@ -46,7 +46,7 @@ export function updateState(view: UpdateView | undefined, run: UpdateRun | null,
   if (result) return { kind: "failed", message: lastMessage(result), details: lastDetails(result) };
   // What this tab was told once is not the truth for long: another window may have tried again since, or the update be gone.
   const moving = view.state !== "idle" && view.state !== "ready";
-  if (failure && !moving && view.behind > 0) return { kind: "failed", message: failure.message, details: failure.details };
+  if (failure && !moving && view.behind > 0 && failure.sha === view.latest?.sha) return { kind: "failed", message: failure.message, details: failure.details };
   if (run?.step === "starting") return { kind: view.state === "downloading" || view.behind > 0 ? "downloading" : "checking" };
   // Handed over and not begun is the same as begun, to the owner: it takes a moment.
   if (view.state === "updating" || (view.state === "waiting" && !view.busy)) return { kind: "installing" };
@@ -82,6 +82,8 @@ export function useUpdates() {
   const state = updateState(view, run, failure, reloadRequired);
   const last = useRef(view?.last);
   last.current = view?.last;
+  const latest = useRef(view?.latest?.sha);
+  latest.current = view?.latest?.sha;
 
   // The update was installed, or didn't finish: end it here, once, whichever of the page's buttons sees it first.
   useEffect(() => {
@@ -89,7 +91,7 @@ export function useUpdates() {
     if (now?.step !== "installing") return;
     const result = view?.last && view.last.id !== now.previous ? view.last : undefined;
     if (reloadRequired || result?.ok) { endRun(); reloadPage(); }
-    else if (result) failRun(lastMessage(result), lastDetails(result));
+    else if (result) failRun(lastMessage(result), lastDetails(result), result.to ?? latest.current);
   }, [view?.last, reloadRequired, run]);
 
   // Perry never answering as the new version is said, not waited on for good. Waiting for his work to end is no fault.
@@ -98,7 +100,7 @@ export function useUpdates() {
     if (run?.step !== "installing" || waiting) return;
     const { since } = run;
     const timer = window.setTimeout(() => {
-      if (currentRun()?.since === since) failRun("Perry didn’t come back in time. If this page doesn’t reload, choose Troubleshooting, then Restart Perry, in the Perry app’s menu.");
+      if (currentRun()?.since === since) failRun("Perry didn’t come back in time. If this page doesn’t reload, choose Troubleshooting, then Restart Perry, in the Perry app’s menu.", undefined, latest.current);
     }, GIVE_UP_MS);
     return () => window.clearTimeout(timer);
   }, [run, waiting]);
@@ -113,7 +115,7 @@ export function useUpdates() {
       handOver(result.sha, last.current?.id);
       return result.outcome;
     } catch (cause) {
-      failRun(errorText(cause));
+      failRun(errorText(cause), undefined, latest.current);
       return "failed";
     }
   }, [key, start, reloadRequired]);
