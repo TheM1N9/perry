@@ -30,7 +30,7 @@
  */
 
 import { BrowserWindow, ipcMain, session as sessions, systemPreferences, utilityProcess } from "electron";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { release as osRelease } from "node:os";
 import { join } from "node:path";
 
@@ -137,6 +137,16 @@ export function systemTrouble(raw, platform = process.platform, mode = loopbackM
   }
   if (platform === "win32" && name === "NotAllowedError") return { why: "permission", error: "Windows wouldn't let Perry capture the computer's sound. Only your microphone is being recorded." };
   return { why: raw === "unsupported" ? "unsupported" : "failed", error: `The computer's sound couldn't be captured${raw && raw !== "unsupported" ? ` (${raw})` : ""}. Only your microphone is being recorded.` };
+}
+
+/** The monitor of the sound server's default output (`<sink>.monitor`), or PulseAudio's own alias when `pactl` can't say. */
+function defaultMonitor() {
+  return new Promise((resolve) => {
+    execFile("pactl", ["info"], { timeout: 3000, env: { ...process.env, LC_ALL: "C" } }, (error, out) => {
+      const sink = error ? null : /^Default Sink: (\S+)/m.exec(out)?.[1];
+      resolve(sink ? `${sink}.monitor` : "@DEFAULT_MONITOR@");
+    });
+  });
 }
 
 /** A block's RMS as 0 to 1: the speech floor (-54 dBFS, meeting-page.js) is 0, ordinary talking (-20 dBFS) is 1. */
@@ -459,9 +469,13 @@ export function listener({ here, models, call, tell, onError, microphone, saveMi
    * (the sound server does the resampling). Resolves "live" once sound (or silence) arrives, else why not. The child
    * dies with the session (release).
    */
-  function listenToMonitor(session) {
+  async function listenToMonitor(session) {
+    // Named outright: with `@DEFAULT_MONITOR@` PulseAudio leaves the stream following the default *source*, so a
+    // microphone made the default would be recorded as "the computer's sound".
+    const device = await defaultMonitor();
+    if (session.released) return "ended";
     return new Promise((resolve) => {
-      const child = spawn("parec", ["--device=@DEFAULT_MONITOR@", "--format=float32le", "--rate=16000", "--channels=1", "--latency-msec=50"], { stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn("parec", [`--device=${device}`, "--format=float32le", "--rate=16000", "--channels=1", "--latency-msec=50"], { stdio: ["ignore", "pipe", "pipe"] });
       session.monitor = child;
       let live = false;
       let spare = Buffer.alloc(0);

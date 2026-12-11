@@ -221,6 +221,8 @@ app.whenReady().then(async () => {
       await player.loadURL("data:text/html,<title>Remote speech through the OS output</title>");
       const audio = `data:audio/wav;base64,${readFileSync(join(home, "them.wav")).toString("base64")}`;
       await player.webContents.executeJavaScript(`window.audio = new Audio(${JSON.stringify(audio)}); window.audio.play()`);
+      // The real-microphone job has no fixture clock to wait on: let the whole phrase reach the output before closing it.
+      if (realMic) await player.webContents.executeJavaScript(`new Promise((resolve) => { window.audio.onended = window.audio.onerror = () => resolve(); setTimeout(resolve, 60000) })`);
     }
     if (!realMic) {
       await fixtureClock();

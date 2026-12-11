@@ -91,7 +91,7 @@ jobs:
       - name: Install a sound server and a virtual display
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils xvfb
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils xvfb espeak-ng
           # Ubuntu 24.04 blocks the user namespaces Chromium's sandbox needs.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: pnpm install --frozen-lockfile
