@@ -162,7 +162,7 @@ async function bringForward(ctx: MutationCtx, install: Doc<"installation">) {
   for (const job of await ctx.db.query("jobs").collect()) {
     // A model with no engine is from before engines, when every model was a Codex one: it keeps running there, as the
     // owner picked it, however the job's chat ran. Not a pick of Perry's.
-    if (job.model && !job.engine) await ctx.db.patch(job._id, { engine: ran.get(job._id) ?? parseModelKey(job.model).engine ?? "codex" });
+    if (job.model && !job.engine) await ctx.db.patch(job._id, { engine: parseModelKey(job.model).engine ?? "codex" });
   }
   const waiting = await ctx.db.query("codexTurns").filter((q) => q.or(q.eq(q.field("status"), "queued"), q.eq(q.field("status"), "running"))).collect();
   for (const turn of waiting) {
