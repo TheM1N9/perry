@@ -61,7 +61,11 @@ const withIosExtension = (config, options) => withXcodeProject(config, (config) 
   if (project.pbxTargetByName(name)) return config;
 
   const mainTarget = project.getFirstTarget();
-  // Also embeds it in the app and makes the app depend on it.
+  // Also embeds it in the app and makes the app depend on it, which the library only does where these sections exist (a
+  // project with no dependency yet has none).
+  const objects = project.hash.project.objects;
+  objects.PBXTargetDependency ??= {};
+  objects.PBXContainerItemProxy ??= {};
   const target = project.addTarget(name, "app_extension", name, bundleId);
   const group = project.addPbxGroup([...files, "Info.plist", ...(entitlements ? [entitlements] : [])], name, name);
   const mainGroup = project.getFirstProject().firstProject.mainGroup;
