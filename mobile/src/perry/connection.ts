@@ -64,10 +64,13 @@ export type Seen = { at: number; left?: { url: string; at: number; network: numb
 /** The look the app started as it launched (provider.tsx), and when it answered. */
 export type LaunchProbe = { probe: Promise<AddressProbe>; settledAt?: number };
 
-/** The reused address, if it answers now as this Perry (its version as it is now); otherwise null. */
+/** The reused address, if it answers now as this Perry (its version as it is now); otherwise null. Its clock is noted only then. */
 async function reused(url: string, serverId: string, signal: AbortSignal): Promise<AddressProbe | null> {
-  const probe = await probeServer(url, { signal });
-  return probe.kind === "ok" && probe.version.serverId === serverId ? { kind: "ok", url, version: probe.version } : null;
+  let note: (() => void) | undefined;
+  const probe = await probeServer(url, { signal, clock: (given) => { note = given; } });
+  if (probe.kind !== "ok" || probe.version.serverId !== serverId) return null;
+  note?.();
+  return { kind: "ok", url, version: probe.version };
 }
 
 /** The probe's answer, or null once the signal aborts first. */
@@ -188,7 +191,8 @@ export async function watchConnection(options: {
       // The launch's look, while the network is the one it was asked on and its answer is fresh.
       const launched = early && onNetwork === 0 && (early.settledAt === undefined || Date.now() - early.settledAt < FOUND_FRESH_MS) ? early.probe : null;
       // The key goes to the reused address only once it has said it is this Perry, as after any look.
-      const verified = alongside ? await reused(url, serverId, signal) : null;
+      // Whichever comes first: a silent address doesn't hold the return past the look beside it.
+      const verified = alongside ? await Promise.race([reused(url, serverId, signal), alongside.then(() => null)]) : null;
       const probe: AddressProbe = fresh ? { kind: "ok", url, version: handed.version }
         : verified ?? (alongside ? await until(alongside, signal) : null)
         ?? given ?? (launched ? await until(launched, signal) : null) ?? await ask();

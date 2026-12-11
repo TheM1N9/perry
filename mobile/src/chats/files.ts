@@ -16,8 +16,8 @@ const HEIC = /^image\/hei[cf]$|\.hei[cf]$/i;
  * be read, at a fraction of a 12 or 48 megapixel original's bytes, so it uploads in seconds over Tailscale.
  */
 const PHOTO_MAX_SIDE = 2000;
-/** What a photo larger than that is saved again as: its own format. A GIF, which may move, is sent as it is. */
-const RESIZED: Record<string, SaveFormat> = { "image/jpeg": SaveFormat.JPEG, "image/jpg": SaveFormat.JPEG, "image/png": SaveFormat.PNG, "image/webp": SaveFormat.WEBP };
+/** What a photo larger than that is saved again as: its own format. A GIF or WebP, which may move, is sent as it is. */
+const RESIZED: Record<string, SaveFormat> = { "image/jpeg": SaveFormat.JPEG, "image/jpg": SaveFormat.JPEG, "image/png": SaveFormat.PNG };
 
 /**
  * A photo as it is sent: a HEIC or HEIF one, which Perry's engines and most computers cannot open, as a JPEG, and one
@@ -35,6 +35,10 @@ export async function compatible(file: LocalFile, size?: { width?: number; heigh
   try {
     rendered = await context.renderAsync();
     image = await rendered.saveAsync({ format: format!, compress: format === SaveFormat.PNG ? 1 : 0.9 });
+  } catch (error) {
+    // Only a HEIC photo needs converting; one that could not be made smaller goes as it is.
+    if (heic) throw error;
+    return file;
   } finally {
     rendered?.release();
     context.release();
