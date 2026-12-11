@@ -131,19 +131,59 @@ export const finish = mutation({
     await ctx.db.patch(request._id, { status: args.error ? "error" : "done", result: args.result, error: args.error?.slice(0, 4000), updatedAt: Date.now() });
   },
 });
+/** The characters of a terminal's output kept here, and what a longer tail is cut back to. */
+const TERMINAL_TAIL = 131072;
+const TERMINAL_KEEP = 65536;
+
+/**
+ * The last `keep` characters of `text`, starting on a line when one starts near there, so a panel that opens on it
+ * does not begin with half a line or half an escape sequence; never inside a surrogate pair.
+ */
+function tailOf(text: string, keep: number): string {
+  let cut = Math.max(0, text.length - keep);
+  const line = text.indexOf("\n", cut);
+  if (line >= 0 && line - cut < 4096) cut = line + 1;
+  else if (/[\udc00-\udfff]/.test(text[cut] ?? "")) cut += 1;
+  return text.slice(cut);
+}
+
+/**
+ * A terminal's output as the runner reports it: `output` is the text that ends at `offset` (characters since the
+ * terminal opened). A runner sends what came since its last acknowledged report, and an older one its whole tail;
+ * either way only the part past what is stored is appended. A report from beyond the stored end (the runner kept
+ * less than it missed) starts the stored tail over, and the panel starts over with it. The stored tail grows by
+ * appending and is cut back to TERMINAL_KEEP only once it passes TERMINAL_TAIL, so between cuts each change to it is
+ * an append, which the dashboard is sent as a patch (server/query-share.ts) rather than the whole tail again
+ * (pingdotgg/t3code#24024, #24479).
+ */
 export const terminal = mutation({
   args: { token: v.string(), conversationId: v.id("conversations"), sessionId: v.string(), cwd: v.string(), output: v.string(), offset: v.number(), status: v.union(v.literal("running"), v.literal("exited")) },
   handler: async (ctx, args) => {
     const runner = await authenticate(ctx, args.token);
     const found = await context(ctx, args.conversationId);
     if (found.runner?._id !== runner._id || (found.cwd && found.cwd !== args.cwd)) return false;
-    if (args.output.length > 131072 || args.sessionId.length > 150) throw new ArgumentError("Terminal output exceeds its limit.");
+    if (args.output.length > TERMINAL_TAIL || args.sessionId.length > 150) throw new ArgumentError("Terminal output exceeds its limit.");
+    if (!Number.isSafeInteger(args.offset) || args.offset < args.output.length) throw new ArgumentError("Invalid terminal output offset.");
     const existing = await ctx.db.query("terminalSessions").withIndex("by_runner", q => q.eq("runnerId", runner._id).eq("sessionId", args.sessionId)).first();
-    const { token: _token, ...data } = args;
-    if (existing) { if (args.offset >= existing.offset) await ctx.db.patch(existing._id, { ...data, updatedAt: Date.now() }); }
-    else await ctx.db.insert("terminalSessions", { ...data, runnerId: runner._id, updatedAt: Date.now() });
-    const sessions = await ctx.db.query("terminalSessions").withIndex("by_chat", q => q.eq("conversationId", args.conversationId)).collect();
-    for (const session of sessions.filter(session => session.status === "exited").sort((a, b) => b.updatedAt - a.updatedAt).slice(4)) await ctx.db.delete(session._id);
+    const start = args.offset - args.output.length;
+    let output: string, offset: number;
+    // Text that begins mid-stream (the runner kept less than it missed) starts on a line too.
+    if (!existing || start > existing.offset) ({ output, offset } = { output: start > 0 ? tailOf(args.output, args.output.length) : args.output, offset: args.offset });
+    else if (args.offset <= existing.offset) ({ output, offset } = existing);
+    else ({ output, offset } = { output: existing.output + args.output.slice(existing.offset - start), offset: args.offset });
+    if (output.length > TERMINAL_TAIL) output = tailOf(output, TERMINAL_KEEP);
+    // Once exited, a late report from before cannot open it again.
+    const status = existing?.status === "exited" ? "exited" : args.status;
+    if (!existing) await ctx.db.insert("terminalSessions", { conversationId: args.conversationId, runnerId: runner._id, sessionId: args.sessionId, cwd: args.cwd, output, offset, status, updatedAt: Date.now() });
+    // A report that adds nothing (a retry of one already stored) writes nothing, so no dashboard asks again.
+    else if (offset !== existing.offset || output !== existing.output || status !== existing.status || args.cwd !== existing.cwd) {
+      await ctx.db.patch(existing._id, { cwd: args.cwd, output, offset, status, updatedAt: Date.now() });
+    }
+    // Four exited terminals are kept per chat; there are more only after one opens or ends.
+    if (!existing || (status === "exited" && existing.status !== "exited")) {
+      const sessions = await ctx.db.query("terminalSessions").withIndex("by_chat", q => q.eq("conversationId", args.conversationId)).collect();
+      for (const session of sessions.filter(session => session.status === "exited").sort((a, b) => b.updatedAt - a.updatedAt).slice(4)) await ctx.db.delete(session._id);
+    }
     return true;
   },
 });
