@@ -72,7 +72,7 @@ import {
 import { createEngines } from "./engines";
 import { readable } from "./readable";
 import { review } from "./review";
-import { writeUpMeeting } from "./meeting-notes";
+import { draftFollowUp, writeUpMeeting } from "./meeting-notes";
 import { nameChat } from "./title";
 import { asNode, ensureHome, HOME, isPrebuilt, PATHS, perryFile, readRunnerConfig, steady, writeRunnerConfig, type RunnerConfig } from "./home";
 import { installCoreSkills } from "./core-skills";
@@ -1611,8 +1611,53 @@ ${text}` } : asked;
     }
   };
   watch(api.meetings.pendingNotes, { token }, () => { void writeMeetings(); });
+
+  // The follow-up emails the owner asked for on finished calls: one answer-only turn each, on the engine that writes calls up.
+  let draftingFollowUp = false;
+  const draftFollowUps = async () => {
+    if (draftingFollowUp || !quickEngine()) return;
+    draftingFollowUp = true;
+    try {
+      for (const request of await client.query(api.meetings.pendingFollowUps, { token })) {
+        const writers = quickEngines(request.engine);
+        if (!writers.length) break;
+        const meeting = await client.mutation(api.meetings.claimFollowUp, { token, id: request.id });
+        if (!meeting) continue;
+        const failures: string[] = [];
+        let drafted: Awaited<ReturnType<typeof draftFollowUp>> | undefined;
+        for (const writer of writers) {
+          if (!stillQuick(writer)) continue;
+          try {
+            drafted = await quickly(writer, () => draftFollowUp(writer, meeting, standardPick(writer)));
+            console.log(dim(`  drafted a follow-up (${drafted.model ?? `${writer.label} default`})`));
+            break;
+          } catch (error) {
+            quickFailed(writer, error);
+            failures.push(`${writer.label}: ${message(error)}`);
+            console.log(yellow(`  could not draft a follow-up with ${writer.label}: ${message(error)}`));
+          }
+        }
+        const result = drafted ? { subject: drafted.subject, body: drafted.body } : { error: failures.join(" · ") || "No engine was free to draft this." };
+        for (let attempt = 1; ; attempt++) {
+          try {
+            await client.mutation(api.meetings.finishFollowUp, { token, id: request.id, claim: meeting.claim, ...result });
+            break;
+          } catch (error) {
+            // Past its own limit the draft is marked failed by the server (convex/meetings.ts sweep); until then this one keeps what it wrote.
+            if (attempt >= 3) { console.error(red(`  Could not save a follow-up draft: ${message(error)}`)); break; }
+            await new Promise((done) => setTimeout(done, attempt * 5000));
+          }
+        }
+      }
+    } catch (error) {
+      console.error(red(`  Could not draft a follow-up: ${message(error)}`));
+    } finally {
+      draftingFollowUp = false;
+    }
+  };
+  watch(api.meetings.pendingFollowUps, { token }, () => { void draftFollowUps(); });
   // Also retry when an engine signed in after the pending query last changed.
-  const meetingPoll = setInterval(() => { void writeMeetings(); }, 60_000);
+  const meetingPoll = setInterval(() => { void writeMeetings(); void draftFollowUps(); }, 60_000);
 
   const stop = async () => {
     subscriptionsStopped = true;

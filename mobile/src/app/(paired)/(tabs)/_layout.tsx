@@ -17,6 +17,7 @@ import { WorkspaceTabDock } from "~/t3/features/layout/workspace/WorkspaceTabDoc
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "~/t3/native/native-glass";
 import { useTodosBadge } from "~/todos/badge";
 import { useColors } from "~/theme";
+import { haptic } from "~/ui/haptic";
 
 /** Each tab's route, what it is called, its symbols and where it opens. */
 const TABS = [
@@ -91,10 +92,12 @@ function TabDock({ badges, badgeColor, serverId }: { badges: Record<string, stri
       onSelectTab={(id) => {
         const tab = TABS.find((candidate) => candidate.id === id);
         if (!tab) return;
+        if (id !== selected) haptic.select();
         if (target) navigation.dispatch({ ...TabActions.jumpTo(tab.id), target });
         else router.navigate(tab.path);
       }}
       compose={{ label: "New chat", disabled: false, onPress: () => {
+        haptic.light();
         // From a project's chats, in that project.
         openNewChat(serverId, selected === "(chats)" ? shownProjectId(serverId) : undefined);
         router.push("/chat/new");

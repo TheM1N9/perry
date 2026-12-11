@@ -26,11 +26,17 @@ const report = { platform: process.platform, node: process.version, checks: {}, 
 const save = () => writeFileSync(join(output, "result.json"), JSON.stringify(report, null, 2));
 const check = (name, condition) => { report.checks[name] = Boolean(condition); save(); assert.ok(condition, name); console.log(`PASS ${name}`); };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const command = (program, args) => {
-  const ran = spawnSync(program, args, { encoding: "utf8", windowsHide: true, timeout: 45_000 });
-  if (ran.error || ran.status !== 0) throw new Error(`${program}: ${ran.error ?? ran.stderr ?? ran.status}`);
-  return ran.stdout;
+const command = (program, args, { timeout = 45_000, tries = 1 } = {}) => {
+  for (let attempt = 1; ; attempt += 1) {
+    const ran = spawnSync(program, args, { encoding: "utf8", windowsHide: true, timeout });
+    if (!ran.error && ran.status === 0) return ran.stdout;
+    const why = `${program}: ${ran.error ?? ran.stderr ?? ran.status}`;
+    if (attempt >= tries) throw new Error(why);
+    console.log(`retrying after ${why}`);
+  }
 };
+/** Speech synthesis on a fresh CI runner can stall on its first call (macOS `say` timed out at 45 s), so it gets longer and a second try. */
+const SPEAK = { timeout: 120_000, tries: 2 };
 
 /** `only` limits which sides are spoken: the real-microphone job brings its own "you" and needs just "them". */
 function fixtures(only = ["you", "them"]) {
@@ -39,12 +45,12 @@ function fixtures(only = ["you", "them"]) {
     const path = join(scratch, `${source}.wav`);
     if (process.platform === "win32") {
       const quote = (value) => `'${value.replaceAll("'", "''")}'`;
-      command("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Speech; $voice=New-Object System.Speech.Synthesis.SpeechSynthesizer; try { $format=New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,[System.Speech.AudioFormat.AudioChannel]::Mono); $voice.SetOutputToWaveFile(${quote(path)},$format); $voice.Speak(${quote(text)}) } finally { $voice.Dispose() }`]);
+      command("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Speech; $voice=New-Object System.Speech.Synthesis.SpeechSynthesizer; try { $format=New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,[System.Speech.AudioFormat.AudioChannel]::Mono); $voice.SetOutputToWaveFile(${quote(path)},$format); $voice.Speak(${quote(text)}) } finally { $voice.Dispose() }`], SPEAK);
     } else if (process.platform === "darwin") {
       const aiff = join(scratch, `${source}.aiff`);
-      command("say", ["-r", "170", "-o", aiff, text]);
+      command("say", ["-r", "170", "-o", aiff, text], SPEAK);
       command("afconvert", ["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", aiff, path]);
-    } else if (process.platform === "linux") command("espeak-ng", ["-s", "150", "-w", path, text]);
+    } else if (process.platform === "linux") command("espeak-ng", ["-s", "150", "-w", path, text], SPEAK);
     else throw new Error("Native capture CI is supported on Windows, macOS and Linux.");
     // Normalize the platform's WAV to PCM16/16k/mono with a quiet lead-in and tail.
     const wav = readFileSync(path);

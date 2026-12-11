@@ -9,7 +9,7 @@
  * header and search opens in the bar, as T3's does. A new chat from the round pencil beside T3's tab bar on iOS 26 (the
  * tab layout's), from the header before it, and from T3's floating button on Android.
  */
-import { Stack, useRouter } from "expo-router";
+import { Stack, useIsFocused, useRouter } from "expo-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, View, type TextInputInstance } from "react-native";
 import type { SearchBarCommands } from "react-native-screens";
@@ -133,6 +133,7 @@ function NeedsYouBanner({ count, onPress }: { count: number; onPress: () => void
 }
 
 export default function Chats() {
+  const focused = useIsFocused();
   const { session, connection, retry } = usePerry();
   const { key, serverId } = session!.server;
   const router = useRouter();
@@ -388,7 +389,7 @@ export default function Chats() {
           </View>
         )}
         {away && rows.length > 0 ? <UnreachableNotice message={away.message} onRetry={away.retry ? retry : undefined} /> : null}
-        {error && !readOnly ? <T3Notice tone="danger" message={error.message} /> : null}
+        {error && !readOnly ? <T3Notice tone="danger" announce={focused} message={error.message} /> : null}
         {orphans.map((item) => (
           <Notice key={item.requestId} tone={isWaiting(item) ? "quiet" : "warning"} message={`${isWaiting(item) ? connection.status === "online" ? "A new chat is waiting to send." : "A new chat is waiting for a connection." : `A new chat's first message wasn't sent${item.error ? `: ${item.error}` : "."}`} “${(item.text || item.files.map((file) => file.voice ? "Voice note" : file.name).join(", ")).slice(0, 80)}”`}>
             <View className="flex-row gap-2">

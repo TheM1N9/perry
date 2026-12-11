@@ -8,7 +8,6 @@
  * As /chat/new it is New chat, which the app opens on: the question (~/chats/new-chat.tsx) in place of the messages.
  * Without a connection a message can still be written and sent; a line over the composer says it waits.
  */
-import * as Haptics from "expo-haptics";
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { AppState, Platform, useColorScheme, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
@@ -17,6 +16,7 @@ import Animated, { FadeInDown, FadeOut, useAnimatedReaction, useDerivedValue, us
 import { useConvex, useMutation, useOptionalQuery, usePaginatedQuery, useQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { errorText } from "@/lib/format";
 import type { Work } from "@/convex/dashboard";
 import { cachedChat } from "~/chats/cache";
 import { ChatHeader, ChatOptions, useMoving } from "~/chats/chat-header";
@@ -47,6 +47,7 @@ import { ReadOnlyComposerBar } from "~/t3/features/threads/ReadOnlyComposerBar";
 import { useVisibleSecondClock } from "~/t3/features/threads/use-visible-second-clock";
 import { useUniwindTheme } from "~/t3/lib/useUniwindTheme";
 import { ConnectionBanner, Empty } from "~/ui";
+import { haptic } from "~/ui/haptic";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -173,12 +174,10 @@ export default function Thread() {
   const firstRun = run?.first;
   const lastReplyId = lastReply?.id;
 
-  // A reply that lands while the chat is open gets a light tap (it is not when it ends in an error).
+  // A reply that lands while the chat is open gets a light tap, and one that ends in an error a heavier one.
   const wasReplying = useRef(replying);
   useEffect(() => {
-    if (wasReplying.current && !replying && !chat?.lastError && Platform.OS !== "web" && AppState.currentState === "active") {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
-    }
+    if (wasReplying.current && !replying) (chat?.lastError ? haptic.error : haptic.light)();
     wasReplying.current = replying;
   }, [replying, chat?.lastError]);
 
@@ -307,15 +306,23 @@ export default function Thread() {
   // What an answer led to, when it needs saying: it failed (the card stays), or it came too late.
   const [notice, setNotice] = useState<string | null>(null);
   const clearFocus = useCallback(() => { router.setParams({ approval: undefined, question: undefined }); }, [router]);
+  // And while it is sent, and for a moment once it went through: "Sending your answer…", then what it did.
+  const [answerLine, setAnswerLine] = useState<string | null>(null);
+  useEffect(() => {
+    if (answerLine === null || answerLine.endsWith("…")) return;
+    const timer = setTimeout(() => setAnswerLine(null), 2500);
+    return () => clearTimeout(timer);
+  }, [answerLine]);
   const onApprovalOutcome = useCallback((outcome: Outcome) => {
     setNotice(outcome.tone === "warning" ? outcome.text : null);
+    setAnswerLine(outcome.tone === "warning" ? null : outcome.text);
     if (outcome.about) clearFocus();
   }, [clearFocus]);
   const shownNotice = notice ?? requests.settled;
   const dismissNotice = () => { setNotice(null); if (requests.settled) clearFocus(); };
 
   const toLatest = useCallback(() => {
-    if (Platform.OS !== "web") void Haptics.selectionAsync().catch(() => undefined);
+    haptic.select();
     void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => { freeze.set(false); });
   }, [scrollMessageToEnd, freeze, reduceMotion]);
 
@@ -374,7 +381,13 @@ export default function Thread() {
     if (left.current?.key === draftKey && left.current.draft !== heldDraft(serverId, draftKey)) setAgain((count) => count + 1);
     return () => { left.current = { key: draftKey, draft: heldDraft(serverId, draftKey) }; };
   }, [focused, serverId, draftKey]);
-  const stop = useCallback(() => { if (id) void stopChat({ key, id }).catch(() => {}); }, [id, key, stopChat]);
+  const [stopping, setStopping] = useState(false);
+  const stop = useCallback(() => {
+    if (!id || stopping) return;
+    haptic.medium();
+    setStopping(true);
+    stopChat({ key, id }).catch((cause) => { setNotice(`Couldn't stop the reply: ${errorText(cause)}`); haptic.error(); }).finally(() => setStopping(false));
+  }, [id, key, stopChat, stopping]);
 
   // Out of reach stays said while the next look connects, so the composer doesn't move twice.
   const [down, setDown] = useState<string | null>(null);
@@ -441,6 +454,11 @@ export default function Thread() {
         onScrollToEnd={toLatest}
         lift={floatingControlLift}
       />
+      {answerLine && !shownNotice ? (
+        <Animated.View className="shrink-0 px-5 pb-2" entering={FadeInDown.duration(180)} exiting={FadeOut.duration(120)}>
+          <AppText accessibilityLiveRegion="polite" className="text-sm text-foreground-muted">{answerLine}</AppText>
+        </Animated.View>
+      ) : null}
       {shownNotice ? (
         <Animated.View className="shrink-0" entering={FadeInDown.duration(180)} exiting={FadeOut.duration(120)}>
           <ComposerErrorNotice message={shownNotice} onDismiss={dismissNotice} />
@@ -489,7 +507,7 @@ export default function Thread() {
           <View className="w-full bg-screen" onLayout={(event) => setAbovePx(Math.round(event.nativeEvent.layout.height))}><View className="w-full self-center px-[12px]" style={{ maxWidth: CONTENT_MAX_WIDTH + 24 }}>{above}</View></View>
           <Composer key={`${screenKey}:${started}:${again}`} serverId={serverId} draftKey={draftKey} busy={busy} replying={replying} bottomInset={composerBottomInset} room={composerRoom}
             focusFirst={fresh && !again && (!opening || started > 0)} model={composerModel} onModel={openSettings}
-            disabled={!writable} onSend={send} onStop={stop} />
+            disabled={!writable} onSend={send} onStop={stop} stopping={stopping} />
         </View>
       )}
     </View>

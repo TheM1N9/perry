@@ -3,11 +3,12 @@
 // the computer, About, Unpair); no search, sidebar or environment filter.
 /**
  * Settings, opened from the gear on Chats: Perry's computer and whether it is reachable, Pause, updating it, this phone's
- * Notifications, Chats and Connection, the app's own update, what is only on the computer, About, and Unpair. Each row
+ * Notifications, Chats, Connection and Haptics, the app's own update, what is only on the computer, About, and Unpair. Each row
  * is a label and where it stands; the details are a page down.
  */
 import Constants from "expo-constants";
 import { useState } from "react";
+import { Platform } from "react-native";
 import { useOptionalQuery } from "@/client/react";
 import { api } from "@/convex/_generated/api";
 import { useAsk } from "~/board/ask";
@@ -19,9 +20,11 @@ import { useRetention } from "~/settings/chats";
 import { connectionWord, pushWord, SettingsPage } from "~/settings/page";
 import { ListActionRow } from "~/t3/components/ui/ListActionRow";
 import { ListSection } from "~/t3/components/ui/ListSection";
+import { ListToggleRow } from "~/t3/components/ui/ListToggleRow";
 import { SettingsRow } from "~/t3/features/settings/components/SettingsRow";
 import { usePerryUpdate } from "~/updates/perry";
 import { AppUpdateSection } from "~/updates/rows";
+import { haptic, setHaptics, useHaptics } from "~/ui/haptic";
 
 export { ScreenError as ErrorBoundary } from "~/ui";
 
@@ -37,6 +40,7 @@ export default function Settings() {
   const pause = usePauseControl({ serverKey: key, view, disabled: !online, onError: setPauseError });
   const retention = useRetention(key, serverId);
   const update = usePerryUpdate();
+  const haptics = useHaptics();
   const [ask, sheet] = useAsk();
   const missed = !pause.isPaused ? view?.missed.length ?? 0 : 0;
   const app = Constants.expoConfig?.version ?? "";
@@ -47,7 +51,7 @@ export default function Settings() {
     title: "Unpair this phone?",
     message: `This phone forgets ${name || "Perry"}, along with its chats, Board, to-dos and files kept here, and gets no more notifications from it.`,
     choice: { label: "Unpair", destructive: true },
-    onChoose: () => { void unpair(); },
+    onChoose: () => { haptic.warning(); void unpair(); },
   });
 
   return (
@@ -67,6 +71,7 @@ export default function Settings() {
         <SettingsRow testID="settings-notifications" icon="bell.badge" label="Notifications" value={status.kind === "checking" && !online ? undefined : pushWord(status)} href="/settings/notifications" />
         {retention.live.missing ? null : <SettingsRow testID="settings-chats" icon="bubble.left.and.bubble.right" label="Chats" value={settle} href="/settings/chats" />}
         <SettingsRow testID="settings-connection" icon="wifi" label="Connection" value={addressKind(url)} href="/settings/connection" />
+        {Platform.OS === "web" ? null : <ListToggleRow icon="iphone" label="Haptics" value={haptics} onValueChange={setHaptics} />}
       </ListSection>
       <AppUpdateSection />
       <ListSection>
