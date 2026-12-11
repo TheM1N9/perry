@@ -229,9 +229,9 @@ try {
   await until(async () => (await text()).includes("Choose the engine Perry uses"), "the dashboard's first page", 120);
   await until(async () => (await text()).includes("Grok Build"), "the engines this computer has", 120);
   await shot("05-dashboard-first-page.png");
-  const welcome = await text();
-  texts.push(welcome);
-  check("dashboardOpensOnItsFirstPage", welcome.includes("Start with something useful"), redact(welcome).slice(0, 400));
+  const firstPage = await text();
+  texts.push(firstPage);
+  check("dashboardOpensOnItsFirstPage", firstPage.includes("Start with something useful"), redact(firstPage).slice(0, 400));
 
   // 5. Grok Build: not on this computer, installed with a button into Perry's folder, signed in with a button.
   await app.page<boolean>(`(document.querySelector('[role="radio"][aria-label="Grok Build"]') ?? document.querySelector('[aria-label="Grok Build"]')).click(), true`);
