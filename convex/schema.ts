@@ -1283,7 +1283,9 @@ export default defineSchema({
     // The pinned few, at the top of the chat list, without reading every chat (dashboard.ts, listedPage).
     .index("by_pinned", ["pinnedAt"])
     // Settled chats oldest first, for deleting those settled longer than the owner keeps them (settle.ts).
-    .index("by_settled", ["settledAt"]),
+    .index("by_settled", ["settledAt"])
+    // Chats still counting replies, for recovery's 30-second sweep, without reading every chat (recovery.ts).
+    .index("by_pending_turns", ["pendingTurns"]),
 
   /**
    * Files attached to a chat turn. The bytes live either in the server's file
@@ -2047,13 +2049,23 @@ export default defineSchema({
     startedAt: v.optional(v.number()),
     finishedAt: v.optional(v.number()),
     finalizedAt: v.optional(v.number()),
+    /**
+     * When its inputs (instructions, history, recalled) were let go: once a turn is finalized nothing reads them, and
+     * they were most of every turn's ~120 kB, read back by every sweep and list of turns (codex.ts, clearInputs).
+     */
+    inputsClearedAt: v.optional(v.number()),
   })
     .index("by_delivery_error", ["deliveryError"])
     .index("by_runner_status", ["runnerId", "status"])
     .index("by_status", ["status"])
     .index("by_run", ["runId"])
     .index("by_conversation_status", ["conversationId", "status"])
-    .index("by_reset_wait", ["waiting.until"]),
+    .index("by_reset_wait", ["waiting.until"])
+    // Unfinalized turns (both unset) are all recovery ever acts on; finalized ones still holding inputs are cleared
+    // in batches (recovery.ts).
+    .index("by_inputs_cleared_finalized", ["inputsClearedAt", "finalizedAt"])
+    // A chat's turns not yet finalized, without reading its finished ones (tasks.ts, turnAhead).
+    .index("by_conversation_finalized", ["conversationId", "finalizedAt"]),
 
   /** Bounded stream bookkeeping; reply text is stored as append-only deltas. */
   turnStreams: defineTable({
