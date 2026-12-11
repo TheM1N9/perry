@@ -15,7 +15,7 @@
  * there), longest first, so they finish together. Each run's summary below gives new times when they drift.
  */
 import { spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -32,12 +32,16 @@ type Replay = {
   /** Its temporary homes under $RUNNER_TEMP (PERRY_E2E_DIR), as the workflow gave it before. */
   e2eDir?: boolean;
   only?: NodeJS.Platform;
+  /** Run only when a changed file matches (--changed lists them); with no list given, it always runs. */
+  paths?: RegExp;
   seconds: number;
   minutes?: number;
 };
 
 const REPLAYS: Replay[] = [
-  { name: "multi-device-sync", run: "bun", script: "artifacts/multi-device-sync/run.ts", out: true, e2eDir: true, only: "linux", seconds: 270, minutes: 12 },
+  { name: "multi-device-sync", run: "bun", script: "artifacts/multi-device-sync/run.ts", out: true, e2eDir: true, only: "linux", seconds: 270, minutes: 12,
+    // It starts a whole Perry on two computers, so anything the server, its schema, sync or startup reads.
+    paths: /^(server\/|convex\/(schema|sync)\.ts$|convex\/lib\/sync\.ts$|app\/api\/sync\/|components\/dashboard\/sync-devices\.tsx$|scripts\/|artifacts\/(multi-device-sync|engine-acp)\/|package\.json$|pnpm-lock\.yaml$)/ },
   { name: "folder-trigger-queue", run: "node", script: "artifacts/folder-trigger-queue/run.mjs", out: true, seconds: 56 },
   { name: "windows-background", run: "bun", script: "artifacts/windows-background/run.ts", out: true, only: "win32", seconds: 48 },
   { name: "security-audit", run: "node-audit", script: "artifacts/security-audit-20261028/run.mjs", seconds: 58 },
@@ -84,6 +88,9 @@ const LOADERS = {
 const argv = process.argv.slice(2);
 const startAt = argv.indexOf("--start");
 const start = startAt >= 0 ? argv.splice(startAt, 2)[1].split(",").map(Number) : [];
+const changedAt = argv.indexOf("--changed");
+// The files a pull request changes, one per line (CI's changes job); none given means every replay runs.
+const changed = changedAt >= 0 ? readFileSync(argv.splice(changedAt, 2)[1], "utf8").split("\n").filter(Boolean) : null;
 const listing = argv[0] === "--list";
 const [shard, of] = listing ? [1, Number(argv[1])] : argv.map(Number);
 if (!Number.isInteger(shard) || !Number.isInteger(of) || shard < 1 || shard > of || start.some((n) => !Number.isFinite(n))) {
@@ -92,7 +99,10 @@ if (!Number.isInteger(shard) || !Number.isInteger(of) || shard < 1 || shard > of
 
 // Longest first, each to the shard with the least time so far: the same split on every run, and every replay
 // in exactly one shard.
-const here = REPLAYS.filter((replay) => !replay.only || replay.only === process.platform);
+const here = REPLAYS.filter((replay) => (!replay.only || replay.only === process.platform)
+  && (!replay.paths || !changed || changed.some((file) => replay.paths!.test(file))));
+const skipped = REPLAYS.filter((replay) => !here.includes(replay) && (!replay.only || replay.only === process.platform));
+if (skipped.length) console.log(`not affected by this change: ${skipped.map((replay) => replay.name).join(", ")}`);
 const loads = Array.from({ length: of }, (_, index) => start[index] ?? 0);
 const shards: Replay[][] = Array.from({ length: of }, () => []);
 for (const replay of [...here].sort((a, b) => b.seconds - a.seconds || a.name.localeCompare(b.name))) {

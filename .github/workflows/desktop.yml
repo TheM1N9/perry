@@ -55,11 +55,38 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Whether a pull request into qa can change what the installers carry: the packaging, the runner, the scripts that
+  # install and start Perry, the desktop app, patches, dependencies, the Next config and these workflows. The app's own
+  # code is built and tested by CI. Pushes, pull requests into main (a release), tags and manual runs always build, and
+  # detection fails open (as CI's changes job).
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      pull-requests: read
+    outputs:
+      build: ${{ steps.detect.outputs.build }}
+    steps:
+      - id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          build() { echo "build=$1" >> "$GITHUB_OUTPUT"; echo "build=$1"; exit 0; }
+          [ "$EVENT" = pull_request ] && [ "$BASE" = qa ] || build true
+          files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate -q '.[].filename') || build true
+          [ -n "$files" ] && [ "$(printf '%s\n' "$files" | wc -l)" -lt 3000 ] || build true
+          printf '%s\n' "$files" | grep -qE '^(runner|scripts|pet|patches)/|^install\.(sh|ps1)$|^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|next\.config\.mjs)$|^\.github/workflows/(desktop|prebuilt)\.yml$' && build true
+          build false
+
   # Perry prebuilt and the perry command's release archives, which the installers carry and the nightly publishes.
   # On main they wait for the phone app's update, which Perry carries, and are built without it when there is none.
   prebuilt:
-    needs: phone-sign
-    if: ${{ !cancelled() }}
+    needs: [changes, phone-sign]
+    if: ${{ !cancelled() && needs.changes.outputs.build == 'true' }}
     uses: ./.github/workflows/prebuilt.yml
     with:
       phone-app: ${{ needs.phone-sign.result == 'success' }}
