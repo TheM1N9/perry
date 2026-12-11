@@ -42,6 +42,30 @@ function CopyAction({ text }: { text: string }) {
 }
 
 /**
+ * A saved reply stops being styled, laid out and painted once it has been scrolled out of view (content-visibility), so
+ * a chat of hundreds of loaded messages costs a streamed tick or a resize only what is in view
+ * (pingdotgg/t3code#42582). It is drawn in full first and given content-visibility only once out of view: Chrome lays
+ * out an element that gets it at its placeholder height and leaves it unpainted for a frame, which on screen is a blank
+ * flash and a jump. Out of view it keeps its last drawn height, and Chrome draws it again before it scrolls back in.
+ * Only the reply's body, full width: the actions below it sit outside the row's box (-ml-2) and would be clipped, and a
+ * bubble of yours is as wide as its words, which a skipped box has none of. The reply being written is never one.
+ */
+let awayObserver: IntersectionObserver | undefined;
+function skipWhileAway(element: HTMLDivElement | null) {
+  if (!element || typeof IntersectionObserver === "undefined") return;
+  awayObserver ??= new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) continue;
+      (entry.target as HTMLElement).style.contentVisibility = "auto";
+      awayObserver!.unobserve(entry.target);
+    }
+  });
+  awayObserver.observe(element);
+  return () => awayObserver?.unobserve(element);
+}
+const REMEMBERED_HEIGHT = "[contain-intrinsic-height:auto_16rem]";
+
+/**
  * One turn. Yours sit right in a quiet bubble; the assistant's run the full
  * width of the column, unboxed, since that is what you read. The actions show
  * on hover and focus, and always on the newest reply.
@@ -84,7 +108,7 @@ export const MessageRow = memo(function MessageRow({ message, work, agents, assi
             </BubbleContent>
           </Bubble>
         ) : (
-          <div className="w-full min-w-0">
+          <div ref={skipWhileAway} className={cn("w-full min-w-0", REMEMBERED_HEIGHT)}>
             {work && <WorkSummary work={work} state={work.status === "ok" ? "done" : "failed"} omitText={message.text}><AgentRows agents={agents ?? []} /></WorkSummary>}
             <div data-cite-text data-message-text><Markdown text={message.text} /></div>
             <AttachmentList attachments={message.attachments} />
