@@ -1,0 +1,65 @@
+{
+  "ranAt": "2026-12-11T21:25:58.924Z",
+  "checks": {
+    "upToDate": true,
+    "upToDateHasNoDot": true,
+    "availableShowsDot": true,
+    "availableHasNoBannerOrCard": true,
+    "petOffersTheSameOneClick": true,
+    "oneClickStartsDownloading": true,
+    "progressToastWhileWorking": true,
+    "waitsWhileBusy": true,
+    "restartSaysUpdatingNotOffline": true,
+    "restartHasNoOfflineBanner": true,
+    "pageReloadedItself": true,
+    "headCommitMoved": true,
+    "reloadedOnNewVersion": true,
+    "petOffersReloadOnOldBuild": true,
+    "failureSaysWhatWentWrong": true,
+    "failureOffersTryAgain": true,
+    "petOffersTryAgain": true,
+    "petTryAgainUpdates": true,
+    "tryAgainWorks": true,
+    "petReloadedOnTheResult": true,
+    "settingsButtonUpdates": true,
+    "desktopVersionShown": true,
+    "developmentBuildShown": true,
+    "plainBrowserShowsNoVersion": true,
+    "supervisorRanEveryUpdate": true,
+    "pageErrors": true,
+    "videoMade": true
+  },
+  "notes": {
+    "petOffersTheSameOneClick": "A new version of me is ready\n\nOne click updates me. I\u2019m back in a few minutes.\n\nUpdate now\nLater",
+    "restartSaysUpdatingNotOffline": "Updating Perry\u2026 He\u2019ll be back in a few minutes, and this page reloads by itself.",
+    "pageReloadedItself": {
+      "oldBuild": "1d76925e-3ffd-4a6f-8f05-ac4bbff2947f",
+      "newBuild": "e13e7b34-a5e4-48a6-99b7-4fb820a05238"
+    },
+    "petOffersTryAgain": "Perry\n\nThe update didn\u2019t finish \u00b7 Try again\n\nChat\nTo-dos\nNeeds you\nNew chat\n\nWhat can I do for you?\n\nWhat\u2019s on my list today?\nRemind me to stretch every day at 11\nWhat did we talk about yesterday?",
+    "petTryAgainUpdates": "Perry\n\nDownloading the update\u2026\n\nChat\nTo-dos\nNeeds you\nNew chat\n\nWhat can I do for you?\n\nWhat\u2019s on my list today?\nRemind me to stretch every day at 11\nWhat did we talk about yesterday?",
+    "petReloadedOnTheResult": "",
+    "supervisorRanEveryUpdate": [
+      {
+        "outcome": "ok",
+        "downMs": 13715
+      },
+      {
+        "outcome": "fail",
+        "downMs": 12021
+      },
+      {
+        "outcome": "ok",
+        "downMs": 13223
+      },
+      {
+        "outcome": "ok",
+        "downMs": 13341
+      }
+    ],
+    "pageErrors": [],
+    "videoMade": "",
+    "tempHomeRemoved": true
+  },
+  "passed": true
+}

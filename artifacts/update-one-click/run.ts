@@ -124,7 +124,8 @@ async function point(selector: string) {
   if (!r) throw new Error(`no ${selector}`);
   return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
 }
-const hover = async (selector: string) => { const p = await point(selector); await mouse(p.x, p.y, "mouseMoved"); };
+/** Onto the button from elsewhere, so its tooltip opens whether or not the pointer was already there. */
+const hover = async (selector: string) => { const p = await point(selector); await mouse(640, 300, "mouseMoved"); await sleep(200); await mouse(p.x, p.y, "mouseMoved"); };
 const click = async (selector: string) => { const p = await point(selector); await mouse(p.x, p.y, "mouseMoved"); await mouse(p.x, p.y, "mousePressed"); await mouse(p.x, p.y, "mouseReleased"); };
 const kind = (where: string) => html(`document.querySelector(${JSON.stringify(where)})?.getAttribute("data-update-state") ?? null`) as Promise<string | null>;
 const SIDEBAR = "[data-update-control]";
@@ -230,8 +231,8 @@ try {
   await shoot("02-update-available");
 
   // 3-4. One click on the sidebar's button: it downloads (slowly, here) and hands the install over; Perry is busy, so it waits.
-  const chat = await admin<string>("dashboard:createChat");
-  await admin("dashboard:sendChat", { id: chat, text: "A reply that keeps Perry busy" });
+  // What keeps Perry busy, and stays so until it is ended: the owner talking to the pet (an update would cut them off).
+  await admin("todos:presence", { idleSeconds: 0, talking: true });
   writeFileSync(SLOW, "");
   await click(SIDEBAR);
   await until(async () => (await sidebarKind()) === "downloading", "downloading", 20);
@@ -240,12 +241,11 @@ try {
   await shoot("03-downloading");
   rmSync(SLOW, { force: true });
   await until(async () => (await sidebarKind()) === "waiting", "waiting to install", 60);
-  note("waitsWhileBusy", (await settingsKind()) === "waiting" && (await text()).includes("busy with a reply"));
+  note("waitsWhileBusy", (await settingsKind()) === "waiting" && (await text()).includes("busy with listening to you"));
   await shoot("04-waiting-to-install");
 
   // 5-6. Perry's work ends: it installs. The server is stopped for a while, and the page says so rather than "offline".
-  await admin("dashboard:stopChat", { id: chat }).catch(() => {});
-  for (const turn of [chat]) await admin("dashboard:deleteChat", { id: turn }).catch(() => {});
+  await admin("todos:presence", { idleSeconds: 0, talking: false });
   await admin("updates:update", { expectedSha: first });
   await until(async () => (await sidebarKind()) === "installing", "installing", 120);
   await shoot("05-installing", { withPet: true });
@@ -342,11 +342,13 @@ try {
     note("videoMade", made.status === 0, made.stderr.slice(0, 300));
   }
   browser?.close();
+  pet?.close();
   await stopServer();
-  notes.serverLogTail = serverLog.split("\n").filter(Boolean).slice(-15);
   rmSync(HOME, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   notes.tempHomeRemoved = !existsSync(HOME);
   const passed = completed && Object.values(checks).every(Boolean);
+  // The server's own words, for a run that went wrong: they name this computer and its network, so a good run keeps none.
+  if (!passed) notes.serverLogTail = serverLog.split("\n").filter(Boolean).slice(-15);
   writeFileSync(join(OUT, "result.json"), `${JSON.stringify({ ranAt: new Date().toISOString(), checks, notes, passed }, null, 2)}\n`);
   console.log(JSON.stringify({ checks, passed }, null, 2));
   process.exitCode = passed ? 0 : 1;
