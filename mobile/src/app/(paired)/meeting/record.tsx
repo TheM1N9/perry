@@ -7,6 +7,7 @@ import { router, Stack } from "expo-router";
 import { useEffect, useState } from "react";
 import { Alert, BackHandler, Linking, ScrollView, View } from "react-native";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
+import { useNotesCommands } from "~/intents/notes";
 import { useMeetingRecording } from "~/library/record";
 import { usePerry } from "~/perry/provider";
 import { UPDATE_PERRY_TO_RECORD } from "~/perry/skew";
@@ -38,6 +39,8 @@ export default function RecordMeeting() {
   const [title, setTitle] = useState("");
   const { phase, doneId } = recording;
   const live = phase === "recording" || phase === "paused" || phase === "finishing";
+  // Siri's "Start taking notes" opens this screen and starts; "Stop taking notes" stops (src/intents/notes.ts).
+  useNotesCommands(recording, live);
 
   // Android's back button ignores the header and gesture options: while recording it asks, and never leaves silently.
   const { stop } = recording;
